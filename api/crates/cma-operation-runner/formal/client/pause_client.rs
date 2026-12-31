@@ -3,7 +3,8 @@ use cma_operation_runner::fenced_timeout::{
     OperationResource, PhaseBError,
 };
 use cma_operation_runner::fenced_timeout::pause_rules::{
-    pause_restore_plan, pause_restore_step, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
+    pause_restore_plan, pause_restore_step, pause_snapshot_read, ParkedAgent, ParkedAgentRecord,
+    PauseRestoreStep,
 };
 use cma_operation_runner::fenced_timeout::{
     pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, pause_publication_receipt, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
@@ -219,6 +220,24 @@ pub fn check_pause_publication_receipt(
     let active = pause_publication_receipt(receipt, "home-a", SandboxStatus::Active, Some(receipt), Some("home-a"), Some(20), Some(&7u64));
     let missing_time = pause_publication_receipt(receipt, "home-a", SandboxStatus::Pausing, Some(receipt), Some("home-a"), None, Some(&7u64));
     assert(exact.is_some() && *exact.unwrap() == 7 && other_home.is_none() && active.is_none() && missing_time.is_none());
+}
+
+
+pub fn check_pause_snapshot_read(
+    observed: Result<Option<u64>, bool>,
+    retry_delay: u64,
+) {
+    let actual = pause_snapshot_read::<_, _, _, u8>(observed, retry_delay);
+    assert(actual == Err(PhaseBError::CustodyLost) <==> observed == Ok(None)); // checks pause_snapshot_read_result with pause_client::check_pause_snapshot_read in fenced_timeout::retained_pause::pause_snapshot_read_preserves_loaded_row_and_distinguishes_failure
+    assert(actual == Err(PhaseBError::RetryAfter(retry_delay)) <==> observed is Err);
+    assert(forall|snapshot: u64| actual == Ok(snapshot) <==> observed == Ok(Some(snapshot)));
+
+    let loaded = pause_snapshot_read::<_, bool, _, u8>(Ok(Some(47u64)), 1u64);
+    let missing = pause_snapshot_read::<u64, bool, _, u8>(Ok(None), 1u64);
+    let failed = pause_snapshot_read::<u64, _, _, u8>(Err(true), 1u64);
+    assert(loaded == Ok(47));
+    assert(missing == Err(PhaseBError::CustodyLost));
+    assert(failed == Err(PhaseBError::RetryAfter(1)));
 }
 
 }

@@ -1115,3 +1115,24 @@ async fn pause_publication_waits_for_funding_and_remains_fenced_at_the_deadline(
         assert_eq!(*store.calls.lock().unwrap(), writes);
     }
 }
+
+#[test]
+fn pause_snapshot_read_preserves_loaded_row_and_distinguishes_failure() {
+    use cma_operation_runner::fenced_timeout::{pause_rules::pause_snapshot_read, PhaseBError};
+    use std::time::Duration;
+
+    let delay = Duration::from_secs(1);
+    let original = String::from("retained Sandbox");
+    let allocation = original.as_ptr();
+    let observed = pause_snapshot_read::<_, &str, _, ()>(Ok(Some(original)), delay).unwrap();
+    assert_eq!(observed, "retained Sandbox");
+    assert_eq!(observed.as_ptr(), allocation);
+    assert_eq!(
+        pause_snapshot_read::<String, &str, _, ()>(Ok(None), delay),
+        Err(PhaseBError::CustodyLost)
+    );
+    assert_eq!(
+        pause_snapshot_read::<String, _, _, ()>(Err("read failed"), delay),
+        Err(PhaseBError::RetryAfter(delay))
+    );
+}

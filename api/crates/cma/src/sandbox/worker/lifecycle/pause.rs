@@ -4,8 +4,8 @@ use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
         pause_action, pause_cancellation_runtime_ready, pause_cancellation_snapshot_matches,
-        pause_generation, pause_publication_receipt, PauseAction, PauseCancellationRuntime,
-        PauseCancellationSnapshot,
+        pause_generation, pause_publication_receipt, pause_snapshot_read, PauseAction,
+        PauseCancellationRuntime, PauseCancellationSnapshot,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -148,7 +148,7 @@ impl<'a> RetainedPausePort for PauseEffects<'a> {
             .funding
             .settle(self.sandbox, std::time::SystemTime::now())
             .await
-            .map_err(|_| retry_pause())
+            .map_err(|_| PhaseBError::RetryAfter(pause_retry_delay()))
     }
 }
 
@@ -209,21 +209,20 @@ fn pause_observation<'a>(sandbox: &'a Sandbox, ctx: &'a OperationContext) -> Pau
     }
 }
 
-fn retry_pause() -> PhaseBError {
-    PhaseBError::RetryAfter(std::time::Duration::from_secs(1))
+// formal: no decision — Return the existing one-second retry interval.
+fn pause_retry_delay() -> std::time::Duration {
+    std::time::Duration::from_secs(1)
 }
 
 impl SandboxWorker {
+    // formal: core — Use the exact Store read outcome before invoking the retained Suspend port. | fenced_timeout::pause_rules::pause_snapshot_read
     pub(in crate::sandbox) async fn execute_retained_pause(
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
     ) -> std::result::Result<RetainedPauseReceipt, PhaseBError> {
-        let sandbox = store
-            .get_sandbox(&ctx.sandbox_id)
-            .await
-            .map_err(|_| retry_pause())?
-            .ok_or(PhaseBError::CustodyLost)?;
+        let observed = store.get_sandbox(&ctx.sandbox_id).await;
+        let sandbox = pause_snapshot_read(observed, pause_retry_delay())?;
         suspend_retained(&PauseEffects {
             worker: self,
             store,

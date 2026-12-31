@@ -182,4 +182,15 @@ pub open spec fn pause_publication_receipt_result<L>(
     admitted == if valid && same_home { lease } else { None }
 }
 
+
+pub open spec fn pause_snapshot_read_result<T, E, Delay, Wake>(
+    observed: Result<Option<T>, E>,
+    retry_delay: Delay,
+    result: Result<T, PhaseBError<Delay, Wake>>,
+) -> bool {
+    &&& (result == Err(PhaseBError::CustodyLost) <==> observed matches Ok(None))
+    &&& (result == Err(PhaseBError::RetryAfter(retry_delay)) <==> observed is Err)
+    &&& forall|snapshot: T| result == Ok(snapshot) <==> observed == Ok(Some(snapshot))
+}
+
 }

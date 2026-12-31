@@ -312,3 +312,16 @@ pub fn pause_publication_receipt<'a, L>(
         None
     }
 }
+
+// Rule — Use the loaded Pause snapshot, report custody loss for an absent row, and retry a failed read with the supplied delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_snapshot_read_result(observed, retry_delay, result)))]
+pub fn pause_snapshot_read<T, E, Delay, Wake>(
+    observed: Result<Option<T>, E>,
+    retry_delay: Delay,
+) -> Result<T, PhaseBError<Delay, Wake>> {
+    match observed {
+        Ok(Some(snapshot)) => Ok(snapshot),
+        Ok(None) => Err(PhaseBError::CustodyLost),
+        Err(_) => Err(PhaseBError::RetryAfter(retry_delay)),
+    }
+}

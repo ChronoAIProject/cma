@@ -147,6 +147,7 @@ items = [
     "fenced_timeout::pause_rules::PauseRestoreStep::Skip",
     "fenced_timeout::pause_rules::pause_restore_plan",
     "fenced_timeout::pause_rules::pause_restore_step",
+    "fenced_timeout::pause_rules::pause_snapshot_read",
     "fenced_timeout::pause_rules::rollback_receiver_scope",
     "fenced_timeout::Confirmed",
     "fenced_timeout::Confirmed::Applied",
