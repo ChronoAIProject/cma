@@ -1,4 +1,5 @@
 use cma_sandbox_domain::lease::{lease_facts, lease_renews_rule};
+use cma_operation_runner::receiver::{receiver_quiescence_frame, receiver_resource_frame};
 
 verus! {
 
@@ -17,6 +18,22 @@ pub open spec fn image_reopen_publication_lease_rule(
     let a = lease_facts(admitted);
     let b = lease_facts(observed);
     matched <==> (a.0, a.1, a.2, a.3, a.4, a.6, a.7) == (b.0, b.1, b.2, b.3, b.4, b.6, b.7)
+}
+
+pub open spec fn image_reopen_publication_claim_rule(
+    admitted: ReceiverClaim<'_>, observed: ReceiverClaim<'_>, matched: bool,
+) -> bool {
+    let before = lease_facts(admitted.lease);
+    let after = lease_facts(observed.lease);
+    matched <==> (
+        admitted.sandbox@, admitted.generation, admitted.attempt,
+        receiver_resource_frame(admitted.resource), receiver_quiescence_frame(admitted.target),
+        before.0, before.1, before.2, before.3, before.4, before.6, before.7,
+    ) == (
+        observed.sandbox@, observed.generation, observed.attempt,
+        receiver_resource_frame(observed.resource), receiver_quiescence_frame(observed.target),
+        after.0, after.1, after.2, after.3, after.4, after.6, after.7,
+    )
 }
 
 pub open spec fn image_reopen_authority_rule<T>(

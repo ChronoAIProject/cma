@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -27,3 +27,3 @@
+     let after = lease_facts(observed.lease);
+-    matched <==> (
++    matched ==> (
+         admitted.sandbox@, admitted.generation, admitted.attempt,

@@ -1,13 +1,36 @@
+use cma_operation_runner::receiver::{
+    receiver_quiescence_frame, receiver_resource_frame, ReceiverClaim,
+};
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_ops::credential_material::CredentialCustodyError;
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{ImageUpdateLeg, ImageUpdateRefusal},
-    image_update_reopen::{image_reopen_authority, image_reopen_custody_material, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_reopen_publication_lease_matches, image_update_boot_ready},
+    image_update_reopen::{image_reopen_authority, image_reopen_custody_material, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_reopen_publication_claim_matches, image_reopen_publication_lease_matches, image_update_boot_ready},
     reopen_rules::ReopenAttempt,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_image_reopen_publication_claim_rule(admitted: ReceiverClaim<'_>, observed: ReceiverClaim<'_>) {
+    let result = image_reopen_publication_claim_matches(admitted, observed);
+    let before = lease_facts(admitted.lease);
+    let after = lease_facts(observed.lease);
+    let same_lease = (before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+        == (after.0, after.1, after.2, after.3, after.4, after.6, after.7);
+    let same_receiver = admitted.sandbox@ == observed.sandbox@
+        && admitted.generation == observed.generation
+        && admitted.attempt == observed.attempt
+        && receiver_resource_frame(admitted.resource) == receiver_resource_frame(observed.resource)
+        && receiver_quiescence_frame(admitted.target) == receiver_quiescence_frame(observed.target);
+    assert(result <==> same_lease && same_receiver); // checks image_reopen_publication_claim_rule with image_update_reopen_client::check_image_reopen_publication_claim_rule in image_update_reopen::publication_claim_preserves_exact_scope_and_lease
+    let changed = ReceiverClaim { attempt: 0, ..admitted };
+    let different_attempt = ReceiverClaim { attempt: 1, ..admitted };
+    let refused = image_reopen_publication_claim_matches(changed, different_attempt);
+    assert(!refused);
+    let original = image_reopen_publication_claim_matches(admitted, admitted);
+    assert(original);
+}
 
 pub fn check_image_reopen_publication_rule(leg: ImageUpdateLeg, attempt: ReopenAttempt) {
     let allowed = image_reopen_publication_allowed(leg, attempt);

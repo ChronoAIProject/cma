@@ -1,5 +1,6 @@
 //! Admit the exact credential authority for the target or rollback reopen.
 
+use cma_operation_runner::receiver::{receiver_claim_context_matches, ReceiverClaim};
 use cma_sandbox_domain::lease::ActiveOpLease;
 
 use super::image_update_admission::{ImageUpdateLeg, ImageUpdateRefusal};
@@ -33,6 +34,16 @@ pub fn image_reopen_publication_lease_matches(
     observed: &ActiveOpLease,
 ) -> bool {
     observed.renews(admitted) || admitted.renews(observed)
+}
+
+// Rule — Publish only for the same Sandbox, attempt, resource, quiescence target and numbered lease identity, independent of expiry and receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_reopen_publication_claim_rule(admitted, observed, matched)))]
+pub fn image_reopen_publication_claim_matches(
+    admitted: ReceiverClaim<'_>,
+    observed: ReceiverClaim<'_>,
+) -> bool {
+    receiver_claim_context_matches(admitted, observed)
+        && image_reopen_publication_lease_matches(admitted.lease, observed.lease)
 }
 
 // Rule — Image reopen can use the exact current credential only when no generation is pending.

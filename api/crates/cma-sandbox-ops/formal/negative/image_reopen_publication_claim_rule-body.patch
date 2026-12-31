@@ -1,0 +1,8 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -44,4 +44,3 @@
+ ) -> bool {
+-    receiver_claim_context_matches(admitted, observed)
+-        && image_reopen_publication_lease_matches(admitted.lease, observed.lease)
++    image_reopen_publication_lease_matches(admitted.lease, observed.lease)
+ }

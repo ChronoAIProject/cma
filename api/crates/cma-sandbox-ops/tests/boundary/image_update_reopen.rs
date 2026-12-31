@@ -189,6 +189,77 @@ fn publication_lease_keeps_the_raw_identity_across_either_expiry() {
 }
 
 #[test]
+fn publication_claim_preserves_exact_scope_and_lease() {
+    use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::worker::lifecycle::image_update_reopen::image_reopen_publication_claim_matches;
+
+    let original = ActiveOpLease::successor(
+        None,
+        "image-update".into(),
+        MajorOpKind::UpdateSandboxImage,
+        "holder".into(),
+        1_000,
+    )
+    .unwrap();
+    let renewed = original.renew(2_000).unwrap();
+    let mut stolen = renewed.clone();
+    stolen.op_fence += 1;
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim-uid", "10")),
+            controller: Some(("controller-uid", "20")),
+        },
+        lease: &original,
+        epoch: 2,
+        generation: 7,
+        attempt: 1,
+    };
+    let confirmed = ReceiverClaim {
+        lease: &renewed,
+        epoch: 9,
+        ..claim
+    };
+    assert!(image_reopen_publication_claim_matches(claim, confirmed));
+    assert!(image_reopen_publication_claim_matches(confirmed, claim));
+    for different in [
+        ReceiverClaim {
+            sandbox: "other-sandbox",
+            ..confirmed
+        },
+        ReceiverClaim {
+            generation: 8,
+            ..confirmed
+        },
+        ReceiverClaim {
+            attempt: 2,
+            ..confirmed
+        },
+        ReceiverClaim {
+            resource: ReceiverResource::Agent("foreign"),
+            ..confirmed
+        },
+        ReceiverClaim {
+            lease: &stolen,
+            ..confirmed
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::Allocation {
+                id: "allocation",
+                claim: Some(("claim-uid", "10")),
+                controller: Some(("controller-uid", "21")),
+            },
+            ..confirmed
+        },
+    ] {
+        assert!(!image_reopen_publication_claim_matches(claim, different));
+    }
+}
+
+#[test]
 fn receiver_requires_installed_restored_and_distinct_boot() {
     use cma_sandbox_ops::worker::lifecycle::image_update_reopen::image_update_boot_ready;
 

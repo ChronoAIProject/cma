@@ -14,10 +14,9 @@ use crate::sandbox::worker::lifecycle::support::retained_reopen_agent_mutations;
 use crate::sandbox::worker::with_confirmed_sandbox_receiver;
 use crate::sandbox::{runtime_options, SandboxCredentialCustody};
 use crate::store::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateReopenChanges};
-use cma_operation_runner::receiver::receiver_claim_context_matches;
 use cma_sandbox_ops::worker::lifecycle::image_update_reopen::{
     image_reopen_authority, image_reopen_custody_material, image_reopen_deadline,
-    image_reopen_live_custody, image_reopen_publication_lease_matches,
+    image_reopen_live_custody, image_reopen_publication_claim_matches,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -55,9 +54,7 @@ impl NativeImageUpdate {
             image,
             attempt,
         } = receipt;
-        if !receiver_claim_context_matches(ctx.receiver_claim(), context.receiver_claim())
-            || !image_reopen_publication_lease_matches(&ctx.lease, &context.lease)
-        {
+        if !image_reopen_publication_claim_matches(ctx.receiver_claim(), context.receiver_claim()) {
             return Ok(Confirmed::Superseded);
         }
         let ctx = &context;
