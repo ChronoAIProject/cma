@@ -11,6 +11,7 @@ use mongodb::bson::{doc, Bson, Document, Timestamp};
 use mongodb::{options::ReadConcern, Client, ClientSession};
 
 use crate::agent_log_segments::{Head, TransactionLogError};
+use crate::agent_log_storage::legacy_append::carry_integrity_for_revision;
 use crate::agent_title_state::record_title_value;
 use crate::child_writer_claim_diagnostics::ClaimDiagnostics;
 use crate::initial_worktree_claim;
@@ -69,72 +70,103 @@ pub enum OpenFailure {
     Driver(mongodb::error::Error),
 }
 
-/// What the application lends: the admission of its member, its fences, its log proofs and its readers.
-pub trait WriterClaimPort: Clone + Send + Sync + 'static {
+/// Open a session for one attempt, with the admission of the member that writes.
+pub type OpenClaimSession<C> =
+    for<'a> fn(
+        &'a C,
+        Option<&'a str>,
+    )
+        -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), OpenFailure>>;
+
+/// Fence the ownership of the Agent that the running work holds.
+pub type FenceClaimOwner<C> =
+    for<'a> fn(&'a C, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), ClaimError>>;
+
+/// The ownership under which a writer claims its Agent. `C` is the store of the application.
+pub struct ClaimOwner<C> {
     /// The member that writes for this Agent now.
-    fn owner_member(&self, agent: &AgentId) -> Option<String>;
-    fn open_session<'a>(
-        &'a self,
-        member: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), OpenFailure>>;
-    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError>;
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError>;
-    fn create_owns_workspace(row: &Document, workspace: &Workspace) -> bool;
-    /// Fence the ownership of the Agent that the running work holds.
-    fn fence_effect<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), ClaimError>>;
-    /// Whether the adoption of a pending worker log allows a new writer.
-    fn fence_adoption<'a>(
-        &'a self,
-        row: &'a Document,
-        current: &'a Agent,
-        parent: &'a Sandbox,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<bool, TransactionLogError>>;
-    /// Whether a recent refusal of the owner still holds the next attempt.
-    fn retry_is_held<'a>(
-        &'a self,
-        current: &'a Agent,
-        parent: &'a Sandbox,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
-    /// The marker of a parked inspection, when this application parks inspections.
-    fn inspection_field(&self) -> Option<&'static str>;
-    /// Whether the start of an Agent waits for its parent.
-    fn waits_for_parent(&self) -> bool;
-    /// Prove the segmented log of the Agent. An ordinary log has no head.
-    fn log_head<'a>(
-        &'a self,
-        current: &'a Agent,
-        row: &'a Document,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<Head>, TransactionLogError>>;
-    fn carry_log_proof<'a>(
-        &'a self,
-        head: &'a Head,
-        current: &'a Agent,
-        claimed: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
-    /// Select the Agent as it was read, with its envelope.
-    fn envelope_filter(current: &Agent, row: &Document) -> Result<Document, SandboxStoreError>;
+    pub member: Option<String>,
+    pub open: OpenClaimSession<C>,
+    pub fence: FenceClaimOwner<C>,
+    /// Add the owner to the fields of the claim.
+    pub fields: fn(&C, &AgentId, &mut Document) -> Result<(), SandboxStoreError>,
+}
+
+/// Whether the adoption of a pending worker log allows a new writer.
+pub type AdoptionAllows<C> = for<'a> fn(
+    &'a C,
+    &'a Document,
+    &'a Agent,
+    &'a Sandbox,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<bool, TransactionLogError>>;
+
+/// Whether a recent refusal of the owner still holds the next attempt.
+pub type RetryIsHeld<C> = for<'a> fn(
+    &'a C,
+    &'a Agent,
+    &'a Sandbox,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<bool, SandboxStoreError>>;
+
+/// What may keep the Agent from a new writer.
+pub struct ClaimHolds<C> {
+    pub adoption: AdoptionAllows<C>,
     /// The marker of a pending log adoption, and whether this step of the Agent may be adopted.
-    fn adoption_marker(claimed: &Agent) -> (&'static str, bool);
-    fn owner_fields(&self, agent: &AgentId, fields: &mut Document)
-        -> Result<(), SandboxStoreError>;
-    fn carry_integrity(
-        row: &Document,
-        current: &Agent,
-        claimed: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError>;
-    /// Finish the proof of an uncertain commit even when the caller goes away.
-    fn settle(
-        proof: BoxFuture<'static, Result<bool, AgentWorkClaimError>>,
-    ) -> BoxFuture<'static, Result<Result<bool, AgentWorkClaimError>, String>>;
+    pub adoption_marker: fn(&Agent) -> (&'static str, bool),
+    pub retry: RetryIsHeld<C>,
+    /// The marker of a parked inspection, when this application parks inspections.
+    pub inspection_field: Option<&'static str>,
+    /// Whether the start of an Agent waits for its parent.
+    pub waits_for_parent: bool,
+}
+
+/// Prove the segmented log of the Agent. An ordinary log has no head.
+pub type ProveLogHead<C> = for<'a> fn(
+    &'a C,
+    &'a Agent,
+    &'a Document,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<Option<Head>, TransactionLogError>>;
+
+/// Carry the proof of this head from the Agent that was read to the claimed one.
+pub type CarryLogProof<C> = for<'a> fn(
+    &'a C,
+    &'a Head,
+    &'a Agent,
+    &'a Agent,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+
+/// The proof of the segmented log that a claim keeps.
+pub struct ClaimLog<C> {
+    pub head: ProveLogHead<C>,
+    pub carry: CarryLogProof<C>,
+}
+
+/// Read the stored records of a claim.
+#[derive(Clone, Copy)]
+pub struct ClaimReaders {
+    pub agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    pub create_owns_workspace: fn(&Document, &Workspace) -> bool,
+    /// Select the Agent as it was read, with its envelope.
+    pub envelope_filter: fn(&Agent, &Document) -> Result<Document, SandboxStoreError>,
+}
+
+/// Finish the proof of an uncertain commit even when the caller goes away.
+pub type SettleClaim = fn(
+    BoxFuture<'static, Result<bool, AgentWorkClaimError>>,
+) -> BoxFuture<'static, Result<Result<bool, AgentWorkClaimError>, String>>;
+
+/// What one writer claim borrows from the application. `C` is its store.
+pub struct WriterClaim<'c, C> {
+    pub store: &'c C,
+    pub owner: ClaimOwner<C>,
+    pub holds: ClaimHolds<C>,
+    pub log: ClaimLog<C>,
+    pub readers: ClaimReaders,
+    pub settle: SettleClaim,
 }
 
 // formal: no decision — Report a failure as unavailable, with its detail.
@@ -143,26 +175,26 @@ fn unavailable(error: impl std::fmt::Display, detail: ClaimDetail) -> AgentWorkC
 }
 
 // formal: core — Claim the Agent in a bounded number of transactions and prove an uncertain commit. | MongoDB session, member admission and driver errors | A conflict of the driver starts again, everything else ends the claim. Also decided by child_writer_claims::rules::start_waits_for_parent. | child_writer_claims::rules::claim_is_next
-pub async fn persist_observed<P: WriterClaimPort>(
+pub async fn persist_observed<C: Sync>(
     client: &Client,
     store: &CoreStore,
-    port: &P,
     expected_revision: u64,
     agent: Box<Agent>,
+    claim: WriterClaim<'_, C>,
 ) -> Result<bool, AgentWorkClaimError> {
     if !claim_is_next(expected_revision, agent.revision) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let mut last_transient = None;
     let mut diagnostics = ClaimDiagnostics::start();
-    let member = port.owner_member(&agent.id);
+    let member = claim.owner.member.as_deref();
     for attempt in 0..TRANSACTION_ATTEMPTS {
         // The previous session has been aborted/dropped before this delay.
         // Keep exhaustion Unavailable: outer claim loops retry domain conflicts
         // and must not multiply this known-abort transaction budget.
         contention_backoff(attempt).await;
         diagnostics.attempt(attempt + 1);
-        let (mut session, admission) = match port.open_session(member.as_deref()).await {
+        let (mut session, admission) = match (claim.owner.open)(claim.store, member).await {
             Ok(opened) => opened,
             Err(OpenFailure::Timeout) => {
                 return Err(unavailable(
@@ -184,7 +216,7 @@ pub async fn persist_observed<P: WriterClaimPort>(
             }
             match apply(
                 store,
-                port,
+                &claim,
                 expected_revision,
                 &agent,
                 &mut session,
@@ -234,8 +266,9 @@ pub async fn persist_observed<P: WriterClaimPort>(
                     )
                 })?;
                 let (client, store) = (client.clone(), store.clone());
-                return P::settle(Box::pin(async move {
-                    if reconcile::<P>(&client, &store, &agent, snapshot_time).await? {
+                let read_agent = claim.readers.agent;
+                return (claim.settle)(Box::pin(async move {
+                    if reconcile(&client, &store, read_agent, &agent, snapshot_time).await? {
                         Ok(true)
                     } else {
                         Err(unavailable(
@@ -250,7 +283,7 @@ pub async fn persist_observed<P: WriterClaimPort>(
         }
     }
     let exhausted = ExhaustedClaim {
-        waits_for_parent: port.waits_for_parent(),
+        waits_for_parent: claim.holds.waits_for_parent,
         only_parent_conflicts: diagnostics.exhausted_on_parent_write_conflicts(),
         starting: agent.status == AgentStatus::Starting,
         untouched: agent.has_no_runtime_effects(),
@@ -275,19 +308,32 @@ pub async fn persist_observed<P: WriterClaimPort>(
 }
 
 // formal: core — Fence the owner, the work and the parent, compare the Agent and write the claim. | MongoDB transaction and BSON | The order of the fences decides which conflict is reported. Also decided by child_writer_claims::rules::child_is_current, worktrees::rules::cas_matched_one. | child_writer_claims::rules::parent_answer
-async fn apply<P: WriterClaimPort>(
+async fn apply<C: Sync>(
     store: &CoreStore,
-    port: &P,
+    claim: &WriterClaim<'_, C>,
     expected_revision: u64,
     agent: &Agent,
     session: &mut ClientSession,
     diagnostics: &mut ClaimDiagnostics,
 ) -> Result<bool, ClaimError> {
-    port.fence_effect(&agent.id, session).await?;
+    let WriterClaim {
+        store: application,
+        owner,
+        holds,
+        log,
+        readers,
+        ..
+    } = claim;
+    (owner.fence)(application, &agent.id, session).await?;
     let sandbox_id = &agent.sandbox_id;
-    work_publication::fence_transaction(store, session, P::create_owns_workspace, P::read_sandbox)
-        .await
-        .map_err(fence_error)?;
+    work_publication::fence_transaction(
+        store,
+        session,
+        readers.create_owns_workspace,
+        readers.sandbox,
+    )
+    .await
+    .map_err(fence_error)?;
     diagnostics.phase = "parent_read";
     let parent = store
         .sandboxes()
@@ -296,7 +342,7 @@ async fn apply<P: WriterClaimPort>(
         .await
         .map_err(ClaimError::read)?
         .as_ref()
-        .map(P::read_sandbox)
+        .map(readers.sandbox)
         .transpose()
         .map_err(ClaimError::domain)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
@@ -339,15 +385,14 @@ async fn apply<P: WriterClaimPort>(
         .await
         .map_err(ClaimError::read)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
-    let current = P::read_agent(&current_row).map_err(ClaimError::domain)?;
-    let adopted = port
-        .fence_adoption(&current_row, &current, &parent, session)
+    let current = (readers.agent)(&current_row).map_err(ClaimError::domain)?;
+    let adopted = (holds.adoption)(application, &current_row, &current, &parent, session)
         .await
         .map_err(custody_error)?;
     if !adopted {
         return Ok(false);
     }
-    let held = port.retry_is_held(&current, &parent, session).await;
+    let held = (holds.retry)(application, &current, &parent, session).await;
     if held.map_err(|error| {
         ClaimError::Domain(AgentWorkClaimError::with_detail(error, ClaimDetail::Read))
     })? {
@@ -364,31 +409,35 @@ async fn apply<P: WriterClaimPort>(
     }
     // The numbered claim advances the lease and consumes the inspection
     // marker together. This writer cannot establish that successor.
-    if let Some(field) = port.inspection_field() {
+    if let Some(field) = holds.inspection_field {
         if has_numbered_inspection_hold(&current_row, field) {
             return Ok(false);
         }
     }
     diagnostics.phase = "child_validation";
-    let head = port
-        .log_head(&current, &current_row, session)
+    let head = (log.head)(application, &current, &current_row, session)
         .await
         .map_err(|error| log_error(error, ClaimDetail::Read))?;
     if let Some(head) = head {
         diagnostics.phase = "active_proof_carry";
-        port.carry_log_proof(&head, &current, agent, session)
+        (log.carry)(application, &head, &current, agent, session)
             .await
             .map_err(|error| log_error(error, ClaimDetail::Driver))?;
     }
-    let envelope = P::envelope_filter(&current, &current_row).map_err(ClaimError::domain)?;
-    let filter = child_claim_filter(envelope, agent, &current_row, P::adoption_marker(agent))
-        .map_err(ClaimError::domain)?;
+    let envelope = (readers.envelope_filter)(&current, &current_row).map_err(ClaimError::domain)?;
+    let filter = child_claim_filter(
+        envelope,
+        agent,
+        &current_row,
+        (holds.adoption_marker)(agent),
+    )
+    .map_err(ClaimError::domain)?;
     let replacement = agent_replacement_fields(agent).map_err(ClaimError::domain)?;
     let mut fields = initial_worktree_claim::fields(agent, Some(&current_row), replacement)
         .map_err(ClaimError::domain)?;
-    port.owner_fields(&agent.id, &mut fields)
+    (owner.fields)(application, &agent.id, &mut fields).map_err(ClaimError::domain)?;
+    carry_integrity_for_revision(&current_row, &current, agent, &mut fields)
         .map_err(ClaimError::domain)?;
-    P::carry_integrity(&current_row, &current, agent, &mut fields).map_err(ClaimError::domain)?;
     diagnostics.phase = "child_write";
     let advanced = store
         .agents()
@@ -474,9 +523,10 @@ pub fn has_numbered_inspection_hold(row: &Document, field: &str) -> bool {
 }
 
 // formal: core — Read the Agent at the time of the commit and compare it with the claim. | MongoDB snapshot session and domain equality | A corrupt row stays an error. | child_writer_claims::rules::stored_agent_proves_claim
-async fn reconcile<P: WriterClaimPort>(
+async fn reconcile(
     client: &Client,
     store: &CoreStore,
+    read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
     agent: &Agent,
     snapshot_time: Timestamp,
 ) -> Result<bool, AgentWorkClaimError> {
@@ -493,7 +543,7 @@ async fn reconcile<P: WriterClaimPort>(
         .session(&mut session)
         .await
         .map_err(|error| unavailable(error, ClaimDetail::Read))?;
-    let stored = document.as_ref().map(P::read_agent).transpose()?;
+    let stored = document.as_ref().map(read_agent).transpose()?;
     Ok(stored_agent_proves_claim(
         stored.map(|stored| stored == *agent),
     ))

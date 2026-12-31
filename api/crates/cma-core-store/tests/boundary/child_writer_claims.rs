@@ -1,20 +1,21 @@
+use super::agent_log_legacy_proof::checkpoint;
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::retained_decisions;
-use cma_core_store::agent_log_segments::{Head, TransactionLogError};
+use cma_core_store::agent_log_segments::TransactionLogError;
+use cma_core_store::agent_log_storage::{
+    legacy_append::integrity_document, parse_integrity, summary::LogSummary, INTEGRITY_FIELD,
+};
 use cma_core_store::child_writer_claims::{rules::*, *};
-use cma_core_store::transaction_terminal::guarded::{AdmittedTransaction, GuardedSession};
+use cma_core_store::transaction_terminal::guarded::GuardedSession;
 use cma_core_store::work_publication::FenceError;
 use cma_core_store::CoreStore;
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{
-    AgentWorkClaimDetail as Detail, AgentWorkClaimError, SandboxStoreError,
-};
-use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, Sandbox, SandboxStatus, Workspace};
-use layer2_core::{AgentId, SubjectId};
+use layer2_core::sandbox::store::{AgentWorkClaimDetail as Detail, SandboxStoreError};
+use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::SubjectId;
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::error::Error;
-use mongodb::{Client, ClientSession};
+use mongodb::Client;
 
 const PARKED: &str = "parked_inspection";
 const MARKER: &str = "pending_adoption";
@@ -114,8 +115,8 @@ impl Fixture {
     }
 
     async fn claim(&self, agent: Agent) -> Result<bool, (SandboxStoreError, Option<Detail>)> {
-        let port = &self.application;
-        persist_observed(&self.client, &self.store, port, 5, Box::new(agent))
+        let claim = self.application.claim(&agent);
+        persist_observed(&self.client, &self.store, 5, Box::new(agent), claim)
             .await
             .map_err(|error| (error.store_error, error.detail))
     }
@@ -125,143 +126,107 @@ fn failure() -> Error {
     Error::custom("driver")
 }
 
-impl WriterClaimPort for Application {
-    fn owner_member(&self, agent: &AgentId) -> Option<String> {
-        Some(format!("member of {}", agent.as_str()))
+fn envelope(current: &Agent, _: &Document) -> Result<Document, SandboxStoreError> {
+    Ok(doc! {"_id": current.id.as_str(), "revision": 5_i64})
+}
+
+/// The proof of the old log format at the present head of this Agent.
+fn stored_proof(agent: &Agent) -> Document {
+    let head = agent.conversation.last_seq;
+    let summary = LogSummary {
+        entry_count: head,
+        encoded_bytes: 90,
+        head_hash: [7; 32],
+        ..Default::default()
+    };
+    let semantic = checkpoint(agent, head, true);
+    integrity_document(agent, &summary, agent.revision, semantic).unwrap()
+}
+
+impl Application {
+    fn claim(&self, agent: &Agent) -> WriterClaim<'_, Self> {
+        WriterClaim {
+            store: self,
+            owner: self.owner(agent),
+            holds: self.holds(),
+            log: ClaimLog {
+                head: |application, _, _, _| {
+                    Box::pin(async move {
+                        match application.fault {
+                            Some(Fault::LogDriver) => Err(TransactionLogError::Driver(failure())),
+                            _ => Ok(None),
+                        }
+                    })
+                },
+                carry: |_, _, _, _, _| unreachable!("the fixture has an ordinary log"),
+            },
+            readers: ClaimReaders {
+                agent: record,
+                sandbox: record,
+                create_owns_workspace: |_, _| unreachable!("no work is published here"),
+                envelope_filter: envelope,
+            },
+            settle: |proof| Box::pin(async move { Ok(proof.await) }),
+        }
     }
 
-    fn open_session<'a>(
-        &'a self,
-        member: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), OpenFailure>> {
-        assert_eq!(member, Some("member of agt_fixture"));
-        Box::pin(async move {
-            match self.fault {
-                Some(Fault::OpenTimeout) => return Err(OpenFailure::Timeout),
-                Some(Fault::OpenDriver) => return Err(OpenFailure::Driver(failure())),
-                _ => {}
-            }
-            let session = self.client.as_ref().unwrap().start_session().await;
-            let session = session.map_err(OpenFailure::Driver)?;
-            Ok((GuardedSession::from(session), None))
-        })
+    fn owner(&self, agent: &Agent) -> ClaimOwner<Self> {
+        ClaimOwner {
+            member: Some(format!("member of {}", agent.id.as_str())),
+            open: |application, member| {
+                assert_eq!(member, Some("member of agt_fixture"));
+                Box::pin(async move {
+                    match application.fault {
+                        Some(Fault::OpenTimeout) => return Err(OpenFailure::Timeout),
+                        Some(Fault::OpenDriver) => return Err(OpenFailure::Driver(failure())),
+                        _ => {}
+                    }
+                    let session = application.client.as_ref().unwrap().start_session().await;
+                    let session = session.map_err(OpenFailure::Driver)?;
+                    Ok((GuardedSession::from(session), None))
+                })
+            },
+            fence: |application, agent, _| {
+                assert_eq!(agent.as_str(), "agt_fixture");
+                Box::pin(async move {
+                    match application.fault {
+                        Some(Fault::EffectRead) => Err(ClaimError::read(failure())),
+                        Some(Fault::EffectRefused) => {
+                            Err(ClaimError::domain(SandboxStoreError::Conflict))
+                        }
+                        _ => Ok(()),
+                    }
+                })
+            },
+            fields: |_, _, fields| {
+                fields.insert("owner_epoch", 3_i64);
+                Ok(())
+            },
+        }
     }
 
-    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
-        record(document)
-    }
-
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
-        record(document)
-    }
-
-    fn create_owns_workspace(_: &Document, _: &Workspace) -> bool {
-        unreachable!("no work is published here")
-    }
-
-    fn fence_effect<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), ClaimError>> {
-        assert_eq!(agent.as_str(), "agt_fixture");
-        Box::pin(async move {
-            match self.fault {
-                Some(Fault::EffectRead) => Err(ClaimError::read(failure())),
-                Some(Fault::EffectRefused) => Err(ClaimError::domain(SandboxStoreError::Conflict)),
-                _ => Ok(()),
-            }
-        })
-    }
-
-    fn fence_adoption<'a>(
-        &'a self,
-        _: &'a Document,
-        _: &'a Agent,
-        _: &'a Sandbox,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<bool, TransactionLogError>> {
-        Box::pin(async move {
-            match self.fault {
-                Some(Fault::AdoptionRefused) => Err(SandboxStoreError::Conflict.into()),
-                _ => Ok(!self.adoption_waits),
-            }
-        })
-    }
-
-    fn retry_is_held<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a Sandbox,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
-        Box::pin(async move {
-            match self.fault {
-                Some(Fault::HintRefused) => Err(SandboxStoreError::NotFound),
-                _ => Ok(self.retry_held),
-            }
-        })
-    }
-
-    fn inspection_field(&self) -> Option<&'static str> {
-        self.parks.then_some(PARKED)
-    }
-
-    fn waits_for_parent(&self) -> bool {
-        self.waits_for_parent
-    }
-
-    fn log_head<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a Document,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<Head>, TransactionLogError>> {
-        Box::pin(async move {
-            match self.fault {
-                Some(Fault::LogDriver) => Err(TransactionLogError::Driver(failure())),
-                _ => Ok(None),
-            }
-        })
-    }
-
-    fn carry_log_proof<'a>(
-        &'a self,
-        _: &'a Head,
-        _: &'a Agent,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        unreachable!("the fixture has an ordinary log")
-    }
-
-    fn envelope_filter(current: &Agent, _: &Document) -> Result<Document, SandboxStoreError> {
-        Ok(doc! {"_id": current.id.as_str(), "revision": 5_i64})
-    }
-
-    fn adoption_marker(_: &Agent) -> (&'static str, bool) {
-        (MARKER, true)
-    }
-
-    fn owner_fields(&self, _: &AgentId, fields: &mut Document) -> Result<(), SandboxStoreError> {
-        fields.insert("owner_epoch", 3_i64);
-        Ok(())
-    }
-
-    fn carry_integrity(
-        _: &Document,
-        _: &Agent,
-        _: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError> {
-        fields.insert("carried_integrity", true);
-        Ok(())
-    }
-
-    fn settle(
-        proof: BoxFuture<'static, Result<bool, AgentWorkClaimError>>,
-    ) -> BoxFuture<'static, Result<Result<bool, AgentWorkClaimError>, String>> {
-        Box::pin(async move { Ok(proof.await) })
+    fn holds(&self) -> ClaimHolds<Self> {
+        ClaimHolds {
+            adoption: |application, _, _, _, _| {
+                Box::pin(async move {
+                    match application.fault {
+                        Some(Fault::AdoptionRefused) => Err(SandboxStoreError::Conflict.into()),
+                        _ => Ok(!application.adoption_waits),
+                    }
+                })
+            },
+            adoption_marker: |_| (MARKER, true),
+            retry: |application, _, _, _| {
+                Box::pin(async move {
+                    match application.fault {
+                        Some(Fault::HintRefused) => Err(SandboxStoreError::NotFound),
+                        _ => Ok(application.retry_held),
+                    }
+                })
+            },
+            inspection_field: self.parks.then_some(PARKED),
+            waits_for_parent: self.waits_for_parent,
+        }
     }
 }
 
@@ -296,7 +261,9 @@ async fn a_claim_writes_the_agent_that_it_observed() {
     assert_eq!(fixture.claim(observed()).await, conflict());
     assert!(sent(&fixture.server).is_empty());
 
-    fixture.attempt(sandbox_row(&sandbox()), agent_row(&observed()));
+    let mut proved = agent_row(&observed());
+    proved.insert(INTEGRITY_FIELD, stored_proof(&observed()));
+    fixture.attempt(sandbox_row(&sandbox()), proved);
     assert_eq!(fixture.claim(claimed()).await, Ok(true));
     let commands = take(&fixture.server);
     let names: Vec<_> = commands
@@ -322,12 +289,14 @@ async fn a_claim_writes_the_agent_that_it_observed() {
     assert_eq!(parent.get_i64("revision").unwrap(), 7);
     assert_eq!(fence, doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}});
     let (child, change) = written(4);
-    let envelope = Application::envelope_filter(&observed(), &doc! {}).unwrap();
+    let envelope = envelope(&observed(), &doc! {}).unwrap();
     let filter = child_claim_filter(envelope, &claimed(), &doc! {}, (MARKER, true)).unwrap();
     assert_eq!(child, filter);
     let fields = change.get_document("$set").unwrap();
     assert_eq!(fields.get_i64("revision").unwrap(), 6);
-    assert!(fields.contains_key("owner_epoch") && fields.contains_key("carried_integrity"));
+    assert_eq!(fields.get_i64("owner_epoch"), Ok(3));
+    let carried = parse_integrity(fields).unwrap().unwrap();
+    assert_eq!(carried.bound_agent_revision, 6);
 }
 
 #[tokio::test]
