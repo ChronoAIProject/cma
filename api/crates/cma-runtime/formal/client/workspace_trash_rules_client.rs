@@ -143,4 +143,23 @@ verus! {
         let unchanged = trash_log_operation(&malformed);
         assert(unchanged == 0 && (cma_runtime::enforcement::matches_at(name@, b"~artifact-"@, 0) ==> result == 10)); // checks trash_log_operation_rule with workspace_trash_rules_client::check_trash_log_operation in workspace_trash_rules::trash_name_contract
     }
+    pub fn check_trash_sweep_budget() {
+        let ready = trash_sweep_has_budget(7, 8);
+        let at_limit = trash_sweep_has_budget(8, 8);
+        let zero = trash_sweep_has_budget(0, 0);
+        assert(ready && !at_limit && !zero); // checks trash_sweep_budget_rule with workspace_trash_rules_client::check_trash_sweep_budget in workspace_trash_rules::trash_sweep_contract
+    }
+
+    pub fn check_trash_sweep_count() {
+        let removed = trash_sweep_count(1, 3, true);
+        let retained = trash_sweep_count(1, 3, false);
+        assert(removed == 2 && retained == 1); // checks trash_sweep_count_rule with workspace_trash_rules_client::check_trash_sweep_count in workspace_trash_rules::trash_sweep_contract
+    }
+
+    pub fn check_trash_sweeper_shutdown() {
+        let open = trash_sweeper_stops(Ok::<(), u8>(()), false);
+        let signalled = trash_sweeper_stops(Ok::<(), u8>(()), true);
+        let closed = trash_sweeper_stops(Err(7u8), false);
+        assert(!open && signalled && closed); // checks trash_sweeper_shutdown_rule with workspace_trash_rules_client::check_trash_sweeper_shutdown in workspace_trash_rules::trash_sweep_contract
+    }
 }

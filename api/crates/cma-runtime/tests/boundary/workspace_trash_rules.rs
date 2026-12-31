@@ -182,3 +182,15 @@ fn trash_filename_splits_rightmost_separator_and_keeps_log_operation() {
     let malformed = format!("workspace-{}-{}-op", "a".repeat(31), "a".repeat(32));
     assert_eq!(trash_log_operation(malformed.as_bytes()), 0);
 }
+
+#[test]
+fn trash_sweep_contract() {
+    assert!(trash_sweep_has_budget(7, 8));
+    assert!(!trash_sweep_has_budget(8, 8));
+    assert!(!trash_sweep_has_budget(0, 0));
+    assert_eq!(trash_sweep_count(1, 3, true), 2);
+    assert_eq!(trash_sweep_count(1, 3, false), 1);
+    assert!(!trash_sweeper_stops(Ok::<(), u8>(()), false));
+    assert!(trash_sweeper_stops(Ok::<(), u8>(()), true));
+    assert!(trash_sweeper_stops(Err(7u8), false));
+}

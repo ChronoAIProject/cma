@@ -149,4 +149,17 @@ verus! {
         &&& (result == 0 <==> !artifact && !workspace)
         &&& result <= name.len()
     }
+    pub open spec fn trash_sweep_budget_rule(inspected: usize, maximum: usize, result: bool) -> bool {
+        result <==> inspected < maximum
+    }
+
+    pub open spec fn trash_sweep_count_rule(reclaimed: usize, inspected: usize, removed: bool, result: usize) -> bool {
+        &&& (removed ==> result == reclaimed + 1)
+        &&& (!removed ==> result == reclaimed)
+        &&& result <= inspected + 1
+    }
+
+    pub open spec fn trash_sweeper_shutdown_rule<E>(change: Result<(), E>, shutdown: bool, result: bool) -> bool {
+        result <==> change.is_err() || shutdown
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -353,3 +353,3 @@
+ pub fn trash_sweep_has_budget(inspected: usize, maximum: usize) -> bool {
+-    inspected < maximum
++    inspected <= maximum
+ }

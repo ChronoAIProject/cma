@@ -13,7 +13,7 @@ use cma_runtime::workspace_trash_rules::{
     trash_permit_path_matches, workspace_trash_inventory_owner, IsolatedPathObservation,
     ReclaimPreparation, TrashAuthority, TrashEntry, TrashHistoricalSource, TrashInventoryLocation,
     TrashIsolationTarget, TrashPermitCleanup, TrashPermitInspection, AUTHORIZATION_PREFIX,
-    RECLAIM_PREFIX,
+    RECLAIM_PREFIX, trash_sweep_count, trash_sweep_has_budget, trash_sweeper_stops,
 };
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -287,6 +287,7 @@ impl SweepCursor {
         self.sweep_with_legacy(home, None, maximum)
     }
 
+    // formal: core — Retain the filesystem cursor and apply the checked pass budget and reclaim count. | trash_sweep_count
     pub(crate) fn sweep_with_legacy(
         &mut self,
         home: &Path,
@@ -298,7 +299,8 @@ impl SweepCursor {
             self.entries = Some(fs::read_dir(&root).map_err(io_error)?);
         }
         let mut reclaimed = 0;
-        for _ in 0..maximum {
+        let mut inspected = 0;
+        while trash_sweep_has_budget(inspected, maximum) {
             let Some(entry) = self.entries.as_mut().expect("cursor initialized").next() else {
                 self.entries = None;
                 break;
@@ -307,15 +309,17 @@ impl SweepCursor {
                 .map_err(io_error)
                 .and_then(|entry| reclaim_entry(home, &root, legacy, &entry))
             {
-                Ok(removed) => reclaimed += usize::from(removed),
+                Ok(removed) => reclaimed = trash_sweep_count(reclaimed, inspected, removed),
                 Err(error) => tracing::warn!(code = error.code, "isolated trash entry refused"),
             }
+            inspected += 1;
         }
         Ok(reclaimed)
     }
 }
 
 /// Each pass joins the blocking work before scheduling another.
+// formal: core — Drive bounded blocking passes until the checked shutdown observation or a join failure. | trash_sweeper_stops
 pub(crate) async fn run_sweeper(
     home: PathBuf,
     legacy: Option<std::sync::Arc<LegacyTrash>>,
@@ -324,7 +328,7 @@ pub(crate) async fn run_sweeper(
     const BATCH_SIZE: usize = 8;
     let mut cursor = SweepCursor::default();
     loop {
-        if *shutdown.borrow() {
+        if trash_sweeper_stops(Ok::<(), ()>(()), *shutdown.borrow()) {
             break;
         }
         let path = home.clone();
@@ -350,7 +354,9 @@ pub(crate) async fn run_sweeper(
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(1)) => {},
             result = shutdown.changed() => {
-                if result.is_err() || *shutdown.borrow() { break; }
+                // A closed watch does not need another read of the signal.
+                let requested = result.is_ok() && *shutdown.borrow();
+                if trash_sweeper_stops(result, requested) { break; }
             }
         }
     }

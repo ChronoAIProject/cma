@@ -347,3 +347,29 @@ pub fn trash_log_operation(name: &[u8]) -> usize {
     }
     75
 }
+
+/// A pass may inspect at most the requested number of directory entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_sweep_budget_rule(inspected, maximum, result)))]
+pub fn trash_sweep_has_budget(inspected: usize, maximum: usize) -> bool {
+    inspected < maximum
+}
+
+/// Count one reclaim only if the admitted entry was actually removed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires reclaimed <= _inspected < usize::MAX,
+    ensures trash_sweep_count_rule(reclaimed, _inspected, removed, result),
+))]
+pub fn trash_sweep_count(reclaimed: usize, _inspected: usize, removed: bool) -> usize {
+    if removed {
+        reclaimed + 1
+    } else {
+        reclaimed
+    }
+}
+
+/// A successful shutdown notification stops the sweeper only when shutdown is set.
+/// A closed shutdown channel also stops the sweeper.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_sweeper_shutdown_rule(change, shutdown, result)))]
+pub fn trash_sweeper_stops<E>(change: Result<(), E>, shutdown: bool) -> bool {
+    change.is_err() || shutdown
+}

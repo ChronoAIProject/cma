@@ -398,6 +398,9 @@ items = [
     "workspace_trash_rules::reclaim_preparation",
     "workspace_trash_rules::trash_last_separator",
     "workspace_trash_rules::trash_log_operation",
+    "workspace_trash_rules::trash_sweep_count",
+    "workspace_trash_rules::trash_sweep_has_budget",
+    "workspace_trash_rules::trash_sweeper_stops",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -373,3 +373,3 @@
+ pub fn trash_sweeper_stops<E>(change: Result<(), E>, shutdown: bool) -> bool {
+-    change.is_err() || shutdown
++    change.is_err() && shutdown
+ }
