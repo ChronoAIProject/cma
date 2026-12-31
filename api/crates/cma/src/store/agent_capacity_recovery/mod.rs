@@ -69,7 +69,6 @@ pub(super) mod settlement {
     #[cfg(test)]
     use cma_core_store::agent_capacity_recovery::settlement;
     pub(in crate::store) use cma_core_store::agent_capacity_recovery::settlement::ClaimRequest;
-    use cma_core_store::agent_capacity_recovery::settlement::SettlementStore;
     use futures_util::future::BoxFuture;
     #[cfg(test)]
     use layer2_core::sandbox::agent_capacity_recovery::state::{
@@ -77,16 +76,14 @@ pub(super) mod settlement {
     };
     use layer2_core::{SandboxId, WorkspaceId};
 
-    impl SettlementStore for MongoSandboxStore {
-        // formal: no decision — Count with the shared reservations of the application.
-        fn live_agents<'a>(
-            &'a self,
-            sandbox: &'a SandboxId,
-            workspace: &'a WorkspaceId,
-            scope: &'a mut TransactionScope<'_>,
-        ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
-            Box::pin(StoreScope::live_agents(scope, self, sandbox, workspace))
-        }
+    // formal: no decision — Count with the shared reservations of the application.
+    pub(in crate::store) fn live_agents<'a>(
+        store: &'a MongoSandboxStore,
+        sandbox: &'a SandboxId,
+        workspace: &'a WorkspaceId,
+        scope: &'a mut TransactionScope<'_>,
+    ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
+        Box::pin(StoreScope::live_agents(scope, store, sandbox, workspace))
     }
 
     #[cfg(test)]
@@ -100,7 +97,16 @@ pub(super) mod settlement {
         scope: &mut TransactionScope<'_>,
     ) -> Result<RecoveryWork, TransactionLogError> {
         let store = authority::store(store);
-        settlement::complete(&store, authorized, claim, confirmation, now, scope).await
+        settlement::complete(
+            &store,
+            live_agents,
+            authorized,
+            claim,
+            confirmation,
+            now,
+            scope,
+        )
+        .await
     }
 }
 pub(super) mod source {

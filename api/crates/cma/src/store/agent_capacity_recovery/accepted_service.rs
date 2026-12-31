@@ -42,6 +42,7 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
         let authorized = accepted_authority::authorize(&self.0.store, request).await?;
         transactions::claim(
             &authority::store(&self.0.store),
+            settlement::live_agents,
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request,
@@ -61,6 +62,7 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
         let authorized = accepted_authority::authorize(&self.0.store, &claim.work.request).await?;
         transactions::complete(
             &authority::store(&self.0.store),
+            settlement::live_agents,
             &authorized,
             claim,
             confirmation,
@@ -77,6 +79,7 @@ impl AcceptedWork for DurableAcceptedWork<'_> {
         let authorized = accepted_authority::authorize(&self.0.store, &claim.work.request).await?;
         transactions::retry(
             &authority::store(&self.0.store),
+            settlement::live_agents,
             &authorized,
             claim,
             now,

@@ -44,16 +44,14 @@ use layer2_core::{
 pub mod rules;
 use rules::{claim_is_superseded, granted_lease, Lease};
 
-/// The writer of the application, which also counts the live Agents of a Workspace.
-pub trait SettlementStore: PublicationStore<Identity = TransactionIdentity> {
-    /// Count inside the caller's transaction, with every retained reservation.
-    fn live_agents<'a>(
-        &'a self,
-        sandbox: &'a SandboxId,
-        workspace: &'a WorkspaceId,
-        scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<u64, TransactionLogError>>;
-}
+/// Count the live Agents of a Workspace inside the caller's transaction, with every retained
+/// reservation. The application owns the count.
+pub type LiveAgents<S> = for<'a> fn(
+    &'a S,
+    &'a SandboxId,
+    &'a WorkspaceId,
+    &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<u64, TransactionLogError>>;
 
 pub struct ClaimRequest<'a> {
     pub authorized: &'a dyn RecoveryAuthority,
@@ -67,8 +65,9 @@ pub struct ClaimRequest<'a> {
 /// not cancel accepted work. Returned proposals grant no runtime authority until
 /// the caller establishes the exact transaction outcome.
 // formal: core — Return finished work as it is, supersede the work of an ended Agent and lease only other work. | Layer 2 recovery work | Capture the access and read the recorded work first. The domain grants the lease or keeps the work waiting. Also decided by agent_capacity_recovery::settlement::rules::claim_is_superseded, agent_capacity_recovery::settlement::rules::granted_lease, agent_access_requests::worker_rules::next_claim_revision. | agent_capacity_recovery::settlement_claim::recovery_claim_is_terminal
-pub async fn claim<S: SettlementStore>(
+pub async fn claim<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     input: ClaimRequest<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<ClaimOutcome, TransactionLogError> {
@@ -101,7 +100,7 @@ pub async fn claim<S: SettlementStore>(
             logs: &[],
             now: input.now,
         };
-        persist(store, scope, step).await?;
+        persist(store, live_agents, scope, step).await?;
         return Ok(ClaimOutcome::Terminal(Box::new(next_work)));
     }
     let claim = work
@@ -120,13 +119,14 @@ pub async fn claim<S: SettlementStore>(
         logs: &[],
         now: input.now,
     };
-    persist(store, scope, step).await?;
+    persist(store, live_agents, scope, step).await?;
     Ok(ClaimOutcome::Claimed(Box::new(claim)))
 }
 
 // formal: blocked — Complete the recorded work with its one log row. | Layer 2 recovery work | The domain decides the completion and the kind of the row, and every refusal of it is a conflict. The recorded work comes from read_work, and persist decides the write. | recovery_settlement::accepted_work_needs_its_recorded_result
-pub async fn complete<S: SettlementStore>(
+pub async fn complete<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     confirmation: &RecoveryConfirmation,
@@ -155,13 +155,14 @@ pub async fn complete<S: SettlementStore>(
         logs: &logs,
         now,
     };
-    persist(store, scope, step).await?;
+    persist(store, live_agents, scope, step).await?;
     Ok(next_work)
 }
 
 // formal: core — Give the lease back only for exactly the recorded work of this claim. | Layer 2 recovery work | The domain checks the current claim and sets the time of the next attempt. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn retry<S: SettlementStore>(
+pub async fn retry<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     now: &str,
@@ -196,12 +197,12 @@ pub async fn retry<S: SettlementStore>(
         logs: &[],
         now,
     };
-    persist(store, scope, step).await?;
+    persist(store, live_agents, scope, step).await?;
     Ok(next_work)
 }
 
 // formal: core — Accepted work without a recorded result is refused. | MongoDB driver | Read the verified result on the caller's transaction. | agent_capacity_recovery::accepted_authority::rules::recorded_result
-async fn read_work<S: SettlementStore>(
+async fn read_work<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
     request: &RecoveryRequest,
     current: &Agent,
@@ -235,8 +236,9 @@ pub struct Step<'a> {
 
 #[doc(hidden)]
 // formal: core — Write the step only from the segmented source and over exactly the recorded work. | MongoDB driver, BSON and SHA-256 | Fence the parents before the count, and ask the authority last before the single publication. Also decided by agent_capacity_recovery::settlement_quota::recovery_needs_live_slot, agent_capacity_recovery::settlement_quota::recovery_workspace_quota_refusal, agent_capacity_recovery::admission_source::recovery_settlement_source_ready, agent_log_segments::writer_commit::rules::publication_source. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn persist<S: SettlementStore>(
+pub async fn persist<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     scope: &mut TransactionScope<'_>,
     step: Step<'_>,
 ) -> Result<(), TransactionLogError> {
@@ -254,10 +256,8 @@ pub async fn persist<S: SettlementStore>(
     if recovery_needs_live_slot(context.agent.status, next.status) {
         // A snapshot predating another admission must lose the parent write
         // before counting. Acceptance of recovery did not reserve a live slot.
-        let live = store
-            .log
-            .live_agents(&context.sandbox.id, &context.workspace.id, scope)
-            .await?;
+        let (sandbox, workspace) = (&context.sandbox.id, &context.workspace.id);
+        let live = live_agents(store.log, sandbox, workspace, scope).await?;
         let limit = context.sandbox.limits.max_agents_per_workspace;
         if let Some(live) = recovery_workspace_quota_refusal(live, limit) {
             return Err(SandboxStoreError::AgentLimitReached { limit, live }.into());

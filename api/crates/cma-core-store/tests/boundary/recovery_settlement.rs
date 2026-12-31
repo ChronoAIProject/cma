@@ -89,20 +89,18 @@ fn the_next_agent_has_exactly_the_next_revision() {
 }
 
 /// The peer answers the count, so its place among the commands is visible.
-impl SettlementStore for PeerLog {
-    fn live_agents<'a>(
-        &'a self,
-        sandbox: &'a SandboxId,
-        workspace: &'a WorkspaceId,
-        scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
-        Box::pin(async move {
-            let counts = self.client().database("peer_fixture").collection(LIVE);
-            let filter = doc! {"sandbox": sandbox.as_str(), "workspace": workspace.as_str()};
-            let row: Document = scope.find_one(&counts, filter).await.unwrap().unwrap();
-            Ok(row.get_i64("live").unwrap() as u64)
-        })
-    }
+pub(super) fn live_agents<'a>(
+    log: &'a PeerLog,
+    sandbox: &'a SandboxId,
+    workspace: &'a WorkspaceId,
+    scope: &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
+    Box::pin(async move {
+        let counts = log.client().database("peer_fixture").collection(LIVE);
+        let filter = doc! {"sandbox": sandbox.as_str(), "workspace": workspace.as_str()};
+        let row: Document = scope.find_one(&counts, filter).await.unwrap().unwrap();
+        Ok(row.get_i64("live").unwrap() as u64)
+    })
 }
 
 /// A decision for one accepted request.
@@ -201,7 +199,7 @@ async fn refused(call: Call, accepted: RecoveryRequest) -> (TransactionLogError,
                 now: NOW,
                 expires_at: LATER,
             };
-            claim(&store, input, scope).await.err()
+            claim(&store, live_agents, input, scope).await.err()
         }
         Call::Complete => {
             let confirmation = RecoveryConfirmation {
@@ -210,11 +208,20 @@ async fn refused(call: Call, accepted: RecoveryRequest) -> (TransactionLogError,
                 authority_fence: 8,
                 native_state: ConfirmedNativeState::Idle,
             };
-            let done = complete(&store, authorized, &held, &confirmation, NOW, scope).await;
+            let done = complete(
+                &store,
+                live_agents,
+                authorized,
+                &held,
+                &confirmation,
+                NOW,
+                scope,
+            )
+            .await;
             done.err()
         }
         Call::Retry => {
-            let again = retry(&store, authorized, &held, NOW, LATER, scope).await;
+            let again = retry(&store, live_agents, authorized, &held, NOW, LATER, scope).await;
             again.err()
         }
     };
@@ -283,7 +290,7 @@ async fn step(next: AgentStatus, live: i64) -> (Result<(), TransactionLogError>,
         logs: &[],
         now: NOW,
     };
-    let answer = persist(&store, &mut scope, step).await;
+    let answer = persist(&store, live_agents, &mut scope, step).await;
     (answer, touched(&peer))
 }
 
