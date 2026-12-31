@@ -21,7 +21,7 @@ use cma_trigger::rules::{
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
     worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
     WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred, worker_sandbox_origin,
-    SandboxOriginView,
+    SandboxOriginView, SandboxProfileView, worker_sandbox_profile_matches,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -215,6 +215,41 @@ pub fn check_worker_sandbox_origin(
     assert(erased_publisher);
     let crossed = worker_sandbox_origin(SandboxOriginView::Trigger("foreign"), false, "original", true, None, None);
     assert(!crossed);
+}
+
+pub fn check_worker_sandbox_profile(expected: &SandboxProfileView, observed: &SandboxProfileView) {
+    let frozen = SandboxProfileView {
+        pin: LaunchProfilePin { id: "sbp_original", revision: 3, digest: "digest" },
+        cpu_millis: 1000,
+        memory_mib: 512,
+        runtime_image: None,
+        service_scopes: Vec::new(),
+        managed_model_access: true,
+        max_workspaces: 4,
+        max_agents_per_workspace: 2,
+        workspace_profiles: Vec::new(),
+        software_install_commands: Vec::new(),
+        environment_variables: Vec::new(),
+    };
+    let different_access = SandboxProfileView {
+        pin: LaunchProfilePin { id: "sbp_original", revision: 3, digest: "digest" },
+        cpu_millis: 1000,
+        memory_mib: 512,
+        runtime_image: None,
+        service_scopes: Vec::new(),
+        managed_model_access: false,
+        max_workspaces: 4,
+        max_agents_per_workspace: 2,
+        workspace_profiles: Vec::new(),
+        software_install_commands: Vec::new(),
+        environment_variables: Vec::new(),
+    };
+    let changed = worker_sandbox_profile_matches(&frozen, &different_access);
+    let matches = worker_sandbox_profile_matches(expected, observed);
+    assert(!changed && (matches ==> expected.managed_model_access == observed.managed_model_access)); // checks worker_sandbox_profile_result with check_worker_sandbox_profile in sandbox_profile_preserves_model_access_and_all_ordered_fields
+    let unchanged = worker_sandbox_profile_matches(&frozen, &frozen);
+    assert(unchanged);
+    assert(matches ==> expected.pin.revision == observed.pin.revision && expected.memory_mib == observed.memory_mib);
 }
 
 pub fn check_worker_service_repair_scope() {

@@ -2836,6 +2836,47 @@ fn sandbox_origin_requires_the_frozen_lane_and_original_launch() {
 }
 
 #[test]
+fn sandbox_profile_preserves_model_access_and_all_ordered_fields() {
+    let profile = || SandboxProfileView {
+        pin: LaunchProfilePin {
+            id: "sbp_original",
+            revision: 3,
+            digest: "digest",
+        },
+        cpu_millis: 1000,
+        memory_mib: 512,
+        runtime_image: None,
+        service_scopes: vec!["source-control", "package-store"],
+        managed_model_access: true,
+        max_workspaces: 4,
+        max_agents_per_workspace: 2,
+        workspace_profiles: vec![("wkp_first", 1), ("wkp_second", 2)],
+        software_install_commands: vec!["prepare", "install"],
+        environment_variables: vec![("FEATURE", "first"), ("DESTINATION", "second")],
+    };
+    let frozen = profile();
+    let mut observed = profile();
+    assert!(worker_sandbox_profile_matches(&frozen, &observed));
+    observed.managed_model_access = false;
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+    observed.managed_model_access = true;
+    observed.service_scopes.swap(0, 1);
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+    observed.service_scopes.swap(0, 1);
+    observed.workspace_profiles[1].1 += 1;
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+    observed.workspace_profiles[1].1 -= 1;
+    observed.software_install_commands.swap(0, 1);
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+    observed.software_install_commands.swap(0, 1);
+    observed.environment_variables[1].1 = "foreign";
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+    observed.environment_variables[1].1 = "second";
+    observed.runtime_image = Some("other");
+    assert!(!worker_sandbox_profile_matches(&frozen, &observed));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

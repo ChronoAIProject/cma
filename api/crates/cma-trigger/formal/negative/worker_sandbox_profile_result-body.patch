@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2558,3 +2558,2 @@
+         || expected.runtime_image != observed.runtime_image
+-        || expected.managed_model_access != observed.managed_model_access
+         || expected.max_workspaces != observed.max_workspaces

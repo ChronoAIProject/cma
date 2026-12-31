@@ -831,6 +831,39 @@ pub open spec fn worker_sandbox_origin_result(
     &&& lane && custody ==> allowed
 }
 
+pub open spec fn sandbox_environment_entry_matches(expected: (&str, &str), observed: (&str, &str)) -> bool {
+    expected.0@ == observed.0@ && expected.1@ == observed.1@
+}
+
+pub open spec fn ordered_sandbox_profile_text(expected: Seq<&str>, observed: Seq<&str>) -> bool {
+    expected.len() == observed.len()
+        && forall|i: int| 0 <= i < expected.len() ==> #[trigger] expected[i]@ == observed[i]@
+}
+
+pub open spec fn worker_sandbox_profile_result(
+    expected: &SandboxProfileView, observed: &SandboxProfileView, allowed: bool,
+) -> bool {
+    let child_profiles = expected.workspace_profiles@;
+    let actual_child_profiles = observed.workspace_profiles@;
+    let variables = expected.environment_variables@;
+    let actual_variables = observed.environment_variables@;
+    let same_settings = frozen_resource_pin_result(expected.pin, observed.pin, true, true)
+        && expected.cpu_millis == observed.cpu_millis
+        && expected.memory_mib == observed.memory_mib
+        && same_optional_resource(expected.runtime_image, observed.runtime_image)
+        && expected.max_workspaces == observed.max_workspaces
+        && expected.max_agents_per_workspace == observed.max_agents_per_workspace
+        && ordered_sandbox_profile_text(expected.service_scopes@, observed.service_scopes@)
+        && ordered_sandbox_profile_text(expected.software_install_commands@, observed.software_install_commands@)
+        && child_profiles.len() == actual_child_profiles.len()
+        && (forall|i: int| 0 <= i < child_profiles.len() ==> worker_workspace_agent_reference(#[trigger] child_profiles[i], actual_child_profiles[i]))
+        && variables.len() == actual_variables.len()
+        && (forall|i: int| 0 <= i < variables.len() ==> sandbox_environment_entry_matches(#[trigger] variables[i], actual_variables[i]));
+    let same_access = expected.managed_model_access == observed.managed_model_access;
+    &&& allowed ==> same_settings && same_access
+    &&& same_settings && same_access ==> allowed
+}
+
 pub open spec fn worker_service_repair_prefix(
     service: &str, required: Seq<&str>, end: int, found: Option<usize>,
 ) -> bool {

@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use layer2_core::profiles::{AgentProvider, ModelAccess, SandboxProfileContent};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{
     Sandbox, SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus,
@@ -10,12 +11,12 @@ use layer2_core::trigger_domain::{
 };
 
 use crate::rules::{
-    discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    worker_agent_readback, worker_discover_workspace, worker_sandbox_origin,
+    discovered_workspace_target, launch_resource_identity_matches, worker_agent_readback,
+    worker_discover_workspace, worker_sandbox_origin, worker_sandbox_profile_matches,
     worker_sandbox_read_deferred, worker_service_repair_allowed, worker_service_repair_observation,
     worker_wait_sandbox_progress, worker_workspace_origin, worker_workspace_profile_matches,
     DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, SandboxOriginView,
-    WaitSandboxProgress, WorkerServiceRepair, WorkerServiceStatus,
+    SandboxProfileView, WaitSandboxProgress, WorkerServiceRepair, WorkerServiceStatus,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -268,18 +269,23 @@ fn valid_sandbox(
             workspace: None,
             agent: None,
         },
-    ) && frozen_resource_pin_matches(
-        LaunchProfilePin {
-            id: profile.profile_id.as_str(),
-            revision: profile.revision,
-            digest: &profile.digest,
-        },
-        LaunchProfilePin {
-            id: sandbox.profile.id.as_str(),
-            revision: sandbox.profile.revision,
-            digest: &sandbox.profile.digest,
-        },
-        sandbox.profile.content == profile.content,
+    ) && worker_sandbox_profile_matches(
+        &sandbox_profile_view(
+            LaunchProfilePin {
+                id: profile.profile_id.as_str(),
+                revision: profile.revision,
+                digest: &profile.digest,
+            },
+            &profile.content,
+        ),
+        &sandbox_profile_view(
+            LaunchProfilePin {
+                id: sandbox.profile.id.as_str(),
+                revision: sandbox.profile.revision,
+                digest: &sandbox.profile.digest,
+            },
+            &sandbox.profile.content,
+        ),
     ) && worker_sandbox_origin(
         origin,
         reused,
@@ -294,6 +300,47 @@ fn valid_sandbox(
             .map(|inline| inline.machine_included),
         sandbox.trigger_machine_image(),
     )
+}
+
+// formal: no decision — Borrow all frozen fields and preserve the exact model access tag.
+fn sandbox_profile_view<'a>(
+    pin: LaunchProfilePin<'a>,
+    content: &'a SandboxProfileContent,
+) -> SandboxProfileView<'a> {
+    // A second Provider variant requires an explicit comparison in the view.
+    let AgentProvider::Codex = content.agent_provider;
+    SandboxProfileView {
+        pin,
+        cpu_millis: content.cpu_millis,
+        memory_mib: content.memory_mib,
+        runtime_image: content.runtime_image.as_deref(),
+        service_scopes: content
+            .service_scopes
+            .iter()
+            .map(|id| id.as_str())
+            .collect(),
+        managed_model_access: match content.model_access {
+            ModelAccess::ChronoaiManaged => true,
+            ModelAccess::OwnCredentials => false,
+        },
+        max_workspaces: content.max_workspaces,
+        max_agents_per_workspace: content.max_agents_per_workspace,
+        workspace_profiles: content
+            .workspace_profiles
+            .iter()
+            .map(|reference| (reference.id.as_str(), reference.revision))
+            .collect(),
+        software_install_commands: content
+            .software_install_commands
+            .iter()
+            .map(String::as_str)
+            .collect(),
+        environment_variables: content
+            .environment_variables
+            .iter()
+            .map(|variable| (variable.name.as_str(), variable.value.as_str()))
+            .collect(),
+    }
 }
 
 // formal: core — Use the original frozen nested profile references to decide rediscovery. | rules::worker_discover_workspace

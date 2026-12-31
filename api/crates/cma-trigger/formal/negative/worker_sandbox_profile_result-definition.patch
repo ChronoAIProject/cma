@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -862,3 +862,3 @@
+     let same_access = expected.managed_model_access == observed.managed_model_access;
+-    &&& allowed ==> same_settings && same_access
++    &&& allowed ==> same_settings
+     &&& same_settings && same_access ==> allowed

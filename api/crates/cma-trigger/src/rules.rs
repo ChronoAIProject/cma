@@ -2529,6 +2529,74 @@ pub fn worker_sandbox_origin(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SandboxProfileView<'a> {
+    pub pin: LaunchProfilePin<'a>,
+    pub cpu_millis: u32,
+    pub memory_mib: u32,
+    pub runtime_image: Option<&'a str>,
+    pub service_scopes: Vec<&'a str>,
+    pub managed_model_access: bool,
+    pub max_workspaces: u8,
+    pub max_agents_per_workspace: u8,
+    pub workspace_profiles: Vec<(&'a str, u32)>,
+    pub software_install_commands: Vec<&'a str>,
+    pub environment_variables: Vec<(&'a str, &'a str)>,
+}
+
+// Rule — A Sandbox must retain the frozen profile pin and every original setting, including ordered scopes, child profiles, commands and environment.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_sandbox_profile_result(expected, observed, allowed)))]
+pub fn worker_sandbox_profile_matches(
+    expected: &SandboxProfileView<'_>,
+    observed: &SandboxProfileView<'_>,
+) -> bool {
+    if expected.pin.id != observed.pin.id
+        || expected.pin.revision != observed.pin.revision
+        || expected.pin.digest != observed.pin.digest
+        || expected.cpu_millis != observed.cpu_millis
+        || expected.memory_mib != observed.memory_mib
+        || expected.runtime_image != observed.runtime_image
+        || expected.managed_model_access != observed.managed_model_access
+        || expected.max_workspaces != observed.max_workspaces
+        || expected.max_agents_per_workspace != observed.max_agents_per_workspace
+        || expected.workspace_profiles.len() != observed.workspace_profiles.len()
+        || expected.environment_variables.len() != observed.environment_variables.len()
+        || !matching_requirement_ids(&expected.service_scopes, &observed.service_scopes)
+        || !matching_requirement_ids(&expected.software_install_commands, &observed.software_install_commands)
+    {
+        return false;
+    }
+    let mut workspace = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant workspace <= expected.workspace_profiles.len(),
+            expected.workspace_profiles.len() == observed.workspace_profiles.len(),
+            forall|i: int| 0 <= i < workspace ==> worker_workspace_agent_reference(#[trigger] expected.workspace_profiles@[i], observed.workspace_profiles@[i]),
+        decreases expected.workspace_profiles.len() - workspace,
+    ))]
+    while workspace < expected.workspace_profiles.len() {
+        if !worker_profile_reference_matches(expected.workspace_profiles[workspace], observed.workspace_profiles[workspace]) {
+            return false;
+        }
+        workspace += 1;
+    }
+    let mut variable = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant variable <= expected.environment_variables.len(),
+            expected.environment_variables.len() == observed.environment_variables.len(),
+            forall|i: int| 0 <= i < variable ==> sandbox_environment_entry_matches(#[trigger] expected.environment_variables@[i], observed.environment_variables@[i]),
+        decreases expected.environment_variables.len() - variable,
+    ))]
+    while variable < expected.environment_variables.len() {
+        let (name, value) = expected.environment_variables[variable];
+        let (observed_name, observed_value) = observed.environment_variables[variable];
+        if name != observed_name || value != observed_value {
+            return false;
+        }
+        variable += 1;
+    }
+    true
+}
+
 // Rule — The service reported by the Sandbox must appear exactly once in the Launch requirements.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_service_repair_scope_result(service, required, allowed)))]
 pub fn worker_service_repair_allowed(service: &str, required: &[&str]) -> bool {
