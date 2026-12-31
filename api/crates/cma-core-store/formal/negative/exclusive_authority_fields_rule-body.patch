@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules.rs
+@@ -255,3 +255,3 @@
+     ExclusiveAuthorityFields {
+-        sandbox,
++        sandbox: runtime,
+         session,

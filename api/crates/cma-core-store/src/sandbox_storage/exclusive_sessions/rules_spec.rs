@@ -134,6 +134,17 @@ verus! {
         }
     }
 
+    pub open spec fn exclusive_authority_fields_rule(
+        sandbox: &str, session: &str, runtime: &str, boot: Option<&str>,
+        evidence: ExclusiveClaimEvidence, fields: ExclusiveAuthorityFields,
+    ) -> bool {
+        &&& fields.sandbox == sandbox
+        &&& fields.session == session
+        &&& fields.runtime == runtime
+        &&& fields.boot == boot
+        &&& fields.evidence == evidence
+    }
+
     pub open spec fn exclusive_renewal_write_rule<T>(
         authority: T, previous_expiry: i64, now: &str, issued: i64, expires: i64, expiry_text: &str,
         plan: ExclusiveRenewalWrite<T>,

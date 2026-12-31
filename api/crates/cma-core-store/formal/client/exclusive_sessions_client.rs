@@ -208,6 +208,27 @@ verus! {
         assert(correct); // checks exclusive_claim_evidence_rule with exclusive_sessions_client::linked_exclusive_claim_evidence in exclusive_sessions::desktop_claim_rejects_the_epoch_before_observing_the_clock
     }
 
+    pub fn linked_exclusive_authority_fields(
+        sandbox: &str, session: &str, runtime: &str, boot: Option<&str>,
+        epoch: u64, issued: i64, expires: i64,
+    ) {
+        let fields = exclusive_authority_fields(sandbox, session, runtime, boot, ExclusiveClaimEvidence {
+            epoch, issued_at_ms: issued, expires_at_ms: expires,
+        });
+        let literal = exclusive_authority_fields("sandbox", "session", "runtime", None, ExclusiveClaimEvidence {
+            epoch: 7, issued_at_ms: 80_019, expires_at_ms: 95_000,
+        });
+        let ghost exact = fields.sandbox@ == sandbox@ && fields.session@ == session@
+            && fields.runtime@ == runtime@ && fields.boot == boot
+            && fields.evidence.epoch == epoch && fields.evidence.issued_at_ms == issued
+            && fields.evidence.expires_at_ms == expires
+            && literal.sandbox@ == "sandbox"@ && literal.session@ == "session"@
+            && literal.runtime@ == "runtime"@ && literal.boot is None
+            && literal.evidence.epoch == 7 && literal.evidence.issued_at_ms == 80_019
+            && literal.evidence.expires_at_ms == 95_000;
+        assert(exact); // checks exclusive_authority_fields_rule with exclusive_sessions_client::linked_exclusive_authority_fields in exclusive_sessions::desktop_authority_preserves_request_fields_and_parent_evidence
+    }
+
     pub fn linked_exclusive_renewal_write(previous: u32, previous_expiry: i64, now: &str) {
         let plan = exclusive_renewal_write(previous, previous_expiry, now, 90_017, 105_000, "new");
         let ghost exact =

@@ -14,11 +14,12 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
-    exclusive_fresh_write, exclusive_parent_result, exclusive_parent_write,
-    exclusive_reclaim_query, exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
-    exclusive_retained_row, exclusive_stamp_millis, ExclusiveAdmission,
-    ExclusiveClaimEvidenceError, ExclusiveParentError, ExclusiveReclaim, ParentFence,
+    exclusive_admission, exclusive_authority_fields, exclusive_authority_filter,
+    exclusive_claim_evidence, exclusive_fresh_write, exclusive_parent_result,
+    exclusive_parent_write, exclusive_reclaim_query, exclusive_release_result, exclusive_renewal,
+    exclusive_renewal_write, exclusive_retained_row, exclusive_stamp_millis, ExclusiveAdmission,
+    ExclusiveClaimEvidence, ExclusiveClaimEvidenceError, ExclusiveParentError, ExclusiveReclaim,
+    ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -67,28 +68,20 @@ impl CoreStore {
                 ExclusiveClaimEvidenceError::Clock => unavailable(),
             })
         })?;
-        let (epoch, issued_at_ms, expires_at_ms) = (
-            evidence.epoch,
-            evidence.issued_at_ms,
-            evidence.expires_at_ms,
-        );
-        let authority = DesktopOwnership {
-            sandbox_id: request.sandbox_id.to_string(),
-            session_id: request.session_id.clone(),
-            runtime_id: request.runtime.runtime_id.clone(),
-            boot_id: request.runtime.boot_id.clone(),
-            epoch,
-            issued_at_ms,
-            expires_at_ms,
-        };
+        let authority = claim_authority(request, evidence);
         authority
             .validate()
             .map_err(|_| ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
-        let now = stamp(issued_at_ms);
-        let expiry = stamp(expires_at_ms);
+        let now = stamp(authority.issued_at_ms);
+        let expiry = stamp(authority.expires_at_ms);
         if let Some(previous) = previous {
-            let (filter, update) =
-                renewal_documents(previous, &now, issued_at_ms, expires_at_ms, &expiry);
+            let (filter, update) = renewal_documents(
+                previous,
+                &now,
+                authority.issued_at_ms,
+                authority.expires_at_ms,
+                &expiry,
+            );
             let changed = self
                 .sandbox_sessions()
                 .update_one(filter, update)
@@ -176,6 +169,29 @@ impl CoreStore {
             .write_concern(mongodb::options::WriteConcern::majority())
             .await;
         exclusive_release_result(observed, unavailable)
+    }
+}
+
+// formal: core — Construct the ownership record from the actual request and parent evidence. | Wire ownership record | Preserve each original identifier, epoch and signed timestamp. | sandbox_storage::exclusive_sessions::rules::exclusive_authority_fields
+pub fn claim_authority(
+    request: &DesktopSessionRequest,
+    evidence: ExclusiveClaimEvidence,
+) -> DesktopOwnership {
+    let fields = exclusive_authority_fields(
+        request.sandbox_id.as_str(),
+        &request.session_id,
+        &request.runtime.runtime_id,
+        request.runtime.boot_id.as_deref(),
+        evidence,
+    );
+    DesktopOwnership {
+        sandbox_id: fields.sandbox.to_owned(),
+        session_id: fields.session.to_owned(),
+        runtime_id: fields.runtime.to_owned(),
+        boot_id: fields.boot.map(str::to_owned),
+        epoch: fields.evidence.epoch,
+        issued_at_ms: fields.evidence.issued_at_ms,
+        expires_at_ms: fields.evidence.expires_at_ms,
     }
 }
 

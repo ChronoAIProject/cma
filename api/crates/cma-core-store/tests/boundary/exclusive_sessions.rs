@@ -239,6 +239,47 @@ fn desktop_claim_rejects_the_epoch_before_observing_the_clock() {
 }
 
 #[test]
+fn desktop_authority_preserves_request_fields_and_parent_evidence() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::{
+        claim_authority, rules::ExclusiveClaimEvidence,
+    };
+    use layer2_core::sandbox::{store::DesktopSessionRequest, RuntimeBinding};
+    use layer2_core::SandboxId;
+
+    let request = DesktopSessionRequest {
+        sandbox_id: SandboxId("sandbox".into()),
+        session_id: "session".into(),
+        runtime: RuntimeBinding {
+            boot_id: Some("boot".into()),
+            runtime_id: "runtime".into(),
+            runtime_version: "version".into(),
+            provision_generation: Some(4),
+            bound_at: "1970-01-01T00:00:00Z".into(),
+        },
+    };
+    let authority = claim_authority(
+        &request,
+        ExclusiveClaimEvidence {
+            epoch: 7,
+            issued_at_ms: 80_019,
+            expires_at_ms: 95_000,
+        },
+    );
+    assert_eq!(authority.sandbox_id, "sandbox");
+    assert_eq!(authority.session_id, "session");
+    assert_eq!(authority.runtime_id, "runtime");
+    assert_eq!(authority.boot_id.as_deref(), Some("boot"));
+    assert_eq!(
+        (
+            authority.epoch,
+            authority.issued_at_ms,
+            authority.expires_at_ms
+        ),
+        (7, 80_019, 95_000)
+    );
+}
+
+#[test]
 fn renewal_filters_by_original_expiry_and_writes_the_new_clock() {
     use cma_core_store::sandbox_storage::exclusive_sessions::renewal_documents;
     use layer3_adapter::DesktopOwnership;

@@ -234,6 +234,33 @@ pub struct ExclusiveClaimEvidence {
     pub expires_at_ms: i64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveAuthorityFields<'a> {
+    pub sandbox: &'a str,
+    pub session: &'a str,
+    pub runtime: &'a str,
+    pub boot: Option<&'a str>,
+    pub evidence: ExclusiveClaimEvidence,
+}
+
+/// Keep exactly the request's identities and the same parent row's claim evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures exclusive_authority_fields_rule(sandbox, session, runtime, boot, evidence, fields)))]
+pub fn exclusive_authority_fields<'a>(
+    sandbox: &'a str,
+    session: &'a str,
+    runtime: &'a str,
+    boot: Option<&'a str>,
+    evidence: ExclusiveClaimEvidence,
+) -> ExclusiveAuthorityFields<'a> {
+    ExclusiveAuthorityFields {
+        sandbox,
+        session,
+        runtime,
+        boot,
+        evidence,
+    }
+}
+
 /// Check the retained epoch before sampling the parent row's clock.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires (retained_epoch matches Some(value) && value >= 0) ==> clock.requires(()),
