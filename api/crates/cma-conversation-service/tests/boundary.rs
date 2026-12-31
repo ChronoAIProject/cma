@@ -3196,3 +3196,6 @@ mod file_identity;
 
 #[path = "boundary/relay_diagnostic_policy.rs"]
 mod relay_diagnostic_policy;
+
+#[path = "boundary/relay_diagnostics.rs"]
+mod relay_diagnostics;

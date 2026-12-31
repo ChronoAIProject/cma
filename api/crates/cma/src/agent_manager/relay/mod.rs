@@ -123,6 +123,7 @@ mod file_identity;
 use cma_conversation_service::forward;
 mod http;
 mod live;
+#[path = "relay_diagnostics_port.rs"]
 mod relay_diagnostics;
 #[cfg(test)]
 pub(crate) use live::admitted_observation;
@@ -640,7 +641,7 @@ impl Relay {
             },
             |proof| {
                 if let Some(mut diagnostic) =
-                    relay_diagnostics::RelayDiagnostic::from_request(request)
+                    relay_diagnostics::from_request(request)
                 {
                     diagnostic.correlate_hop(proof);
                     diagnostic.record(Refusal::AdmissionClosed);

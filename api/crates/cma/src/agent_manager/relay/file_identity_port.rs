@@ -80,7 +80,7 @@ pub(super) async fn receive(
         return StatusCode::FORBIDDEN.into_response();
     }
     let mut request = Request::from_parts(parts, Body::empty());
-    let mut diagnostic = RelayDiagnostic::from_request(&request);
+    let mut diagnostic = relay_diagnostics::from_request(&request);
     let (verified, membership) = match relay
         .verify_peer(&request, &[], &id, diagnostic.as_mut())
         .await

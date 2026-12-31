@@ -1,17 +1,24 @@
+//! Relay diagnostics with opaque request and hop correlation.
+
+use crate::relay_diagnostic_policy::{
+    diagnostic_authorization, diagnostic_file_label, diagnostic_live_id, diagnostic_peer_surface,
+    diagnostic_request_version, internal_diagnostic_surface, public_diagnostic_surface,
+    relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
+};
 use axum::extract::Request;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use cma_conversation_service::relay_diagnostic_policy::{
-    diagnostic_authorization, diagnostic_file_label, diagnostic_live_id, diagnostic_peer_surface,
-    diagnostic_request_version, internal_diagnostic_surface, peer_write_operation,
-    public_diagnostic_surface, relay_diagnostic_target, DiagnosticSurface, InternalDiagnostic,
-};
-use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("relay_diagnostics_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+pub enum Refusal {
     AdmissionClosed,
     CoordinatorNotReady,
     AuthorizationUnavailable,
@@ -39,14 +46,18 @@ pub(super) enum Refusal {
 }
 
 impl Refusal {
-    pub(super) const fn authority_check(self) -> Option<&'static str> {
+    // Rule — Only a changed authority carries its exact authority check label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures diagnostic_refusal_authority_rule(self, label)))]
+    pub fn authority_check(self) -> Option<&'static str> {
         match self {
             Self::AuthorityChanged(check) => Some(check.as_str()),
             _ => None,
         }
     }
 
-    pub(super) const fn as_str(self) -> &'static str {
+    // Rule — Each typed refusal has one established diagnostic label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures diagnostic_refusal_label_rule(self, label)))]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::AdmissionClosed => "admission_closed",
             Self::CoordinatorNotReady => "coordinator_not_ready",
@@ -76,8 +87,9 @@ impl Refusal {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum AuthorityCheck {
+pub enum AuthorityCheck {
     FilePreviewIdentity,
     VerifiedFileOwner,
     ControlDestination,
@@ -94,7 +106,9 @@ pub(super) enum AuthorityCheck {
 }
 
 impl AuthorityCheck {
-    const fn as_str(self) -> &'static str {
+    // Rule — Each typed authority check has its own established diagnostic label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures diagnostic_authority_label_rule(self, label)))]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::FilePreviewIdentity => "file_preview_identity",
             Self::VerifiedFileOwner => "verified_file_owner",
@@ -113,17 +127,20 @@ impl AuthorityCheck {
     }
 }
 
-type Surface = DiagnosticSurface<uuid::Uuid>;
+pub type Surface = DiagnosticSurface<uuid::Uuid>;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub(super) enum RecoveryTrigger {
+pub enum RecoveryTrigger {
     PeerConnectionFailed,
     PeerOwnerHandoff,
     VerifiedWriteNotEntered,
 }
 
 impl RecoveryTrigger {
-    const fn as_str(self) -> &'static str {
+    // Rule — Every recovery trigger has its own established diagnostic label.
+    #[cfg_attr(verus_keep_ghost, verus_spec(label => ensures diagnostic_recovery_trigger_rule(self, label)))]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::PeerConnectionFailed => "peer_connection_failed",
             Self::PeerOwnerHandoff => "peer_owner_handoff",
@@ -132,23 +149,26 @@ impl RecoveryTrigger {
     }
 }
 
-pub(super) struct RelayDiagnostic {
+pub struct RelayDiagnostic {
     surface: Surface,
     request_hash: Arc<str>,
     hop_hash: Option<String>,
 }
 
-pub(super) fn peer_live_request_id(headers: &HeaderMap) -> Option<uuid::Uuid> {
-    layer1_public::rest::request_id_from_headers(headers)
-        .and_then(|value| uuid::Uuid::parse_str(value).ok())
+// formal: core — Use the caller's unambiguous request identifier and keep the exact parsed version 4 UUID. | relay_diagnostic_policy::diagnostic_request_version
+pub fn parse_peer_live_request_id(value: &str) -> Option<uuid::Uuid> {
+    uuid::Uuid::parse_str(value)
+        .ok()
         .filter(|id| diagnostic_request_version(id.get_version_num()))
 }
 
-pub(super) fn peer_live_request_hash(request_id: uuid::Uuid) -> String {
+// formal: no decision — Hash the canonical UUID text using the original digest format.
+pub fn peer_live_request_hash(request_id: uuid::Uuid) -> String {
     format!("{:x}", Sha256::digest(request_id.to_string()))
 }
 
-pub(super) fn record_peer_live_response(
+// formal: core — Emit the original peer diagnostic with its checked refusal label and opaque request hash. | relay_diagnostics::Refusal::as_str
+pub fn record_peer_live_response(
     request_id: uuid::Uuid,
     side: &'static str,
     status: StatusCode,
@@ -168,7 +188,8 @@ pub(super) fn record_peer_live_response(
     );
 }
 
-pub(super) fn peer_live_refusal(
+// formal: core — Record the original refusal only on the checked peer diagnostic surfaces. | relay_diagnostic_policy::diagnostic_peer_surface
+pub fn peer_live_refusal(
     diagnostic: Option<&RelayDiagnostic>,
     reason: Refusal,
     response: Response,
@@ -179,27 +200,13 @@ pub(super) fn peer_live_refusal(
     response
 }
 
-pub(super) fn peer_live_forbidden(
-    diagnostic: Option<&RelayDiagnostic>,
-    reason: Refusal,
-) -> Response {
+// formal: core — Supply the fixed forbidden response to the existing peer diagnostic path. | relay_diagnostic_policy::diagnostic_peer_surface
+pub fn peer_live_forbidden(diagnostic: Option<&RelayDiagnostic>, reason: Refusal) -> Response {
     peer_live_refusal(diagnostic, reason, StatusCode::FORBIDDEN.into_response())
 }
 
-pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
-    let Some(operation) = peer_write_operation(
-        request
-            .extensions()
-            .get::<super::http::VerifiedPeer>()
-            .is_some(),
-        request.method().as_str(),
-        request.uri().path().as_bytes(),
-    ) else {
-        return;
-    };
-    let Some(request_id) = layer1_public::rest::request_id_from_headers(request.headers()) else {
-        return;
-    };
+// formal: no decision — Emit the original peer write event using the supplied qualified operation and opaque request hash.
+pub fn record_peer_write(operation: &'static str, request_id: &str, epoch: u64) {
     // A random request UUID can be correlated across the trusted relay hop
     // without exposing client-provided identifiers, resource IDs or payloads.
     if !uuid::Uuid::parse_str(request_id)
@@ -218,11 +225,31 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
 }
 
 impl RelayDiagnostic {
-    pub(super) fn peer_live_id(&self) -> Option<uuid::Uuid> {
+    // formal: no decision — Keep the supplied surface and request hash with no hop hash yet.
+    pub fn new(surface: Surface, request_hash: Arc<str>) -> Self {
+        Self {
+            surface,
+            request_hash,
+            hop_hash: None,
+        }
+    }
+
+    // formal: no decision — Borrow the existing opaque hop hash.
+    pub fn hop_hash(&self) -> Option<&str> {
+        self.hop_hash.as_deref()
+    }
+
+    // formal: core — Keep the exact identifier on the peer-live surface. | relay_diagnostic_policy::diagnostic_live_id
+    pub fn peer_live_id(&self) -> Option<uuid::Uuid> {
         diagnostic_live_id(self.surface)
     }
 
-    pub(super) fn from_request(request: &Request) -> Option<Self> {
+    // formal: core — Use the original method and path and read the qualified request ID only on the live peer route. | relay_diagnostic_policy::internal_diagnostic_surface
+    pub fn from_request(
+        request: &Request,
+        peer_live_request_id: impl FnOnce(&HeaderMap) -> Option<uuid::Uuid>,
+        request_hash: impl FnOnce() -> Arc<str>,
+    ) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
         let surface = match internal_diagnostic_surface(method.as_str(), path.as_bytes()) {
             Some(InternalDiagnostic::Live) => {
@@ -237,26 +264,25 @@ impl RelayDiagnostic {
                 public_diagnostic_surface(method.as_str(), operation)?
             }
         };
-        Some(Self {
-            surface,
-            request_hash: DiagnosticContext::current().request_hash,
-            hop_hash: None,
-        })
+        Some(Self::new(surface, request_hash()))
     }
 
     /// The per-process request hashes differ. The authenticated hop is a
     /// shared correlation input. Never record the hop proof itself.
-    pub(super) fn correlate_hop(&mut self, proof: &[u8]) {
+    // formal: core — Only an ordinary diagnostic records the opaque hash of the supplied proof. | relay_diagnostic_policy::diagnostic_peer_surface
+    pub fn correlate_hop(&mut self, proof: &[u8]) {
         if !diagnostic_peer_surface(self.surface) {
             self.hop_hash = Some(format!("{:x}", Sha256::digest(proof)));
         }
     }
 
-    pub(super) fn record(&self, reason: Refusal) {
+    // formal: core — Use the established unavailable status for this refusal. | relay_diagnostic_policy::relay_diagnostic_target
+    pub fn record(&self, reason: Refusal) {
         self.record_status(reason, StatusCode::SERVICE_UNAVAILABLE);
     }
 
-    pub(super) fn record_control_response(&self, response: &Response) {
+    // formal: core — Read the retained refusal only on the qualified unavailable control response. | relay_diagnostic_policy::relay_diagnostic_target
+    pub fn record_control_response(&self, response: &Response) {
         if matches!(
             relay_diagnostic_target(self.surface, response.status().as_u16()),
             Some(Surface::PeerControl)
@@ -267,13 +293,15 @@ impl RelayDiagnostic {
         }
     }
 
-    pub(super) fn record_authorization_unavailable(&self) {
+    // formal: core — Emit the fixed refusal only on the checked diagnostic surfaces. | relay_diagnostic_policy::diagnostic_authorization
+    pub fn record_authorization_unavailable(&self) {
         if diagnostic_authorization(self.surface) {
             self.record(Refusal::AuthorizationUnavailable);
         }
     }
 
-    pub(super) fn record_status(&self, reason: Refusal, status: StatusCode) {
+    // formal: core — Emit exactly the log selected for the original surface and status. | relay_diagnostic_policy::relay_diagnostic_target
+    pub fn record_status(&self, reason: Refusal, status: StatusCode) {
         match relay_diagnostic_target(self.surface, status.as_u16()) {
             None => {}
             Some(Surface::PeerLive(id)) => record_peer_live_response(id, "owner", status, reason),
@@ -326,10 +354,9 @@ impl RelayDiagnostic {
         }
     }
 
-    pub(super) fn recovery(&self, trigger: RecoveryTrigger, status: Option<StatusCode>) {
-        let outcome = cma_conversation_service::relay_diagnostic_policy::relay_recovery_outcome(
-            status.map(|status| status.as_u16()),
-        );
+    // formal: core — Keep the actual status and record its checked recovery outcome. | relay_diagnostic_policy::relay_recovery_outcome
+    pub fn recovery(&self, trigger: RecoveryTrigger, status: Option<StatusCode>) {
+        let outcome = relay_recovery_outcome(status.map(|status| status.as_u16()));
         tracing::info!(
             target: "cma::agent_manager::file_relay",
             parent: None,
@@ -343,6 +370,3 @@ impl RelayDiagnostic {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

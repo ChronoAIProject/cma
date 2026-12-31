@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics.rs
++++ b/src/relay_diagnostics.rs
+@@ -52,3 +52,3 @@
+         match self {
+-            Self::AuthorityChanged(check) => Some(check.as_str()),
++            Self::AuthorityChanged(_) => None,
+             _ => None,

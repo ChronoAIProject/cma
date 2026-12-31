@@ -166,3 +166,6 @@ pub mod poke_outbound_policy;
 
 /// Diagnostic labels for the relay recovery status.
 pub mod relay_diagnostic_policy;
+
+/// Opaque relay diagnostics and refusal labels.
+pub mod relay_diagnostics;

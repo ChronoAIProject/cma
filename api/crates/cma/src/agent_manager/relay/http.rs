@@ -56,7 +56,7 @@ async fn route_request_inner(
     let file_read = !private && file_read::eligible(request.uri().path(), request.method());
     let cancellation = queued_cancellation::agent_id(&request);
     let is_cancellation = cancellation.is_some();
-    let mut diagnostic = RelayDiagnostic::from_request(&request);
+    let mut diagnostic = relay_diagnostics::from_request(&request);
     if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
         return queued_cancellation::try_local(
             &CancellationTransport(&relay),

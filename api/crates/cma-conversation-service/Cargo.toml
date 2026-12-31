@@ -28,9 +28,9 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
-uuid = { workspace = true }
 layer2-core = { workspace = true, features = ["test-support"] }
 layer3-adapter = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
@@ -45,6 +45,79 @@ side = "agent-manager"
 layer = "helper"
 role = "service"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record relay failures with typed status and opaque request correlation."
+items = [
+    "relay_diagnostics",
+    "relay_diagnostics::Refusal",
+    "relay_diagnostics::Refusal::AdmissionClosed",
+    "relay_diagnostics::Refusal::CoordinatorNotReady",
+    "relay_diagnostics::Refusal::AuthorizationUnavailable",
+    "relay_diagnostics::Refusal::MembershipUnavailable",
+    "relay_diagnostics::Refusal::OwnerLookupUnavailable",
+    "relay_diagnostics::Refusal::OwnerMissing",
+    "relay_diagnostics::Refusal::OwnerMemberUnavailable",
+    "relay_diagnostics::Refusal::AuthorityChanged",
+    "relay_diagnostics::Refusal::PeerSignature",
+    "relay_diagnostics::Refusal::PeerTransport",
+    "relay_diagnostics::Refusal::PeerResponse",
+    "relay_diagnostics::Refusal::HandoffRecoveryDeadline",
+    "relay_diagnostics::Refusal::ObserverSlotsExhausted",
+    "relay_diagnostics::Refusal::BodyBudgetExhausted",
+    "relay_diagnostics::Refusal::BodyTooLarge",
+    "relay_diagnostics::Refusal::InvalidAgent",
+    "relay_diagnostics::Refusal::PeerProofMissing",
+    "relay_diagnostics::Refusal::OwnerNotLocal",
+    "relay_diagnostics::Refusal::ExecutionAuthorityMissing",
+    "relay_diagnostics::Refusal::LiveUpdatesUnavailable",
+    "relay_diagnostics::Refusal::ControlTransportMissing",
+    "relay_diagnostics::Refusal::ControlBindingUnavailable",
+    "relay_diagnostics::Refusal::ControlExchangeFailed",
+    "relay_diagnostics::Refusal::ControlExchangeDeadline",
+    "relay_diagnostics::AuthorityCheck",
+    "relay_diagnostics::AuthorityCheck::FilePreviewIdentity",
+    "relay_diagnostics::AuthorityCheck::VerifiedFileOwner",
+    "relay_diagnostics::AuthorityCheck::ControlDestination",
+    "relay_diagnostics::AuthorityCheck::ControlLineage",
+    "relay_diagnostics::AuthorityCheck::SignedReceiver",
+    "relay_diagnostics::AuthorityCheck::LeaseDeadline",
+    "relay_diagnostics::AuthorityCheck::LocalAcquireError",
+    "relay_diagnostics::AuthorityCheck::LocalAuthorityUnavailable",
+    "relay_diagnostics::AuthorityCheck::ResolvedAuthorityCurrent",
+    "relay_diagnostics::AuthorityCheck::ResolvedOwnerToken",
+    "relay_diagnostics::AuthorityCheck::SignedOwnerToken",
+    "relay_diagnostics::AuthorityCheck::ExecutionGuard",
+    "relay_diagnostics::AuthorityCheck::ExecutionAgent",
+    "relay_diagnostics::RecoveryTrigger",
+    "relay_diagnostics::RecoveryTrigger::PeerConnectionFailed",
+    "relay_diagnostics::RecoveryTrigger::PeerOwnerHandoff",
+    "relay_diagnostics::RecoveryTrigger::VerifiedWriteNotEntered",
+    "relay_diagnostics::Refusal::AuthorityChanged::0",
+    "relay_diagnostics::Refusal::authority_check",
+    "relay_diagnostics::Refusal::as_str",
+    "relay_diagnostics::AuthorityCheck::as_str",
+    "relay_diagnostics::RecoveryTrigger::as_str",
+    "relay_diagnostics::Surface",
+    "relay_diagnostics::RelayDiagnostic",
+    "relay_diagnostics::parse_peer_live_request_id",
+    "relay_diagnostics::peer_live_request_hash",
+    "relay_diagnostics::record_peer_live_response",
+    "relay_diagnostics::peer_live_refusal",
+    "relay_diagnostics::peer_live_forbidden",
+    "relay_diagnostics::record_peer_write",
+    "relay_diagnostics::RelayDiagnostic::new",
+    "relay_diagnostics::RelayDiagnostic::hop_hash",
+    "relay_diagnostics::RelayDiagnostic::peer_live_id",
+    "relay_diagnostics::RelayDiagnostic::from_request",
+    "relay_diagnostics::RelayDiagnostic::correlate_hop",
+    "relay_diagnostics::RelayDiagnostic::record",
+    "relay_diagnostics::RelayDiagnostic::record_control_response",
+    "relay_diagnostics::RelayDiagnostic::record_authorization_unavailable",
+    "relay_diagnostics::RelayDiagnostic::record_status",
+    "relay_diagnostics::RelayDiagnostic::recovery",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

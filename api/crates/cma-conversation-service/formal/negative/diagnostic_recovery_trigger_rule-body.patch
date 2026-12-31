@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostics.rs
++++ b/src/relay_diagnostics.rs
+@@ -145,3 +145,3 @@
+             Self::PeerConnectionFailed => "peer_connection_failed",
+-            Self::PeerOwnerHandoff => "peer_owner_handoff",
++            Self::PeerOwnerHandoff => "peer_connection_failed",
+             Self::VerifiedWriteNotEntered => "verified_write_not_entered",
