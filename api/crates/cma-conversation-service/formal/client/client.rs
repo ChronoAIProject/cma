@@ -33,6 +33,7 @@ include!("upload_intent_client.rs");
 include!("upload_policy_client.rs");
 
 include!("reconcile_folds_client.rs");
+include!("resource_participant_route_client.rs");
 
 mod first_message_client;
 mod operation_parent_client;

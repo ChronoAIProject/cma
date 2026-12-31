@@ -1,7 +1,6 @@
 //! Drive retained revocations through exact participant evidence. Production
 //! composition requires qualified receiver and transport audience producers.
 
-mod participants;
 mod reconciliation;
 mod revocations;
 #[cfg_attr(
@@ -12,6 +11,7 @@ mod sweep;
 
 use std::sync::Arc;
 
+use cma_conversation_service::resource_participants as participants;
 use layer2_core::resource_access::execution::{
     ExecutionError, ExecutionResult, ResourceExecutionStore, RevocationPhaseV1, MAX_PAGE_MEMBERS,
 };

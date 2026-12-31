@@ -1,74 +1,68 @@
-use super::*;
-use layer2_core::resource_access::execution::{MemberCompletionV1, ResourceReleaseGate};
+//! Resolve revocation operations against the original authenticated participant.
+
+use std::sync::Arc;
+
+use layer2_core::resource_access::execution::{
+    BarrierReceiptV1, BarrierRequestV1, ExecutionError, ExecutionResult, MemberCompletionV1,
+    MemberKey, ReceiverKey, ResourceReleaseGate, RuntimeExecutionControl,
+};
+
+use crate::resource_participant_route::{
+    participant_control_route, ParticipantControl, ParticipantKind,
+};
 
 /// Resolve cancellation authority for the original audience, including its
 /// boot. The returned identity must come from authenticated transport binding.
 #[async_trait::async_trait]
-pub(crate) trait ParticipantDirectory: Send + Sync {
-    async fn resolve(&self, member: &wire::MemberKey) -> ExecutionResult<Participant>;
+pub trait ParticipantDirectory: Send + Sync {
+    async fn resolve(&self, member: &MemberKey) -> ExecutionResult<Participant>;
 }
 
-pub(crate) struct Participant {
-    audience: wire::ReceiverKey,
+pub struct Participant {
+    audience: ReceiverKey,
     control: Control,
 }
 
-enum Control {
-    Execution(Arc<dyn wire::RuntimeExecutionControl>),
-    Release(Arc<dyn ResourceReleaseGate>),
-}
+type Control = ParticipantControl<Arc<dyn RuntimeExecutionControl>, Arc<dyn ResourceReleaseGate>>;
 
 impl Participant {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "awaits authenticated runtime audience producer")
-    )]
-    pub(crate) fn execution(
-        audience: wire::ReceiverKey,
-        control: Arc<dyn wire::RuntimeExecutionControl>,
-    ) -> Self {
+    // formal: no decision — Store the original authenticated audience and execution control.
+    pub fn execution(audience: ReceiverKey, control: Arc<dyn RuntimeExecutionControl>) -> Self {
         Self {
             audience,
             control: Control::Execution(control),
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "awaits authenticated HTTP transport audience producer"
-        )
-    )]
-    pub(crate) fn release(
-        audience: wire::ReceiverKey,
-        control: Arc<dyn ResourceReleaseGate>,
-    ) -> Self {
+    // formal: no decision — Store the original authenticated audience and release control.
+    pub fn release(audience: ReceiverKey, control: Arc<dyn ResourceReleaseGate>) -> Self {
         Self {
             audience,
             control: Control::Release(control),
         }
     }
 
-    pub(super) fn require_member(&self, member: &wire::MemberKey) -> ExecutionResult<()> {
-        if &self.audience != member.receiver()
-            || !matches!(
-                (&self.control, member),
-                (Control::Execution(_), wire::MemberKey::Execution { .. })
-                    | (Control::Release(_), wire::MemberKey::Release { .. })
-            )
-        {
-            return Err(ExecutionError::EvidenceMismatch);
-        }
+    // formal: core — Require the exact authenticated receiver and check the member kind. | resource_participant_route::participant_control_route
+    pub fn require_member(&self, member: &MemberKey) -> ExecutionResult<()> {
+        self.control_for(member)?;
         Ok(())
     }
 
-    pub(super) async fn receipt(
-        &self,
-        request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<Option<MemberCompletionV1>> {
-        self.require_member(&request.member)?;
-        match &self.control {
+    // formal: core — Keep the original control only for its recorded receiver and matching member. | resource_participant_route::participant_control_route
+    fn control_for(&self, member: &MemberKey) -> ExecutionResult<&Control> {
+        if !self.audience.same_receiver(member.receiver()) {
+            return Err(ExecutionError::EvidenceMismatch);
+        }
+        let kind = match member {
+            MemberKey::Execution { .. } => ParticipantKind::Execution,
+            MemberKey::Release { .. } => ParticipantKind::Release,
+        };
+        participant_control_route(&self.control, kind).ok_or(ExecutionError::EvidenceMismatch)
+    }
+
+    // formal: core — Read the original request from the checked participant control. | resource_participant_route::participant_control_route
+    pub async fn receipt(&self, request: &BarrierRequestV1) -> ExecutionResult<Option<MemberCompletionV1>> {
+        match self.control_for(&request.member)? {
             Control::Execution(control) => Ok(control
                 .stop_receipt(request)
                 .await?
@@ -80,23 +74,17 @@ impl Participant {
         }
     }
 
-    pub(super) async fn barrier(
-        &self,
-        request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<wire::BarrierReceiptV1> {
-        self.require_member(&request.member)?;
-        match &self.control {
+    // formal: core — Install the original request on the checked participant control. | resource_participant_route::participant_control_route
+    pub async fn barrier(&self, request: &BarrierRequestV1) -> ExecutionResult<BarrierReceiptV1> {
+        match self.control_for(&request.member)? {
             Control::Execution(control) => Ok(control.install_barrier(request).await?),
             Control::Release(control) => control.install_barrier(request).await,
         }
     }
 
-    pub(super) async fn stop(
-        &self,
-        request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<MemberCompletionV1> {
-        self.require_member(&request.member)?;
-        match &self.control {
+    // formal: core — Stop the original request on the checked participant control. | resource_participant_route::participant_control_route
+    pub async fn stop(&self, request: &BarrierRequestV1) -> ExecutionResult<MemberCompletionV1> {
+        match self.control_for(&request.member)? {
             Control::Execution(control) => Ok(MemberCompletionV1::Execution {
                 receipt: control.cancel(request).await?,
             }),

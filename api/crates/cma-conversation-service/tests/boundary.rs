@@ -597,6 +597,30 @@ fn revival_source_uses_only_the_original_continuation_guard() {
 }
 
 #[test]
+fn participant_control_requires_the_original_member_kind() {
+    use cma_conversation_service::resource_participant_route::{
+        participant_control_route, ParticipantControl, ParticipantKind,
+    };
+
+    let execution = ParticipantControl::Execution(17u32);
+    let release = ParticipantControl::Release(39u32);
+    assert_eq!(
+        participant_control_route::<u32, u32>(&execution, ParticipantKind::Release),
+        None
+    );
+    assert_eq!(
+        participant_control_route::<u32, u32>(&release, ParticipantKind::Execution),
+        None
+    );
+    let checked_execution =
+        participant_control_route::<u32, u32>(&execution, ParticipantKind::Execution).unwrap();
+    let checked_release =
+        participant_control_route::<u32, u32>(&release, ParticipantKind::Release).unwrap();
+    assert!(std::ptr::eq(checked_execution, &execution));
+    assert!(std::ptr::eq(checked_release, &release));
+}
+
+#[test]
 fn failure_policies_preserve_refusals_and_retries() {
     use cma_conversation_service::failure_policy::*;
 

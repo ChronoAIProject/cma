@@ -13,6 +13,9 @@ pub use revocation::*;
 pub use store::*;
 
 use layer3_adapter::resource_execution_protocol as wire;
+pub use layer3_adapter::resource_execution_protocol::{
+    BarrierReceiptV1, BarrierRequestV1, MemberKey, ReceiverKey, RuntimeExecutionControl,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::sync::Arc;

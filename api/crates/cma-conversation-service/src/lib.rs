@@ -39,6 +39,9 @@ pub mod call_failure;
 mod command_entry;
 mod execution;
 #[doc(hidden)]
+pub mod resource_participant_route;
+pub mod resource_participants;
+#[doc(hidden)]
 pub mod execution_policy;
 #[doc(hidden)]
 pub mod failure_policy;

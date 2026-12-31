@@ -1,0 +1,7 @@
+--- a/src/resource_participant_route_spec.rs
++++ b/src/resource_participant_route_spec.rs
+@@ -8,3 +8,3 @@
+     let matching = (control is Execution) == (requested is Execution);
+-    &&& (result is Some) == matching
++    &&& matching ==> result is Some
+     &&& result is Some ==> result == Some(control)
