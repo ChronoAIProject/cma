@@ -473,6 +473,7 @@ async fn stale_claim_cannot_admit_an_alternate_name_and_takeover_recovers_the_co
             .await
             .unwrap(),
     );
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let profile_store = Arc::new(
         crate::store::MongoProfileStore::open(&client, db.name())
             .await
