@@ -57,7 +57,7 @@ impl CoreStore {
         .map_err(|_| unavailable())?
     }
 
-    // formal: core — Repeat a surely aborted claim after the pause of its attempt, and end in Conflict after the last one. | tokio time | Every finished attempt is returned as it is. | sandbox_storage::exclusive_sessions::claim::rules::exclusive_claim_pause
+    // formal: core — Repeat a claim that may run again after the pause of its attempt, and end in Conflict after the last one. | tokio time | Every finished attempt is returned as it is. | sandbox_storage::exclusive_sessions::claim::rules::exclusive_claim_pause
     async fn claim_with_retries(
         &self,
         request: &DesktopSessionRequest,
@@ -76,7 +76,7 @@ impl CoreStore {
         Err(SandboxStoreError::Conflict)
     }
 
-    // formal: core — Run one claim transaction and judge how it ended. | MongoDB driver | The kit reads the labels of the driver's errors. A transaction that cannot start is unavailable. | sandbox_storage::exclusive_sessions::claim::rules::exclusive_claim_step
+    // formal: core — Run one claim transaction and judge how it ended. | MongoDB driver | The kit reads the labels of the driver's errors. The commit of a failed claim was never sent, the driver hides an error of the server in its abort call, and an error of the call itself is only logged. A transaction that cannot start is unavailable. | sandbox_storage::exclusive_sessions::claim::rules::exclusive_claim_step
     async fn claim_once(
         &self,
         request: &DesktopSessionRequest,

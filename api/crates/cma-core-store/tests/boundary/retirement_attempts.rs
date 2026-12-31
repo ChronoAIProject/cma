@@ -78,7 +78,7 @@ fn only_known_reasons_repeat_a_body() {
 }
 
 #[test]
-fn a_failed_body_is_repeated_only_after_its_abort() {
+fn a_failed_body_is_repeated_only_after_the_abort_call() {
     use RetirementFailureStep::{Again, Refused};
     let driver = |retryable, aborted, attempt| {
         let failure = RetirementFailure::Driver {

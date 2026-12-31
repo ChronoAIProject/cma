@@ -78,7 +78,7 @@ pub enum ClaimStep<T, R> {
     Again,
 }
 
-/// Rule — Only a confirmed commit returns the lease, and only a sure abort is tried again. An uncertain commit is unavailable, because its unobserved lease expires.
+/// Rule — Only a confirmed commit returns the lease. A claim is tried again only when the kit resolves its commit to a retry or the driver labels an earlier failure as transient. An uncertain commit is unavailable, because its unobserved lease expires.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures exclusive_claim_step_rule(end, unavailable, step)))]
 pub fn exclusive_claim_step<T, R, E>(end: ClaimEnd<T, R, E>, unavailable: R) -> ClaimStep<T, R> {
     match end {

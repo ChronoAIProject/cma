@@ -26,26 +26,26 @@ verus! {
         assert(!none && (transient || outbox || claim ==> any)); // checks retirement_body_retries_rule with retirement_attempts_client::one_known_reason_is_enough in retirement_attempts::only_known_reasons_repeat_a_body
     }
 
-    pub fn a_failure_is_repeated_only_after_its_abort(attempt: usize)
+    pub fn a_failure_is_repeated_only_after_the_abort_call(attempt: usize)
         requires attempt < 15,
     {
         let again = retirement_failure_step(RetirementFailure::Driver { error: 1u8, retryable: true, aborted: Ok(()) }, attempt);
-        let unsure = retirement_failure_step(RetirementFailure::Driver { error: 1u8, retryable: true, aborted: Err(2u8) }, attempt);
+        let abort_error = retirement_failure_step(RetirementFailure::Driver { error: 1u8, retryable: true, aborted: Err(2u8) }, attempt);
         let last = retirement_failure_step(RetirementFailure::Driver { error: 1u8, retryable: true, aborted: Ok(()) }, 15);
         let other = retirement_failure_step(RetirementFailure::Driver { error: 1u8, retryable: false, aborted: Err(2u8) }, attempt);
         let start = retirement_failure_step(RetirementFailure::Start(3u8), attempt);
         let domain = retirement_failure_step(RetirementFailure::Domain(4u8), attempt);
-        let ghost refused = unsure == RetirementFailureStep::Refused(2u8) && last == RetirementFailureStep::Refused(1u8)
+        let ghost refused = abort_error == RetirementFailureStep::Refused(2u8) && last == RetirementFailureStep::Refused(1u8)
             && other == last && start == RetirementFailureStep::Refused(3u8) && domain == RetirementFailureStep::Refused(4u8);
-        assert(again is Again && refused); // checks retirement_failure_step_rule with retirement_attempts_client::a_failure_is_repeated_only_after_its_abort in retirement_attempts::a_failed_body_is_repeated_only_after_its_abort
+        assert(again is Again && refused); // checks retirement_failure_step_rule with retirement_attempts_client::a_failure_is_repeated_only_after_the_abort_call in retirement_attempts::a_failed_body_is_repeated_only_after_the_abort_call
     }
 
     pub fn an_unknown_commit_needs_its_confirmation(sealed: u64) {
         let committed = retirement_commit_step(CommitResolution::<u8>::Committed, sealed);
-        let aborted = retirement_commit_step(CommitResolution::Retry(5u8), sealed);
+        let retried = retirement_commit_step(CommitResolution::Retry(5u8), sealed);
         let unknown = retirement_commit_step(CommitResolution::Unknown(6u8), sealed);
         let failed = retirement_commit_step(CommitResolution::Failed(7u8), sealed);
-        assert(committed == RetirementCommit::<u64, u8>::Sealed(sealed) && aborted is Again && unknown == RetirementCommit::Confirm(sealed, 6u8) && failed == RetirementCommit::<u64, u8>::Unavailable(7u8)); // checks retirement_commit_step_rule with retirement_attempts_client::an_unknown_commit_needs_its_confirmation in retirement_attempts::only_a_confirmed_commit_seals
+        assert(committed == RetirementCommit::<u64, u8>::Sealed(sealed) && retried is Again && unknown == RetirementCommit::Confirm(sealed, 6u8) && failed == RetirementCommit::<u64, u8>::Unavailable(7u8)); // checks retirement_commit_step_rule with retirement_attempts_client::an_unknown_commit_needs_its_confirmation in retirement_attempts::only_a_confirmed_commit_seals
     }
 
     pub fn a_missing_record_confirms_nothing(sealed: u64) {

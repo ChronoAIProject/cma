@@ -15,9 +15,9 @@ verus! {
         assert(exact); // checks exclusive_claim_request_rule with exclusive_claim_client::a_renewal_keeps_the_leased_identity in exclusive_claim::a_claim_needs_a_bounded_target_and_the_leased_identity
     }
 
-    pub fn only_a_sure_abort_is_tried_again(lease: u64) {
+    pub fn only_a_retryable_end_is_tried_again(lease: u64) {
         let committed = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Sent(lease, CommitResolution::Committed), 9u8);
-        let aborted = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Sent(lease, CommitResolution::Retry(3)), 9u8);
+        let retried = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Sent(lease, CommitResolution::Retry(3)), 9u8);
         let unknown = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Sent(lease, CommitResolution::Unknown(3)), 9u8);
         let failed = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Sent(lease, CommitResolution::Failed(3)), 9u8);
         let refused = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Refused(4), 9u8);
@@ -25,7 +25,7 @@ verus! {
         let driver = exclusive_claim_step(ClaimEnd::<u64, u8, u32>::Driver { transient: false }, 9u8);
         let ghost ended = committed == ClaimStep::<u64, u8>::Finished(Ok(lease)) && refused == ClaimStep::<u64, u8>::Finished(Err(4))
             && unknown == ClaimStep::<u64, u8>::Finished(Err(9)) && failed == unknown && driver == unknown;
-        assert(ended && aborted is Again && transient is Again); // checks exclusive_claim_step_rule with exclusive_claim_client::only_a_sure_abort_is_tried_again in exclusive_claim::only_a_sure_abort_repeats_the_claim
+        assert(ended && retried is Again && transient is Again); // checks exclusive_claim_step_rule with exclusive_claim_client::only_a_retryable_end_is_tried_again in exclusive_claim::only_a_retryable_end_repeats_the_claim
     }
 
     pub fn the_pause_doubles_and_ends(late: usize)

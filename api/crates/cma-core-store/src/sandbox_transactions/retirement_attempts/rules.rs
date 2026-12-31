@@ -59,13 +59,13 @@ pub fn retirement_pause(attempt: usize, seed: u64) -> RetirementPause {
     RetirementPause::Micros(base + seed % window)
 }
 
-/// Rule — A failed body runs again only after a sure abort by the server or a lost race for an outbox or claim identity.
+/// Rule — A failed body runs again only after an error that the driver labels as transient or a lost race for an outbox or claim identity.
 #[cfg_attr(verus_keep_ghost, verus_spec(retries => ensures retirement_body_retries_rule(transient, outbox, claim, retries)))]
 pub fn retirement_body_retries(transient: bool, outbox: bool, claim: bool) -> bool {
     transient || outbox || claim
 }
 
-/// How one attempt failed before its commit.
+/// How one attempt failed before its commit. `aborted` is what the driver's abort call returned. That call hides an error of the server.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetirementFailure<R> {
     Start(R),
@@ -84,7 +84,7 @@ pub enum RetirementFailureStep<R> {
     Refused(R),
 }
 
-/// Rule — A failed attempt is repeated only for a retryable body with a confirmed abort, and never after the last attempt. A failed abort is reported in its place. Every other failure is returned as it is.
+/// Rule — A body that failed before its commit is repeated only when it is retryable and the driver's abort call returned no error, and never after the last attempt. An error of that call is reported in its place. Its success does not confirm that the server aborted. Every other failure is returned as it is.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retirement_failure_step_rule(failure, attempt, step)))]
 pub fn retirement_failure_step<R>(
     failure: RetirementFailure<R>,
@@ -118,7 +118,7 @@ pub enum RetirementCommit<T, E> {
     Unavailable(E),
 }
 
-/// Rule — Only a confirmed commit seals. A sure abort runs again, an unknown commit needs its durable confirmation, and a failed one is unavailable.
+/// Rule — Only a confirmed commit seals. A commit that the kit resolves to a retry runs again, an unknown commit needs its durable confirmation, and a failed one is unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures retirement_commit_step_rule(resolution, sealed, step)))]
 pub fn retirement_commit_step<T, E>(
     resolution: CommitResolution<E>,

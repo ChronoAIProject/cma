@@ -92,7 +92,7 @@ fn a_claim_needs_a_bounded_target_and_the_leased_identity() {
 }
 
 #[test]
-fn only_a_sure_abort_repeats_the_claim() {
+fn only_a_retryable_end_repeats_the_claim() {
     type End = ClaimEnd<u8, &'static str, &'static str>;
     let step = |end: End| exclusive_claim_step(end, "unavailable");
     let sent = |resolution| step(ClaimEnd::Sent(7, resolution));

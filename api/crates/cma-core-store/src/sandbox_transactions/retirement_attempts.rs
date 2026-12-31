@@ -35,7 +35,7 @@ impl From<ApplyError> for RetirementAttemptError {
 #[derive(Debug)]
 pub struct OutboxIdentityCollision(pub Error);
 
-/// Whether a failed transaction body left nothing behind and may run again.
+/// Whether a failed transaction body may run again. Its commit was never sent.
 // formal: core — Accept a transient label or one of the two identity markers. | MongoDB driver | The driver holds the labels and the marker of its custom error. | sandbox_transactions::retirement_attempts::rules::retirement_body_retries
 pub fn retryable_body_error(error: &Error) -> bool {
     retirement_body_retries(
@@ -139,7 +139,7 @@ async fn confirm_commit<T>(
     retirement_confirmation(observed, SandboxStoreError::Unavailable(error.to_string()))
 }
 
-// formal: core — Abort a failed body and decide whether it runs again. | MongoDB driver | The starter owns the cleanup of a failed start. The text of an identity collision is the driver's original one. | sandbox_transactions::retirement_attempts::rules::retirement_failure_step
+// formal: core — Abort a failed body and decide whether it runs again. | MongoDB driver | The commit of a failed body was never sent. The driver hides an error of the server in its abort call, so the call does not confirm the abort. The starter owns the cleanup of a failed start. The text of an identity collision is the driver's original one. | sandbox_transactions::retirement_attempts::rules::retirement_failure_step
 async fn settle_failure<T>(
     tx: &mut ClientSession,
     error: RetirementAttemptError,
