@@ -720,6 +720,27 @@ items = [
     "agent_commands::claim_query_rules::required_record",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare and publish active Agent log certificates on the caller session."
+items = [
+    "agent_log_segments::active_proof::prepare::rules",
+    "agent_log_segments::active_proof::prepare::rules::prepared_leaves",
+    "agent_log_segments::active_proof::prepare::transaction",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::current",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::read_certificate",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::scan_leaves",
+    "agent_log_segments::active_proof::prepare::transaction::PreparationStore::publish_certificate",
+    "agent_log_segments::active_proof::prepare::transaction::prepare_with_store",
+    "agent_log_segments::active_proof::prepare::publication",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::fence_head",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::fence_agent",
+    "agent_log_segments::active_proof::prepare::publication::PublicationStore::persist",
+    "agent_log_segments::active_proof::prepare::publication::publish_with_store",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
