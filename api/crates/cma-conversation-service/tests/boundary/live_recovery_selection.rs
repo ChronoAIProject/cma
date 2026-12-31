@@ -216,3 +216,29 @@ fn recovery_reread_requires_all_candidate_fields() {
         assert!(!retained_recovery_candidate(retained, Some(changed)));
     }
 }
+
+#[test]
+fn unresolved_receiver_keeps_exact_trace_labels() {
+    use cma_conversation_service::live_recovery_selection::{
+        unresolved_receiver, ReceiverObservation::*,
+    };
+
+    assert_eq!(unresolved_receiver(Absent { staged: false }), Some("missing_receiver"));
+    assert_eq!(unresolved_receiver(Absent { staged: true }), Some("unpublished"));
+    assert_eq!(unresolved_receiver(StaleTarget), Some("stale_target"));
+    assert_eq!(unresolved_receiver(StaleOwner), Some("stale_owner"));
+    for sender_open in [false, true] {
+        assert_eq!(
+            unresolved_receiver(Retained { published: false, sender_open }),
+            Some("unpublished")
+        );
+    }
+    assert_eq!(
+        unresolved_receiver(Retained { published: true, sender_open: false }),
+        Some("closed_sender")
+    );
+    assert_eq!(
+        unresolved_receiver(Retained { published: true, sender_open: true }),
+        None
+    );
+}

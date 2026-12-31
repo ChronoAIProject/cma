@@ -3,8 +3,8 @@ use cma_conversation_service::live_recovery_selection::{
     published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
-    retained_recovery_candidate, staged_publication_ready, ConnectionEnd, RecoveryCandidateFields,
-    RegistryWatermarkOrder,
+    retained_recovery_candidate, staged_publication_ready, unresolved_receiver, ConnectionEnd,
+    ReceiverObservation, RecoveryCandidateFields, RegistryWatermarkOrder,
 };
 
 verus! {
@@ -213,6 +213,32 @@ pub fn check_retained_recovery_candidate(
         baseline, Some(RecoveryCandidateFields { guidance_revision: 4, ..baseline }),
     );
     assert(exact && !missing && !changed);
+}
+
+pub fn check_unresolved_receiver() {
+    proof {
+        reveal_strlit("missing_receiver");
+        reveal_strlit("unpublished");
+        reveal_strlit("stale_target");
+        reveal_strlit("stale_owner");
+        reveal_strlit("closed_sender");
+    }
+    let unpublished = unresolved_receiver(ReceiverObservation::Retained {
+        published: false, sender_open: false,
+    });
+    assert(unpublished matches Some(label) && label@ == "unpublished"@); // checks unresolved_receiver_rule with check_unresolved_receiver in live_recovery_selection::unresolved_receiver_keeps_exact_trace_labels
+    let staged = unresolved_receiver(ReceiverObservation::Absent { staged: true });
+    let absent = unresolved_receiver(ReceiverObservation::Absent { staged: false });
+    let wrong_target = unresolved_receiver(ReceiverObservation::StaleTarget);
+    let wrong_owner = unresolved_receiver(ReceiverObservation::StaleOwner);
+    let closed = unresolved_receiver(ReceiverObservation::Retained { published: true, sender_open: false });
+    let ready = unresolved_receiver(ReceiverObservation::Retained { published: true, sender_open: true });
+    assert(staged matches Some(label) && label@ == "unpublished"@);
+    assert(absent matches Some(label) && label@ == "missing_receiver"@);
+    assert(wrong_target matches Some(label) && label@ == "stale_target"@);
+    assert(wrong_owner matches Some(label) && label@ == "stale_owner"@);
+    assert(closed matches Some(label) && label@ == "closed_sender"@);
+    assert(ready is None);
 }
 
 }

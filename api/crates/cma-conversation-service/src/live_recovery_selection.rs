@@ -274,3 +274,34 @@ pub fn retained_recovery_candidate(
         && expected.guidance_revision == observed.guidance_revision
         && expected.context_eligible == observed.context_eligible
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverObservation {
+    Absent { staged: bool },
+    StaleTarget,
+    StaleOwner,
+    Retained { published: bool, sender_open: bool },
+}
+
+// Rule — Report the first unresolved receiver reason, or no reason for an open published receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(reason => ensures unresolved_receiver_rule(observed, reason)))]
+pub fn unresolved_receiver(observed: ReceiverObservation) -> Option<&'static str> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("missing_receiver");
+        reveal_strlit("stale_target");
+        reveal_strlit("stale_owner");
+        reveal_strlit("unpublished");
+        reveal_strlit("closed_sender");
+    }
+    match observed {
+        ReceiverObservation::Absent { staged: true } => Some("unpublished"),
+        ReceiverObservation::Absent { staged: false } => Some("missing_receiver"),
+        ReceiverObservation::StaleTarget => Some("stale_target"),
+        ReceiverObservation::StaleOwner => Some("stale_owner"),
+        ReceiverObservation::Retained { published: false, .. } => Some("unpublished"),
+        ReceiverObservation::Retained { sender_open: false, .. } => Some("closed_sender"),
+        ReceiverObservation::Retained { .. } => None,
+    }
+}

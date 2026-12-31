@@ -148,4 +148,22 @@ pub open spec fn retained_recovery_candidate_rule(
         && recovery_candidate_key(expected) == recovery_candidate_key(candidate))
 }
 
+pub open spec fn unresolved_receiver_rule(
+    observed: ReceiverObservation, reason: Option<&str>,
+) -> bool {
+    match reason {
+        None => observed matches ReceiverObservation::Retained { published: true, sender_open: true },
+        Some(label) =>
+            (label@ == "missing_receiver"@ && observed matches ReceiverObservation::Absent { staged: false })
+            || (label@ == "unpublished"@ && (
+                (observed matches ReceiverObservation::Absent { staged: true })
+                || (observed matches ReceiverObservation::Retained { published: false, .. })
+            ))
+            || (label@ == "stale_target"@ && observed is StaleTarget)
+            || (label@ == "stale_owner"@ && observed is StaleOwner)
+            || (label@ == "closed_sender"@
+                && observed matches ReceiverObservation::Retained { published: true, sender_open: false }),
+    }
+}
+
 }

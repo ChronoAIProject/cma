@@ -1,6 +1,7 @@
 use super::*;
 use cma_conversation_service::live_recovery_selection::{
-    reconnect_target_matches, retained_recovery_candidate, RecoveryCandidateFields,
+    reconnect_target_matches, retained_recovery_candidate, unresolved_receiver, ReceiverObservation,
+    RecoveryCandidateFields,
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
@@ -34,27 +35,37 @@ impl LiveAgentRegistry {
 
     fn unresolved_reason(&self, target: &AgentRuntimeTarget) -> Option<&'static str> {
         let state = self.lock();
-        Some(match state.entries.get(&target.agent_id) {
-            Some(entry)
-                if entry.runtime_generation != target.runtime_generation
-                    || entry.conversation_id != target.conversation_id =>
-            {
-                "stale_target"
-            }
-            Some(entry)
-                if entry
-                    .manager_authority
-                    .as_ref()
-                    .is_some_and(|owner| !owner.is_current()) =>
-            {
-                "stale_owner"
-            }
-            Some(entry) if !entry.published => "unpublished",
-            Some(entry) if entry.input.sender().is_none() => "closed_sender",
-            Some(_) => return None,
-            None if state.staged.contains_key(&target.agent_id) => "unpublished",
-            None => "missing_receiver",
-        })
+        let observed = match state.entries.get(&target.agent_id) {
+            None => ReceiverObservation::Absent {
+                staged: state.staged.contains_key(&target.agent_id),
+            },
+            Some(entry) => receiver_observation(target, entry),
+        };
+        unresolved_receiver(observed)
+    }
+}
+
+// formal: core — Bind the current target before observing the manager or sender. | live_recovery_selection::reconnect_target_matches
+fn receiver_observation(
+    target: &AgentRuntimeTarget,
+    entry: &RegistryEntry,
+) -> ReceiverObservation {
+    if !reconnect_target_matches(
+        (&target.conversation_id, target.runtime_generation),
+        (&entry.conversation_id, entry.runtime_generation),
+    ) {
+        return ReceiverObservation::StaleTarget;
+    }
+    if entry
+        .manager_authority
+        .as_ref()
+        .is_some_and(|owner| !owner.is_current())
+    {
+        return ReceiverObservation::StaleOwner;
+    }
+    ReceiverObservation::Retained {
+        published: entry.published,
+        sender_open: entry.published && entry.input.sender().is_some(),
     }
 }
 
