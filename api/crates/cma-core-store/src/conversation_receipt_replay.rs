@@ -23,7 +23,7 @@ pub fn receipt_agent_filter(agent: &AgentId) -> Document {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB Collection and ClientSession use the verified Agent filter, retain snapshot read concern and decode only the returned row. | conversation_receipt_replay::rules::receipt_agent_query
+    // formal: core — Use the proved Agent filter, the caller's snapshot session and the original returned row decoder. | conversation_receipt_replay::rules::receipt_agent_query
     pub async fn read_conversation_receipt_agent(
         &self,
         agent: &AgentId,
