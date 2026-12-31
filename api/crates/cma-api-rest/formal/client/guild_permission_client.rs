@@ -5,10 +5,14 @@ verus! {
 
 pub fn check_guild_management_path(path: &[u8]) {
     let accepted = guild_management_path(path);
-    let ghost boundary = b"/api/v1/guild-shares"@.len() as int;
+    let ghost root = b"/api/v1/guild-shares"@;
+    let ghost boundary = root.len() as int;
     assert(accepted && boundary < path@.len() ==> path@[boundary] == b'/'); // checks guild_management_path_rule with guild_permission_client::check_guild_management_path in guild_share_route_recognizes_only_exact_path_boundaries
-    let root = guild_management_path(b"/api/v1/guild-shares");
-    assert(root);
+    assert(path@ == root ==> accepted) by {
+        if path@ == root {
+            assert(path@.take(boundary) =~= root);
+        }
+    }
 }
 
 pub fn check_guild_mutation_reply(record: u8, refusal: u16) {
