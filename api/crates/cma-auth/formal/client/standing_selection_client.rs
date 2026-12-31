@@ -196,4 +196,16 @@ pub fn check_browser_usable_token(token: &str, remaining: Option<u128>) {
         && valid && !blank && !deadline && !elapsed); // checks browser_usable_token_rule with check_browser_usable_token in standing_selection::browser_tokens_require_nonblank_text_and_strict_expiry
 }
 
+pub fn check_browser_login_start(remaining: Option<u128>, read_only: bool) {
+    let action = browser_login_start(remaining, read_only);
+    let readonly_expiry = browser_login_start(Some(0), true);
+    let writable_expiry = browser_login_start(None, false);
+    let readonly_live = browser_login_start(Some(1), true);
+    let writable_live = browser_login_start(Some(1), false);
+    assert((action is DeleteExpiredLogin ==> !read_only
+        && (remaining is None || remaining == Some(0)))
+        && readonly_expiry is Refuse && writable_expiry is DeleteExpiredLogin
+        && readonly_live is ReadSubject && writable_live is ReadSubject); // checks browser_login_start_rule with check_browser_login_start in standing_selection::expired_browser_login_cleanup_requires_a_writable_request
+}
+
 }

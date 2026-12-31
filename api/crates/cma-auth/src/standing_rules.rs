@@ -453,3 +453,24 @@ pub fn browser_successor_allowed(
 pub fn browser_token_is_usable(token: &str, remaining: Option<u128>) -> bool {
     matches!(remaining, Some(nanos) if nanos > 0) && cma_types::nonblank(token)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserLoginStart {
+    ReadSubject,
+    Refuse,
+    DeleteExpiredLogin,
+}
+
+// Rule — Resolve only a live browser login. Clean up an expired login only in a writable request.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures browser_login_start_rule(remaining, read_only, action),
+))]
+pub fn browser_login_start(remaining: Option<u128>, read_only: bool) -> BrowserLoginStart {
+    if matches!(remaining, Some(nanos) if nanos > 0) {
+        BrowserLoginStart::ReadSubject
+    } else if read_only {
+        BrowserLoginStart::Refuse
+    } else {
+        BrowserLoginStart::DeleteExpiredLogin
+    }
+}

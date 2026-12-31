@@ -324,3 +324,25 @@ fn browser_tokens_require_nonblank_text_and_strict_expiry() {
     assert!(!browser_token_is_usable("token", Some(0)));
     assert!(!browser_token_is_usable("token", None));
 }
+
+#[test]
+fn expired_browser_login_cleanup_requires_a_writable_request() {
+    use cma_auth::standing_rules::{browser_login_start, BrowserLoginStart};
+
+    for remaining in [None, Some(0)] {
+        assert!(matches!(
+            browser_login_start(remaining, true),
+            BrowserLoginStart::Refuse
+        ));
+        assert!(matches!(
+            browser_login_start(remaining, false),
+            BrowserLoginStart::DeleteExpiredLogin
+        ));
+    }
+    for read_only in [false, true] {
+        assert!(matches!(
+            browser_login_start(Some(1), read_only),
+            BrowserLoginStart::ReadSubject
+        ));
+    }
+}

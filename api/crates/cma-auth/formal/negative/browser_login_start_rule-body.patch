@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -470,3 +470,3 @@
+         BrowserLoginStart::ReadSubject
+-    } else if read_only {
++    } else if !read_only {
+         BrowserLoginStart::Refuse

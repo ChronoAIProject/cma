@@ -225,4 +225,14 @@ pub open spec fn browser_usable_token_rule(token: &str, remaining: Option<u128>,
         && cma_types::resource_access::has_non_whitespace(token@)
 }
 
+pub open spec fn browser_login_start_rule(
+    remaining: Option<u128>, read_only: bool, action: BrowserLoginStart,
+) -> bool {
+    let live = remaining matches Some(nanos) && nanos > 0;
+    let cleanup = !live && !read_only;
+    &&& (action is ReadSubject) <==> live
+    &&& (action is DeleteExpiredLogin) <==> cleanup
+    &&& (action is Refuse) <==> !live && !cleanup
+}
+
 }

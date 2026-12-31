@@ -42,11 +42,19 @@ impl AuthState {
         read_only: bool,
         usage: BearerUse,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        if !expiry_is_live(login.expires_at, SystemTime::now()) {
-            if !read_only {
+        use crate::standing_rules::{browser_login_start, BrowserLoginStart};
+        let remaining = login
+            .expires_at
+            .duration_since(SystemTime::now())
+            .ok()
+            .map(|left| left.as_nanos());
+        match browser_login_start(remaining, read_only) {
+            BrowserLoginStart::ReadSubject => {}
+            BrowserLoginStart::Refuse => return Ok(None),
+            BrowserLoginStart::DeleteExpiredLogin => {
                 let _ = self.store.delete_browser_login(&id).await;
+                return Ok(None);
             }
-            return Ok(None);
         }
         let Some(mut state) = self.browser_subject(&login, state).await? else {
             if !self.browser_login_is_current(&id, &login.subject).await? {

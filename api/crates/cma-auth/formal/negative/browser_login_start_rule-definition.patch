@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -231,3 +231,3 @@
+     let live = remaining matches Some(nanos) && nanos > 0;
+-    let cleanup = !live && !read_only;
++    let cleanup = !live;
+     &&& (action is ReadSubject) <==> live
