@@ -442,6 +442,8 @@ items = [
 check = "exports"
 text = "Decide exact command replay and live lane claim authority under a retained command ledger."
 items = [
+    "answer_context",
+    "answer_context::answer_context_coordinates_valid",
     "command_parent",
     "command_parent::BindingAdmission",
     "command_parent::BindingAdmission::agent_id",
