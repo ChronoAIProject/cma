@@ -13,6 +13,9 @@ use cma_runtime::ledger_admission::{
     observed_ledger_replay, observed_receipt_admission, replay_receiver_plan, ReceiptAdmission,
     ReplayReceiver, StoredReceipt,
 };
+use cma_runtime::mutation_receipt::{
+    completion_plan, retained_outcome, started_receipt, Completion,
+};
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -115,13 +118,14 @@ pub(crate) enum MutationEntry {
 impl Ledger {
     // Publish final renames, registrations and other short synchronous effects
     // on the writer with their permit check in the same serialized callback.
+    // formal: core — Invoke the supplied SQLite effect only while the held receipt permits publication. | mutation_receipt::started_receipt
     pub(crate) async fn publish_mutation<T: Send + 'static>(
         &self,
         permit: &MutationPermit,
         publish: impl FnOnce() -> Result<T> + Send + 'static,
     ) -> Fenced<T> {
         self.with_mutation(permit, move |db, permit| {
-            if read_outcome(db, permit)?.0 != 1 {
+            if !started_receipt(read_outcome(db, permit)?.0) {
                 return Err(invalid());
             }
             publish()
@@ -366,6 +370,7 @@ fn generation_changed() -> RuntimeError {
     )
 }
 
+// formal: core — Decode the optional JSON outcome and compare its state against the exact retained row. | mutation_receipt::retained_outcome
 pub(super) fn read_outcome(
     db: &Connection,
     permit: &MutationPermit,
@@ -384,15 +389,13 @@ pub(super) fn read_outcome(
     let outcome: Option<MutationOutcome> = bytes
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| invalid()))
         .transpose()?;
-    if outcome
-        .as_ref()
-        .is_some_and(|outcome| outcome.state() != state)
-    {
+    if !retained_outcome(state, outcome.as_ref().map(MutationOutcome::state)) {
         return Err(invalid());
     }
     Ok((state, outcome))
 }
 
+// formal: core — Run the ordered receipt plan on the permit scope within the SQLite writer transaction. | mutation_receipt::completion_plan
 pub(super) fn finish(
     db: &Connection,
     permit: &MutationPermit,
@@ -400,38 +403,41 @@ pub(super) fn finish(
     bytes: Vec<u8>,
 ) -> Result<(bool, Option<i64>, usize)> {
     let (state, prior) = read_outcome(db, permit)?;
-    if state != 1 {
-        return if prior.as_ref().is_some_and(|p| p.matches_finish(&outcome)) {
-            Ok((false, None, 0))
-        } else {
-            Err(invalid())
-        };
-    }
-    let terminal = matches!(outcome.state(), 2 | 3);
-    let rank = if terminal {
-        let rank: i64 = db.query_row(
-            "UPDATE mutation_scopes SET completions=completions+1 WHERE scope=? RETURNING completions",
-            [&permit.scope],
-            |row| row.get(0),
-        ).map_err(|_| storage_error())?;
-        Some(rank)
-    } else {
-        None
+    let incoming = outcome.state();
+    let plan = completion_plan(state, incoming, permit.mutation.descendants);
+    let rank = match plan {
+        Completion::ComparePrior => {
+            return if prior.as_ref().is_some_and(|p| p.matches_finish(&outcome)) {
+                Ok((false, None, 0))
+            } else {
+                Err(invalid())
+            };
+        }
+        Completion::Persist => None,
+        Completion::RankAndEvict | Completion::RankUnblockAndEvict => {
+            let rank: i64 = db.query_row(
+                "UPDATE mutation_scopes SET completions=completions+1 WHERE scope=? RETURNING completions",
+                [&permit.scope],
+                |row| row.get(0),
+            ).map_err(|_| storage_error())?;
+            Some(rank)
+        }
     };
     db.execute(
         "UPDATE mutation_receipts SET state=?,terminal_rank=?,outcome=? WHERE scope=? AND operation=?",
-        params![outcome.state(), rank, bytes, permit.scope, permit.mutation.rt_op_id],
+        params![incoming, rank, bytes, permit.scope, permit.mutation.rt_op_id],
     ).map_err(|_| storage_error())?;
-    if matches!(outcome, MutationOutcome::Completed { .. })
-        && permit.mutation.descendants == Descendants::ActivateOnSuccess
-    {
+    if plan == Completion::RankUnblockAndEvict {
         db.execute(
             "UPDATE mutation_scopes SET blocked=0 WHERE scope=?",
             [&permit.scope],
         )
         .map_err(|_| storage_error())?;
     }
-    let evicted = if rank.is_some() {
+    let evicted = if matches!(
+        plan,
+        Completion::RankAndEvict | Completion::RankUnblockAndEvict
+    ) {
         super::journal::evict_terminals(db, &permit.scope)?
     } else {
         0

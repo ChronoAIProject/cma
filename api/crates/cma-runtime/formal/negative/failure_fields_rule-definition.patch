@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn failure_fields_rule(code: &[u8], detail_chars: usize, result: bool) -> bool {
+-    result <==> (1 <= code@.len() <= 128 && detail_chars <= 1024
++    result ==> (1 <= code@.len() <= 128 && detail_chars <= 1024
+         && forall|i: int| 0 <= i < code@.len() ==> code_byte(#[trigger] code@[i]))

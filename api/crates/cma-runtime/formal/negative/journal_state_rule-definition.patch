@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn journal_state_rule(status: JournalStatus, result: i64) -> bool {
+-    &&& (result == 1 <==> status is Started)
++    &&& (result == 1 ==> status is Started)
+     &&& (result == 2 <==> status is Completed)

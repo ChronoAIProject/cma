@@ -1,0 +1,7 @@
+--- a/src/mutation_receipt_spec.rs
++++ b/src/mutation_receipt_spec.rs
+@@ -65,3 +65,3 @@
+ pub open spec fn fits_column_rule(column: Encoded, length: usize, result: bool) -> bool {
+-    result <==> (length <= 65536 || (column is Outcome && length <= 1048576))
++    result ==> (length <= 65536 || (column is Outcome && length <= 1048576))
+ }
