@@ -2,8 +2,9 @@ use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
     worker_catalogue_profile_recheck, worker_effect_result_id, worker_existing_conversation_slots,
     worker_fence, worker_frozen_context_key_matches, worker_frozen_profile_source,
-    worker_origin_text_allowed, worker_service_repair_observation, FailureDisposition,
-    FrozenContextKeyView, FrozenProfileObservation, FrozenProfileSource, WorkerEffectKind,
+    worker_frozen_revision_observation, worker_origin_text_allowed,
+    worker_service_repair_observation, FailureDisposition, FrozenContextKeyView,
+    FrozenProfileObservation, FrozenProfileSource, FrozenRevisionObservation, WorkerEffectKind,
     WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
 };
 use std::sync::Arc;
@@ -210,18 +211,18 @@ impl LaunchWorker {
         launch: Launch,
         now: SystemTime,
     ) -> Result<Option<(Launch, FrozenLaunchContext)>, LaunchWorkerError> {
-        let revision = match self
+        let observed = self
             .resources
             .trigger_revision(&launch.trigger_id, &launch.revision_digest)
-            .await
-        {
-            Ok(Some(revision)) => revision,
-            Ok(None) => {
+            .await;
+        let revision = match worker_frozen_revision_observation(observed) {
+            FrozenRevisionObservation::Found(revision) => revision,
+            FrozenRevisionObservation::CheckErasure => {
                 let failure = self.missing_trigger_revision(&launch).await?;
                 self.settle_resource_failure(launch, failure, now).await?;
                 return Ok(None);
             }
-            Err(failure) => {
+            FrozenRevisionObservation::Refuse(failure) => {
                 self.settle_resource_failure(launch, failure, now).await?;
                 return Ok(None);
             }

@@ -2511,6 +2511,26 @@ pub fn worker_catalogue_profile_recheck(catalogue: bool, publisher_deleted: bool
     catalogue && !publisher_deleted && code == "frozen_profile_missing"
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrozenRevisionObservation<T, E> {
+    Found(T),
+    CheckErasure,
+    Refuse(E),
+}
+
+// Rule — Only an absent Trigger revision needs an erasure check. A refused lookup keeps the exact refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(choice => ensures worker_frozen_revision_observation_result(observed, choice)))]
+pub fn worker_frozen_revision_observation<T, E>(
+    observed: Result<Option<T>, E>,
+) -> FrozenRevisionObservation<T, E> {
+    match observed {
+        Ok(Some(revision)) => FrozenRevisionObservation::Found(revision),
+        Ok(None) => FrozenRevisionObservation::CheckErasure,
+        Err(failure) => FrozenRevisionObservation::Refuse(failure),
+    }
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {

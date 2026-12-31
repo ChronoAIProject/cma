@@ -818,6 +818,14 @@ pub open spec fn worker_catalogue_profile_recheck_result(
     &&& catalogue && !publisher_deleted && code@ == "frozen_profile_missing"@ ==> recheck
 }
 
+pub open spec fn worker_frozen_revision_observation_result<T, E>(
+    observed: Result<Option<T>, E>, choice: FrozenRevisionObservation<T, E>,
+) -> bool {
+    &&& (choice is CheckErasure) == (observed is Ok && observed->Ok_0 is None)
+    &&& observed is Ok && observed->Ok_0 is Some ==> choice == FrozenRevisionObservation::Found(observed->Ok_0->0)
+    &&& observed is Err ==> choice == FrozenRevisionObservation::Refuse(observed->Err_0)
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

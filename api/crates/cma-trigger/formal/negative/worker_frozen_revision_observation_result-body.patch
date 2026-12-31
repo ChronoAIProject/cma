@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2529,3 +2529,3 @@
+         Ok(None) => FrozenRevisionObservation::CheckErasure,
+-        Err(failure) => FrozenRevisionObservation::Refuse(failure),
++        Err(_) => FrozenRevisionObservation::CheckErasure,
+     }

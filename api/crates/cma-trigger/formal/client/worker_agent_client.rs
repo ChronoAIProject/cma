@@ -27,6 +27,7 @@ use cma_trigger::rules::{
     worker_caller_authority, WorkerLaunchAuthority,
     worker_existing_conversation_slots, worker_frozen_context_key_matches, FrozenContextKeyView,
     worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
+    worker_frozen_revision_observation, FrozenRevisionObservation,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -174,6 +175,16 @@ pub fn check_worker_catalogue_profile_recheck(catalogue: bool, erased: bool, cod
     assert(missing);
     let retired = worker_catalogue_profile_recheck(true, true, "frozen_profile_missing");
     assert(!retired);
+}
+
+pub fn check_worker_frozen_revision_observation(observed: Result<Option<u32>, u32>) {
+    let refused = worker_frozen_revision_observation(Err::<Option<u32>, u32>(41));
+    let current = worker_frozen_revision_observation(observed);
+    assert(refused == FrozenRevisionObservation::Refuse(41) && (observed is Err ==> current == FrozenRevisionObservation::Refuse(observed->Err_0))); // checks worker_frozen_revision_observation_result with check_worker_frozen_revision_observation in frozen_revision_only_checks_erasure_on_an_absent_record
+    let absent = worker_frozen_revision_observation(Ok::<Option<u32>, u32>(None));
+    assert(absent is CheckErasure);
+    let revision = worker_frozen_revision_observation(Ok::<Option<u32>, u32>(Some(17)));
+    assert(revision == FrozenRevisionObservation::Found(17));
 }
 
 pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {

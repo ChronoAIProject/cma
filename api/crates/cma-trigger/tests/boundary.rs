@@ -3016,6 +3016,21 @@ fn only_a_missing_live_catalogue_profile_rechecks_erasure() {
 }
 
 #[test]
+fn frozen_revision_only_checks_erasure_on_an_absent_record() {
+    use FrozenRevisionObservation::{CheckErasure, Found, Refuse};
+    let found = worker_frozen_revision_observation(Ok::<_, &str>(Some("current-revision")));
+    assert_eq!(found, Found("current-revision"));
+    assert_eq!(
+        worker_frozen_revision_observation(Ok::<Option<u32>, u32>(None)),
+        CheckErasure
+    );
+    assert_eq!(
+        worker_frozen_revision_observation(Err::<Option<u32>, _>("driver-refusal")),
+        Refuse("driver-refusal")
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;
