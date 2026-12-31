@@ -41,10 +41,10 @@ pub(super) struct PeerLog {
 impl PeerLog {
     pub(super) fn new(peer: &Peer) -> Self {
         let core = peer.store();
-        let database = peer.client.database(&core.agents().namespace().db);
+        let database = peer.client.database("peer_fixture");
         Self {
             client: peer.client.clone(),
-            agents: core.agents(),
+            agents: database.collection("agents"),
             agent_log: database.collection("agent_log"),
             segments: SegmentCollections::new(&database),
             source_keys: AtomicBool::new(true),

@@ -189,7 +189,7 @@ async fn an_expired_witness_is_retired_in_one_transaction() {
     let named = |name: &str, rows: &str| {
         let found = sent
             .iter()
-            .find(|command| command.get_str(name) == Ok(rows));
+            .find(|command| command.get_str(name).ok() == Some(rows));
         found.unwrap()
     };
     let read = named("find", "agents");

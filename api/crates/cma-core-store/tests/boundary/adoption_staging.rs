@@ -120,8 +120,8 @@ async fn admitted(
                 found(command, stored.admission.iter().cloned().collect())
             }
             ("find", Some(GATES)) => {
-                let id = command.get_document("filter").unwrap().get_str("_id");
-                let asked = |gate: &&Document| gate.get_str("_id") == id;
+                let id = command.get_document("filter").unwrap().get_str("_id").ok();
+                let asked = |gate: &&Document| gate.get_str("_id").ok() == id;
                 found(
                     command,
                     stored.gates.iter().filter(asked).cloned().collect(),
@@ -260,7 +260,7 @@ async fn a_first_admission_marks_only_the_unchanged_agent() {
     let session = sent.last().unwrap().get("lsid");
     assert!(sent.iter().all(|command| command.get("lsid") == session));
 
-    let write = |command: &&Document| command.get_str("update") == Ok("agents");
+    let write = |command: &&Document| command.get_str("update").ok() == Some("agents");
     let written = sent.iter().find(write).unwrap();
     let written = written.get_array("updates").unwrap()[0].as_document();
     let written = written.unwrap();
@@ -284,7 +284,7 @@ async fn a_first_admission_marks_only_the_unchanged_agent() {
 async fn an_admitted_witness_reuses_only_its_own_admission() {
     let agent = leased();
     let (_, sent) = admitted(&agent, true, unmarked(&agent)).await;
-    let insert = |command: &&Document| command.get_str("insert") == Ok(ADMISSIONS);
+    let insert = |command: &&Document| command.get_str("insert").ok() == Some(ADMISSIONS);
     let rows = sent.iter().find(insert).unwrap().get_array("documents");
     let admission = rows.unwrap()[0].as_document().cloned();
     let mut row = row(&agent);

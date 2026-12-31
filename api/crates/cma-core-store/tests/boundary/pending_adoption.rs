@@ -695,8 +695,8 @@ async fn replaced(
             "workspaces" => rows[0].iter().cloned().collect(),
             "worktrees" => rows[1].iter().cloned().collect(),
             _ => {
-                let id = command.get_document("filter").unwrap().get_str("_id");
-                let asked = |gate: &&Document| gate.get_str("_id") == id;
+                let id = command.get_document("filter").unwrap().get_str("_id").ok();
+                let asked = |gate: &&Document| gate.get_str("_id").ok() == id;
                 gates.iter().filter(asked).cloned().collect()
             }
         };

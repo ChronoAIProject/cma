@@ -123,11 +123,11 @@ async fn an_unchanged_legacy_agent_is_named_by_its_stored_row() {
         .find(|command| command.contains_key("find"))
         .unwrap();
     assert_eq!(
-        find.get_document("filter"),
-        Ok(&doc! {"_id": "agt_fixture"})
+        find.get_document("filter").ok(),
+        Some(&doc! {"_id": "agt_fixture"})
     );
     let concern = find.get_document("readConcern").unwrap();
-    assert_eq!(concern.get_str("level"), Ok("snapshot"));
+    assert_eq!(concern.get_str("level").ok(), Some("snapshot"));
 }
 
 #[tokio::test]

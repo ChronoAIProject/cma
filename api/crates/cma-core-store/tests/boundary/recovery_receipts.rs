@@ -340,7 +340,7 @@ async fn only_a_completed_result_may_prove_a_later_agent() {
         let answer = require_current_result(&log, &current, stored, &mut scope).await;
         assert_eq!(answer.is_ok(), proved, "{case}");
         let sent = peer.sent();
-        let agents = |command: &Document| command.get_str("find") == Ok("agents");
+        let agents = |command: &Document| command.get_str("find").ok() == Some("agents");
         assert_eq!(sent.len(), reads, "{case}");
         assert!(sent.iter().all(agents), "{case}");
     }
@@ -436,7 +436,7 @@ async fn a_receipt_after_a_seal_names_exactly_that_seal() {
         let sent = peer.sent();
         assert_eq!(sent.len(), reads, "{case}");
         for command in &sent {
-            assert_eq!(command.get_str("find"), Ok(SEGMENTS));
+            assert_eq!(command.get_str("find").ok(), Some(SEGMENTS));
             let filter = command.get_document("filter").unwrap();
             assert_eq!(filter, &doc! {"_id": &seal.id});
         }

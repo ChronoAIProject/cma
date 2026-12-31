@@ -79,10 +79,10 @@ async fn a_sandbox_with_one_segmented_agent_uses_segments() {
         assert_eq!(answer.unwrap(), uses);
         let sent = peer.sent();
         assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0].get_str("find"), Ok("agents"));
+        assert_eq!(sent[0].get_str("find").ok(), Some("agents"));
         assert_eq!(
-            sent[0].get_document("filter"),
-            Ok(&doc! {
+            sent[0].get_document("filter").ok(),
+            Some(&doc! {
                 "sandbox_id": "sbx_lifecycle",
                 "$or": [
                     {"agent_log_format": {"$exists": true}},
@@ -204,10 +204,10 @@ async fn a_fence_moves_exactly_one_agent() {
             .as_document()
             .unwrap();
         let filter = agent_envelope_filter(&agent_at(4), &legacy(4)).unwrap();
-        assert_eq!(update.get_document("q"), Ok(&filter));
+        assert_eq!(update.get_document("q").ok(), Some(&filter));
         assert_eq!(
-            update.get_document("u"),
-            Ok(&doc! {"$inc": {"one_fence": 1_i64}})
+            update.get_document("u").ok(),
+            Some(&doc! {"$inc": {"one_fence": 1_i64}})
         );
     }
 }

@@ -26,7 +26,7 @@ fn creation(seq: u64) -> AgentCreation {
             path: "/workspace/fixture".into(),
             branch: "fixture".into(),
             base_commit: "b".repeat(40),
-            status: WorktreeStatus::Pending,
+            status: WorktreeStatus::Creating,
             agent_id: Some(agent.id.clone()),
             revision: 1,
         },
