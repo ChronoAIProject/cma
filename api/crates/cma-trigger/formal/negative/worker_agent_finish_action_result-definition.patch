@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1271,3 +1271,3 @@
+     &&& (action is FinishMessage) == (state is MessagePending)
+-    &&& (action is Refuse) == (state is Other)
++    &&& (action is Refuse) ==> (state is Other)
+     &&& state is Ready ==> match agent {

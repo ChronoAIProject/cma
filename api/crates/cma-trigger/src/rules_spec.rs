@@ -1258,6 +1258,24 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_creation_target_result<T>(
+    assigned: bool, workspace: Option<T>, target: Option<T>,
+) -> bool {
+    &&& assigned ==> target is None
+    &&& !assigned ==> target == workspace
+}
+
+pub open spec fn worker_agent_finish_action_result<T>(
+    state: AgentFinishState, agent: Option<T>, action: AgentFinishAction<T>,
+) -> bool {
+    &&& (action is FinishMessage) == (state is MessagePending)
+    &&& (action is Refuse) == (state is Other)
+    &&& state is Ready ==> match agent {
+        Some(id) => action == AgentFinishAction::Observe(id),
+        None => action is Defer,
+    }
+}
+
 pub open spec fn worker_agent_readback_result<T, E>(
     readback: Result<Option<T>, E>, missing: E, result: Result<T, E>,
 ) -> bool {

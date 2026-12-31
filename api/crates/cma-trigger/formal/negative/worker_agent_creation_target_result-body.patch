@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -483,3 +483,3 @@
+     if assigned {
+-        None
++        workspace
+     } else {

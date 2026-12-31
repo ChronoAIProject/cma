@@ -477,6 +477,50 @@ pub fn worker_ready_message<T, E>(
     }
 }
 
+// Rule — Agent creation requires a pending Agent and returns the original resolved Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_agent_creation_target_result(assigned, workspace, target)))]
+pub fn worker_agent_creation_target<T>(assigned: bool, workspace: Option<T>) -> Option<T> {
+    if assigned {
+        None
+    } else {
+        workspace
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentFinishState {
+    MessagePending,
+    Ready,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentFinishAction<T> {
+    FinishMessage,
+    Observe(T),
+    Defer,
+    Refuse,
+}
+
+// Rule — Finish pending message work without reading the Agent. Ready work reads the existing
+// Agent ID or defers if no ID was retained. Any other state refuses the finish step.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_agent_finish_action_result(state, agent, action)))]
+pub fn worker_agent_finish_action<T>(
+    state: AgentFinishState,
+    agent: Option<T>,
+) -> AgentFinishAction<T> {
+    match state {
+        AgentFinishState::MessagePending => AgentFinishAction::FinishMessage,
+        AgentFinishState::Ready => match agent {
+            Some(id) => AgentFinishAction::Observe(id),
+            None => AgentFinishAction::Defer,
+        },
+        AgentFinishState::Other => AgentFinishAction::Refuse,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchPolicy {

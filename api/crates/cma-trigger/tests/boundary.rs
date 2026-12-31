@@ -3022,3 +3022,33 @@ fn worker_message_command_needs_the_exact_recorded_binding() {
         }),
     ));
 }
+
+#[test]
+fn worker_agent_creation_requires_the_resolved_workspace() {
+    assert_eq!(worker_agent_creation_target(true, Some("wks_here")), None);
+    assert_eq!(
+        worker_agent_creation_target(false, Some("wks_here")),
+        Some("wks_here")
+    );
+    assert_eq!(worker_agent_creation_target(false, None::<&str>), None);
+}
+
+#[test]
+fn worker_agent_finish_uses_the_original_state_and_agent() {
+    assert_eq!(
+        worker_agent_finish_action(AgentFinishState::Ready, Some("agt_here")),
+        AgentFinishAction::Observe("agt_here")
+    );
+    assert_eq!(
+        worker_agent_finish_action(AgentFinishState::Ready, None::<&str>),
+        AgentFinishAction::Defer
+    );
+    assert_eq!(
+        worker_agent_finish_action(AgentFinishState::Other, Some("agt_here")),
+        AgentFinishAction::Refuse
+    );
+    assert_eq!(
+        worker_agent_finish_action(AgentFinishState::MessagePending, Some("agt_here")),
+        AgentFinishAction::FinishMessage
+    );
+}

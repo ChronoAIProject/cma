@@ -1,14 +1,36 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_completion, worker_agent_effect_reused, worker_agent_existing_conversation,
-    worker_agent_previous_message,
+    worker_agent_completion, worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
+    worker_agent_finish_action, worker_agent_previous_message,
     worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
     worker_agent_wait_action,
-    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, worker_ready_message, AgentWaitAction,
+    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, worker_ready_message, AgentFinishAction, AgentFinishState, AgentWaitAction,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_agent_creation_target(workspace: Option<u32>) {
+    let assigned = worker_agent_creation_target(true, Some(8u32));
+    assert(assigned is None); // checks worker_agent_creation_target_result with check_worker_agent_creation_target in worker_agent_creation_requires_the_resolved_workspace
+    let pending = worker_agent_creation_target(false, Some(18u32));
+    assert(pending == Some(18));
+    let missing = worker_agent_creation_target(false, None::<u32>);
+    assert(missing is None);
+    let carried = worker_agent_creation_target(false, workspace);
+    assert(carried == workspace);
+}
+
+pub fn check_worker_agent_finish_action(agent: Option<u32>) {
+    let refused = worker_agent_finish_action(AgentFinishState::Other, Some(8u32));
+    assert(refused is Refuse); // checks worker_agent_finish_action_result with check_worker_agent_finish_action in worker_agent_finish_uses_the_original_state_and_agent
+    let ready = worker_agent_finish_action(AgentFinishState::Ready, Some(18u32));
+    assert(ready == AgentFinishAction::Observe(18));
+    let missing = worker_agent_finish_action(AgentFinishState::Ready, None::<u32>);
+    assert(missing is Defer);
+    let message = worker_agent_finish_action(AgentFinishState::MessagePending, agent);
+    assert(message is FinishMessage);
+}
 
 pub fn check_worker_agent_readback(observed: Result<Option<u32>, u8>) {
     let missing = worker_agent_readback(Ok(None::<u32>), 17u8);

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1263,3 +1263,3 @@
+ ) -> bool {
+-    &&& assigned ==> target is None
++    &&& assigned ==> (target is None || target == workspace)
+     &&& !assigned ==> target == workspace

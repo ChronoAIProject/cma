@@ -10,12 +10,14 @@ use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, Resolve
 use crate::rules::{
     agent_creation_key_parts_match, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
-    worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_origin,
+    worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
+    worker_agent_finish_action, worker_agent_origin,
     worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
     worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
     worker_first_message, worker_legacy_pre_dispatch_failure, worker_ready_agent_origin,
     worker_ready_message, worker_required_message_binding, AgentCreationKind, AgentResolution,
-    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
+    AgentFinishAction, AgentFinishState, AgentWaitAction, FirstMessageCommandEvidence,
+    FirstMessageObservation, LaunchProfilePin,
     LaunchResourceIdentity, ResolveAgentAction,
 };
 
@@ -103,10 +105,10 @@ impl LaunchWorker {
         } else {
             launch
         };
-        if !launch.resolution.agent.is_pending() {
-            return self.fail_invalid_agent(launch, now).await;
-        }
-        let Some(workspace_id) = launch.resolution.workspace.id().cloned() else {
+        let Some(workspace_id) = worker_agent_creation_target(
+            launch.resolution.agent.id().is_some(),
+            launch.resolution.workspace.id(),
+        ).cloned() else {
             return self.fail_invalid_agent(launch, now).await;
         };
         let (caller, authority) = self.caller(&launch);
@@ -341,25 +343,31 @@ impl LaunchWorker {
         mut launch: Launch,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if launch.state == LaunchState::MessagePending {
-            let expected = launch.revision;
-            let fence = self.fence(&launch)?;
-            let at = rfc3339_at(now);
-            let events = launch
-                .finish_worker_launch(&self.config.holder, fence, at.clone())
-                .map_err(domain_error)?;
-            self.commit(expected, launch, at, events).await?;
-            return Ok(());
-        }
-        if launch.state != LaunchState::Ready {
-            return Err(LaunchWorkerError::Corrupt(
-                "Finish work was claimed outside a ready transition".into(),
-            ));
-        }
-        let Some(id) = launch.resolution.agent.id().cloned() else {
-            return self.defer(launch, now).await;
+        let state = match launch.state {
+            LaunchState::MessagePending => AgentFinishState::MessagePending,
+            LaunchState::Ready => AgentFinishState::Ready,
+            _ => AgentFinishState::Other,
         };
-        let observed = self.resources.agent(&id).await;
+        let id = match worker_agent_finish_action(state, launch.resolution.agent.id()) {
+            AgentFinishAction::FinishMessage => {
+                let expected = launch.revision;
+                let fence = self.fence(&launch)?;
+                let at = rfc3339_at(now);
+                let events = launch
+                    .finish_worker_launch(&self.config.holder, fence, at.clone())
+                    .map_err(domain_error)?;
+                self.commit(expected, launch, at, events).await?;
+                return Ok(());
+            }
+            AgentFinishAction::Observe(id) => id,
+            AgentFinishAction::Defer => return self.defer(launch, now).await,
+            AgentFinishAction::Refuse => {
+                return Err(LaunchWorkerError::Corrupt(
+                    "Finish work was claimed outside a ready transition".into(),
+                ))
+            }
+        };
+        let observed = self.resources.agent(id).await;
         let agent = match worker_agent_readback(observed, invalid_agent()) {
             Ok(agent) => agent,
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
