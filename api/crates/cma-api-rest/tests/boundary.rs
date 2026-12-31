@@ -1786,7 +1786,7 @@ fn legacy_key_headers_refuse_duplicates_and_preserve_the_one_decoded_value() {
 
     let submit = |headers: &HeaderMap| {
         submission(
-            AgentId::new("agt_fixture"),
+            AgentId("agt_fixture".to_owned()),
             AgentCommand::message("fixture"),
             headers,
         )
