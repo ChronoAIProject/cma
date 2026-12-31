@@ -193,7 +193,13 @@ pub fn descriptor_open_flags(
     close_on_exec: i32,
     nonblocking: i32,
 ) -> i32 {
-    requested | no_follow | close_on_exec | nonblocking
+    let flags = requested | no_follow | close_on_exec | nonblocking;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(flags == requested | (no_follow | close_on_exec | nonblocking)) by (bit_vector)
+            requires flags == (((requested | no_follow) | close_on_exec) | nonblocking);
+    }
+    flags
 }
 
 /// Transfer the successful descriptor exactly, including descriptor zero.

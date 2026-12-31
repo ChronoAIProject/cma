@@ -1,8 +1,7 @@
 --- a/src/filesystem_rules_spec.rs
 +++ b/src/filesystem_rules_spec.rs
-@@ -153,4 +153,4 @@
-
- pub open spec fn descriptor_entry_visible_rule(name: Seq<u8>, visible: bool) -> bool {
--    visible == (name != seq![46u8] && name != seq![46u8, 46u8])
-+    name == seq![46u8, 46u8] || visible == (name != seq![46u8] && name != seq![46u8, 46u8])
+@@ -156,3 +156,3 @@
+         || (name.len() == 2 && name[0] == 46 && name[1] == 46);
+-    visible != reserved
++    name.len() == 2 || visible != reserved
  }

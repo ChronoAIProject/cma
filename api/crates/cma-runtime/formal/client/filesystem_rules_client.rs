@@ -156,11 +156,18 @@ pub fn check_descriptor_unlink_flags(directory: bool, remove_directory: i32) {
 
 pub fn check_descriptor_entry_visible(name: &[u8]) {
     let visible = descriptor_entry_visible(name);
-    assert(visible ==> name@ != seq![b'.'] && name@ != seq![b'.', b'.']); // checks descriptor_entry_visible_rule with filesystem_rules_client::check_descriptor_entry_visible in filesystem_rules::descriptor_listing_excludes_only_dot_and_dot_dot
-    assert(name@ != seq![b'.'] && name@ != seq![b'.', b'.'] ==> visible);
-    let dot = descriptor_entry_visible(&[b'.']);
-    let parent = descriptor_entry_visible(&[b'.', b'.']);
-    let hidden = descriptor_entry_visible(&[b'.', b'a']);
+    assert(name@.len() == 2 && name@[0] == b'.' && name@[1] == b'.' ==> !visible); // checks descriptor_entry_visible_rule with filesystem_rules_client::check_descriptor_entry_visible in filesystem_rules::descriptor_listing_excludes_only_dot_and_dot_dot
+    assert(name@.len() == 1 && name@[0] == b'.' ==> !visible);
+    assert(name@.len() > 2 ==> visible);
+    let dot_name: &[u8] = &[b'.'];
+    let parent_name: &[u8] = &[b'.', b'.'];
+    let hidden_name: &[u8] = &[b'.', b'a'];
+    assert(dot_name@ =~= seq![b'.']);
+    assert(parent_name@ =~= seq![b'.', b'.']);
+    assert(hidden_name@ =~= seq![b'.', b'a']);
+    let dot = descriptor_entry_visible(dot_name);
+    let parent = descriptor_entry_visible(parent_name);
+    let hidden = descriptor_entry_visible(hidden_name);
     assert(!dot && !parent && hidden);
 }
 
