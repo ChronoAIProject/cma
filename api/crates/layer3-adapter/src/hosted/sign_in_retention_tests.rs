@@ -3,6 +3,18 @@ use crate::allocation_probe::AllocationProbe;
 use serde_json::json;
 
 #[test]
+fn isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance() {
+    const TEST: &str = "hosted::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance";
+    if crate::allocation_probe::deallocation::isolated(TEST) {
+        return;
+    }
+    let first = process_pool();
+    let second = process_pool();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(first.available_permits(), 8_388_608);
+}
+
+#[test]
 fn selected_fields_preserve_legacy_precedence_and_invalid_input() {
     for params in [
         Value::Null,

@@ -47,7 +47,7 @@ impl Admission {
     }
 }
 
-// formal: blocked — Reuse the original process-wide notice allowance. | Tokio Semaphore and OnceLock | Preserve the same single initialized pool. | maximal_notice_allocation_fits_its_reservation_through_the_final_clone
+// formal: blocked — Reuse the original process-wide notice allowance. | Tokio Semaphore and OnceLock | Preserve the same single initialized pool. | hosted::sign_in_retention::tests::isolated_sign_in_process_pool_shares_the_original_eight_mib_allowance
 pub(super) fn process_pool() -> Arc<Semaphore> {
     static POOL: OnceLock<Arc<Semaphore>> = OnceLock::new();
     POOL.get_or_init(|| Arc::new(Semaphore::new(PROCESS_BYTES)))
