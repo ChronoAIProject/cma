@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1784,3 +1784,3 @@
+         match (router, event) {
+-            (Some(r), Some(e)) => Some((r, e)),
++            (Some(r), Some(e)) => None,
+             _ => None,

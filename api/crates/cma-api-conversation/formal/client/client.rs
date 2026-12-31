@@ -1,3 +1,4 @@
+use cma_api_conversation::{sender_observation, sender_prefix, sender_route};
 use cma_api_conversation::{
     read_action, read_advanced, read_category_name, read_custody, read_disclosure, read_recovery,
     read_review, read_stream_code, source_observation, ReadAction, ReadDisclosure, ReadFault,
@@ -2852,5 +2853,46 @@ verus! {
         proof! { reveal_strlit("held"); reveal_strlit("none"); reveal_strlit("lost"); }
         assert((result == "lost") == (lost == Some(true)));
         assert((result == "held") == (lost == Some(false)));
+    }
+
+    pub fn check_sender_route(router: Option<u64>, event: Option<&str>) {
+        let absent = sender_route(Some(5u64), None::<&str>);
+        assert(absent.is_none());
+        let pair = sender_route(Some(5u64), Some("event"));
+        assert(pair == Some((5, "event"))); // checks sender_route_rule with check_sender_route in binding_checks_both_event_schema_versions_before_resolution
+        let result = sender_route(router, event);
+        assert(result.is_some() == (router.is_some() && event.is_some()));
+        if let Some((r, e)) = result {
+            assert(router == Some(r) && event == Some(e));
+        }
+    }
+
+    pub fn check_sender_observation(stored: Option<u64>) {
+        let retained = sender_observation(Some(8u64));
+        assert(retained == Ok(8)); // checks sender_observation_rule with check_sender_observation in binding_refuses_stale_generation_before_provider_resolution
+        let fresh = sender_observation::<u64>(None);
+        assert(fresh == Err(()));
+        let result = sender_observation(stored);
+        assert(result.is_ok() == stored.is_some());
+        if let Ok(value) = result {
+            assert(stored == Some(value));
+        }
+    }
+
+    pub fn check_sender_prefix(content: &mut Vec<u64>, text: u64)
+        requires old(content).len() < usize::MAX,
+    {
+        let mut example = Vec::new();
+        example.push(9u64);
+        assert(example@ =~= seq![9u64]);
+        sender_prefix(&mut example, 5u64);
+        assert(example@.len() == 2);
+        assert(example@[0] == 5u64);
+        assert(example@[1] == 9u64); // checks sender_prefix_rule with check_sender_prefix in binding_checks_both_event_schema_versions_before_resolution
+        let ghost original = content@;
+        sender_prefix(content, text);
+        assert(content@.len() == original.len() + 1);
+        assert(content@[0] == text);
+        assert forall|i: int| 0 <= i < original.len() implies #[trigger] content@[i+1] == original[i] by {}
     }
 }

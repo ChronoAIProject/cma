@@ -357,6 +357,113 @@ async fn assert_changed_message_refusal(event_context: bool) {
 }
 
 #[tokio::test]
+async fn sender_prefix_is_applied_once_and_replay_retains_the_complete_event() {
+    use super::{BindingEventRouter, BindingRouteError};
+    use layer2_core::sandbox::agent_io::{AgentCommand, AgentContent, ExternalEventContext};
+    use layer2_core::sandbox::binding::{BindingConversationState, BindingStore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Sender(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl BindingEventRouter for Sender {
+        async fn route(
+            &self,
+            _: &crate::AuthenticatedResourceCaller,
+            _: &mut ExternalEventContext,
+        ) -> Result<Option<layer2_core::AgentId>, BindingRouteError> {
+            Ok(None)
+        }
+
+        fn sender_line(&self, _: &ExternalEventContext) -> Result<String, BindingRouteError> {
+            Ok("Verified sender\n".into())
+        }
+
+        async fn verified_sender_line(
+            &self,
+            _: &crate::AuthenticatedResourceCaller,
+            _: &ExternalEventContext,
+            _: u64,
+        ) -> Result<String, BindingRouteError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok("Verified sender\n".into())
+        }
+    }
+
+    let sender = Arc::new(Sender(AtomicUsize::new(0)));
+    let (app, store, _, principal) = super::binding_tests::fixture_for_owner_with_router(
+        BindingConversationState::Ready,
+        false,
+        "human",
+        Some(sender.clone()),
+    )
+    .await;
+    let binding = store.binding("binding-responses").await.unwrap().unwrap();
+    let mut profile = binding.profile.clone();
+    profile
+        .honoured
+        .push("environment.verified_sender_context".into());
+    let next = binding
+        .reconfigure(
+            profile,
+            binding.key_sha256.clone(),
+            layer2_core::now_rfc3339(),
+        )
+        .unwrap();
+    store
+        .save_binding(Some(binding.revision), next)
+        .await
+        .unwrap();
+    let mut event = context();
+    event["activity"]["retained_extra"] = "small-fixture".into();
+    let body = json!({"conversation":"conversation-external", "stream":true, "input":"Hello", "event_context":event});
+    let mut response_id = None;
+    for _ in 0..2 {
+        let response = app
+            .clone()
+            .oneshot(request("/api/v2/responses", &principal, body.clone()))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let id = response.headers()["x-cma-response-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(response_id.get_or_insert(id.clone()), &id);
+    }
+    let retained = store
+        .get_response_command(&layer2_core::ids::AgentResponseId(response_id.unwrap()))
+        .await
+        .unwrap()
+        .unwrap();
+    let AgentCommand::Message { input, .. } = &retained.receipt.envelope.command else {
+        panic!("expected the original message");
+    };
+    assert_eq!(input.content.len(), 2);
+    assert_eq!(
+        input.content[0],
+        AgentContent::Text {
+            text: "Verified sender\nHello".into()
+        }
+    );
+    assert_eq!(input.external_event().unwrap().payload, event);
+    assert_eq!(sender.0.load(Ordering::SeqCst), 1);
+
+    let mut changed = body;
+    changed["event_context"]["activity"]["retained_extra"] = "changed".into();
+    let response = app
+        .oneshot(request("/api/v2/responses", &principal, changed))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+    assert_eq!(sender.0.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn sender_readback_race_classifies_the_elected_message_by_key() {
     use super::{BindingEventRouter, BindingRouteError};
     use layer2_core::sandbox::agent_io::ExternalEventContext;

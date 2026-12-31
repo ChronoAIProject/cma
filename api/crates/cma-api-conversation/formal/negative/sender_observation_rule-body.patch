@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3627,3 +3627,3 @@
+ pub fn sender_observation<T>(stored: Option<T>) -> Result<T, ()> {
+-    stored.ok_or(())
++    Err(())
+ }

@@ -1779,4 +1779,23 @@ verus! {
         else if lost->Some_0 { "lost" }
         else { "held" }
     }
+
+    pub open spec fn sender_route_rule<R, E>(router: Option<R>, event: Option<E>) -> Option<(R,E)> {
+        match (router, event) {
+            (Some(r), Some(e)) => Some((r, e)),
+            _ => None,
+        }
+    }
+
+    pub open spec fn sender_observation_rule<T>(stored: Option<T>) -> Result<T, ()> {
+        match stored {
+            Some(value) => Ok(value),
+            None => Err(()),
+        }
+    }
+
+    pub open spec fn sender_prefix_rule<T>(content: Seq<T>, leading: T, result: Seq<T>) -> bool {
+        result.len() == content.len() + 1 && result[0] == leading
+            && forall|i: int| 0 <= i < content.len() ==> #[trigger] result[i+1] == content[i]
+    }
 }

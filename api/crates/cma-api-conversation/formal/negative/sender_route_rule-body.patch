@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3621,3 +3621,3 @@
+ pub fn sender_route<R, E>(router: Option<R>, event: Option<E>) -> Option<(R,E)> {
+-    Some((router?, event?))
++    None
+ }

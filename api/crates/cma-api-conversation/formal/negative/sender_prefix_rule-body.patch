@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3636,3 +3636,3 @@
+ pub fn sender_prefix<T>(content: &mut Vec<T>, leading: T) {
+-    content.insert(0, leading);
+-}
++    content.push(leading);
++}

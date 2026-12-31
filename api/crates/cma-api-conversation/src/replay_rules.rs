@@ -3615,3 +3615,24 @@ pub fn read_custody(lost: Option<bool>) -> &'static str {
         None => "none",
     }
 }
+
+// Rule — A local sender line can be requested only with both the original router and the external event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == sender_route_rule(router, event)))]
+pub fn sender_route<R, E>(router: Option<R>, event: Option<E>) -> Option<(R,E)> {
+    Some((router?, event?))
+}
+
+// Rule — Retained observations precede all fresh sender verification.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == sender_observation_rule(stored)))]
+pub fn sender_observation<T>(stored: Option<T>) -> Result<T, ()> {
+    stored.ok_or(())
+}
+
+// Rule — Prefix exactly one text item and keep the full ordered message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires old(content).len() < usize::MAX,
+    ensures sender_prefix_rule(old(content)@, leading, final(content)@)
+))]
+pub fn sender_prefix<T>(content: &mut Vec<T>, leading: T) {
+    content.insert(0, leading);
+}

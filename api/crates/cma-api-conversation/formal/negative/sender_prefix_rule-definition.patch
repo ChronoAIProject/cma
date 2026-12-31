@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1798,3 +1798,3 @@
+         result.len() == content.len() + 1 && result[0] == leading
+-            && forall|i: int| 0 <= i < content.len() ==> #[trigger] result[i+1] == content[i]
++            && forall|i: int| 0 <= i < content.len() ==> #[trigger] result[i+1] == content[i] || result[i+1] == leading
+     }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1791,3 +1791,3 @@
+         match stored {
+-            Some(value) => Ok(value),
++            Some(value) => Err(()),
+             None => Err(()),

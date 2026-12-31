@@ -1,5 +1,6 @@
 //! Provider-only input decoration. Retained commands use existing text content.
 use super::{error, routing, BindingRouteError, ResponsesV2State};
+use crate::replay_rules::{sender_observation, sender_prefix, sender_route};
 use crate::AuthenticatedResourceCaller;
 use axum::response::Response;
 use layer2_core::sandbox::agent_io::{
@@ -14,7 +15,7 @@ impl ResponsesV2State {
         generation: u64,
     ) -> Result<(), Box<Response>> {
         let stored = self.retained_sender_command(auth, submission).await?;
-        if let Some(stored) = stored {
+        if let Ok(stored) = sender_observation(stored) {
             if submission.command.canonical().as_ref() == Ok(&stored) {
                 return Ok(());
             }
@@ -81,12 +82,13 @@ impl ResponsesV2State {
             .map_err(|error| Box::new(super::error::binding_admission(error)))
     }
 
+    // formal: core — Obtain the original router and event before requesting the local prefix. | replay_rules::sender_route
     fn locally_prefixed(&self, submission: &CommandSubmission) -> Option<CommandSubmission> {
-        let line = self
-            .event_router
-            .as_ref()?
-            .sender_line(submission.command.external_event()?)
-            .ok()?;
+        let (router, event) = sender_route(
+            self.event_router.as_ref(),
+            submission.command.external_event(),
+        )?;
+        let line = router.sender_line(event).ok()?;
         let mut candidate = submission.clone();
         prefix(&mut candidate, line).ok()?;
         Some(candidate)
@@ -99,11 +101,13 @@ fn conflict() -> Box<Response> {
         CommandLedgerError::IdempotencyConflict.into(),
     ))
 }
+// formal: core — Insert exactly one original sender line ahead of the entire message before canonicalizing. | replay_rules::sender_prefix
 fn prefix(submission: &mut CommandSubmission, line: String) -> Result<(), ()> {
     let AgentCommand::Message { input, .. } = &mut submission.command else {
         return Err(());
     };
-    input.content.insert(0, AgentContent::Text { text: line });
+    // The external event path canonicalizes the input before routing, limiting it to 32 items.
+    sender_prefix(&mut input.content, AgentContent::Text { text: line });
     submission.command = submission.command.canonical().map_err(|_| ())?;
     Ok(())
 }
