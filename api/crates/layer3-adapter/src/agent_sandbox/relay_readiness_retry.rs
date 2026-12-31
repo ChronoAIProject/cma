@@ -60,13 +60,9 @@ pub(crate) async fn bind<T>(
     request_digest: &str,
     status: impl Future<Output = Result<T>>,
 ) -> Result<T> {
-    let Ok(initial) = INITIAL_STATUS.try_with(Arc::clone) else {
-        return status.await;
-    };
-    let Some(initial) = relay_bind_scope(
-        Some(initial),
-        crate::owner_protocol::current_authority().is_some(),
-    ) else {
+    let initial = INITIAL_STATUS.try_with(Arc::clone).ok();
+    let owner_present = initial.is_some() && crate::owner_protocol::current_authority().is_some();
+    let Some(initial) = relay_bind_scope(initial, owner_present) else {
         return status.await;
     };
     let home_identity = initial.home.identity()?;

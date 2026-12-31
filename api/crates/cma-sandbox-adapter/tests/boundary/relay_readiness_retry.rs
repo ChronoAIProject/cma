@@ -3,7 +3,8 @@ use cma_sandbox_adapter::{
         clear_marker, marker_failed, marker_invalid, marker_ready, retry_status, RelayTraceIdentity,
     },
     relay_readiness_retry_policy::{
-        relay_bind_scope, relay_prepare_binding, relay_retained_text, RelayErrorKind,
+        relay_bind_scope, relay_prepare_binding, relay_retained_text, relay_trace_outcome,
+        RelayErrorKind, RelayMarkerKind, RelayTraceOutcome,
     },
 };
 use std::{cell::Cell, time::Duration};
@@ -56,6 +57,35 @@ async fn relay_retry_preserves_original_error_and_deadlines() {
     ));
     assert!(!relay_prepare_binding(
         "runtime", "runtime", true, None, "sha"
+    ));
+
+    for (marker, error, expected) in [
+        (
+            Some(RelayMarkerKind::Unreadable),
+            Some(RelayErrorKind::Rejected),
+            "unreadable",
+        ),
+        (Some(RelayMarkerKind::Invalid), None, "invalid"),
+        (
+            Some(RelayMarkerKind::Ready),
+            Some(RelayErrorKind::Unavailable),
+            "unavailable",
+        ),
+        (None, Some(RelayErrorKind::Rejected), "rejected"),
+        (None, Some(RelayErrorKind::Capacity), "capacity"),
+        (None, Some(RelayErrorKind::Other), "unavailable"),
+    ] {
+        assert!(
+            matches!(relay_trace_outcome(marker, error), RelayTraceOutcome::Open(label) if label == expected)
+        );
+    }
+    assert!(matches!(
+        relay_trace_outcome(Some(RelayMarkerKind::Ready), None),
+        RelayTraceOutcome::MarkerReady
+    ));
+    assert!(matches!(
+        relay_trace_outcome(None, None),
+        RelayTraceOutcome::Silent
     ));
 
     for (limit, expected) in [
