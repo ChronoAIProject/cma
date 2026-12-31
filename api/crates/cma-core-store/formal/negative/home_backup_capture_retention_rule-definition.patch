@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn home_backup_capture_retention_rule(state: HomeBackupState, fixes: bool) -> bool {
+-    fixes == (state is Ready)
++    fixes == (state is Ready) || state is Failed
+ }
