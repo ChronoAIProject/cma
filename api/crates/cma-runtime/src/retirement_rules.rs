@@ -110,13 +110,7 @@ pub fn operation_counts(status: i64, normal: bool) -> (i64, i64, i64) {
 #[cfg_attr(verus_keep_ghost, verus_spec(changed => ensures scope_change_rule(current, next@, changed)))]
 pub fn scope_changed(current: Option<&[u8]>, next: &[u8]) -> bool {
     match current {
-        Some(current) => {
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                crate::held_import_rules::complete_byte_equality(current@, next@);
-            }
-            !exact_bytes(current, next)
-        }
+        Some(current) => !exact_bytes(current, next),
         None => false,
     }
 }

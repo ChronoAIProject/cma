@@ -8,13 +8,13 @@ verus! {
             None => component is None,
             Some(path) => {
                 let bytes = path@;
-                &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
-                &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
-                &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
-                &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
-                &&& (component is None <==> bytes != b"/ledger.sqlite3"@
-                    && bytes != b"/ledger.sqlite3-journal"@ && bytes != b"/ledger.sqlite3-wal"@
-                    && bytes != b"/ledger.sqlite3-shm"@)
+                &&& (component == Some(LedgerComponent::Database) <==> same_bytes(bytes, b"/ledger.sqlite3"@))
+                &&& (component == Some(LedgerComponent::Journal) <==> same_bytes(bytes, b"/ledger.sqlite3-journal"@))
+                &&& (component == Some(LedgerComponent::Wal) <==> same_bytes(bytes, b"/ledger.sqlite3-wal"@))
+                &&& (component == Some(LedgerComponent::SharedMemory) <==> same_bytes(bytes, b"/ledger.sqlite3-shm"@))
+                &&& (component is None <==> !same_bytes(bytes, b"/ledger.sqlite3"@)
+                    && !same_bytes(bytes, b"/ledger.sqlite3-journal"@) && !same_bytes(bytes, b"/ledger.sqlite3-wal"@)
+                    && !same_bytes(bytes, b"/ledger.sqlite3-shm"@))
             },
         }
     }
@@ -31,7 +31,7 @@ verus! {
     pub open spec fn vfs_full_path_rule(
         path: Option<&[u8]>, capacity: i32, full: Option<&[u8]>,
     ) -> bool {
-        &&& (full is Some <==> path is Some && path.unwrap()@ == b"ledger.sqlite3"@
+        &&& (full is Some <==> path is Some && same_bytes(path.unwrap()@, b"ledger.sqlite3"@)
             && capacity >= 16)
         &&& (full is Some ==> full.unwrap()@ == b"/ledger.sqlite3\0"@)
     }

@@ -1,5 +1,5 @@
 --- a/src/held_import_rules.rs
 +++ b/src/held_import_rules.rs
-@@ -78,1 +78,1 @@
+@@ -79,1 +79,1 @@
 -    if capacity >= full.len() as i32 && exact_bytes(path, b"ledger.sqlite3") {
 +    if capacity > full.len() as i32 && exact_bytes(path, b"ledger.sqlite3") {

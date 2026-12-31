@@ -1,5 +1,5 @@
 --- a/src/held_import_rules.rs
 +++ b/src/held_import_rules.rs
-@@ -152,1 +152,1 @@
+@@ -153,1 +153,1 @@
 -    mode & FILE_TYPE_MASK == REGULAR_FILE && links == 1 && mode & 0o077 == 0
 +    mode & FILE_TYPE_MASK == REGULAR_FILE && links == 1 && mode & 0o007 == 0

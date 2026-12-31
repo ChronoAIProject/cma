@@ -1,5 +1,5 @@
 --- a/src/retirement_rules.rs
 +++ b/src/retirement_rules.rs
-@@ -305,1 +305,1 @@
+@@ -299,1 +299,1 @@
 -                Some(Pending(normal_pending)),
 +                Some(Pending(0)),

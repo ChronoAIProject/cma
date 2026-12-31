@@ -36,13 +36,18 @@ pub fn ledger_component(path: Option<&[u8]>) -> Option<LedgerComponent> {
     let path = path?;
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        complete_byte_equality(path@, b"/ledger.sqlite3"@);
-        complete_byte_equality(path@, b"/ledger.sqlite3-journal"@);
-        complete_byte_equality(path@, b"/ledger.sqlite3-wal"@);
-        complete_byte_equality(path@, b"/ledger.sqlite3-shm"@);
+        use crate::enforcement::same_bytes;
+        reveal_byteslit(b"/ledger.sqlite3");
+        reveal_byteslit(b"/ledger.sqlite3-journal");
         reveal_byteslit(b"/ledger.sqlite3-wal");
         reveal_byteslit(b"/ledger.sqlite3-shm");
         assert(b"/ledger.sqlite3-wal"@[16] != b"/ledger.sqlite3-shm"@[16]);
+        if same_bytes(path@, b"/ledger.sqlite3-wal"@)
+            && same_bytes(path@, b"/ledger.sqlite3-shm"@)
+        {
+            assert(path@[16] == b"/ledger.sqlite3-wal"@[16]);
+            assert(path@[16] == b"/ledger.sqlite3-shm"@[16]);
+        }
     }
     if exact_bytes(path, b"/ledger.sqlite3") {
         Some(LedgerComponent::Database)
@@ -71,10 +76,6 @@ pub fn ledger_name(component: LedgerComponent) -> &'static [u8] {
 pub fn ledger_full_path(path: Option<&[u8]>, capacity: i32) -> Option<&'static [u8]> {
     let full: &[u8] = b"/ledger.sqlite3\0";
     let path = path?;
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        complete_byte_equality(path@, b"ledger.sqlite3"@);
-    }
     if capacity >= full.len() as i32 && exact_bytes(path, b"ledger.sqlite3") {
         Some(full)
     } else {
@@ -214,21 +215,5 @@ pub fn registry_lookup_allowed(lookup: RegistryLookup, found: bool) -> bool {
     match lookup {
         RegistryLookup::Default => found,
         RegistryLookup::Candidate => !found,
-    }
-}
-
-verus! {
-    use crate::enforcement::same_bytes;
-
-    pub proof fn complete_byte_equality(left: Seq<u8>, right: Seq<u8>)
-        ensures same_bytes(left, right) <==> left == right
-    {
-        if same_bytes(left, right) {
-            assert forall|i: int| 0 <= i < right.len()
-                implies #[trigger] left[i] == right[i] by {
-                assert(left[0 + i] == right[i]);
-            }
-            assert(left =~= right);
-        }
     }
 }
