@@ -1293,6 +1293,8 @@ text = "Keep ACP writes and reader revocation bound to the original captured own
 items = [
     "acp_ownership", "acp_ownership::captured_acp_owner_allows_write",
     "acp_ownership::captured_owner_revoked", "acp_ownership::complete_captured_owner_write",
+    "acp_ownership::captured_revocation_plan", "acp_ownership::CapturedRevocation",
+    "acp_ownership::CapturedRevocation::Legacy", "acp_ownership::CapturedRevocation::Captured",
 ]
 
 [[package.metadata.cma.does]]

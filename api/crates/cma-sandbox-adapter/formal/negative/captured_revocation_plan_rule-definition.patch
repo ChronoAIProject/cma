@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ownership_spec.rs
++++ b/src/hosted/acp_ownership_spec.rs
+@@ -11,3 +11,3 @@
+     match plan {
+-        CapturedRevocation::Legacy => revoked is None,
++        CapturedRevocation::Legacy => true,
+         CapturedRevocation::Captured(original) => revoked == Some(original),
