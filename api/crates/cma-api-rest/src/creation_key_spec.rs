@@ -195,4 +195,15 @@ pub open spec fn creation_submission_receipt_rule<F>(
     &&& (!(receipt is Acquired) && !linked && !cached ==> result is Conflict)
 }
 
+pub open spec fn creation_lower_hex_rule(value: &str, length: usize, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(value@);
+    &&& (result ==> bytes.len() == length)
+    &&& (result ==> forall|i: int| 0 <= i < bytes.len() ==>
+        b'0' <= #[trigger] bytes[i] <= b'9' || b'a' <= bytes[i] <= b'f')
+    &&& (bytes.len() == length
+        && (forall|i: int| 0 <= i < bytes.len() ==>
+            b'0' <= #[trigger] bytes[i] <= b'9' || b'a' <= bytes[i] <= b'f')
+        ==> result)
+}
+
 }

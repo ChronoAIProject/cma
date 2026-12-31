@@ -49,6 +49,7 @@ pub trait Backend: Send + Sync {
 
     /// This read may classify a mismatch only for a key already admitted by
     /// this owner and route, after verifying its original stored wire proof.
+    // formal: no decision — The default backend records no admitted payload mismatch.
     async fn admitted_bootstrap_key_has_different_payload(
         &self,
         _identity: &Identity<'_>,
@@ -65,6 +66,7 @@ pub trait Backend: Send + Sync {
     ) -> Result<bool, StatusCode>;
 }
 
+// formal: no decision — Mount one fixed lookup route with its fixed body limit.
 pub fn router(backend: Arc<dyn Backend>) -> Router {
     Router::new()
         .route(LOOKUP_PATH, post(lookup))

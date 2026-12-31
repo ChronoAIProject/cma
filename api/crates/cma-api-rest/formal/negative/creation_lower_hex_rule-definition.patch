@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -206,3 +206,2 @@
+     let bytes = vstd::utf8::encode_utf8(value@);
+-    &&& (result ==> bytes.len() == length)
+     &&& (result ==> forall|i: int| 0 <= i < bytes.len() ==>

@@ -395,3 +395,9 @@ pub fn creation_submission_receipt<F>(
         Existing { .. } | Closed => CreationSubmissionReceipt::Conflict,
     }
 }
+
+/// Accept an exact byte length of lowercase hexadecimal text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_lower_hex_rule(value, length, result)))]
+pub fn lower_hex(value: &str, length: usize) -> bool {
+    lower_hex_bytes(value.as_bytes(), length)
+}

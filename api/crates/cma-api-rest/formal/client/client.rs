@@ -1411,6 +1411,20 @@ pub fn check_creation_submission_receipt(
     assert(receipt is Existing && receipt->Existing_operation_id.is_none() ==> selected is Conflict);
 }
 
+
+pub fn check_creation_lower_hex(value: &str, length: usize) {
+    use cma_api_rest::creation_key::lower_hex;
+    let accepted = lower_hex(value, length);
+    let wrong_size = lower_hex("", 1);
+    let empty = lower_hex("", 0);
+    proof {
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 1);
+    }
+    assert((accepted ==> vstd::utf8::encode_utf8(value@).len() == length) && !wrong_size); // checks creation_lower_hex_rule with check_creation_lower_hex in creation_lower_hex_uses_the_original_byte_length
+    assert(empty);
+}
+
 }
 
 mod trigger_button_client;

@@ -5444,3 +5444,15 @@ fn creation_submission_reuses_only_receipts_for_its_operation() {
         CreationSubmissionReceipt::Conflict,
     ));
 }
+
+#[test]
+fn creation_lower_hex_uses_the_original_byte_length() {
+    use cma_api_rest::creation_key::lower_hex;
+
+    assert!(lower_hex("09af", 4));
+    assert!(!lower_hex("09af", 3));
+    assert!(!lower_hex("09aF", 4));
+    assert!(!lower_hex("0é", 3));
+    assert!(lower_hex("", 0));
+    assert!(!lower_hex("", 1));
+}

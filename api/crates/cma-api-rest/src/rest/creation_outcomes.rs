@@ -12,7 +12,7 @@ pub(super) mod routes;
 pub use routes::{problem, router, AuthorizedLookup, Backend, Begin, Submission};
 
 pub const LOOKUP_PATH: &str = "/api/v1/sandbox-creation-outcomes/lookup";
-pub use crate::creation_key::{is_covered_key, MAX_LOOKUP_BYTES};
+pub use crate::creation_key::{is_covered_key, lower_hex, MAX_LOOKUP_BYTES};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -161,10 +161,6 @@ impl Identity<'_> {
             self.wire_digest,
         ])
     }
-}
-
-pub fn lower_hex(value: &str, length: usize) -> bool {
-    crate::lower_hex_bytes(value.as_bytes(), length)
 }
 
 pub fn hash_fields(fields: &[&str]) -> String {
