@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/point/rules.rs
++++ b/src/agent_log_segments/reads/metadata/point/rules.rs
+@@ -32,3 +32,3 @@
+     if let Some(budget) = budget {
+-        MetadataPoint::Budgeted { budget, sort }
++        MetadataPoint::Budgeted { budget, sort: projection }
+     } else if projection.is_none() && sort.is_none() {
