@@ -1,0 +1,9 @@
+--- a/src/control_credentials.rs
++++ b/src/control_credentials.rs
+@@ -23,5 +23,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures single_control_token_rule(first, repeated, selected)))]
+ pub fn single_control_token(first: Option<&[u8]>, repeated: bool) -> Option<&[u8]> {
+-    if repeated {
++    if !repeated {
+         return None;
+     }

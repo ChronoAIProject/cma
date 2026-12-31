@@ -1,0 +1,7 @@
+--- a/src/control_credentials_spec.rs
++++ b/src/control_credentials_spec.rs
+@@ -13,4 +13,3 @@
+         || same_bytes(path, b"/readyz"@);
+     &&& (allowed ==> exempt)
+-    &&& (exempt ==> allowed)
+ }

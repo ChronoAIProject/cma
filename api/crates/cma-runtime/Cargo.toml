@@ -51,6 +51,16 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide exact direct Runtime control credential format, health path exemptions and header cardinality."
+items = [
+    "control_credentials",
+    "control_credentials::control_token_valid",
+    "control_credentials::control_request_exempt",
+    "control_credentials::single_control_token",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select filesystem durability effects and preserve their failure order."
 items = [
     "fs_durability_rules",

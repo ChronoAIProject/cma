@@ -1,0 +1,37 @@
+use cma_runtime::control_credentials::{
+    control_request_exempt, control_token_valid, single_control_token,
+};
+
+#[test]
+fn control_token_format_is_exact() {
+    assert!(control_token_valid(
+        b"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    ));
+    assert!(!control_token_valid(&[b'a'; 63]));
+    assert!(!control_token_valid(&[b'a'; 65]));
+    assert!(!control_token_valid(&[b'A'; 64]));
+    assert!(!control_token_valid(&[b'g'; 64]));
+}
+
+#[test]
+fn health_paths_are_exact() {
+    for path in ["/livez", "/ready", "/readyz"] {
+        assert!(control_request_exempt(path.as_bytes()));
+    }
+    for path in [
+        "/control", "/livez/", "/ready/", "/readyzz", "/READY", "/%72eady",
+    ] {
+        assert!(!control_request_exempt(path.as_bytes()));
+    }
+}
+
+#[test]
+fn one_header_returns_original_value() {
+    assert_eq!(
+        single_control_token(Some(b"one"), false),
+        Some(b"one".as_slice())
+    );
+    assert_eq!(single_control_token(Some(b"one"), true), None);
+    assert_eq!(single_control_token(None, false), None);
+    assert_eq!(single_control_token(Some(b""), false), Some(b"".as_slice()));
+}

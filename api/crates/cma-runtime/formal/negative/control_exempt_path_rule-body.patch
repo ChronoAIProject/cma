@@ -1,0 +1,8 @@
+--- a/src/control_credentials.rs
++++ b/src/control_credentials.rs
+@@ -17,4 +17,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(exempt => ensures control_exempt_path_rule(path@, exempt)))]
+ pub fn control_request_exempt(path: &[u8]) -> bool {
+-    exact_bytes(path, b"/livez") || exact_bytes(path, b"/ready") || exact_bytes(path, b"/readyz")
++    exact_bytes(path, b"/livez") || exact_bytes(path, b"/ready")
+ }

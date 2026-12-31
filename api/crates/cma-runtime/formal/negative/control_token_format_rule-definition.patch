@@ -1,0 +1,7 @@
+--- a/src/control_credentials_spec.rs
++++ b/src/control_credentials_spec.rs
+@@ -5,4 +5,3 @@
+ pub open spec fn control_token_format_rule(value: Seq<u8>, valid: bool) -> bool {
+     &&& (valid ==> lowercase_hex(value, 64))
+-    &&& (lowercase_hex(value, 64) ==> valid)
+ }
