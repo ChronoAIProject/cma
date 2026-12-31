@@ -1,0 +1,8 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -41,5 +41,4 @@
+             recorded == attached
+                 && source_generation > 0
+-                && source_generation <= high_water
+                 && resume_notice_valid(notice)
+         }

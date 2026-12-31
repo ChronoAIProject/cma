@@ -111,3 +111,68 @@ fn first_message_input_keeps_bounds_and_digest_identity() {
         Some("computed-fixture-digest")
     )));
 }
+
+fn unattempted() -> FirstMessageShape<'static> {
+    FirstMessageShape {
+        state: FirstMessageDelivery::Queued,
+        attempt: 0,
+        recovery_generation: 0,
+        fence_sequence: 0,
+        dispatch_generation: 0,
+        turn_sequence: None,
+        dispatch_fenced_at: None,
+        write_confirmed_at: None,
+        execution_observed_at: None,
+        completed_at: None,
+        failed_at: None,
+        failure: None,
+    }
+}
+
+#[test]
+fn every_attempt_field_marks_a_message_as_attempted() {
+    use cma_sandbox_domain::first_message_shape::first_message_unattempted;
+
+    const AT: Option<&str> = Some("2026-09-01T00:00:00Z");
+    assert!(first_message_unattempted(&unattempted()));
+    type Change = fn(&mut FirstMessageShape<'static>);
+    let changes: [Change; 8] = [
+        |row| row.attempt = 1,
+        |row| row.recovery_generation = 1,
+        |row| row.fence_sequence = 1,
+        |row| row.dispatch_generation = 1,
+        |row| row.turn_sequence = Some(0),
+        |row| row.dispatch_fenced_at = AT,
+        |row| row.write_confirmed_at = AT,
+        |row| row.execution_observed_at = AT,
+    ];
+    for change in changes {
+        let mut row = unattempted();
+        change(&mut row);
+        assert!(!first_message_unattempted(&row));
+    }
+}
+
+#[test]
+fn a_failed_startup_fails_a_queued_message_once() {
+    use cma_sandbox_domain::first_message_shape::{
+        first_message_startup_step, FirstMessageStartupStep as Step,
+    };
+    use FirstMessageDelivery::*;
+
+    for (state, step) in [
+        (Queued, Step::Fail),
+        (Failed, Step::Retain),
+        (DispatchFenced, Step::Refuse),
+        (WriteConfirmed, Step::Refuse),
+        (ExecutionObserved, Step::Refuse),
+        (Completed, Step::Refuse),
+        (RecoveryRequired, Step::Refuse),
+    ] {
+        let mut row = unattempted();
+        row.state = state;
+        assert_eq!(first_message_startup_step(&row), step, "{state:?}");
+        row.attempt = 1;
+        assert_eq!(first_message_startup_step(&row), Step::Refuse, "{state:?}");
+    }
+}

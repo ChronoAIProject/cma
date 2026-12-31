@@ -8,6 +8,10 @@ use cma_sandbox_contract::sandbox_metrics::{
 };
 use vstd::prelude::*;
 
+mod home_receipt_client;
+mod native_authority_client;
+mod native_pool_client;
+
 include!("contract_access_client.rs");
 
 verus! {

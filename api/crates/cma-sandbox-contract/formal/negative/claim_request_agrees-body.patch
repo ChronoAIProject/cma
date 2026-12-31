@@ -1,0 +1,9 @@
+--- a/src/native_authority.rs
++++ b/src/native_authority.rs
+@@ -58,5 +58,5 @@
+     match recorded {
+         Some(recorded) => same_claim_fields(recorded, current),
+-        None => true,
++        None => false,
+     }
+ }

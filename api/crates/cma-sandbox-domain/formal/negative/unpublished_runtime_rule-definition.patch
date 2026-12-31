@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -52,5 +52,5 @@
+     match recorded {
+         None => stopped == Ok::<bool, E>(true),
+-        Some((Ok(_), quiet)) => stopped == Ok::<bool, E>(quiet),
++        Some((Ok(_), quiet)) => stopped is Ok,
+         Some((Err(error), _)) => stopped == Err::<bool, E>(error),
+     }

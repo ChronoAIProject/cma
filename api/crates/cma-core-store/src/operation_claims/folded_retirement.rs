@@ -144,7 +144,7 @@ pub fn committed_claim_filter(claim: &OperationClaim) -> Document {
 
 impl CoreStore {
     /// Insert the completed claim on the caller's retirement transaction.
-    // formal: blocked — Insert one row on the caller's session and classify a duplicate using claim_insert_collision. | MongoDB driver and error types | operation_claims::folded_claim_reads_and_writes_keep_the_ledger_format
+    // formal: blocked — Insert one row on the caller's session and classify a duplicate using claim_insert_collision. | MongoDB driver and error types | Decided by operation_claims::rules::claim_insert_collision. | operation_claims::folded_claim_reads_and_writes_keep_the_ledger_format
     pub async fn insert_completed_claim(
         &self,
         tx: &mut ClientSession,
@@ -169,7 +169,7 @@ impl CoreStore {
 
     /// Confirm an ambiguous (`UnknownTransactionCommitResult`) folded retirement
     /// commit via majority readback of the transaction's unique `claim_id`.
-    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts, sandbox_storage::retirement_receipt::rules::retirement_receipt_step
+    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts and sandbox_storage::retirement_receipt::rules::retirement_receipt_step. | retirement_receipt::retirement_receipt_retries_only_absence
     pub fn committed_claim_reader(
         &self,
         claim: &OperationClaim,

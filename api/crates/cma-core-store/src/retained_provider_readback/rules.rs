@@ -287,3 +287,52 @@ pub fn pause_source_authority_matches(
         && retained.generation_high_water == target.generation
         && matches!(retained.stored_image, Some(image) if image == retained.runtime_image)
 }
+
+/// Rule — A renewal names the exact successor of the stored credential generation. The last generation has none.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures next_credential_generation_rule(stored, next)))]
+pub fn next_credential_generation(stored: u64) -> Option<u64> {
+    stored.checked_add(1)
+}
+
+/// The records of a settled rollback that can be compared.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LossRollbackEvidence<S, H, D, P> {
+    Incomplete,
+    Unlaunched {
+        source: S,
+        home: H,
+    },
+    Dispatched {
+        source: S,
+        home: H,
+        dispatch: D,
+        permit: P,
+    },
+}
+
+/// Rule — Every rollback path needs its source and Home. The dispatched path also needs its dispatch and permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(evidence =>
+    ensures loss_rollback_evidence_rule(path, source, home, dispatch, permit, evidence)
+))]
+pub fn loss_rollback_evidence<S, H, D, P>(
+    path: LossRollbackPath,
+    source: Option<S>,
+    home: Option<H>,
+    dispatch: Option<D>,
+    permit: Option<P>,
+) -> LossRollbackEvidence<S, H, D, P> {
+    match (path, source, home, dispatch, permit) {
+        (LossRollbackPath::Unlaunched, Some(source), Some(home), _, _) => {
+            LossRollbackEvidence::Unlaunched { source, home }
+        }
+        (LossRollbackPath::Dispatched, Some(source), Some(home), Some(dispatch), Some(permit)) => {
+            LossRollbackEvidence::Dispatched {
+                source,
+                home,
+                dispatch,
+                permit,
+            }
+        }
+        _ => LossRollbackEvidence::Incomplete,
+    }
+}
