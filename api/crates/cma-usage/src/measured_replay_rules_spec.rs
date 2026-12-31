@@ -209,4 +209,86 @@ pub open spec fn replay_retains_physical_rule(
         ==> replay_physical_row_covered(&previous[i], current))
 }
 
+pub open spec fn replay_has_sample_successor(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    sample_id: &str,
+) -> bool {
+    exists |i: int| 0 <= i < current.len()
+        && replay_support_successor_rule(retained.original_id, &retained.assignment,
+            (#[trigger] current[i]).original_id, &current[i].assignment,
+            MeasuredReplayWitness::Observation(sample_id), true)
+}
+
+pub open spec fn replay_sample_ordered(observations: Seq<MeasuredSampleSpan<'_>>) -> bool {
+    forall |i: int, j: int| #![trigger observations[i], observations[j]]
+        0 <= i < j < observations.len() ==> observations[i].range.from <= observations[j].range.from
+}
+
+pub open spec fn replay_sample_point(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    observations: Seq<MeasuredSampleSpan<'_>>, metric: usize, point: int,
+) -> bool {
+    exists |i: int| 0 <= i < observations.len() && (#[trigger] observations[i]).metric == metric
+        && replay_range_contains(observations[i].range, point)
+        && replay_has_sample_successor(retained, current, observations[i].binding_id)
+}
+
+pub open spec fn replay_sample_ranges_rule(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    observations: Seq<MeasuredSampleSpan<'_>>, metric: usize, ranges: Seq<Range>,
+) -> bool {
+    &&& replay_ranges_ordered(ranges)
+    &&& forall |point: int| #[trigger] replay_sample_point(retained, current, observations, metric, point)
+        == #[trigger] replay_ranges_contain(ranges, ranges.len() as int, point)
+}
+
+pub open spec fn replay_sample_span_covered(
+    retained: &MeasuredPhysicalSupport<'_>, span: Range, current: Seq<MeasuredPhysicalSupport<'_>>,
+    observations: Seq<MeasuredSampleSpan<'_>>, metric: usize,
+) -> bool {
+    forall |point: int| span.from <= point < span.to
+        ==> #[trigger] replay_sample_point(retained, current, observations, metric, point)
+}
+
+pub open spec fn replay_sample_row_covered(
+    retained: &MeasuredPhysicalSupport<'_>, old: &MeasuredRetainedSample<'_>,
+    current: Seq<MeasuredPhysicalSupport<'_>>, observations: Seq<MeasuredSampleSpan<'_>>,
+) -> bool {
+    forall |i: int| 0 <= i < old.spans.len()
+        ==> replay_sample_span_covered(retained, #[trigger] old.spans@[i], current, observations, old.metric)
+}
+
+pub open spec fn replay_sample_preserved(
+    previous: Seq<MeasuredReplaySegment<'_, MeasuredPhysicalSupport<'_>>>,
+    sample: &MeasuredRetainedSample<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    observations: Seq<MeasuredSampleSpan<'_>>,
+) -> bool {
+    exists |retained: &MeasuredPhysicalSupport<'_>|
+        #[trigger] replay_first_segment_rule(previous, sample.binding_id, Some(retained))
+        && replay_sample_row_covered(retained, sample, current, observations)
+}
+
+pub open spec fn replay_retains_samples_rule(
+    previous: Seq<MeasuredReplaySegment<'_, MeasuredPhysicalSupport<'_>>>,
+    old: Seq<MeasuredRetainedSample<'_>>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    observations: Seq<MeasuredSampleSpan<'_>>, metric: usize, retained: bool,
+) -> bool {
+    retained == (forall |i: int| 0 <= i < old.len() && (#[trigger] old[i]).metric == metric
+        ==> replay_sample_preserved(previous, &old[i], current, observations))
+}
+
+pub open spec fn replay_sample_successor_rule(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    sample_id: &str, accepted: bool,
+) -> bool {
+    accepted == replay_has_sample_successor(retained, current, sample_id)
+}
+
+pub open spec fn replay_observation_covered_rule(
+    retained: &MeasuredPhysicalSupport<'_>, old: &MeasuredRetainedSample<'_>,
+    current: Seq<MeasuredPhysicalSupport<'_>>, observations: Seq<MeasuredSampleSpan<'_>>, covered: bool,
+) -> bool {
+    covered == replay_sample_row_covered(retained, old, current, observations)
+}
+
 }

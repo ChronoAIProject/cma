@@ -490,3 +490,114 @@ fn physical_retention_requires_every_relevant_previous_interval() {
         2
     ));
 }
+
+#[test]
+fn sample_successor_matches_the_actual_observation() {
+    use cma_usage::measured_replay_rules::replay_sample_successor;
+
+    let original = physical("same", 7, true, 10, 11);
+    let current = [physical("same", 8, false, 10, 11)];
+    assert!(replay_sample_successor(&original, &current, "binding"));
+    assert!(!replay_sample_successor(&original, &current, "foreign"));
+    assert!(!replay_sample_successor(
+        &original,
+        &[physical("other", 8, true, 10, 11)],
+        "binding",
+    ));
+    assert!(!replay_sample_successor(
+        &original,
+        &[physical("same", 6, true, 10, 11)],
+        "binding",
+    ));
+}
+
+#[test]
+fn sample_ranges_cannot_borrow_another_metric() {
+    use cma_usage::{
+        measured_replay_rules::{replay_sample_ranges, MeasuredSampleSpan},
+        sandbox_metrics::Range,
+    };
+
+    let original = physical("same", 7, true, 10, 11);
+    let current = [physical("same", 8, false, 10, 11)];
+    let range = Range { from: 10, to: 11 };
+    let spans = [
+        MeasuredSampleSpan {
+            binding_id: "binding",
+            metric: 2,
+            range,
+        },
+        MeasuredSampleSpan {
+            binding_id: "foreign",
+            metric: 2,
+            range: Range { from: 11, to: 12 },
+        },
+    ];
+    assert_eq!(
+        replay_sample_ranges(&original, &current, &spans, 2),
+        vec![range]
+    );
+    assert!(replay_sample_ranges(&original, &current, &spans, 1).is_empty());
+}
+
+#[test]
+fn each_retained_sample_span_needs_coverage() {
+    use cma_usage::{
+        measured_replay_rules::{
+            replay_observation_covered, MeasuredRetainedSample, MeasuredSampleSpan,
+        },
+        sandbox_metrics::Range,
+    };
+
+    let original = physical("same", 7, true, 10, 14);
+    let current = [physical("same", 8, false, 10, 14)];
+    let old = MeasuredRetainedSample {
+        binding_id: "binding",
+        metric: 2,
+        spans: vec![Range { from: 10, to: 12 }, Range { from: 13, to: 14 }],
+    };
+    let observations = [
+        MeasuredSampleSpan {
+            binding_id: "binding",
+            metric: 2,
+            range: Range { from: 10, to: 12 },
+        },
+        MeasuredSampleSpan {
+            binding_id: "binding",
+            metric: 2,
+            range: Range { from: 13, to: 14 },
+        },
+    ];
+    assert!(replay_observation_covered(
+        &original,
+        &old,
+        &current,
+        &observations
+    ));
+    assert!(!replay_observation_covered(
+        &original,
+        &old,
+        &current,
+        &observations[..1]
+    ));
+}
+
+#[test]
+fn sample_replay_requires_the_original_stored_segment() {
+    use cma_usage::measured_replay_rules::{
+        replay_retains_samples, MeasuredReplaySegment, MeasuredRetainedSample,
+    };
+
+    let old = [MeasuredRetainedSample {
+        binding_id: "binding",
+        metric: 2,
+        spans: vec![],
+    }];
+    let known = [MeasuredReplaySegment {
+        id: "binding",
+        value: physical("same", 7, true, 10, 14),
+    }];
+    assert!(replay_retains_samples(&known, &old, &[], &[], 2));
+    assert!(!replay_retains_samples(&[], &old, &[], &[], 2));
+    assert!(replay_retains_samples(&[], &old, &[], &[], 1));
+}

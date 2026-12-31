@@ -8,8 +8,9 @@ use crate::{
     measured_freeze::MeasuredManifest,
     measured_replay_rules::{
         measured_bindings_invalidated, measured_replay_scope, replay_retains_physical,
-        replay_support_successor, MeasuredPhysicalSupport, MeasuredReplayAssignment,
-        MeasuredReplayBinding, MeasuredReplayManifest, MeasuredReplayTarget, MeasuredReplayWitness,
+        replay_retains_samples, replay_sample_key, MeasuredPhysicalSupport,
+        MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredReplayManifest,
+        MeasuredReplaySegment, MeasuredReplayTarget, MeasuredRetainedSample, MeasuredSampleSpan,
     },
     sandbox_metrics::{Binding, BindingKind, ProofStatus, Range},
     sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
@@ -183,21 +184,17 @@ fn project_replay_assignment(binding: &Binding) -> MeasuredReplayAssignment<'_> 
     }
 }
 
-// formal: core — Compare the actual original segment IDs, assignment fields and proof source. | measured_replay_rules::replay_support_successor
-pub fn retains_measured_support(
-    previous_id: &str,
-    previous: &Binding,
-    current_id: &str,
-    current: &Binding,
-    witness: MeasuredReplayWitness<'_>,
-) -> bool {
-    replay_support_successor(
-        previous_id,
-        &project_replay_assignment(previous),
-        current_id,
-        &project_replay_assignment(current),
-        witness,
-    )
+// formal: core — Preserve the original identity and clip the verified binding interval to the current window. | range::Range::intersect
+fn project_physical_support<'a>(
+    id: &'a str,
+    binding: &'a Binding,
+    window: Range,
+) -> MeasuredPhysicalSupport<'a> {
+    MeasuredPhysicalSupport {
+        original_id: id,
+        assignment: project_replay_assignment(binding),
+        range: binding.range(window.to).intersect(window),
+    }
 }
 
 // formal: core — Project both sides of physical support and sort candidates by their exact clipped start. | measured_replay_rules::replay_retains_physical
@@ -210,19 +207,11 @@ pub fn retains_measured_physical(
 ) -> bool {
     let previous: Vec<_> = previous
         .iter()
-        .map(|(id, binding)| MeasuredPhysicalSupport {
-            original_id: id,
-            assignment: project_replay_assignment(binding),
-            range: binding.range(window.to).intersect(window),
-        })
+        .map(|(id, row)| project_physical_support(id, row, window))
         .collect();
     let mut current: Vec<_> = current
         .iter()
-        .map(|(id, binding)| MeasuredPhysicalSupport {
-            original_id: id,
-            assignment: project_replay_assignment(binding),
-            range: binding.range(window.to).intersect(window),
-        })
+        .map(|(id, row)| project_physical_support(id, row, window))
         .collect();
     current.sort_by_key(|row| row.range.from);
     replay_retains_physical(
@@ -232,4 +221,61 @@ pub fn retains_measured_physical(
         &stream.owner,
         metric,
     )
+}
+
+// formal: core — Preserve the exact coordinates of the finite locations returned by observation. | measured_replay_rules::replay_sample_key
+fn sample_range(from: f64, to: f64) -> Range {
+    Range {
+        from: replay_sample_key(from.to_bits()),
+        to: replay_sample_key(to.to_bits()),
+    }
+}
+
+// formal: core — Project the exact observed coordinates and both sets of binding rows into the sample coverage check. | measured_replay_rules::replay_retains_samples
+pub fn retains_measured_samples(
+    previous: &PreviousMeasuredEvidence,
+    current: &[(String, Binding)],
+    observations: &[ObservedSupport],
+    window: Range,
+    metric: usize,
+) -> bool {
+    let segments: Vec<_> = previous
+        .support
+        .iter()
+        .map(|(id, binding)| MeasuredReplaySegment {
+            id: &binding.id,
+            value: project_physical_support(id, binding, window),
+        })
+        .collect();
+    let current: Vec<_> = current
+        .iter()
+        .map(|(id, row)| project_physical_support(id, row, window))
+        .collect();
+    let previous: Vec<_> = previous
+        .observations
+        .iter()
+        .map(|row| MeasuredRetainedSample {
+            binding_id: &row.binding_id,
+            metric: row.metric.index(),
+            spans: row
+                .intervals
+                .iter()
+                .map(|&(from, to)| sample_range(from, to))
+                .collect(),
+        })
+        .collect();
+    let mut observations: Vec<_> = observations
+        .iter()
+        .flat_map(|row| {
+            row.intervals
+                .iter()
+                .map(move |&(from, to)| MeasuredSampleSpan {
+                    binding_id: &row.binding_id,
+                    metric: row.metric.index(),
+                    range: sample_range(from, to),
+                })
+        })
+        .collect();
+    observations.sort_by_key(|span| span.range.from);
+    replay_retains_samples(&segments, &previous, &current, &observations, metric)
 }

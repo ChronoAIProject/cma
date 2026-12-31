@@ -578,3 +578,299 @@ pub fn replay_retains_physical(
     ::vstd::prelude::proof! { assert(previous@.take(i as int) =~= previous@); }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredSampleSpan<'a> {
+    pub binding_id: &'a str,
+    pub metric: usize,
+    pub range: Range,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredRetainedSample<'a> {
+    pub binding_id: &'a str,
+    pub metric: usize,
+    pub spans: Vec<Range>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures replay_sample_successor_rule(retained, current@, sample_id, accepted)
+))]
+pub fn replay_sample_successor(
+    retained: &MeasuredPhysicalSupport<'_>,
+    current: &[MeasuredPhysicalSupport<'_>],
+    sample_id: &str,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= current.len(),
+            !replay_has_sample_successor(retained, current@.take(i as int), sample_id),
+        decreases current.len() - i,
+    ))]
+    while i < current.len() {
+        let row = &current[i];
+        if replay_support_successor(
+            retained.original_id,
+            &retained.assignment,
+            row.original_id,
+            &row.assignment,
+            MeasuredReplayWitness::Observation(sample_id),
+        ) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(replay_has_sample_successor(retained, current@, sample_id)) by {
+                    assert(replay_support_successor_rule(retained.original_id, &retained.assignment,
+                        current@[i as int].original_id, &current@[i as int].assignment,
+                        MeasuredReplayWitness::Observation(sample_id), true));
+                }
+            }
+            return true;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(current@.take(i as int + 1).drop_last() =~= current@.take(i as int));
+            assert(current@.take(i as int + 1).last() == *row);
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(current@.take(i as int) =~= current@); }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ranges =>
+    requires replay_sample_ordered(observations@)
+    ensures replay_sample_ranges_rule(retained, current@, observations@, metric, ranges@)
+))]
+pub fn replay_sample_ranges(
+    retained: &MeasuredPhysicalSupport<'_>,
+    current: &[MeasuredPhysicalSupport<'_>],
+    observations: &[MeasuredSampleSpan<'_>],
+    metric: usize,
+) -> Vec<Range> {
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= observations.len(),
+            replay_sample_ordered(observations@),
+            replay_sample_ranges_rule(retained, current@, observations@.take(i as int), metric, ranges@),
+            i < observations.len() ==> forall |j: int| 0 <= j < ranges.len()
+                ==> (#[trigger] ranges@[j]).from <= observations@[i as int].range.from,
+        decreases observations.len() - i,
+    ))]
+    while i < observations.len() {
+        let span = &observations[i];
+        let matches =
+            span.metric == metric && replay_sample_successor(retained, current, span.binding_id);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = ranges@; }
+        if matches {
+            ranges.push(span.range);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = observations@.take(i as int);
+            let next = observations@.take(i as int + 1);
+            assert(next =~= prefix.push(*span));
+            assert forall |point: int|
+                #[trigger] replay_ranges_contain(ranges@, ranges.len() as int, point)
+                    == replay_sample_point(retained, current@, next, metric, point) by {
+                let added = matches && replay_range_contains(span.range, point);
+                assert(replay_sample_point(retained, current@, next, metric, point)
+                    == (replay_sample_point(retained, current@, prefix, metric, point) || added)) by {
+                    assert(matches == (span.metric == metric
+                        && replay_has_sample_successor(retained, current@, span.binding_id)));
+                    if replay_sample_point(retained, current@, next, metric, point) {
+                        let j = choose |j: int| 0 <= j < next.len()
+                            && (#[trigger] next[j]).metric == metric
+                            && replay_range_contains(next[j].range, point)
+                            && replay_has_sample_successor(retained, current@, next[j].binding_id);
+                        if j < i {
+                            assert(prefix[j] == next[j]);
+                            assert(replay_sample_point(retained, current@, prefix, metric, point));
+                        } else {
+                            assert(j == i);
+                            assert(next[j] == *span);
+                        }
+                    }
+                    if replay_sample_point(retained, current@, prefix, metric, point) {
+                        let j = choose |j: int| 0 <= j < prefix.len()
+                            && (#[trigger] prefix[j]).metric == metric
+                            && replay_range_contains(prefix[j].range, point)
+                            && replay_has_sample_successor(retained, current@, prefix[j].binding_id);
+                        assert(next[j] == prefix[j]);
+                        assert(replay_sample_point(retained, current@, next, metric, point));
+                    }
+                    if added {
+                        assert(next[i as int] == *span);
+                        assert(replay_sample_point(retained, current@, next, metric, point));
+                    }
+                }
+                if matches {
+                    assert(ranges@ =~= before.push(span.range));
+                    if replay_ranges_contain(ranges@, ranges.len() as int, point) {
+                        let j = choose |j: int| 0 <= j < ranges.len()
+                            && replay_range_contains(#[trigger] ranges@[j], point);
+                        if j < before.len() {
+                            assert(before[j] == ranges@[j]);
+                            assert(replay_ranges_contain(before, before.len() as int, point));
+                        } else {
+                            assert(j == before.len());
+                            assert(ranges@[j] == span.range);
+                        }
+                    }
+                    if replay_ranges_contain(before, before.len() as int, point) {
+                        let j = choose |j: int| 0 <= j < before.len()
+                            && replay_range_contains(#[trigger] before[j], point);
+                        assert(ranges@[j] == before[j]);
+                        assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                    }
+                    if added {
+                        assert(ranges@[before.len() as int] == span.range);
+                        assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                    }
+                }
+            }
+            assert(replay_ranges_ordered(ranges@));
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(observations@.take(i as int) =~= observations@); }
+    ranges
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
+    requires replay_sample_ordered(observations@)
+    ensures replay_observation_covered_rule(retained, old, current@, observations@, covered)
+))]
+pub fn replay_observation_covered(
+    retained: &MeasuredPhysicalSupport<'_>,
+    old: &MeasuredRetainedSample<'_>,
+    current: &[MeasuredPhysicalSupport<'_>],
+    observations: &[MeasuredSampleSpan<'_>],
+) -> bool {
+    let ranges = replay_sample_ranges(retained, current, observations, old.metric);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= old.spans.len(),
+            replay_sample_ranges_rule(retained, current@, observations@, old.metric, ranges@),
+            forall |j: int| 0 <= j < i
+                ==> replay_sample_span_covered(retained, #[trigger] old.spans@[j], current@, observations@, old.metric),
+        decreases old.spans.len() - i,
+    ))]
+    while i < old.spans.len() {
+        let span = old.spans[i];
+        let covered = replay_covers(span, &ranges);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            if covered {
+                assert forall |point: int| span.from <= point < span.to implies
+                    #[trigger] replay_sample_point(retained, current@, observations@, old.metric, point) by {
+                    assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                }
+            } else {
+                let missing = choose |point: int| span.from <= point < span.to
+                    && !replay_ranges_contain(ranges@, ranges.len() as int, point);
+                assert(!replay_sample_point(retained, current@, observations@, old.metric, missing));
+            }
+            assert(replay_sample_span_covered(retained, span, current@, observations@, old.metric) == covered);
+        }
+        if !covered {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(retained =>
+    requires replay_sample_ordered(observations@)
+    ensures replay_retains_samples_rule(previous@, old@, current@, observations@, metric, retained)
+))]
+pub fn replay_retains_samples(
+    previous: &[MeasuredReplaySegment<'_, MeasuredPhysicalSupport<'_>>],
+    old: &[MeasuredRetainedSample<'_>],
+    current: &[MeasuredPhysicalSupport<'_>],
+    observations: &[MeasuredSampleSpan<'_>],
+    metric: usize,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= old.len(),
+            replay_sample_ordered(observations@),
+            replay_retains_samples_rule(previous@, old@.take(i as int), current@, observations@, metric, true),
+        decreases old.len() - i,
+    ))]
+    while i < old.len() {
+        let sample = &old[i];
+        if sample.metric == metric {
+            let retained = replay_first_segment(previous, sample.binding_id);
+            let covered = match retained {
+                Some(row) => replay_observation_covered(row, sample, current, observations),
+                None => false,
+            };
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                proof fn unique_segment<T>(
+                    rows: Seq<MeasuredReplaySegment<'_, T>>, id: &str,
+                    first: Option<&T>, second: &T,
+                )
+                    requires replay_first_segment_rule(rows, id, first),
+                        replay_first_segment_rule(rows, id, Some(second)),
+                    ensures first == Some(second),
+                {
+                    let j = choose |j: int| 0 <= j < rows.len()
+                        && (#[trigger] rows[j]).id@ == id@ && second == &rows[j].value
+                        && forall |n: int| 0 <= n < j ==> (#[trigger] rows[n]).id@ != id@;
+                    match first {
+                        None => { assert(rows[j].id@ != id@); }
+                        Some(row) => {
+                            let i = choose |i: int| 0 <= i < rows.len()
+                                && (#[trigger] rows[i]).id@ == id@ && row == &rows[i].value
+                                && forall |n: int| 0 <= n < i ==> (#[trigger] rows[n]).id@ != id@;
+                            if i < j {
+                                assert(rows[i].id@ != id@);
+                            } else if j < i {
+                                assert(rows[j].id@ != id@);
+                            }
+                            assert(i == j);
+                        }
+                    }
+                }
+                if covered {
+                    let row = retained.unwrap();
+                    assert(replay_sample_preserved(previous@, sample, current@, observations@)) by {
+                        assert(replay_sample_row_covered(row, sample, current@, observations@));
+                    }
+                } else {
+                    assert(!replay_sample_preserved(previous@, sample, current@, observations@)) by {
+                        if replay_sample_preserved(previous@, sample, current@, observations@) {
+                            let other = choose |row: &MeasuredPhysicalSupport<'_>|
+                                replay_first_segment_rule(previous@, sample.binding_id, Some(row))
+                                && replay_sample_row_covered(row, sample, current@, observations@);
+                            unique_segment(previous@, sample.binding_id, retained, other);
+                            assert(!replay_sample_row_covered(other, sample, current@, observations@));
+                        }
+                    }
+                }
+            }
+            if !covered {
+                return false;
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(old@.take(i as int + 1).drop_last() =~= old@.take(i as int));
+            assert(old@.take(i as int + 1).last() == *sample);
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(old@.take(i as int) =~= old@); }
+    true
+}

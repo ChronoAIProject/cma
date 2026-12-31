@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -284,1 +284,1 @@
+-    accepted == replay_has_sample_successor(retained, current, sample_id)
++    accepted ==> replay_has_sample_successor(retained, current, sample_id)

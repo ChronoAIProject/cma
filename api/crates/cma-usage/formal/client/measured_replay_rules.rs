@@ -7,7 +7,10 @@ use cma_usage::{
         replay_first_segment, replay_same_assignment, replay_sample_key, replay_support_successor,
         MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplaySegment, MeasuredReplayBinding, MeasuredRefreshStage,
         replay_physical_point, replay_physical_ranges, replay_physical_row_covered,
-        replay_retains_physical, replay_support_successor_rule, MeasuredPhysicalSupport,
+        replay_has_sample_successor, replay_observation_covered, replay_retains_physical,
+        replay_retains_samples, replay_sample_point, replay_sample_ranges, replay_sample_row_covered,
+        replay_sample_span_covered, replay_sample_successor, replay_support_successor_rule,
+        MeasuredPhysicalSupport, MeasuredRetainedSample, MeasuredSampleSpan,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -225,6 +228,7 @@ fn physical(original_id: &str, revision: u64, verified: bool) -> (row: MeasuredP
     ensures
         row.original_id == original_id,
         row.range.from == 10, row.range.to == 11,
+        row.assignment.binding.id@ == "binding"@,
         row.assignment.binding.revision == revision, row.assignment.binding.verified == verified,
         row.assignment.binding.physical_key@ == "physical"@, row.assignment.binding.home,
         row.assignment.binding.sandbox@ == "sandbox"@, row.assignment.binding.owner@ == "owner"@,
@@ -286,6 +290,80 @@ pub fn every_relevant_old_interval_must_still_be_covered() {
         assert(!replay_physical_row_covered(&old@[0], foreign@));
     }
     assert(covered && !missing); // checks replay_retains_physical_rule as replay_retains_physical with measured_replay_rules::every_relevant_old_interval_must_still_be_covered in measured_replay_boundary::physical_retention_requires_every_relevant_previous_interval
+}
+
+
+pub fn a_sample_requires_its_actual_successor_binding() {
+    proof { reveal_strlit("binding"); reveal_strlit("foreign"); }
+    let old = physical("same", 7, true);
+    let current = [physical("same", 8, false)];
+    let matching = replay_sample_successor(&old, &current, "binding");
+    let wrong = replay_sample_successor(&old, &current, "foreign");
+    proof {
+        assert(replay_support_successor_rule(old.original_id, &old.assignment, current@[0].original_id,
+            &current@[0].assignment, MeasuredReplayWitness::Observation("binding"), true));
+        assert(replay_has_sample_successor(&old, current@, "binding"));
+        assert forall |i: int| 0 <= i < current@.len() implies
+            (#[trigger] current@[i]).assignment.binding.id@ != "foreign"@ by { assert(i == 0); }
+        assert(!replay_has_sample_successor(&old, current@, "foreign"));
+    }
+    assert(matching && !wrong); // checks replay_sample_successor_rule as replay_sample_successor with measured_replay_rules::a_sample_requires_its_actual_successor_binding in measured_replay_boundary::sample_successor_matches_the_actual_observation
+}
+
+pub fn sample_ranges_belong_only_to_the_requested_metric() {
+    let old = physical("same", 7, true);
+    let current = [physical("same", 8, false)];
+    let rows = [MeasuredSampleSpan { binding_id: "binding", metric: 2, range: Range { from: 10, to: 11 } }];
+    let matching = replay_sample_ranges(&old, &current, &rows, 2);
+    let wrong = replay_sample_ranges(&old, &current, &rows, 1);
+    proof {
+        assert(replay_support_successor_rule(old.original_id, &old.assignment, current@[0].original_id,
+            &current@[0].assignment, MeasuredReplayWitness::Observation(rows@[0].binding_id), true));
+        assert(replay_has_sample_successor(&old, current@, rows@[0].binding_id));
+        assert(replay_range_contains(rows@[0].range, 10));
+        assert(replay_sample_point(&old, current@, rows@, 2, 10));
+        assert forall |i: int| 0 <= i < rows@.len() implies (#[trigger] rows@[i]).metric != 1 by { assert(i == 0); }
+        assert(!replay_sample_point(&old, current@, rows@, 1, 10));
+    }
+    assert(replay_ranges_contain(matching@, matching.len() as int, 10) && !replay_ranges_contain(wrong@, wrong.len() as int, 10)); // checks replay_sample_ranges_rule as replay_sample_ranges with measured_replay_rules::sample_ranges_belong_only_to_the_requested_metric in measured_replay_boundary::sample_ranges_cannot_borrow_another_metric
+}
+
+pub fn a_retained_sample_span_needs_replacement_coverage() {
+    let old = physical("same", 7, true);
+    let current = [physical("same", 8, false)];
+    let span = Range { from: 10, to: 11 };
+    let mut spans = Vec::new();
+    spans.push(span);
+    let sample = MeasuredRetainedSample { binding_id: "binding", metric: 2, spans };
+    let rows = [MeasuredSampleSpan { binding_id: "binding", metric: 2, range: span }];
+    let empty: &[MeasuredSampleSpan<'_>] = &[];
+    let covered = replay_observation_covered(&old, &sample, &current, &rows);
+    let lost = replay_observation_covered(&old, &sample, &current, empty);
+    proof {
+        assert(replay_support_successor_rule(old.original_id, &old.assignment, current@[0].original_id,
+            &current@[0].assignment, MeasuredReplayWitness::Observation(rows@[0].binding_id), true));
+        assert(replay_has_sample_successor(&old, current@, rows@[0].binding_id));
+        assert(replay_range_contains(rows@[0].range, 10));
+        assert(replay_sample_point(&old, current@, rows@, 2, 10));
+        assert forall |point: int| 10 <= point < 11 implies
+            #[trigger] replay_sample_point(&old, current@, rows@, 2, point) by { assert(point == 10); }
+        assert(replay_sample_span_covered(&old, span, current@, rows@, 2));
+        assert(sample.spans@.len() == 1);
+        assert(sample.spans@[0] == span);
+        assert(replay_sample_row_covered(&old, &sample, current@, rows@));
+        assert(!replay_sample_point(&old, current@, empty@, 2, 10));
+        assert(!replay_sample_span_covered(&old, span, current@, empty@, 2));
+        assert(!replay_sample_row_covered(&old, &sample, current@, empty@));
+    }
+    assert(covered && !lost); // checks replay_observation_covered_rule as replay_observation_covered with measured_replay_rules::a_retained_sample_span_needs_replacement_coverage in measured_replay_boundary::each_retained_sample_span_needs_coverage
+}
+
+pub fn even_an_empty_sample_must_refer_to_a_retained_segment() {
+    let old = [MeasuredRetainedSample { binding_id: "binding", metric: 2, spans: Vec::new() }];
+    let absent: &[MeasuredReplaySegment<'_, MeasuredPhysicalSupport<'_>>] = &[];
+    let wrong = replay_retains_samples(absent, &old, &[], &[], 2);
+    let ignored = replay_retains_samples(absent, &old, &[], &[], 1);
+    assert(!wrong && ignored); // checks replay_retains_samples_rule as replay_retains_samples with measured_replay_rules::even_an_empty_sample_must_refer_to_a_retained_segment in measured_replay_boundary::sample_replay_requires_the_original_stored_segment
 }
 
 }
