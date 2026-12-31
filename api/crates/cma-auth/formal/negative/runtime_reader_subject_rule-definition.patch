@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -296,3 +296,3 @@
+ pub open spec fn runtime_reader_subject_rule(bound: &str, requested: &str) -> bool {
+-    bound@ == requested@
++    bound@ != requested@
+ }

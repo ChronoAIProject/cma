@@ -293,4 +293,19 @@ pub open spec fn worker_verification_rule<T, E>(
     }
 }
 
+pub open spec fn runtime_reader_subject_rule(bound: &str, requested: &str) -> bool {
+    bound@ == requested@
+}
+
+pub open spec fn runtime_reader_audience_rule(audience: WorkerAudience, expected: &str) -> bool {
+    expected@.len() > 0 && match audience {
+        WorkerAudience::Text(aud) => aud@ == expected@,
+        WorkerAudience::List(values) =>
+            (forall |i: int| 0 <= i < values@.len() ==> values@[i] is Some)
+            && (exists |i: int| 0 <= i < values@.len() && values@[i] is Some
+                && values@[i]->Some_0@ == expected@),
+        WorkerAudience::Missing => false,
+    }
+}
+
 }

@@ -478,3 +478,47 @@ pub fn worker_verification<T, E>(
         _ => WorkerVerification::Unavailable,
     }
 }
+
+// Rule — The configured runtime reader must name the exact requested subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures allowed == runtime_reader_subject_rule(bound, requested),
+))]
+pub fn runtime_reader_subject_matches(bound: &str, requested: &str) -> bool {
+    bound == requested
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkerAudience<'a> {
+    Text(&'a str),
+    List(&'a [Option<&'a str>]),
+    Missing,
+}
+
+// Rule — Match a configured nonempty audience, rejecting any non-string member of an audience list.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures allowed == runtime_reader_audience_rule(audience, expected),
+))]
+pub fn runtime_reader_audience_matches(audience: WorkerAudience<'_>, expected: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    match audience {
+        WorkerAudience::Text(aud) => aud == expected,
+        WorkerAudience::List(audiences) => {
+            audiences.iter().all(
+                #[cfg_attr(verus_keep_ghost, verus_spec(present => ensures present == (audience is Some)))]
+                |audience: &Option<&str>| -> bool { audience.is_some() },
+            ) && audiences.iter().any(
+                #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures matches == (audience is Some
+                    && audience->Some_0@ == expected@)))]
+                |audience: &Option<&str>| -> bool {
+                    match audience {
+                        Some(value) => *value == expected,
+                        None => false,
+                    }
+                },
+            )
+        }
+        WorkerAudience::Missing => false,
+    }
+}

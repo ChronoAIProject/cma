@@ -6,7 +6,10 @@ use super::{
     permissions::PermissionEvidence,
     AuthMode, AuthState,
 };
-use crate::rules::{worker_ingress, worker_verification, WorkerIngress, WorkerRequest, WorkerVerification};
+use crate::rules::{
+    runtime_reader_audience_matches, runtime_reader_subject_matches, worker_ingress,
+    worker_verification, WorkerAudience, WorkerIngress, WorkerRequest, WorkerVerification,
+};
 use axum::{
     extract::Request,
     http::{header, StatusCode},
@@ -187,7 +190,8 @@ impl AuthState {
     }
 }
 
-// formal: open — Check the bound service, audience, provider evidence and dedicated read permission in order. | runtime_reader_auth
+// Also applies rules::runtime_reader_subject_matches and audit_writer::has_required_grant.
+// formal: core — Check the bound subject and projected audience before provider verification, then apply the exact read grant. | rules::runtime_reader_audience_matches
 async fn verify_projection(
     auth: &AuthState,
     token: &str,
@@ -196,7 +200,7 @@ async fn verify_projection(
     let Some(binding) = &auth.runtime_switch_reader else {
         return Ok(None);
     };
-    if binding.subject.as_str() != subject
+    if !runtime_reader_subject_matches(binding.subject.as_str(), subject)
         || !service_claims(token).is_some_and(|claims| audience_matches(&claims, &binding.audience))
     {
         return Ok(None);
@@ -204,24 +208,24 @@ async fn verify_projection(
     let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
         return Ok(None);
     };
-    Ok(names
-        .iter()
-        .any(|name| name == auth.http_projection.routes().runtime_read_permission)
-        .then_some(subject))
+    Ok(audit_writer::has_required_grant(
+        &names,
+        Some(auth.http_projection.routes().runtime_read_permission),
+    )
+    .then_some(subject))
 }
 
+// formal: core — Project the actual Serde audience members and apply the exact audience decision. | rules::runtime_reader_audience_matches
 fn audience_matches(claims: &Value, expected: &str) -> bool {
-    if expected.is_empty() {
-        return false;
-    }
     match claims.get("aud") {
-        Some(Value::String(aud)) => aud == expected,
-        Some(Value::Array(aud)) => {
-            !aud.is_empty()
-                && aud.iter().all(Value::is_string)
-                && aud.iter().any(|value| value.as_str() == Some(expected))
+        Some(Value::String(aud)) => {
+            runtime_reader_audience_matches(WorkerAudience::Text(aud), expected)
         }
-        _ => false,
+        Some(Value::Array(aud)) => {
+            let members = aud.iter().map(Value::as_str).collect::<Vec<_>>();
+            runtime_reader_audience_matches(WorkerAudience::List(&members), expected)
+        }
+        _ => runtime_reader_audience_matches(WorkerAudience::Missing, expected),
     }
 }
 

@@ -87,8 +87,16 @@ async fn projection_requires_the_bound_service_audience_and_current_narrow_permi
         send(claim.clone()).await.unwrap().status(),
         StatusCode::NO_CONTENT
     );
+    let mut matching_list = claim.clone();
+    matching_list["aud"] = json!(["different", AUDIENCE]);
+    assert_eq!(
+        send(matching_list).await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
     for (name, value, status) in [
         ("aud", json!("wrong"), StatusCode::FORBIDDEN),
+        ("aud", json!([AUDIENCE, false]), StatusCode::FORBIDDEN),
+        ("aud", json!([]), StatusCode::FORBIDDEN),
         ("sub", json!("other-service"), StatusCode::FORBIDDEN),
         ("sa", json!(false), StatusCode::UNAUTHORIZED),
         ("delegated", json!(true), StatusCode::UNAUTHORIZED),

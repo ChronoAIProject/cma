@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -505,3 +505,3 @@
+     match audience {
+-        WorkerAudience::Text(aud) => aud == expected,
++        WorkerAudience::Text(aud) => aud != expected,
+         WorkerAudience::List(audiences) => {

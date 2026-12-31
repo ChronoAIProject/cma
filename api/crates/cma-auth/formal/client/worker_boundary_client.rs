@@ -45,4 +45,39 @@ pub fn check_worker_verification(received: Result<Result<Option<u64>, ()>, u64>)
     assert((actual matches Verified(subject) ==> received == Ok(Ok(Some(subject)))) && accepted == Verified(17) && refused is Forbidden && provider is Unavailable && timeout is Unavailable); // checks worker_verification_rule with worker_boundary_client::check_worker_verification in worker_boundary::worker_verification_retains_subject_and_refusal_kind
 }
 
+pub fn check_runtime_reader_subject(bound: &str, requested: &str) {
+    let exact = runtime_reader_subject_matches("service", "service");
+    let other = runtime_reader_subject_matches("service", "Service");
+    let actual = runtime_reader_subject_matches(bound, requested);
+    assert((actual <==> bound@ == requested@) && exact && !other); // checks runtime_reader_subject_rule with worker_boundary_client::check_runtime_reader_subject in worker_boundary::runtime_reader_requires_the_exact_bound_subject
+}
+
+pub fn check_runtime_reader_audience(audience: WorkerAudience, expected: &str) {
+    use WorkerAudience::*;
+
+    let actual = runtime_reader_audience_matches(audience, expected);
+    let string = runtime_reader_audience_matches(Text("runtime"), "runtime");
+    let all_text = [Some("other"), Some("runtime")];
+    let mixed_values = [Some("runtime"), None];
+    let all_text = all_text.as_slice();
+    let mixed_values = mixed_values.as_slice();
+    proof {
+        reveal_strlit("runtime");
+        reveal_strlit("");
+        assert(all_text@ =~= seq![Some("other"), Some("runtime")]);
+        assert(mixed_values@ =~= seq![Some("runtime"), None]);
+        assert forall |i: int| 0 <= i < all_text@.len() implies #[trigger] all_text@[i] is Some by {
+            assert(i == 0 || i == 1);
+        }
+        assert(all_text@[1]->Some_0@ == "runtime"@);
+        assert(mixed_values@[1] is None);
+    }
+    let list = runtime_reader_audience_matches(List(all_text), "runtime");
+    let mixed = runtime_reader_audience_matches(List(mixed_values), "runtime");
+    let empty = runtime_reader_audience_matches(List(&[]), "runtime");
+    let missing = runtime_reader_audience_matches(Missing, "runtime");
+    let unconfigured = runtime_reader_audience_matches(Text(""), "");
+    assert((actual ==> expected@.len() > 0) && string && list && !mixed && !empty && !missing && !unconfigured); // checks runtime_reader_audience_rule with worker_boundary_client::check_runtime_reader_audience in worker_boundary::runtime_reader_requires_exact_nonempty_audience_and_text_members
+}
+
 }

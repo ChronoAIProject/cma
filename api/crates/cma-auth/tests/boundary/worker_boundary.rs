@@ -59,3 +59,28 @@ fn worker_verification_retains_subject_and_refusal_kind() {
     assert_eq!(worker_verification::<u64, u64>(Ok(Err(()))), Unavailable);
     assert_eq!(worker_verification::<u64, _>(Err(23u64)), Unavailable);
 }
+
+#[test]
+fn runtime_reader_requires_the_exact_bound_subject() {
+    use cma_auth::rules::runtime_reader_subject_matches;
+
+    assert!(runtime_reader_subject_matches("service", "service"));
+    assert!(!runtime_reader_subject_matches("service", "Service"));
+}
+
+#[test]
+fn runtime_reader_requires_exact_nonempty_audience_and_text_members() {
+    use cma_auth::rules::{runtime_reader_audience_matches, WorkerAudience::*};
+
+    assert!(runtime_reader_audience_matches(Text("runtime"), "runtime"));
+    assert!(runtime_reader_audience_matches(
+        List(&[Some("other"), Some("runtime")]), "runtime"
+    ));
+    assert!(!runtime_reader_audience_matches(
+        List(&[Some("runtime"), None]), "runtime"
+    ));
+    assert!(!runtime_reader_audience_matches(Text("Runtime"), "runtime"));
+    assert!(!runtime_reader_audience_matches(List(&[]), "runtime"));
+    assert!(!runtime_reader_audience_matches(Missing, "runtime"));
+    assert!(!runtime_reader_audience_matches(Text(""), ""));
+}

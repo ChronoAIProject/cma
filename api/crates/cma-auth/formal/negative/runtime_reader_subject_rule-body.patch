@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -486,3 +486,3 @@
+ pub fn runtime_reader_subject_matches(bound: &str, requested: &str) -> bool {
+-    bound == requested
++    bound != requested
+ }

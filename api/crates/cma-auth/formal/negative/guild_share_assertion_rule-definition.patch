@@ -1,12 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -271,5 +271,5 @@
+@@ -271,3 +271,3 @@
  ) -> bool {
 -    !eligible == (!asserted_person || !verified_proxy || has_binding)
--}
--
--}
 +    !eligible ==> (!asserted_person || !verified_proxy || has_binding)
-+}
-+
-+}
+ }

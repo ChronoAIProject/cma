@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -303,4 +303,3 @@
+         WorkerAudience::List(values) =>
+-            (forall |i: int| 0 <= i < values@.len() ==> values@[i] is Some)
+-            && (exists |i: int| 0 <= i < values@.len() && values@[i] is Some
++            (exists |i: int| 0 <= i < values@.len() && values@[i] is Some
+                 && values@[i]->Some_0@ == expected@),
