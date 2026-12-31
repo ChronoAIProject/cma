@@ -25,7 +25,8 @@ pub(super) async fn account_callback(
     callback_for_scope(auth, params, headers, false).await
 }
 
-// formal: core — Read the Axum binding cookie and consume the store attempt before applying callback and cleanup decisions. | login_callback_rules::select_callback_entry | login_callback_rules::accept_consumed_attempt | login_callback_rules::plan_callback_cleanup
+// Also applies login_callback_rules::select_callback_entry, login_callback_rules::plan_callback_cleanup.
+// formal: core — Read the Axum binding cookie and consume the store attempt before applying callback and cleanup decisions. | login_callback_rules::accept_consumed_attempt
 async fn callback_for_scope(
     auth: Arc<AuthState>,
     params: CallbackParams,

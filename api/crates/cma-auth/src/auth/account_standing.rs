@@ -311,7 +311,8 @@ impl AuthState {
         super::identity_lifetime::DeferredStandingTask::new(source, subject, task)
     }
 
-    // formal: core — Read account standing according to the selected plan and project the outcome. | standing_rules::opening_standing_check | standing_rules::opening_standing_verdict
+    // Also applies standing_rules::opening_standing_verdict.
+    // formal: core — Read account standing according to the selected plan and project the outcome. | standing_rules::opening_standing_check
     pub(super) async fn check_account_standing(
         &self,
         method: &Method,
@@ -352,7 +353,8 @@ impl AuthState {
         }
     }
 
-    // formal: core — Execute the selected read or write standing check and project its verdict. | standing_rules::standing_gate | standing_rules::account_standing_verdict
+    // Also applies standing_rules::account_standing_verdict.
+    // formal: core — Execute the selected read or write standing check and project its verdict. | standing_rules::standing_gate
     pub(super) async fn account_gate(
         &self,
         method: &str,
