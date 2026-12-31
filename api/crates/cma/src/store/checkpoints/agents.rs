@@ -27,7 +27,9 @@ pub(super) async fn validate_and_fence_scoped(
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
         let through = if agent.status.is_live() {
-            capture_transaction(store, &agent, scope).await?.through()
+            capture_transaction(store.logs(), &agent, scope)
+                .await?
+                .through()
         } else {
             agent.conversation.last_seq
         };

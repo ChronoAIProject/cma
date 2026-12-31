@@ -37,7 +37,7 @@ async fn final_emission_includes_scans_completed_or_cancelled_during_worker_drai
             shutdown.push(
                 "fixture",
                 tokio::spawn(TEST_COUNTERS.scope(shared, async move {
-                    let mut scan = super::scan(ScanCaller::Checkpoint);
+                    let mut scan = super::Scan::new(super::counters(), ScanCaller::Checkpoint);
                     scan.document(137);
                     started.send(()).unwrap();
                     crate::shutdown::signalled(signal).await;

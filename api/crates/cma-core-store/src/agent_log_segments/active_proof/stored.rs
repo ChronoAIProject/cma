@@ -4,10 +4,9 @@ use super::{
     stored_rules::{certificate_carry, readiness, required_grant, ClaimSide, Readiness},
     ActiveProof,
 };
-use crate::agent_log_segments::{
-    log_store::{agent_database, SegmentLogStore},
-    Head, TransactionLogError,
-};
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::{log_store::agent_database, Head, TransactionLogError};
 use layer2_core::sandbox::{Agent, ConversationState};
 use mongodb::{
     bson::{doc, Binary, Document},
@@ -16,14 +15,14 @@ use mongodb::{
 use std::future::Future;
 
 // formal: core — Read the certificate for this Head from the Agent database. | MongoDB driver | Forward the original revision, session and snapshot mode to the measured certificate read. | agent_log_segments::active_proof::rules::signed_agent_revision
-pub async fn read<S: SegmentLogStore>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     agent_revision: u64,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    prepare::read_database::<S::Reads>(
+    prepare::read_database::<P>(
         &agent_database(store),
         head,
         agent_revision,
@@ -36,15 +35,15 @@ pub async fn read<S: SegmentLogStore>(
 /// Advance a current certificate in the transaction that claims unchanged log
 /// state. A missing or older certificate still takes the ordinary scan path.
 // formal: core — Carry the original leaves from the current to the claimed Agent revision. | MongoDB driver and layer2_core Agent | Read and persist on the claiming session, and write nothing when the certificate is absent or older. | agent_log_segments::active_proof::stored_rules::certificate_carry
-pub async fn carry_claim<S: SegmentLogStore>(
-    store: &S,
+pub async fn carry_claim<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     current: &Agent,
     claimed: &Agent,
     session: &mut ClientSession,
 ) -> Result<(), TransactionLogError> {
     let Some(carry) = certificate_carry(
-        store.active_log_proofs(),
+        store.active_log_proofs,
         ClaimSide {
             conversation: &current.conversation,
             revision: current.revision,

@@ -74,7 +74,7 @@ pub(super) async fn prepare_legacy_terminal_log(
         ));
     }
     let (summary, semantic) = match trusted_summary(
-        store,
+        store.logs(),
         current,
         row,
         ScanCaller::CommandReconciliation,
@@ -106,7 +106,7 @@ pub(super) async fn prepare_legacy_terminal_log(
             )
             .await
             .map_err(map)?;
-            let semantic = audit_checkpoint(store, current, &retained, tx)
+            let semantic = audit_checkpoint(store.logs(), current, &retained, tx)
                 .await
                 .map_err(map)?;
             (summary, semantic)

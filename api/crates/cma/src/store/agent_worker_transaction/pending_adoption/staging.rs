@@ -54,9 +54,15 @@ pub(in crate::store::agent_worker_transaction) async fn prepare(
     #[cfg(test)]
     test_hooks::stop(&store.agents.namespace().db, test_hooks::Boundary::Admitted).await;
     let operation = source.witness.operation();
-    let bootstrap = writer_bootstrap::stage(store, &source.current, &operation, &admission, permit)
-        .await
-        .map_err(|error| domain(error.into()))?;
+    let bootstrap = writer_bootstrap::stage(
+        store.logs(),
+        &source.current,
+        &operation,
+        &admission,
+        permit,
+    )
+    .await
+    .map_err(|error| domain(error.into()))?;
     Ok(Some(Prepared {
         witness: source.witness,
         admission,

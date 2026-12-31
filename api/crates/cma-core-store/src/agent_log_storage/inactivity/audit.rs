@@ -4,13 +4,16 @@ use super::{
     inactivity_point_size, invalid, require_tip, row_bytes, sequence, Preparation, Progress,
     PROGRESS_FIELD,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::transaction_terminal::publication::commit_transaction;
+use crate::transaction_terminal::publication::start_transaction;
+use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reader_rules::{bounded_read_bytes, inactivity_page_fits},
     agent_log_segments::{
-        active_proof::prepare_command::PrepareTransaction, audit::rules::commit_confirmed,
-        read_format, read_observation::ReadPort, writer_plan::PHYSICAL_AGENT_LOG_ENTRIES,
-        TransactionLogError,
+        audit::rules::commit_confirmed, read_format, read_observation::ReadPort,
+        writer_plan::PHYSICAL_AGENT_LOG_ENTRIES, TransactionLogError,
     },
     agent_log_storage::{
         legacy_append::MAX_AGENT_LOG_DOCUMENT_BYTES,
@@ -18,7 +21,6 @@ use crate::{
             read::check_creation_in,
             read_only_summary,
             rules::{agent_unchanged, reads_legacy},
-            LegacyProofStore,
         },
         metadata::{hash_raw, history_identity},
         parse_integrity,
@@ -48,16 +50,11 @@ const PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 type Digest = [u8; HASH_BYTES];
 
-/// The application's transaction guard, recovery fence and activity clock.
-pub trait DormantLogStore: LegacyProofStore {
-    /// The application's guard of one fenced transaction.
-    fn transaction(&self) -> &dyn PrepareTransaction;
+/// Name the last activity that the application reads from this head.
+pub type HeadActivity = fn(&Document, &Agent, &AgentLogEntry) -> SandboxAgentLogActivity;
 
-    /// The filter that matches only this unchanged Agent row.
-    fn envelope_filter(agent: &Agent, row: &Document) -> Result<Document, SandboxStoreError>;
-
-    fn activity(row: &Document, agent: &Agent, head: &AgentLogEntry) -> SandboxAgentLogActivity;
-}
+/// The filter that matches only this unchanged Agent row.
+pub type EnvelopeFilter = fn(&Agent, &Document) -> Result<Document, SandboxStoreError>;
 
 // formal: no decision — Start at zero with the identity of the observed Agent.
 pub fn start_progress(agent: &Agent, integrity: Option<Digest>) -> Progress {
@@ -119,11 +116,12 @@ pub enum Proof {
 }
 
 // formal: core — Answer only from a certified audit of the unchanged Agent. | MongoDB driver and the application's activity clock | Check the tip before the last audited row is measured, downloaded and compared again. | agent_log_storage::inactivity::audit::rules::activity_proof
-pub async fn current<S: DormantLogStore>(
-    store: &S,
+pub async fn current<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     bytes_left: &mut usize,
     session: &mut ClientSession,
+    activity: HeadActivity,
 ) -> Result<Proof, TransactionLogError> {
     let row = legacy_row(store, agent, session).await?;
     let progress = match activity_proof(read_progress(agent, &row)?.map(with_state)) {
@@ -133,51 +131,51 @@ pub async fn current<S: DormantLogStore>(
         ActivityProof::Read(progress) => progress,
     };
     let (agent_id, head) = (agent.id.as_str(), agent.conversation.last_seq);
-    require_tip(store.agent_log(), agent_id, head, session).await?;
+    require_tip(store.agent_log, agent_id, head, session).await?;
     // The structural audit pins the exact content as well as the position.
     // The same revision may still have locally damaged persisted BSON.
     let entry = anchor(store, agent, &progress, bytes_left, session).await?;
     Ok(entry.map_or(Proof::AggregateBytes, |entry| {
-        Proof::Latest(S::activity(&row, agent, &entry))
+        Proof::Latest(activity(&row, agent, &entry))
     }))
 }
 
 /// Each sweep may commit one page. A new Agent revision or head restarts the
 /// audit. The write fence also conflicts with an append during the page.
 // formal: core — Report the page only after an acknowledged commit. | MongoDB transaction | Abort the whole transaction for a refused page and keep its error; any other commit result is a conflict. | agent_log_segments::audit::rules::commit_confirmed
-pub async fn advance<S: DormantLogStore>(
-    store: &S,
+pub async fn advance<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
+    unchanged: EnvelopeFilter,
 ) -> Result<Preparation, TransactionLogError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .await
         .map_err(TransactionLogError::Driver)?;
-    let transaction = store.transaction();
-    transaction
-        .start(&mut session)
+    start_transaction(&mut session)
         .await
         .map_err(TransactionLogError::Driver)?;
-    match advance_in_transaction(store, agent, &mut session).await {
+    match advance_in_transaction(store, agent, unchanged, &mut session).await {
         Ok(state) => {
-            if commit_confirmed(transaction.commit(&mut session).await) {
+            if commit_confirmed(&commit_transaction(&mut session).await) {
                 Ok(state)
             } else {
                 Err(SandboxStoreError::Conflict.into())
             }
         }
         Err(error) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             Err(error)
         }
     }
 }
 
 // formal: core — Audit the longest measured run that fits one page after the last audited row. | MongoDB driver | Return a finished audit unchanged, check the previous anchor or the stored proof first, and save the progress with the Agent row. | agent_log_storage::inactivity::audit::rules::audit_page
-async fn advance_in_transaction<S: DormantLogStore>(
-    store: &S,
+async fn advance_in_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
+    unchanged: EnvelopeFilter,
     session: &mut ClientSession,
 ) -> Result<Preparation, TransactionLogError> {
     let row = legacy_row(store, agent, session).await?;
@@ -200,19 +198,19 @@ async fn advance_in_transaction<S: DormantLogStore>(
             let mut progress = start_progress(agent, integrity_tag(&row)?);
             if !validate_existing_integrity(store, agent, &row, session).await? {
                 progress.state = Preparation::ByteLimit;
-                return persist(store, agent, &row, progress, session).await;
+                return persist(store, agent, (&row, unchanged), progress, session).await;
             }
             progress
         }
     };
-    require_tip(store.agent_log(), agent_id, head, session).await?;
+    require_tip(store.agent_log, agent_id, head, session).await?;
     let after = audited_position(progress.through);
     let sizes = page_sizes(store, agent, after, session).await?;
     let rows = match audit_page(&sizes, PAGE_BYTES) {
         AuditPage::Rows(rows) => rows,
         AuditPage::TooLarge => {
             progress.state = Preparation::ByteLimit;
-            return persist(store, agent, &row, progress, session).await;
+            return persist(store, agent, (&row, unchanged), progress, session).await;
         }
     };
     if !inactivity_page_fits(progress.through, rows as u64, progress.head) {
@@ -222,12 +220,12 @@ async fn advance_in_transaction<S: DormantLogStore>(
     if finishes_audit(progress.through, progress.head) {
         progress.state = Preparation::Certified;
     }
-    persist(store, agent, &row, progress, session).await
+    persist(store, agent, (&row, unchanged), progress, session).await
 }
 
 // formal: core — Verify a stored proof only when its last row fits one page. | BSON and the shared legacy proof | Measure the last row before the proof downloads it. | agent_log_storage::inactivity::audit::rules::reads_stored_proof
-async fn validate_existing_integrity<S: LegacyProofStore>(
-    store: &S,
+async fn validate_existing_integrity<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -247,18 +245,18 @@ async fn validate_existing_integrity<S: LegacyProofStore>(
 }
 
 // formal: core — Save the progress only on the unchanged Agent row. | BSON and MongoDB driver | Encode the original progress field and report any other match count as a conflict. | agent_log_storage::inactivity::audit::rules::progress_saved
-async fn persist<S: DormantLogStore>(
-    store: &S,
+async fn persist<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
-    row: &Document,
+    (row, unchanged): (&Document, EnvelopeFilter),
     progress: Progress,
     session: &mut ClientSession,
 ) -> Result<Preparation, TransactionLogError> {
     let value = encode_progress(&progress)?;
     let result = store
-        .agents()
+        .agents
         .update_one(
-            S::envelope_filter(agent, row)?,
+            unchanged(agent, row)?,
             doc! { "$set": { PROGRESS_FIELD: value } },
         )
         .session(session)
@@ -282,19 +280,19 @@ pub fn integrity_tag(row: &Document) -> Result<Option<Digest>, SandboxStoreError
 }
 
 // formal: core — Accept only the unchanged Agent of a legacy log. | MongoDB driver and Layer 2 equality | Compare the complete stored Agent before its format is read. | agent_log_storage::legacy_proof::rules::agent_unchanged
-async fn legacy_row<S: LegacyProofStore>(
-    store: &S,
+async fn legacy_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Document, TransactionLogError> {
     let row = store
-        .agents()
+        .agents
         .find_one(doc! { "_id": agent.id.as_str() })
         .session(session)
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let stored = S::Reads::read_agent(&row)?;
+    let stored = P::read_agent(&row)?;
     if !agent_unchanged(&stored, agent, <Agent as PartialEq>::eq)
         || !reads_legacy(read_format(&row)?.as_ref())
     {
@@ -306,8 +304,8 @@ async fn legacy_row<S: LegacyProofStore>(
 // Return only scalar metadata to enforce the aggregate byte budget before
 // loading any bodies. Raw BSON below is used solely for the existing hash.
 // formal: core — Measure consecutive rows after the last audited one. | MongoDB driver and BSON | Refuse the first gap before its size is read. | agent_log_storage::inactivity::audit::rules::next_size_row
-pub async fn page_sizes<S: LegacyProofStore>(
-    store: &S,
+pub async fn page_sizes<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     after: Option<u64>,
     session: &mut ClientSession,
@@ -317,7 +315,7 @@ pub async fn page_sizes<S: LegacyProofStore>(
         .transpose()
         .map_err(SandboxStoreError::Corrupt)?;
     let mut cursor =
-        inactivity_page_sizes(store.agent_log(), agent.id.as_str(), bound, &mut *session)
+        inactivity_page_sizes(store.agent_log, agent.id.as_str(), bound, &mut *session)
             .await
             .map_err(TransactionLogError::Driver)?;
     let mut result = Vec::new();
@@ -337,8 +335,8 @@ pub async fn page_sizes<S: LegacyProofStore>(
 }
 
 // formal: core — Download the last audited row only within the allowance and compare it again. | MongoDB driver, BSON and SHA-2 | Charge the measured size only after the row matches its size and digest. | agent_log_storage::inactivity::audit::rules::measured_row
-async fn anchor<S: LegacyProofStore>(
-    store: &S,
+async fn anchor<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     progress: &Progress,
     bytes_left: &mut usize,
@@ -358,14 +356,14 @@ async fn anchor<S: LegacyProofStore>(
 }
 
 // formal: core — Measure one named row of the supported version. | MongoDB driver and BSON | A missing row has no version and gets the same refusal. | agent_log_storage::inactivity::rules::metadata_schema_matches
-pub async fn point_size<S: LegacyProofStore>(
-    store: &S,
+pub async fn point_size<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     seq: u64,
     session: &mut ClientSession,
 ) -> Result<usize, TransactionLogError> {
     let mut cursor = inactivity_point_size(
-        store.agent_log(),
+        store.agent_log,
         &log_id(&agent.id, seq),
         agent.id.as_str(),
         &mut *session,
@@ -387,8 +385,8 @@ pub async fn point_size<S: LegacyProofStore>(
 }
 
 // formal: core — Read exactly the measured rows after the last audited one. | MongoDB driver, BSON and SHA-2 | Refuse a missing or resized row, then advance the position, digest and bytes together. | agent_log_storage::inactivity::audit::rules::page_interval
-async fn read_page<S: LegacyProofStore>(
-    store: &S,
+async fn read_page<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     progress: &mut Progress,
     sizes: &[usize],
@@ -397,7 +395,7 @@ async fn read_page<S: LegacyProofStore>(
     let (first, last) = page_interval(progress.through, sizes.len() as u64).ok_or_else(invalid)?;
     let first = signed(first, "inactivity page start").map_err(SandboxStoreError::Corrupt)?;
     let last = signed(last, "inactivity page end").map_err(SandboxStoreError::Corrupt)?;
-    let source = store.agent_log().clone_with_type::<RawDocumentBuf>();
+    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
     let mut cursor = inactivity_page_rows(&source, agent.id.as_str(), first, last)
         .session(&mut *session)
         .await
@@ -424,14 +422,14 @@ async fn read_page<S: LegacyProofStore>(
 }
 
 // formal: no decision — Read one named row with its digest and encoded length.
-async fn read_raw<S: LegacyProofStore>(
-    store: &S,
+async fn read_raw<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     seq: u64,
     session: &mut ClientSession,
 ) -> Result<(AgentLogEntry, Digest, usize), TransactionLogError> {
     let raw = store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .find_one(doc! { "_id": log_id(&agent.id, seq), "agent_id": agent.id.as_str() })
         .session(session)

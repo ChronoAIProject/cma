@@ -39,7 +39,7 @@ async fn legacy_summary(
     row: &Document,
     session: &mut ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    if let Some(summary) = trusted_summary_at_head(store, current, row, session)
+    if let Some(summary) = trusted_summary_at_head(store.logs(), current, row, session)
         .await?
         .filter(|summary| {
             summary
@@ -97,7 +97,7 @@ pub(in crate::store) async fn record_in_scope(
             .await?;
     }
     if read_format(row)?.is_some() {
-        let recorded = writer_commit::publish_existing(store, scope, input, update).await?;
+        let recorded = writer_commit::publish_existing(store.logs(), scope, input, update).await?;
         return Ok(Some(RecordedRestart::Segmented(Box::new(recorded))));
     }
     scope

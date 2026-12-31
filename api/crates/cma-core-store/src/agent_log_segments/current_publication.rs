@@ -1,5 +1,8 @@
 //! Positive current-state evidence; never an admission or runtime permission.
 //! An audit-only head revision may reuse an otherwise identical full-Agent witness.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::{
         bounded_read_bytes, publication_position_matches, publication_witness_count,
@@ -11,7 +14,7 @@ use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson;
 
 use super::{
-    capture::{capture_transaction, CaptureScope, CaptureStore},
+    capture::{capture_transaction, CaptureScope},
     collection_lookup::collection,
     corrupt,
     log_store::agent_database,
@@ -37,19 +40,19 @@ pub struct CurrentPublication<I> {
     publication: Publication,
 }
 
-impl<I> CurrentPublication<I> {
+impl CurrentPublication<TransactionIdentity> {
     /// Consume only with the same current Agent/database/transaction. A later
     /// transaction, even on the same session, must capture its own proof.
     // formal: core — Use the proof only for the database and Agent it was captured from. | Typed Agent equality | Let the exclusive transaction compare its own identity first. | agent_log_segments::current_publication::rules::proof_current
-    pub fn require_current<S: CaptureStore<Identity = I>>(
+    pub fn require_current<A, P>(
         &self,
-        store: &S,
+        store: AgentLogs<'_, A, P>,
         current: &Agent,
-        scope: &impl CaptureScope<Identity = I>,
+        scope: &impl CaptureScope<Identity = TransactionIdentity>,
     ) -> Result<&Publication, SandboxStoreError> {
         scope.require(&self.transaction)?;
         if !proof_current(
-            (&self.database, &store.agents().namespace().db),
+            (&self.database, &store.agents.namespace().db),
             (&self.agent, current),
             <Agent as PartialEq>::eq,
         ) {
@@ -62,17 +65,17 @@ impl<I> CurrentPublication<I> {
 /// Read-only and bounded by the certified active segment plus two small receipt
 /// rows. No scan over lifetime publications and no missing-evidence fallback.
 // formal: core — Take the newest receipt of the certified head, with one older witness of its order. | BSON and MongoDB driver | Capture the source first, bound every row before it is decoded and read on the same transaction. | agent_log_segments::current_publication::rules::witness_step
-pub async fn capture<S: CaptureStore>(
-    store: &S,
+pub async fn capture<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-) -> Result<CurrentPublication<S::Identity>, TransactionLogError> {
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+) -> Result<CurrentPublication<TransactionIdentity>, TransactionLogError> {
     let source = capture_transaction(store, current, scope).await?;
     if !witness_source(source.format()) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let head = source.active_head();
-    let publications = collection(store.segments(), PUBLICATIONS, || agent_database(store));
+    let publications = collection(store.segments, PUBLICATIONS, || agent_database(store));
     let mut rows = current_publication_rows(
         &publications,
         current.id.as_str(),
@@ -115,7 +118,7 @@ pub async fn capture<S: CaptureStore>(
     require_binding(current, head, &publication)?;
     Ok(CurrentPublication {
         transaction: scope.identity(),
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
         agent: current.clone(),
         publication,
     })

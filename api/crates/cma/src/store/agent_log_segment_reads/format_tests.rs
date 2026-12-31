@@ -8,7 +8,7 @@ pub(in crate::store) async fn is_segmented(
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
-    let (agent, segmented) = snapshot_format(store, expected, session).await?;
+    let (agent, segmented) = snapshot_format(store.logs(), expected, session).await?;
     if agent != *expected {
         return Err(SandboxStoreError::SequenceConflict);
     }

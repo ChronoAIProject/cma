@@ -13,10 +13,10 @@ async fn apply(
     logs: &[AgentLogEntry],
     operation: &PublicationIdentity,
 ) -> Publication {
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, scope).await);
+    let captured = succeeded(capture::capture_transaction(f.store.logs(), &f.agent, scope).await);
     let plan = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             scope,
             &captured,
             input(f, next, logs, operation),
@@ -27,7 +27,7 @@ async fn apply(
     );
     succeeded(
         writer_commit::persist(
-            &f.store,
+            f.store.logs(),
             scope,
             plan,
             AggregateUpdate {
@@ -52,7 +52,7 @@ async fn reconcile(
     }
     let mut snapshot = start.await.unwrap();
     writer_reconcile::reconcile(
-        &f.store,
+        f.store.logs(),
         operation,
         next,
         logs,
@@ -132,7 +132,7 @@ async fn unknown_commit_is_reconciled_from_original_receipt_after_later_head_adv
     conflicting.fingerprint = publication::request_digest(&"different request").unwrap();
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
     assert!(writer_reconcile::reconcile(
-        &f.store,
+        f.store.logs(),
         &conflicting,
         &next,
         &logs,

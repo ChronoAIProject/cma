@@ -451,12 +451,12 @@ async fn check_interrupt_event(
         .map_err(|_| CommandLedgerError::Corrupt)?
         .is_some();
     let matches = if segmented {
-        let head = read_head(store, agent, tx, snapshot)
+        let head = read_head(store.logs(), agent, tx, snapshot)
             .await
             .map_err(log_error)?;
         let mut found = false;
         visit_range(
-            store,
+            store.logs(),
             &head,
             LogRange {
                 after: cutoff.seq - 1,

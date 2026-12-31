@@ -6,6 +6,8 @@ use crate::agent_access_requests::worker_rules::exactly_one_match;
 use crate::agent_log_segments::evidence::{identity, read_evidence, Evidence};
 pub use crate::agent_log_storage::require_complete_audit_batch as require_complete_batch;
 use crate::agent_log_storage::write_audit_evidence;
+use crate::transaction_terminal::publication::start_transaction;
+use crate::transaction_terminal::GuardedTerminal as _;
 use futures_util::TryStreamExt;
 use std::collections::BTreeMap;
 
@@ -50,7 +52,6 @@ pub async fn write(
     database: &Database,
     progress: &mut Progress,
     batch: &Batch,
-    transaction: &impl PrepareTransaction,
 ) -> Result<(), SandboxStoreError> {
     let at = now();
     let mut next = progress.clone();
@@ -59,7 +60,7 @@ pub async fn write(
     next.expires_at_ms = lease.expires;
     let row = next.document()?;
     let mut session = client.start_session().await.map_err(unavailable)?;
-    transaction.start(&mut session).await.map_err(unavailable)?;
+    start_transaction(&mut session).await.map_err(unavailable)?;
     let result = async {
         // Write the fence first. A replacement holder, cancellation, or competing
         // batch conflicts before any evidence can commit under stale authority.
@@ -92,10 +93,10 @@ pub async fn write(
     }
     .await;
     if let Err(error) = result {
-        transaction.abort(&mut session).await;
+        let _ = session.abort_guarded().await;
         return Err(error);
     }
-    commit(transaction, &mut session).await?;
+    commit(&mut session).await?;
     *progress = next;
     Ok(())
 }
@@ -105,10 +106,9 @@ pub(super) async fn promote(
     client: &Client,
     database: &Database,
     progress: &mut Progress,
-    transaction: &impl PrepareTransaction,
 ) -> Result<(), SandboxStoreError> {
     loop {
-        if promote_batch(client, database, progress, transaction).await? {
+        if promote_batch(client, database, progress).await? {
             return Ok(());
         }
     }
@@ -121,7 +121,6 @@ pub async fn promote_batch(
     client: &Client,
     database: &Database,
     progress: &mut Progress,
-    transaction: &impl PrepareTransaction,
 ) -> Result<bool, SandboxStoreError> {
     let Some(Stage::Promoting {
         generation,
@@ -181,10 +180,10 @@ pub async fn promote_batch(
     if matches!(step, PromotionStep::Complete) {
         progress.status = "complete".into();
     }
-    write(client, database, progress, &batch, transaction).await?;
+    write(client, database, progress, &batch).await?;
     if matches!(step, PromotionStep::Release) {
         // Release this unit's lease. The next invocation captures the next unit.
-        release(client, database, progress, transaction).await?;
+        release(client, database, progress).await?;
     }
     Ok(exhausted)
 }
@@ -194,7 +193,6 @@ async fn release(
     client: &Client,
     database: &Database,
     progress: &mut Progress,
-    transaction: &impl PrepareTransaction,
 ) -> Result<(), SandboxStoreError> {
     let at = now();
     let mut next = progress.clone();
@@ -202,23 +200,23 @@ async fn release(
     next.expires_at_ms = lease.expires;
     next.step = lease.step;
     let mut session = client.start_session().await.map_err(unavailable)?;
-    transaction.start(&mut session).await.map_err(unavailable)?;
+    start_transaction(&mut session).await.map_err(unavailable)?;
     let result = collection(database, AUDITS)
         .replace_one(progress.filter(at), next.document()?)
         .session(&mut session)
         .await;
     match result {
         Ok(result) if exactly_one_match(result.matched_count) => {
-            commit(transaction, &mut session).await?;
+            commit(&mut session).await?;
             *progress = next;
             Ok(())
         }
         Ok(_) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             Err(SandboxStoreError::Conflict)
         }
         Err(error) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             Err(unavailable(error))
         }
     }

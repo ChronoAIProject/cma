@@ -2,7 +2,10 @@
 use super::rules::{install_covers, install_current, install_start, InstallStart};
 use super::*;
 use crate::agent_access_requests::worker_rules::exactly_one_match;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{writer_projection::Projection, PROJECTIONS};
+use crate::transaction_terminal::publication::start_transaction;
+use crate::transaction_terminal::GuardedTerminal as _;
 
 // formal: core — Install one complete audit in a single transaction. | MongoDB transaction | Commit the replaced head, Agent, projection and audit together and abort any refusal. | agent_log_segments::audit::rules::commit_confirmed
 pub async fn install<P: ReadPort>(
@@ -10,18 +13,17 @@ pub async fn install<P: ReadPort>(
     database: &Database,
     agent: &str,
     audit: &str,
-    transaction: &impl PrepareTransaction,
 ) -> Result<String, SandboxStoreError> {
     let mut session = client.start_session().await.map_err(unavailable)?;
-    transaction.start(&mut session).await.map_err(unavailable)?;
+    start_transaction(&mut session).await.map_err(unavailable)?;
     let result = install_transaction::<P>(database, agent, audit, &mut session).await;
     match result {
         Ok(status) => {
-            commit(transaction, &mut session).await?;
+            commit(&mut session).await?;
             Ok(status)
         }
         Err(error) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             Err(error)
         }
     }

@@ -1,14 +1,9 @@
-use super::{
-    agent_log_capture::Scope, agent_log_legacy_proof::UnansweredStore, command_row_authority,
-};
-use cma_core_store::{
-    agent_log_segments::{
-        terminal::{
-            delivery_state, project, reconcile, rules::*, FirstMessageWork, Receipt, TerminalProof,
-        },
-        TransactionLogError,
+use super::{agent_log_capture::Scope, agent_log_legacy_proof::LentStore, command_row_authority};
+use cma_core_store::agent_log_segments::{
+    terminal::{
+        delivery_state, project, reconcile, rules::*, FirstMessageWork, Receipt, TerminalProof,
     },
-    agent_log_storage::legacy_proof::LegacyProofStore as _,
+    TransactionLogError,
 };
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as DeliveryState;
 use layer2_core::sandbox::{
@@ -20,7 +15,7 @@ use mongodb::bson::{doc, Document, Timestamp};
 use std::iter;
 
 /// Every lent work only names itself.
-const WORK: FirstMessageWork<UnansweredStore> = FirstMessageWork {
+const WORK: FirstMessageWork<LentStore> = FirstMessageWork {
     unsegmented: |store, _, _| {
         Box::pin(async move {
             store.effect("unsegmented");
@@ -36,9 +31,9 @@ const WORK: FirstMessageWork<UnansweredStore> = FirstMessageWork {
     fence_owner: |_, _, _| unreachable!("an Agent without a binding is never fenced"),
 };
 
-fn proof(store: &UnansweredStore) -> TerminalProof<UnansweredStore> {
+fn proof(store: &LentStore) -> TerminalProof<LentStore> {
     TerminalProof {
-        commands: store.agents().clone(),
+        commands: store.agents.clone(),
         binding: |_, _, _| unreachable!("no publication was recorded"),
         settle: |_| unreachable!("no publication was recorded"),
     }
@@ -206,9 +201,16 @@ async fn projected(
     command: &AdmittedAgentCommand,
     row: Option<Document>,
 ) -> (&'static str, Vec<&'static str>) {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let mut scope = Scope::with_row(&store, row).await;
-    let result = project(&store, command, "2026-12-31T00:00:00Z", &mut scope, &WORK).await;
+    let result = project(
+        store.logs(),
+        command,
+        "2026-12-31T00:00:00Z",
+        &mut scope,
+        &WORK,
+    )
+    .await;
     let result = match result {
         Ok(None) => "unchanged",
         Ok(Some(_)) => "published",
@@ -256,18 +258,18 @@ async fn a_message_fails_only_through_the_writer_of_its_agent() {
 
 #[tokio::test]
 async fn a_commit_without_a_receipt_stays_unknown() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let at = Timestamp {
         time: 5,
         increment: 1,
     };
     let none: Option<&Receipt> = None;
     assert_eq!(
-        reconcile(&store, none, Some(at), proof(&store)).await,
+        reconcile(&store, LentStore::logs, none, Some(at), proof(&store)).await,
         Ok(false)
     );
     assert_eq!(
-        reconcile(&store, none, None, proof(&store)).await,
+        reconcile(&store, LentStore::logs, none, None, proof(&store)).await,
         Ok(false)
     );
 }

@@ -6,11 +6,14 @@ use super::progress_rules::{
 };
 use super::*;
 use crate::agent_access_requests::worker_rules::exactly_one_match;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{
     codec::require_int64,
     read_format,
     reads::metadata::head::{head_decision, HeadDecision, HeadIdentity},
 };
+use crate::transaction_terminal::publication::start_transaction;
+use crate::transaction_terminal::GuardedTerminal as _;
 use mongodb::options::ReadConcern;
 
 // formal: core — Read the Agent and its current head on the caller's session. | MongoDB driver and BSON | Use the snapshot read concern only outside a transaction and require the exact incarnation, revision and last row. | agent_log_segments::reads::metadata::head::head_decision
@@ -79,21 +82,20 @@ pub async fn claim<P: ReadPort>(
     agent_id: &str,
     audit_id: &str,
     cancel: bool,
-    transaction: &impl PrepareTransaction,
 ) -> Result<Progress, SandboxStoreError> {
     if !audit_request(agent_id, audit_id) {
         return Err(SandboxStoreError::InvalidPage);
     }
     let mut session = client.start_session().await.map_err(unavailable)?;
-    transaction.start(&mut session).await.map_err(unavailable)?;
+    start_transaction(&mut session).await.map_err(unavailable)?;
     let result = claim_transaction::<P>(database, agent_id, audit_id, cancel, &mut session).await;
     match result {
         Ok(progress) => {
-            commit(transaction, &mut session).await?;
+            commit(&mut session).await?;
             Ok(progress)
         }
         Err(error) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             Err(error)
         }
     }

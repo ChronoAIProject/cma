@@ -1,8 +1,10 @@
 //! Snapshot reads that settle an append or find the latest turn from the original log.
 use super::{
-    legacy_proof::{trusted_summary, LegacyProofStore, LogVisit},
+    legacy_proof::{trusted_summary, LogVisit},
     summary::LogSummary,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reads::transaction_error,
@@ -28,31 +30,19 @@ use mongodb::{
 pub mod rules;
 use rules::{append_is_stored, append_step, turn_start_valid, AppendStep};
 
-/// The application's complete scan. It quarantines a damaged log.
-pub trait CompleteLogReader: LegacyProofStore {
-    fn scan_complete<'a>(
-        &'a self,
-        caller: Self::Caller,
-        agent_id: &'a AgentId,
-        through: u64,
-        session: &'a mut ClientSession,
-        visit: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>>;
-}
-
 // formal: no decision — Report a driver error as unavailable with its original text.
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
 // formal: no decision — Read one Agent row in the caller's snapshot.
-async fn agent_row<S: LegacyProofStore>(
-    store: &S,
+async fn agent_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<Option<Document>, SandboxStoreError> {
     store
-        .agents()
+        .agents
         .find_one(doc! { "_id": id.as_str() })
         .read_concern(ReadConcern::snapshot())
         .session(session)
@@ -62,13 +52,13 @@ async fn agent_row<S: LegacyProofStore>(
 
 /// The linear-message preflight shares the transactional dispatch proof.
 // formal: core — Find the latest turn of exactly the expected Agent. | Agent and MongoDB driver | Use the trusted checkpoint when there is one, else scan the whole log in the same snapshot. | agent_log_storage::append_readback::rules::turn_start_valid
-pub async fn latest_turn<S: CompleteLogReader>(
-    store: &S,
+pub async fn latest_turn<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
-    caller: S::Caller,
+    caller: ScanCaller,
 ) -> Result<Option<u64>, SandboxStoreError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .await
@@ -76,7 +66,7 @@ pub async fn latest_turn<S: CompleteLogReader>(
     let row = agent_row(store, &expected.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     if !stored_exactly(Some(&agent), expected, <Agent as PartialEq>::eq) {
         return Err(SandboxStoreError::Conflict);
     }
@@ -87,7 +77,7 @@ pub async fn latest_turn<S: CompleteLogReader>(
         return Ok(summary.semantic().and_then(AgentLogCheckpoint::latest_turn));
     }
     let mut latest = None;
-    let mut visit = |entry: AgentLogEntry| {
+    let visit = |entry: AgentLogEntry| {
         if let Some(start) = turn_start(&entry) {
             if !turn_start_valid(start.sequence, entry.seq) {
                 return Err(SandboxStoreError::SequenceConflict);
@@ -97,23 +87,33 @@ pub async fn latest_turn<S: CompleteLogReader>(
         Ok(())
     };
     let through = agent.conversation.last_seq;
-    store
-        .scan_complete(caller, &agent.id, through, &mut session, &mut visit)
-        .await
-        .map_err(transaction_error)?;
+    let options = CompleteScanOptions {
+        snapshot: true,
+        failure_policy: IntegrityFailurePolicy::Quarantine,
+    };
+    let scan = complete(
+        store,
+        caller,
+        &agent.id,
+        through,
+        &mut session,
+        options,
+        visit,
+    );
+    Box::pin(scan).await.map_err(transaction_error)?;
     Ok(latest)
 }
 
 /// Exact single-row reconciliation in the pinned commit snapshot.
 // formal: core — Recognize an append only by its exact stored entry. | BSON and MongoDB driver | Read the Agent and its proof at the pinned time, then the single row or the whole log. | agent_log_storage::append_readback::rules::append_step
-pub async fn reconcile_append<S: CompleteLogReader>(
-    store: &S,
+pub async fn reconcile_append<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &AgentLogEntry,
     at: Timestamp,
-    caller: S::Caller,
+    caller: ScanCaller,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)
@@ -122,7 +122,7 @@ pub async fn reconcile_append<S: CompleteLogReader>(
     let Some(row) = agent_row(store, &expected.agent_id, &mut session).await? else {
         return Ok(None);
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     let last = agent.conversation.last_seq;
     if !append_is_stored(last, expected.seq) {
         return Ok(None);
@@ -134,7 +134,7 @@ pub async fn reconcile_append<S: CompleteLogReader>(
         return exact_row(store, expected, &mut session).await;
     }
     let mut found = None;
-    let mut visit = |entry: AgentLogEntry| {
+    let visit = |entry: AgentLogEntry| {
         match append_step(
             (entry.seq, expected.seq),
             (&entry, expected),
@@ -146,22 +146,32 @@ pub async fn reconcile_append<S: CompleteLogReader>(
         }
         Ok(())
     };
-    store
-        .scan_complete(caller, &expected.agent_id, last, &mut session, &mut visit)
-        .await
-        .map_err(transaction_error)?;
+    let options = CompleteScanOptions {
+        snapshot: true,
+        failure_policy: IntegrityFailurePolicy::Quarantine,
+    };
+    let scan = complete(
+        store,
+        caller,
+        &expected.agent_id,
+        last,
+        &mut session,
+        options,
+        visit,
+    );
+    Box::pin(scan).await.map_err(transaction_error)?;
     Ok(found)
 }
 
 // formal: core — Accept the row at the expected key only as exactly the expected entry. | BSON and MongoDB driver | Count the raw row, decode it and compare the whole entry. | agent_log_segments::writer_commit::rules::stored_exactly
-async fn exact_row<S: LegacyProofStore>(
-    store: &S,
+async fn exact_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &AgentLogEntry,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-    let mut observation = S::Reads::find(store.agent_log().name());
+    let mut observation = P::find(store.agent_log.name());
     let raw = store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .find_one(doc! { "_id": log_id(&expected.agent_id, expected.seq) })
         .read_concern(ReadConcern::snapshot())

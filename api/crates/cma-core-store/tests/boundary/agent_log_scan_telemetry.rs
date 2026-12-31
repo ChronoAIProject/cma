@@ -2,6 +2,14 @@ use cma_core_store::agent_log_storage::scan_telemetry::{caller::CALLERS, rules::
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[test]
+fn only_a_command_proof_reads_its_whole_log_in_one_batch() {
+    for caller in CALLERS {
+        let whole = caller == ScanCaller::CommandReconciliation;
+        assert_eq!(scan_batch(caller, 9), whole.then_some(9), "{caller:?}");
+    }
+}
+
+#[test]
 fn a_scan_is_paused_timed_and_named_by_its_rules() {
     const BUDGET: u128 = 2_000_000;
     assert!(yield_due(true, Some(BUDGET), BUDGET) && !yield_due(true, Some(BUDGET - 1), BUDGET));

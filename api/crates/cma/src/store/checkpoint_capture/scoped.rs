@@ -23,7 +23,7 @@ pub(in crate::store) async fn validate_and_fence_begin_scoped(
         .map_err(LifecycleLoadError::Domain)?;
     let mut activities = Vec::new();
     for agent in agents {
-        let source = capture_transaction(store, agent, scope)
+        let source = capture_transaction(store.logs(), agent, scope)
             .await
             .map_err(log_error)?;
         if agent.status.is_live() {

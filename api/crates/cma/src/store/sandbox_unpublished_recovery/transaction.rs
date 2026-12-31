@@ -369,7 +369,7 @@ async fn load_for_inspection(
             // disabled. Existing quarantine is a refusal, never a reason to write.
             super::super::agent_log_integrity::read::scan_complete_log_with_session(
                 ScanCaller::RecoveryProof,
-                store,
+                store.logs(),
                 agent,
                 session,
             )
@@ -388,7 +388,7 @@ async fn load_for_inspection(
             };
             // Audit before refusal so a disproved trusted checkpoint is revoked.
             if policy == IntegrityFailurePolicy::Quarantine {
-                audit_checkpoint(store, agent, &entries, session).await?;
+                audit_checkpoint(store.logs(), agent, &entries, session).await?;
             }
             SemanticCheckpoint::validate_retained_semantics(agent, &entries)
                 .map_err(ApplyError::Domain)?;

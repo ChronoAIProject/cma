@@ -1,14 +1,13 @@
 //! Public windows share one snapshot with their integrity proof.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_codec::read_entry,
     agent_log_segments::{
         read_observation::{ReadObservation, ReadPort},
         TransactionLogError,
     },
-    agent_log_storage::{
-        activation_telemetry::{record, Event},
-        legacy_proof::LegacyProofStore,
-    },
+    agent_log_storage::activation_telemetry::{record, Event},
 };
 use cma_kit_mongo::signed;
 use futures_util::future::BoxFuture;
@@ -38,23 +37,17 @@ use rules::{
     window_bounds, window_complete, window_source, WindowSource,
 };
 
-/// The application's scan accounting and command evidence for a public window.
-pub trait LogWindowStore: LegacyProofStore {
-    /// The caller of a complete scan for a public window.
-    const PUBLIC_WINDOW: Self::Caller;
-
-    /// Verify the command's fence and turn at the captured head.
-    fn verify_command<'a>(
-        &'a self,
-        binding: &'a CommandOutputBinding,
-        head: &'a ReadHead,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
-}
+/// Verify the command's fence and turn at the captured head.
+pub type VerifyCommand<S> = for<'a> fn(
+    &'a S,
+    &'a CommandOutputBinding,
+    &'a ReadHead,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
 
 // formal: no decision — Read a window with the shared prepared proof.
-pub async fn read_window<S: LogWindowStore>(
-    store: &S,
+pub async fn read_window<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     window: Window,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
@@ -62,8 +55,8 @@ pub async fn read_window<S: LogWindowStore>(
 }
 
 // formal: no decision — Read the captured Agent's complete prefix.
-pub async fn read_prefix_with_tail<S: LogWindowStore>(
-    store: &S,
+pub async fn read_prefix_with_tail<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     read_with_integrity(
@@ -78,10 +71,11 @@ pub async fn read_prefix_with_tail<S: LogWindowStore>(
 }
 
 // formal: core — Refuse a foreign or later command before the snapshot is opened. | MongoDB driver and the application's command evidence | Verify the command at the captured head before the prefix is read. | agent_log_reads::rules::command_in_prefix
-pub async fn read_bound_prefix<S: LogWindowStore>(
-    store: &S,
+pub async fn read_bound_prefix<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     binding: &CommandOutputBinding,
+    verify: VerifyCommand<A>,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let through = agent.conversation.last_seq;
     if !command_in_prefix(
@@ -94,10 +88,10 @@ pub async fn read_bound_prefix<S: LogWindowStore>(
     }
     let mut session = snapshot_session(store).await?;
     let head = integrity::CapturedIntegrity(agent)
-        .read_head(store, &agent.id, &mut session)
+        .read_head(&store, &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    store.verify_command(binding, &head, &mut session).await?;
+    verify(store.application, binding, &head, &mut session).await?;
     read_captured_window(
         store,
         &agent.id,
@@ -109,17 +103,22 @@ pub async fn read_bound_prefix<S: LogWindowStore>(
 }
 
 // formal: core — Refuse an invalid request before the snapshot is opened. | MongoDB driver | An absent Agent has an empty log, so its bounds are still checked. | agent_log_reads::rules::permits_window
-pub async fn read_with_integrity<S: LogWindowStore, P: LogReadIntegrity<S>>(
-    store: &S,
+pub async fn read_with_integrity<
+    'a,
+    A: Sync,
+    P: ReadPort,
+    I: LogReadIntegrity<AgentLogs<'a, A, P>>,
+>(
+    store: AgentLogs<'a, A, P>,
     agent_id: &AgentId,
     window: Window,
-    integrity: &P,
+    integrity: &I,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     if !permits_window(window, MAX_PAGE_SIZE) {
         return Err(SandboxStoreError::InvalidPage);
     }
     let mut session = snapshot_session(store).await?;
-    let Some(head) = integrity.read_head(store, agent_id, &mut session).await? else {
+    let Some(head) = integrity.read_head(&store, agent_id, &mut session).await? else {
         bounds(window, 0)?;
         return Ok(Vec::new());
     };
@@ -132,8 +131,8 @@ fn bounds(window: Window, head: u64) -> Result<(u64, u64), SandboxStoreError> {
 }
 
 // formal: core — Read the window from the source that the captured head proves. | MongoDB driver | Return only a complete window, and scan an unproved log from its start. | agent_log_reads::rules::window_source
-async fn read_captured_window<S: LogWindowStore>(
-    store: &S,
+async fn read_captured_window<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     window: Window,
     head: &ReadHead,
@@ -170,37 +169,36 @@ async fn read_captured_window<S: LogWindowStore>(
 }
 
 // formal: core — Keep only the requested rows of a complete scan. | MongoDB driver | Check the creation lineage of every row, also outside the window. | agent_log_reads::rules::keeps_row
-async fn scan_window<S: LogWindowStore>(
-    store: &S,
+async fn scan_window<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     window: Window,
     head: &ReadHead,
     session: &mut ClientSession,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let mut entries = Vec::new();
-    store
-        .scan_log(
-            S::PUBLIC_WINDOW,
-            agent_id,
-            head.last_seq,
-            session,
-            true,
-            &mut |entry| {
-                head.validate_lineage(&entry)?;
-                if keeps_row(window, entry.seq, entries.len() as u64) {
-                    entries.push(entry);
-                }
-                Ok(())
-            },
-        )
-        .await
-        .map_err(transaction_error)?;
+    let visit = |entry: AgentLogEntry| {
+        head.validate_lineage(&entry)?;
+        if keeps_row(window, entry.seq, entries.len() as u64) {
+            entries.push(entry);
+        }
+        Ok(())
+    };
+    let log = (agent_id, head.last_seq);
+    let scan = store.scan(
+        ScanCaller::PublicWindowPrefix,
+        log,
+        session,
+        (true, false),
+        visit,
+    );
+    Box::pin(scan).await.map_err(transaction_error)?;
     Ok(entries)
 }
 
 // formal: core — Admit one complete answer page before the snapshot is opened. | MongoDB driver | A log that became segmented is refused after its head is read. | agent_log_reads::rules::answer_range_end
-pub async fn read_answer_range<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_answer_range<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     after: u64,
     limit: u16,
@@ -210,7 +208,7 @@ pub async fn read_answer_range<S: LegacyProofStore>(
         .ok_or(SandboxStoreError::InvalidPage)?;
     let mut session = snapshot_session(store).await?;
     let head = integrity::CapturedIntegrity(agent)
-        .read_head(store, &agent.id, &mut session)
+        .read_head(&store, &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if head.segmented.is_some() {
@@ -232,8 +230,8 @@ pub async fn read_answer_range<S: LegacyProofStore>(
 }
 
 // formal: core — Read every row of one interval in order. | BSON and MongoDB driver | Read the original range in sequence order on the snapshot, and charge the raw row after its identity is checked. | agent_log_reads::rules::next_row
-pub async fn read_bounded<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_bounded<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     after: u64,
     through: u64,
@@ -245,9 +243,9 @@ pub async fn read_bounded<S: LegacyProofStore>(
     if count == 0 {
         return Ok(Some(Vec::new()));
     }
-    let mut read = S::Reads::find(store.agent_log().name());
+    let mut read = P::find(store.agent_log.name());
     let mut cursor = store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .find(doc! {
             "agent_id": agent_id.as_str(),
@@ -299,11 +297,11 @@ pub async fn read_bounded<S: LegacyProofStore>(
 }
 
 // formal: no decision — Open a snapshot session on the application's client.
-pub async fn snapshot_session(
-    store: &impl LegacyProofStore,
+pub async fn snapshot_session<A, P>(
+    store: AgentLogs<'_, A, P>,
 ) -> Result<ClientSession, SandboxStoreError> {
     store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .await

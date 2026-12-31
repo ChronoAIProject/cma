@@ -61,7 +61,11 @@ pub(super) async fn persist_observed(
             head,
             carry: |store, head, current, claimed, session| {
                 Box::pin(active_proof::carry_claim(
-                    store, head, current, claimed, session,
+                    store.logs(),
+                    head,
+                    current,
+                    claimed,
+                    session,
                 ))
             },
         },
@@ -141,7 +145,7 @@ fn head<'a>(
     session: &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<Option<Head>, TransactionLogError>> {
     Box::pin(async move {
-        let source = ordinary::source(store, current, row, session).await?;
+        let source = ordinary::source(store.logs(), current, row, session).await?;
         Ok(source.map(|(head, _)| head))
     })
 }

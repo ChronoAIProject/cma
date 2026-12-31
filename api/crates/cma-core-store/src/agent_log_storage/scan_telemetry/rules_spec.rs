@@ -36,6 +36,10 @@ pub open spec fn scan_agent_operation_rule(kind: MajorOpKind, operation: Option<
     }
 }
 
+pub open spec fn scan_batch_rule(caller: ScanCaller, complete: u32, batch: Option<u32>) -> bool {
+    batch == if caller is CommandReconciliation { Some(complete) } else { None }
+}
+
 pub open spec fn scan_caller_kind_rule(caller: ScanCaller, kind: Option<CallerKind>) -> bool {
     match caller {
         ScanCaller::WorkerPublication(operation) => match kind {

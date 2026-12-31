@@ -13,7 +13,8 @@ static COUNTERS: LazyLock<Arc<Counters>> = LazyLock::new(new_counters);
 fn new_counters() -> Arc<Counters> {
     Arc::new(Counters::observed_by(scan_ended))
 }
-fn counters() -> Arc<Counters> {
+/// The totals of this process, or those of one isolated test.
+pub(super) fn counters() -> Arc<Counters> {
     #[cfg(test)]
     if let Ok(counters) = TEST_COUNTERS.try_with(Arc::clone) {
         return counters;
@@ -28,10 +29,6 @@ fn scan_ended(execution: SectionStats, yields: u64) {
     let _ = (execution, yields);
 }
 
-// formal: no decision — Start one scan on the totals of this process.
-pub(super) fn scan(caller: ScanCaller) -> Scan {
-    Scan::new(counters(), caller)
-}
 // formal: no decision — Start one scan with the caller's budget and clock.
 pub(super) fn scan_with_clock<C: Clock>(caller: ScanCaller, policy: Policy, clock: C) -> Scan<C> {
     Scan::from_parts(counters(), caller, policy, clock)

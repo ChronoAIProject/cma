@@ -284,7 +284,7 @@ async fn apply_once(
         return Err(DirectError::Fallback);
     }
     match super::super::super::agent_log_segments::ordinary::source_with_prefetched(
-        store,
+        store.logs(),
         &agent,
         &loaded.agent_row,
         loaded.log_source,

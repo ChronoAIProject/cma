@@ -4,6 +4,8 @@
 //! snapshot. Consumers retain only rows that can affect their fold, so a long
 //! history never becomes a second complete-log allocation. Legacy callers keep
 //! their existing proof and fallback path.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::authorized_end,
     agent_log_reads::{
@@ -13,7 +15,7 @@ use crate::{
     },
     agent_log_segments::{
         answer::FinalAnswerRead,
-        capture::{self, CaptureMode, CaptureStore, CapturedLog},
+        capture::{self, CaptureMode, CapturedLog},
         evidence::EvidenceRecord,
         projection, read_format,
         read_observation::ReadPort,
@@ -25,7 +27,7 @@ use crate::{
     },
     agent_log_storage::{
         agent_log_document,
-        legacy_proof::{read::check_creation, rules::reads_legacy, LegacyProofStore},
+        legacy_proof::{read::check_creation, rules::reads_legacy},
     },
 };
 use futures_util::future::BoxFuture;
@@ -47,33 +49,42 @@ use rules::{
     RangePlan, SelectedHistory, UsageSource,
 };
 
-/// The application's readers for a log that is still in the legacy format.
-pub trait LegacyOpeningReads: CaptureStore {
-    fn legacy_usage<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
+/// Read the usage of a log that is still in the legacy format.
+pub type LegacyUsage<S> =
+    for<'a> fn(
+        &'a S,
+        &'a Agent,
+        &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<Option<AgentUsageReading>, SandboxStoreError>>;
 
-    fn legacy_page<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-        request: &'a AgentTranscriptPageRequest,
-        watermark: u64,
+/// Read one page of a legacy log at the caller's watermark.
+pub type LegacyPage<S> =
+    for<'a> fn(
+        &'a S,
+        &'a Agent,
+        &'a mut ClientSession,
+        &'a AgentTranscriptPageRequest,
+        u64,
     ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>>;
 
-    fn legacy_export<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-        request: &'a AgentTranscriptPageRequest,
+/// Read one export page of a legacy log.
+pub type LegacyExport<S> =
+    for<'a> fn(
+        &'a S,
+        &'a Agent,
+        &'a mut ClientSession,
+        &'a AgentTranscriptPageRequest,
     ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>>;
+
+/// The application's page readers for a log that is still in the legacy format.
+pub struct LegacyPages<S> {
+    pub page: LegacyPage<S>,
+    pub export: LegacyExport<S>,
 }
 
 // formal: core — Read only a prefix that the authorized Agent may see. | Layer 2 Agent | Pass both complete Agents to the domain's prefix relation. | agent_log_segment_reads::rules::admits_snapshot
-pub async fn transcript_format<S: LegacyProofStore>(
-    store: &S,
+pub async fn transcript_format<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<(Agent, bool), SandboxStoreError> {
@@ -85,25 +96,25 @@ pub async fn transcript_format<S: LegacyProofStore>(
 }
 
 // formal: core — Read the stored Agent and whether its log is segmented. | MongoDB driver and BSON | Report an absent row as not found; a row without a format is a legacy log. | agent_log_storage::legacy_proof::rules::reads_legacy
-pub async fn snapshot_format<S: LegacyProofStore>(
-    store: &S,
+pub async fn snapshot_format<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<(Agent, bool), SandboxStoreError> {
-    let Some(row) = agent_log_document(store.agents(), expected.id.as_str(), true)
+    let Some(row) = agent_log_document(store.agents, expected.id.as_str(), true)
         .session(&mut *session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
     else {
         return Err(SandboxStoreError::NotFound);
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     Ok((agent, !reads_legacy(read_format(&row)?.as_ref())))
 }
 
 // formal: core — Read only an output head equal to the authorized one. | Layer 2 Agent | Pass both complete Agents to the domain's output relation. | agent_log_segment_reads::rules::admits_snapshot
-pub async fn output_source<S: LegacyProofStore>(
-    store: &S,
+pub async fn output_source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<(Agent, bool), SandboxStoreError> {
@@ -121,14 +132,15 @@ pub fn is_capacity_refusal(error: &SandboxStoreError) -> bool {
 }
 
 // formal: core — Read the usage of the captured projection, or leave a legacy log to its reader. | MongoDB driver | Read the output source first and capture only a segmented log. | agent_log_segment_reads::rules::usage_source
-pub async fn projected_usage<S: LegacyOpeningReads>(
-    store: &S,
+pub async fn projected_usage<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
+    legacy: LegacyUsage<A>,
 ) -> Result<Option<AgentUsageReading>, SandboxStoreError> {
     let (current, segmented) = output_source(store, expected, session).await?;
     match usage_source(segmented) {
-        UsageSource::Legacy => store.legacy_usage(&current, session).await,
+        UsageSource::Legacy => legacy(store.application, &current, session).await,
         UsageSource::Captured => {
             let source = capture::capture(store, &current, session, CaptureMode::Snapshot)
                 .await
@@ -143,8 +155,8 @@ pub async fn projected_usage<S: LegacyOpeningReads>(
 }
 
 // formal: no decision — Read the complete transcript of a segmented log.
-pub async fn projected_transcript<S: CaptureStore>(
-    store: &S,
+pub async fn projected_transcript<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTranscript>, SandboxStoreError> {
@@ -152,10 +164,10 @@ pub async fn projected_transcript<S: CaptureStore>(
 }
 
 /// Reads the evidence of a final answer from one captured log.
-pub struct AnswerReader<'a, S>(pub &'a S);
+pub struct AnswerReader<'a, A, P>(pub AgentLogs<'a, A, P>);
 
-impl<S: CaptureStore> FinalAnswerRead for AnswerReader<'_, S> {
-    type Source = CapturedLog<S::Identity>;
+impl<A: Sync, P: ReadPort> FinalAnswerRead for AnswerReader<'_, A, P> {
+    type Source = CapturedLog<TransactionIdentity>;
 
     // formal: no decision — Read the original Agent snapshot and format using the existing application method.
     fn output_source<'a>(
@@ -215,14 +227,15 @@ impl<S: CaptureStore> FinalAnswerRead for AnswerReader<'_, S> {
 }
 
 // formal: no decision — Open one snapshot and read the page in the caller's capture mode.
-pub async fn transcript_page<S: LegacyOpeningReads>(
-    store: &S,
+pub async fn transcript_page<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     request: &AgentTranscriptPageRequest,
     mode: CaptureMode,
+    legacy: LegacyPages<A>,
 ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
     let mut session = snapshot_session(store).await?;
-    transcript::page_with_capture(store, agent, &mut session, request, mode).await
+    transcript::page_with_capture(store, agent, &mut session, request, mode, legacy).await
 }
 
 /// Read one bounded source range from a certified format-2 history. A
@@ -231,8 +244,8 @@ pub async fn transcript_page<S: LegacyOpeningReads>(
 /// captured snapshot, so adding Mongo's snapshot read concern to individual
 /// operations would be rejected by the driver.
 // formal: no decision — Report a driver error of the range as unavailable.
-pub async fn range_with_snapshot<S: LegacyProofStore>(
-    store: &S,
+pub async fn range_with_snapshot<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
     after: u64,
@@ -245,8 +258,8 @@ pub async fn range_with_snapshot<S: LegacyProofStore>(
 }
 
 // formal: core — Read every row of one range of the unchanged log. | BSON and MongoDB driver | Refuse a reversed range before any read, bind the Agent before its format, and check each row and the complete count. | agent_log_segment_reads::rules::range_plan
-pub async fn range_transaction<S: LegacyProofStore>(
-    store: &S,
+pub async fn range_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
     after: u64,
@@ -256,14 +269,14 @@ pub async fn range_transaction<S: LegacyProofStore>(
     if after > through {
         return Err(SandboxStoreError::InvalidPage.into());
     }
-    let Some(row) = agent_log_document(store.agents(), expected.id.as_str(), snapshot)
+    let Some(row) = agent_log_document(store.agents, expected.id.as_str(), snapshot)
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?
     else {
         return Err(SandboxStoreError::NotFound.into());
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     if !same_range_source(
         (agent.id.as_str(), agent.conversation.last_seq),
         (expected.id.as_str(), expected.conversation.last_seq),
@@ -318,8 +331,8 @@ pub async fn range_transaction<S: LegacyProofStore>(
 /// compatibility reader. Every row in each requested page is still validated
 /// by the segment reader; filtering only changes the retained output.
 // formal: no decision — Select rows without a terminal prefix.
-pub async fn selected<S: LegacyProofStore, F>(
-    store: &S,
+pub async fn selected<A: Sync, P: ReadPort, F>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
     keep: F,
@@ -334,8 +347,8 @@ where
 /// first-turn title discovery). Source rows after the terminal result are
 /// still validated, but are not retained.
 // formal: core — Validate every row of a short segmented log and retain the selected ones. | MongoDB driver | Ask the caller about each row in order, and about its result only for a selected row. | agent_log_segment_reads::rules::selected_history
-pub async fn selected_until<S: LegacyProofStore, F, D>(
-    store: &S,
+pub async fn selected_until<A: Sync, P: ReadPort, F, D>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
     session: &mut ClientSession,
     mut keep: F,

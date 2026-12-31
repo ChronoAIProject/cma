@@ -29,7 +29,7 @@ async fn eligible(
         return Ok(false);
     }
     let (actual, trusted) =
-        super::agent_log_integrity::read::read_proven_agent(store, &agent.id, session)
+        super::agent_log_integrity::read::read_proven_agent(store.logs(), &agent.id, session)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
     if actual != *agent {

@@ -8,6 +8,9 @@ use super::{
     },
     *,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_segments::{
         capture::points_transaction,
@@ -97,8 +100,8 @@ fn require_basis<I>(
 }
 
 // formal: core — Use only the admission that is stored for this exact operation. | BSON and MongoDB driver | Read it on the caller's transaction and compare its whole encoding with the supplied one. | agent_log_segments::writer_commit::rules::stored_exactly
-pub(in crate::agent_log_segments) async fn stored_admission<S: CaptureStore>(
-    store: &S,
+pub(in crate::agent_log_segments) async fn stored_admission<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     operation: &PublicationIdentity,
     supplied: &Admission,
@@ -119,14 +122,14 @@ pub(in crate::agent_log_segments) async fn stored_admission<S: CaptureStore>(
 }
 
 // formal: core — Give a publication only the permission of its stored admission. | BSON, digest and MongoDB driver | Refuse a recorded operation first, then certify the head, the queued sources, the plan and its evidence in the original order. | agent_log_segments::writer_commit::rules::publication_route
-pub(super) async fn assemble<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    captured: &CapturedLog<S::Identity>,
+pub(super) async fn assemble<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    captured: &CapturedLog<TransactionIdentity>,
     input: PublicationInput<'_>,
     bootstrap: Option<&BootstrapPlan>,
     admission: Option<&Admission>,
-) -> Result<PreparedPublication<S::Identity>, TransactionLogError> {
+) -> Result<PreparedPublication<TransactionIdentity>, TransactionLogError> {
     captured.validate_transaction(store, scope)?;
     let transaction = scope.identity();
     input.operation.validate()?;
@@ -140,7 +143,7 @@ pub(super) async fn assemble<S: CaptureStore>(
     );
     let lookup = receipt_lookup(&id, false);
     if let Some(row) = find_with_proof_budget(
-        &store.segments().publications,
+        &store.segments.publications,
         doc! { (lookup.id_field): lookup.id },
         scope.session(),
         lookup.snapshot,
@@ -186,7 +189,7 @@ pub(super) async fn assemble<S: CaptureStore>(
             )?;
             // The first segmented head must satisfy the same source-key
             // checks as its readers, even if the catalog changed after admission.
-            source_keys::prove::<S::Reads>(
+            source_keys::prove::<P>(
                 &agent_database(store),
                 None,
                 &head,
@@ -233,7 +236,7 @@ pub(super) async fn assemble<S: CaptureStore>(
         input.result_digest,
     )?;
     let mut evidence = certify_evidence(
-        &store.segments().evidence,
+        &store.segments.evidence,
         scope.session(),
         &before,
         captured,
@@ -241,7 +244,7 @@ pub(super) async fn assemble<S: CaptureStore>(
     )
     .await?;
     evidence.extend(output::plan(store, scope, captured, &before, &plan.head, input.logs).await?);
-    let active_proof = if store.active_log_proofs() {
+    let active_proof = if store.active_log_proofs {
         Some(ActiveProof::successor(
             &before,
             current.revision,
@@ -255,7 +258,7 @@ pub(super) async fn assemble<S: CaptureStore>(
     };
     Ok(PreparedPublication {
         transaction,
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
         current: current.clone(),
         next: next.clone(),
         source,
@@ -274,10 +277,10 @@ pub(super) async fn assemble<S: CaptureStore>(
 /// Rollover admission is serialized with the gate and consumed in the publication's
 /// transaction. Existing-segment appends require no new activation admission.
 // formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch first and use the gate on the caller's transaction. | agent_log_segments::writer_commit::rules::asks_rollover
-pub(super) async fn admit_rollover<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    captured: &CapturedLog<S::Identity>,
+pub(super) async fn admit_rollover<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    captured: &CapturedLog<TransactionIdentity>,
     input: &PublicationInput<'_>,
     adoption: Option<&(&BootstrapPlan, &Admission)>,
 ) -> Result<Option<Admission>, TransactionLogError> {
@@ -303,10 +306,10 @@ pub(super) async fn admit_rollover<S: CaptureStore>(
 }
 
 // formal: core — Consume a queued message only while its stored evidence is open. | Agent log fold and MongoDB driver | Read each captured source once, in order, before its evidence row. | agent_log_segments::writer_commit::rules::queued_source_open
-async fn certify_queued_sources<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    captured: &CapturedLog<S::Identity>,
+async fn certify_queued_sources<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    captured: &CapturedLog<TransactionIdentity>,
     head: &Head,
     logs: &[AgentLogEntry],
 ) -> Result<(), TransactionLogError> {

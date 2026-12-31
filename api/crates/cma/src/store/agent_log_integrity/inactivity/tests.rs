@@ -128,13 +128,15 @@ async fn projected_inactivity_log_reads_refuse_unsupported_rows() {
     )
     .await
     .unwrap();
-    point_size(&store, &agent, 2, &mut session).await.unwrap();
+    point_size(store.logs(), &agent, 2, &mut session)
+        .await
+        .unwrap();
     assert!(matches!(
-        page_sizes(&store, &agent, None, &mut session).await,
+        page_sizes(store.logs(), &agent, None, &mut session).await,
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
     ));
     assert!(matches!(
-        point_size(&store, &agent, 1, &mut session).await,
+        point_size(store.logs(), &agent, 1, &mut session).await,
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
     ));
 

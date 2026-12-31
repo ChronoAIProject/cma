@@ -37,11 +37,7 @@ mod agent_log;
 mod agent_log_integrity {
     //! Name the shared legacy log proofs, limits and appends for the existing application callers.
     use super::{agent_log_telemetry::ScanCaller, sandbox_mongo::MongoSandboxStore};
-    use cma_core_store::{
-        agent_log_segments::writer_plan::PHYSICAL_AGENT_LOG_ENTRIES,
-        agent_log_storage::{legacy_proof as proof, INTEGRITY_HASH_BYTES as HASH_BYTES},
-    };
-    use futures_util::future::BoxFuture;
+    use cma_core_store::agent_log_storage::legacy_proof as proof;
     use layer2_core::{
         ids::AgentId,
         sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
@@ -56,15 +52,12 @@ mod agent_log_integrity {
         agent_log_segments::writer_plan::{
             DELETE_RESERVE_ENTRIES, STOP_AGENT_LOG_ENTRIES, STOP_RESERVE_ENTRIES,
         },
-        agent_log_storage::metadata::history_identity,
+        agent_log_storage::{metadata::history_identity, INTEGRITY_HASH_BYTES as HASH_BYTES},
     };
     #[cfg(test)]
     use mongodb::bson::RawDocumentBuf;
 
     pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
-    // The entire bounded range plus an unexpected row fits in a single count
-    // window. MongoDB still splits large responses at its wire byte limit.
-    pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
 
     #[cfg(test)]
     pub(super) use cma_core_store::{
@@ -155,7 +148,7 @@ mod agent_log_integrity {
             agent_id: &super::AgentId,
             session: &mut mongodb::ClientSession,
         ) -> Result<Option<ReadHead>, super::SandboxStoreError> {
-            Ok(read_proven_agent(store, agent_id, session)
+            Ok(read_proven_agent(store.logs(), agent_id, session)
                 .await?
                 .map(|(agent, trusted)| ReadHead {
                     last_seq: agent.conversation.last_seq,
@@ -174,9 +167,7 @@ mod agent_log_integrity {
 }
 mod agent_log_reads {
     //! Bind the shared public windows to the application's scans and command evidence.
-    use super::{
-        agent_log_store, agent_log_telemetry::ScanCaller, sandbox_mongo::MongoSandboxStore,
-    };
+    use super::{agent_log_store, sandbox_mongo::MongoSandboxStore};
     use cma_core_store::agent_log_reads as shared;
     use futures_util::future::BoxFuture;
     use layer2_core::sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError};
@@ -201,22 +192,18 @@ mod agent_log_reads {
         pub(in crate::store) use legacy_tests::LegacyIntegrity;
     }
 
-    impl shared::LogWindowStore for MongoSandboxStore {
-        const PUBLIC_WINDOW: ScanCaller = ScanCaller::PublicWindowPrefix;
-
-        // formal: no decision — Verify the command with the application's bounded evidence read.
-        fn verify_command<'a>(
-            &'a self,
-            binding: &'a CommandOutputBinding,
-            head: &'a integrity::ReadHead,
-            session: &'a mut ClientSession,
-        ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-            Box::pin(async move {
-                agent_log_store::verify_command_at(self, binding, head, session)
-                    .await
-                    .map(|_| ())
-            })
-        }
+    // formal: no decision — Verify the command with the application's bounded evidence read.
+    pub(super) fn verify_command<'a>(
+        store: &'a MongoSandboxStore,
+        binding: &'a CommandOutputBinding,
+        head: &'a integrity::ReadHead,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
+        Box::pin(async move {
+            agent_log_store::verify_command_at(store, binding, head, session)
+                .await
+                .map(|_| ())
+        })
     }
 }
 pub(crate) mod agent_log_segment_reads {
@@ -282,44 +269,56 @@ pub(crate) mod agent_log_segment_reads {
             request: &AgentTranscriptPageRequest,
         ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
             let mode = capture::CaptureMode::Snapshot;
-            page_with_capture(store, agent, session, request, mode).await
+            page_with_capture(
+                store.logs(),
+                agent,
+                session,
+                request,
+                mode,
+                super::LEGACY_PAGES,
+            )
+            .await
         }
     }
 
-    impl shared::LegacyOpeningReads for MongoSandboxStore {
-        // formal: no decision — Read the usage of a legacy log in the caller's snapshot.
-        fn legacy_usage<'a>(
-            &'a self,
-            agent: &'a Agent,
-            session: &'a mut ClientSession,
-        ) -> BoxFuture<'a, Result<Option<AgentUsageReading>, SandboxStoreError>> {
-            Box::pin(agent_opening_reads::usage(self, agent, session))
-        }
+    /// Both kinds of page of a legacy log.
+    pub(super) const LEGACY_PAGES: shared::LegacyPages<MongoSandboxStore> = shared::LegacyPages {
+        page: legacy_page,
+        export: legacy_export,
+    };
 
-        // formal: no decision — Read one page of a legacy log at the caller's watermark.
-        fn legacy_page<'a>(
-            &'a self,
-            agent: &'a Agent,
-            session: &'a mut ClientSession,
-            request: &'a AgentTranscriptPageRequest,
-            watermark: u64,
-        ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
-            Box::pin(agent_opening_reads::transcript::page(
-                self, agent, session, request, watermark,
-            ))
-        }
+    // formal: no decision — Read the usage of a legacy log in the caller's snapshot.
+    pub(super) fn legacy_usage<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<AgentUsageReading>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::usage(store, agent, session))
+    }
 
-        // formal: no decision — Read one export page of a legacy log in the caller's snapshot.
-        fn legacy_export<'a>(
-            &'a self,
-            agent: &'a Agent,
-            session: &'a mut ClientSession,
-            request: &'a AgentTranscriptPageRequest,
-        ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
-            Box::pin(agent_opening_reads::transcript::export_page(
-                self, agent, session, request,
-            ))
-        }
+    // formal: no decision — Read one page of a legacy log at the caller's watermark.
+    fn legacy_page<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+        request: &'a AgentTranscriptPageRequest,
+        watermark: u64,
+    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::transcript::page(
+            store, agent, session, request, watermark,
+        ))
+    }
+
+    // formal: no decision — Read one export page of a legacy log in the caller's snapshot.
+    fn legacy_export<'a>(
+        store: &'a MongoSandboxStore,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+        request: &'a AgentTranscriptPageRequest,
+    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
+        Box::pin(agent_opening_reads::transcript::export_page(
+            store, agent, session, request,
+        ))
     }
 }
 pub(crate) mod agent_log_segments;
@@ -347,7 +346,7 @@ mod agent_log_transcript {
             {
                 return Ok(None);
             }
-            cma_core_store::agent_log_transcript::read_transcript_log(self, expected).await
+            cma_core_store::agent_log_transcript::read_transcript_log(self.logs(), expected).await
         }
     }
 }

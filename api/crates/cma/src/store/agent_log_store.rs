@@ -81,7 +81,7 @@ pub(in crate::store) async fn visit_page(
     };
     if let Some(segmented) = &head.segmented {
         segments::visit_range(
-            store,
+            store.logs(),
             segmented,
             LogRange {
                 after: start,
@@ -365,7 +365,7 @@ pub(super) async fn point_at(
     };
     let mut result = None;
     segments::visit_range(
-        store,
+        store.logs(),
         segmented,
         LogRange {
             after: seq - 1,

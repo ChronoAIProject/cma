@@ -4,7 +4,7 @@ use layer2_core::sandbox::{Agent, SandboxAgentActivity};
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
-use super::super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
+use super::super::agent_capacity_recovery::source::{self, capture_segmented, fence_agent};
 use super::super::agent_log_integrity::{scan_complete_log_with_policy, IntegrityFailurePolicy};
 use super::super::connection_recovery_activity::{self, COMPLETED};
 use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
@@ -33,7 +33,17 @@ pub(super) mod certified_legacy {
             session,
             |store, agent, remaining, session| {
                 Box::pin(async move {
-                    let proof = inactivity::current(store, agent, remaining, session).await?;
+                    let proof = inactivity::current(
+                        store.logs(),
+                        agent,
+                        remaining,
+                        session,
+                        |row, agent, head| {
+                            let at = connection_recovery_activity::activity_time(row, agent, head);
+                            connection_recovery_activity::project_head(head, at)
+                        },
+                    )
+                    .await?;
                     Ok(match proof {
                         Proof::Latest(entry) => Evidence::Latest(entry),
                         Proof::Missing => Evidence::Missing,
@@ -53,7 +63,7 @@ pub(super) mod certified_legacy {
     ) {
         core::prepare_next(
             &store.inactivity_log_preparation,
-            inactivity::advance(store, agent),
+            inactivity::advance(store.logs(), agent, source::envelope_filter),
         )
         .await;
     }

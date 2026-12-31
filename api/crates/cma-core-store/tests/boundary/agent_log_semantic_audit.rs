@@ -1,72 +1,33 @@
-use std::sync::Mutex;
-
+use super::super::{
+    agent_log_legacy_proof::{steps, LentStore},
+    played_server::{refused, take},
+};
 use cma_core_store::{
     agent_log_segments::TransactionLogError,
     agent_log_storage::{
-        metadata::history_identity,
-        semantic_audit::{audit_observed, SemanticAuditTerminal},
-        LogIntegrity, INTEGRITY_FIELD,
+        metadata::history_identity, semantic_audit::audit_observed, LogIntegrity, INTEGRITY_FIELD,
     },
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::SandboxStoreError, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
 };
-use mongodb::{
-    bson::{doc, Document},
-    Client, ClientSession,
-};
+use mongodb::bson::doc;
 
-struct Terminal {
-    session: Document,
-    row: Document,
-    writes: Mutex<Vec<&'static str>>,
-    refuse_write: bool,
-}
-
-impl SemanticAuditTerminal for Terminal {
-    fn abort<'a>(&'a self, session: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        assert_eq!(session.id(), &self.session);
-        self.writes.lock().unwrap().push("abort");
-        Box::pin(async {})
-    }
-
-    fn quarantine<'a>(
-        &'a self,
-        row: &'a Document,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        assert_eq!(row, &self.row);
-        self.writes.lock().unwrap().push("quarantine");
-        Box::pin(async move {
-            if self.refuse_write {
-                return Err(SandboxStoreError::Corrupt("quarantine refused".into()).into());
-            }
-            Ok(())
-        })
-    }
-}
+/// The reads end before the row is quarantined.
+const ENDED: [&str; 2] = ["abortTransaction in", "update agents out"];
 
 #[tokio::test]
 async fn semantic_audit_revokes_only_the_matching_checkpoint() {
-    let client = Client::with_uri_str("mongodb://127.0.0.1:27017")
-        .await
-        .unwrap();
-    let agents = client.database("audit_recording").collection("agents");
-    let mut session = client.start_session().await.unwrap();
+    let (store, server) = LentStore::played(true).await;
+    let mut session = store.transaction(&server).await;
     let mut agent = super::super::retained_decisions::agent();
     agent.conversation.runtime_generation = None;
-    let mut terminal = Terminal {
-        session: session.id().clone(),
-        row: Document::new(),
-        writes: Mutex::default(),
-        refuse_write: false,
-    };
-    let empty = audit_observed(&agents, &terminal, &agent, &[], &mut session, None)
+    let empty = audit_observed(store.logs(), &agent, &[], &mut session, None)
         .await
         .unwrap();
     assert!(empty.valid);
     assert_eq!(empty.through_seq, 0);
-    assert!(terminal.writes.get_mut().unwrap().is_empty());
+    assert!(take(&server).is_empty());
 
     agent.conversation.last_seq = 1;
     let valid = AgentLogEntry {
@@ -91,57 +52,43 @@ async fn semantic_audit_revokes_only_the_matching_checkpoint() {
         history_identity: history_identity(&agent),
         semantic: checkpoint,
     };
-    terminal.row = doc! { "_id": "agt_fixture", INTEGRITY_FIELD: integrity.to_document().unwrap() };
+    let row = doc! { "_id": "agt_fixture", "last": 1_i64, INTEGRITY_FIELD: integrity.to_document().unwrap() };
     let damaged = [AgentLogEntry {
         kind: AgentLogKind::ModeChanged {
             mode: "wrong creation".into(),
         },
         ..valid
     }];
-    let refused = audit_observed(
-        &agents,
-        &terminal,
-        &agent,
-        &damaged,
-        &mut session,
-        Some(&terminal.row),
-    )
-    .await;
+    let refused = audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&row)).await;
     assert!(matches!(
         refused,
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(message)))
             if message == "retained semantic history has no matching creation"
     ));
-    assert_eq!(
-        std::mem::take(terminal.writes.get_mut().unwrap()),
-        ["abort", "quarantine"]
-    );
+    assert_eq!(steps(&server), ENDED);
 
-    terminal.refuse_write = true;
-    let refused = audit_observed(
-        &agents,
-        &terminal,
-        &agent,
-        &damaged,
-        &mut session,
-        Some(&terminal.row),
-    )
-    .await;
-    assert!(matches!(
-        refused,
-        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(message)))
-            if message == "quarantine refused"
-    ));
-    assert_eq!(
-        std::mem::take(terminal.writes.get_mut().unwrap()),
-        ["abort", "quarantine"]
-    );
+    // A refused quarantine and a changed row keep their own error, and neither is a verdict.
+    let changed = doc! {"ok": 1, "n": 0_i32, "nModified": 0_i32};
+    for (answer, unanswered) in [(refused(), true), (changed, false)] {
+        session = store.transaction(&server).await;
+        server.lock().unwrap().updates.push_back(answer);
+        let unwritten =
+            audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&row)).await;
+        assert!(match unwritten {
+            Err(TransactionLogError::Driver(_)) => unanswered,
+            Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(message))) => {
+                !unanswered
+                    && message == "Agent history changed before quarantine could be persisted"
+            }
+            _ => false,
+        });
+        assert_eq!(steps(&server), ENDED);
+    }
 
     integrity.bound_agent_revision = 4;
     let old_position = doc! { INTEGRITY_FIELD: integrity.to_document().unwrap() };
     let untrusted = audit_observed(
-        &agents,
-        &terminal,
+        store.logs(),
         &agent,
         &damaged,
         &mut session,
@@ -151,24 +98,17 @@ async fn semantic_audit_revokes_only_the_matching_checkpoint() {
     .unwrap();
     assert!(!untrusted.valid);
     assert_eq!(untrusted.through_seq, 1);
-    assert!(terminal.writes.get_mut().unwrap().is_empty());
+    assert!(take(&server).is_empty());
 
     integrity.bound_agent_revision = 5;
     integrity.history_identity[0] ^= 1;
     let foreign = doc! { INTEGRITY_FIELD: integrity.to_document().unwrap() };
-    let untrusted = audit_observed(
-        &agents,
-        &terminal,
-        &agent,
-        &damaged,
-        &mut session,
-        Some(&foreign),
-    )
-    .await
-    .unwrap();
+    let untrusted = audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&foreign))
+        .await
+        .unwrap();
     assert!(!untrusted.valid);
     assert_eq!(untrusted.through_seq, 1);
-    assert!(terminal.writes.get_mut().unwrap().is_empty());
+    assert!(take(&server).is_empty());
 
     // The exact position and lineage do not revive a checkpoint that was never
     // valid, that disagrees with this Agent or that the row does not carry.
@@ -183,18 +123,11 @@ async fn semantic_audit_revokes_only_the_matching_checkpoint() {
         doc! { INTEGRITY_FIELD: disagreeing.to_document().unwrap() },
         doc! { "_id": "agt_fixture" },
     ] {
-        let untrusted = audit_observed(
-            &agents,
-            &terminal,
-            &agent,
-            &damaged,
-            &mut session,
-            Some(&row),
-        )
-        .await
-        .unwrap();
+        let untrusted = audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&row))
+            .await
+            .unwrap();
         assert!(!untrusted.valid);
         assert_eq!(untrusted.through_seq, 1);
-        assert!(terminal.writes.get_mut().unwrap().is_empty());
+        assert!(take(&server).is_empty());
     }
 }

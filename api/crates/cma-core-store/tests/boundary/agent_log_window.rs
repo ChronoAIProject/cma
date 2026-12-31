@@ -1,14 +1,10 @@
-use super::agent_log_legacy_proof::{agent_at, UnansweredStore};
-use cma_core_store::{
-    agent_log_reads::{
-        integrity::{read_head, read_response_head, validate_lineage, validate_prefix, ReadHead},
-        read_answer_range, read_bound_prefix, read_bounded, read_prefix_with_tail, read_window,
-        rules::*,
-        snapshot_session, LogWindowStore,
-    },
-    agent_log_segments::log_store::SegmentLogStore,
+use super::agent_log_legacy_proof::{agent_at, LentStore};
+use cma_core_store::agent_log_reads::{
+    integrity::{read_head, read_response_head, validate_lineage, validate_prefix, ReadHead},
+    read_answer_range, read_bound_prefix, read_bounded, read_prefix_with_tail, read_window,
+    rules::*,
+    snapshot_session, VerifyCommand,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::{AgentCommandId, AgentId, WorkspaceId},
     sandbox::{
@@ -17,20 +13,9 @@ use layer2_core::{
         AgentLogEntry, AgentLogKind, AgentOperationKind,
     },
 };
-use mongodb::ClientSession;
 
-impl LogWindowStore for UnansweredStore {
-    const PUBLIC_WINDOW: bool = false;
-
-    fn verify_command<'a>(
-        &'a self,
-        _: &'a CommandOutputBinding,
-        _: &'a ReadHead,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-        Box::pin(async { unreachable!("an unanswered head read comes first") })
-    }
-}
+/// An unanswered head read comes before the evidence of a command.
+const VERIFY: VerifyCommand<LentStore> = |_, _, _, _| unreachable!("no command is verified");
 
 fn refusal<T>(result: Result<T, SandboxStoreError>) -> &'static str {
     match result {
@@ -162,23 +147,23 @@ fn a_window_keeps_its_bounds_and_order() {
 
 #[tokio::test]
 async fn a_public_window_refuses_before_its_snapshot() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let agent = agent_at(4);
     let window = |limit| Window::Page { after: 0, limit };
     assert_eq!(
-        refusal(read_window(&store, &agent.id, window(0)).await),
+        refusal(read_window(store.logs(), &agent.id, window(0)).await),
         "invalid"
     );
     assert_eq!(
-        refusal(read_window(&store, &agent.id, window(9)).await),
+        refusal(read_window(store.logs(), &agent.id, window(9)).await),
         "unavailable"
     );
     assert_eq!(
-        refusal(read_prefix_with_tail(&store, &agent).await),
+        refusal(read_prefix_with_tail(store.logs(), &agent).await),
         "unavailable"
     );
     for (limit, expected) in [(0, "invalid"), (5, "invalid"), (4, "unavailable")] {
-        let read = read_answer_range(&store, &agent, 0, limit, usize::MAX).await;
+        let read = read_answer_range(store.logs(), &agent, 0, limit, usize::MAX).await;
         assert_eq!(refusal(read), expected);
     }
     for (id, turn, expected) in [
@@ -195,23 +180,23 @@ async fn a_public_window_refuses_before_its_snapshot() {
             operation: AgentOperationKind::SendMessage,
         };
         assert_eq!(
-            refusal(read_bound_prefix(&store, &agent, &binding).await),
+            refusal(read_bound_prefix(store.logs(), &agent, &binding, VERIFY).await),
             expected
         );
     }
 
-    let mut session = store.client().start_session().await.unwrap();
-    assert_eq!(refusal(snapshot_session(&store).await), "read");
+    let mut session = store.session().await;
+    assert_eq!(refusal(snapshot_session(store.logs()).await), "read");
     let head = ReadHead::from_agent(&agent, true);
     assert!(head.prefix_proved && head.segmented.is_none() && head.last_seq == 4);
-    let read = read_bounded(&store, &agent.id, 2, 2, &head, &mut session, 1).await;
+    let read = read_bounded(store.logs(), &agent.id, 2, 2, &head, &mut session, 1).await;
     assert_eq!(read, Ok(Some(vec![])), "an empty interval needs no read");
-    let read = read_bounded(&store, &agent.id, 2, 4, &head, &mut session, 1).await;
+    let read = read_bounded(store.logs(), &agent.id, 2, 4, &head, &mut session, 1).await;
     assert_eq!(refusal(read), "unavailable");
-    let read = read_head(&store, &agent.id, &mut session, Some(&agent)).await;
+    let read = read_head(store.logs(), &agent.id, &mut session, Some(&agent)).await;
     assert_eq!(refusal(read), "unavailable");
     assert_eq!(
-        refusal(read_response_head(&store, &agent.id, &mut session).await),
+        refusal(read_response_head(store.logs(), &agent.id, &mut session).await),
         "unavailable"
     );
 }

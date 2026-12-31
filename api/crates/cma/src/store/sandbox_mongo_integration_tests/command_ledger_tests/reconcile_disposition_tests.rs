@@ -422,7 +422,7 @@ async fn missing_interior_legacy_suffix_defers_until_restored() {
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     assert!(
-        trusted_summary_at_head(&store, &agent, &agent_row, &mut session)
+        trusted_summary_at_head(store.logs(), &agent, &agent_row, &mut session)
             .await
             .unwrap()
             .is_some()

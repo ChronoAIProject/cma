@@ -135,6 +135,15 @@ pub enum ScanCaller {
     Other,
 }
 
+/// Only the proof of a command reads its whole log in one batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(batch => ensures scan_batch_rule(caller, complete, batch)))]
+pub fn scan_batch(caller: ScanCaller, complete: u32) -> Option<u32> {
+    match caller {
+        ScanCaller::CommandReconciliation => Some(complete),
+        _ => None,
+    }
+}
+
 /// Each caller keeps its own kind. An operation without Agent history has none.
 #[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures scan_caller_kind_rule(caller, kind)))]
 pub fn caller_kind(caller: ScanCaller) -> Option<CallerKind> {

@@ -1,6 +1,5 @@
 use super::retained_decisions::agent;
 use cma_core_store::agent_log_segments::{
-    active_proof::prepare_command::rules::CommitDisposition,
     audit::{
         persistence::{Batch, MAX_ROWS},
         progress,
@@ -12,6 +11,7 @@ use cma_core_store::agent_log_segments::{
 use cma_core_store::agent_log_storage::{
     fence_prepared_active_head, insert_agent_log_gate, write_active_proof, write_audit_evidence,
 };
+use cma_kit_mongo::transactions::CommitResolution;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
 use mongodb::bson::{self, doc, Binary, Bson, Document};
 use mongodb::{options::ClientOptions, Client};
@@ -62,7 +62,7 @@ fn checkpoint(ordinal: i64, entries: i64, bytes: i64) -> Document {
     "semantic":bson::serialize_to_document(&semantic).unwrap()}
 }
 
-fn stored() -> Document {
+pub(super) fn stored() -> Document {
     let agent = captured_agent();
     let head = head(&agent);
     doc! {"_id":format!("{}:{}5:audit", agent.id.as_str().len(), agent.id),"format_version":2_i64,
@@ -398,9 +398,10 @@ fn evidence_keeps_the_original_facts() {
 
 #[test]
 fn promotion_and_install_require_the_captured_log() {
-    assert!(commit_confirmed(CommitDisposition::Committed));
-    assert!(!commit_confirmed(CommitDisposition::Unknown));
-    assert!(!commit_confirmed(CommitDisposition::Refused));
+    assert!(commit_confirmed::<()>(&CommitResolution::Committed));
+    assert!(!commit_confirmed(&CommitResolution::Unknown(())));
+    assert!(!commit_confirmed(&CommitResolution::Retry(())));
+    assert!(!commit_confirmed(&CommitResolution::Failed(())));
     assert!(matches!(
         promotion_step(false, true),
         PromotionStep::Continue

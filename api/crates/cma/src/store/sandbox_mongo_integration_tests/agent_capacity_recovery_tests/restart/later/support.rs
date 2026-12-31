@@ -141,11 +141,11 @@ pub(super) async fn progress(
     };
     let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let source = capture::capture_transaction(store, &current, &mut scope)
+    let source = capture::capture_transaction(store.logs(), &current, &mut scope)
         .await
         .unwrap();
     let plan = writer_commit::prepare(
-        store,
+        store.logs(),
         &mut scope,
         &source,
         writer_commit::PublicationInput {
@@ -162,7 +162,7 @@ pub(super) async fn progress(
     .await
     .unwrap();
     writer_commit::persist(
-        store,
+        store.logs(),
         &mut scope,
         plan,
         writer_commit::AggregateUpdate {

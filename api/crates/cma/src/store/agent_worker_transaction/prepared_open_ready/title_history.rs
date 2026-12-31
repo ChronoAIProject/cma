@@ -59,13 +59,13 @@ pub(super) async fn matches(
         .map_err(invalid)?
         .is_some()
     {
-        let head = agent_log_segments::read_head(store, row, session, false)
+        let head = agent_log_segments::read_head(store.logs(), row, session, false)
             .await
             .map_err(startup_log_error)?;
         let mut cursor = after;
         while cursor < through {
             agent_log_segments::visit_range(
-                store,
+                store.logs(),
                 &head,
                 LogRange {
                     after: cursor,

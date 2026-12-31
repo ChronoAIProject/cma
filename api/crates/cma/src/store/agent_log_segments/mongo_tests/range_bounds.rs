@@ -97,7 +97,7 @@ async fn source_bound_probes_share_the_captured_page_snapshot() {
         .unwrap();
     let mut seen = Vec::new();
     visit_range(
-        &store,
+        store.logs(),
         captured.segmented.as_ref().unwrap(),
         LogRange {
             after: 1,

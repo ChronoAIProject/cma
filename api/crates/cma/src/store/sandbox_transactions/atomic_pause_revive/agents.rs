@@ -5,7 +5,9 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     preempt_with_fence, transition_with_fence_where, PreemptionOutcome, TransitionOutcome,
 };
-use cma_core_store::retained_revive_agents::{self, ready_settlement, RetainedReviveAgentReadError};
+use cma_core_store::retained_revive_agents::{
+    self, ready_settlement, RetainedReviveAgentReadError,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -187,7 +189,7 @@ impl MongoSandboxStore {
             );
         }
         publish_existing(
-            self,
+            self.logs(),
             scope,
             PublicationInput {
                 operation: &operation,
@@ -269,7 +271,7 @@ impl MongoSandboxStore {
         )
         .await
         .map_err(map_log)?;
-        let previous = audit_checkpoint(self, current, &previous_logs, session)
+        let previous = audit_checkpoint(self.logs(), current, &previous_logs, session)
             .await
             .map_err(map_log)?;
         let next = &change.agent;

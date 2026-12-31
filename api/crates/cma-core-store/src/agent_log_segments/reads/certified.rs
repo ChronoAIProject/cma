@@ -7,12 +7,13 @@ use super::{
     },
     visit_range_from, LogRange, PrefetchedTail, Result,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
 use crate::{
     agent_log_reader_rules::{authorized_end, needs_active_proof},
     agent_log_segments::{
         active_proof::{self, prepare::rules::preceding_ordinal},
         corrupt,
-        log_store::{log_database, SegmentLogStore},
+        log_store::log_database,
         read_format,
         read_observation::ReadPort,
         Head, TransactionLogError,
@@ -27,29 +28,22 @@ use mongodb::{
 };
 
 // formal: core — Check the seal immediately before the active segment against this Head. | MongoDB driver | Skip the read when no seal exists and keep the original snapshot read concern. | agent_log_segments::active_proof::prepare::rules::preceding_ordinal
-pub async fn verify_terminal_seal<S: SegmentLogStore>(
-    store: &S,
+pub async fn verify_terminal_seal<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     session: &mut ClientSession,
 ) -> Result<()> {
     if let Some(ordinal) = preceding_ordinal(head.active_ordinal) {
-        metadata::seal_at_from::<S::Reads>(
-            &log_database(store),
-            head,
-            ordinal,
-            session,
-            true,
-            None,
-        )
-        .await?
-        .precedes(head)?;
+        metadata::seal_at_from::<P>(&log_database(store), head, ordinal, session, true, None)
+            .await?
+            .precedes(head)?;
     }
     Ok(())
 }
 
 // formal: no decision — Supply the original namespace and index cache to the retained metadata reader.
-pub async fn read_head<S: SegmentLogStore>(
-    store: &S,
+pub async fn read_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     aggregate: &Document,
     session: &mut ClientSession,
     snapshot: bool,
@@ -58,16 +52,16 @@ pub async fn read_head<S: SegmentLogStore>(
 }
 
 // formal: no decision — Forward the captured metadata and unchanged snapshot mode.
-pub async fn read_head_with_prefetched<S: SegmentLogStore>(
-    store: &S,
+pub async fn read_head_with_prefetched<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     aggregate: &Document,
     session: &mut ClientSession,
     snapshot: bool,
     prefetched: Option<PrefetchedHead>,
 ) -> Result<Head> {
-    metadata::read_head_inner::<S::Reads>(
+    metadata::read_head_inner::<P>(
         &log_database(store),
-        Some(store.source_key_index()),
+        Some(store.source_key_index),
         aggregate,
         session,
         snapshot,
@@ -81,8 +75,8 @@ pub async fn read_head_with_prefetched<S: SegmentLogStore>(
 /// Validate all requested rows even when the caller has filled its projected
 /// byte budget. Corruption in an undelivered source row must not be truncation.
 // formal: core — Read the certificate only when the requested range reaches the active rows. | MongoDB driver and layer2_core Agent | Bind the Agent read on this session to the Head, then deliver the range with the original storage settings. | agent_log_reader_rules::needs_active_proof
-pub async fn visit_range<S: SegmentLogStore, F>(
-    store: &S,
+pub async fn visit_range<A: Sync, P: ReadPort, F>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     range: LogRange,
     session: &mut ClientSession,
@@ -94,30 +88,26 @@ where
 {
     let end = authorized_end(range.after, range.through, range.limit);
     let leaves = if needs_active_proof(
-        store.active_log_proofs(),
+        store.active_log_proofs,
         range.after,
         end,
         head.active_start_seq as u64,
     ) {
-        let query = find_with_proof_budget(
-            store.agents(),
-            doc! {"_id":&head.agent_id},
-            session,
-            snapshot,
-        );
+        let query =
+            find_with_proof_budget(store.agents, doc! {"_id":&head.agent_id}, session, snapshot);
         let row = measure_evidence_read(EvidenceRead::Agent, query)
             .await
             .map_err(TransactionLogError::Driver)?
             .ok_or_else(corrupt)?;
-        let agent = S::Reads::read_agent(&row)?;
+        let agent = P::read_agent(&row)?;
         require_current_agent(&agent, &row, head)?;
         active_proof::stored::read(store, head, agent.revision, session, snapshot).await?
     } else {
         None
     };
-    visit_range_from::<S::Reads, _>(
+    visit_range_from::<P, _>(
         &log_database(store),
-        Some(store.source_key_index()),
+        Some(store.source_key_index),
         head,
         range,
         session,
@@ -133,8 +123,8 @@ where
 
 // formal: core — Use the captured Agent row and prefer its prefetched certificate for the active rows. | MongoDB driver and layer2_core Agent | Bind the supplied Agent row to the Head, then deliver the range with the original prefetched evidence. | agent_log_reader_rules::needs_active_proof
 #[allow(clippy::too_many_arguments)]
-pub async fn visit_range_with_agent<S: SegmentLogStore, F>(
-    store: &S,
+pub async fn visit_range_with_agent<A: Sync, P: ReadPort, F>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     agent_row: &Document,
     prefetched: PrefetchedTail,
@@ -148,12 +138,12 @@ where
 {
     let end = authorized_end(range.after, range.through, range.limit);
     let leaves = if needs_active_proof(
-        store.active_log_proofs(),
+        store.active_log_proofs,
         range.after,
         end,
         head.active_start_seq as u64,
     ) {
-        let agent = S::Reads::read_agent(agent_row)?;
+        let agent = P::read_agent(agent_row)?;
         require_current_agent(&agent, agent_row, head)?;
         match prefetched.active_proof {
             Some(row) => active_proof::decode_optional(row, head, agent.revision)?,
@@ -164,9 +154,9 @@ where
     } else {
         None
     };
-    visit_range_from::<S::Reads, _>(
+    visit_range_from::<P, _>(
         &log_database(store),
-        Some(store.source_key_index()),
+        Some(store.source_key_index),
         head,
         range,
         session,

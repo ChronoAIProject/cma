@@ -160,7 +160,7 @@ async fn sealed_pages_and_audit_units_have_bounded_work_as_history_grows() {
         let started = std::time::Instant::now();
         let mut session = client.start_session().snapshot(true).await.unwrap();
         let proof = segments::capture::capture(
-            &store,
+            store.logs(),
             &agent,
             &mut session,
             segments::capture::CaptureMode::Snapshot,

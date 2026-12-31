@@ -4,7 +4,7 @@ use super::{
         answer, checkpoint, conversing, done, holding, in_segments, mutation, row, turn_completed,
         work, REPLAY_FENCE, TURN, UPDATE,
     },
-    agent_log_legacy_proof::UnansweredStore,
+    agent_log_legacy_proof::{FixtureReads, LentStore},
     retained_decisions::sandbox,
 };
 use cma_core_store::agent_log_segments::conversation::{
@@ -204,7 +204,7 @@ const REPLAY: ReplayCheckpoint = |stored, next| {
 };
 
 /// Every lent work only names itself, in the order in which it is asked for.
-fn checkpoint_work(store: &UnansweredStore) -> CheckpointWork<'_, UnansweredStore> {
+fn checkpoint_work(store: &LentStore) -> CheckpointWork<'_, LentStore, FixtureReads> {
     CheckpointWork {
         publication: work(store),
         fence: REPLAY_FENCE,
@@ -249,7 +249,7 @@ async fn stored(
     next: &AgentMessageCheckpoint,
     mutation: Option<&AgentConversationMutation>,
 ) -> (&'static str, Vec<&'static str>, bool) {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let mut scope = Scope::with_row(&store, Some(row)).await;
     let current = conversing(4);
     let result = apply(

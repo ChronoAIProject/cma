@@ -1,4 +1,7 @@
 //! Single-update segmented Agent retirement publication for ordered bulk batches.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
     DeterministicKeyTree,
@@ -8,7 +11,7 @@ use mongodb::bson::{doc, Bson, Document};
 use crate::{
     agent_log_codec::log_event,
     agent_log_segments::{
-        capture::{self, CaptureScope, CaptureStore, PrefetchedSegmentedCapture},
+        capture::{self, CaptureScope, PrefetchedSegmentedCapture},
         publication,
         writer_commit::{
             self, rules::adoption_fits, AggregateUpdate, PublicationInput, QueuedWrites,
@@ -38,9 +41,9 @@ pub struct RetirementPublication<'a> {
 /// `bulk_write` batch, merging lease preemption, aggregate deletion, and
 /// optional `agent_settled_operation` into ONE `agents.update_one`.
 // formal: core — Refuse a second retirement, take the next fence and queue the closing publication against the read row. | MongoDB driver, BSON and typed equality | The caller's transaction runs the batch, and the writer guards the Agent row itself. Also decided by agent_log_segments::conversation::retirement::rules::retirement_fence, agent_log_segments::conversation::retirement::rules::retirement_condition, agent_log_segments::conversation::retirement::rules::retirement_settlement, agent_log_segments::writer_commit::rules::adoption_fits. | agent_log_segments::conversation::retirement::rules::retirement_closes
-pub async fn plan_retirement<S: CaptureStore, B>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+pub async fn plan_retirement<A: Sync, P: ReadPort, B>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
     retirement: RetirementPublication<'_>,
     agent_row: &Document,
     prefetched: Option<PrefetchedSegmentedCapture>,

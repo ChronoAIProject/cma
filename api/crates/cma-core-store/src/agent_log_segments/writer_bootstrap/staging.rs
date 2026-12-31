@@ -3,6 +3,8 @@ use super::{
     rules::{renews_lease, staged_commit, staged_generation, StagedCommit},
     *,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::{
     agent_log_reader_rules::staged_record_fits,
     agent_log_segments::{
@@ -34,8 +36,8 @@ use mongodb::bson::{doc, DateTime};
 /// Restart claims a new permit and builds a fresh generation; source rows are
 /// never rewritten. Final prepare independently recaptures the exact source.
 // formal: core — Issue a plan only when the staged rows fold to the captured projection. | Agent log fold, BSON and MongoDB driver | Read one captured row at a time, write bounded batches under the renewed lease and compare the final state. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn stage<S: CaptureStore>(
-    store: &S,
+pub async fn stage<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     operation: &PublicationIdentity,
     admission: &Admission,
@@ -44,7 +46,7 @@ pub async fn stage<S: CaptureStore>(
     admission.permits(current, operation, admission.kind)?;
     permit.validate_admission(admission)?;
     let mut snapshot = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .await
@@ -60,7 +62,7 @@ pub async fn stage<S: CaptureStore>(
     let mut batch = Batch::default();
     let mut output_index: Option<AgentTurnOutputIndex> = None;
     let mut writer = store
-        .client()
+        .client
         .start_session()
         .await
         .map_err(TransactionLogError::Driver)?;
@@ -91,7 +93,7 @@ pub async fn stage<S: CaptureStore>(
                 Some(row.clone())
             } else {
                 store
-                    .segments()
+                    .segments
                     .evidence
                     .find_one(doc! {"_id":id})
                     .session(&mut writer)
@@ -163,14 +165,14 @@ fn stage_generation(
 }
 
 /// The admission that every batch must find unchanged.
-struct Lease<'a, S> {
-    store: &'a S,
+struct Lease<'a, A, P> {
+    store: AgentLogs<'a, A, P>,
     current: &'a Agent,
     operation: &'a PublicationIdentity,
     admission: &'a Admission,
 }
 
-impl<S: CaptureStore> Lease<'_, S> {
+impl<A: Sync, P: ReadPort> Lease<'_, A, P> {
     // formal: core — Return the renewed permit of a committed batch only. | MongoDB driver | Write the batch in its own transaction and abort it unless its commit is unknown. | agent_log_segments::writer_bootstrap::rules::staged_commit
     async fn persist(
         &self,
@@ -222,7 +224,7 @@ impl<S: CaptureStore> Lease<'_, S> {
         .await?;
         let database = agent_database(self.store);
         let renewed = permit.renew(&database, DateTime::now(), session).await?;
-        write_batch_rows(self.store.segments().evidence.clone(), batch, session)
+        write_batch_rows(self.store.segments.evidence.clone(), batch, session)
             .await
             .map_err(batch_error)?;
         Ok(renewed)

@@ -24,7 +24,7 @@ async fn quarantine_survives_a_revision_race_but_does_not_cross_incarnations() {
     let revision = agent.revision;
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
-    assert!(proof::quarantine_row(&store, &row).await.is_ok());
+    assert!(proof::quarantine_row(store.logs(), &row).await.is_ok());
     let current = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })
@@ -52,7 +52,7 @@ async fn quarantine_survives_a_revision_race_but_does_not_cross_incarnations() {
         )
         .await
         .unwrap();
-    assert!(proof::quarantine_row(&store, &row).await.is_err());
+    assert!(proof::quarantine_row(store.logs(), &row).await.is_err());
     let replaced = store
         .agents
         .find_one(doc! { "_id": agent.id.as_str() })

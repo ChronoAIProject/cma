@@ -7,12 +7,8 @@ use mongodb::{
 };
 
 use super::{
-    capture::{CaptureStore, CapturedLog},
-    corrupt,
-    publication::PublicationIdentity,
-    writer_admission::Admission,
-    writer_gate::slots::Permit,
-    Head, TransactionLogError,
+    capture::CapturedLog, corrupt, publication::PublicationIdentity, writer_admission::Admission,
+    writer_gate::slots::Permit, Head, TransactionLogError,
 };
 
 #[doc(hidden)]

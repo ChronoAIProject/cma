@@ -1,6 +1,6 @@
 use super::{
     agent_log_capture::Scope,
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, LentStore},
 };
 use cma_core_store::{
     agent_log_segments::{
@@ -96,7 +96,7 @@ fn a_publication_continues_only_the_captured_agent() {
 /// Its Agent row never arrives, so no source is captured and nothing is written.
 #[tokio::test]
 async fn an_unread_source_is_never_published() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let agent = agent_at(4);
     let mut scope = Scope::without_row(&store).await;
     let operation = PublicationIdentity {
@@ -116,7 +116,7 @@ async fn an_unread_source_is_never_published() {
         filter: doc! {},
         fields: agent_replacement_fields(&agent).unwrap(),
     };
-    let published = publish_existing(&store, &mut scope, input, update).await;
+    let published = publish_existing(store.logs(), &mut scope, input, update).await;
     assert!(matches!(
         published.err().unwrap(),
         TransactionLogError::Domain(SandboxStoreError::Corrupt(_))

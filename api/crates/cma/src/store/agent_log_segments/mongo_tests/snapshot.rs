@@ -31,7 +31,7 @@ async fn captured_head_seals_and_source_rows_keep_one_snapshot_during_changes() 
         .unwrap();
     let mut seen = Vec::new();
     visit_range(
-        &store,
+        store.logs(),
         captured.segmented.as_ref().unwrap(),
         LogRange {
             after: 1,

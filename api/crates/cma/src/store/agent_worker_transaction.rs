@@ -345,7 +345,7 @@ async fn apply_publication_observed(
             Some(checkpoint) => checkpoint.clone(),
             None => {
                 crate::store::agent_log_integrity::audit_checkpoint(
-                    store,
+                    store.logs(),
                     &current,
                     &history.entries,
                     session,

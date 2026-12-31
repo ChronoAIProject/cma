@@ -1,5 +1,8 @@
 //! Exact head evidence for recovery that only fences an unchanged terminal Agent.
 use super::{legacy_after_head_filter, QUARANTINE_FIELD};
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_storage::legacy_proof::point_read;
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::TransactionLogError,
@@ -15,18 +18,9 @@ use mongodb::{
 #[path = "recovery_rules.rs"]
 pub mod rules;
 
-pub trait RecoveryLogRead: Sync {
-    fn recovery_log_point<'a>(
-        &'a self,
-        filter: Document,
-        id_only: bool,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<RawDocumentBuf>, TransactionLogError>>;
-}
-
 // formal: core — Confirm the original terminal log head on one caller session. | BSON and MongoDB driver | Run the admitted reads in order and preserve driver refusal. | agent_log_storage::recovery::rules::successor_bound
-pub async fn exact_recovery_head(
-    source: &impl RecoveryLogRead,
+pub async fn exact_recovery_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &AgentId,
     head: u64,
     row: &Document,
@@ -38,10 +32,8 @@ pub async fn exact_recovery_head(
         FirstRead::Refuse => return Ok(false),
         FirstRead::LookForSuccessor => None,
         FirstRead::ReadTail(sequence) => {
-            let Some(raw) = source
-                .recovery_log_point(doc! { "_id": log_id(agent, sequence) }, false, session)
-                .await?
-            else {
+            let point = doc! { "_id": log_id(agent, sequence) };
+            let Some(raw) = point_read(store, point, false, session, false).await? else {
                 return Ok(false);
             };
             let Ok(document) = Document::try_from(&raw) else {
@@ -62,6 +54,6 @@ pub async fn exact_recovery_head(
         }
     };
     let filter = legacy_after_head_filter(agent.as_str(), bound);
-    let successor = source.recovery_log_point(filter, true, session).await?;
+    let successor = point_read(store, filter, true, session, false).await?;
     Ok(rules::confirms_head(successor.as_ref()))
 }

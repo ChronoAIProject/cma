@@ -3,6 +3,8 @@ use super::rules::{
     PointSource, AUDIT_BYTES, COMMAND_BYTES,
 };
 use super::*;
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{
     log_store::log_database,
     reads::{certified::visit_range, LogRange},
@@ -28,8 +30,8 @@ impl AuditTail {
 /// transaction. Authenticate selected closed points and visit the active tail
 /// once, retaining only the fixed set of original command facts.
 // formal: no decision — Read one command's points without a shared tail.
-pub async fn read<S: SegmentLogStore, const N: usize>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort, const N: usize>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     requested: [Option<u64>; N],
     session: &mut ClientSession,
@@ -38,8 +40,8 @@ pub async fn read<S: SegmentLogStore, const N: usize>(
 }
 
 // formal: no decision — Read one command's points and share the active tail of this audit.
-pub async fn read_with_tail<S: SegmentLogStore, const N: usize>(
-    store: &S,
+pub async fn read_with_tail<A: Sync, P: ReadPort, const N: usize>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     requested: [Option<u64>; N],
     tail: &mut AuditTail,
@@ -49,8 +51,8 @@ pub async fn read_with_tail<S: SegmentLogStore, const N: usize>(
 }
 
 // formal: core — Read every requested original row once within the command's byte limit. | MongoDB driver and JSON size | Refuse a point outside the log before reading, prove sealed points one by one and visit the whole active range. | agent_log_segments::command_evidence::rules::points_complete
-async fn read_points<S: SegmentLogStore, const N: usize>(
-    store: &S,
+async fn read_points<A: Sync, P: ReadPort, const N: usize>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     requested: [Option<u64>; N],
     tail: Option<&mut AuditTail>,
@@ -107,8 +109,8 @@ async fn read_points<S: SegmentLogStore, const N: usize>(
 }
 
 // formal: core — Read exactly one proved row before the active segment. | MongoDB driver | Visit the range of this sequence alone and require its row. | agent_log_reader_rules::needs_active_proof
-async fn sealed_point<S: SegmentLogStore>(
-    store: &S,
+async fn sealed_point<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     sequence: u64,
     session: &mut ClientSession,
@@ -128,8 +130,8 @@ async fn sealed_point<S: SegmentLogStore>(
 }
 
 // formal: core — Share the selected active rows only after the whole range passed its proof. | MongoDB driver and JSON size | Reuse verified rows with a current index check, and fall back to the full visit above the byte limit. | agent_log_segments::command_evidence::rules::retained_bytes
-async fn read_audit_tail<S: SegmentLogStore>(
-    store: &S,
+async fn read_audit_tail<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     range: LogRange,
     requested: &BTreeSet<u64>,
@@ -141,9 +143,9 @@ async fn read_audit_tail<S: SegmentLogStore>(
         AuditTail::Verified(rows) => {
             // The catalog is read outside the data snapshot. Keep checking
             // the index even when all selected rows came from the snapshot.
-            source_keys::require_index_cached::<S::Reads>(
+            source_keys::require_index_cached::<P>(
                 &log_database(store),
-                store.source_key_index(),
+                store.source_key_index,
                 None,
             )
             .await?;

@@ -1,52 +1,28 @@
-use super::agent_log_legacy_proof::{agent_at, UnansweredStore};
+use super::agent_log_legacy_proof::{agent_at, LentStore};
 use cma_core_store::{
     agent_log_segment_reads::{
         is_capacity_refusal, output_source, page, projected_transcript, projected_usage,
         range_transaction, range_with_snapshot, reply_preview, rules::*, selected,
-        transcript_format, transcript_page, AnswerReader, LegacyOpeningReads,
+        transcript_format, transcript_page, AnswerReader, LegacyPages,
     },
     agent_log_segments::{
         answer,
         answer::rules::{MessageEvidence, MessageRole},
         capture::CaptureMode,
-        log_store::SegmentLogStore,
         transcript_materialize::header::Ending,
         TransactionLogError,
     },
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentReplyPreview,
-    AgentTranscriptPage, AgentTranscriptPageRequest, AgentUsageReading,
+    AgentTranscriptPageRequest,
 };
-use mongodb::ClientSession;
 
-impl LegacyOpeningReads for UnansweredStore {
-    fn legacy_usage<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<AgentUsageReading>, SandboxStoreError>> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
-    }
-    fn legacy_page<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-        _: &'a AgentTranscriptPageRequest,
-        _: u64,
-    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
-    }
-    fn legacy_export<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-        _: &'a AgentTranscriptPageRequest,
-    ) -> BoxFuture<'a, Result<Option<AgentTranscriptPage>, SandboxStoreError>> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
-    }
-}
+/// An unanswered Agent read comes before every reader of a legacy log.
+const LEGACY: LegacyPages<LentStore> = LegacyPages {
+    page: |_, _, _, _, _| unreachable!("no legacy page is read"),
+    export: |_, _, _, _| unreachable!("no legacy page is exported"),
+};
 
 fn refusal<T>(result: Result<T, SandboxStoreError>) -> &'static str {
     match result {
@@ -70,11 +46,11 @@ fn request(through: Option<u64>, limit: u16) -> AgentTranscriptPageRequest {
 
 #[tokio::test]
 async fn a_segmented_reader_refuses_before_its_snapshot() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let agent = agent_at(4);
     for (limit, expected) in [(0, "invalid"), (201, "invalid"), (200, "unavailable")] {
         assert_eq!(
-            refusal(page::read(&store, &agent, 0, limit).await),
+            refusal(page::read(store.logs(), &agent, 0, limit).await),
             expected
         );
     }
@@ -85,43 +61,49 @@ async fn a_segmented_reader_refuses_before_its_snapshot() {
         (CaptureMode::Snapshot, Some(3), 4, "unavailable"),
         (CaptureMode::PrivacyExport, Some(4), 4, "unavailable"),
     ] {
-        let read = transcript_page(&store, &agent, &request(through, limit), mode).await;
+        let read =
+            transcript_page(store.logs(), &agent, &request(through, limit), mode, LEGACY).await;
         assert_eq!(refusal(read), expected);
     }
     assert_eq!(
-        refusal(reply_preview::read(&store, &agent).await),
+        refusal(reply_preview::read(store.logs(), &agent).await),
         "unavailable"
     );
 
-    let mut session = store.client().start_session().await.unwrap();
-    let read = range_transaction(&store, &agent, &mut session, 3, 2, false).await;
+    let mut session = store.session().await;
+    let read = range_transaction(store.logs(), &agent, &mut session, 3, 2, false).await;
     assert!(matches!(
         read,
         Err(TransactionLogError::Domain(SandboxStoreError::InvalidPage))
     ));
-    let read = range_transaction(&store, &agent, &mut session, 2, 3, false).await;
+    let read = range_transaction(store.logs(), &agent, &mut session, 2, 3, false).await;
     assert!(matches!(read, Err(TransactionLogError::Driver(_))));
-    let read = range_with_snapshot(&store, &agent, &mut session, 2, 3, true).await;
+    let read = range_with_snapshot(store.logs(), &agent, &mut session, 2, 3, true).await;
     assert_eq!(refusal(read), "unavailable");
-    let read = selected(&store, &agent, &mut session, |_| true).await;
+    let read = selected(store.logs(), &agent, &mut session, |_| true).await;
     assert_eq!(refusal(read), "unavailable");
     assert_eq!(
-        refusal(transcript_format(&store, &agent, &mut session).await),
+        refusal(transcript_format(store.logs(), &agent, &mut session).await),
         "unavailable"
     );
     assert_eq!(
-        refusal(output_source(&store, &agent, &mut session).await),
+        refusal(output_source(store.logs(), &agent, &mut session).await),
         "unavailable"
     );
     assert_eq!(
-        refusal(projected_usage(&store, &agent, &mut session).await),
+        refusal(
+            projected_usage(store.logs(), &agent, &mut session, |_, _, _| {
+                unreachable!("no legacy usage is read")
+            })
+            .await
+        ),
         "unavailable"
     );
     assert_eq!(
-        refusal(projected_transcript(&store, &agent, &mut session).await),
+        refusal(projected_transcript(store.logs(), &agent, &mut session).await),
         "unavailable"
     );
-    let read = answer::read(&AnswerReader(&store), &agent, 2, &mut session).await;
+    let read = answer::read(&AnswerReader(store.logs()), &agent, 2, &mut session).await;
     assert_eq!(refusal(read), "unavailable");
 }
 

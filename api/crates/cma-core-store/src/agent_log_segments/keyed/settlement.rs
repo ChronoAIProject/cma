@@ -4,8 +4,9 @@ use super::{
     rules::{settle, Settlement},
     Attempt,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{
-    log_store::SegmentLogStore,
     publication::{self, Publication, PublicationIdentity},
     writer_readback,
     writer_reconcile::Outcome,
@@ -14,8 +15,8 @@ use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry};
 use mongodb::bson::Timestamp;
 
 // formal: core — Acknowledge an unknown commit only by its own recorded publication. | MongoDB driver | Read the original result in one snapshot at the time of the attempt. | agent_log_segments::keyed::rules::settle
-pub async fn after_unknown<S: SegmentLogStore>(
-    store: &S,
+pub async fn after_unknown<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
     entry: &AgentLogEntry,
     attempted: &Attempt,
@@ -23,7 +24,7 @@ pub async fn after_unknown<S: SegmentLogStore>(
 ) -> Result<AgentLogEntry, SandboxStoreError> {
     let at = snapshot_time.ok_or_else(unresolved)?;
     let mut snapshot = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)

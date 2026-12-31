@@ -52,7 +52,7 @@ pub(in crate::store) async fn persist_admission(
     let current =
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let context = current.context()?;
-    let captured = capture::capture_transaction(store, context.agent, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), context.agent, scope).await?;
     if !recovery_admission_source_ready(
         source::source_format(captured.format()),
         input.bootstrap.is_some(),
@@ -93,7 +93,7 @@ pub(in crate::store) async fn persist_admission(
         .admission
         .permits(context.agent, &operation, AdmissionKind::CapacityRecovery)?;
     let prepared = writer_commit::prepare(
-        store,
+        store.logs(),
         scope,
         &captured,
         PublicationInput {
@@ -124,7 +124,7 @@ pub(in crate::store) async fn persist_admission(
         })?;
     authority::require(input.authorized)?;
     let publication = writer_commit::persist(
-        store,
+        store.logs(),
         scope,
         prepared,
         AggregateUpdate {

@@ -234,7 +234,10 @@ pub(super) async fn validate_agents(
             )
             .await?;
             let semantic = crate::store::agent_log_integrity::audit_checkpoint(
-                store, &agent, &entries, session,
+                store.logs(),
+                &agent,
+                &entries,
+                session,
             )
             .await?;
             Ok::<_, ApplyError>(complete.with_semantic(semantic))
@@ -480,7 +483,7 @@ async fn bounded_source(
             .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
         let result = if agent.status.is_live() {
             trusted_summary(
-                store,
+                store.logs(),
                 agent,
                 &row,
                 ScanCaller::RuntimeReconciliation,
@@ -491,7 +494,7 @@ async fn bounded_source(
             .map(|summary| Source::Legacy(Box::new(summary)))
         } else {
             let head = agent.conversation.last_seq;
-            exact_recovery_head(store, &agent.id, head, &row, session)
+            exact_recovery_head(store.logs(), &agent.id, head, &row, session)
                 .await?
                 .then_some(Source::Head(head))
         };

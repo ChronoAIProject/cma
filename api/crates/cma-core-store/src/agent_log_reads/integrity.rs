@@ -3,12 +3,10 @@ use super::{
     rules::{continues_prefix, PrefixAgent},
     transaction_error, unavailable,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
 use crate::{
     agent_log_segments::{read_format, read_observation::ReadPort, reads::certified, Head},
-    agent_log_storage::legacy_proof::{
-        read::{check_creation_in, legacy_proof},
-        LegacyProofStore,
-    },
+    agent_log_storage::legacy_proof::read::{check_creation_in, legacy_proof},
     segment_response::LegacyHead,
 };
 use layer2_core::{
@@ -81,15 +79,15 @@ pub trait LogReadIntegrity<S>: Send + Sync {
 pub struct PreparedIntegrity;
 
 #[async_trait::async_trait]
-impl<S: LegacyProofStore> LogReadIntegrity<S> for PreparedIntegrity {
+impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for PreparedIntegrity {
     // formal: no decision — Read the head without an earlier capture of the Agent.
     async fn read_head(
         &self,
-        store: &S,
+        store: &AgentLogs<'s, A, P>,
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(store, agent_id, session, None)
+        read_head(*store, agent_id, session, None)
             .await
             .map(|view| view.map(|(head, _)| head))
     }
@@ -98,23 +96,23 @@ impl<S: LegacyProofStore> LogReadIntegrity<S> for PreparedIntegrity {
 pub struct CapturedIntegrity<'a>(pub &'a Agent);
 
 #[async_trait::async_trait]
-impl<S: LegacyProofStore> LogReadIntegrity<S> for CapturedIntegrity<'_> {
+impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for CapturedIntegrity<'_> {
     // formal: no decision — Read the head for the captured Agent.
     async fn read_head(
         &self,
-        store: &S,
+        store: &AgentLogs<'s, A, P>,
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {
-        read_head(store, agent_id, session, Some(self.0))
+        read_head(*store, agent_id, session, Some(self.0))
             .await
             .map(|view| view.map(|(head, _)| head))
     }
 }
 
 // formal: no decision — Read the head and its Agent and report an absent Agent as not found.
-pub async fn read_response_head<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_response_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<(ReadHead, Agent), SandboxStoreError> {
@@ -124,14 +122,14 @@ pub async fn read_response_head<S: LegacyProofStore>(
 }
 
 // formal: core — Bind the stored Agent to the captured one before its log head is read. | BSON and MongoDB driver | An absent Agent is not found only for a captured Agent, and the stored format selects the segmented head or the legacy proof. | agent_log_reads::rules::continues_prefix
-pub async fn read_head<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     session: &mut ClientSession,
     expected: Option<&Agent>,
 ) -> Result<Option<(ReadHead, Agent)>, SandboxStoreError> {
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id":agent_id.as_str()})
         .read_concern(ReadConcern::snapshot())
         .session(&mut *session)
@@ -144,7 +142,7 @@ pub async fn read_head<S: LegacyProofStore>(
             Ok(None)
         };
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     if let Some(expected) = expected {
         validate_prefix(&agent, expected)?;
     }

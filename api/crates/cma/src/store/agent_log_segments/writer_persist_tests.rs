@@ -100,7 +100,7 @@ async fn writer_rollover_commits_original_batch_head_projection_and_receipt_toge
     let plan = f.prepared(&mut scope, Some(&admission)).await;
     let expected = capture_contract::proposed(&f).0;
     let mutation = update(&f);
-    let receipt = succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let receipt = succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,
         CommitOutcome::Committed
@@ -164,7 +164,7 @@ async fn writer_abort_after_rollover_and_late_receipt_conflict_leave_no_partial_
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let plan = f.prepared(&mut scope, Some(&admission)).await;
     let mutation = update(&f);
-    let mut receipt = succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    let mut receipt = succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     scope.release().abort_transaction().await.unwrap();
     unchanged(&f).await;
     assert_eq!(
@@ -190,7 +190,9 @@ async fn writer_abort_after_rollover_and_late_receipt_conflict_leave_no_partial_
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let plan = f.prepared(&mut scope, Some(&admission)).await;
     let mutation = update(&f);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     let _ = scope.release().abort_transaction().await;
     unchanged(&f).await;
     f.destroy().await;
@@ -205,14 +207,18 @@ async fn writer_rejects_stale_domain_fence_mismatched_result_and_different_sessi
     let plan = f.prepared(&mut scope, None).await;
     let mut mutation = update(&f);
     mutation.filter.insert("work_lease_fence", 999_i64);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let plan = f.prepared(&mut scope, None).await;
     let mut mutation = update(&f);
     mutation.fields.insert("last_seq", 999_i64);
-    assert!(persist(&f.store, &mut scope, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut scope, plan, mutation)
+        .await
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut original = transaction(&f).await;
     let mut original_scope = TransactionScope::start(&mut original).await.unwrap();
@@ -220,7 +226,7 @@ async fn writer_rejects_stale_domain_fence_mismatched_result_and_different_sessi
     let mutation = update(&f);
     let mut another = transaction(&f).await;
     let mut another_scope = TransactionScope::start(&mut another).await.unwrap();
-    assert!(persist(&f.store, &mut another_scope, plan, mutation)
+    assert!(persist(f.store.logs(), &mut another_scope, plan, mutation)
         .await
         .is_err());
     original_scope.release().abort_transaction().await.unwrap();
@@ -239,7 +245,9 @@ async fn writer_rejects_previous_transaction_plan_on_same_session_and_other_data
     let mutation = update(&f);
     scope.release().abort_transaction().await.unwrap();
     let mut later = TransactionScope::start(&mut session).await.unwrap();
-    assert!(persist(&f.store, &mut later, plan, mutation).await.is_err());
+    assert!(persist(f.store.logs(), &mut later, plan, mutation)
+        .await
+        .is_err());
     later.release().abort_transaction().await.unwrap();
     unchanged(&f).await;
 
@@ -247,7 +255,7 @@ async fn writer_rejects_previous_transaction_plan_on_same_session_and_other_data
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let plan = f.prepared(&mut scope, None).await;
     let mutation = update(&f);
-    assert!(persist(&other.store, &mut scope, plan, mutation)
+    assert!(persist(other.store.logs(), &mut scope, plan, mutation)
         .await
         .is_err());
     scope.release().abort_transaction().await.unwrap();

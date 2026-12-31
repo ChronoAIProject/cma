@@ -72,7 +72,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                         lease: lease.clone(),
                     };
                     let (fence, event_cursor) = plan_retirement(
-                        store,
+                        store.logs(),
                         scope,
                         retirement,
                         &row,
@@ -154,7 +154,7 @@ pub(in crate::store::native_retirement_action) async fn close_agents(
                     lease: lease.clone(),
                 };
                 let (fence, event_cursor) = plan_retirement(
-                    store,
+                    store.logs(),
                     scope,
                     retirement,
                     &row,

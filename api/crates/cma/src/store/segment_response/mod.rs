@@ -206,7 +206,7 @@ impl ReadPort for Source<'_> {
         agent: &AgentId,
         session: &mut ClientSession,
     ) -> Result<(ReadHead, Agent), SandboxStoreError> {
-        integrity::read_response_head(self.0, agent, session).await
+        integrity::read_response_head(self.0.logs(), agent, session).await
     }
 
     async fn read_bounded(
@@ -219,7 +219,7 @@ impl ReadPort for Source<'_> {
         byte_budget: usize,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
         super::agent_log_reads::read_bounded(
-            self.0,
+            self.0.logs(),
             agent,
             after,
             through,
@@ -246,7 +246,7 @@ impl ReadPort for Source<'_> {
         agent: &Agent,
         session: &mut ClientSession,
     ) -> Result<CapturedLog, SandboxStoreError> {
-        capture::capture(self.0, agent, session, CaptureMode::Snapshot)
+        capture::capture(self.0.logs(), agent, session, CaptureMode::Snapshot)
             .await
             .map_err(transaction_error)
     }
@@ -267,9 +267,15 @@ impl ReadPort for Source<'_> {
         sequences: &[u64],
         session: &mut ClientSession,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        capture::points(self.0, captured, sequences, session, CaptureMode::Snapshot)
-            .await
-            .map_err(transaction_error)
+        capture::points(
+            self.0.logs(),
+            captured,
+            sequences,
+            session,
+            CaptureMode::Snapshot,
+        )
+        .await
+        .map_err(transaction_error)
     }
 
     async fn tool_evidence(
@@ -278,7 +284,7 @@ impl ReadPort for Source<'_> {
         key: &str,
         session: &mut ClientSession,
     ) -> Result<Option<AgentToolOutputState>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "tool_output", key, session)
+        let record = projection::evidence(self.0.logs(), head, "tool_output", key, session)
             .await
             .map_err(transaction_error)?;
         Ok(match record {
@@ -293,7 +299,7 @@ impl ReadPort for Source<'_> {
         key: &str,
         session: &mut ClientSession,
     ) -> Result<Option<Box<AgentLogTurnFacts>>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "turn", key, session)
+        let record = projection::evidence(self.0.logs(), head, "turn", key, session)
             .await
             .map_err(transaction_error)?;
         Ok(match record {
@@ -308,7 +314,7 @@ impl ReadPort for Source<'_> {
         key: &str,
         session: &mut ClientSession,
     ) -> Result<Option<AgentTurnOutputIndex>, SandboxStoreError> {
-        let record = projection::evidence(self.0, head, "turn_output", key, session)
+        let record = projection::evidence(self.0.logs(), head, "turn_output", key, session)
             .await
             .map_err(transaction_error)?;
         Ok(match record {

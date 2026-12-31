@@ -1,9 +1,12 @@
-use super::retained_decisions::agent;
+use super::{
+    played_server::{self, page, refused, take, Server},
+    retained_decisions::agent,
+};
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
         capture_legacy::LegacyScan,
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         preview_budget::PreviewBudget,
         read_observation::{ReadObservation, ReadPort},
         SegmentCollections, TransactionLogError,
@@ -12,10 +15,10 @@ use cma_core_store::{
         activation_telemetry,
         legacy_proof::{read, rules::*, *},
         metadata::{hash_raw, history_identity},
-        semantic_audit::SemanticAuditTerminal,
-        summary::LogSummary,
+        scan_telemetry::{cooperative_budget::Policy, Counters, ScanCaller},
         LogIntegrity, INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
+    transaction_terminal::publication::start_transaction,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -32,15 +35,16 @@ use mongodb::{
 };
 use std::{
     future::{Future, IntoFuture},
+    marker::PhantomData,
     sync::{atomic::AtomicBool, Arc, Mutex},
     time::Duration,
 };
 
-/// The store of an application whose database never answers.
+/// The store of an application, with the log handles that it lends.
 #[derive(Clone)]
-pub(super) struct UnansweredStore {
-    client: Client,
-    agents: Collection<Document>,
+pub(super) struct LentStore {
+    pub client: Client,
+    pub agents: Collection<Document>,
     agent_log: Collection<Document>,
     segments: SegmentCollections,
     source_keys: Arc<AtomicBool>,
@@ -48,12 +52,22 @@ pub(super) struct UnansweredStore {
     effects: Arc<Mutex<Vec<&'static str>>>,
 }
 
-impl UnansweredStore {
+impl LentStore {
+    /// Its database never answers.
     pub(super) async fn new(bounded: bool) -> Self {
         let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
         options.server_selection_timeout = Some(Duration::from_millis(20));
-        let client = Client::with_options(options).unwrap();
-        let database = client.database("cma");
+        Self::on(Client::with_options(options).unwrap(), "cma", bounded)
+    }
+
+    /// Its database answers from a script.
+    pub(super) async fn played(bounded: bool) -> (Self, Server) {
+        let (client, server) = played_server::start().await;
+        (Self::on(client, played_server::DATABASE, bounded), server)
+    }
+
+    fn on(client: Client, database: &str, bounded: bool) -> Self {
+        let database = client.database(database);
         Self {
             agents: database.collection("agents"),
             agent_log: database.collection("agent_log"),
@@ -63,6 +77,35 @@ impl UnansweredStore {
             effects: Arc::default(),
             client,
         }
+    }
+
+    pub(super) fn logs(&self) -> AgentLogs<'_, Self, FixtureReads> {
+        AgentLogs {
+            application: self,
+            client: &self.client,
+            agents: &self.agents,
+            agent_log: &self.agent_log,
+            segments: &self.segments,
+            source_key_index: &self.source_keys,
+            active_log_proofs: true,
+            cooperation: Policy::default(),
+            counters: Arc::<Counters>::default,
+            hash_head: hash_raw,
+            bounded: |store, _| store.bounded,
+            reads: PhantomData,
+        }
+    }
+
+    pub(super) async fn session(&self) -> ClientSession {
+        self.client.start_session().await.unwrap()
+    }
+
+    /// A session with a started transaction. The commands of the start are taken from the server.
+    pub(super) async fn transaction(&self, server: &Server) -> ClientSession {
+        let mut session = self.session().await;
+        start_transaction(&mut session).await.unwrap();
+        take(server);
+        session
     }
 
     pub(super) fn effect(&self, effect: &'static str) {
@@ -121,74 +164,27 @@ impl ReadPort for FixtureReads {
     }
 }
 
-impl SegmentLogStore for UnansweredStore {
-    type Reads = FixtureReads;
-
-    fn client(&self) -> &Client {
-        &self.client
-    }
-    fn agents(&self) -> &Collection<Document> {
-        &self.agents
-    }
-    fn agent_log(&self) -> &Collection<Document> {
-        &self.agent_log
-    }
-    fn segments(&self) -> &SegmentCollections {
-        &self.segments
-    }
-    fn source_key_index(&self) -> &AtomicBool {
-        &self.source_keys
-    }
-    fn active_log_proofs(&self) -> bool {
-        true
-    }
-}
-
-impl SemanticAuditTerminal for UnansweredStore {
-    fn abort<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        Box::pin(async { self.effects.lock().unwrap().push("abort") })
-    }
-    fn quarantine<'a>(
-        &'a self,
-        row: &'a Document,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(quarantine_row(self, row))
-    }
-}
-
-impl LegacyProofStore for UnansweredStore {
-    /// Two callers. Only `true` keeps its own disposition.
-    type Caller = bool;
-
-    fn bounded_log_enabled(&self, _: &AgentId) -> bool {
-        self.bounded
-    }
-    fn hash_head(&self) -> fn(&[u8]) -> [u8; 32] {
-        hash_raw
-    }
-    fn disposition_caller() -> bool {
-        true
-    }
-    fn audit_corruption<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: bool,
-        _: &'a mut ClientSession,
-        _: bool,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async { self.effects.lock().unwrap().push("audit") })
-    }
-    fn scan_log<'a>(
-        &'a self,
-        _: bool,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: bool,
-        _: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
-    }
+/// Name the commands since the last call, each inside or outside of the transaction.
+/// Everything inside belongs to one transaction of one session.
+pub(super) fn steps(server: &Server) -> Vec<String> {
+    let commands = take(server);
+    let inside = |command: &&Document| command.contains_key("autocommit");
+    let mut transactions: Vec<_> = commands
+        .iter()
+        .filter(inside)
+        .map(|command| (command.get("lsid"), command.get("txnNumber")))
+        .collect();
+    transactions.dedup();
+    assert!(transactions.len() <= 1, "{transactions:?}");
+    let named = |command: &Document| {
+        let (name, value) = command.iter().next().unwrap();
+        let place = if inside(&command) { "in" } else { "out" };
+        match value.as_str() {
+            Some(collection) => format!("{name} {collection} {place}"),
+            None => format!("{name} {place}"),
+        }
+    };
+    commands.iter().map(named).collect()
 }
 
 /// Scan accounting that only runs the reads.
@@ -255,8 +251,8 @@ fn kind<T>(result: Result<Option<T>, TransactionLogError>) -> &'static str {
 
 #[tokio::test]
 async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
-    let store = UnansweredStore::new(true).await;
-    let mut session = store.client.start_session().await.unwrap();
+    let store = LentStore::new(true).await;
+    let mut session = store.session().await;
     let agent = agent_at(4);
     let current = || integrity(&agent, 4, true);
     let mut restarted = agent.clone();
@@ -297,28 +293,90 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
             "driver",
         ),
     ] {
-        let read = read_only_summary(&store, &agent, &row, &mut session, false).await;
+        let read = read_only_summary(store.logs(), &agent, &row, &mut session, false).await;
         assert_eq!(kind(read), expected, "{case}");
     }
     let empty = agent_at(0);
     for row in [row(0, None), row(0, Some(integrity(&empty, 0, true)))] {
-        let read = read_only_summary(&store, &empty, &row, &mut session, true).await;
+        let read = read_only_summary(store.logs(), &empty, &row, &mut session, true).await;
         assert_eq!(kind(read), "driver", "an empty log still owns no row");
     }
     assert!(store.effects().is_empty());
 
-    // Only new damage is audited. Quarantine follows the abort and keeps its own error.
-    for (row, keeps, expected, effects) in [
-        (&ahead, false, "driver", vec!["audit", "abort"]),
-        (&ahead, true, "corrupt", vec!["audit"]),
-        (&quarantined, false, "driver", vec!["abort"]),
-        (&quarantined, true, "corrupt", vec![]),
-        (&row(4, None), false, "unproved", vec![]),
-        (&changed(|_| ()), false, "driver", vec![]),
+    // Only new damage is audited. The quarantine follows the abort of the reads and keeps its own error.
+    use ScanCaller::{CommandReconciliation, Other};
+    const AUDIT: &str = "find agent_log in";
+    const ABORT: &str = "abortTransaction in";
+    const QUARANTINE: &str = "update agents out";
+    let (played, server) = LentStore::played(true).await;
+    for (case, row, caller, answers, expected, sent) in [
+        (
+            "new damage",
+            &ahead,
+            Other,
+            true,
+            "corrupt",
+            &[AUDIT, ABORT, QUARANTINE][..],
+        ),
+        (
+            "an unwritten quarantine",
+            &ahead,
+            Other,
+            false,
+            "driver",
+            &[AUDIT, ABORT, QUARANTINE],
+        ),
+        (
+            "its own disposition",
+            &ahead,
+            CommandReconciliation,
+            true,
+            "corrupt",
+            &[AUDIT],
+        ),
+        (
+            "known damage",
+            &quarantined,
+            Other,
+            true,
+            "corrupt",
+            &[ABORT, QUARANTINE],
+        ),
+        (
+            "known, its own disposition",
+            &quarantined,
+            CommandReconciliation,
+            true,
+            "corrupt",
+            &[],
+        ),
+        ("no proof", &row(4, None), Other, true, "unproved", &[]),
     ] {
-        let read = trusted_summary(&store, &agent, row, keeps, &mut session, false).await;
-        assert_eq!(kind(read), expected);
-        assert_eq!(store.effects(), effects);
+        let mut session = played.transaction(&server).await;
+        if !answers {
+            server.lock().unwrap().updates.push_back(refused());
+        }
+        let read = trusted_summary(played.logs(), &agent, row, caller, &mut session, false).await;
+        assert_eq!(kind(read), expected, "{case}");
+        assert_eq!(steps(&server), sent, "{case}");
+    }
+    // An unanswered tail is a refusal of the driver, not damage.
+    let mut session = played.transaction(&server).await;
+    server.lock().unwrap().find("agent_log", refused());
+    let unread = row(4, Some(integrity(&agent, 4, false)));
+    let read = trusted_summary(played.logs(), &agent, &unread, Other, &mut session, false).await;
+    assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
+
+    // One caller proves its whole log in one batch, every other one takes the default.
+    for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {
+        let mut session = played.transaction(&server).await;
+        server.lock().unwrap().find("agent_log", page(vec![]));
+        let scan =
+            read::scan_complete_log_with_session(caller, played.logs(), &agent, &mut session);
+        assert_eq!(kind(scan.await.map(Some)), "refused");
+        let sent = take(&server);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].get_i32("batchSize").ok(), batch, "{caller:?}");
     }
 
     let older = row(4, Some(integrity(&agent, 3, true)));
@@ -329,7 +387,7 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         (&row(4, Some(integrity(&restarted, 4, true))), "corrupt"),
         (&row(4, Some(current())), "driver"),
     ] {
-        let read = trusted_summary_and_tail_at_head(&store, &agent, row, &mut session).await;
+        let read = trusted_summary_and_tail_at_head(store.logs(), &agent, row, &mut session).await;
         assert_eq!(kind(read), expected);
     }
 
@@ -359,8 +417,8 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
 
 #[tokio::test]
 async fn a_public_read_proves_without_any_write() {
-    let mut store = UnansweredStore::new(true).await;
-    let mut session = store.client.start_session().await.unwrap();
+    let mut store = LentStore::new(true).await;
+    let mut session = store.session().await;
     let agent = agent_at(4);
     let damaged = row(4, Some(integrity(&agent, 5, false)));
     let unread = row(4, Some(integrity(&agent, 4, false)));
@@ -377,18 +435,28 @@ async fn a_public_read_proves_without_any_write() {
             (&damaged, "corrupt"),
             (&unread, "unavailable"),
         ] {
-            let read = read::legacy_proof(&store, &agent, row, &mut session).await;
+            let read = read::legacy_proof(store.logs(), &agent, row, &mut session).await;
             assert_eq!(proof(read), expected);
         }
     }
     let mut budget = PreviewBudget::<FixtureReads>::new();
-    let preview = read::preview_legacy_proof(&store, &agent, &damaged, &mut session, &mut budget);
+    let preview =
+        read::preview_legacy_proof(store.logs(), &agent, &damaged, &mut session, &mut budget);
     assert_eq!(kind(preview.await.map(Some)), "corrupt");
-    let agent_read = read::read_proven_agent(&store, &agent.id, &mut session).await;
+    let agent_read = read::read_proven_agent(store.logs(), &agent.id, &mut session).await;
     assert!(matches!(agent_read, Err(SandboxStoreError::Unavailable(_))));
-    let scan = read::scan_complete_log_with_session(false, &store, &agent, &mut session).await;
+    let scan =
+        read::scan_complete_log_with_session(ScanCaller::Other, store.logs(), &agent, &mut session)
+            .await;
     assert_eq!(kind(scan.map(Some)), "driver");
-    let point = point_read(&store, doc! { "_id": "row" }, true, &mut session, true).await;
+    let point = point_read(
+        store.logs(),
+        doc! { "_id": "row" },
+        true,
+        &mut session,
+        true,
+    )
+    .await;
     assert_eq!(kind(point), "driver");
     assert!(store.effects().is_empty(), "no abort, audit or quarantine");
 

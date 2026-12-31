@@ -2,7 +2,7 @@ use super::{
     agent_log_capture::Scope,
     agent_log_conversation::{answer, conversing, mutation, turn_completed},
     agent_log_events::{assert_names, every_event},
-    agent_log_legacy_proof::{agent_at, integrity, row, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, integrity, row, LentStore},
 };
 use cma_core_store::agent_log_segments::{
     capture::CaptureScope as _,
@@ -265,7 +265,7 @@ fn a_failed_preflight_names_no_driver_error() {
 
 #[tokio::test]
 async fn a_settlement_needs_the_trusted_summary() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let mut scope = Scope::without_row(&store).await;
     let agent = agent_at(4);
     for (row, expected) in [
@@ -275,14 +275,14 @@ async fn a_settlement_needs_the_trusted_summary() {
         // The present summary is read, and this server does not answer.
         (row(4, Some(integrity(&agent, 4, true))), "driver"),
     ] {
-        let summary = settled_summary(&store, &agent, &row, scope.session()).await;
+        let summary = settled_summary(store.logs(), &agent, &row, scope.session()).await;
         assert_eq!(answer(summary), expected);
     }
 }
 
 #[tokio::test]
 async fn an_adoption_asks_the_gate_before_the_agent() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     // An absent Agent would be reported, but the unanswered gate comes first.
     let mut scope = Scope::without_row(&store).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
@@ -293,7 +293,7 @@ async fn an_adoption_asks_the_gate_before_the_agent() {
         validate_preconditions: |_, _, _, _| unreachable!("the gate comes first"),
         bind_domain: |_, _, _, _, _, _| unreachable!("the gate comes first"),
     };
-    let result = selected(&store, &change, None, &work, &mut scope).await;
+    let result = selected(store.logs(), &change, None, &work, &mut scope).await;
     assert_eq!(answer(result), "driver");
     assert!(store.effects().is_empty());
 }

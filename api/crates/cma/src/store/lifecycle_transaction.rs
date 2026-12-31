@@ -321,7 +321,7 @@ async fn apply_fenced_lifecycle(
         .await?;
         let complete = complete.with_semantic(
             crate::store::agent_log_integrity::audit_checkpoint(
-                store,
+                store.logs(),
                 stored,
                 &prior_entries,
                 session,

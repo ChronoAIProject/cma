@@ -1,9 +1,12 @@
-use super::agent_log_legacy_proof::{agent_at, PlainScan, UnansweredStore};
+use super::{
+    agent_log_legacy_proof::{agent_at, LentStore},
+    played_server,
+};
 use cma_core_store::{
     agent_log_segments::{
         capture::{rules::*, *},
-        log_store::SegmentLogStore,
         preview_budget::PreviewBudget,
+        transaction_scope::{TransactionIdentity, TransactionScope},
         TransactionLogError,
     },
     agent_log_storage::QUARANTINE_FIELD,
@@ -15,40 +18,38 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-impl CaptureStore for UnansweredStore {
-    type Identity = u64;
-    type Scan = PlainScan;
-    const OTHER: bool = false;
-
-    fn begin_scan(_: bool) -> PlainScan {
-        PlainScan
-    }
-}
-
+/// A scope whose Agent row is prepared. Its identity is the one of a started transaction.
 pub(super) struct Scope {
     session: ClientSession,
     row: Option<Document>,
+    started: TransactionScope<'static>,
 }
 
 impl Scope {
-    pub(super) async fn without_row(store: &UnansweredStore) -> Self {
+    pub(super) async fn without_row(store: &LentStore) -> Self {
         Self::with_row(store, None).await
     }
-    pub(super) async fn with_row(store: &UnansweredStore, row: Option<Document>) -> Self {
-        let session = store.client().start_session().await.unwrap();
-        Self { session, row }
+    pub(super) async fn with_row(store: &LentStore, row: Option<Document>) -> Self {
+        let session = store.session().await;
+        let (client, _) = played_server::start().await;
+        let begun = Box::leak(Box::new(client.start_session().await.unwrap()));
+        let started = TransactionScope::start(begun).await.unwrap();
+        Self {
+            session,
+            row,
+            started,
+        }
     }
 }
 
 impl CaptureScope for Scope {
-    type Identity = u64;
+    type Identity = TransactionIdentity;
 
-    fn identity(&self) -> u64 {
-        1
+    fn identity(&self) -> TransactionIdentity {
+        self.started.identity()
     }
-    fn require(&self, identity: &u64) -> Result<(), SandboxStoreError> {
-        assert_eq!(*identity, 1);
-        Ok(())
+    fn require(&self, identity: &TransactionIdentity) -> Result<(), SandboxStoreError> {
+        self.started.require(identity)
     }
     fn session(&mut self) -> &mut ClientSession {
         &mut self.session
@@ -79,20 +80,19 @@ fn refusal<T>(result: Result<T, TransactionLogError>) -> &'static str {
 
 #[tokio::test]
 async fn a_capture_reads_its_source_within_its_own_bounds() {
-    let store = UnansweredStore::new(true).await;
-    let session = store.client().start_session().await.unwrap();
-    let mut scope = Scope { session, row: None };
+    let store = LentStore::new(true).await;
+    let mut scope = Scope::without_row(&store).await;
     let agent = agent_at(4);
     for (mode, expected) in [
         (CaptureMode::Transaction, "unavailable"),
         (CaptureMode::Snapshot, "driver"),
         (CaptureMode::PrivacyExport, "driver"),
     ] {
-        let read = capture(&store, &agent, scope.session(), mode).await;
+        let read = capture(store.logs(), &agent, scope.session(), mode).await;
         assert_eq!(refusal(read), expected);
     }
     let mut budget = PreviewBudget::new();
-    let read = preview(&store, &agent, scope.session(), &mut budget).await;
+    let read = preview(store.logs(), &agent, scope.session(), &mut budget).await;
     assert_eq!(refusal(read), "driver");
 
     let stored = |last: i64| doc! { "last": last, "document_schema_version": 1_i64 };
@@ -105,10 +105,11 @@ async fn a_capture_reads_its_source_within_its_own_bounds() {
         (Some(stored(4)), "driver", Some("conflict")),
     ] {
         scope.row = row.clone();
-        let read = capture_transaction(&store, &agent, &mut scope).await;
+        let read = capture_transaction(store.logs(), &agent, &mut scope).await;
         assert_eq!(refusal(read), whole);
         if let (Some(row), Some(expected)) = (row, segmented) {
-            let read = capture_transaction_segmented_row(&store, &agent, &row, None, &mut scope);
+            let read =
+                capture_transaction_segmented_row(store.logs(), &agent, &row, None, &mut scope);
             assert_eq!(refusal(read.await), expected);
         }
     }

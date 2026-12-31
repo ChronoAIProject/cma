@@ -1,5 +1,6 @@
 //! Prepare optional adoption before the original publication transaction.
 //! Closed/absent gates leave the legacy writer and its BSON bytes unchanged.
+use crate::agent_log_segments::log_store::AgentLogs;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
@@ -18,7 +19,7 @@ use crate::{
     agent_log_codec::turn_log_document,
     agent_log_segments::{
         adoption_pressure,
-        capture::{self, CaptureScope, CaptureStore},
+        capture::{self, CaptureScope},
         incarnation, keyed,
         log_store::agent_database,
         publication::PublicationIdentity,
@@ -30,7 +31,7 @@ use crate::{
         writer_gate::{self, GateName},
         TransactionLogError,
     },
-    agent_log_storage::{legacy_append, legacy_proof::LegacyProofStore, summary::LogSummary},
+    agent_log_storage::{legacy_append, summary::LogSummary},
     cleanup_admission,
     compared::rules::Compared,
     transaction_terminal::guarded::GuardedTerminal as _,
@@ -71,12 +72,12 @@ pub fn delivered_operation(kind: &AgentLogKind) -> Option<AgentOperationKind> {
 }
 
 // formal: core — Ask nothing of the database without a request, and always abort the preflight. | MongoDB driver | The original root repeats the validation with the actual publication. | agent_log_segments::conversation::adoption::rules::adoption_asked
-pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn prepare<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
     adopts_segments: bool,
-    work: &PreflightWork<S>,
+    work: &PreflightWork<A>,
 ) -> Result<Option<Prepared>, SandboxStoreError> {
     // The default path must issue exactly the original Mongo commands, not even
     // a gate lookup or an empty transaction. Existing v2 publication is separate.
@@ -85,7 +86,7 @@ pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
     if !adoption_asked(adopts_segments, &mutation.agent_logs, delivered_operation) {
         return Ok(None);
     }
-    let mut session = store.client().start_session().await.map_err(driver)?;
+    let mut session = store.client.start_session().await.map_err(driver)?;
     let mut scope = TransactionScope::start(&mut session)
         .await
         .map_err(driver)?;
@@ -105,12 +106,12 @@ pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::names_agent, agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
-pub async fn selected<S: CaptureStore>(
-    store: &S,
+pub async fn selected<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
-    work: &PreflightWork<S>,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    work: &PreflightWork<A>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<Option<(Agent, PublicationIdentity)>> {
     let database = agent_database(store);
     let gate = writer_gate::read(&database, GateName::Segments, scope.session()).await?;
@@ -131,7 +132,7 @@ pub async fn selected<S: CaptureStore>(
     let AdoptionStep::Validate = adoption_step(facts) else {
         return Ok(None);
     };
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     let sequenced = if checkpoint.is_none() {
         (work.sequence_interrupt)(&row, &current, mutation)
     } else {
@@ -184,12 +185,12 @@ pub async fn selected<S: CaptureStore>(
     }
     // Preflight always aborts. Writing the owner here would block renewal
     // without fencing the later publication, which takes its own write fence.
-    (work.require_owner)(store, &effective.agent.id, scope.session()).await?;
-    (work.validate_preconditions)(store, &current, effective, scope.session()).await?;
+    (work.require_owner)(store.application, &effective.agent.id, scope.session()).await?;
+    (work.validate_preconditions)(store.application, &current, effective, scope.session()).await?;
     cleanup_admission::require(&row, &current, effective)?;
     let captured = capture::capture_transaction(store, &current, scope).await?;
     (work.bind_domain)(
-        store,
+        store.application,
         &current,
         captured.projection().latest_turn,
         effective,
@@ -216,8 +217,8 @@ pub fn preflight_error(error: TransactionLogError) -> SandboxStoreError {
 /// The summary of a legacy log for a settlement. The stale-turn proof budget
 /// cannot authorize a full-log audit, so a missing summary is a conflict.
 // formal: blocked — Read the trusted summary at the present head and refuse its absence. | MongoDB driver | The shared reader decides whether the stored summary is trusted. | agent_log_adoption::a_settlement_needs_the_trusted_summary
-pub async fn settled_summary<S: LegacyProofStore>(
-    store: &S,
+pub async fn settled_summary<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     row: &Document,
     session: &mut ClientSession,

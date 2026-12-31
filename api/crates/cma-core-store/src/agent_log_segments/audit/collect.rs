@@ -7,6 +7,7 @@ use super::rules::{
 use super::*;
 use crate::agent_log_codec::read_entry;
 use crate::agent_log_reader_rules::charge_segment_row;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{
     event_views::owner_text,
     evidence::{identity, plan, read_evidence, EvidenceRecord},
@@ -24,7 +25,6 @@ pub async fn run<P: ReadPort>(
     client: &Client,
     database: &Database,
     progress: &mut Progress,
-    transaction: &impl PrepareTransaction,
 ) -> Result<(), SandboxStoreError> {
     let mut snapshot = client
         .start_session()
@@ -56,7 +56,7 @@ pub async fn run<P: ReadPort>(
     progress.stage = Some(Stage::Collecting {
         generation: generation.clone(),
     });
-    persistence::write(client, database, progress, &Batch::default(), transaction).await?;
+    persistence::write(client, database, progress, &Batch::default()).await?;
     let staged = progress.head(&generation);
     let output = progress.head(&progress.result_generation);
     let (seal, unit) = bounds(database, progress, &mut snapshot).await?;
@@ -120,7 +120,7 @@ pub async fn run<P: ReadPort>(
             .map_err(SandboxStoreError::Corrupt)?
         {
             let row = plan(&staged, change)?;
-            stage(client, database, progress, &mut batch, &row, transaction).await?;
+            stage(client, database, progress, &mut batch, &row).await?;
         }
         for row in output::observe(
             database,
@@ -132,11 +132,11 @@ pub async fn run<P: ReadPort>(
         )
         .await?
         {
-            stage(client, database, progress, &mut batch, &row, transaction).await?;
+            stage(client, database, progress, &mut batch, &row).await?;
         }
         // Even a unit with no derived changes renews its fence in bounded steps.
         if renewal_due(unit.first, next, now(), progress.expires_at_ms) {
-            persistence::write(client, database, progress, &batch, transaction).await?;
+            persistence::write(client, database, progress, &batch).await?;
             batch = Batch::default();
         }
         next += 1;
@@ -172,7 +172,7 @@ pub async fn run<P: ReadPort>(
         tail: unit.tail,
         cursor: None,
     });
-    persistence::write(client, database, progress, &batch, transaction).await?;
+    persistence::write(client, database, progress, &batch).await?;
     telemetry.complete();
     Ok(())
 }
@@ -195,10 +195,9 @@ async fn stage(
     progress: &mut Progress,
     batch: &mut Batch,
     row: &Document,
-    transaction: &impl PrepareTransaction,
 ) -> Result<(), SandboxStoreError> {
     if !batch.push(row)? {
-        persistence::write(client, database, progress, batch, transaction).await?;
+        persistence::write(client, database, progress, batch).await?;
         *batch = Batch::default();
         if !batch.push(row)? {
             return Err(corrupt());

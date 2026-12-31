@@ -6,7 +6,6 @@ use super::{
     corrupt,
     event_views::{completed_turn, owner_text, requested_approval, turn_start},
     evidence::EvidenceRecord,
-    log_store::SegmentLogStore,
     projection::{
         stored::{evidence, read},
         validate_projection,
@@ -22,6 +21,7 @@ use super::{
     writer_commit::{captured_turn, rules::stored_exactly},
     Head, TransactionLogError,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
 use layer2_core::sandbox::{
     agent_io::AnswerContext, Agent, AgentLogEntry, AgentLogProjectionState, AgentLogTurnFacts,
     AgentTitleTranscript, AgentTranscriptRole,
@@ -53,8 +53,8 @@ pub struct PrefetchedSource {
 }
 
 // formal: no decision — Read the source without prefetched rows.
-pub async fn source<S: SegmentLogStore>(
-    store: &S,
+pub async fn source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -63,21 +63,21 @@ pub async fn source<S: SegmentLogStore>(
 }
 
 // formal: core — Certify the source of exactly the expected Agent, and only of a segmented one. | BSON and MongoDB driver | Decode the supplied row, then read the head, the projection and the active tail on the caller's transaction. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn source_with_prefetched<S: SegmentLogStore>(
-    store: &S,
+pub async fn source_with_prefetched<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     prefetched: Option<PrefetchedSource>,
     session: &mut ClientSession,
 ) -> Result<Option<(Head, AgentLogProjectionState)>> {
-    let stored = S::Reads::read_agent(row)?;
+    let stored = P::read_agent(row)?;
     if !stored_exactly(Some(&stored), agent, <Agent as PartialEq>::eq) {
         return Err(corrupt().into());
     }
     if read_format(row)?.is_none() {
         return Ok(None);
     }
-    store.segments().note_observed();
+    store.segments.note_observed();
     let (prefetched_head, prefetched_projection, prefetched_tail) = match prefetched {
         Some(prefetched) => (
             Some(PrefetchedHead {
@@ -109,7 +109,7 @@ pub async fn source_with_prefetched<S: SegmentLogStore>(
     };
     let head = read_head_with_prefetched(store, row, session, false, prefetched_head).await?;
     let state = match prefetched_projection {
-        Some(row) => validate_projection::<S::Reads>(row.ok_or_else(corrupt)?, agent, &head)?,
+        Some(row) => validate_projection::<P>(row.ok_or_else(corrupt)?, agent, &head)?,
         None => read(store, agent, &head, session).await?,
     };
     // An empty requested interval still certifies the bounded active tail and
@@ -133,8 +133,8 @@ pub async fn source_with_prefetched<S: SegmentLogStore>(
 }
 
 // formal: core — Read exactly one position of the certified log. | MongoDB driver | Read the certified range of the one position on the caller's transaction and require its row. | agent_log_segments::ordinary::rules::point_range
-pub async fn point<S: SegmentLogStore>(
-    store: &S,
+pub async fn point<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     sequence: u64,
     session: &mut ClientSession,
@@ -205,8 +205,8 @@ pub fn title_facts(facts: &AgentLogTurnFacts) -> TitleFacts {
 }
 
 // formal: core — Name the final answer of the latest turn only from its own three rows. | Layer 2 turn facts and MongoDB driver | Compare the stored facts with the captured ones, then read start, answer and end on the caller's transaction. | agent_log_segments::ordinary::rules::answer_proved
-pub async fn answer<S: SegmentLogStore>(
-    store: &S,
+pub async fn answer<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     state: &AgentLogProjectionState,
     session: &mut ClientSession,
@@ -245,14 +245,14 @@ pub async fn answer<S: SegmentLogStore>(
 }
 
 // formal: core — Return a requested approval only while it is current in the active turn. | MongoDB driver | Certify the source on the caller's transaction, then read the approval record and its own request row. | agent_log_segments::ordinary::rules::approval_point
-pub async fn approval<S: SegmentLogStore>(
-    store: &S,
+pub async fn approval<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     approval_id: &str,
     session: &mut ClientSession,
 ) -> Result<Option<Option<AgentLogEntry>>> {
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id": agent.id.as_str()})
         .session(&mut *session)
         .await
@@ -281,8 +281,8 @@ pub async fn approval<S: SegmentLogStore>(
 /// Claim discovery runs in its caller's transaction and never retains a proof
 /// for a later write. Only the four original title inputs are materialized.
 // formal: core — Give a title its four inputs only from the recorded rows of its own turn. | Layer 2 turn facts and MongoDB driver | Certify the source, validate the stored facts and read the four rows in order on the caller's transaction. | agent_log_segments::ordinary::rules::title_proved
-pub async fn title<S: SegmentLogStore>(
-    store: &S,
+pub async fn title<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,

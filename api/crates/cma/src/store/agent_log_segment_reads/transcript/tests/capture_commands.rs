@@ -91,13 +91,18 @@ async fn previous_usage(store: &MongoSandboxStore, agent: &Agent) -> AgentUsageR
         .unwrap();
     assert_eq!(crate::store::agents::read_agent(&row).unwrap(), *agent);
     assert!(segments::read_format(&row).unwrap().is_some());
-    let head = segments::read_head(store, &row, &mut session, true)
+    let head = segments::read_head(store.logs(), &row, &mut session, true)
         .await
         .unwrap();
     assert_eq!(head.last_seq as u64, agent.conversation.last_seq);
-    let source = capture::capture(store, agent, &mut session, capture::CaptureMode::Snapshot)
-        .await
-        .unwrap();
+    let source = capture::capture(
+        store.logs(),
+        agent,
+        &mut session,
+        capture::CaptureMode::Snapshot,
+    )
+    .await
+    .unwrap();
     AgentUsageReading {
         agent_id: agent.id.clone(),
         through_seq: agent.conversation.last_seq,

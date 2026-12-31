@@ -15,7 +15,7 @@ pub(super) async fn proof(
         head.active_bytes as usize,
     )
     .map_err(ApplyError::Domain)?;
-    let creation = capture::points_transaction(store, source, &[1], scope)
+    let creation = capture::points_transaction(store.logs(), source, &[1], scope)
         .await?
         .pop()
         .ok_or(ApplyError::Domain(SandboxStoreError::SequenceConflict))?;

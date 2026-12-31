@@ -1,6 +1,6 @@
 use super::{
     agent_log_events::{assert_names, every_event},
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, LentStore},
     agent_log_refusals::assert_refusals,
 };
 use cma_core_store::agent_log_transcript::{
@@ -76,8 +76,8 @@ async fn a_legacy_transcript_needs_its_own_ordered_rows() {
         assert_eq!(selected_transcript(&agent, Err(error)), expected);
     }
 
-    let store = UnansweredStore::new(true).await;
-    let read = read_transcript_log(&store, &agent).await;
+    let store = LentStore::new(true).await;
+    let read = read_transcript_log(store.logs(), &agent).await;
     assert!(matches!(read, Err(SandboxStoreError::Unavailable(_))));
 }
 

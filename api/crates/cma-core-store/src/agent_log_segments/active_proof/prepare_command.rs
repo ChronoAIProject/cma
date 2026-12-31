@@ -1,6 +1,9 @@
 //! Explicit one-Agent preparation under the same snapshot and write fence.
 
 use super::{head_readback, prepare, readback};
+use crate::transaction_terminal::publication::commit_transaction;
+use crate::transaction_terminal::publication::start_transaction;
+use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
     agent_log_reader_rules::{active_proof_state, ActiveProofState},
     agent_log_segments::read_observation::ReadPort,
@@ -8,22 +11,12 @@ use crate::{
         publication_admission::fingerprint, rollout_slots::rules::slot_fingerprint_matches,
     },
 };
-use futures_util::future::BoxFuture;
-use mongodb::{Client, ClientSession, Database};
+use mongodb::{Client, Database};
 
 #[doc(hidden)]
 #[path = "prepare_command_rules.rs"]
 pub mod rules;
-use rules::{permits_readback, CommitDisposition};
-
-pub trait PrepareTransaction: Sync {
-    fn start<'a>(
-        &'a self,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, mongodb::error::Result<()>>;
-    fn abort<'a>(&'a self, session: &'a mut ClientSession) -> BoxFuture<'a, ()>;
-    fn commit<'a>(&'a self, session: &'a mut ClientSession) -> BoxFuture<'a, CommitDisposition>;
-}
+use rules::permits_readback;
 
 // formal: no decision — Return the same public preparation refusal.
 const fn unavailable() -> &'static str {
@@ -35,21 +28,19 @@ pub async fn prepare<P: ReadPort>(
     client: &Client,
     database: &Database,
     agent_id: &str,
-    transaction: &impl PrepareTransaction,
 ) -> Result<i64, &'static str> {
     let mut session = client.start_session().await.map_err(|_| unavailable())?;
-    transaction
-        .start(&mut session)
+    start_transaction(&mut session)
         .await
         .map_err(|_| unavailable())?;
     let proof = match prepare::prepare_transaction::<P>(database, agent_id, &mut session).await {
         Ok(proof) => proof,
         Err(_) => {
-            transaction.abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             return Err(unavailable());
         }
     };
-    if !permits_readback(transaction.commit(&mut session).await) {
+    if !permits_readback(&commit_transaction(&mut session).await) {
         return Err(unavailable());
     }
     // A concurrent predecessor writer may have advanced the head. Report

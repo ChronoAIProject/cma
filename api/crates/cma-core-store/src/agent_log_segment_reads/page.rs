@@ -3,6 +3,9 @@ use super::{
     is_capacity_refusal,
     rules::{page_row, PageRow},
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::{
         authorized_end, permits_compatibility_page, sealed_prefix, shorter_point_window,
@@ -13,8 +16,7 @@ use crate::{
         snapshot_session, transaction_error,
     },
     agent_log_segments::{
-        capture::{self, CaptureMode, CaptureStore, CapturedLog},
-        log_store::SegmentLogStore,
+        capture::{self, CaptureMode, CapturedLog},
         projection,
         reads::{
             certified::{verify_terminal_seal, visit_range},
@@ -31,8 +33,8 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const POINT_ROWS: u16 = 32;
 
 // formal: core — Return only the authorized prefix of one captured log. | JSON serialization and MongoDB driver | Refuse an invalid page before the snapshot, leave an unproved legacy log to the caller, and end the page before the row that does not fit. | agent_log_segment_reads::rules::page_row
-pub async fn read<S: CaptureStore>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     after: u64,
     limit: u16,
@@ -124,8 +126,8 @@ impl EventPage {
 /// without materializing unrelated active history. Keep semantic projection
 /// and head validation in the same source snapshot.
 // formal: core — Read a page that ends before the active rows without capturing them. | MongoDB driver | Verify the terminal seal and the projection first, and check the lineage of every row after the page is full. | agent_log_reader_rules::sealed_prefix
-async fn sealed_page<S: SegmentLogStore>(
-    store: &S,
+async fn sealed_page<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     head: &Head,
     range: LogRange,
@@ -158,9 +160,9 @@ async fn sealed_page<S: SegmentLogStore>(
 /// most five retries, retains at most 4 MiB, and keeps every retry in the same
 /// certified snapshot. The caller advances only past admitted source rows.
 // formal: core — Retry a window that is too large with half its rows in the same snapshot. | MongoDB driver | Any other refusal ends the read. | agent_log_reader_rules::shorter_point_window
-pub(super) async fn points<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+pub(super) async fn points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     session: &mut ClientSession,
     after: u64,
     mut through: u64,

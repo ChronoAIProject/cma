@@ -5,13 +5,16 @@ use super::{
         last_turn, page_agent, page_next, page_span, page_watermark, turn_allowance, turn_follows,
         turn_rows, visible_turn, PageAgent, PageNext, TurnRows,
     },
-    snapshot_format, transcript_format, LegacyOpeningReads,
+    snapshot_format, transcript_format, LegacyPages,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::{authorized_end, bounded_read_bytes},
     agent_log_reads::{integrity::validate_prefix, transaction_error},
     agent_log_segments::{
-        capture::{self, CaptureMode, CaptureStore, CapturedLog},
+        capture::{self, CaptureMode, CapturedLog},
         evidence::{read_evidence, EvidenceRecord},
         projection,
         transcript_materialize::{append, header::metadata_matches, TranscriptHeaderRequest},
@@ -32,9 +35,9 @@ const MAX_COMPATIBILITY_ROWS: u64 = 200;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 // formal: core — Load the header request's selected points on the original session. | MongoDB driver and Layer 2 turn facts | Validate the facts before their rows are read, and project them at the watermark. | agent_log_segments::transcript_materialize::rules::header_points
-async fn read_header<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+async fn read_header<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     session: &mut ClientSession,
     facts: &AgentLogTurnFacts,
     watermark: u64,
@@ -45,8 +48,8 @@ async fn read_header<S: CaptureStore>(
 }
 
 // formal: core — Read every visible turn whole, within the compatibility rows and bytes. | JSON serialization and MongoDB driver | Count the rows before the header is read, and give each turn only the bytes that remain. | agent_log_segment_reads::rules::turn_rows
-pub async fn complete<S: CaptureStore>(
-    store: &S,
+pub async fn complete<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTranscript>, SandboxStoreError> {
@@ -120,12 +123,13 @@ fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
 /// Cursor is (turn sequence, last source sequence). A fixed high-water mark is
 /// required on continuations; later appends cannot extend the returned prefix.
 // formal: core — Read one page of one visible turn from the authorized prefix. | MongoDB driver and Layer 2 page request | Fix the watermark before any read, bind the stored Agent before its format, and leave a legacy log to its own reader. | agent_log_segment_reads::rules::page_span
-pub async fn page_with_capture<S: LegacyOpeningReads>(
-    store: &S,
+pub async fn page_with_capture<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
     request: &AgentTranscriptPageRequest,
     capture_mode: CaptureMode,
+    legacy: LegacyPages<A>,
 ) -> Result<Option<AgentTranscriptPage>, SandboxStoreError> {
     request
         .validate()
@@ -147,11 +151,9 @@ pub async fn page_with_capture<S: LegacyOpeningReads>(
     }
     if !segmented {
         return if export {
-            store.legacy_export(agent, session, request).await
+            (legacy.export)(store.application, agent, session, request).await
         } else {
-            store
-                .legacy_page(&current, session, request, watermark)
-                .await
+            (legacy.page)(store.application, &current, session, request, watermark).await
         };
     }
     let source = capture::capture(store, &current, session, capture_mode)
@@ -209,15 +211,15 @@ pub async fn page_with_capture<S: LegacyOpeningReads>(
 }
 
 // formal: core — Seek the next stored turn through its own index. | BSON and MongoDB driver | Read the first turn after the position on this snapshot, and refuse a missing one that the projection knows. | agent_log_segment_reads::rules::turn_follows
-async fn next_turn<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+async fn next_turn<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     session: &mut ClientSession,
     after: u64,
 ) -> Result<Option<AgentLogTurnFacts>, SandboxStoreError> {
     let head = source.active_head();
     let row = store
-        .segments()
+        .segments
         .evidence
         .find_one(doc! {
             "agent_id":&head.agent_id,"incarnation":&head.incarnation,
@@ -248,9 +250,9 @@ async fn next_turn<S: CaptureStore>(
 }
 
 // formal: core — Read exactly the requested turn. | MongoDB driver | An absent or different turn is damage, because the cursor came from this log. | agent_log_segments::transcript_materialize::header::metadata_matches
-async fn turn_at<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+async fn turn_at<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     session: &mut ClientSession,
     turn: u64,
 ) -> Result<AgentLogTurnFacts, SandboxStoreError> {
@@ -273,9 +275,9 @@ async fn turn_at<S: CaptureStore>(
 }
 
 // formal: no decision — Read the captured points on the same snapshot.
-async fn points<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+async fn points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     session: &mut ClientSession,
     sequences: &[u64],
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {

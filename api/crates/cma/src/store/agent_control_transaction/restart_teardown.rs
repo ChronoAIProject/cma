@@ -351,7 +351,7 @@ async fn apply(
         };
         Some(
             writer_commit::publish_existing(
-                store,
+                store.logs(),
                 &mut scope,
                 PublicationInput {
                     operation: &identity,

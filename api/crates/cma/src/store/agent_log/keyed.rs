@@ -34,12 +34,13 @@ pub(super) async fn append(
     operation.validate()?;
     let _writer = store.agent_writes.lock(id).await;
     for _ in 0..TRANSACTION_ATTEMPTS {
-        if let Some(entry) = writer_reconcile::replay(store, id, &operation, &kind).await? {
+        if let Some(entry) = writer_reconcile::replay(store.logs(), id, &operation, &kind).await? {
             return Ok(entry);
         }
-        claim::ensure_clear(store, id).await?;
+        claim::ensure_clear(store.logs(), id).await?;
         let (current, entry, admission_kind) = source(store, id, &operation, &kind).await?;
-        let (admission, bootstrap) = prepare(store, &current, &operation, admission_kind).await?;
+        let (admission, bootstrap) =
+            prepare(store.logs(), &current, &operation, admission_kind).await?;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => continue,
@@ -96,7 +97,9 @@ pub(super) async fn append(
                 }
                 scope.release().abort_guarded().await.map_err(driver)?;
                 claim.release_known_abort(store).await?;
-                if let Some(entry) = writer_reconcile::replay(store, id, &operation, &kind).await? {
+                if let Some(entry) =
+                    writer_reconcile::replay(store.logs(), id, &operation, &kind).await?
+                {
                     return Ok(entry);
                 }
                 if matches!(
@@ -156,7 +159,7 @@ pub(super) async fn append(
             }
             CommitOutcome::Unknown(_) => {
                 return after_unknown(
-                    store,
+                    store.logs(),
                     &operation,
                     &entry,
                     &attempted,
@@ -204,7 +207,7 @@ async fn source(
         kind: kind.clone(),
     };
     let admission = if segments::read_format(&row)?.is_some() {
-        let head = segments::read_head(store, &row, &mut snapshot, true)
+        let head = segments::read_head(store.logs(), &row, &mut snapshot, true)
             .await
             .map_err(domain)?;
         writer_plan::needs_normal_rollover(
@@ -236,11 +239,11 @@ async fn publish(
     if read_agent(&row)? != *current {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let captured = capture::capture_transaction(store, current, scope).await?;
+    let captured = capture::capture_transaction(store.logs(), current, scope).await?;
     let mut next = current.clone();
     next.conversation.last_seq = entry.seq;
     let plan = writer_commit::prepare(
-        store,
+        store.logs(),
         scope,
         &captured,
         PublicationInput {
@@ -268,7 +271,7 @@ async fn publish(
         )?;
     }
     let publication = writer_commit::persist(
-        store,
+        store.logs(),
         scope,
         plan,
         AggregateUpdate {

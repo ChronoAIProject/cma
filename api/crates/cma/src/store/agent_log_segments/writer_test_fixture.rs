@@ -120,10 +120,10 @@ impl Fixture {
     ) -> PreparedPublication {
         let (next, logs, operation) = proposed(self);
         let captured =
-            succeeded(capture::capture_transaction(&self.store, &self.agent, scope).await);
+            succeeded(capture::capture_transaction(self.store.logs(), &self.agent, scope).await);
         succeeded(
             prepare(
-                &self.store,
+                self.store.logs(),
                 scope,
                 &captured,
                 input(self, &next, &logs, &operation),

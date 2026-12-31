@@ -21,7 +21,7 @@ pub(super) async fn transaction_log(
     .await
     .map_err(map_transaction_log)?;
     Ok(summary.with_semantic(
-        crate::store::agent_log_integrity::audit_checkpoint(store, agent, &entries, session)
+        crate::store::agent_log_integrity::audit_checkpoint(store.logs(), agent, &entries, session)
             .await
             .map_err(map_transaction_log)?,
     ))

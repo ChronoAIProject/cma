@@ -1,6 +1,6 @@
-use cma_core_store::agent_log_segments::active_proof::prepare_command::rules::CommitDisposition;
 use cma_core_store::agent_log_segments::audit::progress_rules::AuditStatus;
 use cma_core_store::agent_log_segments::audit::rules::*;
+use cma_kit_mongo::transactions::CommitResolution;
 use vstd::prelude::*;
 
 verus! {
@@ -16,10 +16,11 @@ fn same_record(left: &Record, right: &Record) -> (same: bool)
 }
 
 pub fn an_unknown_commit_never_advances_an_audit() {
-    let done = commit_confirmed(CommitDisposition::Committed);
-    let unknown = commit_confirmed(CommitDisposition::Unknown);
-    let refused = commit_confirmed(CommitDisposition::Refused);
-    assert(done && !unknown && !refused); // checks agent_log_audit_commit_rule with agent_log_audit_unit_client::an_unknown_commit_never_advances_an_audit in agent_log_audit_unit::promotion_and_install_require_the_captured_log
+    let done = commit_confirmed::<u8>(&CommitResolution::Committed);
+    let unknown = commit_confirmed(&CommitResolution::Unknown(1u8));
+    let retried = commit_confirmed(&CommitResolution::Retry(1u8));
+    let failed = commit_confirmed(&CommitResolution::Failed(1u8));
+    assert(done && !unknown && !retried && !failed); // checks agent_log_audit_commit_rule with agent_log_audit_unit_client::an_unknown_commit_never_advances_an_audit in agent_log_audit_unit::promotion_and_install_require_the_captured_log
 }
 
 pub fn a_validated_unit_resumes_at_its_promotion() {

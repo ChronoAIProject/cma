@@ -65,7 +65,7 @@ fn publish<'a>(
             filter: publication.filter,
             fields: publication.fields,
         };
-        let recorded = writer_commit::publish_existing(store, scope, input, aggregate).await;
+        let recorded = writer_commit::publish_existing(store.logs(), scope, input, aggregate).await;
         recorded.map(|_| ())
     })
 }

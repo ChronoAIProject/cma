@@ -330,7 +330,7 @@ impl MongoSandboxStore {
             signed(next.revision, "Agent retry revision").map_err(SandboxStoreError::Corrupt)?;
         let (session, recorded, audited_at, retry, published_seq) =
             if crate::store::agent_log_segments::read_format(&row)?.is_some() {
-                let captured = capture_transaction(self, agent, &mut scope)
+                let captured = capture_transaction(self.logs(), agent, &mut scope)
                     .await
                     .map_err(attempt_log)?;
                 if captured.latest_entry() != observed_tail {
@@ -368,7 +368,7 @@ impl MongoSandboxStore {
                     result_digest: publication::result_digest(&retry)?,
                 };
                 let recorded = publish_captured(
-                    self,
+                    self.logs(),
                     &mut scope,
                     &captured,
                     input,

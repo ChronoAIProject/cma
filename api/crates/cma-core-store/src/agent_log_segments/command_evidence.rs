@@ -4,13 +4,13 @@ use super::{
     corrupt,
     event_views::requested_approval,
     evidence::{read_evidence, EvidenceRecord},
-    log_store::SegmentLogStore,
     projection::stored as projection,
     read_format,
     read_observation::ReadPort,
     reads::certified::read_head,
     Head, TransactionLogError,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentCommand, CertifiedCommandSource, CommandEvidence},
     Agent, AgentLogProjectionState, AgentLogTurnFacts,
@@ -47,8 +47,8 @@ impl From<TransactionLogError> for ReadError {
 }
 
 // formal: core — Settle one command from certified evidence in the caller's transaction. | MongoDB driver | Return nothing for a log in the older form, and use one source for all reads. | agent_log_segments::command_evidence::rules::source_read
-pub async fn read_transaction<S: SegmentLogStore>(
-    store: &S,
+pub async fn read_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     agent_row: &Document,
     command: &AdmittedAgentCommand,
@@ -71,13 +71,13 @@ pub struct EvidenceSource {
 
 /// The audit reuses this proof only inside its read-only snapshot transaction.
 // formal: core — Certify the exact Agent row, its head and its projection. | MongoDB driver and BSON | Refuse a different Agent before reading the format, then read the head and the projection on the same session. | agent_log_segments::command_evidence::rules::source_read
-pub async fn read_source<S: SegmentLogStore>(
-    store: &S,
+pub async fn read_source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     agent_row: &Document,
     session: &mut ClientSession,
 ) -> Result<Option<EvidenceSource>> {
-    let stored = S::Reads::read_agent(agent_row)?;
+    let stored = P::read_agent(agent_row)?;
     let format = || {
         read_format(agent_row).map(|format| match format {
             None => SourceFormat::Legacy,
@@ -158,8 +158,8 @@ impl EvidencePlan {
 }
 
 // formal: core — Plan one command and prove its points on the same session. | MongoDB driver | Read the planned original rows once and qualify them. | agent_log_segments::command_evidence::rules::approval_row_proves
-async fn read_certified<S: SegmentLogStore>(
-    store: &S,
+async fn read_certified<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     source: &EvidenceSource,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
@@ -170,8 +170,8 @@ async fn read_certified<S: SegmentLogStore>(
 }
 
 // formal: core — Select the facts that settle one command. | MongoDB driver and layer2_core projection | Follow the dispatch to its turn and operation, then resolve the approval scope of an open message. | agent_log_segments::command_evidence::rules::turn_current
-async fn plan<S: SegmentLogStore>(
-    store: &S,
+async fn plan<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     source: &EvidenceSource,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
@@ -267,14 +267,14 @@ fn turn_record(facts: &AgentLogTurnFacts) -> TurnRecord<'_, AgentLogTurnFacts> {
 }
 
 // formal: core — Read the first pending approval of this turn's epoch. | MongoDB driver and BSON | Query the exact generation and epoch in the original order and validate the returned fact. | agent_log_segments::command_evidence::rules::approval_request
-async fn pending_approval<S: SegmentLogStore>(
-    store: &S,
+async fn pending_approval<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     turn: u64,
     session: &mut ClientSession,
 ) -> Result<Option<(String, u64)>> {
     let query = store
-        .segments()
+        .segments
         .evidence
         .find_one(doc! {
             "agent_id": &head.agent_id, "incarnation": &head.incarnation,
@@ -283,7 +283,7 @@ async fn pending_approval<S: SegmentLogStore>(
         })
         .sort(doc! {"record.request_sequence":1,"entity_key":1})
         .session(&mut *session);
-    let Some(row) = S::Reads::measure_segmented_point(query)
+    let Some(row) = P::measure_segmented_point(query)
         .await
         .map_err(TransactionLogError::Driver)?
     else {

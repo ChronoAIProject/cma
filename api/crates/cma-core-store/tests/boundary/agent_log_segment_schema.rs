@@ -1,6 +1,6 @@
-use super::agent_log_legacy_proof::UnansweredStore;
+use super::agent_log_legacy_proof::LentStore;
 use cma_core_store::agent_log_segments::{
-    log_store::{agent_database, SegmentLogStore},
+    log_store::agent_database,
     retention, schema,
     schema::rules::*,
     telemetry::{self, rules::*},
@@ -10,16 +10,16 @@ use layer2_core::StoreError;
 
 #[tokio::test]
 async fn an_unanswered_inventory_changes_nothing() {
-    let store = UnansweredStore::new(true).await;
-    let database = agent_database(&store);
+    let store = LentStore::new(true).await;
+    let database = agent_database(store.logs());
     let unavailable = |error| matches!(error, StoreError::Unavailable(_));
     assert!(unavailable(schema::verify(&database).await.unwrap_err()));
     let pending = schema::pending_count(&database).await;
     assert!(unavailable(pending.unwrap_err()));
     let applied = schema::apply_next(&database).await;
     assert!(unavailable(applied.unwrap_err()));
-    let mut session = store.client().start_session().await.unwrap();
-    let retained = retention::required(&store, "sandbox", &mut session).await;
+    let mut session = store.session().await;
+    let retained = retention::required(store.logs(), "sandbox", &mut session).await;
     assert!(retained.is_err(), "an unread Agent is not released");
 }
 

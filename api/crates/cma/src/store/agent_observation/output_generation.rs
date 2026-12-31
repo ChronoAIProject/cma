@@ -33,10 +33,10 @@ pub(super) async fn read(
     if segments::read_format(&row)?.is_some() {
         // Reuse the current audit, head, seal-boundary and aggregate checks.
         // This reads bounded metadata, never folds the active source interval.
-        let head = segments::read_head(store, &row, &mut session, true)
+        let head = segments::read_head(store.logs(), &row, &mut session, true)
             .await
             .map_err(transaction)?;
-        let projection = segments::projection::read(store, agent, &head, &mut session)
+        let projection = segments::projection::read(store.logs(), agent, &head, &mut session)
             .await
             .map_err(transaction)?;
         digest.update(serde_json::to_vec(&(head, projection)).map_err(corrupt)?);

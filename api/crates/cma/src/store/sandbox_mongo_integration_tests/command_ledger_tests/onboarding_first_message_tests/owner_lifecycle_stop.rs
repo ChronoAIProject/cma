@@ -138,7 +138,7 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
         )
         .await
         .unwrap();
-        let semantic = audit_checkpoint(&f.store, &stopped, &entries, &mut session)
+        let semantic = audit_checkpoint(f.store.logs(), &stopped, &entries, &mut session)
             .await
             .unwrap();
         assert!(semantic.valid);

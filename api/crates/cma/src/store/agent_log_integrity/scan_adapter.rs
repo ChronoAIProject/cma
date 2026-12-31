@@ -2,18 +2,16 @@
 use super::*;
 use crate::store::{
     agent_log_segments::source_keys::CmaReadPort,
-    agent_log_telemetry::{scan_with_clock, Scan},
-};
-use crate::store::{
+    agent_log_telemetry::scan_with_clock,
     cooperative_budget::Policy,
     execution_sections::{Clock, MonotonicClock},
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 use cma_core_store::agent_log_storage::{
-    complete_scan::{self, CompleteLogAudit, CompleteScanOptions},
+    complete_scan::{self, CompleteScanOptions},
     scan as store_scan,
-    scan_options::ScanOptions as StoreScanOptions,
-    semantic_audit::SemanticAuditTerminal,
+    scan_options::{ScanOptions as StoreScanOptions, COMPLETE_SCAN_BATCH},
+    scan_telemetry::rules::scan_batch,
 };
 pub(in crate::store) use complete_scan::IntegrityFailurePolicy;
 
@@ -97,8 +95,9 @@ pub(in crate::store) async fn scan_complete_log_with_policy<F>(
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
-    complete_scan::complete::<CmaReadPort, _>(
-        &Audit { store, caller },
+    complete_scan::complete(
+        store.logs(),
+        caller,
         agent_id,
         last_seq,
         session,
@@ -146,8 +145,9 @@ pub(in crate::store) async fn scan_complete_log_with_snapshot_policy<F>(
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
-    complete_scan::complete::<CmaReadPort, _>(
-        &Audit { store, caller },
+    complete_scan::complete(
+        store.logs(),
+        caller,
         agent_id,
         last_seq,
         session,
@@ -167,90 +167,7 @@ pub(in crate::store) async fn publication_summary(
     row: &Document,
     session: &mut mongodb::ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    complete_scan::publication_summary::<CmaReadPort>(&Audit { store, caller }, agent, row, session)
-        .await
-}
-
-struct Audit<'a> {
-    store: &'a MongoSandboxStore,
-    caller: ScanCaller,
-}
-
-impl SemanticAuditTerminal for Audit<'_> {
-    // formal: no decision — Delegate to the original guarded abort.
-    fn abort<'a>(&'a self, session: &'a mut mongodb::ClientSession) -> BoxFuture<'a, ()> {
-        self.store.abort(session)
-    }
-
-    // formal: no decision — Forward the same aggregate to the legacy quarantine fence.
-    fn quarantine<'a>(
-        &'a self,
-        row: &'a Document,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        self.store.quarantine(row)
-    }
-}
-
-impl CompleteLogAudit for Audit<'_> {
-    type Observation = Scan;
-
-    fn agents(&self) -> &mongodb::Collection<Document> {
-        &self.store.agents
-    }
-
-    fn source(&self) -> &mongodb::Collection<Document> {
-        &self.store.agent_log
-    }
-
-    fn scan_options(&self, snapshot: bool) -> StoreScanOptions {
-        StoreScanOptions::new(snapshot, self.store.scan_cooperation.enabled)
-    }
-
-    fn batch_size(&self) -> Option<u32> {
-        scan_batch_size(self.caller)
-    }
-
-    fn begin_scan(&self) -> Self::Observation {
-        scan_with_clock(self.caller, self.store.scan_cooperation, MonotonicClock)
-    }
-
-    fn hash_head(&self) -> fn(&[u8]) -> [u8; HASH_BYTES] {
-        hash_raw
-    }
-
-    fn validate_summary<'a>(
-        &'a self,
-        agent: &'a Agent,
-        row: &'a Document,
-        session: &'a mut mongodb::ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async move {
-            proof::validate_summary(self.store, agent, row, self.caller, session, snapshot)
-                .await
-                .map(|_| ())
-        })
-    }
-
-    fn trusted_summary<'a>(
-        &'a self,
-        agent: &'a Agent,
-        row: &'a Document,
-        session: &'a mut mongodb::ClientSession,
-    ) -> BoxFuture<'a, Result<Option<LogSummary>, TransactionLogError>> {
-        Box::pin(proof::trusted_summary(
-            self.store,
-            agent,
-            row,
-            self.caller,
-            session,
-            false,
-        ))
-    }
-}
-
-fn scan_batch_size(caller: ScanCaller) -> Option<u32> {
-    (caller == ScanCaller::CommandReconciliation).then_some(COMMAND_SCAN_BATCH_SIZE)
+    complete_scan::publication_summary(store.logs(), caller, agent, row, session).await
 }
 
 pub(in crate::store) async fn scan_collection<F, C: Clock>(
@@ -266,47 +183,11 @@ where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
     let scan = scan_rows(
-        caller,
-        collection,
-        agent_id,
-        last_seq,
-        session,
-        ScanMode {
-            options,
-            known_corrupt: false,
-        },
-        visit,
+        caller, collection, agent_id, last_seq, session, options, visit,
     );
     measure_evidence_read(EvidenceRead::LegacyScan, scan).await
 }
 
-pub(super) async fn scan_corruption(
-    caller: ScanCaller,
-    collection: &mongodb::Collection<Document>,
-    agent_id: &AgentId,
-    last_seq: u64,
-    session: &mut mongodb::ClientSession,
-    options: ScanOptions,
-) -> Result<LogSummary, TransactionLogError> {
-    let scan = scan_rows(
-        caller,
-        collection,
-        agent_id,
-        last_seq,
-        session,
-        ScanMode {
-            options,
-            known_corrupt: true,
-        },
-        |_| Ok(()),
-    );
-    measure_evidence_read(EvidenceRead::LegacyScan, scan).await
-}
-
-struct ScanMode<C> {
-    options: ScanOptions<C>,
-    known_corrupt: bool,
-}
 impl MongoSandboxStore {
     pub(crate) fn with_scan_cooperation(mut self, enabled: bool) -> Self {
         self.scan_cooperation = Policy::enabled(enabled);
@@ -320,21 +201,21 @@ async fn scan_rows<F, C: Clock>(
     agent_id: &AgentId,
     last_seq: u64,
     session: &mut mongodb::ClientSession,
-    mode: ScanMode<C>,
+    options: ScanOptions<C>,
     visit: F,
 ) -> Result<LogSummary, TransactionLogError>
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
 {
-    let observation = scan_with_clock(caller, mode.options.cooperation, mode.options.clock);
+    let observation = scan_with_clock(caller, options.cooperation, options.clock);
     store_scan::scan_rows::<_, _, CmaReadPort>(
         collection,
         agent_id,
         last_seq,
         session,
-        mode.options.settings,
-        scan_batch_size(caller),
-        mode.known_corrupt,
+        options.settings,
+        scan_batch(caller, COMPLETE_SCAN_BATCH),
+        false,
         observation,
         hash_raw,
         visit,

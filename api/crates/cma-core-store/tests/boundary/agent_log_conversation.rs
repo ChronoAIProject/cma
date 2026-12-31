@@ -1,6 +1,6 @@
 use super::{
     agent_log_capture::Scope,
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, FixtureReads, LentStore},
     store_errors::every_store_error,
 };
 use cma_core_store::{
@@ -31,17 +31,14 @@ const CONVERSATION: &str = "fixture-conversation";
 pub(super) const UPDATE: &str = "93111111-1111-4111-8111-111111111112";
 pub(super) const TURN: u64 = 3;
 
-pub(super) fn done<'a>(
-    store: &'a UnansweredStore,
-    effect: &'static str,
-) -> BoxFuture<'a, Applied<()>> {
+pub(super) fn done<'a>(store: &'a LentStore, effect: &'static str) -> BoxFuture<'a, Applied<()>> {
     Box::pin(async move {
         store.effect(effect);
         Ok(())
     })
 }
 
-pub(super) const REPLAY_FENCE: ReplayFence<UnansweredStore> = ReplayFence {
+pub(super) const REPLAY_FENCE: ReplayFence<LentStore> = ReplayFence {
     require: |authority, actual, _, _, _| {
         if authority.expected == actual {
             Ok(())
@@ -57,9 +54,9 @@ pub(super) const REPLAY_FENCE: ReplayFence<UnansweredStore> = ReplayFence {
 };
 
 /// Every lent work only names itself, in the order in which it is asked for.
-pub(super) fn work(store: &UnansweredStore) -> ConversationWork<'_, UnansweredStore> {
+pub(super) fn work(store: &LentStore) -> ConversationWork<'_, LentStore, FixtureReads> {
     ConversationWork {
-        store,
+        store: store.logs(),
         retain_turn_timeout: |_, _| unreachable!("no fixture has a turn timeout"),
         sequence_interrupt: |_, _, _| None,
         publish_unsegmented: |store, publication, _| {
@@ -351,7 +348,7 @@ fn a_publication_is_named_by_its_whole_request() {
 
 #[tokio::test]
 async fn an_absent_agent_is_reported() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let mut scope = Scope::without_row(&store).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
     let source = PublicationSource::Conversation;
@@ -359,7 +356,8 @@ async fn an_absent_agent_is_reported() {
     assert_eq!(answer(result), "absent");
     let next = checkpoint(&conversing(4), UPDATE);
     let id = &change.agent.id;
-    let read = read_and_fence_checkpoint(&store, &REPLAY_FENCE, id, None, &next, &mut scope).await;
+    let read =
+        read_and_fence_checkpoint(store.logs(), &REPLAY_FENCE, id, None, &next, &mut scope).await;
     assert_eq!(answer(read), "absent");
     assert!(store.effects().is_empty());
 }
@@ -381,13 +379,13 @@ async fn only_the_owner_fences_a_checkpoint_writer() {
         (false, Some(&other), "stored", &[]),
         (false, None, "stored", &[]),
     ] {
-        let store = UnansweredStore::new(owned).await;
+        let store = LentStore::new(owned).await;
         let mut scope = Scope::without_row(&store).await;
         let ownership = WriterOwnership {
             owned,
             fence: |store, _, _| done(store, "owner"),
         };
-        let fenced = fence_checkpoint_writer(&store, &ownership, id, owner, &mut scope).await;
+        let fenced = fence_checkpoint_writer(store.logs(), &ownership, id, owner, &mut scope).await;
         assert_eq!(answer(fenced), expected);
         assert_eq!(store.effects(), effects);
     }
@@ -395,7 +393,7 @@ async fn only_the_owner_fences_a_checkpoint_writer() {
 
 #[tokio::test]
 async fn a_repeated_update_writes_its_replay_fence() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let (current, changed) = (conversing(4), conversing(5));
     let stored = checkpoint(&current, UPDATE);
     let later = checkpoint(&current, "93111111-1111-4111-8111-111111111113");
@@ -420,7 +418,8 @@ async fn a_repeated_update_writes_its_replay_fence() {
     ] {
         let id = &current.id;
         let read =
-            read_and_fence_checkpoint(&store, &REPLAY_FENCE, id, authority, next, &mut scope).await;
+            read_and_fence_checkpoint(store.logs(), &REPLAY_FENCE, id, authority, next, &mut scope)
+                .await;
         if let Ok((_, agent, checkpoint)) = &read {
             assert_eq!(agent, &current);
             assert_eq!(checkpoint.as_ref(), Some(&stored));
@@ -432,7 +431,7 @@ async fn a_repeated_update_writes_its_replay_fence() {
 
 #[tokio::test]
 async fn a_publication_goes_to_the_writer_of_its_format() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
     let next = checkpoint(&change.agent, UPDATE);
     let approval = AgentLogKind::ExternalApprovalResolved {

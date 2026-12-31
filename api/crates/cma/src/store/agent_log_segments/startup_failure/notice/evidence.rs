@@ -144,7 +144,7 @@ pub(super) async fn notice_log_matches(
         return Ok(false);
     };
     let log = match agent_log_segment_reads::range_transaction(
-        store,
+        store.logs(),
         agent,
         scope.session(),
         seq - 1,

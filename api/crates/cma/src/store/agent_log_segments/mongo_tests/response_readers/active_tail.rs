@@ -368,7 +368,7 @@ async fn active_proof_rejects_bad_leaves_and_recovers_after_predecessor_publicat
     restarted.active_log_proofs = true;
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let proof = segments::capture::capture(
-        &restarted,
+        restarted.logs(),
         &current,
         &mut session,
         segments::capture::CaptureMode::Snapshot,

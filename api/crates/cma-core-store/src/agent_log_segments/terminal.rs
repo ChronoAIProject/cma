@@ -1,4 +1,6 @@
 //! Terminal Trigger first-message evidence in the original command transaction.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as DeliveryState;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
@@ -14,7 +16,7 @@ use mongodb::{
 };
 
 use super::{
-    capture::{CaptureScope, CaptureStore},
+    capture::CaptureScope,
     publication::{self, PublicationIdentity},
     read_format,
     read_observation::ReadPort as _,
@@ -107,12 +109,12 @@ pub struct Receipt {
 
 /// Fail the first message of an Agent whose command ended before its dispatch.
 // formal: core — Read the Agent and its binding, fence its owner and publish the failed first message. | MongoDB transaction, BSON and domain validation | The domain binding compares the command and the domain message records its failure. Also decided by agent_log_segments::terminal::rules::closing_writer, agent_log_segments::terminal::rules::closing_position. | agent_log_segments::terminal::rules::first_message_fails
-pub async fn project<S: CaptureStore>(
-    store: &S,
+pub async fn project<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     command: &AdmittedAgentCommand,
     at: &str,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    work: &FirstMessageWork<S>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    work: &FirstMessageWork<A>,
 ) -> Result<Option<Receipt>, TransactionLogError> {
     let mut ended = EndedCommand {
         terminal: command.status.is_terminal(),
@@ -125,7 +127,7 @@ pub async fn project<S: CaptureStore>(
     }
     let id = command.receipt.envelope.agent_id.as_str();
     let row = scope
-        .find_agent(store.agents(), doc! {"_id": id})
+        .find_agent(store.agents, doc! {"_id": id})
         .await
         .map_err(TransactionLogError::Driver)?;
     let segmented = match &row {
@@ -135,13 +137,13 @@ pub async fn project<S: CaptureStore>(
     let row = match (closing_writer(segmented), row) {
         (ClosingWriter::Segmented, Some(row)) => row,
         (ClosingWriter::Unsegmented, _) => {
-            (work.unsegmented)(store, command, scope.session()).await?;
+            (work.unsegmented)(store.application, command, scope.session()).await?;
             return Ok(None);
         }
         _ => return Ok(None),
     };
-    let current = S::Reads::read_agent(&row)?;
-    let binding = (work.binding)(store, &current, scope.session())
+    let current = P::read_agent(&row)?;
+    let binding = (work.binding)(store.application, &current, scope.session())
         .await?
         .ok_or(SandboxStoreError::Conflict)?;
     binding
@@ -156,7 +158,7 @@ pub async fn project<S: CaptureStore>(
     if !first_message_fails(ended) {
         return Ok(None);
     }
-    (work.fence_owner)(store, &current.id, scope.session()).await?;
+    (work.fence_owner)(store.application, &current.id, scope.session()).await?;
     let mut next = current.clone();
     next.conversation
         .first_message
@@ -219,11 +221,12 @@ pub async fn project<S: CaptureStore>(
 /// Absence remains unknown. This only reads the original receipt and immutable
 /// terminal command in one snapshot, including after unrelated Agent appends.
 // formal: core — Start the proof only with a receipt and the time of its commit. | Tokio | The application keeps the proof running when its caller goes away. | agent_log_segments::terminal::rules::terminal_evidence
-pub async fn reconcile<S: CaptureStore + Clone + Send + 'static>(
-    store: &S,
+pub async fn reconcile<A: Clone + Send + Sync + 'static, P: ReadPort + 'static>(
+    application: &A,
+    logs: for<'a> fn(&'a A) -> AgentLogs<'a, A, P>,
     receipt: Option<&Receipt>,
     at: Option<Timestamp>,
-    proof: TerminalProof<S>,
+    proof: TerminalProof<A>,
 ) -> Result<bool, CommandLedgerError> {
     let facts = TerminalFacts {
         receipt: receipt.is_some(),
@@ -236,29 +239,29 @@ pub async fn reconcile<S: CaptureStore + Clone + Send + 'static>(
     else {
         return Ok(false);
     };
-    let (store, receipt) = (store.clone(), receipt.clone());
+    let (application, receipt) = (application.clone(), receipt.clone());
     let TerminalProof {
         commands,
         binding,
         settle,
     } = proof;
     settle(Box::pin(async move {
-        reconcile_at(&store, &receipt, at, &commands, binding).await
+        reconcile_at(logs(&application), &receipt, at, &commands, binding).await
     }))
     .await
     .map_err(|_| CommandLedgerError::Unavailable)?
 }
 
 // formal: core — Compare the publication, the related row and the command on one snapshot. | MongoDB snapshot session and typed equality | A failed read leaves the commit unknown. Also decided by agent_log_segments::terminal::rules::read_row. | agent_log_segments::terminal::rules::terminal_evidence
-async fn reconcile_at<S: CaptureStore>(
-    store: &S,
+async fn reconcile_at<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     receipt: &Receipt,
     at: Timestamp,
     commands: &Collection<Document>,
-    prove_binding: ProveCommandBinding<S>,
+    prove_binding: ProveCommandBinding<A>,
 ) -> Result<bool, CommandLedgerError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)
@@ -306,7 +309,7 @@ async fn reconcile_at<S: CaptureStore>(
         TerminalEvidence::Corrupt => return Err(CommandLedgerError::Corrupt),
         TerminalEvidence::Open | TerminalEvidence::Unproved => return Ok(false),
     }
-    prove_binding(store, &receipt.recorded.next, &mut session)
+    prove_binding(store.application, &receipt.recorded.next, &mut session)
         .await
         .map_err(|_| CommandLedgerError::Corrupt)?;
     Ok(true)

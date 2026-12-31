@@ -55,10 +55,10 @@ async fn captured_publication_commits_and_aborts_with_caller_domain_work() {
         let mut session = transaction(&f).await;
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let captured =
-            succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+            succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
         let plan = succeeded(
             writer_commit::prepare(
-                &f.store,
+                f.store.logs(),
                 &mut scope,
                 &captured,
                 input(&f, &next, &logs, &operation),
@@ -73,7 +73,7 @@ async fn captured_publication_commits_and_aborts_with_caller_domain_work() {
             .unwrap();
         let receipt = succeeded(
             writer_commit::persist(
-                &f.store,
+                f.store.logs(),
                 &mut scope,
                 plan,
                 AggregateUpdate {
@@ -126,10 +126,11 @@ async fn captured_source_and_prepared_plan_cannot_cross_transaction_restarts() {
     let (next, logs, operation) = proposed(&f);
     let mut session = transaction(&f).await;
     let mut first = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut first).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut first).await);
     let plan = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut first,
             &captured,
             input(&f, &next, &logs, &operation),
@@ -141,7 +142,7 @@ async fn captured_source_and_prepared_plan_cannot_cross_transaction_restarts() {
     first.release().abort_transaction().await.unwrap();
     let mut later = TransactionScope::start(&mut session).await.unwrap();
     assert!(writer_commit::prepare(
-        &f.store,
+        f.store.logs(),
         &mut later,
         &captured,
         input(&f, &next, &logs, &operation),
@@ -151,7 +152,7 @@ async fn captured_source_and_prepared_plan_cannot_cross_transaction_restarts() {
     .await
     .is_err());
     assert!(writer_commit::persist(
-        &f.store,
+        f.store.logs(),
         &mut later,
         plan,
         AggregateUpdate {
@@ -181,7 +182,7 @@ async fn snapshot_source_cannot_be_promoted_into_publication_authority() {
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
     let captured = succeeded(
         capture::capture(
-            &f.store,
+            f.store.logs(),
             &f.agent,
             &mut snapshot,
             capture::CaptureMode::Snapshot,
@@ -191,7 +192,7 @@ async fn snapshot_source_cannot_be_promoted_into_publication_authority() {
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(writer_commit::prepare(
-        &f.store,
+        f.store.logs(),
         &mut scope,
         &captured,
         input(&f, &next, &logs, &operation),

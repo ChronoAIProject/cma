@@ -8,6 +8,9 @@ use super::{
     rules::stored_exactly,
     *,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reader_rules::gate_write_matched,
     agent_log_segments::{
@@ -24,20 +27,20 @@ use mongodb::{
 };
 
 // formal: core — Write one publication to the captured rows only. | BSON and MongoDB driver | Consume the permit, update the Agent and write rows, seal, head, projection, proof, evidence and receipt in this order on the caller's transaction. | agent_log_reader_rules::gate_write_matched
-pub(super) async fn persist<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    prepared: PreparedPublication<S::Identity>,
+pub(super) async fn persist<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    prepared: PreparedPublication<TransactionIdentity>,
     aggregate: AggregateUpdate,
 ) -> Result<Publication, TransactionLogError> {
     scope.require(&prepared.transaction)?;
-    if !database_matches(&prepared.database, &store.agents().namespace().db) {
+    if !database_matches(&prepared.database, &store.agents.namespace().db) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let (filter, update) = aggregate_update(&prepared, aggregate)?;
     let session = scope.session();
     let database = agent_database(store);
-    let segments = store.segments();
+    let segments = store.segments;
     if let Some(permit) = &prepared.permit {
         permit
             .consume(
@@ -48,7 +51,7 @@ pub(super) async fn persist<S: CaptureStore>(
             .await?;
     }
     let written = store
-        .agents()
+        .agents
         .update_one(filter, update)
         .session(&mut *session)
         .await
@@ -59,7 +62,7 @@ pub(super) async fn persist<S: CaptureStore>(
     // one global sequence interval and no independently durable successor/seal.
     if !prepared.batch.rows().is_empty() {
         store
-            .agent_log()
+            .agent_log
             .clone_with_type::<RawDocumentBuf>()
             .insert_many(prepared.batch.rows())
             .session(&mut *session)
@@ -144,15 +147,15 @@ pub(super) async fn persist<S: CaptureStore>(
 /// Queue every write of a validated segmented publication onto the caller's
 /// ordered multi-collection batch, preserving exact CAS filters and raw BSON log bytes.
 // formal: core — Queue the same writes in the same order only without a preparation permit. | BSON and the caller's batch | Bind the plan to its transaction and database, then queue each write once. | agent_log_segments::writer_commit::fields::queues_writes
-pub(super) fn plan_persist_writes<S: CaptureStore, B>(
-    store: &S,
-    scope: &impl CaptureScope<Identity = S::Identity>,
-    prepared: PreparedPublication<S::Identity>,
+pub(super) fn plan_persist_writes<A: Sync, P: ReadPort, B>(
+    store: AgentLogs<'_, A, P>,
+    scope: &impl CaptureScope<Identity = TransactionIdentity>,
+    prepared: PreparedPublication<TransactionIdentity>,
     aggregate: AggregateUpdate,
     writes: QueuedWrites<'_, B>,
 ) -> Result<Publication, TransactionLogError> {
     scope.require(&prepared.transaction)?;
-    let db = store.agents().namespace().db;
+    let db = store.agents.namespace().db;
     if !database_matches(&prepared.database, &db) || !queues_writes(prepared.permit.as_ref()) {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -166,9 +169,9 @@ pub(super) fn plan_persist_writes<S: CaptureStore, B>(
     } = writes;
     let rows = |name: &str| Namespace::new(&db, name);
     let (filter, fields) = aggregate_update(&prepared, aggregate)?;
-    update(batch, store.agents().namespace(), filter, fields);
+    update(batch, store.agents.namespace(), filter, fields);
     for row in prepared.batch.rows() {
-        insert_row(batch, store.agent_log().namespace(), row)?;
+        insert_row(batch, store.agent_log.namespace(), row)?;
     }
     if let Some(seal) = &prepared.plan.seal {
         insert(

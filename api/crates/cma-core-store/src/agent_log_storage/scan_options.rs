@@ -11,6 +11,10 @@ include!("scan_options_spec.rs");
 pub const PHYSICAL_AGENT_LOG_BYTES: usize =
     NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES + DELETE_RESERVE_BYTES;
 
+/// The entire bounded range plus an unexpected row fits in a single count
+/// window. MongoDB still splits large responses at its wire byte limit.
+pub const COMPLETE_SCAN_BATCH: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ScanOptions {
     pub snapshot: bool,

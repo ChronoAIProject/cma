@@ -93,4 +93,11 @@ pub fn a_total_stays_at_its_largest_value() {
     assert(small == 7 && last == u64::MAX && full == u64::MAX); // checks scan_total_rule with scan_telemetry_client::a_total_stays_at_its_largest_value in agent_log_scan_telemetry::a_scan_is_paused_timed_and_named_by_its_rules
 }
 
+fn only_a_command_proof_reads_its_whole_log_in_one_batch() {
+    let command = scan_batch(ScanCaller::CommandReconciliation, 9);
+    let admission = scan_batch(ScanCaller::CommandAdmission, 9);
+    let window = scan_batch(ScanCaller::PublicWindowPrefix, 9);
+    assert(command == Some(9u32) && admission is None && window is None); // checks scan_batch_rule with scan_telemetry_client::only_a_command_proof_reads_its_whole_log_in_one_batch in agent_log_scan_telemetry::only_a_command_proof_reads_its_whole_log_in_one_batch
+}
+
 }

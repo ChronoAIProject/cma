@@ -1252,6 +1252,8 @@ mod recovery_agent_fence;
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
 
+#[path = "boundary/agent_log_abort_order.rs"]
+mod agent_log_abort_order;
 #[path = "boundary/agent_log_adoption.rs"]
 mod agent_log_adoption;
 #[path = "boundary/agent_log_audit_command.rs"]

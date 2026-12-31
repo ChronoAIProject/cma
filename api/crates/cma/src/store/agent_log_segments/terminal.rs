@@ -41,7 +41,7 @@ pub(in crate::store) async fn project(
             })
         },
     };
-    shared::project(store, command, at, scope, &work).await
+    shared::project(store.logs(), command, at, scope, &work).await
 }
 
 // formal: no decision — Bind the commands and the Trigger binding to the proof of an uncertain commit.
@@ -59,5 +59,5 @@ pub(in crate::store) async fn reconcile(
         },
         settle: |proof| Box::pin(wait_for_reconciliation("segmented Trigger terminal", proof)),
     };
-    shared::reconcile(store, receipt, at, proof).await
+    shared::reconcile(store, MongoSandboxStore::logs, receipt, at, proof).await
 }

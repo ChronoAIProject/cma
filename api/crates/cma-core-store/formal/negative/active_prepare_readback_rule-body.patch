@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/active_proof/prepare_command_rules.rs
 +++ b/src/agent_log_segments/active_proof/prepare_command_rules.rs
-@@ -18,3 +18,3 @@
-         disposition,
--        CommitDisposition::Committed | CommitDisposition::Unknown
-+        CommitDisposition::Committed
+@@ -12,3 +12,3 @@
+         outcome,
+-        CommitResolution::Committed | CommitResolution::Unknown(_)
++        CommitResolution::Committed
      )

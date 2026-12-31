@@ -1,5 +1,6 @@
 //! Exact receipt reconciliation in one majority-visible snapshot. A read can
 //! prove Recorded, never KnownAbort. Missing/unavailable evidence stays Unknown.
+use crate::agent_log_segments::log_store::AgentLogs;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{doc, Binary, Document},
@@ -10,7 +11,6 @@ use mongodb::{
 use super::{
     capture::CaptureScope,
     corrupt, digest,
-    log_store::SegmentLogStore,
     publication::{Publication, PublicationIdentity},
     read_format,
     read_observation::ReadPort,
@@ -35,8 +35,8 @@ use rules::{attempted_row, recorded_time, retained_rows, retained_source, rows_s
 /// the caller before acknowledging its external effect/checkpoint.
 /// The caller supplies a snapshot session; this helper neither retries nor writes.
 // formal: no decision — Observe the duration and result of the reconciliation on the caller's snapshot.
-pub async fn reconcile<S: SegmentLogStore>(
-    store: &S,
+pub async fn reconcile<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
     expected: &Agent,
     logs: &[AgentLogEntry],
@@ -53,8 +53,8 @@ pub async fn reconcile<S: SegmentLogStore>(
 }
 
 // formal: no decision — Reconcile inside the caller's transaction.
-pub async fn reconcile_transaction<S: SegmentLogStore>(
-    store: &S,
+pub async fn reconcile_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
     expected: &Agent,
     logs: &[AgentLogEntry],
@@ -68,8 +68,8 @@ pub async fn reconcile_transaction<S: SegmentLogStore>(
 }
 
 // formal: no decision — Reconcile inside the caller's exclusive transaction.
-pub async fn reconcile_scoped<S: SegmentLogStore>(
-    store: &S,
+pub async fn reconcile_scoped<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
     expected: &Agent,
     logs: &[AgentLogEntry],
@@ -80,8 +80,8 @@ pub async fn reconcile_scoped<S: SegmentLogStore>(
 }
 
 // formal: core — Record an attempt only when its receipt, head and every original row are stored. | BSON and MongoDB driver | Read the receipt first, then the Agent, the head and the exact range on the same session. | agent_log_segments::writer_readback::rules::attempted_row
-async fn reconcile_mode<S: SegmentLogStore>(
-    store: &S,
+async fn reconcile_mode<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     operation: &PublicationIdentity,
     expected: &Agent,
     logs: &[AgentLogEntry],
@@ -90,7 +90,7 @@ async fn reconcile_mode<S: SegmentLogStore>(
     snapshot: bool,
 ) -> Result<Outcome, SandboxStoreError> {
     let Some(receipt) = storage::attempted_receipt(
-        &store.segments().publications,
+        &store.segments.publications,
         operation,
         expected,
         logs,
@@ -102,7 +102,7 @@ async fn reconcile_mode<S: SegmentLogStore>(
     else {
         return Ok(Outcome::Unknown);
     };
-    let query = store.agents().find_one(doc! {"_id":expected.id.as_str()});
+    let query = store.agents.find_one(doc! {"_id":expected.id.as_str()});
     let query = if snapshot {
         query.read_concern(ReadConcern::snapshot())
     } else {
@@ -116,7 +116,7 @@ async fn reconcile_mode<S: SegmentLogStore>(
     if reads_legacy(read_format(&row)?.as_ref()) {
         return Err(corrupt());
     }
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     let head = read_head(store, &row, session, snapshot)
         .await
         .map_err(publication_error)?;
@@ -151,8 +151,8 @@ async fn reconcile_mode<S: SegmentLogStore>(
 /// Verify a publication retained by an immutable domain receipt. The domain
 /// adapter validates its request identity and expected event kinds separately.
 // formal: core — Return the original rows of a retained publication of exactly this Agent. | BSON and MongoDB driver | Bind the receipt to the current head before its range is read on the same session. | agent_log_segments::writer_readback::rules::retained_source
-pub async fn retained<S: SegmentLogStore>(
-    store: &S,
+pub async fn retained<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Publication,
     current: &Agent,
     row: &Document,
@@ -162,7 +162,7 @@ pub async fn retained<S: SegmentLogStore>(
     expected.validate()?;
     if reads_legacy(read_format(row)?.as_ref())
         || !retained_source(
-            &S::Reads::read_agent(row)?,
+            &P::read_agent(row)?,
             current,
             <Agent as PartialEq>::eq,
             (&expected.agent_id, current.id.as_str()),
@@ -171,7 +171,7 @@ pub async fn retained<S: SegmentLogStore>(
     {
         return Err(corrupt().into());
     }
-    storage::require_retained_receipt(&store.segments().publications, expected, session, snapshot)
+    storage::require_retained_receipt(&store.segments.publications, expected, session, snapshot)
         .await?;
     let head = read_head(store, row, session, snapshot).await?;
     verify_head(store, expected, current, &head, session, snapshot).await?;
@@ -203,8 +203,8 @@ pub async fn retained<S: SegmentLogStore>(
 }
 
 // formal: no decision — Supply the original seal collection to the receipt check.
-async fn verify_head<S: SegmentLogStore>(
-    store: &S,
+async fn verify_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     receipt: &Publication,
     current: &Agent,
     head: &Head,
@@ -212,7 +212,7 @@ async fn verify_head<S: SegmentLogStore>(
     snapshot: bool,
 ) -> Result<(), SandboxStoreError> {
     storage::verify_head(
-        &store.segments().seals,
+        &store.segments.seals,
         receipt,
         current,
         head,

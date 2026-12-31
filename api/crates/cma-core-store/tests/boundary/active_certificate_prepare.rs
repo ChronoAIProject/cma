@@ -570,13 +570,13 @@ async fn tail_scan_checks_every_original_bson_row_and_completion() {
 
 #[test]
 fn active_preparation_reads_back_only_success_or_unknown() {
-    use cma_core_store::agent_log_segments::active_proof::prepare_command::rules::{
-        permits_readback, CommitDisposition,
-    };
+    use cma_core_store::agent_log_segments::active_proof::prepare_command::rules::permits_readback;
+    use cma_kit_mongo::transactions::CommitResolution;
 
-    assert!(permits_readback(CommitDisposition::Committed));
-    assert!(permits_readback(CommitDisposition::Unknown));
-    assert!(!permits_readback(CommitDisposition::Refused));
+    assert!(permits_readback::<()>(&CommitResolution::Committed));
+    assert!(permits_readback(&CommitResolution::Unknown(())));
+    assert!(!permits_readback(&CommitResolution::Retry(())));
+    assert!(!permits_readback(&CommitResolution::Failed(())));
 }
 
 #[test]

@@ -4,8 +4,9 @@ use super::{
     rules::{charge_row, compatibility_rows, CompatibilityRows},
     transaction_error,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::{
-    log_store::SegmentLogStore,
     reads::{certified::visit_range, LogRange},
     Head, MAX_ENTRIES,
 };
@@ -18,8 +19,8 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 /// Paging the underlying query cannot remove this vector's total memory bound.
 /// Large-history response and transcript consumers must use their page ports.
 // formal: core — Refuse a compatibility answer that cannot fit before its rows are read. | JSON serialization and MongoDB driver | Check the captured tail and seal also for an empty request, and charge the encoded rows in order. | agent_log_reads::rules::compatibility_rows
-pub(super) async fn read_compatibility_window<S: SegmentLogStore>(
-    store: &S,
+pub(super) async fn read_compatibility_window<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &ReadHead,
     segmented: &Head,
     after: u64,

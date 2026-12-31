@@ -5,11 +5,12 @@ use super::{
     driver,
     rules::{attempt_clear, next_fence, StoredFence, ATTEMPT_FENCE, ATTEMPT_FIELD},
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::{
     agent_log_reader_rules::gate_write_matched,
     agent_log_segments::{
         capture::CaptureScope,
-        log_store::SegmentLogStore,
         publication::{self, PublicationIdentity},
         TransactionLogError,
     },
@@ -28,12 +29,12 @@ use mongodb::{
 };
 
 // formal: core — Refuse a new attempt while an earlier one is stored for this Agent. | MongoDB driver | Read the attempt field with majority read concern. | agent_log_segments::keyed::rules::attempt_clear
-pub async fn ensure_clear<S: SegmentLogStore>(
-    store: &S,
+pub async fn ensure_clear<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
 ) -> Result<(), SandboxStoreError> {
     let pending = store
-        .agents()
+        .agents
         .find_one(doc! {"_id":id.as_str(),ATTEMPT_FIELD:{"$exists":true}})
         .projection(doc! {"_id":1})
         .read_concern(ReadConcern::majority())
@@ -64,14 +65,14 @@ pub struct Claim {
 
 impl Claim {
     // formal: core — Store one attempt under the next fence of the exact source Agent. | BSON and MongoDB driver | Read the majority fence and write the attempt only where source, fence and absence still match. | agent_log_segments::keyed::rules::next_fence
-    pub async fn acquire<S: SegmentLogStore>(
-        store: &S,
+    pub async fn acquire<A: Sync, P: ReadPort>(
+        store: AgentLogs<'_, A, P>,
         current: &Agent,
         operation: &PublicationIdentity,
         entry: &AgentLogEntry,
     ) -> Result<Self, SandboxStoreError> {
         let source = store
-            .agents()
+            .agents
             .find_one(doc! {"_id":current.id.as_str()})
             .projection(doc! {ATTEMPT_FENCE:1})
             .read_concern(ReadConcern::majority())
@@ -112,7 +113,7 @@ impl Claim {
         };
         let attempt = doc! {"$set":{ATTEMPT_FIELD:&claim.record,ATTEMPT_FENCE:fence}};
         let result = store
-            .agents()
+            .agents
             .update_one(source, attempt)
             .write_concern(WriteConcern::majority())
             .await
@@ -136,9 +137,9 @@ impl Claim {
     /// This write shares the publication transaction. Abort restores the claim;
     /// a lost commit reply leaves either the claim or the completion receipt.
     // formal: core — Remove exactly this attempt with the publication. | MongoDB driver | Check the current work authority, write on the caller's transaction and require one matched row. | agent_log_reader_rules::gate_write_matched
-    pub async fn consume<S: SegmentLogStore>(
+    pub async fn consume<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
+        store: AgentLogs<'_, A, P>,
         scope: &mut impl CaptureScope,
     ) -> Result<(), TransactionLogError> {
         // Expired work authority refuses this write as it refuses every write of the transaction.
@@ -146,7 +147,7 @@ impl Claim {
             .map_err(|error| TransactionLogError::Driver(mongodb::error::Error::custom(error)))?;
         let (filter, update) = self.removal();
         let result = store
-            .agents()
+            .agents
             .update_one(filter, update)
             .session(scope.session())
             .await
@@ -159,13 +160,13 @@ impl Claim {
 
     /// Called only before any commit was sent or after a positive KnownAbort.
     // formal: core — Remove exactly this attempt after a known abort. | MongoDB driver | Write with majority acknowledgement and require one matched row. | agent_log_reader_rules::gate_write_matched
-    pub async fn release_known_abort<S: SegmentLogStore>(
+    pub async fn release_known_abort<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
+        store: AgentLogs<'_, A, P>,
     ) -> Result<(), SandboxStoreError> {
         let (filter, update) = self.removal();
         let result = store
-            .agents()
+            .agents
             .update_one(filter, update)
             .write_concern(WriteConcern::majority())
             .await

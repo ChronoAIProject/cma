@@ -3,6 +3,9 @@ use super::{
     rules::{head_limit, reads_latest, tail_limit, uses_certificate, CaptureLimit, StorageLimits},
     *,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::agent_log_segments::{
     capture_tail, preview_budget::MAX_SOURCE_BYTES, MAX_BYTES, MAX_ENTRIES,
 };
@@ -20,30 +23,30 @@ pub(super) struct PrefetchedFields {
 }
 
 // formal: no decision — Read the source without prefetched rows.
-pub(super) async fn read<S: CaptureStore>(
-    store: &S,
+pub(super) async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    context: SourceContext<S::Identity>,
+    context: SourceContext<TransactionIdentity>,
     snapshot: bool,
-    limits: ReadBudget<'_, S::Reads>,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+    limits: ReadBudget<'_, P>,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     read_with(store, agent, row, session, context, snapshot, limits, None).await
 }
 
 // formal: core — Read the Head, projection, preceding seal and rows of one segmented source in this order. | BSON and MongoDB driver | Take every bound from head_limit and tail_limit, use a prefetched row in place of its read, and scan the rows when no certificate matches. | agent_log_segments::capture::rules::uses_certificate
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn read_with<S: CaptureStore>(
-    store: &S,
+pub(super) async fn read_with<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    context: SourceContext<S::Identity>,
+    context: SourceContext<TransactionIdentity>,
     snapshot: bool,
-    limits: ReadBudget<'_, S::Reads>,
+    limits: ReadBudget<'_, P>,
     prefetched: Option<PrefetchedFields>,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     let database = log_database(store);
     let (kind, mut budget) = match limits {
         ReadBudget::Standard => (CaptureLimit::Standard, None),
@@ -58,9 +61,9 @@ pub(super) async fn read_with<S: CaptureStore>(
         ),
         None => (None, None, None),
     };
-    let head = metadata::read_head_inner::<S::Reads>(
+    let head = metadata::read_head_inner::<P>(
         &database,
-        Some(store.source_key_index()),
+        Some(store.source_key_index),
         row,
         session,
         snapshot,
@@ -74,7 +77,7 @@ pub(super) async fn read_with<S: CaptureStore>(
     }
     let projection = match prefetched_projection {
         Some(stored) => {
-            projection::validate_projection::<S::Reads>(stored.ok_or_else(corrupt)?, agent, &head)?
+            projection::validate_projection::<P>(stored.ok_or_else(corrupt)?, agent, &head)?
         }
         None => {
             projection::stored::read_budgeted(store, agent, &head, session, budget.as_deref_mut())
@@ -82,7 +85,7 @@ pub(super) async fn read_with<S: CaptureStore>(
         }
     };
     if let Some(ordinal) = preceding_ordinal(head.active_ordinal) {
-        metadata::seal_at_from::<S::Reads>(
+        metadata::seal_at_from::<P>(
             &database,
             &head,
             ordinal,
@@ -93,7 +96,7 @@ pub(super) async fn read_with<S: CaptureStore>(
         .await?
         .precedes(&head)?;
     }
-    let leaves = if uses_certificate(kind, store.active_log_proofs()) {
+    let leaves = if uses_certificate(kind, store.active_log_proofs) {
         match prefetched_active_proof {
             Some(stored) => active_proof::decode_optional(stored, &head, agent.revision)?,
             None => {
@@ -105,9 +108,9 @@ pub(super) async fn read_with<S: CaptureStore>(
     };
     let (latest_entry, leaves) = match leaves {
         Some(leaves) if reads_latest(agent.conversation.last_seq) => {
-            let latest = capture_tail::latest::<S::Reads>(
+            let latest = capture_tail::latest::<P>(
                 &database,
-                store.agent_log(),
+                store.agent_log,
                 agent,
                 &head,
                 &leaves,
@@ -125,9 +128,9 @@ pub(super) async fn read_with<S: CaptureStore>(
                 bytes: MAX_BYTES,
                 preview_bytes: MAX_SOURCE_BYTES as i64,
             };
-            let tail = capture_tail::scan::<S::Reads>(
+            let tail = capture_tail::scan::<P>(
                 &database,
-                store.agent_log(),
+                store.agent_log,
                 agent,
                 &head,
                 tail_limit(kind, head.active_count, storage),

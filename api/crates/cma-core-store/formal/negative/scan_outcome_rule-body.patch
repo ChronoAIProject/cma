@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/scan_telemetry/rules.rs
 +++ b/src/agent_log_storage/scan_telemetry/rules.rs
-@@ -189,3 +189,3 @@
+@@ -258,3 +258,3 @@
          OutcomeLabel {
 -            index: 0,
 +            index: 1,

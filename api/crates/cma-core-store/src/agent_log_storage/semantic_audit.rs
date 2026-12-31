@@ -1,6 +1,10 @@
 //! Full semantic audits must revoke a disproved, previously trusted checkpoint.
 use super::{metadata::history_identity, parse_integrity};
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::TransactionLogError;
+use crate::agent_log_storage::legacy_proof::quarantine_row;
+use crate::transaction_terminal::GuardedTerminal as _;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry};
 use mongodb::{
@@ -13,18 +17,9 @@ use mongodb::{
 pub mod rules;
 use rules::{AuditRow, AuditStep, AuditedAgent, PriorCheckpoint};
 
-pub trait SemanticAuditTerminal: Sync {
-    fn abort<'a>(&'a self, session: &'a mut ClientSession) -> BoxFuture<'a, ()>;
-    fn quarantine<'a>(
-        &'a self,
-        row: &'a Document,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
-}
-
 // formal: core — Validate retention and invalidate only previously trusted evidence. | MongoDB driver, BSON and Layer 2 checkpoints | Read the row only for an invalid fold, supply the stored checkpoint and both Layer 2 verdicts, and abort before the write that quarantines the exact row. | agent_log_storage::semantic_audit::rules::audit_step
-pub async fn audit_observed(
-    agents: &Collection<Document>,
-    terminal: &impl SemanticAuditTerminal,
+pub async fn audit_observed<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     entries: &[AgentLogEntry],
     session: &mut ClientSession,
@@ -38,7 +33,8 @@ pub async fn audit_observed(
         AuditRow::Unneeded => return Ok(checkpoint),
         AuditRow::Observed(row) => row,
         AuditRow::LookUp => {
-            fetched = agents
+            fetched = store
+                .agents
                 .find_one(doc! { "_id": agent.id.as_str() })
                 .session(&mut *session)
                 .await
@@ -63,8 +59,8 @@ pub async fn audit_observed(
         let retained = AgentLogCheckpoint::validate_retained_semantics(agent, entries);
         let step = rules::audit_step(checkpoint.valid, prior, current, Some(retained.is_ok()));
         if let (AuditStep::Quarantine, Err(corruption)) = (step, retained) {
-            terminal.abort(session).await;
-            terminal.quarantine(row).await?;
+            let _ = session.abort_guarded().await;
+            quarantine_row(store, row).await?;
             return Err(corruption.into());
         }
     }

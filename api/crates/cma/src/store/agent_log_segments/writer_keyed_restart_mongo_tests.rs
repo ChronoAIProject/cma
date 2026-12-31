@@ -118,7 +118,7 @@ async fn unknown_without_receipt_survives_restart_and_later_head_without_replan(
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let prepared = f.prepared(&mut scope, None).await;
     let aggregate = update(&f);
-    succeeded(persist(&f.store, &mut scope, prepared, aggregate).await);
+    succeeded(persist(f.store.logs(), &mut scope, prepared, aggregate).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,
         CommitOutcome::Committed

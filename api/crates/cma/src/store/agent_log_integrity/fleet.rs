@@ -141,7 +141,7 @@ impl MongoSandboxStore {
                     .snapshot(true)
                     .await
                     .map_err(|_| ())?;
-                let (agent, trusted) = read::read_proven_agent(self, id, &mut session)
+                let (agent, trusted) = read::read_proven_agent(self.logs(), id, &mut session)
                     .await
                     .map_err(|_| ())?
                     .ok_or(())?;

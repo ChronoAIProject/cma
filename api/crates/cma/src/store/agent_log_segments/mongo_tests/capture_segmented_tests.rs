@@ -22,7 +22,7 @@ async fn segmented_capture_scans_active_once_and_points_scale_with_requested_sou
         let mut session = client.start_session().snapshot(true).await.unwrap();
         let started = std::time::Instant::now();
         let consumed = crate::store::mongo_read_telemetry::isolated_test(async {
-            let proof = capture(&store, &agent, &mut session, CaptureMode::Snapshot)
+            let proof = capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
                 .await
                 .unwrap();
             assert_eq!(proof.format(), CapturedFormat::Segmented);
@@ -32,7 +32,7 @@ async fn segmented_capture_scans_active_once_and_points_scale_with_requested_sou
             assert_eq!(proof.max_retired_generation(), 0);
             assert_eq!(
                 points(
-                    &store,
+                    store.logs(),
                     &proof,
                     &[1, 2, agent.conversation.last_seq],
                     &mut session,
@@ -74,19 +74,19 @@ async fn segmented_transaction_capture_requires_projection_and_binds_original_po
     let (agent, entries) = segmented_with_width(&store, 2, 2, 0).await;
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(capture_transaction(&store, &agent, &mut scope)
+    assert!(capture_transaction(store.logs(), &agent, &mut scope)
         .await
         .is_err());
     scope.release().abort_transaction().await.unwrap();
     certify(&store, &agent, &entries).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let proof = capture_transaction(&store, &agent, &mut scope)
+    let proof = capture_transaction(store.logs(), &agent, &mut scope)
         .await
         .unwrap();
     assert!(proof.active_leaf_digests().bytes.is_empty());
     assert_eq!(proof.latest_entry(), entries.last());
     assert_eq!(
-        points_transaction(&store, &proof, &[1, 3, 4], &mut scope)
+        points_transaction(store.logs(), &proof, &[1, 3, 4], &mut scope)
             .await
             .unwrap(),
         vec![entries[0].clone(), entries[2].clone(), entries[3].clone()]
@@ -99,7 +99,7 @@ async fn segmented_transaction_capture_requires_projection_and_binds_original_po
         )
         .await
         .unwrap();
-    assert!(points_transaction(&store, &proof, &[1], &mut scope)
+    assert!(points_transaction(store.logs(), &proof, &[1], &mut scope)
         .await
         .is_err());
     scope.release().abort_transaction().await.unwrap();
@@ -113,9 +113,11 @@ async fn segmented_transaction_capture_requires_projection_and_binds_original_po
         .await
         .unwrap();
     let mut session = client.start_session().snapshot(true).await.unwrap();
-    assert!(capture(&store, &agent, &mut session, CaptureMode::Snapshot)
-        .await
-        .is_err());
+    assert!(
+        capture(store.logs(), &agent, &mut session, CaptureMode::Snapshot)
+            .await
+            .is_err()
+    );
     drop(session);
     db.drop().await.unwrap();
 }

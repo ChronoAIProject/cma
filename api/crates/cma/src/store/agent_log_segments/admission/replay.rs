@@ -47,7 +47,12 @@ pub(in crate::store) async fn require(
         return Err(SandboxStoreError::Conflict.into());
     }
     let entries = Box::pin(writer_reconcile::retained(
-        store, &expected, agent, row, session, snapshot,
+        store.logs(),
+        &expected,
+        agent,
+        row,
+        session,
+        snapshot,
     ))
     .await?;
     if entries.iter().any(|entry| {

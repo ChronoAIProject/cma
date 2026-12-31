@@ -75,9 +75,10 @@ async fn real_capture_rollover_requires_finite_admission_and_survives_gate_close
     let (next, logs, operation) = proposed(&f);
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
     assert!(writer_commit::prepare(
-        &f.store,
+        f.store.logs(),
         &mut scope,
         &captured,
         input(&f, &next, &logs, &operation),
@@ -91,10 +92,11 @@ async fn real_capture_rollover_requires_finite_admission_and_survives_gate_close
 
     let accepted = admitted_then_closed(&f, &operation).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
     let plan = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             &captured,
             input(&f, &next, &logs, &operation),
@@ -105,7 +107,7 @@ async fn real_capture_rollover_requires_finite_admission_and_survives_gate_close
     );
     let receipt = succeeded(
         writer_commit::persist(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             plan,
             AggregateUpdate {
@@ -137,7 +139,7 @@ async fn real_capture_rollover_requires_finite_admission_and_survives_gate_close
     let mut snapshot = f.client.start_session().snapshot(true).await.unwrap();
     assert!(matches!(
         writer_reconcile::reconcile(
-            &f.store,
+            f.store.logs(),
             &operation,
             &next,
             &logs,
@@ -163,11 +165,13 @@ async fn same_source_competing_captured_publications_commit_exactly_once() {
     let mut session_b = transaction(&f).await;
     let mut first = TransactionScope::start(&mut session_a).await.unwrap();
     let mut second = TransactionScope::start(&mut session_b).await.unwrap();
-    let captured_a = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut first).await);
-    let captured_b = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut second).await);
+    let captured_a =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut first).await);
+    let captured_b =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut second).await);
     let plan_a = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut first,
             &captured_a,
             input(&f, &next, &logs, &first_operation),
@@ -178,7 +182,7 @@ async fn same_source_competing_captured_publications_commit_exactly_once() {
     );
     let plan_b = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut second,
             &captured_b,
             input(&f, &next, &logs, &second_operation),
@@ -189,7 +193,7 @@ async fn same_source_competing_captured_publications_commit_exactly_once() {
     );
     succeeded(
         writer_commit::persist(
-            &f.store,
+            f.store.logs(),
             &mut first,
             plan_a,
             AggregateUpdate {
@@ -204,7 +208,7 @@ async fn same_source_competing_captured_publications_commit_exactly_once() {
         CommitOutcome::Committed
     ));
     assert!(writer_commit::persist(
-        &f.store,
+        f.store.logs(),
         &mut second,
         plan_b,
         AggregateUpdate {
@@ -269,11 +273,13 @@ async fn different_agents_publish_in_one_database_without_sharing_a_head_fence()
     let mut session_b = transaction(&b).await;
     let mut scope_a = TransactionScope::start(&mut session_a).await.unwrap();
     let mut scope_b = TransactionScope::start(&mut session_b).await.unwrap();
-    let source_a = succeeded(capture::capture_transaction(&a.store, &a.agent, &mut scope_a).await);
-    let source_b = succeeded(capture::capture_transaction(&b.store, &b.agent, &mut scope_b).await);
+    let source_a =
+        succeeded(capture::capture_transaction(a.store.logs(), &a.agent, &mut scope_a).await);
+    let source_b =
+        succeeded(capture::capture_transaction(b.store.logs(), &b.agent, &mut scope_b).await);
     let plan_a = succeeded(
         writer_commit::prepare(
-            &a.store,
+            a.store.logs(),
             &mut scope_a,
             &source_a,
             input(&a, &next_a, &logs_a, &op_a),
@@ -284,7 +290,7 @@ async fn different_agents_publish_in_one_database_without_sharing_a_head_fence()
     );
     let plan_b = succeeded(
         writer_commit::prepare(
-            &b.store,
+            b.store.logs(),
             &mut scope_b,
             &source_b,
             input(&b, &next_b, &logs_b, &op_b),
@@ -295,7 +301,7 @@ async fn different_agents_publish_in_one_database_without_sharing_a_head_fence()
     );
     succeeded(
         writer_commit::persist(
-            &a.store,
+            a.store.logs(),
             &mut scope_a,
             plan_a,
             AggregateUpdate {
@@ -307,7 +313,7 @@ async fn different_agents_publish_in_one_database_without_sharing_a_head_fence()
     );
     succeeded(
         writer_commit::persist(
-            &b.store,
+            b.store.logs(),
             &mut scope_b,
             plan_b,
             AggregateUpdate {

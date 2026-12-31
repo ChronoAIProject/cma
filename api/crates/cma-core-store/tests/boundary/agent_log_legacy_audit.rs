@@ -1,11 +1,10 @@
-use super::agent_log_legacy_proof::{agent_at, UnansweredStore};
+use super::{
+    agent_log_legacy_proof::{agent_at, steps, LentStore},
+    played_server::refused,
+};
 use cma_core_store::{
     agent_log_codec::log_document,
-    agent_log_segments::{
-        active_proof::prepare_command::{rules::CommitDisposition, PrepareTransaction},
-        log_store::SegmentLogStore,
-        TransactionLogError,
-    },
+    agent_log_segments::TransactionLogError,
     agent_log_storage::{
         inactivity::{
             audit::{rules::*, *},
@@ -15,66 +14,43 @@ use cma_core_store::{
         INTEGRITY_FIELD,
     },
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::{AgentId, WorkspaceId},
-    sandbox::{
-        store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, SandboxAgentLogActivity,
-    },
+    sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind},
 };
-use mongodb::{
-    bson::{doc, Document, RawDocumentBuf},
-    ClientSession,
-};
+use mongodb::bson::{doc, RawDocumentBuf};
 
-impl PrepareTransaction for UnansweredStore {
-    fn start<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, mongodb::error::Result<()>> {
-        Box::pin(async {
-            self.effect("start");
-            Ok(())
-        })
-    }
-    fn abort<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        Box::pin(async { self.effect("abort") })
-    }
-    fn commit<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, CommitDisposition> {
-        Box::pin(async { unreachable!("an unanswered Agent read comes first") })
-    }
-}
-
-impl DormantLogStore for UnansweredStore {
-    fn transaction(&self) -> &dyn PrepareTransaction {
-        self
-    }
-    fn envelope_filter(_: &Agent, _: &Document) -> Result<Document, SandboxStoreError> {
-        unreachable!("an unanswered Agent read comes first")
-    }
-    fn activity(_: &Document, _: &Agent, _: &AgentLogEntry) -> SandboxAgentLogActivity {
-        unreachable!("an unanswered Agent read comes first")
-    }
-}
+/// The recovery fence of an unchanged Agent, as the application names it.
+const UNCHANGED: EnvelopeFilter = |agent, _| Ok(doc! { "_id": agent.id.as_str() });
 
 #[tokio::test]
 async fn a_refused_page_aborts_its_transaction() {
-    let store = UnansweredStore::new(true).await;
     let agent = agent_at(4);
-    let advanced = advance(&store, &agent).await;
+    let (store, server) = LentStore::played(true).await;
+    server.lock().unwrap().find("agents", refused());
+    let advanced = advance(store.logs(), &agent, UNCHANGED).await;
     assert!(matches!(advanced, Err(TransactionLogError::Driver(_))));
-    assert_eq!(store.effects(), ["start", "abort"]);
+    assert_eq!(
+        steps(&server),
+        ["aggregate in", "find agents in", "abortTransaction in"]
+    );
 
-    let mut session = store.client().start_session().await.unwrap();
+    let store = LentStore::new(true).await;
+    let mut session = store.session().await;
     let mut left = 100;
-    let proof = current(&store, &agent, &mut left, &mut session).await;
+    let proof = current(store.logs(), &agent, &mut left, &mut session, |_, _, _| {
+        unreachable!("no head is read")
+    })
+    .await;
     assert!(matches!(proof, Err(TransactionLogError::Driver(_))));
-    let size = point_size(&store, &agent, 1, &mut session).await;
+    let size = point_size(store.logs(), &agent, 1, &mut session).await;
     assert!(matches!(size, Err(TransactionLogError::Driver(_))));
-    let sizes = page_sizes(&store, &agent, Some(u64::MAX), &mut session).await;
+    let sizes = page_sizes(store.logs(), &agent, Some(u64::MAX), &mut session).await;
     assert!(matches!(
         sizes,
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
     ));
     assert_eq!(left, 100);
-    assert!(store.effects().is_empty());
 }
 
 #[test]

@@ -108,7 +108,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         .settle_runtime_loss_budget(store, current, change, &request.observed_at)
         .await?;
     let recorded = writer_commit::publish_captured(
-        store,
+        store.logs(),
         scope,
         source,
         PublicationInput {

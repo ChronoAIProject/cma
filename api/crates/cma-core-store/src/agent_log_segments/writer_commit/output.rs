@@ -6,6 +6,9 @@ use super::{
     },
     *,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_segments::{
         corrupt,
@@ -24,15 +27,15 @@ use std::collections::BTreeMap;
 type Originals = BTreeMap<String, Option<Document>>;
 
 // formal: core — Follow the output of a batch from the stored index and write each change once. | BSON, output index and BTreeMap | Read each original row at most once on the caller's transaction and fold the entries in order. | agent_log_segments::writer_commit::output_rules::opens_output_row
-pub(super) async fn plan<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    captured: &CapturedLog<S::Identity>,
+pub(super) async fn plan<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    captured: &CapturedLog<TransactionIdentity>,
     before: &Head,
     after: &Head,
     logs: &[AgentLogEntry],
 ) -> Result<Vec<planning::EvidenceWrite>, TransactionLogError> {
-    let evidence = &store.segments().evidence;
+    let evidence = &store.segments.evidence;
     let mut cache = Originals::new();
     let mut writes = BTreeMap::<String, planning::EvidenceWrite>::new();
     let mut index = if let Some(turn) = captured.projection().latest_turn {

@@ -3,9 +3,10 @@ use super::{
     domain, driver,
     rules::{checks_index, prepared_source, PreparedSource},
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::{
     agent_log_segments::{
-        capture::CaptureStore,
         log_store::agent_database,
         publication::PublicationIdentity,
         source_keys,
@@ -24,8 +25,8 @@ use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::bson::DateTime;
 
 // formal: core — Stage a source only under the permit of its own admission. | MongoDB driver | Check the index, then admit and claim in one guarded transaction before staging starts. | agent_log_segments::keyed::rules::prepared_source
-pub async fn prepare<S: CaptureStore>(
-    store: &S,
+pub async fn prepare<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     operation: &PublicationIdentity,
     kind: Option<AdmissionKind>,
@@ -35,11 +36,11 @@ pub async fn prepare<S: CaptureStore>(
     };
     let database = agent_database(store);
     if checks_index(kind) {
-        source_keys::require_index::<S::Reads>(&database, None)
+        source_keys::require_index::<P>(&database, None)
             .await
             .map_err(domain)?;
     }
-    let mut session = store.client().start_session().await.map_err(driver)?;
+    let mut session = store.client.start_session().await.map_err(driver)?;
     start_transaction(&mut session).await.map_err(driver)?;
     let result = async {
         let admission = writer_admission::admit_publication(

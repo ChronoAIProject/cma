@@ -1,16 +1,16 @@
 //! Baseline for paired fixtures; production always validates shared metadata.
 use super::{LogReadIntegrity, ReadHead};
-use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::agent_log_segments::StoreLogs;
 use layer2_core::{sandbox::store::SandboxStoreError, AgentId};
 use mongodb::ClientSession;
 
 pub(in crate::store) struct LegacyIntegrity;
 
 #[async_trait::async_trait]
-impl LogReadIntegrity<MongoSandboxStore> for LegacyIntegrity {
+impl<'s> LogReadIntegrity<StoreLogs<'s>> for LegacyIntegrity {
     async fn read_head(
         &self,
-        store: &MongoSandboxStore,
+        store: &StoreLogs<'s>,
         agent_id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<ReadHead>, SandboxStoreError> {

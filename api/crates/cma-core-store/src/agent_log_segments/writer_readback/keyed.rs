@@ -1,32 +1,34 @@
 //! Exact single-entry replay after process restart or later head advancement.
 use super::*;
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use layer2_core::{sandbox::AgentLogKind, AgentId};
 
 // formal: core — Replay one recorded entry only for its original request. | BSON and MongoDB driver | Read the receipt, the head and the single row in one snapshot session. | agent_log_segments::writer_reconcile::rules::keyed_request_matches
-pub async fn replay<S: SegmentLogStore>(
-    store: &S,
+pub async fn replay<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     operation: &PublicationIdentity,
     kind: &AgentLogKind,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     operation.validate()?;
     let mut snapshot = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .await
         .map_err(driver)?;
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id":id.as_str()})
         .read_concern(ReadConcern::snapshot())
         .session(&mut snapshot)
         .await
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     let Some(receipt) = storage::keyed::read_receipt(
-        &store.segments().publications,
+        &store.segments.publications,
         id,
         &current,
         operation,

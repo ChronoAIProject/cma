@@ -1,4 +1,5 @@
 //! Fenced scrub: snapshot source, bounded staged writes, resumable promotion.
+use crate::transaction_terminal::publication::commit_transaction;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
 use mongodb::{
     bson::{self, doc, Binary, Document},
@@ -7,8 +8,8 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    active_proof::prepare_command::PrepareTransaction, corrupt, digest, read_observation::ReadPort,
-    Head, AUDITS, EVIDENCE, HEADS, MAX_BYTES, MAX_ENTRIES,
+    corrupt, digest, read_observation::ReadPort, Head, AUDITS, EVIDENCE, HEADS, MAX_BYTES,
+    MAX_ENTRIES,
 };
 use cma_kit_mongo::majority_collection;
 
@@ -116,11 +117,8 @@ fn id(agent: &str, audit: &str) -> String {
 }
 
 // formal: core — Report success only for an acknowledged commit. | MongoDB transaction | Commit once on the caller's session and otherwise ask for a resume under the same audit ID. | agent_log_segments::audit::rules::commit_confirmed
-async fn commit(
-    transaction: &impl PrepareTransaction,
-    session: &mut ClientSession,
-) -> Result<(), SandboxStoreError> {
-    if commit_confirmed(transaction.commit(session).await) {
+async fn commit(session: &mut ClientSession) -> Result<(), SandboxStoreError> {
+    if commit_confirmed(&commit_transaction(session).await) {
         Ok(())
     } else {
         Err(SandboxStoreError::Unavailable(
@@ -138,21 +136,19 @@ pub async fn run_unit<P: ReadPort>(
     agent: &str,
     audit: &str,
     cancel: bool,
-    transaction: &impl PrepareTransaction,
 ) -> Result<String, SandboxStoreError> {
-    let mut progress =
-        progress::claim::<P>(client, database, agent, audit, cancel, transaction).await?;
+    let mut progress = progress::claim::<P>(client, database, agent, audit, cancel).await?;
     let start = unit_start(
         progress.running(),
         matches!(progress.stage, Some(Stage::Promoting { .. })),
     );
     let collected = match start {
         UnitStart::Settled => return Ok(progress.status),
-        UnitStart::Collect => collect::run::<P>(client, database, &mut progress, transaction).await,
+        UnitStart::Collect => collect::run::<P>(client, database, &mut progress).await,
         UnitStart::Promote => Ok(()),
     };
     let result = match collected {
-        Ok(()) => persistence::promote(client, database, &mut progress, transaction).await,
+        Ok(()) => persistence::promote(client, database, &mut progress).await,
         Err(error) => Err(error),
     };
     match unit_report(unit_result(&result)) {
@@ -165,7 +161,6 @@ pub async fn run_unit<P: ReadPort>(
                 database,
                 &mut progress,
                 &persistence::Batch::default(),
-                transaction,
             )
             .await?;
             return Ok(progress.status);

@@ -3,6 +3,9 @@
 //! Preparation validates the exclusive captured transaction proof. Persistence
 //! consumes only an opaque plan bound to that same scope and database, and never
 //! commits or retries the caller's transaction.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{Binary, Document, RawDocumentBuf},
@@ -11,7 +14,7 @@ use mongodb::{
 
 use super::{
     active_proof::ActiveProof,
-    capture::{CaptureScope, CaptureStore, CapturedLog},
+    capture::{CaptureScope, CapturedLog},
     publication::{Publication, PublicationIdentity},
     telemetry::{self, Phase},
     writer_admission::Admission,
@@ -91,14 +94,14 @@ pub struct PreparedPublication<I> {
 /// Pure preparation in the caller's existing snapshot/majority transaction.
 /// Reject an unavailable or stale source proof before any database operation.
 // formal: no decision — Check the capture before any read, then observe the preparation.
-pub async fn prepare<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    captured: &CapturedLog<S::Identity>,
+pub async fn prepare<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    captured: &CapturedLog<TransactionIdentity>,
     input: PublicationInput<'_>,
     bootstrap: Option<&BootstrapPlan>,
     admission: Option<&Admission>,
-) -> Result<PreparedPublication<S::Identity>, TransactionLogError> {
+) -> Result<PreparedPublication<TransactionIdentity>, TransactionLogError> {
     captured.validate_transaction(store, scope)?;
     telemetry::source(captured.active_head());
     let mut phase = Phase::new("prepare", false);
@@ -113,10 +116,10 @@ pub async fn prepare<S: CaptureStore>(
 /// Own the single Agent CAS and all log/projection/receipt writes in the caller's
 /// transaction. The caller must abort that transaction on any helper error.
 // formal: no decision — Observe the writes of the prepared publication.
-pub async fn persist<S: CaptureStore>(
-    store: &S,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    prepared: PreparedPublication<S::Identity>,
+pub async fn persist<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    prepared: PreparedPublication<TransactionIdentity>,
     aggregate: AggregateUpdate,
 ) -> Result<Publication, TransactionLogError> {
     let mut phase = Phase::new("persist", prepared.plan.seal.is_some());
@@ -128,10 +131,10 @@ pub async fn persist<S: CaptureStore>(
 /// Queue the single Agent CAS and all segmented log/head/projection/proof/receipt
 /// writes onto the caller's ordered batch.
 // formal: no decision — Queue the writes of the prepared publication on the caller's batch.
-pub fn plan_persist_writes<S: CaptureStore, B>(
-    store: &S,
-    scope: &impl CaptureScope<Identity = S::Identity>,
-    prepared: PreparedPublication<S::Identity>,
+pub fn plan_persist_writes<A: Sync, P: ReadPort, B>(
+    store: AgentLogs<'_, A, P>,
+    scope: &impl CaptureScope<Identity = TransactionIdentity>,
+    prepared: PreparedPublication<TransactionIdentity>,
     aggregate: AggregateUpdate,
     writes: QueuedWrites<'_, B>,
 ) -> Result<Publication, TransactionLogError> {

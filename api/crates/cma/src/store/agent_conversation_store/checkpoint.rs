@@ -398,7 +398,7 @@ impl CheckpointWritePort for CheckpointSource<'_> {
         row: &Document,
         session: &mut ClientSession,
     ) -> Result<(), CheckpointWriteError> {
-        super::super::agent_log_segments::ordinary::source(self.0, current, row, session)
+        super::super::agent_log_segments::ordinary::source(self.0.logs(), current, row, session)
             .await
             .map(|_| ())
             .map_err(|error| match error {

@@ -1,14 +1,15 @@
 //! Projection and evidence points read through one application store.
 use super::super::{
-    evidence::EvidenceRecord, log_store::SegmentLogStore, preview_budget::PreviewBudget, Head,
-    TransactionLogError,
+    evidence::EvidenceRecord, preview_budget::PreviewBudget, Head, TransactionLogError,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use layer2_core::sandbox::{Agent, AgentLogProjectionState};
 use mongodb::ClientSession;
 
 // formal: no decision — Read the original projection without a preview budget.
-pub async fn read<S: SegmentLogStore>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     head: &Head,
     session: &mut ClientSession,
@@ -17,20 +18,19 @@ pub async fn read<S: SegmentLogStore>(
 }
 
 // formal: no decision — Supply the original projection handle and the caller's budget.
-pub async fn read_budgeted<S: SegmentLogStore>(
-    store: &S,
+pub async fn read_budgeted<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     head: &Head,
     session: &mut ClientSession,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<AgentLogProjectionState, TransactionLogError> {
-    super::read_budgeted::<S::Reads>(&store.segments().projections, agent, head, session, budget)
-        .await
+    super::read_budgeted::<P>(&store.segments.projections, agent, head, session, budget).await
 }
 
 // formal: no decision — Read the original evidence point without a preview budget.
-pub async fn evidence<S: SegmentLogStore>(
-    store: &S,
+pub async fn evidence<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     kind: &str,
     key: &str,
@@ -40,21 +40,13 @@ pub async fn evidence<S: SegmentLogStore>(
 }
 
 // formal: no decision — Supply the original evidence handle and the caller's budget.
-pub async fn evidence_budgeted<S: SegmentLogStore>(
-    store: &S,
+pub async fn evidence_budgeted<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     kind: &str,
     key: &str,
     session: &mut ClientSession,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<EvidenceRecord>, TransactionLogError> {
-    super::evidence_budgeted::<S::Reads>(
-        &store.segments().evidence,
-        head,
-        kind,
-        key,
-        session,
-        budget,
-    )
-    .await
+    super::evidence_budgeted::<P>(&store.segments.evidence, head, kind, key, session, budget).await
 }

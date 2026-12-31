@@ -27,7 +27,7 @@ impl AgentReadQueryStore for MongoSandboxStore {
         if !self.legacy_answer_proofs {
             return Ok(None);
         }
-        let mut session = super::agent_log_reads::snapshot_session(self).await?;
+        let mut session = super::agent_log_reads::snapshot_session(self.logs()).await?;
         super::legacy_answer::read(self, agent, sequence, &mut session).await
     }
 

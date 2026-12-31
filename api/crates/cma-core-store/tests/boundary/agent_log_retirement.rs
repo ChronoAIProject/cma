@@ -1,6 +1,6 @@
 use super::{
     agent_log_capture::Scope,
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, LentStore},
     bson_values::every_value,
 };
 use cma_core_store::agent_log_codec::turn::LogEvent;
@@ -228,7 +228,7 @@ fn retired(current: &Agent) -> (Agent, AgentLogEntry) {
 }
 
 async fn refusal(row: Document, lease: Document, logs: &[AgentLogEntry]) -> String {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let mut scope = Scope::without_row(&store).await;
     let current = agent_at(4);
     let (next, _) = retired(&current);
@@ -239,7 +239,7 @@ async fn refusal(row: Document, lease: Document, logs: &[AgentLogEntry]) -> Stri
         lease,
     };
     let planned = plan_retirement(
-        &store,
+        store.logs(),
         &mut scope,
         retirement,
         &row,

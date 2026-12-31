@@ -27,10 +27,11 @@ async fn publish(f: &mut Fixture, kinds: Vec<AgentLogKind>, key: &str, commit: b
     };
     let mut session = transaction(f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
     let plan = succeeded(
         writer_commit::prepare(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             &captured,
             PublicationInput {
@@ -48,7 +49,7 @@ async fn publish(f: &mut Fixture, kinds: Vec<AgentLogKind>, key: &str, commit: b
     );
     succeeded(
         writer_commit::persist(
-            &f.store,
+            f.store.logs(),
             &mut scope,
             plan,
             AggregateUpdate {
@@ -220,9 +221,10 @@ async fn missing_current_output_index_refuses_before_any_publication_write() {
     };
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = succeeded(capture::capture_transaction(&f.store, &f.agent, &mut scope).await);
+    let captured =
+        succeeded(capture::capture_transaction(f.store.logs(), &f.agent, &mut scope).await);
     assert!(writer_commit::prepare(
-        &f.store,
+        f.store.logs(),
         &mut scope,
         &captured,
         PublicationInput {

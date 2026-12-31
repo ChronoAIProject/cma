@@ -1,12 +1,14 @@
 //! Settle several commands of one Agent from one source.
 use super::rules::{audit_mode, audit_outcome, AuditMode, AuditOutcome, EvidenceFailure};
 use super::*;
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 
 /// Plan point reads against one Agent's immutable snapshot. The selected tail
 /// rows are shared only inside this call, after the original range proof.
 // formal: core — Certify each command of one audit on one snapshot. | MongoDB driver | Plan all commands first, read the active tail once for their selected rows and keep each result in order. | agent_log_segments::command_evidence::rules::audit_outcome
-pub async fn read_for_audit<'a, S: SegmentLogStore>(
-    store: &S,
+pub async fn read_for_audit<'a, A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     source: &EvidenceSource,
     mut commands: impl ExactSizeIterator<Item = &'a AdmittedAgentCommand>,
     session: &mut ClientSession,

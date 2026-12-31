@@ -5,16 +5,17 @@ use super::{
     metadata::history_identity,
     parse_integrity,
     scan_options::PHYSICAL_AGENT_LOG_BYTES,
-    semantic_audit::SemanticAuditTerminal,
     summary::LogSummary,
     write_legacy_quarantine, LegacyQuarantine, LogIntegrity, INTEGRITY_HASH_BYTES as HASH_BYTES,
     QUARANTINE_FIELD,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
+use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reader_rules::legacy_quarantine_matched,
     agent_log_segments::{
-        log_store::SegmentLogStore,
         preview_budget::PreviewBudget,
         projection::point::rules::{read_path, ReadPath},
         read_observation::{ReadObservation, ReadPort},
@@ -44,39 +45,6 @@ use rules::{
     PrefixLimits, PrefixOutcome, ProofResult, ProofStart, ScanNote, StoredPrefix, TailRow,
 };
 
-pub type LogVisit<'a> = dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send + 'a;
-
-/// The application's scans and rollout choice for one legacy log.
-pub trait LegacyProofStore: SegmentLogStore + SemanticAuditTerminal {
-    type Caller: Copy + PartialEq + Send + Sync;
-
-    fn bounded_log_enabled(&self, agent_id: &AgentId) -> bool;
-    fn hash_head(&self) -> fn(&[u8]) -> [u8; HASH_BYTES];
-
-    /// The only caller that records its own disposition of a damaged log in the same transaction.
-    fn disposition_caller() -> Self::Caller;
-
-    /// Account a structural audit of a log that is already known to be damaged.
-    fn audit_corruption<'a>(
-        &'a self,
-        agent: &'a Agent,
-        caller: Self::Caller,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, ()>;
-
-    /// Scan every row up to this position on the caller's session.
-    fn scan_log<'a>(
-        &'a self,
-        caller: Self::Caller,
-        agent_id: &'a AgentId,
-        through: u64,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-        visit: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>>;
-}
-
 // formal: blocked — Name the result of a prefix check. | MongoDB driver error and Layer 2 store error | Decided by rules::audits_corruption, rules::quarantines and rules::disclosure from this view. | agent_log_legacy_proof::a_prefix_check_has_four_results
 #[doc(hidden)]
 pub fn proof_result<T>(result: &Result<Option<T>, TransactionLogError>) -> ProofResult {
@@ -94,27 +62,27 @@ fn corrupt(reason: &str) -> TransactionLogError {
 }
 
 // formal: core — Audit new damage and preserve its classification. | MongoDB driver | Ignore the result of the structural audit; callers own any abort and quarantine. | agent_log_storage::legacy_proof::rules::audits_corruption
-pub async fn validate_summary<S: LegacyProofStore>(
-    store: &S,
+pub async fn validate_summary<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
-    caller: S::Caller,
+    caller: ScanCaller,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let result = read_only_summary(store, agent, row, session, snapshot).await;
     if audits_corruption(row.contains_key(QUARANTINE_FIELD), proof_result(&result)) {
-        store
-            .audit_corruption(agent, caller, session, snapshot)
-            .await;
+        let head = (&agent.id, agent.conversation.last_seq);
+        // The accounting of the audit is its whole purpose.
+        let _ = Box::pin(store.scan(caller, head, session, (snapshot, true), |_| Ok(()))).await;
     }
     result
 }
 
 /// Shared proof only: no audit, metadata write, or transaction lifecycle effects.
 // formal: no decision — Check the prefix without a preview budget.
-pub async fn read_only_summary<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_only_summary<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -124,26 +92,26 @@ pub async fn read_only_summary<S: LegacyProofStore>(
 }
 
 // formal: no decision — Check the prefix and return its summary without the tail.
-async fn read_only_summary_budgeted<S: LegacyProofStore>(
-    store: &S,
+async fn read_only_summary_budgeted<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let proof = read_only_summary_and_tail(store, agent, row, session, snapshot, budget).await?;
     Ok(proof.map(|(summary, _)| summary))
 }
 
 // formal: core — Qualify the stored prefix before its tail row and any later row are read. | BSON, MongoDB driver and domain checkpoint | Start with proof_start, authenticate the tail also for an older proof, and accept a current one only through prefix_outcome. | agent_log_storage::legacy_proof::rules::prefix_admission
-async fn read_only_summary_and_tail<S: LegacyProofStore>(
-    store: &S,
+async fn read_only_summary_and_tail<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
     snapshot: bool,
-    mut budget: Option<&mut PreviewBudget<S::Reads>>,
+    mut budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<(LogSummary, Option<AgentLogEntry>)>, TransactionLogError> {
     let quarantined = row.contains_key(QUARANTINE_FIELD);
     let last = agent.conversation.last_seq;
@@ -207,7 +175,7 @@ async fn read_only_summary_and_tail<S: LegacyProofStore>(
             agent,
             &integrity,
             &raw,
-            store.hash_head(),
+            store.hash_head,
         )?)
     } else {
         None
@@ -269,15 +237,15 @@ pub fn authenticated_tail(
 /// must not erase the audit's finding. Explicit recovery must revalidate after
 /// this marker is written before clearing it.
 // formal: core — Quarantine the exact observed Agent, or report that its history changed. | BSON and MongoDB driver | Decode the observed Agent and require one matched row before the write is counted. | agent_log_reader_rules::legacy_quarantine_matched
-pub async fn quarantine_row<S: LegacyProofStore>(
-    store: &S,
+pub async fn quarantine_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     row: &Document,
 ) -> Result<(), TransactionLogError> {
-    let observed = S::Reads::read_agent(row).map_err(TransactionLogError::Domain)?;
+    let observed = P::read_agent(row).map_err(TransactionLogError::Domain)?;
     let head = signed(observed.conversation.last_seq, "quarantined log head")
         .map_err(SandboxStoreError::Corrupt)?;
     let result = write_legacy_quarantine(
-        store.agents(),
+        store.agents,
         LegacyQuarantine {
             agent_id: observed.id.as_str(),
             creation_key: &observed.creation_key,
@@ -301,8 +269,8 @@ pub async fn quarantine_row<S: LegacyProofStore>(
 /// Read the summary and authenticated tail from the caller's MongoDB session.
 /// An authenticated empty history has a summary and no tail.
 // formal: core — Refuse a stale anchor before its earlier log row can be read. | BSON and MongoDB driver | Settlement charges the current tail, and a pinned snapshot time requires snapshot reads. | agent_log_storage::legacy_proof::rules::anchor_current
-pub async fn trusted_summary_and_tail_at_head<S: LegacyProofStore>(
-    store: &S,
+pub async fn trusted_summary_and_tail_at_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -316,20 +284,20 @@ pub async fn trusted_summary_and_tail_at_head<S: LegacyProofStore>(
 }
 
 // formal: core — Quarantine a damaged log for every caller but the one that keeps its own disposition. | MongoDB driver | Abort before the quarantine write, then disclose and count the proof through disclosure. | agent_log_storage::legacy_proof::rules::quarantines
-pub async fn trusted_summary<S: LegacyProofStore>(
-    store: &S,
+pub async fn trusted_summary<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
-    caller: S::Caller,
+    caller: ScanCaller,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let result = validate_summary(store, agent, row, caller, session, snapshot).await;
     let observed = proof_result(&result);
-    let exception = S::disposition_caller();
-    let same = <S::Caller as PartialEq>::eq;
+    let exception = ScanCaller::CommandReconciliation;
+    let same = <ScanCaller as PartialEq>::eq;
     if quarantines(&caller, &exception, same, observed) {
-        store.abort(session).await;
+        let _ = session.abort_guarded().await;
         quarantine_row(store, row).await?;
     }
     let bounded = store.bounded_log_enabled(&agent.id);
@@ -346,15 +314,15 @@ pub async fn trusted_summary<S: LegacyProofStore>(
 }
 
 // formal: core — Read one log row, or only its identity, on the caller's session. | MongoDB driver and application read accounting | Count the returned bytes before the read is complete. | agent_log_storage::read_plan::legacy_point
-pub async fn point_read<S: LegacyProofStore>(
-    store: &S,
+pub async fn point_read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     filter: Document,
     id_only: bool,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-    let mut observation = S::Reads::find(store.agent_log().name());
-    let collection = store.agent_log().clone_with_type::<RawDocumentBuf>();
+    let mut observation = P::find(store.agent_log.name());
+    let collection = store.agent_log.clone_with_type::<RawDocumentBuf>();
     let find = legacy_integrity_point(&collection, filter, id_only, snapshot);
     let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
@@ -367,16 +335,16 @@ pub async fn point_read<S: LegacyProofStore>(
 }
 
 // formal: core — Read through the caller's preview budget when there is one, otherwise as one measured point. | MongoDB driver | Keep the caller's session, filter and read concern. | agent_log_segments::projection::point::rules::read_path
-async fn summary_point<S: LegacyProofStore>(
-    store: &S,
+async fn summary_point<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     filter: Document,
     id_only: bool,
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
     match read_path(budget, snapshot) {
-        ReadPath::Budgeted { budget } => budget.raw(store.agent_log(), filter, None, session).await,
+        ReadPath::Budgeted { budget } => budget.raw(store.agent_log, filter, None, session).await,
         ReadPath::Point { snapshot } => point_read(store, filter, id_only, session, snapshot).await,
     }
 }

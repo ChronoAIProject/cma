@@ -1,12 +1,11 @@
 //! Trusted transcript projection reads for the legacy Agent-log format.
+use crate::agent_log_segments::log_store::AgentLogs;
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reads::snapshot_session,
     agent_log_segment_reads::{selected, transcript_format},
     agent_log_segments::read_observation::{ReadObservation, ReadPort},
-    agent_log_storage::legacy_proof::{
-        read::read_proven_agent, rules::agent_unchanged, LegacyProofStore,
-    },
+    agent_log_storage::legacy_proof::{read::read_proven_agent, rules::agent_unchanged},
 };
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::{
@@ -26,8 +25,8 @@ use rules::{
 };
 
 // formal: core — Return the authorized transcript rows of a trusted log, or leave them to the complete reader. | BSON and MongoDB driver | Check the authorized prefix before the format's own reader, and stop at the first row that cannot belong to it. | agent_log_transcript::rules::transcript_row
-pub async fn read_transcript_log<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_transcript_log<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     expected: &Agent,
 ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
     let mut session = snapshot_session(store).await?;
@@ -54,9 +53,9 @@ pub async fn read_transcript_log<S: LegacyProofStore>(
 
     let through = signed(expected.conversation.last_seq, "transcript high-water mark")
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut read = S::Reads::find(store.agent_log().name());
+    let mut read = P::find(store.agent_log.name());
     let mut cursor = store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .find(doc! {
             "agent_id": agent.id.as_str(),

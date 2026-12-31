@@ -50,7 +50,11 @@ impl StaleTurnStore {
                 lock: lock_writers,
                 segment_bytes: |store, scope, agent, row, remaining| {
                     Box::pin(stale_turn_segment_bytes(
-                        store, agent, row, remaining, scope,
+                        store.logs(),
+                        agent,
+                        row,
+                        remaining,
+                        scope,
                     ))
                 },
                 publish: |store, scope, proof| {

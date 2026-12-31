@@ -26,7 +26,7 @@ pub(in crate::store) async fn pending_approvals_snapshot(
         },
         |session, suffix| async move {
             let entries = crate::store::agent_log_reads::read_bounded(
-                store,
+                store.logs(),
                 id,
                 suffix.after,
                 suffix.through,

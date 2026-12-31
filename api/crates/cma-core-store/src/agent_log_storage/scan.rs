@@ -6,6 +6,8 @@ use super::{
     summary::LogSummary,
     INTEGRITY_HASH_BYTES,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::{bounded_read_bytes, legacy_scan_limit, next_legacy_row},
@@ -184,6 +186,46 @@ fn batch_document(
             }
         })
     })
+}
+
+impl<A: Sync, P: ReadPort> AgentLogs<'_, A, P> {
+    // formal: no decision — Start the accounting of a scan that never pauses.
+    pub fn begin_scan(self, caller: ScanCaller) -> Scan {
+        Scan::new((self.counters)(), caller)
+    }
+
+    /// Scan every row up to the head, counted for its caller. `modes` names the
+    /// snapshot and a log that is already known to be damaged.
+    // formal: core — Scan the log of this store with its own pauses and digest. | MongoDB driver and cooperative observer | Count the whole scan as one evidence read. | agent_log_storage::scan_telemetry::rules::scan_batch
+    pub async fn scan<F>(
+        self,
+        caller: ScanCaller,
+        head: (&AgentId, u64),
+        session: &mut ClientSession,
+        modes: (bool, bool),
+        visit: F,
+    ) -> Result<LogSummary, TransactionLogError>
+    where
+        F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
+    {
+        let (agent_id, last_seq) = head;
+        let (snapshot, known_corrupt) = modes;
+        let observation =
+            Scan::from_parts((self.counters)(), caller, self.cooperation, MonotonicClock);
+        let rows = scan_rows::<_, _, P>(
+            self.agent_log,
+            agent_id,
+            last_seq,
+            session,
+            ScanOptions::new(snapshot, self.cooperation.enabled),
+            scan_batch(caller, COMPLETE_SCAN_BATCH),
+            known_corrupt,
+            observation,
+            self.hash_head,
+            visit,
+        );
+        measure_evidence_read(EvidenceRead::LegacyScan, rows).await
+    }
 }
 
 #[cfg(test)]

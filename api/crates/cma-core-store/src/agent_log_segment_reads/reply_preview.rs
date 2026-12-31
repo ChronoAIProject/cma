@@ -6,10 +6,13 @@ use super::{
         TurnEnd,
     },
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
 use crate::{
     agent_log_reads::{snapshot_session, transaction_error},
     agent_log_segments::{
-        capture::{self, CaptureStore, CapturedLog, PreviewSource},
+        capture::{self, CapturedLog, PreviewSource},
         capture_legacy::reply_text,
         event_views::{message_evidence, recorded_end, turn_end, turn_start},
         evidence::EvidenceRecord,
@@ -25,8 +28,8 @@ use layer2_core::sandbox::{
 use mongodb::ClientSession;
 
 // formal: core — Report an expired or full read as an unavailable preview. | Tokio clock and MongoDB driver | One budget covers the complete read, and every other refusal keeps its error. | agent_log_segment_reads::rules::preview_end
-pub async fn read<S: CaptureStore>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
 ) -> Result<AgentReplyPreview, SandboxStoreError> {
     let mut budget = PreviewBudget::new();
@@ -60,10 +63,10 @@ fn unavailable(reason: &'static str) -> Result<AgentReplyPreview, SandboxStoreEr
 }
 
 // formal: core — Search the newest rows for the last visible reply, at most four windows of them. | MongoDB driver and the domain's text normalization | Search each window from its last row, and report a longer silent tail as unavailable. | agent_log_segment_reads::rules::preview_rows
-async fn bounded<S: CaptureStore>(
-    store: &S,
+async fn bounded<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
-    budget: &mut PreviewBudget<S::Reads>,
+    budget: &mut PreviewBudget<P>,
 ) -> Result<AgentReplyPreview, SandboxStoreError> {
     let mut session = snapshot_session(store).await?;
     let source = match capture::preview(store, agent, &mut session, budget)
@@ -117,12 +120,12 @@ async fn bounded<S: CaptureStore>(
 }
 
 // formal: core — Bind the message to its stored turn before the turn's own rows are read. | MongoDB driver and Layer 2 turn facts | Validate the facts against the captured end, then read the start and end rows within the same budget. | agent_log_segment_reads::rules::preview_message
-async fn verify_message<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+async fn verify_message<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     message: &AgentLogEntry,
     session: &mut ClientSession,
-    budget: &mut PreviewBudget<S::Reads>,
+    budget: &mut PreviewBudget<P>,
 ) -> Result<u64, SandboxStoreError> {
     let head = source.active_head();
     let evidence = projection::stored::evidence_budgeted(

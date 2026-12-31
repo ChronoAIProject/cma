@@ -1,6 +1,6 @@
 --- a/src/agent_log_storage/scan_telemetry/rules.rs
 +++ b/src/agent_log_storage/scan_telemetry/rules.rs
-@@ -51,3 +51,3 @@
+@@ -52,3 +52,3 @@
  pub fn replaces_longest(longest: u128, measured: u128) -> bool {
 -    measured > longest
 +    measured >= longest

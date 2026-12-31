@@ -5,19 +5,21 @@ use super::{
     capture_point_context::{self, LegacyPointContext, PointContext},
     capture_point_rules::permits_point_sequences,
     corrupt,
-    log_store::{agent_database, log_database, SegmentLogStore},
+    log_store::{agent_database, log_database},
     preview_budget::PreviewBudget,
     projection, read_format,
     read_observation::ReadPort,
     reads::{self, metadata},
     snapshot, Head, TransactionLogError,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_storage::{
         legacy_proof::{
             read::{legacy_proof_for_context, preview_legacy_proof},
             rules::{agent_unchanged, reads_legacy},
-            LegacyProofStore,
         },
         ACTIVE_PROOFS,
     },
@@ -47,17 +49,6 @@ use rules::{
     capture_source, database_matches, permits_session, snapshot_matches, CaptureSource,
     SnapshotStamp,
 };
-
-/// The application's scan accounting and the identity of its exclusive transactions.
-pub trait CaptureStore: LegacyProofStore {
-    type Identity: Send + Sync;
-    type Scan: LegacyScan;
-
-    /// The caller of a capture that serves no named scan purpose.
-    const OTHER: Self::Caller;
-
-    fn begin_scan(caller: Self::Caller) -> Self::Scan;
-}
 
 /// An exclusive transaction. Only its owner can establish the identity of a capture.
 pub trait CaptureScope: Send {
@@ -142,17 +133,17 @@ enum SourceContext<I> {
 }
 
 // formal: core — Capture the unchanged Agent of one snapshot from its stored format. | BSON and MongoDB driver | Refuse a raw transaction with permits_session before any read, compare the Agent before its format, and give an export its own bounds. | agent_log_segments::capture::rules::capture_source
-pub async fn capture<S: CaptureStore>(
-    store: &S,
+pub async fn capture<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     session: &mut ClientSession,
     mode: CaptureMode,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     if !permits_session(mode) {
         return Err(pending());
     }
     let (row, at) = read_snapshot(store, current, session, None).await?;
-    let actual = S::Reads::read_agent(&row)?;
+    let actual = P::read_agent(&row)?;
     if !agent_unchanged(&actual, current, <Agent as PartialEq>::eq) {
         Branch::Snapshot.record();
         return Err(SandboxStoreError::SequenceConflict.into());
@@ -160,21 +151,31 @@ pub async fn capture<S: CaptureStore>(
     let context = SourceContext::Snapshot {
         session_id: session.id().clone(),
         at,
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
     };
-    source(store, current, &row, session, context, mode, true, S::OTHER).await
+    source(
+        store,
+        current,
+        &row,
+        session,
+        context,
+        mode,
+        true,
+        ScanCaller::Other,
+    )
+    .await
 }
 
 // formal: no decision — Forward the Agent collection namespace and the caller session.
-async fn read_snapshot<S: CaptureStore>(
-    store: &S,
+async fn read_snapshot<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     session: &mut ClientSession,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<(Document, Timestamp), TransactionLogError> {
-    snapshot::agent_budgeted::<S::Reads>(
+    snapshot::agent_budgeted::<P>(
         &agent_database(store),
-        &store.agents().namespace().coll,
+        &store.agents.namespace().coll,
         current.id.as_str(),
         session,
         budget,
@@ -183,9 +184,9 @@ async fn read_snapshot<S: CaptureStore>(
 }
 
 // formal: core — Read captured points only in the snapshot that captured them. | MongoDB driver | Check the context with snapshot_matches, then the requested positions. | agent_log_segments::capture::rules::snapshot_matches
-pub async fn points<S: CaptureStore>(
-    store: &S,
-    captured: &CapturedLog<S::Identity>,
+pub async fn points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    captured: &CapturedLog<TransactionIdentity>,
     sequences: &[u64],
     session: &mut ClientSession,
     mode: CaptureMode,
@@ -208,16 +209,16 @@ fn validate_sequences<I>(
 
 // formal: core — Read the source that belongs to the stored format and the caller's mode. | BSON and MongoDB driver | An export of a legacy log is refused after its format is read. | agent_log_segments::capture::rules::capture_source
 #[allow(clippy::too_many_arguments)]
-async fn source<S: CaptureStore>(
-    store: &S,
+async fn source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    context: SourceContext<S::Identity>,
+    context: SourceContext<TransactionIdentity>,
     mode: CaptureMode,
     snapshot: bool,
-    caller: S::Caller,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+    caller: ScanCaller,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     let limits = match capture_source(mode, read_format(row)?.as_ref()) {
         CaptureSource::Refused => return Err(pending()),
         CaptureSource::Legacy => {
@@ -232,9 +233,9 @@ async fn source<S: CaptureStore>(
 
 impl<I> CapturedLog<I> {
     // formal: core — Accept only the session, snapshot time and database of this capture. | MongoDB driver | Pass the stored and current session identity to the rule. | agent_log_segments::capture::rules::snapshot_matches
-    pub fn validate_snapshot(
+    pub fn validate_snapshot<A, P>(
         &self,
-        store: &impl SegmentLogStore,
+        store: AgentLogs<'_, A, P>,
         session: &ClientSession,
         mode: CaptureMode,
     ) -> Result<(), TransactionLogError> {
@@ -254,7 +255,7 @@ impl<I> CapturedLog<I> {
         let current = SnapshotStamp {
             session: session.id(),
             time: session.snapshot_time().map(|at| (at.time, at.increment)),
-            database: &store.agents().namespace().db,
+            database: &store.agents.namespace().db,
         };
         if !snapshot_matches(mode, captured, current, <Document as PartialEq>::eq) {
             return Err(pending());
@@ -296,18 +297,14 @@ pub struct PrefetchedSegmentedCapture {
 /// scope without repeating its `agents.find_one` read, reusing any prefetched
 /// metadata from the same transaction snapshot.
 // formal: core — Use only the unchanged segmented Agent of the supplied row. | BSON and MongoDB driver | Refuse a changed Agent before its format is read, and pass every prefetched field to the same source reader. | agent_log_storage::legacy_proof::rules::agent_unchanged
-pub async fn capture_transaction_segmented_row<S: CaptureStore>(
-    store: &S,
+pub async fn capture_transaction_segmented_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     row: &Document,
     prefetched: Option<PrefetchedSegmentedCapture>,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
-    if !agent_unchanged(
-        &S::Reads::read_agent(row)?,
-        current,
-        <Agent as PartialEq>::eq,
-    ) {
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
+    if !agent_unchanged(&P::read_agent(row)?, current, <Agent as PartialEq>::eq) {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     if reads_legacy(read_format(row)?.as_ref()) {
@@ -315,7 +312,7 @@ pub async fn capture_transaction_segmented_row<S: CaptureStore>(
     }
     let context = SourceContext::Transaction {
         identity: scope.identity(),
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
     };
     let prefetched = prefetched.map(|prefetched| segmented::PrefetchedFields {
         head: metadata::PrefetchedHead {
@@ -344,23 +341,23 @@ pub async fn capture_transaction_segmented_row<S: CaptureStore>(
 
 /// Only the exclusive scope can establish transaction identity.
 // formal: no decision — Capture without a named scan purpose.
-pub async fn capture_transaction<S: CaptureStore>(
-    store: &S,
+pub async fn capture_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
-    capture_transaction_for(store, current, scope, S::OTHER).await
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
+    capture_transaction_for(store, current, scope, ScanCaller::Other).await
 }
 
 // formal: no decision — Read the Agent row in the exclusive transaction and report an absent row as corrupt.
-pub async fn capture_transaction_for<S: CaptureStore>(
-    store: &S,
+pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    caller: S::Caller,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    caller: ScanCaller,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     let row = scope
-        .find_agent(store.agents(), doc! {"_id":current.id.as_str()})
+        .find_agent(store.agents, doc! {"_id":current.id.as_str()})
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or_else(corrupt)?;
@@ -369,23 +366,19 @@ pub async fn capture_transaction_for<S: CaptureStore>(
 
 /// Use the Agent row already fetched in this exclusive transaction.
 // formal: core — Capture only the unchanged Agent of the supplied row. | BSON and MongoDB driver | Bind the capture to the identity of the exclusive transaction before its source is read. | agent_log_storage::legacy_proof::rules::agent_unchanged
-pub async fn capture_transaction_row<S: CaptureStore>(
-    store: &S,
+pub async fn capture_transaction_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     row: &Document,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
-    caller: S::Caller,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
-    if !agent_unchanged(
-        &S::Reads::read_agent(row)?,
-        current,
-        <Agent as PartialEq>::eq,
-    ) {
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
+    caller: ScanCaller,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
+    if !agent_unchanged(&P::read_agent(row)?, current, <Agent as PartialEq>::eq) {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     let context = SourceContext::Transaction {
         identity: scope.identity(),
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
     };
     source(
         store,
@@ -403,19 +396,19 @@ pub async fn capture_transaction_row<S: CaptureStore>(
 /// Size the exact segment that the conversation writer will hash. Keep the
 /// source rows on the server until their total fits the caller's proof budget.
 // formal: core — Measure the original segment, with its certificate only when certificates are enabled. | MongoDB driver | Read the Head in the same transaction before the size plan. | agent_log_segments::capture_budget::rules::sizing_start
-pub async fn stale_turn_segment_bytes<S: CaptureStore>(
-    store: &S,
+pub async fn stale_turn_segment_bytes<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     row: &Document,
     remaining: i64,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Result<i64, TransactionLogError> {
     let head = reads::certified::read_head(store, row, scope.session(), false).await?;
     let proofs = store
-        .active_log_proofs()
+        .active_log_proofs
         .then(|| majority_collection(&agent_database(store), ACTIVE_PROOFS));
     super::capture_budget::stale_turn_segment_bytes(
-        store.agent_log(),
+        store.agent_log,
         proofs.as_ref().map(|proofs| (proofs, row)),
         id,
         &head,
@@ -426,11 +419,11 @@ pub async fn stale_turn_segment_bytes<S: CaptureStore>(
 }
 
 // formal: core — Read captured points only in the transaction that captured them. | MongoDB driver | Check the context with database_matches and the exclusive scope, then the requested positions. | agent_log_segments::capture::rules::database_matches
-pub async fn points_transaction<S: CaptureStore>(
-    store: &S,
-    captured: &CapturedLog<S::Identity>,
+pub async fn points_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    captured: &CapturedLog<TransactionIdentity>,
     sequences: &[u64],
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
     captured.validate_transaction(store, scope)?;
     validate_sequences(captured, sequences)?;
@@ -439,15 +432,15 @@ pub async fn points_transaction<S: CaptureStore>(
 
 impl<I> CapturedLog<I> {
     // formal: core — Accept only the database and the exclusive transaction of this capture. | MongoDB driver and the caller's scope | Compare the database before the scope checks its own identity. | agent_log_segments::capture::rules::database_matches
-    pub fn validate_transaction(
+    pub fn validate_transaction<A, P>(
         &self,
-        store: &impl SegmentLogStore,
+        store: AgentLogs<'_, A, P>,
         scope: &impl CaptureScope<Identity = I>,
     ) -> Result<(), TransactionLogError> {
         let SourceContext::Transaction { identity, database } = &self.context else {
             return Err(pending());
         };
-        if !database_matches(database, &store.agents().namespace().db) {
+        if !database_matches(database, &store.agents.namespace().db) {
             return Err(pending());
         }
         scope.require(identity)?;
@@ -461,18 +454,14 @@ pub enum PreviewSource<I> {
 }
 
 // formal: core — Preview the unchanged Agent from its stored format within one budget. | BSON and MongoDB driver | Compare the Agent before its format and keep the snapshot context of a segmented source. | agent_log_storage::legacy_proof::rules::agent_unchanged
-pub async fn preview<S: CaptureStore>(
-    store: &S,
+pub async fn preview<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     session: &mut ClientSession,
-    budget: &mut PreviewBudget<S::Reads>,
-) -> Result<PreviewSource<S::Identity>, TransactionLogError> {
+    budget: &mut PreviewBudget<P>,
+) -> Result<PreviewSource<TransactionIdentity>, TransactionLogError> {
     let (row, at) = read_snapshot(store, current, session, Some(budget)).await?;
-    if !agent_unchanged(
-        &S::Reads::read_agent(&row)?,
-        current,
-        <Agent as PartialEq>::eq,
-    ) {
+    if !agent_unchanged(&P::read_agent(&row)?, current, <Agent as PartialEq>::eq) {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     if reads_legacy(read_format(&row)?.as_ref()) {
@@ -483,7 +472,7 @@ pub async fn preview<S: CaptureStore>(
     let context = SourceContext::Snapshot {
         session_id: session.id().clone(),
         at,
-        database: store.agents().namespace().db,
+        database: store.agents.namespace().db,
     };
     let limits = segmented::ReadBudget::Preview(budget);
     segmented::read(store, current, &row, session, context, true, limits)
@@ -492,21 +481,21 @@ pub async fn preview<S: CaptureStore>(
 }
 
 // formal: core — Read preview points only in the snapshot that captured them. | MongoDB driver | Check the context, then the requested positions, and charge every read to the budget. | agent_log_segments::capture::rules::snapshot_matches
-pub async fn preview_points<S: CaptureStore>(
-    store: &S,
-    source: &CapturedLog<S::Identity>,
+pub async fn preview_points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    source: &CapturedLog<TransactionIdentity>,
     sequences: &[u64],
     session: &mut ClientSession,
-    budget: &mut PreviewBudget<S::Reads>,
+    budget: &mut PreviewBudget<P>,
 ) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
     source.validate_snapshot(store, session, CaptureMode::Snapshot)?;
     validate_sequences(source, sequences)?;
     read_captured_points_budgeted(store, source, sequences, session, true, Some(budget)).await
 }
 
-struct LegacyPoint<'a, S>(&'a S);
+struct LegacyPoint<'a, A, P>(AgentLogs<'a, A, P>);
 
-impl<S: LegacyProofStore> LegacyPointContext for LegacyPoint<'_, S> {
+impl<A: Sync, P: ReadPort> LegacyPointContext for LegacyPoint<'_, A, P> {
     // formal: no decision — Use the original legacy integrity reader and session.
     fn prove_legacy<'a>(
         &'a self,
@@ -522,9 +511,9 @@ impl<S: LegacyProofStore> LegacyPointContext for LegacyPoint<'_, S> {
 }
 
 // formal: no decision — Read the points without a preview budget.
-async fn read_captured_points<S: CaptureStore>(
-    store: &S,
-    captured: &CapturedLog<S::Identity>,
+async fn read_captured_points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    captured: &CapturedLog<TransactionIdentity>,
     sequences: &[u64],
     session: &mut ClientSession,
     snapshot: bool,
@@ -533,19 +522,19 @@ async fn read_captured_points<S: CaptureStore>(
 }
 
 // formal: no decision — Supply the captured context and the original handles to the point reader.
-async fn read_captured_points_budgeted<S: CaptureStore>(
-    store: &S,
-    captured: &CapturedLog<S::Identity>,
+async fn read_captured_points_budgeted<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    captured: &CapturedLog<TransactionIdentity>,
     sequences: &[u64],
     session: &mut ClientSession,
     snapshot: bool,
-    budget: Option<&mut PreviewBudget<S::Reads>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Vec<AgentLogEntry>, TransactionLogError> {
-    capture_point_context::read::<S::Reads>(
+    capture_point_context::read::<P>(
         &log_database(store),
-        store.agents(),
-        store.agent_log(),
-        store.source_key_index(),
+        store.agents,
+        store.agent_log,
+        store.source_key_index,
         &LegacyPoint(store),
         PointContext {
             agent: &captured.agent,
@@ -563,21 +552,20 @@ async fn read_captured_points_budgeted<S: CaptureStore>(
 }
 
 // formal: core — Prove the legacy prefix before its source is captured on the same session. | MongoDB driver | A proof error stops the capture; an unproved prefix still permits the complete scan. | agent_log_storage::legacy_proof::rules::prefix_admission
-async fn capture_legacy_log<S: CaptureStore>(
-    store: &S,
+async fn capture_legacy_log<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    context: SourceContext<S::Identity>,
+    context: SourceContext<TransactionIdentity>,
     snapshot: bool,
-    caller: S::Caller,
-) -> Result<CapturedLog<S::Identity>, TransactionLogError> {
+    caller: ScanCaller,
+) -> Result<CapturedLog<TransactionIdentity>, TransactionLogError> {
     legacy_proof_for_context(store, agent, row, session, snapshot).await?;
-    let captured =
-        capture_legacy::read::<S::Reads, _>(store.agent_log(), agent, session, snapshot, || {
-            S::begin_scan(caller)
-        })
-        .await?;
+    let captured = capture_legacy::read::<P, _>(store.agent_log, agent, session, snapshot, || {
+        store.begin_scan(caller)
+    })
+    .await?;
     Ok(CapturedLog {
         agent: agent.clone(),
         format: CapturedFormat::Legacy,
@@ -593,15 +581,14 @@ async fn capture_legacy_log<S: CaptureStore>(
 }
 
 // formal: core — Prove the legacy prefix within the preview budget before its source is read. | MongoDB driver | Remember the reads used before the proof for the original preview limit. | agent_log_storage::legacy_proof::rules::prefix_admission
-async fn preview_legacy_log<S: CaptureStore>(
-    store: &S,
+async fn preview_legacy_log<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    budget: &mut PreviewBudget<S::Reads>,
+    budget: &mut PreviewBudget<P>,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let before_proof = budget.reads;
     preview_legacy_proof(store, agent, row, session, budget).await?;
-    capture_legacy::preview::<S::Reads>(store.agent_log(), agent, session, budget, before_proof)
-        .await
+    capture_legacy::preview::<P>(store.agent_log, agent, session, budget, before_proof).await
 }

@@ -110,7 +110,7 @@ pub(super) async fn legacy_history(
         && retained_retry_hash_matches(agent, lease, row, observed_tail)
             .map_err(TransactionLogError::Domain)?
     {
-        match trusted_summary_and_tail_at_head(store, agent, row, session).await {
+        match trusted_summary_and_tail_at_head(store.logs(), agent, row, session).await {
             Ok(Some((summary, tail))) => {
                 if tail.as_ref() != observed_tail {
                     return Err(TransactionLogError::Domain(

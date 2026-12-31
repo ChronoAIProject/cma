@@ -1,7 +1,7 @@
 //! Which source rows one audit unit covers, and when its evidence may be promoted and installed.
 
-use super::super::active_proof::prepare_command::rules::CommitDisposition;
 use super::progress_rules::AuditStatus;
+use cma_kit_mongo::transactions::CommitResolution;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -18,10 +18,10 @@ const EVIDENCE_BYTES: usize = 256 * 1024;
 
 /// Only an acknowledged commit advances an audit. Any other outcome is resumed under the same ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures
-    agent_log_audit_commit_rule(disposition, confirmed),
+    agent_log_audit_commit_rule(outcome, confirmed),
 ))]
-pub fn commit_confirmed(disposition: CommitDisposition) -> bool {
-    matches!(disposition, CommitDisposition::Committed)
+pub fn commit_confirmed<E>(outcome: &CommitResolution<E>) -> bool {
+    matches!(outcome, CommitResolution::Committed)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

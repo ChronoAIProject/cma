@@ -173,7 +173,7 @@ async fn forwarded_read_ports_preserve_predecessor_and_prove_sealed_points() {
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let plan = f.prepared(&mut scope, Some(&admission)).await;
     let mutation = update(&f);
-    succeeded(persist(&f.store, &mut scope, plan, mutation).await);
+    succeeded(persist(f.store.logs(), &mut scope, plan, mutation).await);
     assert!(matches!(
         commit_transaction(scope.release()).await,
         CommitOutcome::Committed

@@ -1,9 +1,8 @@
-use super::agent_log_legacy_proof::{agent_at, UnansweredStore};
+use super::agent_log_legacy_proof::{agent_at, LentStore};
 use cma_core_store::agent_log_segments::{
     capture_point_context::PointFormat,
     current_publication::{self, rules::*},
     digest,
-    log_store::SegmentLogStore,
     publication::{agent_digest, identity, Publication, PublicationIdentity},
     writer_readback::{self, rules::*},
     writer_reconcile::Outcome,
@@ -81,15 +80,15 @@ pub(super) fn published(agent: &Agent) -> (Head, Publication) {
 
 #[tokio::test]
 async fn an_unanswered_read_never_settles_a_publication() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let agent = agent_at(4);
     let logs = [entry(&agent, 3), entry(&agent, 4)];
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.session().await;
     let unavailable = |error| matches!(error, SandboxStoreError::Unavailable(_));
 
     let result = digest::binary([5; 32]);
     let read = writer_readback::reconcile_transaction(
-        &store,
+        store.logs(),
         &operation(),
         &agent,
         &logs,
@@ -101,13 +100,14 @@ async fn an_unanswered_read_never_settles_a_publication() {
     let mut invalid = operation();
     invalid.key.clear();
     let read =
-        writer_readback::reconcile(&store, &invalid, &agent, &logs, &result, &mut session).await;
+        writer_readback::reconcile(store.logs(), &invalid, &agent, &logs, &result, &mut session)
+            .await;
     assert!(!matches!(
         read,
         Ok(Outcome::Unknown | Outcome::Recorded(_)) | Err(SandboxStoreError::Unavailable(_))
     ));
     let kind = &logs[0].kind;
-    let read = writer_readback::replay(&store, &agent.id, &operation(), kind).await;
+    let read = writer_readback::replay(store.logs(), &agent.id, &operation(), kind).await;
     assert!(unavailable(read.unwrap_err()));
 
     // A row without the segmented format, and a row of another Agent state, are refused unread.
@@ -121,7 +121,8 @@ async fn an_unanswered_read_never_settles_a_publication() {
     let legacy = doc! { "last": 4_i64, "document_schema_version": 1_i64 };
     for (row, driver) in [(legacy, false), (format(3), false), (format(4), true)] {
         let read =
-            writer_readback::retained(&store, &receipt, &agent, &row, &mut session, false).await;
+            writer_readback::retained(store.logs(), &receipt, &agent, &row, &mut session, false)
+                .await;
         match read.unwrap_err() {
             TransactionLogError::Driver(_) => assert!(driver),
             TransactionLogError::Domain(error) => {

@@ -2,8 +2,9 @@
 use super::{
     disclosure, notes_quarantine, proof_result, read_only_summary, read_only_summary_budgeted,
     rules::{agent_unchanged, reads_legacy},
-    LegacyProofStore,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_reader_rules::creation_lineage,
     agent_log_segments::{
@@ -26,32 +27,25 @@ use mongodb::{bson::Document, ClientSession};
 /// Complete assessment inside the caller's transaction. Retain the shared
 /// quarantine/metadata/tail proof and creation lineage without audit side effects.
 // formal: core — Assess the unchanged Agent: its trusted prefix first, then every row. | BSON and MongoDB driver | Compare the stored Agent with agent_unchanged before the proof, and check the creation event during the scan. | agent_log_storage::legacy_proof::rules::agent_unchanged
-pub async fn scan_complete_log_with_session<S: LegacyProofStore>(
-    caller: S::Caller,
-    store: &S,
+pub async fn scan_complete_log_with_session<A: Sync, P: ReadPort>(
+    caller: ScanCaller,
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    let row = agent_log_document(store.agents(), agent.id.as_str(), false)
+    let row = agent_log_document(store.agents, agent.id.as_str(), false)
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let stored = S::Reads::read_agent(&row)?;
+    let stored = P::read_agent(&row)?;
     if !agent_unchanged(&stored, agent, <Agent as PartialEq>::eq) {
         return Err(SandboxStoreError::Conflict.into());
     }
     read_only_summary(store, agent, &row, session, false).await?;
-    store
-        .scan_log(
-            caller,
-            &agent.id,
-            agent.conversation.last_seq,
-            session,
-            false,
-            &mut |entry| check_creation(agent, &entry),
-        )
-        .await
+    let head = (&agent.id, agent.conversation.last_seq);
+    let visit = |entry: AgentLogEntry| check_creation(agent, &entry);
+    Box::pin(store.scan(caller, head, session, (false, false), visit)).await
 }
 
 // formal: no decision — Check a row against the lineage of its Agent.
@@ -88,19 +82,19 @@ pub fn check_creation_in(
 /// or disabled evidence. Corruption remains an error but never initiates repair,
 /// quarantine, an audit, or a transaction operation from a public read.
 // formal: core — Prove a legacy log and refuse a segmented one before its proof is read. | BSON and MongoDB driver | Decode the stored Agent before its format, on the supplied snapshot. | agent_log_storage::legacy_proof::rules::reads_legacy
-pub async fn read_proven_agent<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_proven_agent<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<Option<(Agent, bool)>, SandboxStoreError> {
-    let row = agent_log_document(store.agents(), agent_id.as_str(), true)
+    let row = agent_log_document(store.agents, agent_id.as_str(), true)
         .session(&mut *session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     if !reads_legacy(read_format(&row)?.as_ref()) {
         return Err(SandboxStoreError::Unavailable(
             "segmented history requires a bounded reader".into(),
@@ -111,8 +105,8 @@ pub async fn read_proven_agent<S: LegacyProofStore>(
 }
 
 // formal: no decision — Prove the prefix on the caller's snapshot.
-pub async fn legacy_proof<S: LegacyProofStore>(
-    store: &S,
+pub async fn legacy_proof<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -121,8 +115,8 @@ pub async fn legacy_proof<S: LegacyProofStore>(
 }
 
 // formal: core — Trust the prefix only when it is proved and the Agent has bounded reads. | MongoDB driver | Count a quarantined Agent before its proof is read, and report a driver error as unavailable. | agent_log_storage::legacy_proof::rules::disclosure
-pub async fn legacy_proof_for_context<S: LegacyProofStore>(
-    store: &S,
+pub async fn legacy_proof_for_context<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -144,12 +138,12 @@ pub async fn legacy_proof_for_context<S: LegacyProofStore>(
 }
 
 // formal: no decision — Check the prefix within the caller's preview budget.
-pub async fn preview_legacy_proof<S: LegacyProofStore>(
-    store: &S,
+pub async fn preview_legacy_proof<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,
-    budget: &mut PreviewBudget<S::Reads>,
+    budget: &mut PreviewBudget<P>,
 ) -> Result<(), TransactionLogError> {
     read_only_summary_budgeted(store, agent, row, session, true, Some(budget))
         .await

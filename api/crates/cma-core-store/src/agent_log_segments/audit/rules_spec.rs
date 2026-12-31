@@ -1,7 +1,7 @@
 verus! {
 
-pub open spec fn agent_log_audit_commit_rule(disposition: CommitDisposition, confirmed: bool) -> bool {
-    confirmed == (disposition is Committed)
+pub open spec fn agent_log_audit_commit_rule<E>(outcome: &CommitResolution<E>, confirmed: bool) -> bool {
+    confirmed == (*outcome is Committed)
 }
 
 pub open spec fn agent_log_audit_unit_start_rule(running: bool, promoting: bool, start: UnitStart) -> bool {

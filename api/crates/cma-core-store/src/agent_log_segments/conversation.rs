@@ -1,6 +1,9 @@
 //! Ordinary publication in the root's exclusive snapshot transaction.
 //! The domain work that the application lends here never starts, restarts,
 //! commits or aborts a transaction.
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::transaction_scope::TransactionIdentity;
+use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::OwnershipToken,
@@ -20,7 +23,7 @@ use mongodb::{
 };
 
 use super::{
-    capture::{self, CaptureScope, CaptureStore},
+    capture::{self, CaptureScope},
     publication::{self, PublicationIdentity},
     read_format,
     read_observation::ReadPort as _,
@@ -178,8 +181,8 @@ pub struct SegmentWork<S> {
 
 /// What one publication borrows from the application. All of it runs in the
 /// caller's transaction and returns its refusal unchanged.
-pub struct ConversationWork<'c, S> {
-    pub store: &'c S,
+pub struct ConversationWork<'c, S, P> {
+    pub store: AgentLogs<'c, S, P>,
     pub retain_turn_timeout: RetainTurnTimeout<S>,
     pub sequence_interrupt: SequenceInterrupt,
     pub publish_unsegmented: PublishUnsegmented<S>,
@@ -187,53 +190,55 @@ pub struct ConversationWork<'c, S> {
 }
 
 // formal: blocked — Read the Agent row in the exclusive transaction and report an absent one. | MongoDB driver | The driver answers the read. | agent_log_conversation::an_absent_agent_is_reported
-async fn read_agent_row<S: CaptureStore>(
-    store: &S,
+async fn read_agent_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<Document> {
     scope
-        .find_agent(store.agents(), doc! {"_id": id.as_str()})
+        .find_agent(store.agents, doc! {"_id": id.as_str()})
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or_else(|| SandboxStoreError::NotFound.into())
 }
 
 // formal: core — Fence the owner of this Agent only under its own token. | MongoDB transaction | The application writes the fence. | agent_log_segments::conversation::rules::writer_fence
-pub async fn fence_checkpoint_writer<S: CaptureStore>(
-    store: &S,
-    ownership: &WriterOwnership<S>,
+pub async fn fence_checkpoint_writer<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    ownership: &WriterOwnership<A>,
     id: &AgentId,
     owner: Option<&OwnershipToken>,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<()> {
     let token = owner.map(|owner| owner.agent_id.as_str());
     match (writer_fence(ownership.owned, token, id.as_str()), owner) {
         (WriterFence::Unowned, _) => Ok(()),
-        (WriterFence::Held, Some(owner)) => (ownership.fence)(store, owner, scope.session()).await,
+        (WriterFence::Held, Some(owner)) => {
+            (ownership.fence)(store.application, owner, scope.session()).await
+        }
         _ => Err(SandboxStoreError::Conflict.into()),
     }
 }
 
 // formal: core — Read the Agent with its checkpoint, and fence a repeated update against preemption. | MongoDB transaction and BSON | The application compares the repeated update with its authority. | agent_log_segments::conversation::rules::answers_replay
-pub async fn read_and_fence_checkpoint<S: CaptureStore>(
-    store: &S,
-    fence: &ReplayFence<S>,
+pub async fn read_and_fence_checkpoint<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    fence: &ReplayFence<A>,
     id: &AgentId,
     authority: Option<ReplayAuthority<'_>>,
     next: &AgentMessageCheckpoint,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<(Document, Agent, Option<AgentMessageCheckpoint>)> {
     let row = read_agent_row(store, id, scope).await?;
     let checkpoint = read_checkpoint(&row)?;
-    let actual = S::Reads::read_agent(&row)?;
+    let actual = P::read_agent(&row)?;
     let stored = checkpoint.as_ref().map(|saved| saved.update_id.as_str());
     let answers = answers_replay(authority.is_some(), stored, next.update_id.as_str());
     if let (true, Some(authority), Some(saved)) = (answers, authority, &checkpoint) {
         (fence.require)(authority, &actual, &row, saved, next)?;
         // A write to this Agent serializes a replay acknowledgement with preemption.
         (fence.update)(
-            store,
+            store.application,
             &actual,
             &row,
             doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
@@ -245,19 +250,19 @@ pub async fn read_and_fence_checkpoint<S: CaptureStore>(
 }
 
 // formal: core — Refuse a publication that its source may not make now, then hand it to the writer of its log format. | MongoDB transaction and domain validation | The domain function decides the turn timeout. Also decided by agent_log_segments::conversation::rules::publication_open, agent_log_segments::conversation::rules::uses_segments. | agent_log_segments::conversation::rules::source_plan
-pub async fn apply<S: CaptureStore>(
+pub async fn apply<A: Sync, P: ReadPort>(
     mut source: PublicationSource<'_>,
-    work: &ConversationWork<'_, S>,
+    work: &ConversationWork<'_, A, P>,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
     checkpoint: Option<&AgentMessageCheckpoint>,
     adoption: Option<&adoption::Prepared>,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<ConversationReceipt> {
     let store = work.store;
     let plan = source_plan(&source);
     if mutation.agent.conversation.turn_timeout.is_some() {
-        (work.retain_turn_timeout)(store, scope.session())
+        (work.retain_turn_timeout)(store.application, scope.session())
             .await
             .map_err(TransactionLogError::Driver)?;
     }
@@ -266,7 +271,7 @@ pub async fn apply<S: CaptureStore>(
         PublicationSource::Live(row) => std::mem::take(*row),
         _ => read_agent_row(store, &mutation.agent.id, scope).await?,
     };
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     let sequenced = if plan.conversation {
         (work.sequence_interrupt)(&row, &current, mutation)
     } else {
@@ -294,7 +299,7 @@ pub async fn apply<S: CaptureStore>(
             checkpoint: installed,
             finishes_text: checkpoint.is_none(),
         };
-        return (work.publish_unsegmented)(store, publication, scope.session()).await;
+        return (work.publish_unsegmented)(store.application, publication, scope.session()).await;
     }
     Box::pin(apply_segmented(
         work,
@@ -311,13 +316,13 @@ pub async fn apply<S: CaptureStore>(
 // Keep the two format implementations in separate futures. A legacy call must
 // not reserve the segmented planner's temporary stack frames while it polls.
 // formal: core — Settle capacity only for entries that fit no normal segment, then bind the domain work and publish. | MongoDB transaction, BSON and domain validation | The domain functions validate the mutation and the captured proof. Also decided by agent_log_segments::conversation::rules::batch_capacity. | agent_log_segments::conversation::rules::capacity_answer
-async fn apply_segmented<S: CaptureStore>(
-    work: &ConversationWork<'_, S>,
+async fn apply_segmented<A: Sync, P: ReadPort>(
+    work: &ConversationWork<'_, A, P>,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
     checkpoint: Option<&AgentMessageCheckpoint>,
     adoption: Option<&adoption::Prepared>,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
     source: (Document, Agent, Option<Publication<'_>>),
 ) -> Applied<ConversationReceipt> {
     let (row, current, installed) = source;
@@ -327,10 +332,10 @@ async fn apply_segmented<S: CaptureStore>(
         &current,
         &row,
         scope,
-        S::OTHER,
+        ScanCaller::Other,
     ))
     .await?;
-    (work.fence_and_validate)(store, &current, mutation, scope.session()).await?;
+    (work.fence_and_validate)(store.application, &current, mutation, scope.session()).await?;
     if let Some(proof) = capacity {
         proof.validate_snapshot(&current, read_checkpoint(&row)?.as_ref())?;
         // A closed rollover gate is uncertainty, never deterministic capacity.
@@ -352,7 +357,7 @@ async fn apply_segmented<S: CaptureStore>(
     let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
     let effective = prepared.effective();
     let command_dispatch = (work.bind_domain)(
-        store,
+        store.application,
         &current,
         captured.projection().latest_turn,
         effective,
@@ -393,7 +398,13 @@ async fn apply_segmented<S: CaptureStore>(
         adoption.map(|value| (&value.bootstrap, &value.admission)),
     ))
     .await?;
-    (work.enqueue_suggestions)(store, &effective.agent, &prepared.logs, scope.session()).await?;
+    (work.enqueue_suggestions)(
+        store.application,
+        &effective.agent,
+        &prepared.logs,
+        scope.session(),
+    )
+    .await?;
     Ok(ConversationReceipt {
         segmented: Some(recorded),
         command_dispatch,
@@ -518,12 +529,12 @@ pub fn result_digest(
 
 /// A repeated checkpoint on a segmented log needs the receipt of its own publication.
 // formal: core — Read the Agent and the receipt only as far as the proof needs them. | MongoDB transaction and BSON | The shared readback compares the receipt with the whole publication. | agent_log_segments::conversation::rules::replay_proof
-pub(super) async fn require_replay<S: CaptureStore>(
-    store: &S,
+pub(super) async fn require_replay<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     mutation: Option<&AgentConversationMutation>,
     checkpoint: &AgentMessageCheckpoint,
     capacity: bool,
-    scope: &mut impl CaptureScope<Identity = S::Identity>,
+    scope: &mut impl CaptureScope<Identity = TransactionIdentity>,
 ) -> Applied<()> {
     let mut facts = ReplayFacts {
         mutation: mutation.is_some(),

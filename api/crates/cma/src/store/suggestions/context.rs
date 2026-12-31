@@ -39,7 +39,12 @@ async fn bounded_log(
         return Ok(Vec::new());
     }
     if let Some(entries) = agent_log_segment_reads::range_transaction(
-        store, expected, session, after, through, snapshot,
+        store.logs(),
+        expected,
+        session,
+        after,
+        through,
+        snapshot,
     )
     .await?
     {

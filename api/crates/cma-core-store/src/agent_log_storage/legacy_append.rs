@@ -1,12 +1,14 @@
 //! Legacy Agent log appends and the stored proof that follows them.
 use super::{
-    legacy_proof::{trusted_summary_and_tail_at_head, LegacyProofStore},
+    legacy_proof::trusted_summary_and_tail_at_head,
     metadata::{hash_raw, history_identity},
     parse_integrity,
-    semantic_audit::{self, SemanticAuditTerminal},
+    semantic_audit,
     summary::LogSummary,
     LogIntegrity, INTEGRITY_FIELD, INTEGRITY_HASH_BYTES,
 };
+use crate::agent_log_segments::log_store::AgentLogs;
+use crate::agent_log_segments::read_observation::ReadPort;
 use crate::{
     agent_log_codec::turn_log_document,
     agent_log_reader_rules::bounded_read_bytes,
@@ -35,18 +37,18 @@ pub const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 type History = [u8; INTEGRITY_HASH_BYTES];
 
 // formal: no decision — Audit the caller's completed history with its original collection and session.
-pub async fn audit_checkpoint<S: LegacyProofStore + SemanticAuditTerminal>(
-    store: &S,
+pub async fn audit_checkpoint<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     entries: &[AgentLogEntry],
     session: &mut ClientSession,
 ) -> Result<AgentLogCheckpoint, TransactionLogError> {
-    semantic_audit::audit_observed(store.agents(), store, agent, entries, session, None).await
+    semantic_audit::audit_observed(store, agent, entries, session, None).await
 }
 
 // formal: no decision — Return the summary of the proved head without its last row.
-pub async fn trusted_summary_at_head<S: LegacyProofStore>(
-    store: &S,
+pub async fn trusted_summary_at_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     session: &mut ClientSession,

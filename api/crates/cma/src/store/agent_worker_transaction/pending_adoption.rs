@@ -181,7 +181,7 @@ pub(super) async fn select(
                 let result =
                     publication::result_digest(&mutation.agent).map_err(ApplyError::Domain)?;
                 match writer_reconcile::reconcile_scoped(
-                    store,
+                    store.logs(),
                     &operation,
                     &mutation.agent,
                     &logs,
@@ -309,7 +309,7 @@ async fn select_source(
     if publication_capacity(current, mutation) != AppendCapacity::Normal {
         return Ok(None);
     }
-    let captured = capture::capture_transaction(store, current, scope)
+    let captured = capture::capture_transaction(store.logs(), current, scope)
         .await
         .map_err(|error| match error {
             TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
@@ -356,7 +356,7 @@ pub(super) async fn capture_prepared(
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     parents.fence(store, current, scope).await?;
-    Ok(capture::capture_transaction(store, current, scope).await?)
+    Ok(capture::capture_transaction(store.logs(), current, scope).await?)
 }
 
 impl PublicationReceipt {

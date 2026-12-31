@@ -1,6 +1,6 @@
 //! Versioned segmented log readers and gated atomic publication.
 pub(in crate::store) mod active_proof {
-    //! Bind certificate storage to the application transaction guard and schema checks.
+    //! Bind certificate storage to the application schema checks.
     use super::source_keys::CmaReadPort;
     use crate::store::sandbox_mongo::MongoSandboxStore;
     use cma_core_store::agent_log_segments::{active_proof::stored, log_store::agent_database};
@@ -13,14 +13,14 @@ pub(in crate::store) mod active_proof {
 
     #[path = "prepare_adapter.rs"]
     mod prepare;
-    pub(in crate::store) use prepare::{prepare, Transaction};
+    pub(in crate::store) use prepare::prepare;
 
     impl MongoSandboxStore {
         pub(crate) async fn configure_active_log_proofs(
             mut self,
             enabled: bool,
         ) -> Result<Self, &'static str> {
-            let database = agent_database(&self);
+            let database = agent_database(self.logs());
             stored::require_ready(
                 enabled,
                 &database,
@@ -46,13 +46,13 @@ pub(in crate::store) mod active_proof {
 }
 pub(in crate::store) mod admission;
 pub(in crate::store) mod audit {
-    //! Bind the shared audit to the application's transaction guard and read accounting.
-    use super::{active_proof::Transaction, source_keys::CmaReadPort};
+    //! Bind the shared audit to the application's read accounting.
+    use super::source_keys::CmaReadPort;
     use cma_core_store::agent_log_segments::audit as shared;
     use layer2_core::sandbox::store::SandboxStoreError;
     use mongodb::{Client, Database};
 
-    // formal: no decision — Supply the application's transaction guard and decoders.
+    // formal: no decision — Supply the application's decoders.
     pub(crate) async fn run_unit(
         client: &Client,
         database: &Database,
@@ -60,29 +60,25 @@ pub(in crate::store) mod audit {
         audit: &str,
         cancel: bool,
     ) -> Result<String, SandboxStoreError> {
-        shared::run_unit::<CmaReadPort>(client, database, agent, audit, cancel, &Transaction).await
+        shared::run_unit::<CmaReadPort>(client, database, agent, audit, cancel).await
     }
 
-    // formal: no decision — Supply the application's transaction guard and decoders.
+    // formal: no decision — Supply the application's decoders.
     pub(crate) async fn install(
         client: &Client,
         database: &Database,
         agent: &str,
         audit: &str,
     ) -> Result<String, SandboxStoreError> {
-        shared::install::<CmaReadPort>(client, database, agent, audit, &Transaction).await
+        shared::install::<CmaReadPort>(client, database, agent, audit).await
     }
 
     #[cfg(test)]
     pub(in crate::store) mod test_support;
 }
 pub(in crate::store) mod capture {
-    //! Bind captured sources to the application's transactions and scan accounting.
+    //! Name the captured sources of the application's transactions.
     use super::{source_keys::CmaReadPort, transaction_scope::TransactionIdentity};
-    use crate::store::{
-        agent_log_telemetry::{scan, Scan, ScanCaller},
-        sandbox_mongo::MongoSandboxStore,
-    };
     use cma_core_store::agent_log_segments::{capture as source, preview_budget};
 
     pub(in crate::store) use source::{
@@ -93,17 +89,6 @@ pub(in crate::store) mod capture {
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
     pub(in crate::store) type PreviewBudget = preview_budget::PreviewBudget<CmaReadPort>;
     pub(in crate::store) type PreviewSource = source::PreviewSource<TransactionIdentity>;
-
-    impl source::CaptureStore for MongoSandboxStore {
-        type Identity = TransactionIdentity;
-        type Scan = Scan;
-        const OTHER: ScanCaller = ScanCaller::Other;
-
-        // formal: no decision — Start the accounting of one scan.
-        fn begin_scan(caller: ScanCaller) -> Scan {
-            scan(caller)
-        }
-    }
 }
 #[cfg(test)]
 mod codec_tests;
@@ -248,35 +233,12 @@ pub(in crate::store) use cma_core_store::agent_log_segments::{
 pub(in crate::store) use cma_core_store::agent_log_segments::{MAX_ENTRIES, MAX_SEQUENCE};
 pub(in crate::store) use reads::{read_head, retained_turn, visit_range, LogRange};
 
-impl cma_core_store::agent_log_segments::log_store::SegmentLogStore
-    for crate::store::sandbox_mongo::MongoSandboxStore
-{
-    type Reads = source_keys::CmaReadPort;
-
-    fn client(&self) -> &mongodb::Client {
-        &self.client
-    }
-
-    fn agents(&self) -> &mongodb::Collection<mongodb::bson::Document> {
-        &self.agents
-    }
-
-    fn agent_log(&self) -> &mongodb::Collection<mongodb::bson::Document> {
-        &self.agent_log
-    }
-
-    fn segments(&self) -> &SegmentCollections {
-        &self.segment_logs
-    }
-
-    fn source_key_index(&self) -> &std::sync::atomic::AtomicBool {
-        &self.source_keys_index_verified
-    }
-
-    fn active_log_proofs(&self) -> bool {
-        self.active_log_proofs
-    }
-}
+/// The log handles and settings that the application's store lends to the shared log code.
+pub(in crate::store) type StoreLogs<'a> = cma_core_store::agent_log_segments::log_store::AgentLogs<
+    'a,
+    crate::store::sandbox_mongo::MongoSandboxStore,
+    source_keys::CmaReadPort,
+>;
 
 pub(in crate::store) async fn verify_startup(
     database: &mongodb::Database,

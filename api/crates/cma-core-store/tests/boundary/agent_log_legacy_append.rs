@@ -1,9 +1,7 @@
-use super::agent_log_legacy_proof::{agent_at, checkpoint, UnansweredStore};
+use super::agent_log_legacy_proof::{agent_at, checkpoint, LentStore};
 use cma_core_store::{
     agent_log_codec::log_document,
-    agent_log_segments::{
-        log_store::SegmentLogStore, writer_plan::AppendCapacity, TransactionLogError,
-    },
+    agent_log_segments::{writer_plan::AppendCapacity, TransactionLogError},
     agent_log_storage::{
         legacy_append::{rules::*, *},
         metadata::{hash_raw, history_identity},
@@ -148,12 +146,12 @@ fn an_append_keeps_its_proof_rows_and_room() {
 
 #[tokio::test]
 async fn a_head_without_a_current_proof_has_no_summary() {
-    let store = UnansweredStore::new(true).await;
-    let mut session = store.client().start_session().await.unwrap();
+    let store = LentStore::new(true).await;
+    let mut session = store.session().await;
     let agent = agent_at(4);
-    let read = trusted_summary_at_head(&store, &agent, &doc! {}, &mut session).await;
+    let read = trusted_summary_at_head(store.logs(), &agent, &doc! {}, &mut session).await;
     assert!(matches!(read, Ok(None)));
     let empty = agent_at(0);
-    let audited = audit_checkpoint(&store, &empty, &[], &mut session).await;
+    let audited = audit_checkpoint(store.logs(), &empty, &[], &mut session).await;
     assert!(!matches!(audited, Err(TransactionLogError::Domain(_))));
 }
