@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -350,3 +350,3 @@
+     match observation {
+-        WorkspaceJournalObservation::Found(value) => Ok(Some(value)),
++        WorkspaceJournalObservation::Found(value) => Ok(None),
+         WorkspaceJournalObservation::Missing => Ok(None),

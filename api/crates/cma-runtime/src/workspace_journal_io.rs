@@ -11,6 +11,7 @@ use cma_runtime::workspace_journal_rules::{
     workspace_journal_name, workspace_journal_path_matches, workspace_journal_path_parts,
     workspace_replay_candidate_allowed, workspace_replay_header_matches, workspace_replay_latest,
     workspace_replay_publication, WorkspaceReplayHeader, WorkspaceReplayPublication,
+    shared_move_uses_artifact_name, workspace_observed_entry, workspace_observed_absence, WorkspaceJournalObservation,
     SharedMovePrivate, SharedMoveRecovery, WorkspaceJournalCommit, WorkspaceJournalFile, WorkspaceJournalPathParts,
     MAX_JOURNAL_BYTES,
 };
@@ -69,6 +70,7 @@ impl SharedMove {
         Ok(root.join(format!(".shared-{name}")))
     }
 
+    // formal: core — Select the observed Workspace name or the checked unbound artifact name. | shared_move_uses_artifact_name
     pub(crate) fn ready(&self, root: &Path) -> Result<PathBuf> {
         let ready = trash_destination(
             root,
@@ -78,7 +80,7 @@ impl SharedMove {
             self.workspace.as_deref(),
             false,
         )?;
-        if self.workspace.is_some() {
+        if !shared_move_uses_artifact_name(self.workspace.as_deref()) {
             return Ok(ready);
         }
         let name = ready
@@ -156,19 +158,30 @@ impl SharedMove {
     }
 }
 
+// formal: core — Inspect ancestors in native order and check the first existing directory. | workspace_observed_entry
 pub(super) fn existing_trash_source_ancestor(home: &Path, parent: &Path) -> Result<PathBuf> {
     for relative in parent.ancestors() {
         let ancestor = home.join(relative);
-        match std::fs::symlink_metadata(&ancestor) {
-            Ok(_) => {
-                checked_directory(home, relative)?;
-                return Ok(ancestor);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(trash_io_error(error)),
+        let observed = workspace_observed_entry(project_journal_observation(
+            std::fs::symlink_metadata(&ancestor),
+        )).map_err(trash_io_error)?;
+        if observed.is_some() {
+            checked_directory(home, relative)?;
+            return Ok(ancestor);
         }
     }
     Err(trash_invalid())
+}
+
+// formal: no decision — Project the native filesystem result and its NotFound observation.
+fn project_journal_observation<T>(
+    observed: std::io::Result<T>,
+) -> WorkspaceJournalObservation<T, std::io::Error> {
+    match observed {
+        Ok(value) => WorkspaceJournalObservation::Found(value),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => WorkspaceJournalObservation::Missing,
+        Err(error) => WorkspaceJournalObservation::Failed(error),
+    }
 }
 
 // formal: core — Validate the retained receipt and carry out the checked action for the observed private entry. | shared_move_recovery
@@ -209,24 +222,24 @@ pub(super) struct JournalFile {
     kind: WorkspaceJournalFile,
 }
 
+// formal: core — Treat a missing journal as absent using the checked filesystem observation. | workspace_observed_absence
 pub(crate) fn is_absent(state_root: &Path) -> bool {
-    std::fs::symlink_metadata(journal_directory(state_root))
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    workspace_observed_absence(project_journal_observation(
+        std::fs::symlink_metadata(journal_directory(state_root)),
+    ))
 }
 
+// formal: core — Inspect and read the permitted directory and entries with the checked bounds. | workspace_journal_entry_bound
 pub(super) fn scan(state_root: &Path) -> Result<Vec<JournalFile>> {
     let directory = journal_directory(state_root);
-    match std::fs::symlink_metadata(&directory) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(io_error("inspect workspace operation journal", error)),
-        Ok(metadata)
-            if workspace_journal_directory(metadata.is_dir(), metadata.file_type().is_symlink()) =>
-        {}
-        Ok(_) => {
-            return Err(corrupt(
-                "workspace operation journal is not a real directory",
-            ))
-        }
+    let metadata = workspace_observed_entry(project_journal_observation(
+        std::fs::symlink_metadata(&directory),
+    )).map_err(|error| io_error("inspect workspace operation journal", error))?;
+    let Some(metadata) = metadata else {
+        return Ok(Vec::new());
+    };
+    if !workspace_journal_directory(metadata.is_dir(), metadata.file_type().is_symlink()) {
+        return Err(corrupt("workspace operation journal is not a real directory"));
     }
 
     let mut files = Vec::new();

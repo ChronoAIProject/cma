@@ -171,4 +171,22 @@ verus! {
         let refused = workspace_journal_commit(Err(3u8));
         assert(published is Rename && refused == WorkspaceJournalCommit::RemoveAndReport(3u8)); // checks workspace_journal_commit_rule with workspace_journal_rules_client::check_workspace_journal_commit in workspace_journal_rules::journal_terminal_contract
     }
+    pub fn check_workspace_observed_entry() {
+        let found = workspace_observed_entry::<u8, u8>(WorkspaceJournalObservation::Found(17));
+        let missing = workspace_observed_entry::<u8, u8>(WorkspaceJournalObservation::Missing);
+        let failed = workspace_observed_entry::<u8, u8>(WorkspaceJournalObservation::Failed(31));
+        assert(found == Ok(Some(17u8)) && missing == Ok(None) && failed == Err(31u8)); // checks workspace_observed_entry_rule with workspace_journal_rules_client::check_workspace_observed_entry in workspace_journal_rules::journal_observation_contract
+    }
+
+    pub fn check_workspace_observed_absence() {
+        let missing = workspace_observed_absence::<u8, u8>(WorkspaceJournalObservation::Missing);
+        let failed = workspace_observed_absence::<u8, u8>(WorkspaceJournalObservation::Failed(31));
+        assert(missing && !failed); // checks workspace_observed_absence_rule with workspace_journal_rules_client::check_workspace_observed_absence in workspace_journal_rules::journal_observation_contract
+    }
+
+    pub fn check_shared_move_artifact() {
+        let unbound = shared_move_uses_artifact_name::<u8>(None);
+        let bound = shared_move_uses_artifact_name(Some(17u8));
+        assert(unbound && !bound); // checks shared_move_artifact_rule with workspace_journal_rules_client::check_shared_move_artifact in workspace_journal_rules::journal_observation_contract
+    }
 }

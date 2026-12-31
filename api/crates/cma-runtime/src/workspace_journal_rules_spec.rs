@@ -149,4 +149,17 @@ verus! {
     pub open spec fn workspace_replay_candidate_rule(status: JournalStatus, result: bool) -> bool {
         result <==> status != JournalStatus::Started
     }
+    pub open spec fn workspace_observed_entry_rule<T, E>(observation: WorkspaceJournalObservation<T, E>, result: Result<Option<T>, E>) -> bool {
+        &&& (result == Ok(None) <==> observation is Missing)
+        &&& (forall |value: T| result == Ok(Some(value)) <==> observation == WorkspaceJournalObservation::Found(value))
+        &&& (forall |error: E| result == Err(error) <==> observation == WorkspaceJournalObservation::Failed(error))
+    }
+
+    pub open spec fn workspace_observed_absence_rule<T, E>(observation: WorkspaceJournalObservation<T, E>, result: bool) -> bool {
+        result <==> observation is Missing
+    }
+
+    pub open spec fn shared_move_artifact_rule<W>(workspace: Option<W>, result: bool) -> bool {
+        result <==> workspace.is_none()
+    }
 }

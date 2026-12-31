@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -162,3 +162,3 @@
+     pub open spec fn shared_move_artifact_rule<W>(workspace: Option<W>, result: bool) -> bool {
+-        result <==> workspace.is_none()
++        result ==> workspace.is_none()
+     }

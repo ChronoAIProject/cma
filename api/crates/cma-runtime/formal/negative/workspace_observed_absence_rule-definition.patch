@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -158,3 +158,3 @@
+     pub open spec fn workspace_observed_absence_rule<T, E>(observation: WorkspaceJournalObservation<T, E>, result: bool) -> bool {
+-        result <==> observation is Missing
++        result ==> observation is Missing
+     }

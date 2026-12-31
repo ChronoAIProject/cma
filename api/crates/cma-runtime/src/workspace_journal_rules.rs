@@ -336,3 +336,32 @@ pub fn workspace_replay_latest(count: usize) -> Option<usize> {
 pub fn workspace_replay_candidate_allowed(status: JournalStatus) -> bool {
     !matches!(status, JournalStatus::Started)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceJournalObservation<T, E> {
+    Found(T),
+    Missing,
+    Failed(E),
+}
+
+/// Continue without a journal entry only when the filesystem reports it absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_observed_entry_rule(observation, result)))]
+pub fn workspace_observed_entry<T, E>(observation: WorkspaceJournalObservation<T, E>) -> Result<Option<T>, E> {
+    match observation {
+        WorkspaceJournalObservation::Found(value) => Ok(Some(value)),
+        WorkspaceJournalObservation::Missing => Ok(None),
+        WorkspaceJournalObservation::Failed(error) => Err(error),
+    }
+}
+
+/// A read failure provides evidence of absence only for a missing entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_observed_absence_rule(observation, result)))]
+pub fn workspace_observed_absence<T, E>(observation: WorkspaceJournalObservation<T, E>) -> bool {
+    matches!(observation, WorkspaceJournalObservation::Missing)
+}
+
+/// A shared move with no Workspace marker publishes under the unbound artifact name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_artifact_rule(workspace, result)))]
+pub fn shared_move_uses_artifact_name<W>(workspace: Option<W>) -> bool {
+    workspace.is_none()
+}

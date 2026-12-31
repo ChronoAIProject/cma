@@ -156,3 +156,16 @@ fn shared_move_contract() {
     assert!(shared_move_live_device(1, 1));
     assert!(!shared_move_live_device(2, 1));
 }
+
+#[test]
+fn journal_observation_contract() {
+    use WorkspaceJournalObservation::{Failed, Found, Missing};
+
+    assert_eq!(workspace_observed_entry::<u8, u8>(Found(17)), Ok(Some(17)));
+    assert_eq!(workspace_observed_entry::<u8, u8>(Missing), Ok(None));
+    assert_eq!(workspace_observed_entry::<u8, u8>(Failed(31)), Err(31));
+    assert!(workspace_observed_absence::<u8, u8>(Missing));
+    assert!(!workspace_observed_absence::<u8, u8>(Failed(31)));
+    assert!(shared_move_uses_artifact_name::<&str>(None));
+    assert!(!shared_move_uses_artifact_name(Some("workspace")));
+}

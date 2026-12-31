@@ -263,6 +263,13 @@ items = [
     "workspace_journal_rules::workspace_replay_header_matches",
     "workspace_journal_rules::workspace_replay_latest",
     "workspace_journal_rules::workspace_replay_publication",
+    "workspace_journal_rules::WorkspaceJournalObservation",
+    "workspace_journal_rules::WorkspaceJournalObservation::Failed",
+    "workspace_journal_rules::WorkspaceJournalObservation::Found",
+    "workspace_journal_rules::WorkspaceJournalObservation::Missing",
+    "workspace_journal_rules::shared_move_uses_artifact_name",
+    "workspace_journal_rules::workspace_observed_absence",
+    "workspace_journal_rules::workspace_observed_entry",
 ]
 
 [[package.metadata.cma.does]]

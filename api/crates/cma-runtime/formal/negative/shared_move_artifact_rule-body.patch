@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -365,3 +365,3 @@
+ pub fn shared_move_uses_artifact_name<W>(workspace: Option<W>) -> bool {
+-    workspace.is_none()
++    workspace.is_some()
+ }
