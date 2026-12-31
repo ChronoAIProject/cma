@@ -14,7 +14,7 @@ verus! {
     pub fn a_reached_server_is_always_aborted() {
         let unreached = barrier_cleanup(true);
         let reached = barrier_cleanup(false);
-        assert(unreached is NothingSent && reached is Abort); // checks barrier_cleanup_rule with transaction_publication_client::a_reached_server_is_always_aborted in transaction_publication::an_unreached_server_refuses_at_the_snapshot_barrier
+        assert(unreached is NothingSent && reached is Abort); // checks barrier_cleanup_rule with transaction_publication_client::a_reached_server_is_always_aborted in transaction_publication::an_unreached_server_refuses_before_the_fence
     }
 
     pub fn only_a_requested_conflict_is_confirmed(requested: bool, write_conflict: bool) {
