@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::agent_work::{last_allocated_work_fence, ordinary_work_owner_matches};
+use crate::agent_work::{last_allocated_work_fence, ordinary_work_owner_matches, ordinary_work_retry};
 use crate::execution::ProvisioningExecution;
 use crate::lease::ActiveOpLease;
 use crate::store::work_lease::WorkAuthorityProtocol;
@@ -87,20 +87,23 @@ impl WorkspaceWorkState {
         self.lease = None;
     }
 
-    // formal: open — Prove refusal precedence and preserve all other custody fields.
+    // formal: core — Apply the checked custody, counter and exact reschedule. | agent_work::fence::ordinary_work_retry
     pub fn retry(
         &mut self,
         holder: &str,
         fence: u64,
         ready_at: String,
     ) -> Result<(), SandboxModelError> {
-        if !self.owns(holder, fence) {
-            return Err(SandboxModelError::invalid_value("workspace.work.fence"));
-        }
-        self.attempts = self
-            .attempts
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("workspace.work.attempts"))?;
+        let (attempts, ready_at) = ordinary_work_retry(
+            self.lease.as_ref().map(|lease| (lease.holder.as_str(), lease.fence)),
+            holder,
+            fence,
+            self.attempts,
+            ready_at,
+            "workspace.work.fence",
+            "workspace.work.attempts",
+        )?;
+        self.attempts = attempts;
         self.ready_at = ready_at;
         self.lease = None;
         Ok(())

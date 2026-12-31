@@ -7,7 +7,10 @@ use super::SandboxModelError;
 
 mod fence;
 pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
-pub use fence::{hydrated_operation_fence, work_control_fence};
+pub use fence::{
+    hydrated_operation_fence, ordinary_work_assignment, ordinary_work_retry,
+    retained_operation_fence, work_control_fence,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -258,11 +261,10 @@ impl AgentWorkState {
         self.operation_fence
     }
 
-    // formal: open — Prove the exact retained operation and monotone fence projection.
+    // formal: core — Install the original lease and its checked monotone fence. | agent_work::fence::retained_operation_fence
     pub fn hydrate_operation_lease(&mut self, lease: Option<crate::lease::ActiveOpLease>) {
-        if let Some(lease) = &lease {
-            self.hydrate_operation_fence(lease.op_fence);
-        }
+        let (fence, lease) = retained_operation_fence(self.operation_fence, lease);
+        self.operation_fence = fence;
         self.op_lease = lease;
     }
 
@@ -404,16 +406,16 @@ impl AgentWorkState {
         work_control_fence(self.operation_fence, self.next_fence, successor)
     }
 
-    // formal: open — Prove the checked successor and exact installed lease values.
+    // formal: core — Apply the checked fence assignment and exact holder and expiry. | agent_work::fence::ordinary_work_assignment
     fn assign_lease(
         &mut self,
         holder: String,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        let fence = self.next_fence;
-        self.next_fence = fence
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.work.next_fence"))?;
+        let (fence, next, holder, expires_at) =
+            ordinary_work_assignment(self.next_fence, holder, expires_at)
+                .ok_or_else(|| SandboxModelError::invalid_value("agent.work.next_fence"))?;
+        self.next_fence = next;
         self.lease = Some(AgentWorkLease {
             holder,
             fence,
@@ -431,20 +433,23 @@ impl AgentWorkState {
         )
     }
 
-    // formal: open — Prove holder and fence precedence, checked attempts and exact reschedule.
+    // formal: core — Apply the checked custody, counter and exact reschedule. | agent_work::fence::ordinary_work_retry
     pub fn retry(
         &mut self,
         holder: &str,
         fence: u64,
         ready_at: String,
     ) -> Result<(), SandboxModelError> {
-        if !self.owns(holder, fence) {
-            return Err(SandboxModelError::invalid_value("agent.work.fence"));
-        }
-        self.attempts = self
-            .attempts
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.work.attempts"))?;
+        let (attempts, ready_at) = ordinary_work_retry(
+            self.lease.as_ref().map(|lease| (lease.holder.as_str(), lease.fence)),
+            holder,
+            fence,
+            self.attempts,
+            ready_at,
+            "agent.work.fence",
+            "agent.work.attempts",
+        )?;
+        self.attempts = attempts;
         self.ready_at = ready_at;
         self.lease = None;
         Ok(())
