@@ -2034,6 +2034,145 @@ items = [
     "projected_queue::queued_source_is_certified",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Limit the working state of a log fold."
+items = [
+    "fold_custody",
+    "fold_custody::MAX_LEGACY_LOG_ROWS",
+    "fold_custody::accepts_admitted_assembly",
+    "fold_custody::legacy_fold_has_room",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide who may read an Agent, who may answer an approval, and what a reader gets to see."
+items = [
+    "read_admission",
+    "read_admission::ApprovalAnswer",
+    "read_admission::ApprovalAnswer::Accept",
+    "read_admission::ApprovalAnswer::CheckKey",
+    "read_admission::ApprovalAnswer::Refuse",
+    "read_admission::ApprovalSender",
+    "read_admission::ApprovalSender::KnownKey",
+    "read_admission::ApprovalSender::Person",
+    "read_admission::ApprovalSender::UnknownKey",
+    "read_admission::ApprovalSender::Unnamed",
+    "read_admission::EventScope",
+    "read_admission::EventScope::Everyone",
+    "read_admission::EventScope::Internal",
+    "read_admission::EventScope::Owner",
+    "read_admission::EventScope::Tools",
+    "read_admission::HeldLineage",
+    "read_admission::HeldLineage::same_agent",
+    "read_admission::HeldLineage::same_sandbox",
+    "read_admission::HeldLineage::same_workspace",
+    "read_admission::HeldLineage::same_worktree",
+    "read_admission::PageSource",
+    "read_admission::PageSource::Current",
+    "read_admission::PageSource::Earlier",
+    "read_admission::PageSource::Earlier::0",
+    "read_admission::PageSource::Refuse",
+    "read_admission::ReaderCapabilities",
+    "read_admission::ReaderCapabilities::binding_conversations",
+    "read_admission::ReaderCapabilities::control_any",
+    "read_admission::ReaderCapabilities::own_sandboxes",
+    "read_admission::ReaderCapabilities::read_all",
+    "read_admission::admits_agent_reader",
+    "read_admission::approval_answer",
+    "read_admission::event_is_visible",
+    "read_admission::held_lineage_is_current",
+    "read_admission::transcript_page_source",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how a chunk of agent text joins the message that is being assembled."
+items = [
+    "text_chunk",
+    "text_chunk::chunk_ends_message",
+    "text_chunk::chunk_is_published",
+    "text_chunk::message_has_evidence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what runtime output proves about the prompt that caused it."
+items = [
+    "prompt_progress",
+    "prompt_progress::ConversationSource",
+    "prompt_progress::ConversationSource::same_agent",
+    "prompt_progress::ConversationSource::same_owner",
+    "prompt_progress::ConversationSource::same_sandbox",
+    "prompt_progress::ConversationSource::same_workspace",
+    "prompt_progress::ConversationSource::same_worktrees",
+    "prompt_progress::DispatchMatch",
+    "prompt_progress::DispatchMatch::Ambiguous",
+    "prompt_progress::DispatchMatch::None",
+    "prompt_progress::DispatchMatch::One",
+    "prompt_progress::DispatchMatch::One::0",
+    "prompt_progress::FirstMessageStage",
+    "prompt_progress::FirstMessageStage::Completed",
+    "prompt_progress::FirstMessageStage::Failed",
+    "prompt_progress::FirstMessageStage::Fenced",
+    "prompt_progress::FirstMessageStage::Observed",
+    "prompt_progress::FirstMessageStage::Queued",
+    "prompt_progress::FirstMessageStage::Uncertain",
+    "prompt_progress::FirstMessageStage::Written",
+    "prompt_progress::OperationEvidence",
+    "prompt_progress::OperationEvidence::Interruption",
+    "prompt_progress::OperationEvidence::Prompt",
+    "prompt_progress::OperationEvidence::Unseen",
+    "prompt_progress::approval_position",
+    "prompt_progress::conversation_source_is_current",
+    "prompt_progress::output_observes_first_message",
+    "prompt_progress::output_observes_operation",
+    "prompt_progress::queued_dispatch_match",
+    "prompt_progress::tool_text_is_cut",
+    "prompt_progress::turn_settles_first_message",
+    "prompt_progress::valid_failure_class",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what a conversation change is for, from its proofs and its log rows."
+items = [
+    "mutation_purpose",
+    "mutation_purpose::HeldOutput",
+    "mutation_purpose::HeldOutput::current",
+    "mutation_purpose::HeldOutput::empty",
+    "mutation_purpose::LoggedDelivery",
+    "mutation_purpose::LoggedDelivery::interrupt",
+    "mutation_purpose::LoggedDelivery::operation",
+    "mutation_purpose::LoggedDelivery::stage",
+    "mutation_purpose::deadline_refuses_mutation",
+    "mutation_purpose::held_output_may_settle",
+    "mutation_purpose::keeps_private_output",
+    "mutation_purpose::mutation_admits_context",
+    "mutation_purpose::mutation_answers_approval",
+    "mutation_purpose::mutation_needs_admission",
+    "mutation_purpose::mutation_retires_interrupt",
+    "mutation_purpose::replayed_message_is_same",
+    "mutation_purpose::settled_status_is_exact",
+    "mutation_purpose::valid_work_change",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what a held response read may still use, and what its reader may do."
+items = [
+    "read_custody",
+    "read_custody::RowSource",
+    "read_custody::RowSource::Held",
+    "read_custody::RowSource::Refuse",
+    "read_custody::RowSource::Reopen",
+    "read_custody::extends_kept_window",
+    "read_custody::falls_back_to_durable_reads",
+    "read_custody::may_review_outside_approval",
+    "read_custody::row_source",
+    "read_custody::valid_unbound_response",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
