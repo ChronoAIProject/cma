@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules_spec.rs
++++ b/src/agent_ownership/effect_owner_rules_spec.rs
+@@ -22,1 +22,1 @@
+-    missing <==> member@.len() > 0 && admitted is Some && !held
++    missing ==> member@.len() > 0 && admitted is Some && !held

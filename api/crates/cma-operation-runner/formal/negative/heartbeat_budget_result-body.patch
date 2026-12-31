@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -78,1 +78,1 @@
+-    if remaining_ms <= HEARTBEAT_RESPONSE_MARGIN_MS {
++    if remaining_ms < HEARTBEAT_RESPONSE_MARGIN_MS {

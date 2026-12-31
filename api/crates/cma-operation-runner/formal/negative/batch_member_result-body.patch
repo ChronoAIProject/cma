@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -100,1 +100,1 @@
+-    !repeated && token_member == member
++    token_member == member

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -86,1 +86,1 @@
+-        Settlement::Superseded { .. } => false,
++        Settlement::Superseded { .. } => serving,

@@ -1,5 +1,6 @@
 use super::{Authority, ReceiverCancellation, Validity};
 use crate::agent_ownership::coordination::{OwnershipError, RetirementIntent, Settlement};
+use crate::agent_ownership::coordinator_rules::retirement_source;
 use crate::ownership::{authority_retirement, AuthorityRetirement};
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
@@ -13,14 +14,17 @@ pub(in crate::agent_ownership::coordination) struct CleanupState {
 }
 
 impl Authority {
+    // formal: blocked — Cancel the receiver under the fixed cause of a direct request. | generic_revocation_and_deadline_equality_cannot_be_relabelled_as_containment
     pub(in crate::agent_ownership::coordination) fn cancel_receiver(&self) -> ReceiverCancellation {
         self.cancel_receiver_from("receiver_cancelled")
     }
 
+    // formal: no decision — Revoke under the fixed cause of a direct request.
     pub fn revoke(&self) {
         self.revoke_for("explicit_revocation");
     }
 
+    // formal: blocked — Sample the clock under the watch lock and apply the signal rule of the authority. | authority_expiry_at_the_cutoff_precedes_revocation_and_retirement
     pub(in crate::agent_ownership::coordination) fn revoke_for(&self, source: &'static str) {
         self.validity
             .send_modify(|state| state.revoke(Instant::now(), source));
@@ -28,17 +32,12 @@ impl Authority {
 
     // Read the winning transition. A later diagnostic or cleanup attempt
     // cannot change it, even if it reports a different receiver failure.
-    pub(in crate::agent_ownership::coordination) fn first_retirement_source(&self) -> Option<&'static str> {
-        match *self.validity.borrow() {
-            Validity::Live { .. } => None,
-            Validity::ReceiverCancelled { source, .. } | Validity::Revoked(source) => Some(source),
-            Validity::Expired { .. } | Validity::RetryExpired { .. } => Some("lease_expired"),
-            Validity::Retiring { intent } => Some(match intent {
-                RetirementIntent::Inactive => "inactive",
-                RetirementIntent::Cooperative => "cooperative",
-            }),
-            Validity::Unpublished => Some("unpublished"),
-        }
+    // formal: core — Name what ended the retained state of the watch. | agent_ownership::coordinator_rules::retirement_source
+    pub(in crate::agent_ownership::coordination) fn first_retirement_source(
+        &self,
+    ) -> Option<&'static str> {
+        let state = *self.validity.borrow();
+        retirement_source(state)
     }
 
     /// Fence the retained exact authority before detachment or any cleanup await.
@@ -64,6 +63,7 @@ impl Authority {
         }
     }
 
+    // formal: no decision — Read the retirement flag.
     pub fn is_retiring(&self) -> bool {
         self.retiring.load(Ordering::Acquire)
     }

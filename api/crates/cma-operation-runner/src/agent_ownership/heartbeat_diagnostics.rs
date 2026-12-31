@@ -7,6 +7,7 @@ use vstd::prelude::*;
 include!("heartbeat_diagnostics_spec.rs");
 
 // MongoDB v8.0 src/mongo/base/error_codes.yml names code 50 MaxTimeMSExpired.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MONGO_MAX_TIME_MS_EXPIRED: i32 = 50;
 
 pub struct HeartbeatAttempt {

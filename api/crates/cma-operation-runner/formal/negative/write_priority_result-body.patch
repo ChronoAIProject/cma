@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -146,1 +146,1 @@
+-    } else if operation == "agent_interrupt" {
++    } else if operation == "agent_checkpoint" {

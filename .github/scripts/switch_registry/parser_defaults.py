@@ -170,9 +170,9 @@ def linked_defaults(trees):
     links = (
         (
             "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
-            am + "store/agent_ownership/startup.rs",
-            'failure::diagnostics_enabled(std::env::var("CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",))',
-            am + "store/agent_ownership/failure.rs",
+            am + "store/agent_ownership/program_port.rs",
+            'failure_record::diagnostics_enabled(std::env::var("CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",))',
+            "api/crates/cma-operation-runner/src/agent_ownership/failure_record.rs",
             "diagnostics_enabled",
         ),
         (

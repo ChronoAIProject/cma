@@ -1,6 +1,9 @@
 //! Scan past peers' work while keeping local work and recoverable claims discoverable.
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::*;
+use cma_operation_runner::agent_ownership::effect_owner_rules::{
+    owned_work, recorded_owner_is_live, unowned_work, DiscoveredWork,
+};
 use layer2_core::agent_ownership::ParentPlacement;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentWorkDiscovery, Page, PageRequest, SandboxStoreError,
@@ -181,26 +184,17 @@ impl MongoSandboxStore {
                 scanned += 1;
                 let id = AgentId(id);
                 let owner = owners.get(&id);
-                let skip = if let Some(owner) =
-                    owner.filter(|owner| owner.expires_at_ms > membership.now_ms)
-                {
-                    if owner.token.instance_id != instance {
-                        foreign_owner += 1;
-                        Some("foreign_owner")
-                    } else {
-                        let same_claim = row.get_i64(effects::WORK_EPOCH).ok()
-                            == i64::try_from(owner.token.epoch).ok();
-                        if same_claim
-                            && row
-                                .get_str("work_lease_expires_at")
-                                .is_ok_and(|expiry| expiry > now)
-                        {
-                            active_claim += 1;
-                            Some("active_claim")
-                        } else {
-                            None
-                        }
-                    }
+                let expiry = owner.map(|owner| owner.expires_at_ms);
+                let live = recorded_owner_is_live(expiry, membership.now_ms);
+                let work = if let Some(owner) = owner.filter(|_| live) {
+                    owned_work(
+                        &owner.token.instance_id,
+                        instance,
+                        row.get_i64(effects::WORK_EPOCH).ok(),
+                        owner.token.epoch,
+                        row.get_str("work_lease_expires_at").ok(),
+                        now,
+                    )
                 } else {
                     let parent = layer2_core::SandboxId(
                         row.get_str("sandbox_id").map_err(failure)?.to_owned(),
@@ -210,19 +204,20 @@ impl MongoSandboxStore {
                         .map_err(failure)?;
                     // An expired local owner still occupies its slot until
                     // release or transfer. Reclaiming it reserves no new slot.
-                    let reclaim = owner.is_some_and(|owner| owner.token.instance_id == instance);
-                    if assigned.is_some_and(|member| {
-                        member.instance_id == instance
-                            && (member.can_claim(membership.now_ms)
-                                || (reclaim && member.owned_agents == member.max_owned_agents))
-                    }) {
-                        None
-                    } else {
-                        assigned_elsewhere += 1;
-                        Some("assigned_elsewhere")
-                    }
+                    unowned_work(
+                        assigned,
+                        instance,
+                        membership.now_ms,
+                        owner.map(|owner| owner.token.instance_id.as_str()),
+                    )
                 };
-                if skip.is_some() {
+                match work {
+                    DiscoveredWork::Take => {}
+                    DiscoveredWork::ForeignOwner => foreign_owner += 1,
+                    DiscoveredWork::ActiveClaim => active_claim += 1,
+                    DiscoveredWork::AssignedElsewhere => assigned_elsewhere += 1,
+                }
+                if work != DiscoveredWork::Take {
                     continue;
                 }
                 result.push(id);

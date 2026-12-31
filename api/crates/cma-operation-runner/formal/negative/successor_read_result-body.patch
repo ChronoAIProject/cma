@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -61,1 +61,1 @@
+-        Ok((Some(settlement), true)) => SuccessorRead::Finish(settlement),
++        Ok((Some(settlement), _)) => SuccessorRead::Finish(settlement),

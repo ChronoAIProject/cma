@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -95,1 +95,1 @@
+-        receiver_cancelled
++        retirement_pending

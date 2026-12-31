@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/challenge_rules.rs
++++ b/src/agent_ownership/challenge_rules.rs
+@@ -35,1 +35,1 @@
+-        peers.checked_add(1)
++        Some(peers)

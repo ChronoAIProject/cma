@@ -749,6 +749,22 @@ include!("operation_context_client.rs");
 include!("revive_stop_client.rs");
 
 include!("ownership_client.rs");
+include!("member_turns_client.rs");
+include!("member_session_rules_client.rs");
+include!("challenge_rules_client.rs");
+include!("owner_observation_client.rs");
+include!("acquisition_rules_client.rs");
+include!("store_renewal_rules_client.rs");
+include!("maintenance_rules_client.rs");
+include!("coordinator_rules_client.rs");
+include!("transport_rules_client.rs");
+include!("diagnostic_rules_client.rs");
+include!("readiness_rules_client.rs");
+include!("settlement_rules_client.rs");
+include!("local_custody_rules_client.rs");
+include!("member_view_rules_client.rs");
+include!("effect_owner_rules_client.rs");
+include!("member_store_rules_client.rs");
 include!("membership_lifecycle_client.rs");
 include!("record_rules_client.rs");
 

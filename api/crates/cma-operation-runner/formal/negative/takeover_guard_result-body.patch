@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -148,1 +148,1 @@
+-    live && terminated && previous.is_some()
++    terminated && previous.is_some()

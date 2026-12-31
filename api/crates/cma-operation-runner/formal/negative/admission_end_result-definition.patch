@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -90,1 +90,1 @@
+-    &&& (end is Released <==> acquired_after_ns is Some)
++    &&& (end is Released ==> acquired_after_ns is Some)

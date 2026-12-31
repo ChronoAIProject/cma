@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/owner_observation.rs
++++ b/src/agent_ownership/owner_observation.rs
+@@ -36,1 +36,1 @@
+-            operation: "renew_batch",
++            operation: "renew",

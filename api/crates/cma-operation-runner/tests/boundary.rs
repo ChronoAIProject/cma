@@ -331,6 +331,52 @@ mod workspace_attempt;
 #[path = "ownership/workspace_publication.rs"]
 mod workspace_publication;
 
+#[path = "ownership/acquisition_rules.rs"]
+mod acquisition_rules;
+
+#[path = "ownership/store_renewal_rules.rs"]
+mod store_renewal_rules;
+
+#[path = "ownership/store_forwards.rs"]
+mod store_forwards;
+
+#[path = "ownership/coordinator_rules.rs"]
+mod coordinator_rules;
+#[path = "ownership/transport_rules.rs"]
+mod transport_rules;
+#[path = "ownership/diagnostic_rules.rs"]
+mod diagnostic_rules;
+#[path = "ownership/readiness_rules.rs"]
+mod readiness_rules;
+#[path = "ownership/settlement_rules.rs"]
+mod settlement_rules;
+#[path = "ownership/effect_owner_rules.rs"]
+mod effect_owner_rules;
+#[path = "ownership/local_custody_rules.rs"]
+mod local_custody_rules;
+#[path = "ownership/maintenance_rules.rs"]
+mod maintenance_rules;
+#[path = "ownership/member_view_rules.rs"]
+mod member_view_rules;
+
+#[path = "ownership/member_store_rules.rs"]
+mod member_store_rules;
+
+#[path = "ownership/member_turns.rs"]
+mod member_turns;
+
+#[path = "ownership/member_session_rules.rs"]
+mod member_session_rules;
+
+#[path = "ownership/challenge_renewal.rs"]
+mod challenge_renewal;
+
+#[path = "ownership/failure_record.rs"]
+mod failure_record;
+
+#[path = "ownership/owner_observation.rs"]
+mod owner_observation;
+
 #[path = "ownership/membership_lifecycle.rs"]
 mod membership_lifecycle;
 

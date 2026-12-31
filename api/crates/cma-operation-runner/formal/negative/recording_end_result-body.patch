@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/diagnostic_rules.rs
++++ b/src/agent_ownership/diagnostic_rules.rs
+@@ -63,1 +63,1 @@
+-        Ok(()) => NegotiationEvent::Recorded,
++        Ok(()) => NegotiationEvent::Unconfirmed(OwnershipFailureReason::Deadline),

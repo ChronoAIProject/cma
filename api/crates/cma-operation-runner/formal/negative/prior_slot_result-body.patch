@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -114,1 +114,1 @@
+-        Some(owner) => owner != instance,
++        Some(owner) => owner == instance,

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -224,1 +224,1 @@
+-        Some(doubled) if doubled < longest_ms => doubled,
++        Some(doubled) => doubled,

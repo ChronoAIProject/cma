@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -224,1 +224,1 @@
+-    write_ns <= call_ns
++    write_ns < call_ns

@@ -1,5 +1,6 @@
 //! Membership and owner records read and fenced by the MongoDB ownership store.
 
+use super::owner_observation::remaining_lease_ms;
 use super::record_rules::{
     member_instance_valid, member_relay_valid, owner_fence_epoch, stored_owner_identity,
     MemberRelay, OwnerFenceRefusal, OwnerRecordRefusal,
@@ -12,6 +13,7 @@ use mongodb::{
     Collection,
 };
 
+// formal: core — Read the requested live owners in one query. Keep each row that decodes and whose lease time remaining_lease_ms reports. | mongodb driver and BSON | The query returns only owners that have not expired. | agent_ownership::owner_observation::remaining_lease_ms
 pub async fn read_reconciliation_owners(
     owners: &Collection<Document>,
     ids: &[&AgentId],
@@ -37,9 +39,7 @@ pub async fn read_reconciliation_owners(
     while let Some(row) = rows.try_next().await.map_err(unavailable)? {
         let (Ok(lease), Some(remaining_ms)) = (
             owner_from(&row, require_version),
-            row.get_i64("remaining_ms")
-                .ok()
-                .and_then(|millis| u64::try_from(millis).ok()),
+            remaining_lease_ms(row.get_i64("remaining_ms").ok()),
         ) else {
             continue;
         };
@@ -133,13 +133,7 @@ pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> 
 
 // formal: blocked — Encode the exact identity fields using the signed epoch from owner_fence_epoch. | acquisition_ops::release_accepts_the_expired_exact_token_and_only_decrements_once
 pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
-    let epoch = owner_fence_epoch(token.protocol, token.epoch).map_err(|error| match error {
-        OwnerFenceRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
-        OwnerFenceRefusal::Stale => OwnershipError::Stale,
-        OwnerFenceRefusal::EpochOutOfRange => {
-            invalid("out of range integral type conversion attempted")
-        }
-    })?;
+    let epoch = fence_epoch(token)?;
     Ok(doc! {
         "_id": token.agent_id.as_str(), "instance_id": &token.instance_id,
         "protocol": i64::from(token.protocol),
@@ -147,10 +141,24 @@ pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, 
     })
 }
 
-fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
+// formal: core — Return the signed epoch of a fenceable token, or the original refusal. | OwnershipError | Each refusal keeps its own error. | agent_ownership::record_rules::owner_fence_epoch
+pub(super) fn fence_epoch(token: &OwnershipToken) -> Result<i64, OwnershipError> {
+    match owner_fence_epoch(token.protocol, token.epoch) {
+        Ok(epoch) => Ok(epoch),
+        Err(OwnerFenceRefusal::IncompatibleProtocol) => Err(OwnershipError::IncompatibleProtocol),
+        Err(OwnerFenceRefusal::Stale) => Err(OwnershipError::Stale),
+        Err(OwnerFenceRefusal::EpochOutOfRange) => {
+            Err(invalid("out of range integral type conversion attempted"))
+        }
+    }
+}
+
+// formal: no decision — Describe an unavailable store by the original error text.
+pub fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Unavailable(error.to_string())
 }
 
-fn invalid(error: impl std::fmt::Display) -> OwnershipError {
+// formal: no decision — Describe an invalid record by the original error text.
+pub fn invalid(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Invalid(error.to_string())
 }

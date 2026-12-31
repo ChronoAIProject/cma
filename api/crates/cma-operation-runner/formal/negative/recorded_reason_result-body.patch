@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/transport_rules.rs
++++ b/src/agent_ownership/transport_rules.rs
+@@ -124,1 +124,1 @@
+-        OwnershipError::Stale => OwnershipFailureReason::AuthorityLost,
++        OwnershipError::Stale => OwnershipFailureReason::TransportUnavailable,

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules_spec.rs
++++ b/src/agent_ownership/local_custody_rules_spec.rs
+@@ -81,1 +81,1 @@
+-    runs <==> requested && supported
++    runs ==> requested && supported

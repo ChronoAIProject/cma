@@ -2,7 +2,6 @@
 
 use super::{
     records::{owner_from, token_filter, token_identity_filter},
-    renewal_diagnostics::RenewalDiagnostic,
     OwnershipError, OwnershipLease, OwnershipToken, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
 };
 use mongodb::{
@@ -80,14 +79,14 @@ pub fn renewed_owner_row<T>(row: Option<T>) -> Result<T, OwnershipError> {
 // formal: blocked — Await the initial member read and fence before the owner write. Apply owner_write_matched and renewed_owner_row to the two acknowledgments and decode via owner_from. | acquisition_ops::renewal_reads_then_fences_then_renews_the_exact_owner
 pub async fn renew_attempt(
     port: &mut impl OwnerAttemptPort,
-    diagnostic: &mut RenewalDiagnostic<'_>,
+    token: &OwnershipToken,
+    mut phase: impl FnMut(&'static str) + Send,
     require_version: fn(&Document) -> Result<(), String>,
 ) -> Result<OwnershipLease, OwnerAttemptError> {
-    let token = diagnostic.token();
     let id = &token.instance_id;
-    diagnostic.phase("read_member");
+    phase("read_member");
     port.open_with_read(id).await?;
-    diagnostic.phase("fence_member");
+    phase("fence_member");
     // Writing the member row conflicts with drain and prevents renewing an
     // owner from a stale snapshot of membership.
     let matched = port
@@ -105,7 +104,7 @@ pub async fn renew_attempt(
     if !owner_write_matched(matched) {
         return Err(OwnershipError::Stale.into());
     }
-    diagnostic.phase("renew_owner");
+    phase("renew_owner");
     let row = port
         .renew_owner(
             token_filter(token)?,
@@ -194,19 +193,23 @@ pub fn classify_acquisition_cas(observation: AcquisitionCasObservation) -> Acqui
 
 // formal: blocked — Read MongoDB's opaque result and error kind, then apply classify_acquisition_cas for the diagnostic. | acquisition_ops::acquisition_cas_preserves_driver_error_classes
 pub fn acquisition_outcome(result: &error::Result<Option<Document>>) -> AcquisitionCasOutcome {
-    let observation = match result {
+    classify_acquisition_cas(match result {
         Ok(Some(_)) => AcquisitionCasObservation::Applied,
         Ok(None) => AcquisitionCasObservation::Miss,
-        Err(error) => match error.kind.as_ref() {
-            ErrorKind::Command(failure) => AcquisitionCasObservation::StatementError(failure.code),
-            ErrorKind::Write(WriteFailure::WriteError(failure)) => {
-                AcquisitionCasObservation::StatementError(failure.code)
-            }
-            ErrorKind::Io(_) | ErrorKind::Write(WriteFailure::WriteConcernError(_)) => {
-                AcquisitionCasObservation::Uncertain
-            }
-            _ => AcquisitionCasObservation::Other,
-        },
-    };
-    classify_acquisition_cas(observation)
+        Err(error) => statement_observation(error),
+    })
+}
+
+// formal: blocked — Name the variant of the driver's open ErrorKind and keep its statement code. | acquisition_ops::acquisition_cas_preserves_driver_error_classes
+pub fn statement_observation(error: &error::Error) -> AcquisitionCasObservation {
+    match error.kind.as_ref() {
+        ErrorKind::Command(failure) => AcquisitionCasObservation::StatementError(failure.code),
+        ErrorKind::Write(WriteFailure::WriteError(failure)) => {
+            AcquisitionCasObservation::StatementError(failure.code)
+        }
+        ErrorKind::Io(_) | ErrorKind::Write(WriteFailure::WriteConcernError(_)) => {
+            AcquisitionCasObservation::Uncertain
+        }
+        _ => AcquisitionCasObservation::Other,
+    }
 }

@@ -9,6 +9,7 @@ pub trait ReceiverRevokeQualification: Send + Sync {
     fn consume(&self) -> Option<RevokeQualificationFault>;
 }
 
+// formal: no decision — Hash one fixed label and the Agent ID.
 pub fn agent_digest(agent: &AgentId) -> [u8; 32] {
     let mut encoder = Sha256::new();
     encoder.update(b"cma-qualification/agent/v1\0");
@@ -36,6 +37,7 @@ pub struct RenewalAttempt {
 }
 
 impl RenewalAttempt {
+    // formal: no decision — Box the write and keep the callback of its caller.
     pub fn new(
         write: impl std::future::Future<Output = RenewalResult> + Send + 'static,
         on_caller_drop: impl FnOnce() + Send + 'static,
@@ -51,16 +53,18 @@ impl RenewalAttempt {
 pub(crate) struct RenewalWaiter(Option<Box<dyn FnOnce() + Send>>);
 
 impl RenewalWaiter {
+    // formal: core — Withhold an answer that the caller would accept, and return every other one. | tokio clock | The window keeps the time basis of the call. | ownership::same_owner
     pub(crate) async fn deliver(
         mut self,
         result: RenewalResult,
         window: crate::agent_ownership::coordination::RenewalWindow,
         token: &crate::agent_ownership::coordination::OwnershipToken,
     ) -> RenewalResult {
-        if result
-            .as_ref()
-            .is_ok_and(|lease| window.accepts(token, lease))
-        {
+        let accepted = match &result {
+            Ok(lease) => window.accepts(token, lease),
+            Err(_) => false,
+        };
+        if accepted {
             std::future::pending::<()>().await;
         }
         self.0.take();
@@ -69,6 +73,7 @@ impl RenewalWaiter {
 }
 
 impl Drop for RenewalWaiter {
+    // formal: blocked — Run the callback of a caller that left before its answer. | FnOnce | The option holds the callback until the answer is delivered. | a_waiter_reports_only_a_caller_that_left
     fn drop(&mut self) {
         if let Some(on_caller_drop) = self.0.take() {
             on_caller_drop();

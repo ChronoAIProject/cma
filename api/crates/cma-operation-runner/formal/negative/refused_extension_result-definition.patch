@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -79,1 +79,1 @@
+-    settled <==> member_remaining_ns > 0 && obsolete
++    settled ==> member_remaining_ns > 0 && obsolete

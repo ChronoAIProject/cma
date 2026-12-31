@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -157,1 +157,1 @@
+-        Err(error) => RetirementEnd::Refused(error),
++        Err(error) => RetirementEnd::Pending(error),

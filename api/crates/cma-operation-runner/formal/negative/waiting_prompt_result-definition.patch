@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -20,1 +20,1 @@
+-    may <==> placed && observing && !has_slot && (view_ns matches Some(remaining_ns) && remaining_ns > 0)
++    may ==> placed && observing && !has_slot && (view_ns matches Some(remaining_ns) && remaining_ns > 0)

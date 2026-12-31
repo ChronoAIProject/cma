@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -152,1 +152,1 @@
+-    } else if previous_ahead_ns > 0 {
++    } else if previous_ahead_ns >= 0 {

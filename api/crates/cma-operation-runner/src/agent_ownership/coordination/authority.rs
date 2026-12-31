@@ -41,12 +41,7 @@ pub fn execution_authority() -> Option<Arc<Authority>> {
 #[path = "authority_retry_evidence_tests.rs"]
 mod retry_evidence_tests;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReceiverCancellation {
-    CancelledWhileLive,
-    AlreadySafelyCancelled,
-    NotLive,
-}
+pub(super) use crate::agent_ownership::maintenance_rules::ReceiverCancellation;
 
 /// Monotonic local cancellation complements the durable and receiving-runtime
 /// fences. A revoked/expired authority can never be revived by a late renewal.

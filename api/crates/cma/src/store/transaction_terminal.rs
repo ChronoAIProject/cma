@@ -30,7 +30,7 @@ use std::{
     time::Duration,
 };
 
-use super::agent_ownership::admission::MemberPermit;
+use super::agent_ownership::admission::{AdmittedSession, MemberPermit};
 use super::member_write_diagnostics::CommandTiming;
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -353,6 +353,14 @@ impl GuardedSession {
 
     pub(super) fn disarm(mut self) -> ClientSession {
         *self.session.take().expect("guard owns session")
+    }
+}
+
+impl AdmittedSession for GuardedSession {
+    type Held = AdmittedTransaction;
+
+    fn hold(permits: Vec<MemberPermit>, session: &Self) -> AdmittedTransaction {
+        AdmittedTransaction::with_permits(permits, session)
     }
 }
 
