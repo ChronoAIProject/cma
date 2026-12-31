@@ -1,5 +1,8 @@
 //! Verify recovery carriers against immutable publications and retained source.
 //! A missing carrier/receipt never establishes a known-aborted transaction.
+use cma_core_store::agent_capacity_recovery::current_result::{
+    current_result_action, current_result_publication_matches, CurrentResultAction, ResultPosition,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryRequest},
     store::SandboxStoreError,
@@ -7,7 +10,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::{doc, spec::BinarySubtype, Binary};
 
-use super::records::{self, StoredRecovery};
+use super::records::{self, result_phase, StoredRecovery};
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
@@ -69,39 +72,62 @@ pub(super) async fn read(
 /// Call only with an original witness verified by `read` in this same scope.
 /// A later Completed result needs positive current publication evidence; a
 /// revision increase or matching incarnation alone never grants this proof.
+// formal: core — Select retained Agent validation or current publication readback from the original coordinates. | cma_core_store::agent_capacity_recovery::current_result::current_result_action
 pub(super) async fn require_current_result(
     store: &MongoSandboxStore,
     current: &Agent,
     stored: &StoredRecovery,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), TransactionLogError> {
-    if same_result_position(current, stored) {
-        if stored.result.agent_digest != publication::result_digest(current)? {
-            return Err(SandboxStoreError::Conflict.into());
+    let position = current_position(current);
+    match current_result_action(
+        retained_position(stored),
+        position,
+        result_phase(stored.work.phase),
+    ) {
+        CurrentResultAction::CheckRetainedAgent => {
+            if stored.result.agent_digest != publication::result_digest(current)? {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
-    if stored.work.phase != RecoveryPhase::Completed
-        || stored.result.agent_revision > current.revision
-        || stored.result.through_seq > current.conversation.last_seq
-    {
-        return Err(SandboxStoreError::Conflict.into());
+        CurrentResultAction::ReadCurrentPublication => {}
+        CurrentResultAction::Refuse => return Err(SandboxStoreError::Conflict.into()),
     }
     let proof = current_publication::capture(store, current, scope).await?;
     let latest = proof.require_current(store, current, scope)?;
-    if u64::try_from(latest.result_revision).ok() != Some(current.revision)
-        || u64::try_from(latest.last_seq).ok() != Some(current.conversation.last_seq)
-    {
+    if !current_result_publication_matches(position, latest.result_revision, latest.last_seq) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
 }
 
+// formal: core — Compare the observed Agent revision and log sequence with the retained position. | cma_core_store::agent_capacity_recovery::current_result::current_result_action
 fn same_result_position(current: &Agent, stored: &StoredRecovery) -> bool {
-    // Keyed output advances the log and publication head without incrementing
-    // the Agent revision. Either coordinate can require a new current witness.
-    stored.result.agent_revision == current.revision
-        && stored.result.through_seq == current.conversation.last_seq
+    matches!(
+        current_result_action(
+            retained_position(stored),
+            current_position(current),
+            result_phase(stored.work.phase),
+        ),
+        CurrentResultAction::CheckRetainedAgent
+    )
+}
+
+// formal: no decision — Project the observed Agent revision and log head.
+fn current_position(current: &Agent) -> ResultPosition {
+    ResultPosition {
+        revision: current.revision,
+        sequence: current.conversation.last_seq,
+    }
+}
+
+// formal: no decision — Project the original recovery result coordinates.
+fn retained_position(stored: &StoredRecovery) -> ResultPosition {
+    ResultPosition {
+        revision: stored.result.agent_revision,
+        sequence: stored.result.through_seq,
+    }
 }
 
 fn verify_binding(

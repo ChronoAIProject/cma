@@ -1060,3 +1060,6 @@ mod agent_log_segment_range;
 
 #[path = "boundary/recovery_result.rs"]
 mod recovery_result;
+
+#[path = "boundary/recovery_current_result.rs"]
+mod recovery_current_result;

@@ -20,6 +20,7 @@ pub(in crate::store) const COLLECTION: &str = "agent_capacity_recovery_work";
 
 mod result;
 mod shape;
+pub(super) use result::result_phase;
 pub(in crate::store) use result::ResultBinding;
 #[cfg(test)]
 pub(in crate::store) mod test_support;
