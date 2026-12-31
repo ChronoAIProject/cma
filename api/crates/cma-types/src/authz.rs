@@ -92,13 +92,14 @@ impl Authorization {
 
     // formal: core — Copy only the retained grants into a fixed buffer in declaration order. | BTreeSet iterator | Forward the whole ordered set and decode exactly its verified grant mask. | authz::permissions::grant_values
     fn values(&self) -> permissions::GrantValues {
-        permissions::grant_values(self.iter())
+        permissions::grant_values(self.0.iter().copied())
     }
 
     /// Iterate over the verified capabilities in stable order.
-    // formal: no decision — Copy the stored capabilities in their set iteration order.
+    // formal: core — Iterate over exactly the occupied grant prefix in stable order. | standard array iterator | The iterator consumes the proved buffer and stops at its exact occupied length. | authz::permissions::GrantValues::into_prefix_parts
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
-        self.0.iter().copied()
+        let (items, used) = self.values().into_prefix_parts();
+        items.into_iter().take(used)
     }
 }
 

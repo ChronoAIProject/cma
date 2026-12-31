@@ -1,4 +1,4 @@
-use cma_types::authz::{bit_for, grant_mask, granted, grant_values, seen_capability, select_grant, values_for_mask, ALL};
+use cma_types::authz::{bit_for, fits_grant_buffer, grant_mask, granted, grant_values, seen_capability, select_grant, values_for_mask, GrantValues, ALL};
 use cma_types::Capability::{self, *};
 use vstd::prelude::*;
 
@@ -102,5 +102,33 @@ verus! {
             ALL@.lemma_filter_contains(selected, 16);
         }
         assert(result@.contains(UseOwnSandboxes) && result@.contains(UseBindingConversations) && !result@.contains(CreateSandbox)); // checks capability_projection as authorization_complete_projection with check_complete_grant_projection in checks::basics::authorization_accepts_long_iterators_and_preserves_exact_membership
+    }
+
+    pub fn check_owned_grant_prefix(values: GrantValues)
+        requires fits_grant_buffer(&values),
+    {
+        let borrowed = values.as_slice();
+        let ghost expected = borrowed@;
+        let (buffer, used) = values.into_prefix_parts();
+        let empty = values_for_mask(0);
+        let singleton = values_for_mask(1);
+        let start = singleton.as_slice();
+        let ghost selected = start@;
+        let (single, length) = singleton.into_prefix_parts();
+        let (_, no_grants) = empty.into_prefix_parts();
+        proof {
+            let empty_mask = select_grant(0);
+            assert forall|cap: Capability| !(#[trigger] empty_mask(cap)) by {
+                let bit = bit_for(cap);
+                assert((0u32 & bit) == 0) by(bit_vector);
+            }
+            ALL@.lemma_all_neg_filter_empty(empty_mask);
+            let selected = select_grant(1);
+            assert((1u32 & 1u32) != 0) by(bit_vector);
+            assert(ALL@[0] == CreateSandbox);
+            assert(selected(CreateSandbox));
+            ALL@.lemma_filter_contains(selected, 0);
+        }
+        assert(used == expected.len() && buffer@.take(used as int) == expected && no_grants == 0 && single@.take(length as int) == selected && selected.contains(CreateSandbox)); // checks grant_owned_prefix_rule as authorization_owned_grant_prefix with check_owned_grant_prefix in checks::basics::authorization_iter_preserves_the_order_and_exact_length
     }
 }
