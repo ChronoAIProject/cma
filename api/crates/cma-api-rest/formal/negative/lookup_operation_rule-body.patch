@@ -1,7 +1,6 @@
 --- a/src/creation_key.rs
 +++ b/src/creation_key.rs
-@@ -169,3 +169,3 @@
-     if !crate::entity_tag_equal(facts.deployment, facts.expected_deployment) {
--        return Err(IdentityError::Mismatch);
-+        return Err(IdentityError::Invalid);
-     }
+@@ -154,3 +154,2 @@
+         || !lower_hex_bytes(facts.wire_digest, 64)
+-        || !cma_types::operation::valid_idempotency_key(facts.key.as_bytes())
+     {
