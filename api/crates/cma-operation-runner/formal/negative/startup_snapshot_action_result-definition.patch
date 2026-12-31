@@ -1,7 +1,8 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
-@@ -155,3 +155,3 @@
+@@ -155,3 +155,4 @@
  ) -> bool {
 -    &&& (action is ConfirmReplay <==> observation matches Ok(Confirmed::Replayed(_)))
-+    &&& (action is ConfirmReplay <==> (observation matches Ok(Confirmed::Replayed(_) | Confirmed::Applied(_))))
++    &&& (action is ConfirmReplay ==> observation matches Ok(Confirmed::Replayed(_) | Confirmed::Applied(_)))
++    &&& (observation matches Ok(Confirmed::Replayed(_)) ==> action is ConfirmReplay)
      &&& (action matches StartupSnapshotAction::Abort(retained) ==> observation == retained)
