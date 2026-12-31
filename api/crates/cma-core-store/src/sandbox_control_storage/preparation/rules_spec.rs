@@ -14,6 +14,22 @@ verus! {
         &&& plan.expiry.2@ == "$$NOW"@ && plan.expiry.3 == 15_000
     }
 
+    pub open spec fn preparation_claim_rule(command: &str, plan: PreparationClaim) -> bool {
+        &&& plan.command.0@ == "_id"@ && plan.command.1@ == command@
+        &&& plan.revision.0@ == "revision"@ && plan.revision.1 == 1
+        &&& preparation_available_rule(plan.available)
+    }
+
+    pub open spec fn preparation_renewal_rule(matched: u64, confirmed: bool) -> bool {
+        confirmed == (matched == 1)
+    }
+
+    pub open spec fn preparation_release_rule(plan: (&str, &str, &str)) -> bool {
+        &&& plan.0@ == "$unset"@
+        &&& plan.1@ == "preparation"@
+        &&& plan.2@ == ""@
+    }
+
     pub open spec fn held_preparation_rule(
         command_id: &str, attempt: Option<&str>, held: HeldPreparation<'_>,
     ) -> bool {

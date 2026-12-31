@@ -5,11 +5,18 @@ use mongodb::bson::{doc, Document};
 
 pub mod rules;
 
-use rules::{held_preparation, preparation_available, preparation_lease, PreparationAuthority};
+use rules::{
+    held_preparation, preparation_available, preparation_claim, preparation_lease,
+    preparation_release, PreparationAuthority, PreparationAvailability,
+};
 
 // formal: core — Render the checked queued and due alternatives on MongoDB server time. | BSON query | Keep the inclusive expiry boundary. | sandbox_control_storage::preparation::rules::preparation_available
 pub fn available() -> Document {
-    let plan = preparation_available();
+    availability_filter(preparation_available())
+}
+
+// formal: no decision — Encode the supplied availability plan as a BSON document.
+fn availability_filter(plan: PreparationAvailability) -> Document {
     let (queued, required) = plan.queued;
     let (preparation, exists, missing) = plan.missing;
     let (expr, at_or_before, expiry, now) = plan.expiry;
@@ -20,6 +27,21 @@ pub fn available() -> Document {
             { expr: { at_or_before: [expiry, now] } },
         ],
     }
+}
+
+// formal: core — Bind the original command and first revision to the checked acquisition predicate. | BSON query | Retain the exact server-time alternatives. | sandbox_control_storage::preparation::rules::preparation_claim
+pub fn claim_filter(id: &SandboxCommandId) -> Document {
+    let plan = preparation_claim(id.as_str());
+    let mut filter = availability_filter(plan.available);
+    filter.insert(plan.command.0, plan.command.1);
+    filter.insert(plan.revision.0, plan.revision.1);
+    filter
+}
+
+// formal: core — Remove just the preparation field from the matched holder. | BSON update | Keep the exact unset operator and value. | sandbox_control_storage::preparation::rules::preparation_release
+pub fn release_update() -> Document {
+    let (unset, preparation, value) = preparation_release();
+    doc! { unset: { preparation: value } }
 }
 
 // formal: core — Render the checked literal attempt and server-time lease update. | BSON update pipeline | Keep the original millisecond duration and store the attempt as data. | sandbox_control_storage::preparation::rules::preparation_lease

@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -28,3 +28,3 @@
+         &&& plan.0@ == "$unset"@
+-        &&& plan.1@ == "preparation"@
++        &&& (plan.1@ == "preparation"@ || plan.1@ == "record"@)
+         &&& plan.2@ == ""@

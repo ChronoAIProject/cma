@@ -43,6 +43,35 @@ pub fn preparation_lease(attempt: &str) -> PreparationLease<'_> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparationClaim<'a> {
+    pub command: (&'static str, &'a str),
+    pub revision: (&'static str, i64),
+    pub available: PreparationAvailability,
+}
+
+/// Acquire only the requested command's first queued revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures preparation_claim_rule(command, plan)))]
+pub fn preparation_claim(command: &str) -> PreparationClaim<'_> {
+    PreparationClaim {
+        command: ("_id", command),
+        revision: ("revision", 1),
+        available: preparation_available(),
+    }
+}
+
+/// A renewal must confirm the exact holder's single matching row.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures preparation_renewal_rule(matched, confirmed)))]
+pub fn preparation_renewal(matched: u64) -> bool {
+    matched == 1
+}
+
+/// Release only the reservation, leaving the command and its revision intact.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures preparation_release_rule(plan)))]
+pub fn preparation_release() -> (&'static str, &'static str, &'static str) {
+    ("$unset", "preparation", "")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct HeldPreparation<'a> {
     pub command_id: &'a str,

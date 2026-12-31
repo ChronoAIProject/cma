@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_control_storage::preparation::rules::{
-    held_preparation, preparation_available, preparation_lease, PreparationAuthority,
+    held_preparation, preparation_available, preparation_claim, preparation_lease,
+    preparation_release, preparation_renewal, PreparationAuthority,
 };
 use vstd::prelude::*;
 
@@ -38,5 +39,32 @@ verus! {
             (&reserved.authority matches PreparationAuthority::LiveAttempt(holder) && holder@ == "$worker"@) &&
             (unreserved.authority is Unreserved);
         assert(exact); // checks held_preparation_rule with preparation_client::linked_held_preparation in control_preparation::preserves_the_literal_holder_and_held_revision
+    }
+
+    pub fn linked_preparation_claim(command: &str) {
+        let plan = preparation_claim(command);
+        let named = preparation_claim("command-b");
+        let ghost exact = plan.command.0@ == "_id"@ && plan.command.1@ == command@
+            && plan.revision.0@ == "revision"@ && plan.revision.1 == 1
+            && plan.available.queued.0@ == "queued"@ && plan.available.queued.1
+            && plan.available.either@ == "$or"@
+            && plan.available.missing.0@ == "preparation"@ && plan.available.missing.1@ == "$exists"@
+            && !plan.available.missing.2 && plan.available.expiry.0@ == "$expr"@
+            && plan.available.expiry.1@ == "$lte"@ && plan.available.expiry.2@ == "$preparation.until"@
+            && plan.available.expiry.3@ == "$$NOW"@ && named.command.1@ == "command-b"@;
+        assert(exact); // checks preparation_claim_rule with preparation_client::linked_preparation_claim in control_preparation::claim_keeps_the_available_predicate_and_exact_command
+    }
+
+    pub fn linked_preparation_renewal(matched: u64) {
+        let confirmed = preparation_renewal(matched);
+        let zero = preparation_renewal(0);
+        let one = preparation_renewal(1);
+        let two = preparation_renewal(2);
+        assert(confirmed == (matched == 1) && !zero && one && !two); // checks preparation_renewal_rule with preparation_client::linked_preparation_renewal in control_preparation::renewal_requires_one_match
+    }
+
+    pub fn linked_preparation_release() {
+        let plan = preparation_release();
+        assert(plan.0@ == "$unset"@ && plan.1@ == "preparation"@ && plan.2@ == ""@); // checks preparation_release_rule with preparation_client::linked_preparation_release in control_preparation::release_unsets_just_the_preparation
     }
 }
