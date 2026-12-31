@@ -158,6 +158,9 @@ use cma_api_rest::{
 };
 
 #[cfg(test)]
+use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
+
+#[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
 
 #[cfg(test)]

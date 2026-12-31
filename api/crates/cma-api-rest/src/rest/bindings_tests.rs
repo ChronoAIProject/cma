@@ -481,6 +481,10 @@ async fn native_tools_alias_keeps_binding_identity_across_both_advertisement_pha
 fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback() {
     let endpoint = "https://gateway.example/mcp";
     assert!(app_with_tools_alias(Some(endpoint), Some(endpoint)).is_ok());
+    for local in ["http://127.255.255.254/mcp", "http://[::1]/mcp"] {
+        assert!(app_with_tools_alias(Some(local), Some(endpoint)).is_ok());
+        assert!(app_with_tools_alias(Some(endpoint), Some(local)).is_ok());
+    }
     for invalid in [
         "https://bot.example/event-gateway/mcp?query=true",
         "https://bot.example/event-gateway/mcp#fragment",
@@ -488,6 +492,9 @@ fn native_tools_alias_validates_full_configured_urls_and_same_endpoint_fallback(
         "https://bot.example:0/event-gateway/mcp",
         "https://bot.example/event-gateway/../mcp",
         "http://bot.example/event-gateway/mcp",
+        "http://126.255.255.255/mcp",
+        "http://[::2]/mcp",
+        "http://[::ffff:7f00:1]/mcp",
     ] {
         assert!(app_with_tools_alias(Some(endpoint), Some(invalid)).is_err());
         assert!(app_with_tools_alias(Some(invalid), Some(endpoint)).is_err());

@@ -1245,6 +1245,52 @@ pub fn check_command_inputs(credential: u8, service: u16) {
     assert(ready == Ok((credential, service)));
 }
 
+pub fn check_native_endpoint(endpoint: &[u8], facts: cma_api_rest::NativeEndpointFacts) {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
+
+    let accepted = native_endpoint_allowed(endpoint, facts);
+    let ghost local = match facts.host_ip {
+        Some(NativeEndpointIp::V4(ip)) => ip@[0] == 127,
+        Some(NativeEndpointIp::V6(ip)) => ip@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    };
+    assert(accepted ==> endpoint@.len() <= 2048
+        && endpoint@ == facts.normalized@ && facts.host.is_some());
+    assert(accepted ==> facts.scheme@ == "https"@ || (facts.scheme@ == "http"@ && local));
+    assert(accepted ==> facts.username@.len() == 0); // checks native_endpoint_rule with check_native_endpoint in native_endpoint_requires_canonical_authority_and_local_plain_http
+    assert(accepted ==> facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0));
+    assert(endpoint@.len() <= 2048 && endpoint@ == facts.normalized@ && facts.host.is_some()
+        && (facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && local)
+        && facts.username@.len() == 0 && facts.password.is_none() && facts.query.is_none()
+        && facts.fragment.is_none() && facts.port != Some(0) ==> accepted);
+
+    let https = NativeEndpointFacts {
+        normalized: b"https://example.test/", host: Some("example.test"), host_ip: None,
+        scheme: "https", username: "", password: None, query: None, fragment: None, port: None,
+    };
+    let http = NativeEndpointFacts {
+        normalized: b"http://127.42.0.1/", host: Some("127.42.0.1"),
+        host_ip: Some(NativeEndpointIp::V4([127, 42, 0, 1])), scheme: "http", ..https
+    };
+    let remote = NativeEndpointFacts {
+        normalized: b"http://192.0.2.1/", host: Some("192.0.2.1"),
+        host_ip: Some(NativeEndpointIp::V4([192, 0, 2, 1])), ..http
+    };
+    let named = NativeEndpointFacts {
+        normalized: b"https://user@example.test/", username: "user", ..https
+    };
+    let valid = native_endpoint_allowed(https.normalized, https);
+    let loopback = native_endpoint_allowed(http.normalized, http);
+    let rejected_remote = native_endpoint_allowed(remote.normalized, remote);
+    let rejected_named = native_endpoint_allowed(named.normalized, named);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("user");
+    }
+    assert(valid && loopback && !rejected_remote && !rejected_named);
+}
+
 }
 
 mod trigger_button_client;

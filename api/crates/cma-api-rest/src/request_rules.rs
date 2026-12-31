@@ -997,3 +997,59 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
     }
     Some(value)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_NATIVE_ENDPOINT_BYTES: usize = 2_048;
+
+/// The numeric address parsed from the URL's host.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeEndpointIp {
+    V4([u8; 4]),
+    V6([u8; 16]),
+}
+
+/// Parsed URL fields used to validate a configured native-tool endpoint.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeEndpointFacts<'a> {
+    pub normalized: &'a [u8],
+    pub host: Option<&'a str>,
+    pub host_ip: Option<NativeEndpointIp>,
+    pub scheme: &'a str,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+    pub port: Option<u16>,
+}
+
+/// Require a canonical, bounded HTTPS endpoint or a local HTTP endpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_endpoint_rule(endpoint@, facts, result)))]
+pub fn native_endpoint_allowed(endpoint: &[u8], facts: NativeEndpointFacts<'_>) -> bool {
+    // RFC 1122 §3.2.1.3 reserves 127/8; RFC 4291 §2.5.3 defines ::1.
+    let loopback = match facts.host_ip {
+        Some(NativeEndpointIp::V4(octets)) => octets[0] == 127,
+        Some(NativeEndpointIp::V6(octets)) => {
+            let expected: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+            let accepted = crate::entity_tag_equal(&octets, expected);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(expected@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+                assert(accepted == native_endpoint_loopback(Some(NativeEndpointIp::V6(octets))));
+            }
+            accepted
+        }
+        None => false,
+    };
+    endpoint.len() <= MAX_NATIVE_ENDPOINT_BYTES
+        && crate::entity_tag_equal(endpoint, facts.normalized)
+        && facts.host.is_some()
+        && (facts.scheme == "https" || (facts.scheme == "http" && loopback))
+        && facts.username.is_empty()
+        && facts.password.is_none()
+        && facts.query.is_none()
+        && facts.fragment.is_none()
+        // IANA reserves transport port 0. See RFC 6335 §6.
+        && !matches!(facts.port, Some(0))
+}

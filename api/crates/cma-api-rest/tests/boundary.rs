@@ -5220,3 +5220,107 @@ mod profile_routes;
 
 #[path = "support/binding_routes.rs"]
 mod binding_routes;
+
+#[test]
+fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
+    use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
+
+    let endpoint = b"https://gateway.example/mcp";
+    let https = NativeEndpointFacts {
+        normalized: endpoint,
+        host: Some("gateway.example"),
+        host_ip: None,
+        scheme: "https",
+        username: "",
+        password: None,
+        query: None,
+        fragment: None,
+        port: None,
+    };
+    assert!(native_endpoint_allowed(endpoint, https));
+    let max = [b'a'; 2_048];
+    let oversized = [b'a'; 2_049];
+    for (text, accepted) in [(&max[..], true), (&oversized[..], false)] {
+        let facts = NativeEndpointFacts {
+            normalized: text,
+            ..https
+        };
+        assert_eq!(native_endpoint_allowed(text, facts), accepted);
+    }
+
+    let mut localhost_v6 = [0; 16];
+    localhost_v6[15] = 1;
+    let mut remote_v6 = localhost_v6;
+    remote_v6[15] = 2;
+    let mut mapped = localhost_v6;
+    mapped[10] = 255;
+    mapped[11] = 255;
+    mapped[12] = 127;
+
+    use NativeEndpointIp::{V4, V6};
+    for (host, host_ip, accepted) in [
+        ("127.0.0.1", Some(V4([127, 0, 0, 1])), true),
+        ("127.255.255.254", Some(V4([127, 255, 255, 254])), true),
+        ("126.255.255.255", Some(V4([126, 255, 255, 255])), false),
+        ("128.0.0.1", Some(V4([128, 0, 0, 1])), false),
+        ("[::1]", Some(V6(localhost_v6)), true),
+        ("[::2]", Some(V6(remote_v6)), false),
+        ("[::ffff:7f00:1]", Some(V6(mapped)), false),
+        ("localhost", None, false),
+    ] {
+        let text = format!("http://{host}/mcp");
+        let facts = NativeEndpointFacts {
+            normalized: text.as_bytes(),
+            host: Some(host),
+            scheme: "http",
+            host_ip,
+            ..https
+        };
+        assert_eq!(
+            native_endpoint_allowed(text.as_bytes(), facts),
+            accepted,
+            "{host}"
+        );
+    }
+    for invalid in [
+        NativeEndpointFacts {
+            normalized: b"https://other.example/mcp",
+            ..https
+        },
+        NativeEndpointFacts {
+            host: None,
+            ..https
+        },
+        NativeEndpointFacts {
+            scheme: "ftp",
+            ..https
+        },
+        NativeEndpointFacts {
+            username: "user",
+            ..https
+        },
+        NativeEndpointFacts {
+            password: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            query: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            fragment: Some(""),
+            ..https
+        },
+        NativeEndpointFacts {
+            port: Some(0),
+            ..https
+        },
+    ] {
+        assert!(!native_endpoint_allowed(endpoint, invalid));
+    }
+    let nonzero = NativeEndpointFacts {
+        port: Some(1),
+        ..https
+    };
+    assert!(native_endpoint_allowed(endpoint, nonzero));
+}

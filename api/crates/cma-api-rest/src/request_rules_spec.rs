@@ -505,4 +505,22 @@ pub open spec fn entry_navigation_rule(
     result == (navigate && destination && !purpose && !speculative)
 }
 
+pub open spec fn native_endpoint_loopback(ip: Option<NativeEndpointIp>) -> bool {
+    match ip {
+        Some(NativeEndpointIp::V4(octets)) => octets@[0] == 127,
+        Some(NativeEndpointIp::V6(octets)) => octets@ =~= seq![0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        None => false,
+    }
+}
+
+pub open spec fn native_endpoint_rule(endpoint: Seq<u8>, facts: NativeEndpointFacts, result: bool) -> bool {
+    let destination = endpoint.len() <= 2048 && endpoint == facts.normalized@ && facts.host.is_some();
+    let transport = facts.scheme@ == "https"@ || facts.scheme@ == "http"@ && native_endpoint_loopback(facts.host_ip);
+    let undecorated = facts.password.is_none() && facts.query.is_none() && facts.fragment.is_none()
+        && facts.port != Some(0);
+    &&& (result ==> destination && transport && undecorated)
+    &&& (result ==> facts.username@.len() == 0)
+    &&& (destination && transport && undecorated && facts.username@.len() == 0 ==> result)
+}
+
 }

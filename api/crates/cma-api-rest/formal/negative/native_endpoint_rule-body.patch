@@ -1,0 +1,6 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -536,3 +536,2 @@
+         && (facts.scheme == "https" || (facts.scheme == "http" && loopback))
+-        && facts.username.is_empty()
+         && facts.password.is_none()
