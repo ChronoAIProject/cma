@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -686,3 +686,3 @@
+@@ -698,3 +698,3 @@
          Some(value) => TitleOptionalText::Text(value),
 -        None => TitleOptionalText::Null,
 +        None => TitleOptionalText::Text(""),

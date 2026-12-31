@@ -898,12 +898,14 @@ fn title_sources_and_claim_modes_keep_their_meaning() {
         (AgentTitleSource::Fallback, Source::Fallback),
     ] {
         assert_eq!(Source::from(stored), expected);
+        assert_eq!(AgentTitleSource::from(expected), stored);
     }
     for (stored, expected) in [
         (AgentTitleClaimMode::Generate, ClaimMode::Generate),
         (AgentTitleClaimMode::FallbackOnly, ClaimMode::FallbackOnly),
     ] {
         assert_eq!(ClaimMode::from(stored), expected);
+        assert_eq!(AgentTitleClaimMode::from(expected), stored);
     }
 }
 
@@ -982,4 +984,268 @@ fn a_title_and_its_claim_come_back_with_the_same_source_and_mode() {
     assert_eq!(state.stored.unwrap().source, AgentTitleSource::User);
     assert_eq!(state.user_commit_token.as_deref(), Some("operation-token"));
     assert!(state.completed_claim.is_none());
+}
+
+#[test]
+fn a_settled_change_reports_its_own_answer() {
+    use cma_core_store::agent_title_state::mutation::rules::{
+        title_settlement_outcome, TitleOutcomeData,
+    };
+
+    assert!(title_settlement_outcome(Settlement::Proceed, 5).is_none());
+    assert!(matches!(
+        title_settlement_outcome(Settlement::AlreadySet, 5),
+        Some(TitleOutcomeData::User(5))
+    ));
+    for completed in [false, true] {
+        assert!(matches!(
+            title_settlement_outcome(Settlement::Automatic(completed), 5),
+            Some(TitleOutcomeData::Automatic(reported)) if reported == completed
+        ));
+    }
+}
+
+#[test]
+fn every_effect_state_keeps_its_meaning() {
+    use cma_core_store::agent_title_state::effect::{
+        encode, initial_fields, legacy_unknown_fields, read, CUSTODY, FLOOR,
+    };
+    use layer2_core::ids::AgentId;
+    use layer2_core::sandbox::{
+        AgentTitle, AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState,
+        AgentTitleStoreError,
+    };
+    use mongodb::bson::{doc, Bson};
+
+    let evidence = |result: Option<&str>| AgentTitleEffect {
+        version: 1,
+        intent: AgentTitleEffectIntent {
+            agent_id: AgentId("agent-a".into()),
+            nonce: "00000000-0000-4000-8000-000000000001".into(),
+            holder: "worker-a".into(),
+            claim_token: "claim-a".into(),
+            acquired_ms: 1_000,
+            expires_ms: 46_000,
+            turn_sequence: 1,
+            transcript_digest: "a".repeat(64),
+            request_digest: "b".repeat(64),
+            strategy: "model".into(),
+        },
+        result: result.map(|title| AgentTitle::new(title).unwrap()),
+    };
+    let retained = |effect: &AgentTitleEffect| {
+        doc! {"_id": "agent-a", FLOOR: 2, CUSTODY: encode(effect).unwrap()}
+    };
+
+    // Every stored form is read as its own state, and every state reaches the rule as its own value.
+    let state = read(&doc! {}).unwrap();
+    assert!(matches!(state, AgentTitleEffectState::Legacy));
+    assert!(matches!(Effect::from(&state), Effect::Legacy));
+    let state = read(&initial_fields()).unwrap();
+    assert!(matches!(state, AgentTitleEffectState::Ready));
+    assert!(matches!(Effect::from(&state), Effect::Ready));
+    let state = read(&legacy_unknown_fields()).unwrap();
+    assert!(matches!(state, AgentTitleEffectState::LegacyUnknown));
+    assert!(matches!(Effect::from(&state), Effect::Unresolved));
+    let state = read(&retained(&evidence(None))).unwrap();
+    assert!(matches!(&state, AgentTitleEffectState::Retained(effect) if effect.result.is_none()));
+    assert!(matches!(Effect::from(&state), Effect::Unresolved));
+    let state = read(&retained(&evidence(Some("Accepted title")))).unwrap();
+    assert!(matches!(
+        Effect::from(&state),
+        Effect::Accepted("Accepted title")
+    ));
+
+    for corrupt in [
+        doc! {FLOOR: 1},
+        doc! {CUSTODY: Bson::Null},
+        doc! {FLOOR: 2, CUSTODY: Bson::Null},
+        doc! {FLOOR: 3, CUSTODY: Bson::Null},
+        doc! {FLOOR: 1, CUSTODY: {}},
+        doc! {FLOOR: 1, CUSTODY: "text"},
+    ] {
+        assert!(
+            matches!(read(&corrupt), Err(AgentTitleStoreError::Corrupt)),
+            "{corrupt}"
+        );
+    }
+}
+
+/// One value of every type that BSON can store.
+fn every_stored_type() -> Vec<(&'static str, mongodb::bson::Bson)> {
+    use mongodb::bson::{
+        doc, oid::ObjectId, spec::BinarySubtype, Binary, Bson, DateTime, Decimal128,
+        JavaScriptCodeWithScope, Regex, Timestamp,
+    };
+
+    let id = ObjectId::from_bytes([1; 12]);
+    let pointer =
+        serde_json::json!({"$dbPointer": {"$ref": "db.agents", "$id": {"$oid": id.to_hex()}}});
+    let stored: Vec<(&str, Bson)> = vec![
+        ("double", Bson::Double(1.0)),
+        ("string", Bson::String("user".into())),
+        ("array", Bson::Array(vec![Bson::Int32(1)])),
+        (
+            "document",
+            Bson::Document(doc! {"version": 1, "legacy_unresolved": true}),
+        ),
+        ("boolean", Bson::Boolean(true)),
+        ("null", Bson::Null),
+        (
+            "regex",
+            Bson::RegularExpression(Regex {
+                pattern: "user".try_into().unwrap(),
+                options: "".try_into().unwrap(),
+            }),
+        ),
+        ("code", Bson::JavaScriptCode("user".into())),
+        (
+            "scoped code",
+            Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
+                code: "user".into(),
+                scope: doc! {},
+            }),
+        ),
+        ("int32", Bson::Int32(1)),
+        ("int64", Bson::Int64(1)),
+        (
+            "timestamp",
+            Bson::Timestamp(Timestamp {
+                time: 1,
+                increment: 0,
+            }),
+        ),
+        (
+            "binary",
+            Bson::Binary(Binary {
+                subtype: BinarySubtype::Generic,
+                bytes: b"user".to_vec(),
+            }),
+        ),
+        ("object id", Bson::ObjectId(id)),
+        ("time", Bson::DateTime(DateTime::from_millis(1_000))),
+        ("symbol", Bson::Symbol("user".into())),
+        ("decimal", Bson::Decimal128(Decimal128::from_bytes([0; 16]))),
+        ("undefined", Bson::Undefined),
+        ("greatest", Bson::MaxKey),
+        ("least", Bson::MinKey),
+        ("pointer", serde_json::from_value(pointer).unwrap()),
+    ];
+    // Each value has its own type, so none of the 21 types is missing.
+    let types: std::collections::BTreeSet<_> = stored
+        .iter()
+        .map(|(_, value)| value.element_type() as u8)
+        .collect();
+    assert_eq!((stored.len(), types.len()), (21, 21));
+    stored
+}
+
+#[test]
+fn each_stored_type_is_read_by_its_column() {
+    use cma_core_store::agent_title_state::{
+        automatic_completion_fields, claim_fields, effect, read_title_state, user_completion_fields,
+    };
+    use layer2_core::sandbox::{
+        AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest,
+        AgentTitleEffectState, AgentTitleSource, AgentTitleStoreError,
+    };
+    use mongodb::bson::{doc, Bson, Document};
+    use std::time::{Duration, SystemTime};
+
+    let stored_types = every_stored_type();
+    // The types that a column accepts, each stored alone into a row that is valid with one of them.
+    let accepted =
+        |row: &Document, field: &str, accepts: &dyn Fn(&Document) -> bool| -> Vec<&str> {
+            stored_types
+                .iter()
+                .filter(|(_, value)| {
+                    let mut stored = row.clone();
+                    stored.insert(field, value.clone());
+                    accepts(&stored)
+                })
+                .map(|(name, _)| *name)
+                .collect()
+        };
+    let untitled = super::retained_decisions::agent();
+    let mut titled = untitled.clone();
+    titled.title = Some("user".into());
+    let read = |row: &Document, agent| match read_title_state(row, agent) {
+        Ok(state) => Some(state),
+        Err(AgentTitleStoreError::Corrupt) => None,
+        Err(error) => panic!("{error:?}"),
+    };
+    let without_title = |row: &Document| read(row, &untitled).is_some();
+    let with_title = |row: &Document| read(row, &titled).is_some();
+    let empty = doc! {};
+    let title = AgentTitle::new("user").unwrap();
+    let set_at = "2026-09-05T00:00:09Z";
+
+    // The title itself.
+    let user = user_completion_fields(&title, set_at, "operation-token");
+    assert_eq!(accepted(&user, "title", &with_title), ["string"]);
+    assert_eq!(accepted(&empty, "title", &without_title), ["null"]);
+    // The attempt flag is never null, and it is kept as stored.
+    assert_eq!(
+        accepted(&empty, "title_attempted", &without_title),
+        ["boolean"]
+    );
+    for attempted in [false, true] {
+        let state = read(&doc! {"title_attempted": attempted}, &untitled).unwrap();
+        assert_eq!(state.attempted, attempted);
+    }
+    assert!(!read(&empty, &untitled).unwrap().attempted);
+    // A text column: "user" is the name of a source.
+    assert_eq!(
+        accepted(&user, "title_source", &with_title),
+        ["string", "null"]
+    );
+    // A time column is absent as null, and its time completes a claim.
+    let request = AgentTitleClaimRequest::new(untitled.id.clone(), "worker-a");
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let claim = AgentTitleClaim::acquired(
+        request.clone(),
+        AgentTitleClaimMode::Generate,
+        now,
+        now + request.ttl(),
+    );
+    let leased = claim_fields(&claim, false);
+    let acquired = "title_lease_acquired_at";
+    assert_eq!(accepted(&empty, acquired, &without_title), ["null"]);
+    assert_eq!(accepted(&leased, acquired, &without_title), ["time"]);
+    // The regeneration lease below a fallback title.
+    let mut fallback = claim_fields(&claim, false);
+    fallback.extend(automatic_completion_fields(
+        &claim,
+        &title,
+        AgentTitleSource::Fallback,
+        set_at,
+    ));
+    let regeneration = "title_regeneration_lease";
+    assert_eq!(
+        accepted(&fallback, regeneration, &with_title),
+        ["document", "null"]
+    );
+    let mut regenerating = fallback.clone();
+    regenerating.extend(claim_fields(&claim, true));
+    let lease = read(&regenerating, &titled).unwrap().lease.unwrap();
+    assert_eq!(lease.to_claim(&request), claim);
+    // The floor and the custody of an effect.
+    let effect_read = |row: &Document| match effect::read(row) {
+        Ok(state) => Some(state),
+        Err(AgentTitleStoreError::Corrupt) => None,
+        Err(error) => panic!("{error:?}"),
+    };
+    let ready = |row: &Document| matches!(effect_read(row), Some(AgentTitleEffectState::Ready));
+    let unknown =
+        |row: &Document| matches!(effect_read(row), Some(AgentTitleEffectState::LegacyUnknown));
+    let known = |row: &Document| effect_read(row).is_some();
+    let nothing = doc! {effect::CUSTODY: Bson::Null};
+    assert_eq!(accepted(&nothing, effect::FLOOR, &ready), ["int32"]);
+    assert_eq!(accepted(&nothing, effect::FLOOR, &known), ["int32"]);
+    let first = doc! {effect::FLOOR: 1};
+    assert_eq!(accepted(&first, effect::CUSTODY, &ready), ["null"]);
+    assert_eq!(accepted(&first, effect::CUSTODY, &known), ["null"]);
+    let second = doc! {effect::FLOOR: 2};
+    assert_eq!(accepted(&second, effect::CUSTODY, &unknown), ["document"]);
+    assert_eq!(accepted(&second, effect::CUSTODY, &known), ["document"]);
 }

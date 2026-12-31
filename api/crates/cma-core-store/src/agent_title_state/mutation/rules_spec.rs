@@ -130,6 +130,7 @@ verus! {
             TitleProjection::Missing => true,
             TitleProjection::Null => retained.is_none(),
             TitleProjection::Text(text) => retained.is_some() && retained.unwrap()@ == text@,
+            TitleProjection::Other => false,
         };
         accepted <==> agrees
     }
@@ -272,6 +273,14 @@ verus! {
         &&& (mode == ClaimMode::FallbackOnly) <==> (name@ == "fallback_only"@)
     }
 
+    pub open spec fn title_attempt_recorded_rule(column: TitleOptionalColumn<bool>, result: Result<bool, ()>) -> bool {
+        match column {
+            TitleOptionalColumn::Absent => result == Ok::<bool, ()>(false),
+            TitleOptionalColumn::Value(attempted) => result == Ok::<bool, ()>(attempted),
+            TitleOptionalColumn::Malformed => result is Err,
+        }
+    }
+
     pub open spec fn title_optional_column_rule<T>(
         column: TitleOptionalColumn<T>, result: Result<Option<T>, ()>,
     ) -> bool {
@@ -380,21 +389,22 @@ verus! {
         }
     }
 
-    pub open spec fn title_mutation_success_rule<I, T, C, S>(
-        mutation: &TitleMutationData<I, T, C, S>, published: TitlePublished,
+    pub open spec fn title_mutation_success_rule<I, T, C, S, O>(
+        mutation: &TitleMutationData<I, T, C, S>, set: O, outcome: TitleOutcomeData<O>,
     ) -> bool {
-        published == match mutation {
-            TitleMutationData::Automatic { .. } => TitlePublished::Automatic { completed: true },
-            TitleMutationData::User { .. } => TitlePublished::UserSet,
+        outcome == match mutation {
+            TitleMutationData::Automatic { .. } => TitleOutcomeData::Automatic(true),
+            TitleMutationData::User { .. } => TitleOutcomeData::User(set),
         }
     }
 
-    pub open spec fn title_source_named_rule(name: &str, source: Source) -> bool {
-        &&& (source == Source::Generated) <==> (name@ == "generated"@)
-        &&& (source == Source::Fallback) <==> (name@ == "fallback"@)
-    }
-
-    pub open spec fn title_claim_mode_named_rule(name: &str, mode: ClaimMode) -> bool {
-        (mode == ClaimMode::Generate) <==> (name@ == "generate"@)
+    pub open spec fn title_settlement_outcome_rule<O>(
+        settlement: Settlement, already: O, outcome: Option<TitleOutcomeData<O>>,
+    ) -> bool {
+        outcome == match settlement {
+            Settlement::Proceed => None,
+            Settlement::Automatic(completed) => Some(TitleOutcomeData::Automatic(completed)),
+            Settlement::AlreadySet => Some(TitleOutcomeData::User(already)),
+        }
     }
 }

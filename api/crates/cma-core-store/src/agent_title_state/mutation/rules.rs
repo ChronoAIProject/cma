@@ -166,9 +166,10 @@ pub enum TitleProjection<'a> {
     Missing,
     Null,
     Text(&'a str),
+    Other,
 }
 
-// Rule — Legacy absence is allowed; every explicit projection must agree with the retained Agent.
+// Rule — Legacy absence is allowed; every explicit projection must agree with the retained Agent, and a value of another type never does.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures title_projection_rule(retained, projected, matches)))]
 pub fn title_projection_matches(retained: Option<&str>, projected: TitleProjection<'_>) -> bool {
     match projected {
@@ -177,6 +178,7 @@ pub fn title_projection_matches(retained: Option<&str>, projected: TitleProjecti
         TitleProjection::Text(projected) => {
             matches!(retained, Some(retained) if retained == projected)
         }
+        TitleProjection::Other => false,
     }
 }
 
@@ -558,6 +560,16 @@ pub enum TitleOptionalColumn<T> {
     Malformed,
 }
 
+// Rule — Without the column no attempt was recorded, a flag counts as stored, and any other kind is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_attempt_recorded_rule(column, result)))]
+pub fn title_attempt_recorded(column: TitleOptionalColumn<bool>) -> Result<bool, ()> {
+    match column {
+        TitleOptionalColumn::Absent => Ok(false),
+        TitleOptionalColumn::Value(attempted) => Ok(attempted),
+        TitleOptionalColumn::Malformed => Err(()),
+    }
+}
+
 // Rule — A missing or null column is absent, a correctly typed column retains its payload, and any other kind is corrupt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_optional_column_rule(column, result)))]
 pub fn title_optional_column<T>(column: TitleOptionalColumn<T>) -> Result<Option<T>, ()> {
@@ -799,42 +811,35 @@ pub fn title_mutation_source<'a, I, T, C, S>(
     }
 }
 
+/// What one title change reports, with the answer that a user title gives.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TitlePublished {
-    Automatic { completed: bool },
-    UserSet,
+#[derive(Clone, Copy)]
+pub enum TitleOutcomeData<O> {
+    Automatic(bool),
+    User(O),
 }
 
 // Rule — A written automatic title is reported as completed and a written user title as set.
-#[cfg_attr(verus_keep_ghost, verus_spec(published => ensures title_mutation_success_rule(mutation, published)))]
-pub fn title_mutation_success<I, T, C, S>(
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures title_mutation_success_rule(mutation, set, outcome)))]
+pub fn title_mutation_success<I, T, C, S, O>(
     mutation: &TitleMutationData<I, T, C, S>,
-) -> TitlePublished {
+    set: O,
+) -> TitleOutcomeData<O> {
     match mutation {
-        TitleMutationData::Automatic { .. } => TitlePublished::Automatic { completed: true },
-        TitleMutationData::User { .. } => TitlePublished::UserSet,
+        TitleMutationData::Automatic { .. } => TitleOutcomeData::Automatic(true),
+        TitleMutationData::User { .. } => TitleOutcomeData::User(set),
     }
 }
 
-// Rule — The stored names of generated and fallback titles keep their source; every other title belongs to the user.
-#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures title_source_named_rule(name, source)))]
-pub fn title_source_named(name: &str) -> Source {
-    if name == "generated" {
-        Source::Generated
-    } else if name == "fallback" {
-        Source::Fallback
-    } else {
-        Source::User
-    }
-}
-
-// Rule — Only the stored name for generation permits a model call; every other claim is fallback only.
-#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures title_claim_mode_named_rule(name, mode)))]
-pub fn title_claim_mode_named(name: &str) -> ClaimMode {
-    if name == "generate" {
-        ClaimMode::Generate
-    } else {
-        ClaimMode::FallbackOnly
+// Rule — A settled change reports its completion or the title that was already set; an open change reports nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures title_settlement_outcome_rule(settlement, already, outcome)))]
+pub fn title_settlement_outcome<O>(
+    settlement: Settlement,
+    already: O,
+) -> Option<TitleOutcomeData<O>> {
+    match settlement {
+        Settlement::Proceed => None,
+        Settlement::Automatic(completed) => Some(TitleOutcomeData::Automatic(completed)),
+        Settlement::AlreadySet => Some(TitleOutcomeData::User(already)),
     }
 }

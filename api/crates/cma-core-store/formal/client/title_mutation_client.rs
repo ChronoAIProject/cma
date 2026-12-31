@@ -547,38 +547,37 @@ verus! {
     fn mutation_success(
         mutation: &cma_core_store::agent_title_state::mutation::rules::TitleMutationData<u64, u64, u64, u64>,
     ) {
-        use cma_core_store::agent_title_state::mutation::rules::{title_mutation_success, TitleMutationData, TitlePublished};
+        use cma_core_store::agent_title_state::mutation::rules::{title_mutation_success, TitleMutationData, TitleOutcomeData};
         let set = TitleMutationData::<u64, u64, u64, u64>::User {
             id: 7, title: 9, set_at: "time".to_owned(), operation_token: "token".to_owned(),
         };
-        let published = title_mutation_success(&set);
-        assert(published == TitlePublished::UserSet); // checks title_mutation_success_rule with title_mutation_client::mutation_success in title_mutation::mutation_accessors_keep_exact_user_and_automatic_values
-        let actual = title_mutation_success(mutation);
-        assert(mutation is User ==> actual == TitlePublished::UserSet);
-        assert(mutation is Automatic ==> actual == TitlePublished::Automatic { completed: true });
+        let published = title_mutation_success(&set, 5u64);
+        assert(published == TitleOutcomeData::User(5u64)); // checks title_mutation_success_rule with title_mutation_client::mutation_success in title_mutation::mutation_accessors_keep_exact_user_and_automatic_values
+        let actual = title_mutation_success(mutation, 5u64);
+        assert(mutation is User ==> actual == TitleOutcomeData::User(5u64));
+        assert(mutation is Automatic ==> actual == TitleOutcomeData::<u64>::Automatic(true));
     }
 
-    fn source_named(name: &str) {
-        use cma_core_store::agent_title_state::mutation::rules::title_source_named;
-        proof! { reveal_strlit("user"); reveal_strlit("generated"); reveal_strlit("fallback"); }
-        let fallback = title_source_named("fallback");
-        assert(fallback == Source::Fallback); // checks title_source_named_rule with title_mutation_client::source_named in title_mutation::title_sources_and_claim_modes_keep_their_meaning
-        let generated = title_source_named("generated");
-        assert(generated == Source::Generated);
-        let user = title_source_named("user");
-        assert(user == Source::User);
-        let actual = title_source_named(name);
-        assert(actual == Source::User ==> name@ != "generated"@ && name@ != "fallback"@);
+    fn settlement_outcome(completed: bool) {
+        use cma_core_store::agent_title_state::mutation::rules::{title_settlement_outcome, Settlement, TitleOutcomeData};
+        let already = title_settlement_outcome(Settlement::AlreadySet, 5u64);
+        assert(already == Some(TitleOutcomeData::User(5u64))); // checks title_settlement_outcome_rule with title_mutation_client::settlement_outcome in title_mutation::a_settled_change_reports_its_own_answer
+        let open = title_settlement_outcome(Settlement::Proceed, 5u64);
+        assert(open is None);
+        let automatic = title_settlement_outcome(Settlement::Automatic(completed), 5u64);
+        assert(automatic == Some(TitleOutcomeData::<u64>::Automatic(completed)));
     }
 
-    fn claim_mode_named(name: &str) {
-        use cma_core_store::agent_title_state::mutation::rules::title_claim_mode_named;
-        proof! { reveal_strlit("generate"); reveal_strlit("fallback_only"); }
-        let fallback = title_claim_mode_named("fallback_only");
-        assert(fallback == ClaimMode::FallbackOnly); // checks title_claim_mode_named_rule with title_mutation_client::claim_mode_named in title_mutation::title_sources_and_claim_modes_keep_their_meaning
-        let generate = title_claim_mode_named("generate");
-        assert(generate == ClaimMode::Generate);
-        let actual = title_claim_mode_named(name);
-        assert(actual == ClaimMode::Generate ==> name@ == "generate"@);
+    fn attempt_flag(attempted: bool) {
+        use cma_core_store::agent_title_state::mutation::rules::{title_attempt_recorded, TitleOptionalColumn};
+        let absent = title_attempt_recorded(TitleOptionalColumn::Absent);
+        let stored = title_attempt_recorded(TitleOptionalColumn::Value(attempted));
+        let malformed = title_attempt_recorded(TitleOptionalColumn::Malformed);
+        assert(absent == Ok::<bool, ()>(false) && stored == Ok::<bool, ()>(attempted) && malformed is Err); // checks title_attempt_recorded_rule with title_mutation_client::attempt_flag in title_mutation::each_stored_type_is_read_by_its_column
+    }
+
+    fn other_projection(retained: Option<&str>) {
+        let refused = title_projection_matches(retained, TitleProjection::Other);
+        assert(!refused);
     }
 }
