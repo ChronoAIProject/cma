@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules_spec.rs
++++ b/src/agent_admission/placement/rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn child_profile_parent_rule(kind: AdmissionKind, status: SandboxStatus, ready: bool) -> bool {
+-    ready <==> !(kind is Profile) || status is Active
++    ready ==> !(kind is Profile) || status is Active
+ }

@@ -17,8 +17,8 @@ use super::agent_admission_records::AdmissionReceipt;
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 
 pub(in crate::store) use cma_core_store::agent_admission::{
-    classify_agent_insert, classify_aggregate_insert, classify_log_insert, command_ids_at,
-    input_evidence, next_workspace, startup_evidence, ADMISSION_INPUT,
+    classify_agent_insert, classify_log_insert, command_ids_at, input_evidence, next_workspace,
+    startup_evidence, ADMISSION_INPUT,
 };
 pub(in crate::store) use cma_core_store::agent_admission_errors::helper_error;
 pub(in crate::store) use cma_core_store::agent_admission_integrity as initial_integrity;

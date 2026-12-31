@@ -13,7 +13,7 @@ use layer2_core::{
 };
 use mongodb::bson::{doc, RawDocumentBuf};
 
-fn creation(seq: u64) -> AgentCreation {
+pub(super) fn creation(seq: u64) -> AgentCreation {
     let mut agent = agent_at(1);
     agent.revision = 7;
     AgentCreation {

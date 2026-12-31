@@ -3,21 +3,21 @@
 use super::transaction_scope::TransactionScope;
 use crate::store::{
     agent_admission::{
-        attribution, classify_agent_insert, classify_aggregate_insert, classify_log_insert,
+        attribution, classify_agent_insert, classify_log_insert,
         initial_integrity::initial_integrity, next_workspace, trigger_protocol, ApplyError,
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
-    agents::{agent_document, insert_startup_lease},
     sandbox_events::append_in_transaction,
     sandbox_mongo::MongoSandboxStore,
     sandboxes::read_sandbox,
-    workspaces::read_workspace,
-    worktrees::worktree_document,
 };
-use cma_core_store::agent_admission_parents::advance_workspace;
+use cma_core_store::{
+    agent_admission::placement::{self, FirstRows},
+    agent_admission_parents::advance_workspace,
+};
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
-    AgentOrigin, SandboxEventKind, SandboxReviveCause, WorkspaceStatus,
+    AgentOrigin, SandboxEventKind, SandboxReviveCause,
 };
 use mongodb::bson::doc;
 pub(in crate::store) mod first_message;
@@ -63,21 +63,9 @@ pub(in crate::store) async fn apply_catalogue(
         .await
         .map_err(ApplyError::from)?;
     let persisted_launch = trigger_protocol::selected(store, admission, scope.session()).await?;
-    let common_launch = persisted_launch
-        .as_ref()
-        .filter(|launch| launch.input_protocol.is_some());
-    if let Some(launch) = common_launch {
-        if launch.initiation.as_ref() != initiation {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        launch
-            .initiation
-            .as_ref()
-            .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?
-            .require_agent_admission(admission)
-            .map_err(ApplyError::Domain)?;
-        // An accepted receipt may be replayed after its original worker claim
-        // has ended. New work still requires the live initiation fence below.
+    if placement::replays_before_fence(persisted_launch.as_ref(), initiation, admission)
+        .map_err(ApplyError::Domain)?
+    {
         if let Some(replay) = replay_in_transaction(store, admission, scope.session()).await? {
             return Ok(replay);
         }
@@ -126,55 +114,8 @@ pub(in crate::store) async fn apply_catalogue(
         }
     }
 
-    let open = store
-        .workspaces
-        .update_one(
-            doc! {"_id":admission.workspace_id.as_str(),
-            "channel_reuse_cleanup_execution":{"$exists":false},
-            "owned_workspace_cleanup_admission_v1":{"$exists":false}},
-            doc! {"$inc":{"owned_workspace_admission_fence":1_i64}},
-        )
-        .session(scope.session())
-        .await
-        .map_err(ApplyError::Driver)?;
-    if open.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNotReady));
-    }
-    let workspace = store
-        .workspaces
-        .find_one(doc! { "_id": admission.workspace_id.as_str() })
-        .session(scope.session())
-        .await
-        .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(read_workspace)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::WorkspaceNotReady))?;
-    if workspace.owner != admission.owner {
-        return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNotReady));
-    }
-    let sandbox = store
-        .sandboxes
-        .find_one(doc! { "_id": workspace.sandbox_id.as_str() })
-        .session(scope.session())
-        .await
-        .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(read_sandbox)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
-    if sandbox.owner != workspace.owner {
-        return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNotReady));
-    }
-    let bootstrap = admission.admits_bootstrap(&workspace, &sandbox);
-    if !bootstrap && workspace.status != WorkspaceStatus::Ready {
-        return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNotReady));
-    }
-    if !bootstrap && !sandbox.accepts_creation_admission() {
-        return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
-    }
+    let (workspace, sandbox) =
+        placement::open_parents(store.core(), read_sandbox, admission, scope.session()).await?;
     // Before reuse too: reusing a profile Agent revives a Paused Sandbox, and
     // revival is refused under a platform stop (contract section 5.1).
     crate::store::budget::require_open(
@@ -197,11 +138,7 @@ pub(in crate::store) async fn apply_catalogue(
     {
         return Ok(creation);
     }
-    if matches!(admission.origin, AgentOrigin::WorkspaceProfile { .. })
-        && sandbox.status != layer2_core::sandbox::SandboxStatus::Active
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
-    }
+    placement::require_profile_parent(&admission.origin, &sandbox).map_err(ApplyError::Domain)?;
 
     if catalogue {
         let profile = &admission.profile;
@@ -245,12 +182,7 @@ pub(in crate::store) async fn apply_catalogue(
             ApplyError::Driver(error)
         }
     })?;
-    if live >= u64::from(sandbox.limits.max_agents_per_workspace) {
-        return Err(ApplyError::Domain(SandboxStoreError::AgentLimitReached {
-            limit: sandbox.limits.max_agents_per_workspace,
-            live: u8::try_from(live).unwrap_or(u8::MAX),
-        }));
-    }
+    placement::require_free_slot(live, &sandbox).map_err(ApplyError::Domain)?;
 
     let mut creation = match Box::pin(crate::store::native_prepared::adopt_agent(
         store,
@@ -286,56 +218,25 @@ pub(in crate::store) async fn apply_catalogue(
             ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
         }
     })?;
-    if store
-        .agent_log
-        .find_one(doc! { "agent_id": creation.agent.id.as_str() })
-        .projection(doc! { "_id": 1 })
-        .session(scope.session())
-        .await
-        .map_err(ApplyError::Driver)?
-        .is_some()
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
-    }
+    placement::require_new_log(store.core(), creation.agent.id.as_str(), scope.session()).await?;
     let integrity = initial_integrity(&creation).map_err(ApplyError::Domain)?;
     let next_workspace = next_workspace(&workspace)?;
-    let cause = match admission.origin {
-        AgentOrigin::Manual
-        | AgentOrigin::Lifecycle { .. }
-        | AgentOrigin::WorkspaceProfile { .. } => SandboxReviveCause::AgentCreation,
-        AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
-    };
+    let cause = placement::revive_cause(&admission.origin);
     advance_workspace(store.core(), &workspace, &next_workspace, scope.session()).await?;
     let (next_sandbox, revival_event) =
         advance_parent_for_child(store, admission, &sandbox, &workspace, cause, scope).await?;
 
-    store
-        .worktrees
-        .insert_one(worktree_document(&creation.worktree).map_err(ApplyError::Domain)?)
-        .session(scope.session())
-        .await
-        .map_err(classify_aggregate_insert)?;
-    let mut agent_document = agent_document(&creation.agent).map_err(ApplyError::Domain)?;
-    let startup_lease =
-        insert_startup_lease(&creation.agent, &mut agent_document).map_err(ApplyError::Domain)?;
-    let startup_fence = startup_lease.op_fence;
-    creation.agent.hydrate_operation_lease(Some(startup_lease));
-    let input = first_message::input_evidence(admission).map_err(ApplyError::Domain)?;
-    agent_document.insert(first_message::ADMISSION_INPUT, input.clone());
-    agent_document.insert("agent_log_integrity_v1", integrity.integrity);
-    store
-        .agents
-        .insert_one(agent_document)
-        .session(scope.session())
-        .await
-        .map_err(classify_agent_insert)?;
-    store
-        .agent_log
-        .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-        .insert_one(&integrity.documents[0])
-        .session(scope.session())
-        .await
-        .map_err(classify_log_insert)?;
+    let FirstRows {
+        startup_fence,
+        input,
+    } = placement::insert_first_rows(
+        store.core(),
+        admission,
+        &mut creation,
+        integrity,
+        scope.session(),
+    )
+    .await?;
 
     if path.attaches() {
         Box::pin(crate::store::trigger_first_messages::attach(

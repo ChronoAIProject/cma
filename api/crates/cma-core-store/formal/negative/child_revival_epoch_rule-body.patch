@@ -1,0 +1,7 @@
+--- a/src/agent_admission/parent/rules.rs
++++ b/src/agent_admission/parent/rules.rs
+@@ -42,3 +42,3 @@
+         StoredEpoch::Absent => Some(0),
+-        StoredEpoch::Number(epoch) if epoch > 0 => Some(epoch as u64),
++        StoredEpoch::Number(epoch) if epoch >= 0 => Some(epoch as u64),
+         _ => None,

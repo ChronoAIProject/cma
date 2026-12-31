@@ -1,0 +1,7 @@
+--- a/src/agent_admission/parent/rules.rs
++++ b/src/agent_admission/parent/rules.rs
+@@ -22,3 +22,3 @@
+     match status {
+-        SandboxStatus::Paused => ParentStep::Revive,
++        SandboxStatus::Paused | SandboxStatus::Reviving => ParentStep::Revive,
+         _ => ParentStep::Raise,
