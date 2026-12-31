@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -118,3 +118,3 @@
+     match row {
+-        Some(row) => row.fields_equal && row.reset_absent,
++        Some(row) => row.fields_equal,
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -55,3 +55,3 @@
+     }
+-    if facts.retains_runtime && facts.suspended && facts.native_claim {
++    if facts.retains_runtime && facts.suspended {
+         return LossRevive::Retained;

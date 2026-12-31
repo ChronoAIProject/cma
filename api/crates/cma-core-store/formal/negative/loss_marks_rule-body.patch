@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -75,3 +75,3 @@
+ pub fn loss_marks(revives: bool, image: bool, retires: bool) -> Option<LossMarks> {
+-    if image && !revives {
++    if image && retires {
+         return None;

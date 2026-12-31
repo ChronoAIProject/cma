@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -96,3 +96,3 @@
+     let names_claim = match home {
+-        Some((released, receipt)) => !released && receipt,
++        Some((released, receipt)) => !released || receipt,
+         None => false,

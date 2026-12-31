@@ -1402,6 +1402,8 @@ mod control_records;
 #[path = "boundary/failed_admission.rs"]
 mod failed_admission;
 
+#[path = "boundary/runtime_loss.rs"]
+mod runtime_loss;
 #[path = "boundary/runtime_route.rs"]
 mod runtime_route;
 

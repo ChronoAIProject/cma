@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules.rs
++++ b/src/sandbox_storage/runtime_loss/rules.rs
+@@ -25,3 +25,3 @@
+         None => LossReplacement::ReadFence,
+-        Some(true) => LossReplacement::Stale,
++        Some(true) => LossReplacement::Superseded,
+         Some(false) => LossReplacement::Superseded,

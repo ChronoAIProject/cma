@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_loss/rules_spec.rs
++++ b/src/sandbox_storage/runtime_loss/rules_spec.rs
+@@ -6,3 +6,3 @@
+         LossReplacement::Stale => matched != 1 && stale == Some(true),
+-        LossReplacement::Superseded => matched != 1 && stale == Some(false),
++        LossReplacement::Superseded => matched != 1,
+     }
