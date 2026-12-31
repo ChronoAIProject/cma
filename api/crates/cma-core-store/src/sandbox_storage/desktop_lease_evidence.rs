@@ -10,72 +10,72 @@ use mongodb::{
     ClientSession,
 };
 
-use crate::store::sandbox_sessions::{EXPIRY_INDEX, LEGACY_V1_FIELD_COUNT, MAX_SESSION_ID_BYTES};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
-use super::{ApplyError, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+pub const MAX_SESSION_ID_BYTES: usize = 128;
+pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
+pub const LEGACY_V1_FIELD_COUNT: usize = 3;
 
-pub(in crate::store::sandbox_maintenance) const MAX_LEASE_ROWS: i64 = 64;
+pub const MAX_LEASE_ROWS: i64 = 64;
 
-pub(in crate::store::sandbox_maintenance) async fn clear(
-    store: &MongoSandboxStore,
-    sandbox: &SandboxId,
-    observed_at: &str,
-    session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
-    Ok(refusal(store, sandbox, observed_at, session)
-        .await?
-        .is_none())
-}
-
-pub(in crate::store::sandbox_maintenance) async fn refusal(
-    store: &MongoSandboxStore,
-    sandbox: &SandboxId,
-    observed_at: &str,
-    session: &mut ClientSession,
-) -> Result<Option<Refusal>, ApplyError> {
-    let Some(observed_at_ms) = stamp_ms(observed_at) else {
-        return Ok(blocked("invalid_observation", Refusal::InvalidActivityTime));
-    };
-    if has_open_desktop_session(sandbox) {
-        return Ok(blocked("local_session", Refusal::OpenSession));
+impl CoreStore {
+    pub async fn desktop_leases_clear(
+        &self,
+        sandbox: &SandboxId,
+        observed_at: &str,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        Ok(self
+            .desktop_lease_refusal(sandbox, observed_at, session)
+            .await?
+            .is_none())
     }
-    // An expiry predicate could omit corrupt rows. Bound the complete metadata
-    // set instead, with the extra row proving when the limit was exceeded.
-    let mut rows = store
-        .sandbox_sessions
-        .find(doc! {"sandbox_id": sandbox.as_str()})
-        .hint(Hint::Name(EXPIRY_INDEX.into()))
-        .limit(MAX_LEASE_ROWS + 1)
-        .projection(projection())
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    let mut seen = 0;
-    while rows
-        .advance(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    {
-        seen += 1;
-        if seen > MAX_LEASE_ROWS {
-            return Ok(blocked("lease_bound", Refusal::SessionEvidenceUnclear));
+
+    pub async fn desktop_lease_refusal(
+        &self,
+        sandbox: &SandboxId,
+        observed_at: &str,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<Refusal>> {
+        let Some(observed_at_ms) = stamp_ms(observed_at) else {
+            return Ok(blocked("invalid_observation", Refusal::InvalidActivityTime));
+        };
+        if has_open_desktop_session(sandbox) {
+            return Ok(blocked("local_session", Refusal::OpenSession));
         }
-        let row = rows.deserialize_current().map_err(ApplyError::Driver)?;
-        match expired(&row, sandbox, observed_at_ms) {
-            Some(true) => {}
-            Some(false) => return Ok(blocked("live_lease", Refusal::OpenSession)),
-            None => {
-                return Ok(blocked(
-                    "indeterminate_lease",
-                    Refusal::SessionEvidenceUnclear,
-                ))
+        // An expiry predicate could omit corrupt rows. Bound the complete metadata
+        // set instead, with the extra row proving when the limit was exceeded.
+        let mut rows = self
+            .sandbox_sessions()
+            .find(doc! {"sandbox_id": sandbox.as_str()})
+            .hint(Hint::Name(EXPIRY_INDEX.into()))
+            .limit(MAX_LEASE_ROWS + 1)
+            .projection(projection())
+            .session(&mut *session)
+            .await?;
+        let mut seen = 0;
+        while rows.advance(&mut *session).await? {
+            seen += 1;
+            if seen > MAX_LEASE_ROWS {
+                return Ok(blocked("lease_bound", Refusal::SessionEvidenceUnclear));
+            }
+            let row = rows.deserialize_current()?;
+            match expired(&row, sandbox, observed_at_ms) {
+                Some(true) => {}
+                Some(false) => return Ok(blocked("live_lease", Refusal::OpenSession)),
+                None => {
+                    return Ok(blocked(
+                        "indeterminate_lease",
+                        Refusal::SessionEvidenceUnclear,
+                    ))
+                }
             }
         }
+        Ok(None)
     }
-    Ok(None)
 }
 
-pub(in crate::store::sandbox_maintenance) fn projection() -> Document {
+pub fn projection() -> Document {
     doc! {
         "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
         "issued_at_ms": 1, "expires_at_ms": 1, "epoch": 1, "runtime_id": 1, "boot_id": 1,
@@ -84,11 +84,7 @@ pub(in crate::store::sandbox_maintenance) fn projection() -> Document {
     }
 }
 
-pub(in crate::store::sandbox_maintenance) fn expired(
-    row: &Document,
-    sandbox: &SandboxId,
-    observed_at_ms: i64,
-) -> Option<bool> {
+pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<bool> {
     // Mongo's equality predicate can also match an array containing the parent ID.
     if row.get_str("sandbox_id").ok()? != sandbox.as_str() {
         return None;
@@ -159,5 +155,4 @@ fn blocked(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
 }
 
 #[cfg(test)]
-#[path = "sessions_tests.rs"]
 mod tests;

@@ -15,7 +15,7 @@ mod isolated;
 mod open_reply_loss;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
-    require_version, signed, string_field_matches, unsigned,
+    require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
 };
 
 use super::durability::majority_collection;
@@ -45,7 +45,6 @@ static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONC
 pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 
 pub(super) const SANDBOXES: &str = "sandboxes";
-pub(super) const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 pub(super) const WORKSPACES: &str = "workspaces";
 pub(super) const WORKTREES: &str = "worktrees";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";

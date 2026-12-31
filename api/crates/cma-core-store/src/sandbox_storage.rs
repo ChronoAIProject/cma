@@ -16,3 +16,6 @@ pub use records::{
     string_field_matches, unsigned,
 };
 pub use topology::require_transaction_topology;
+
+pub mod desktop_lease_evidence;
+pub use crate::core_store::SANDBOX_SESSIONS;
