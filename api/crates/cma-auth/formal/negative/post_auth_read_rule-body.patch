@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -102,3 +102,3 @@
+         Ok(standing) => standing,
+-        Err(error) => return Err(PostAuthReadRefusal::Standing(error)),
++        Err(_) => return Err(PostAuthReadRefusal::AuditUnavailable),
+     };

@@ -1858,6 +1858,11 @@ items = [
     "standing_rules::account_standing_verdict",
     "standing_rules::opening_standing_check",
     "standing_rules::opening_standing_verdict",
+    "standing_rules::complete_post_auth_read",
+    "standing_rules::PostAuthReadRefusal",
+    "standing_rules::PostAuthReadRefusal::Standing",
+    "standing_rules::PostAuthReadRefusal::Standing::0",
+    "standing_rules::PostAuthReadRefusal::AuditUnavailable",
     "standing_rules::sole_post_auth_key",
 ]
 

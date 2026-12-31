@@ -332,4 +332,14 @@ pub fn check_browser_retained_caller(subject: cma_types::SubjectId) {
     assert((active matches Some(caller) && caller.subject == original && cma_types::authz::granted_set(&caller.authorization) =~= Set::<cma_types::Capability>::empty()) && gone is None); // checks browser_retained_caller_rule with check_browser_retained_caller in standing_selection::browser_login_without_a_subject_grants_nothing
 }
 
+pub fn check_post_auth_read(standing: Result<u64, u64>, audit: Result<(), u64>, custody: u64) {
+    use PostAuthReadRefusal::*;
+
+    let actual = complete_post_auth_read(standing, audit, custody);
+    let both_failed = complete_post_auth_read::<u64, _, _, _>(Err(23u64), Err(7u64), 41u64);
+    let audit_failed = complete_post_auth_read::<_, _, u64, _>(Ok(17u64), Err(7u64), 41u64);
+    let accepted = complete_post_auth_read::<_, _, u64, u64>(Ok(17u64), Ok(()), 41u64);
+    assert((actual matches Ok((opening, retained)) ==> standing == Ok(opening) && audit is Ok && retained == custody) && (actual matches Err(Standing(error)) ==> standing == Err(error)) && both_failed == Err(Standing(23)) && audit_failed == Err(AuditUnavailable) && accepted == Ok((17, 41))); // checks post_auth_read_rule with check_post_auth_read in standing_selection::post_auth_read_keeps_standing_refusal_priority_and_exact_evidence
+}
+
 }

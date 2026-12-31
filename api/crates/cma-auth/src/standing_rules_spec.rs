@@ -126,6 +126,17 @@ pub open spec fn opening_standing_verdict_rule<T, E>(read: &Result<Option<T>, E>
     &&& (verdict is Unavailable) == (read is Err)
 }
 
+pub open spec fn post_auth_read_rule<S, C, R, A>(
+    standing: Result<S, R>, audit: Result<(), A>, custody: C,
+    result: Result<(S, C), PostAuthReadRefusal<R>>,
+) -> bool {
+    match result {
+        Err(PostAuthReadRefusal::Standing(error)) => standing == Err(error),
+        Err(PostAuthReadRefusal::AuditUnavailable) => standing is Ok && audit is Err,
+        Ok((opening, observed)) => standing == Ok(opening) && audit is Ok && custody == observed,
+    }
+}
+
 pub open spec fn sole_post_auth_key_rule(first: Option<&[u8]>, multiple: bool, key: Option<&[u8]>) -> bool {
     let eligible = !multiple && first is Some && cma_types::operation::visible_key(first->Some_0);
     match key {

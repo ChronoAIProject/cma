@@ -1,4 +1,5 @@
 use crate::request_audit::{self, Credential, VerifiedActor};
+use crate::standing_rules::{complete_post_auth_read, PostAuthReadRefusal};
 use axum::{
     extract::{MatchedPath, Request},
     http::Method,
@@ -203,14 +204,14 @@ pub(super) async fn verify(
         },
         auth.prefetch_api_bearer_custody(resolved, &method, matched_path),
     );
-    let opening_standing = standing_result?;
-    if audit_result.is_err() {
-        return Err(super::store_failure());
+    match complete_post_auth_read(standing_result, audit_result, api_bearer_custody) {
+        Ok((opening_standing, custody)) => Ok(PostAuthEvidence {
+            opening_standing,
+            api_bearer_custody: PostAuthDeferred::ready_custody(custody),
+        }),
+        Err(PostAuthReadRefusal::Standing(response)) => Err(response),
+        Err(PostAuthReadRefusal::AuditUnavailable) => Err(super::store_failure()),
     }
-    Ok(PostAuthEvidence {
-        opening_standing,
-        api_bearer_custody: PostAuthDeferred::ready_custody(api_bearer_custody),
-    })
 }
 
 // formal: core — Use Axum's method text and matched route template. | standing_rules::is_response_command_route

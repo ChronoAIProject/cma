@@ -82,6 +82,32 @@ pub fn opening_standing_verdict<T, E>(read: &Result<Option<T>, E>) -> StandingVe
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PostAuthReadRefusal<E> {
+    Standing(E),
+    AuditUnavailable,
+}
+
+// Rule — Refuse on the exact standing error first, then on audit failure, otherwise keep the original standing and custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures post_auth_read_rule(standing, audit, custody, result),
+))]
+pub fn complete_post_auth_read<S, C, R, A>(
+    standing: Result<S, R>,
+    audit: Result<(), A>,
+    custody: C,
+) -> Result<(S, C), PostAuthReadRefusal<R>> {
+    let standing = match standing {
+        Ok(standing) => standing,
+        Err(error) => return Err(PostAuthReadRefusal::Standing(error)),
+    };
+    if audit.is_err() {
+        return Err(PostAuthReadRefusal::AuditUnavailable);
+    }
+    Ok((standing, custody))
+}
+
 // Rule — Forward the exact bytes of a single valid operation key for the public creation-key check.
 #[cfg_attr(verus_keep_ghost, verus_spec(key => ensures sole_post_auth_key_rule(first, multiple, key)))]
 pub fn sole_post_auth_key(first: Option<&[u8]>, multiple: bool) -> Option<&[u8]> {

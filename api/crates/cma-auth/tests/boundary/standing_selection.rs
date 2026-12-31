@@ -572,3 +572,25 @@ fn browser_login_without_a_subject_grants_nothing() {
     assert_eq!(caller.authorization.iter().count(), 0);
     assert!(browser_retained_caller(None).is_none());
 }
+
+#[test]
+fn post_auth_read_keeps_standing_refusal_priority_and_exact_evidence() {
+    use cma_auth::standing_rules::{complete_post_auth_read, PostAuthReadRefusal::*};
+
+    assert_eq!(
+        complete_post_auth_read::<u64, _, _, _>(Err(23u64), Err(7u64), 41u64),
+        Err(Standing(23))
+    );
+    assert_eq!(
+        complete_post_auth_read::<u64, _, _, u64>(Err(23u64), Ok(()), 41u64),
+        Err(Standing(23))
+    );
+    assert_eq!(
+        complete_post_auth_read::<_, _, u64, _>(Ok(17u64), Err(7u64), 41u64),
+        Err(AuditUnavailable)
+    );
+    assert_eq!(
+        complete_post_auth_read::<_, _, u64, u64>(Ok(17u64), Ok(()), 41u64),
+        Ok((17, 41))
+    );
+}

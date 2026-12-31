@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -133,3 +133,3 @@
+     match result {
+-        Err(PostAuthReadRefusal::Standing(error)) => standing == Err(error),
++        Err(PostAuthReadRefusal::Standing(_)) => standing is Err,
+         Err(PostAuthReadRefusal::AuditUnavailable) => standing is Ok && audit is Err,
