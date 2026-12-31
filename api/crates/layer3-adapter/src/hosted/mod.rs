@@ -18,6 +18,7 @@ mod acp_inbound;
 #[path = "observation_bridge.rs"]
 mod acp_observations;
 mod acp_open_completion;
+#[path = "acp_open_reply_loss_bridge.rs"]
 mod acp_open_reply_loss;
 mod acp_permission;
 #[path = "acp_provider_failure_bridge.rs"]

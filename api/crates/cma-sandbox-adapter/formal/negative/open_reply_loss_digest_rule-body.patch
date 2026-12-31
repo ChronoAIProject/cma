@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_open_reply_loss.rs
++++ b/src/hosted/acp_open_reply_loss.rs
+@@ -17,3 +17,3 @@
+     match digest {
+-        Ok(digest) => Some(digest),
++        Ok(_) => None,
+         Err(_) => None,

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_open_reply_loss.rs
++++ b/src/hosted/acp_open_reply_loss.rs
+@@ -24,3 +24,3 @@
+ pub fn completed_open_allows_claim<Proof, Error>(completion: Result<Proof, Error>) -> bool {
+-    completion.is_ok()
++    completion.is_err()
+ }

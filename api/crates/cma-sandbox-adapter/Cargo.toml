@@ -107,6 +107,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Choose whether to keep an Agent open reply using its original digest, proof and one-shot claim."
+items = [
+    "hosted_acp_open_reply_loss", "hosted_acp_open_reply_loss::OpenReplyLoss",
+    "hosted_acp_open_reply_loss::OpenReplyLoss::Keep", "hosted_acp_open_reply_loss::OpenReplyLoss::Drop",
+    "hosted_acp_open_reply_loss::open_reply_loss_digest", "hosted_acp_open_reply_loss::completed_open_allows_claim",
+    "hosted_acp_open_reply_loss::open_reply_loss_from_claim",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

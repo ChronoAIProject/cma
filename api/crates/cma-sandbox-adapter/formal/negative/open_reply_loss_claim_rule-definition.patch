@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_open_reply_loss_spec.rs
++++ b/src/hosted/acp_open_reply_loss_spec.rs
+@@ -20,3 +20,3 @@
+         OpenReplyLoss::Drop => claimed,
+-        OpenReplyLoss::Keep => !claimed,
++        OpenReplyLoss::Keep => true,
+     }

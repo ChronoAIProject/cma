@@ -976,3 +976,6 @@ mod native_allocation_dispatch;
 
 #[path = "boundary/hosted_acp_write.rs"]
 mod hosted_acp_write;
+
+#[path = "boundary/hosted_acp_open_reply_loss.rs"]
+mod hosted_acp_open_reply_loss;

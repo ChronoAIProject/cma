@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_open_reply_loss.rs
++++ b/src/hosted/acp_open_reply_loss.rs
+@@ -29,3 +29,3 @@
+ pub fn open_reply_loss_from_claim(claimed: bool) -> OpenReplyLoss {
+-    if claimed {
++    if !claimed {
+         OpenReplyLoss::Drop

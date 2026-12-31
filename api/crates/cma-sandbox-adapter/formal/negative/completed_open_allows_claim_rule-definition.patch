@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_open_reply_loss_spec.rs
++++ b/src/hosted/acp_open_reply_loss_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    result == (completion is Ok)
++    result ==> (completion is Ok)
+ }
