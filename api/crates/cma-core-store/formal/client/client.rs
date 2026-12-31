@@ -1,5 +1,3 @@
-mod checkpoint_archive_retention_client;
-mod retired_credentials_client;
 mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;
@@ -890,6 +888,26 @@ mod home_backup_retirement_client;
 
 mod home_backup_retention_client;
 
+mod retained_provider_readback_client;
 
+mod retained_revive_agents_client;
+
+mod retirement_prefetch_client;
+
+mod folded_claim_client;
+
+mod writer_evidence_acceptance_client;
+
+mod writer_evidence_output_row_client;
+
+mod command_ledger_client;
 
 mod checkpoint_archive_manifest_client;
+
+mod checkpoint_archive_retention_client;
+
+mod home_backup_capture_client;
+
+mod home_backup_expiry_client;
+
+mod retired_credentials_client;
