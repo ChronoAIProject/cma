@@ -2350,3 +2350,37 @@ items = [
     "snapshot_hierarchy::rules::batch_read",
     "snapshot_hierarchy::rules::active_start_is_missing",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit one more preparation of a Failed Workspace that was never ready, in the caller transaction."
+items = [
+    "workspace_prepare_recovery",
+    "workspace_prepare_recovery::DISCARDED_INITIALIZATION_LEASE",
+    "workspace_prepare_recovery::discarded_initialization_lease",
+    "workspace_prepare_recovery::RecoveryPort",
+    "workspace_prepare_recovery::RecoveryPort::lock_parent",
+    "workspace_prepare_recovery::RecoveryPort::read_sandbox",
+    "workspace_prepare_recovery::RecoveryPort::children",
+    "workspace_prepare_recovery::RecoveryPort::reserved_workspaces",
+    "workspace_prepare_recovery::RecoveryPort::admission_filter",
+    "workspace_prepare_recovery::RecoveryAdmission",
+    "workspace_prepare_recovery::RecoveryAdmission::Admitted",
+    "workspace_prepare_recovery::RecoveryAdmission::Admitted::0",
+    "workspace_prepare_recovery::RecoveryAdmission::Replayed",
+    "workspace_prepare_recovery::RecoveryAdmission::Replayed::0",
+    "workspace_prepare_recovery::admit_prepare_recovery",
+    "workspace_prepare_recovery::rules",
+    "workspace_prepare_recovery::rules::StoredField",
+    "workspace_prepare_recovery::rules::StoredField::Absent",
+    "workspace_prepare_recovery::rules::StoredField::Present",
+    "workspace_prepare_recovery::rules::RecoveryCustody",
+    "workspace_prepare_recovery::rules::RecoveryCustody::status",
+    "workspace_prepare_recovery::rules::RecoveryCustody::ready_at",
+    "workspace_prepare_recovery::rules::RecoveryCustody::work_fence",
+    "workspace_prepare_recovery::rules::RecoveryCustody::operation",
+    "workspace_prepare_recovery::rules::discarded_lease_is_valid",
+    "workspace_prepare_recovery::rules::recovery_can_start",
+    "workspace_prepare_recovery::rules::failure_has_its_lease",
+    "workspace_prepare_recovery::rules::slot_is_available",
+]

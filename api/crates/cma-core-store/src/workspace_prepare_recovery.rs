@@ -17,10 +17,26 @@ use crate::sandbox_storage::signed;
 use crate::workspace_admission_retry::ApplyError;
 use crate::workspace_removal_children::RemovalChildren;
 use crate::workspaces::{read_workspace, workspace_replacement_fields};
+use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
+
+pub mod rules;
+use rules::{
+    discarded_lease_is_valid, failure_has_its_lease, recovery_can_start, slot_is_available,
+    RecoveryCustody, StoredField,
+};
 
 pub const DISCARDED_INITIALIZATION_LEASE: &str = "discarded_initialization_lease";
 
+// formal: core — Tell a missing or null field from a stored one. | BSON Document | Any other BSON type counts as stored. | workspace_prepare_recovery::rules::recovery_can_start
+fn stored_field(row: &Document, name: &str) -> StoredField {
+    match row.get(name) {
+        None | Some(Bson::Null) => StoredField::Absent,
+        Some(_) => StoredField::Present,
+    }
+}
+
+// formal: core — Read the numbered lease of a discarded initialization. | BSON Document and Serde | Refuse a lease that is not a numbered Create operation. | workspace_prepare_recovery::rules::discarded_lease_is_valid
 pub fn discarded_initialization_lease(
     row: &Document,
 ) -> Result<Option<ActiveOpLease>, SandboxStoreError> {
@@ -32,7 +48,7 @@ pub fn discarded_initialization_lease(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     if lease
         .as_ref()
-        .is_some_and(|lease| lease.op_kind != MajorOpKind::CreateWorkspace || lease.op_fence == 0)
+        .is_some_and(|lease| !discarded_lease_is_valid(lease.op_kind, lease.op_fence))
     {
         return Err(SandboxStoreError::Corrupt(
             "invalid discarded Workspace initialization lease".into(),
@@ -74,6 +90,7 @@ pub enum RecoveryAdmission {
     Replayed(Workspace),
 }
 
+// formal: core — Admit one preparation recovery and replace the row under its observed revision. | MongoDB session, Workspace aggregate and BSON | The aggregate decides replay and the recorded attempts, and ActiveOpLease::successor the next fence. A parent that is not ready and a duplicate name are recovery conflicts. Also decided by workspace_prepare_recovery::rules::failure_has_its_lease, workspace_prepare_recovery::rules::slot_is_available, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_prepare_recovery::rules::recovery_can_start
 pub async fn admit_prepare_recovery<P: RecoveryPort>(
     store: &CoreStore,
     session: &mut ClientSession,
@@ -99,20 +116,24 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     {
         return Ok(RecoveryAdmission::Replayed(workspace));
     }
-    if workspace.status != layer2_core::sandbox::WorkspaceStatus::Failed
-        || workspace.ready_at.is_some()
-        || workspace.work.lease.is_some()
-        || !matches!(row.get("op_lease"), None | Some(Bson::Null))
-    {
+    let custody = RecoveryCustody {
+        status: workspace.status,
+        ready_at: workspace.ready_at.as_deref(),
+        work_fence: workspace.work.lease.as_ref().map(|lease| lease.fence),
+        operation: stored_field(&row, "op_lease"),
+    };
+    if !recovery_can_start(custody) {
         return Err(conflict());
     }
     let previous = discarded_initialization_lease(&row).map_err(ApplyError::Domain)?;
-    if workspace
-        .failed
-        .as_ref()
-        .is_some_and(|failure| failure.class == Workspace::INITIALIZATION_DISCARDED_CLASS)
-        && previous.is_none()
-    {
+    if !failure_has_its_lease(
+        workspace
+            .failed
+            .as_ref()
+            .map(|failure| failure.class.as_str()),
+        Workspace::INITIALIZATION_DISCARDED_CLASS,
+        previous.as_ref().map(|lease| lease.op_fence),
+    ) {
         return Err(conflict());
     }
     let parent_id = workspace.sandbox_id.as_str();
@@ -168,11 +189,12 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     )
     .ok_or_else(conflict)?;
     lease.lease_until_ms = at;
-    if !matches!(row.get("removed_at"), None | Some(Bson::Null)) {
-        let reserved = port.reserved_workspaces(&parent.id, session).await?;
-        if reserved >= u64::from(parent.limits.max_workspaces) {
-            return Err(conflict());
-        }
+    let reserved = match stored_field(&row, "removed_at") {
+        StoredField::Present => Some(port.reserved_workspaces(&parent.id, session).await?),
+        StoredField::Absent => None,
+    };
+    if !slot_is_available(reserved, u64::from(parent.limits.max_workspaces)) {
+        return Err(conflict());
     }
     let mut fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
     fields.insert(
@@ -197,7 +219,7 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     }).session(session).await.map_err(|error| {
         if is_duplicate_key(&error) { conflict() } else { ApplyError::Driver(error) }
     })?;
-    if changed.matched_count != 1 {
+    if !cas_matched_one(changed.matched_count) {
         return Err(conflict());
     }
     Ok(RecoveryAdmission::Admitted(workspace))
