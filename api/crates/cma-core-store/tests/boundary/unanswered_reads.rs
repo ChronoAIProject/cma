@@ -2,6 +2,9 @@
 
 use super::retained_decisions::{agent, sandbox};
 use super::retained_revive_readback::{revive, unreachable_session, unreachable_store, NoRows};
+use cma_core_store::lifecycle_execution::agents::{
+    AgentListObservation, LifecycleLoadError, SandboxAgentRecords,
+};
 use cma_core_store::lifecycle_execution::cleanup::CleanupRestoreRecords;
 use cma_core_store::lifecycle_transaction::checkpoint_receipt::{
     CheckpointBeginReads, CheckpointChildRecords,
@@ -17,21 +20,23 @@ use cma_core_store::sandbox_storage::retirement_prefetch::{
 };
 use cma_core_store::sandbox_transactions::lost_revive::LostReviveRecords;
 use cma_core_store::sandbox_transactions::ApplyError;
+use cma_core_store::segment_response::ReadObservation;
 use cma_operation_runner::fenced_timeout::Confirmed;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::{
-    ReopenRefusalFence, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
-    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStoreError,
+    PageRequest, ReopenRefusalFence, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
+    SandboxLifecycleMutation, SandboxMutationGuard, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::{Agent, Sandbox, SandboxEvent, Workspace};
 use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use layer3_adapter::{ReleasedRuntime, RuntimeStatus};
 use mongodb::bson::{doc, Document, Timestamp};
-use mongodb::{ClientSession, Collection};
+use mongodb::{ClientSession, Collection, Cursor, SessionCursor};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 fn is_driver_error<T>(result: Result<T, ApplyError>) -> bool {
@@ -534,4 +539,78 @@ async fn an_unread_receipt_is_not_reported_as_absent() {
         Duration::from_secs(1),
     );
     assert!(is_unavailable(store.committed_claim_reader(&claim).await));
+}
+
+/// Counts the reads that began. A read without an answer never completes.
+#[derive(Default)]
+struct AgentReads(AtomicUsize);
+
+struct UnansweredRead;
+
+impl ReadObservation for UnansweredRead {
+    async fn next(
+        &mut self,
+        _cursor: &mut SessionCursor<Document>,
+        _session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<Document>> {
+        panic!("the query was not answered")
+    }
+
+    fn complete(&mut self) {
+        panic!("an unanswered read is not complete")
+    }
+}
+
+impl AgentListObservation for UnansweredRead {
+    async fn next_page_row(
+        &mut self,
+        _cursor: &mut Cursor<Document>,
+    ) -> mongodb::error::Result<Option<Document>> {
+        panic!("the query was not answered")
+    }
+}
+
+impl SandboxAgentRecords for AgentReads {
+    type Observation = UnansweredRead;
+
+    fn observe_agents(&self, collection: &str) -> UnansweredRead {
+        assert_eq!(collection, "agents");
+        self.0.fetch_add(1, Ordering::Relaxed);
+        UnansweredRead
+    }
+
+    fn decode_agent(&self, _row: &Document) -> Result<Agent, SandboxStoreError> {
+        panic!("no Agent row was read")
+    }
+}
+
+#[tokio::test]
+async fn an_unread_agent_list_is_not_an_empty_one() {
+    let (_, store, mut session) = unreachable_session().await;
+    let records = AgentReads::default();
+    let id = SandboxId("sandbox".into());
+    // An invalid page size is refused before the read is counted.
+    for limit in [0, MAX_PAGE_SIZE + 1] {
+        let page = PageRequest {
+            cursor: None,
+            limit,
+        };
+        assert!(matches!(
+            store.sandbox_agent_page(&records, &id, &page).await,
+            Err(SandboxStoreError::InvalidPage)
+        ));
+    }
+    assert_eq!(records.0.load(Ordering::Relaxed), 0);
+    let page = PageRequest {
+        cursor: Some("agent".into()),
+        limit: MAX_PAGE_SIZE,
+    };
+    assert!(is_unavailable(
+        store.sandbox_agent_page(&records, &id, &page).await
+    ));
+    assert!(matches!(
+        store.load_sandbox_agents(&records, &id, &mut session).await,
+        Err(LifecycleLoadError::Driver(_))
+    ));
+    assert_eq!(records.0.load(Ordering::Relaxed), 2);
 }

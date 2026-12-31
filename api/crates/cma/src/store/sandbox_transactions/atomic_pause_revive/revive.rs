@@ -35,19 +35,16 @@ impl MongoSandboxStore {
         lease: &ActiveOpLease,
         owner_epoch: u64,
     ) -> Result<(), ApplyError> {
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         let row = self
             .read_retained_admission(session, current, AdmissionRequest::Revive)
             .await?;
         let transition = next
             .admitted_retained_runtime_transition()
             .ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
-            .await
-            .map_err(|error| match error {
-                LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-            })?;
+        let agents = self
+            .core()
+            .load_sandbox_agents(self, &current.id, session)
+            .await?;
         let mut planned = current.clone();
         planned
             .begin_retained_runtime_transition(

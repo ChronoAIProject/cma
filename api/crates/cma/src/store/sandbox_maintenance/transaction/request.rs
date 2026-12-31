@@ -13,8 +13,8 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::{
-    load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
-    TransactionEventError, TransactionLogError,
+    ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError, TransactionEventError,
+    TransactionLogError,
 };
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
@@ -130,7 +130,9 @@ impl MongoSandboxStore {
         use crate::store::settings_barrier;
         let conflict = || LifecycleError::Domain(SandboxStoreError::Conflict);
         let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
-        let agents = load_sandbox_agents(self, &current.id, session)
+        let agents = self
+            .core()
+            .load_sandbox_agents(self, &current.id, session)
             .await
             .map_err(ApplyError::from)
             .map_err(maintenance_error)?;

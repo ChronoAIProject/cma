@@ -49,12 +49,10 @@ async fn measured_agent_inventories_keep_results_and_count_valid_and_corrupt_row
             1
         );
         let mut session = client.start_session().await.unwrap();
-        let loaded = crate::store::lifecycle_execution::load_sandbox_agents(
-            &store,
-            &parent.id,
-            &mut session,
-        )
-        .await;
+        let loaded = store
+            .core()
+            .load_sandbox_agents(&store, &parent.id, &mut session)
+            .await;
         assert!(loaded.is_ok());
         assert_eq!(loaded.ok().unwrap(), vec![agent.clone()]);
         assert_eq!(snapshot("agents"), [5, 0, 5, 5 * bytes]);
@@ -91,16 +89,14 @@ async fn measured_agent_inventories_keep_results_and_count_valid_and_corrupt_row
             Err(SandboxStoreError::Corrupt(_))
         ));
         assert_eq!(snapshot("agents"), [8, 1, 7, 6 * bytes + projected]);
-        let failed = crate::store::lifecycle_execution::load_sandbox_agents(
-            &store,
-            &parent.id,
-            &mut session,
-        )
-        .await;
+        let failed = store
+            .core()
+            .load_sandbox_agents(&store, &parent.id, &mut session)
+            .await;
         assert!(matches!(
             failed,
             Err(
-                crate::store::lifecycle_execution::LifecycleLoadError::Domain(
+                cma_core_store::lifecycle_execution::agents::LifecycleLoadError::Domain(
                     SandboxStoreError::Corrupt(_)
                 )
             )
