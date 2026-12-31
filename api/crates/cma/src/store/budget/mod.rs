@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::agent_conversation_store::ApplyError;
 use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
+#[path = "baseline_ports.rs"]
 mod baseline;
 mod cancellation;
 mod counter_accounting;

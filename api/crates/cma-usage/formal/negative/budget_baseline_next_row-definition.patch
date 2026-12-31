@@ -1,0 +1,7 @@
+--- a/src/budget_baseline_rules_spec.rs
++++ b/src/budget_baseline_rules_spec.rs
+@@ -7,2 +7,2 @@
+-        Some(next) => next as int == seen as int + 1 && next <= 1024,
+-        None => seen >= 1024,
++        Some(next) => next as int == seen as int + 1 && next < 1024,
++        None => seen >= 1023,

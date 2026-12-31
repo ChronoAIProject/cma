@@ -4103,3 +4103,22 @@ items = [
     "budget_transition_rules::BudgetTransitionCommit::Unknown",
     "budget_transition_rules::BudgetTransitionCommit::Failed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recover a missing owner budget from its retained cumulative model usage."
+items = [
+    "budget_baseline",
+    "budget_baseline::recorded_owner_usage",
+    "budget_baseline::BudgetBaselineError",
+    "budget_baseline::BudgetBaselineError::Budget",
+    "budget_baseline::BudgetBaselineError::Budget::0",
+    "budget_baseline::BudgetBaselineError::Decode",
+    "budget_baseline::BudgetBaselineError::Decode::0",
+    "budget_baseline::BudgetBaselineError::Driver",
+    "budget_baseline::BudgetBaselineError::Driver::0",
+    "budget_baseline_rules",
+    "budget_baseline_rules::BUDGET_BASELINE_MAX_ROWS",
+    "budget_baseline_rules::budget_baseline_next_row",
+    "budget_baseline_rules::budget_baseline_spend",
+]
