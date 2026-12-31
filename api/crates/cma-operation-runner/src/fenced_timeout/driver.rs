@@ -636,6 +636,23 @@ pub fn startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) -> bool
     ready_at_ms <= deadline_ms
 }
 
+/// Attempt values for the retry predicate, update and readback witness.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartupRetryAttempt {
+    pub current: i64,
+    pub increment: i64,
+    pub next: i64,
+}
+
+/// Rule — A guarded startup retry matches the current count and advances it once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retry_attempt_result(attempt, result)))]
+pub fn startup_retry_attempt(attempt: u32) -> StartupRetryAttempt {
+    let current = i64::from(attempt);
+    let increment = 1;
+    StartupRetryAttempt { current, increment, next: current + increment }
+}
+
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_material_result(observed, result)))]
 pub fn require_startup_open_material<M, E>(

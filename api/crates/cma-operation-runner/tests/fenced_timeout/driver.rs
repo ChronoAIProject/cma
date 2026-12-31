@@ -205,6 +205,22 @@ fn startup_retry_accepts_deadline_equality_without_overflow() {
 }
 
 #[test]
+fn startup_retry_increments_the_exact_attempt_without_wrapping() {
+    use cma_operation_runner::fenced_timeout::{startup_retry_attempt, StartupRetryAttempt};
+
+    for (attempt, current, next) in [
+        (0, 0, 1),
+        (17, 17, 18),
+        (u32::MAX, 4_294_967_295, 4_294_967_296),
+    ] {
+        assert_eq!(
+            startup_retry_attempt(attempt),
+            StartupRetryAttempt { current, increment: 1, next },
+        );
+    }
+}
+
+#[test]
 fn startup_open_pin_only_reads_back_an_unknown_write_with_a_witness() {
     let witness = String::from("exact Open witness");
     for (attempt, expected) in [

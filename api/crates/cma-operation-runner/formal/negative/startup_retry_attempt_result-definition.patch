@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -284,3 +284,3 @@
+     &&& plan.increment == 1
+-    &&& plan.next as int - plan.current as int == plan.increment as int
++    &&& plan.next >= plan.current
+ }

@@ -22,7 +22,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
-    StartupReadyAction, StartupReadyRefusal,
+    startup_retry_attempt, StartupReadyAction, StartupReadyRefusal,
 };
 
 use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpExecPhase as StartupRollbackPhase};
@@ -164,6 +164,16 @@ pub fn check_startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) {
     let at_deadline = startup_retry_within_deadline(300, 300);
     let too_late = startup_retry_within_deadline(301, 300);
     assert(at_deadline && !too_late && (recorded <==> ready_at_ms <= deadline_ms)); // checks startup_retry_within_deadline_result with check_startup_retry_within_deadline in fenced_timeout::driver::startup_retry_accepts_deadline_equality_without_overflow
+}
+
+pub fn check_startup_retry_attempt(attempt: u32) {
+    let plan = startup_retry_attempt(attempt);
+    let first = startup_retry_attempt(0);
+    let last = startup_retry_attempt(u32::MAX);
+    let ghost positions = plan.current as int == attempt as int
+        && plan.next as int == attempt as int + 1
+        && plan.increment == 1;
+    assert(positions && first.next == 1 && last.next == 4_294_967_296i64); // checks startup_retry_attempt_result with check_startup_retry_attempt in fenced_timeout::driver::startup_retry_increments_the_exact_attempt_without_wrapping
 }
 
 pub fn check_startup_write_completion<T, W, E>(

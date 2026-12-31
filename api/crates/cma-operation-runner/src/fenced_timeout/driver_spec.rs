@@ -279,6 +279,12 @@ pub open spec fn startup_retry_within_deadline_result(
     result <==> ready_at_ms <= deadline_ms
 }
 
+pub open spec fn startup_retry_attempt_result(attempt: u32, plan: StartupRetryAttempt) -> bool {
+    &&& plan.current as int == attempt as int
+    &&& plan.increment == 1
+    &&& plan.next as int - plan.current as int == plan.increment as int
+}
+
 pub open spec fn startup_attempt_completion_result<S>(
     stopped: Option<S>, outcome: Outcome, result: StartupAttemptCompletion<S>,
 ) -> bool {

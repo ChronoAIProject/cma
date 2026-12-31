@@ -3,7 +3,8 @@ use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
     startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase,
     startup_open_origin, startup_read_completion, startup_retained_rollback,
-    startup_retry_within_deadline, startup_rollback_admission, startup_rollback_custody_refusal,
+    startup_retry_attempt, startup_retry_within_deadline, startup_rollback_admission,
+    startup_rollback_custody_refusal,
     startup_rollback_failure_evidence, startup_rollback_lease_in_scope, startup_snapshot_action,
     startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupReadCompletion,
     StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupSnapshotAction,
@@ -430,7 +431,8 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         return Ok(((checked, None), false));
                     }
                     let mut filter = persistence.filter(StartupTiming::Executing)?;
-                    filter.insert("record.work.attempts", i64::from(context.attempt));
+                    let attempt = startup_retry_attempt(context.attempt);
+                    filter.insert("record.work.attempts", attempt.current);
                     if !(persistence.scope_is_current)() {
                         return Ok(((Confirmed::Superseded, None), false));
                     }
@@ -446,19 +448,19 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {
                             "$set": {"work_ready_at": ready_at, "record.work.ready_at": ready_at},
                             "$min": {"op_lease.lease_until_ms": ready_at_ms},
-                            "$inc": {"record.work.attempts": 1_i64},
+                            "$inc": {"record.work.attempts": attempt.increment},
                         },
                     )
                     .await?;
                     let confirmed = Confirmed::from(transition);
-                    let commit = confirmed == Confirmed::Applied(());
+                    let commit = startup_fence_allows_effect(confirmed);
                     let witness = commit.then(|| {
                         doc! {
                             "op_lease.phase": "executing",
                             "op_lease.lease_until_ms": {"$lte": ready_at_ms},
                             "work_ready_at": ready_at,
                             "record.work.ready_at": ready_at,
-                            "record.work.attempts": i64::from(context.attempt) + 1,
+                            "record.work.attempts": attempt.next,
                         }
                     });
                     Ok(((confirmed, witness), commit))
