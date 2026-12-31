@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/recovery_rules.rs
++++ b/src/agent_log_storage/recovery_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn first_read(head: u64, quarantined: bool) -> FirstRead {
+-    if quarantined {
++    if quarantined && head == 0 {
+         FirstRead::Refuse

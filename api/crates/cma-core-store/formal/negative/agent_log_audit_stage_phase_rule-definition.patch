@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules_spec.rs
++++ b/src/agent_log_segments/audit/progress_rules_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn agent_log_audit_stage_phase_rule(phase: Option<&str>, stored: bool) -> bool {
+-    stored == (phase matches Some(phase) && phase@ == "promoting"@)
++    stored ==> (phase matches Some(phase) && phase@ == "promoting"@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -17,3 +17,3 @@
+         DispatchLink::Agent(dispatched, head) => dispatched@ == head@,
+-        DispatchLink::Operation(dispatched, recorded) => dispatched == recorded,
++        DispatchLink::Operation(dispatched, recorded) => dispatched <= recorded,
+     }

@@ -115,3 +115,18 @@ async fn metadata_point_keeps_sort_projection_budget_and_snapshot() {
         ]
     );
 }
+
+#[test]
+fn point_options_ask_for_a_snapshot_only_with_one() {
+    use cma_core_store::agent_log_segments::reads::metadata::point::rules::point_options;
+    use mongodb::options::ReadConcern;
+    let snapshot = point_options(Some(1), None, true);
+    assert_eq!((snapshot.projection, snapshot.sort), (Some(1), None));
+    assert_eq!(
+        snapshot.concern.map(ReadConcern::custom),
+        Some(ReadConcern::snapshot())
+    );
+    let current = point_options(None, Some(2), false);
+    assert_eq!((current.projection, current.sort), (None, Some(2)));
+    assert_eq!(current.concern, None);
+}

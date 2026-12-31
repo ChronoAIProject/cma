@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -44,3 +44,3 @@
+     } else if name == GATES {
+-        SchemaCollection::Gates
++        SchemaCollection::Admissions
+     } else if name == ADMISSIONS {

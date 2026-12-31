@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules.rs
++++ b/src/agent_log_segments/current_publication/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn witness_source(format: PointFormat) -> bool {
+-    matches!(format, PointFormat::Segmented)
++    matches!(format, PointFormat::Segmented | PointFormat::Legacy)
+ }

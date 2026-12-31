@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_bootstrap/rules.rs
++++ b/src/agent_log_segments/writer_bootstrap/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn staged_generation(fence: i64) -> Option<u64> {
+-    if fence > 0 {
++    if fence >= 0 {
+         Some(fence as u64)

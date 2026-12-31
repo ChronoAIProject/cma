@@ -26,4 +26,16 @@ pub open spec fn active_certificate_head_readback_rule(
     )
 }
 
+pub open spec fn active_certificate_predecessor_rule(
+    observed: Option<(bool, bool, u8, &[u8])>, result: Predecessor<'_>,
+) -> bool {
+    match (observed, result) {
+        (None, Predecessor::Absent) => true,
+        (Some((user_defined, reserved, code, bytes)), Predecessor::Tagged(family, tag, retained)) =>
+            family as int == (if user_defined { 1int } else { 0 }) + (if reserved { 2int } else { 0 })
+            && tag == code && retained@ == bytes@,
+        _ => false,
+    }
+}
+
 }

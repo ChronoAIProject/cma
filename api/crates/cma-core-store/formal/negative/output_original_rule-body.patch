@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_commit/output_rules.rs
++++ b/src/agent_log_segments/writer_commit/output_rules.rs
+@@ -54,3 +54,3 @@
+     match kept {
+-        Some(row) => OriginalRow::Kept(row),
++        Some(_) => OriginalRow::Read,
+         None => OriginalRow::Read,

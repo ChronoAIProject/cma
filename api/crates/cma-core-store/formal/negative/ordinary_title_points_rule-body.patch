@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules.rs
++++ b/src/agent_log_segments/ordinary/rules.rs
+@@ -98,3 +98,3 @@
+     }
+-    if !facts.eligible || !facts.completed {
++    if !facts.eligible {
+         return TitlePoints::Absent;

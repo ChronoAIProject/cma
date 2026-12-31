@@ -3,7 +3,7 @@
 use super::*;
 use crate::store::agent_log_segments::{
     self as segments, capture,
-    publication::{self, Publication, PublicationIdentity},
+    publication::{self, PublicationIdentity},
     transaction_scope::TransactionScope,
     writer_admission::{Admission, AdmissionKind},
     writer_bootstrap::BootstrapPlan,
@@ -13,14 +13,9 @@ use crate::store::agent_log_segments::{
 use layer2_core::sandbox::{store::AgentLogPublicationIdentity, Agent};
 use mongodb::bson::{spec::BinarySubtype, Binary};
 
-mod claim;
-pub(in crate::store) mod preparation;
-pub(in crate::store) mod settlement;
-
-pub(in crate::store) struct Attempt {
-    pub(in crate::store) next: Agent,
-    pub(in crate::store) publication: Publication,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::keyed::{
+    after_unknown, claim, prepare, Attempt,
+};
 
 pub(super) async fn append(
     store: &MongoSandboxStore,
@@ -44,8 +39,7 @@ pub(super) async fn append(
         }
         claim::ensure_clear(store, id).await?;
         let (current, entry, admission_kind) = source(store, id, &operation, &kind).await?;
-        let (admission, bootstrap) =
-            preparation::prepare(store, &current, &operation, admission_kind).await?;
+        let (admission, bootstrap) = prepare(store, &current, &operation, admission_kind).await?;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => continue,
@@ -161,7 +155,7 @@ pub(super) async fn append(
                 claim.release_known_abort(store).await?;
             }
             CommitOutcome::Unknown(_) => {
-                return settlement::after_unknown(
+                return after_unknown(
                     store,
                     &operation,
                     &entry,

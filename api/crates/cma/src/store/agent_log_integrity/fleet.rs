@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
-pub(in crate::store) mod telemetry;
+pub(in crate::store) use cma_core_store::agent_log_storage::activation_telemetry as telemetry;
 #[cfg(test)]
 mod tests;
 

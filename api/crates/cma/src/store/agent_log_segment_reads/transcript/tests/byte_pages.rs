@@ -131,21 +131,18 @@ fn transcript_byte_admission_accounts_for_escaping_and_both_message_fields() {
         .collect::<Vec<_>>();
     let mut full = empty.clone();
     assert_eq!(
-        materialize::append(&facts, &mut full, entries.clone(), MAX_BYTES).unwrap(),
+        append(&facts, &mut full, entries.clone(), MAX_BYTES).unwrap(),
         3
     );
     let exact = serde_json::to_vec(&full).unwrap().len();
     let mut at_limit = empty.clone();
     assert_eq!(
-        materialize::append(&facts, &mut at_limit, entries.clone(), exact).unwrap(),
+        append(&facts, &mut at_limit, entries.clone(), exact).unwrap(),
         3
     );
     assert_eq!(at_limit, full);
     let mut limited = empty.clone();
-    assert_eq!(
-        materialize::append(&facts, &mut limited, entries, exact - 1).unwrap(),
-        2
-    );
+    assert_eq!(append(&facts, &mut limited, entries, exact - 1).unwrap(), 2);
     assert_eq!(limited.messages, full.messages[..2]);
-    assert!(materialize::append(&facts, &mut empty.clone(), vec![], 0).is_err());
+    assert!(append(&facts, &mut empty.clone(), vec![], 0).is_err());
 }

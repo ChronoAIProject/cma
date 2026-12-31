@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_bootstrap/rules.rs
++++ b/src/agent_log_segments/writer_bootstrap/rules.rs
+@@ -39,3 +39,3 @@
+ pub fn renews_lease(sequence: u64) -> bool {
+-    sequence % BATCH_ROWS as u64 == 0
++    sequence % BATCH_ROWS as u64 == 1
+ }

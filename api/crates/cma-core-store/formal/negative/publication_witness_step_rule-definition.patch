@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/current_publication/rules_spec.rs
++++ b/src/agent_log_segments/current_publication/rules_spec.rs
+@@ -9,3 +9,3 @@
+         WitnessStep::Newest => newest is None,
+-        WitnessStep::Older => newest matches Some(newest) && observed < newest,
++        WitnessStep::Older => newest matches Some(newest) && observed <= newest,
+         WitnessStep::Refuse => newest matches Some(newest) && observed >= newest,

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules_spec.rs
++++ b/src/agent_log_segments/ordinary/rules_spec.rs
+@@ -5,3 +5,3 @@
+         Some((after, through)) => 0 < sequence <= last && after == sequence - 1 && through == sequence,
+-        None => sequence == 0 || sequence > last,
++        None => true,
+     }

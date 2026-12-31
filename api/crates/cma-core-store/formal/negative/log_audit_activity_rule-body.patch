@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -103,3 +103,3 @@
+         None => ActivityProof::Missing,
+-        Some((_, AuditState::Pending)) => ActivityProof::Preparing,
++        Some((_, AuditState::Pending)) => ActivityProof::Missing,
+         Some((_, AuditState::ByteLimit)) => ActivityProof::ByteLimit,

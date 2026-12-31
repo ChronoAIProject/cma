@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_readback/rules_spec.rs
++++ b/src/agent_log_segments/writer_readback/rules_spec.rs
+@@ -33,3 +33,3 @@
+         Some(rows) => rows.count == count && rows.limit == if count == 0 { 1int } else { count },
+-        None => count < 0 || count > 65_535,
++        None => true,
+     }

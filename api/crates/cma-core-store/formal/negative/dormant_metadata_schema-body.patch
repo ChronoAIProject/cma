@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -183,3 +183,3 @@
+     match observed {
+-        Some(version) => version == DOCUMENT_SCHEMA_VERSION,
++        Some(version) => version >= DOCUMENT_SCHEMA_VERSION,
+         None => false,

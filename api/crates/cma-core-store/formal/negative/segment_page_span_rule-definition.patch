@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules_spec.rs
++++ b/src/agent_log_segment_reads/rules_spec.rs
+@@ -174,3 +174,3 @@
+     &&& span matches Some(page) ==> page.after == after && page.end == end
+-        && page.through == vstd::math::min(after + limit, end) && page.continued == (after != turn - 1)
++        && page.through == vstd::math::min(after + limit, end) && true
+ }

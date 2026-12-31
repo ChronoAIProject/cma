@@ -27,7 +27,7 @@ use crate::{
 #[path = "writer_admission_rules.rs"]
 pub mod rules;
 
-// formal: core — Preserve exact admission identity and durable binding classification. | BSON and MongoDB | Read the planned ID under the caller's budget and session, then decode and classify. | rules::admission_lookup, Admission::binding
+// formal: core — Preserve exact admission identity and durable binding classification. | BSON and MongoDB | Read the planned ID under the caller's budget and session, then classify the decoded row by its binding. | agent_log_segments::writer_admission::rules::admission_lookup
 pub async fn read(
     database: &Database,
     agent: &Agent,
@@ -60,7 +60,7 @@ pub async fn read(
 /// Run before the publication transaction, using the same stable request key,
 /// fingerprint and timestamp across known-abort retries. Commit uncertainty
 /// must be resolved by reading this exact admission before proceeding.
-// formal: core — Reject pending-worker keys before ordinary gate admission. | MongoDB | Use the proved ordinary entry plan before I/O. | rules::admission_plan
+// formal: core — Reject pending-worker keys before ordinary gate admission. | MongoDB | Use the proved ordinary entry plan before I/O. | agent_log_segments::writer_admission::rules::admission_plan
 pub async fn admit_publication(
     database: &Database,
     agent: &Agent,
@@ -75,7 +75,7 @@ pub async fn admit_publication(
 }
 
 /// This namespace is exclusively admitted alongside the worker's durable witness.
-// formal: core — Require the reserved namespace before pending-worker admission. | MongoDB | Use the proved pending-worker entry and capacity fence plan. | rules::admission_plan
+// formal: core — Require the reserved namespace before pending-worker admission. | MongoDB | Use the proved pending-worker entry and capacity fence plan. | agent_log_segments::writer_admission::rules::admission_plan
 pub async fn admit_pending_worker(
     database: &Database,
     agent: &Agent,
@@ -88,7 +88,33 @@ pub async fn admit_pending_worker(
     admit_bound(database, agent, operation, plan, admitted_at, session).await
 }
 
-// formal: core — Fence the required gates in order before the immutable admission insert. | BSON and MongoDB | Execute the plan on the original session and encode the admitted position and proofs. | rules::existing_admission, rules::stored_recovery_proof, rules::signed_admission_position
+// formal: core — Return an earlier admission of the same operation. | BSON and MongoDB | Read it on the original session, check its permit and report an orphan as a conflict. | agent_log_segments::writer_admission::rules::existing_admission
+async fn existing(
+    database: &Database,
+    agent: &Agent,
+    operation: &PublicationIdentity,
+    plan: &rules::AdmissionPlan,
+    session: &mut ClientSession,
+) -> Result<Option<Admission>, TransactionLogError> {
+    match rules::existing_admission(plan, read(database, agent, operation, session).await?) {
+        rules::ExistingAdmission::Existing(existing) => {
+            existing.permits(agent, operation, plan.kind)?;
+            Ok(Some(existing))
+        }
+        // A fresh pending-witness insert and its admission are atomic.
+        // An orphan row cannot prove that the recovery gate was fenced.
+        rules::ExistingAdmission::Conflict => Err(SandboxStoreError::Conflict.into()),
+        rules::ExistingAdmission::Fence => Ok(None),
+    }
+}
+
+// formal: core — Read the Agent revision and position at their signed widths. | Layer 2 Agent | Report a value above the signed range as corrupt. | agent_log_segments::writer_admission::rules::signed_admission_position
+fn signed_position(agent: &Agent) -> Result<(i64, i64), SandboxStoreError> {
+    rules::signed_admission_position(agent.revision, agent.conversation.last_seq)
+        .ok_or_else(corrupt)
+}
+
+// formal: core — Store the recovery proof only as the plan allows. | BSON and MongoDB | Return an earlier admission or fence the required gates in order before the insert. The earlier admission and the position name their own rules. | agent_log_segments::writer_admission::rules::stored_recovery_proof
 async fn admit_bound(
     database: &Database,
     agent: &Agent,
@@ -97,17 +123,8 @@ async fn admit_bound(
     admitted_at: &str,
     session: &mut ClientSession,
 ) -> Result<Admission, TransactionLogError> {
-    match rules::existing_admission(&plan, read(database, agent, operation, session).await?) {
-        rules::ExistingAdmission::Existing(existing) => {
-            existing.permits(agent, operation, plan.kind)?;
-            return Ok(existing);
-        }
-        rules::ExistingAdmission::Conflict => {
-            // A fresh pending-witness insert and its admission are atomic.
-            // An orphan row cannot prove that the recovery gate was fenced.
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        rules::ExistingAdmission::Fence => {}
+    if let Some(existing) = existing(database, agent, operation, &plan, session).await? {
+        return Ok(existing);
     }
     let writer_gate = writer_gate::select_and_fence(database, plan.writer, agent, session)
         .await?
@@ -120,9 +137,7 @@ async fn admit_bound(
                 .ok_or_else(closed)?,
         ),
     };
-    let (expected_agent_revision, expected_seq) =
-        rules::signed_admission_position(agent.revision, agent.conversation.last_seq)
-            .ok_or_else(corrupt)?;
+    let (expected_agent_revision, expected_seq) = signed_position(agent)?;
     let value = Admission {
         id: publication::identity(
             agent.id.as_str(),

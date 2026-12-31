@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_readback/rules.rs
++++ b/src/agent_log_segments/writer_readback/rules.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    equal(stored, current) && owner.0 == owner.1 && incarnation.0 == incarnation.1
++    equal(stored, current) && owner.0 == owner.1
+ }

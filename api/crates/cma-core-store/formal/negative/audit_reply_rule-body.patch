@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -968,3 +968,3 @@
+         ReplyErrors::List(errors) => errors == 0,
+-        ReplyErrors::Other => false,
++        ReplyErrors::Other => true,
+     };

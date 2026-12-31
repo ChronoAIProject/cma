@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/semantic_audit_rules_spec.rs
++++ b/src/agent_log_storage/semantic_audit_rules_spec.rs
+@@ -27,3 +27,3 @@
+     &&& (step is Validate) <==> (same_checkpoint && retained_valid is None)
+-    &&& (step is Quarantine) <==> (same_checkpoint && retained_valid == Some(false))
++    &&& (same_checkpoint && retained_valid == Some(false)) ==> (step is Quarantine)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/telemetry/rules.rs
++++ b/src/agent_log_segments/telemetry/rules.rs
+@@ -60,3 +60,3 @@
+ pub fn evidence_lag(through: i64, expected: i64) -> (u64, &'static str) {
+-    if through > expected {
++    if through >= expected {
+         ((through as i128 - expected as i128) as u64, "ahead")

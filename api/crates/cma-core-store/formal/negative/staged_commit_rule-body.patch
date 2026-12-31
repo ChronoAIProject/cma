@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_bootstrap/rules.rs
++++ b/src/agent_log_segments/writer_bootstrap/rules.rs
+@@ -56,3 +56,3 @@
+         CommitResolution::Committed => StagedCommit::Renewed,
+-        CommitResolution::Unknown(_) => StagedCommit::Unresolved,
++        CommitResolution::Unknown(_) => StagedCommit::Abort,
+         CommitResolution::Retry(_) | CommitResolution::Failed(_) => StagedCommit::Abort,
