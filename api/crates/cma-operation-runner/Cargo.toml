@@ -106,6 +106,7 @@ items = [
     "fenced_timeout::pause_rules::PauseAction::Suspend",
     "fenced_timeout::pause_rules::effect_with_current_custody",
     "fenced_timeout::pause_rules::pause_action",
+    "fenced_timeout::pause_rules::pause_cancellation_binding",
     "fenced_timeout::pause_rules::pause_cancellation_runtime_ready",
     "fenced_timeout::pause_rules::PauseCancellationRuntime",
     "fenced_timeout::pause_rules::PauseCancellationRuntime::id",

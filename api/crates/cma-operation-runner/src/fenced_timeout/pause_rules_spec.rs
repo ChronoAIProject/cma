@@ -48,6 +48,16 @@ pub open spec fn pause_generation_result(binding: Option<u64>, claimed: u64, res
     result <==> binding is Some && binding->Some_0 == claimed
 }
 
+pub open spec fn pause_cancellation_binding_result(
+    observed: Option<&RuntimeBinding>,
+    claimed: u64,
+    selected: Option<&RuntimeBinding>,
+) -> bool {
+    let original = observed matches Some(binding) && binding.provision_generation == Some(claimed);
+    &&& (selected is Some <==> original)
+    &&& (selected is Some ==> selected == observed)
+}
+
 pub open spec fn rollback_receiver_scope_result(
     scoped: bool, entry_phase: OpExecPhase, fenced_phase: OpExecPhase, result: bool,
 ) -> bool {

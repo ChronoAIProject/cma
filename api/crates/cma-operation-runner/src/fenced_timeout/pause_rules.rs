@@ -53,6 +53,18 @@ pub fn pause_generation(binding: Option<u64>, claimed: u64) -> bool {
     binding == Some(claimed)
 }
 
+// Rule — Pause cancellation uses exactly the observed runtime binding at the claimed generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures pause_cancellation_binding_result(runtime, claimed, selected)))]
+pub fn pause_cancellation_binding(
+    runtime: Option<&RuntimeBinding>,
+    claimed: u64,
+) -> Option<&RuntimeBinding> {
+    match runtime {
+        Some(binding) if pause_generation(binding.provision_generation, claimed) => Some(binding),
+        _ => None,
+    }
+}
+
 // Rule — A scoped receiver stays eligible for rollback only in the phase that qualified it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures rollback_receiver_scope_result(scoped, entry_phase, fenced_phase, result),

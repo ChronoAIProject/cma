@@ -1169,3 +1169,28 @@ fn pause_suspend_source_returns_the_original_pair_and_first_refusal() {
         PauseSuspendSourceError::MissingHome
     );
 }
+
+#[test]
+fn pause_cancellation_borrows_only_the_original_generation() {
+    use cma_operation_runner::fenced_timeout::pause_rules::pause_cancellation_binding;
+    use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+
+    let binding = RuntimeBinding {
+        runtime_id: "runtime-a".into(),
+        boot_id: Some("boot-a".into()),
+        runtime_version: "image-a".into(),
+        provision_generation: Some(8),
+        bound_at: "first binding".into(),
+    };
+    let selected = pause_cancellation_binding(Some(&binding), 8).unwrap();
+    assert!(std::ptr::eq(selected, &binding));
+    assert!(pause_cancellation_binding(Some(&binding), 7).is_none());
+    assert!(pause_cancellation_binding(Some(&binding), 9).is_none());
+    assert!(pause_cancellation_binding(None, 8).is_none());
+
+    let unnumbered = RuntimeBinding {
+        provision_generation: None,
+        ..binding
+    };
+    assert!(pause_cancellation_binding(Some(&unnumbered), 8).is_none());
+}

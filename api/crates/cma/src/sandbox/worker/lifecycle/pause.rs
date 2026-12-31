@@ -3,9 +3,10 @@
 use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
-        pause_action, pause_cancellation_runtime_ready, pause_cancellation_snapshot_matches,
-        pause_generation, pause_publication_receipt, pause_snapshot_read, pause_suspend_source,
-        PauseAction, PauseCancellationRuntime, PauseCancellationSnapshot, PauseSuspendSourceError,
+        pause_action, pause_cancellation_binding, pause_cancellation_runtime_ready,
+        pause_cancellation_snapshot_matches, pause_generation, pause_publication_receipt,
+        pause_snapshot_read, pause_suspend_source, PauseAction, PauseCancellationRuntime,
+        PauseCancellationSnapshot, PauseSuspendSourceError,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -293,12 +294,7 @@ impl SandboxWorker {
         {
             return Ok(None);
         }
-        let binding = sandbox
-            .runtime
-            .as_ref()
-            .filter(|runtime| {
-                pause_generation(runtime.provision_generation, ctx.runtime_generation)
-            })
+        let binding = pause_cancellation_binding(sandbox.runtime.as_ref(), ctx.runtime_generation)
             .ok_or_else(|| AdapterError::Rejected("Op 6 original runtime changed".into()))?;
         let request = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
         let adapter = self.dependencies.adapter.as_ref();

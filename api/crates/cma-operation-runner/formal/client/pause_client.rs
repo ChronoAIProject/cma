@@ -3,7 +3,8 @@ use cma_operation_runner::fenced_timeout::{
     OperationResource, PhaseBError,
 };
 use cma_operation_runner::fenced_timeout::pause_rules::{
-    pause_restore_plan, pause_restore_step, pause_snapshot_read, pause_suspend_source, ParkedAgent,
+    pause_cancellation_binding, pause_restore_plan, pause_restore_step, pause_snapshot_read,
+    pause_suspend_source, ParkedAgent,
     ParkedAgentRecord, PauseRestoreStep, PauseSuspendSourceError,
 };
 use cma_operation_runner::fenced_timeout::{
@@ -121,6 +122,25 @@ pub fn check_pause_generation(binding: Option<u64>, claimed: u64) {
     let absent = pause_generation(None, 7);
     let stale = pause_generation(Some(6), 7);
     assert(accepted && !absent && !stale);
+}
+
+pub fn check_pause_cancellation_binding(
+    observed: Option<&RuntimeBinding>,
+    claimed: u64,
+    numbered: &RuntimeBinding,
+    unnumbered: &RuntimeBinding,
+)
+    requires numbered.provision_generation == Some(8), unnumbered.provision_generation is None,
+{
+    let selected = pause_cancellation_binding(observed, claimed);
+    let matching = pause_cancellation_binding(Some(numbered), 8);
+    let different = pause_cancellation_binding(Some(numbered), 9);
+    let unnumbered = pause_cancellation_binding(Some(unnumbered), 8);
+    let absent = pause_cancellation_binding(None, 8);
+    let ghost eligible = observed matches Some(binding) && binding.provision_generation == Some(claimed);
+    let ghost exact = (selected.is_some() == eligible) && (eligible ==> selected == observed)
+        && matching == Some(numbered) && different is None && unnumbered is None && absent is None;
+    assert(exact); // checks pause_cancellation_binding_result with pause_client::check_pause_cancellation_binding in fenced_timeout::retained_pause::pause_cancellation_borrows_only_the_original_generation
 }
 
 pub fn check_rollback_receiver_scope(entry: OpExecPhase) {
