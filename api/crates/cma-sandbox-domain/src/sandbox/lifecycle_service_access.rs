@@ -1,21 +1,24 @@
 use super::lifecycle_execution_support::invalid_execution;
-use super::{
-    RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxStatus,
+use super::service_access::{
+    live_service_delivery_runtime_matches, route_live_service_delivery,
+    service_access_request_time_valid, service_access_rotation_required, LiveServiceDelivery,
 };
+use super::{RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError};
 use crate::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::ProviderRequest;
 use cma_types::content_digest;
 use cma_types::seconds_from_rfc3339;
 
 impl<Request: ProviderRequest> Sandbox<Request> {
+    // formal: core — Use the existing approved floor and the observed generation. | sandbox::service_access::rules::service_access_rotation_required
     pub fn needs_service_access_credential(&self) -> bool {
-        let floor = self.credential.service_access_generation_floor();
-        floor > 0
-            && self
-                .credential
+        service_access_rotation_required(
+            self.credential.service_access_generation_floor(),
+            self.credential
                 .current
                 .as_ref()
-                .is_none_or(|current| current.generation <= floor)
+                .map(|current| current.generation),
+        )
     }
 
     /// Publish a confirmed live delivery under the store's captured-generation guard.
@@ -26,33 +29,31 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.status != SandboxStatus::Active
-            || self.runtime.as_ref() != Some(runtime)
-            || runtime
-                .provision_generation
-                .is_none_or(|generation| generation == 0)
-            || self.credential.key_generation != authority.generation
-            || content_digest(&self.credential.effective_reaches())
-                .map_err(|_| invalid_execution())?
-                != authority.grant_fingerprint
+        if !live_service_delivery_runtime_matches(
+            self.status,
+            self.runtime.as_ref(),
+            runtime,
+            self.credential.key_generation,
+            authority.generation,
+        ) || content_digest(&self.credential.effective_reaches())
+            .map_err(|_| invalid_execution())?
+            != authority.grant_fingerprint
         {
             return Err(invalid_execution());
         }
-        if self.credential.pending.is_none() && self.credential.current.as_ref() == Some(authority)
-        {
-            return Ok(());
-        }
-        let previous = self
-            .credential
-            .current
-            .as_ref()
-            .ok_or_else(invalid_execution)?;
-        if self.credential.pending.as_ref() != Some(authority)
-            || previous.provider_key_id == authority.provider_key_id
-            || seconds_from_rfc3339(&at)
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|(at, updated)| at < updated)
-        {
+        let previous = match route_live_service_delivery(
+            self.credential.current.as_ref(),
+            self.credential.pending.as_ref(),
+            authority,
+        ) {
+            LiveServiceDelivery::Refuse => return Err(invalid_execution()),
+            LiveServiceDelivery::Replay => return Ok(()),
+            LiveServiceDelivery::Install { previous } => previous,
+        };
+        if !service_access_request_time_valid(
+            seconds_from_rfc3339(&at),
+            seconds_from_rfc3339(&self.updated_at),
+        ) {
             return Err(invalid_execution());
         }
 

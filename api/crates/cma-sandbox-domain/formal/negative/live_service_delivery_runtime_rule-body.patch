@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -149,5 +149,5 @@
+         return false;
+     };
+-    same_runtime_binding(retained, reported)
++    retained.same_environment(reported)
+         && matches!(reported.provision_generation, Some(generation) if generation != 0)
+         && reserved == delivered

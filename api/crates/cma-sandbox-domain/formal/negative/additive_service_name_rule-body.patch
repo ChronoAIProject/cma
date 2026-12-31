@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -31,5 +31,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures additive_service_name_rule(name@, result)))]
+ pub fn additive_service_name_valid(name: &str) -> bool {
+-    if name.as_bytes().len() > 256 {
++    if name.as_bytes().len() > 257 {
+         return false;
+     }

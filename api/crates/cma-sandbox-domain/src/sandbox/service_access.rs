@@ -3,7 +3,16 @@ use std::collections::BTreeSet;
 
 use cma_types::{seconds_from_rfc3339, ServiceId, SubjectId};
 
-use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant, SandboxStatus};
+use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant};
+
+mod rules;
+pub use crate::access_services::{scope_service_ids_valid, scope_service_name_valid};
+pub use rules::{
+    additive_service_name_valid, cold_service_access_settled, service_access_request_time_valid,
+    service_access_rotation_required, stored_service_grant_header_valid, StoredServiceGrantHeader,
+    live_delivery_authority_matches, live_service_delivery_runtime_matches,
+    route_live_service_delivery, LiveServiceDelivery,
+};
 
 const MAX_ADDITIONAL_SERVICES: usize = 32;
 
@@ -26,12 +35,16 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         let mut generation_floor = 0;
         for grant in &self.credential.service_grants {
             let at = seconds_from_rfc3339(&grant.authorized_at).ok_or_else(invalid_access)?;
-            if grant.authorized_by != self.owner
-                || at < previous
-                || at > updated
-                || grant.services.is_empty()
-                || grant.credential_generation_floor <= generation_floor
-                || grant.credential_generation_floor > self.credential.key_generation
+            if !stored_service_grant_header_valid(StoredServiceGrantHeader {
+                owner: self.owner.as_str(),
+                author: grant.authorized_by.as_str(),
+                previous_time: previous,
+                issued_time: at,
+                updated_time: updated,
+                previous_floor: generation_floor,
+                floor: grant.credential_generation_floor,
+                reserved: self.credential.key_generation,
+            }) || grant.services.is_empty()
                 || !grant.services.windows(2).all(|pair| pair[0] < pair[1])
                 || grant
                     .services
@@ -63,9 +76,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             || services.is_empty()
             || services.len() > MAX_ADDITIONAL_SERVICES
             || services.iter().any(|service| !valid_service(service))
-            || seconds_from_rfc3339(&at)
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|(at, updated)| at < updated)
+            || !service_access_request_time_valid(
+                seconds_from_rfc3339(&at),
+                seconds_from_rfc3339(&self.updated_at),
+            )
         {
             return Err(invalid_access());
         }
@@ -114,11 +128,14 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         }
     }
 
+    // formal: core — Pass status and presence of the three original barriers. | sandbox::service_access::rules::cold_service_access_settled
     pub fn service_access_is_settled(&self) -> bool {
-        self.status == SandboxStatus::Paused
-            && self.runtime.is_none()
-            && self.lifecycle.checkpoint_capture.is_none()
-            && self.credential.pending.is_none()
+        cold_service_access_settled(
+            self.status,
+            self.runtime.is_some(),
+            self.lifecycle.checkpoint_capture.is_some(),
+            self.credential.pending.is_some(),
+        )
     }
 
     pub fn validate_service_access_transaction(
@@ -154,14 +171,12 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 }
 
+// formal: core — Validate the exact bytes of the supplied ServiceId. | sandbox::service_access::rules::additive_service_name_valid
 fn valid_service(service: &ServiceId) -> bool {
-    let value = service.as_str();
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    additive_service_name_valid(service.as_str())
 }
 
+// formal: no decision — Construct the fixed field error.
 fn invalid_access() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.service_access")
 }

@@ -1,0 +1,7 @@
+--- a/src/access_services_spec.rs
++++ b/src/access_services_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn scope_service_name_rule(name: Seq<char>, result: bool) -> bool {
+-    result == access_service_name(vstd::utf8::encode_utf8(name))
++    result == (name.len() == 0 || access_service_name(vstd::utf8::encode_utf8(name)))
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -70,3 +70,3 @@
+         && header.issued_time <= header.updated_time
+-        && header.previous_floor < header.floor
++        && header.previous_floor <= header.floor
+         && header.floor <= header.reserved

@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -103,5 +103,4 @@
+         && recorded.provider_state_version == delivered.provider_state_version
+         && recorded.issued_at.as_str() == delivered.issued_at.as_str()
+-        && recorded.expires_at.as_str() == delivered.expires_at.as_str()
+         && recorded.grant_fingerprint.as_str() == delivered.grant_fingerprint.as_str()
+ }

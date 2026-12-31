@@ -52,6 +52,20 @@ fn ordinary_save_preserves_ordered_service_authority() {
         revoke_debt: Vec::new(),
         sign_in: SandboxSignInState::NotRequired,
     };
+    assert_eq!(original.service_access_generation_floor(), 7);
+    let mut legacy = original.clone();
+    legacy.service_scope = None;
+    assert_eq!(legacy.service_access_generation_floor(), 5);
+    let mut later_grant = legacy.service_grants[0].clone();
+    later_grant.credential_generation_floor = 6;
+    legacy.service_grants.push(later_grant);
+    assert_eq!(legacy.service_access_generation_floor(), 6);
+    let mut zero_scope = original.clone();
+    zero_scope.service_scope.as_mut().unwrap().credential_generation_floor = 0;
+    assert_eq!(zero_scope.service_access_generation_floor(), 0);
+    legacy.service_grants.clear();
+    assert_eq!(legacy.service_access_generation_floor(), 0);
+
     let mut next = original.clone();
     next.key_generation = 9;
     next.delivered = true;
@@ -78,4 +92,23 @@ fn ordinary_save_preserves_ordered_service_authority() {
         edit(&mut next);
         assert!(!service_access_successor_allowed(&original, &next));
     }
+}
+
+#[test]
+fn revocation_debt_and_generation_boundaries() {
+    use cma_sandbox_domain::credential::{append_revocation_debt, credential_generation_successor};
+
+    assert_eq!(credential_generation_successor(0), Some(1));
+    assert_eq!(credential_generation_successor(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(credential_generation_successor(u64::MAX), None);
+
+    let mut debts = Vec::new();
+    append_revocation_debt(&mut debts, "first".into(), "first-time".into());
+    append_revocation_debt(&mut debts, "second".into(), "second-time".into());
+    append_revocation_debt(&mut debts, "first".into(), "replayed-time".into());
+    assert_eq!(debts.len(), 2);
+    assert_eq!(debts[0].provider_key_id, "first");
+    assert_eq!(debts[0].queued_at, "first-time");
+    assert_eq!(debts[1].provider_key_id, "second");
+    assert_eq!(debts[1].queued_at, "second-time");
 }

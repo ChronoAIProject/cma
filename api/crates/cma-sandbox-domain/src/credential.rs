@@ -12,6 +12,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("credential_spec.rs");
 
+mod revocation_debt;
+pub use revocation_debt::append_revocation_debt;
+
+mod service_access_floor;
+pub use service_access_floor::{credential_generation_successor, service_access_floor};
+
 mod service_access_successor;
 pub use service_access_successor::{
     same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
@@ -264,14 +270,12 @@ impl SandboxCredentialState {
         (self.selected_connection() == Some(&initial.selection)).then_some(initial)
     }
 
-    // formal: open — Prove the scope, last grant and zero priority.
+    // formal: core — Pass the observed revision floor and last retained grant floor. | credential::service_access_floor::service_access_floor
     pub fn service_access_generation_floor(&self) -> u64 {
-        if let Some(scope) = &self.service_scope {
-            return scope.credential_generation_floor;
-        }
-        self.service_grants
-            .last()
-            .map_or(0, |grant| grant.credential_generation_floor)
+        service_access_floor(
+            self.service_scope.as_ref().map(|scope| scope.credential_generation_floor),
+            self.service_grants.last().map(|grant| grant.credential_generation_floor),
+        )
     }
 
     // formal: open — Prove revised or initial-plus-grants reach membership, deduplication and ordering with BTreeSet.
@@ -343,22 +347,13 @@ impl SandboxCredentialState {
             })
     }
 
-    // formal: open — Prove the checked single successor, including overflow.
+    // formal: core — Pass the original reserved generation to the checked successor. | credential::service_access_floor::credential_generation_successor
     pub fn next_generation(&self) -> Option<u64> {
-        self.key_generation.checked_add(1)
+        credential_generation_successor(self.key_generation)
     }
 
-    // formal: open — Prove deduplication and exact append with no effect on existing debt.
+    // formal: core — Forward the original debt and requested key and timestamp. | credential::revocation_debt::append_revocation_debt
     pub fn queue_revoke(&mut self, provider_key_id: String, queued_at: String) {
-        if !self
-            .revoke_debt
-            .iter()
-            .any(|debt| debt.provider_key_id == provider_key_id)
-        {
-            self.revoke_debt.push(SandboxRevokeDebt {
-                provider_key_id,
-                queued_at,
-            });
-        }
+        append_revocation_debt(&mut self.revoke_debt, provider_key_id, queued_at);
     }
 }

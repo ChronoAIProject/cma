@@ -95,9 +95,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             || self.needs_service_access_credential()
             || self.credential.pending.is_some()
             || !self.credential.revoke_debt.is_empty()
-            || seconds_from_rfc3339(&at)
-                .zip(seconds_from_rfc3339(&self.updated_at))
-                .is_none_or(|(at, updated)| at < updated)
+            || !super::service_access::service_access_request_time_valid(
+                seconds_from_rfc3339(&at),
+                seconds_from_rfc3339(&self.updated_at),
+            )
         {
             return Err(invalid());
         }
@@ -143,19 +144,12 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 }
 
+// formal: core — Validate the supplied typed service list with the common ASCII grammar. | access_services::scope_service_ids_valid
 fn valid_services(services: &[ServiceId]) -> bool {
-    !services.is_empty()
-        && services.len() <= 32
-        && services.iter().all(|service| {
-            let value = service.as_str();
-            !value.is_empty()
-                && value.len() <= 128
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        })
+    super::service_access::scope_service_ids_valid(services)
 }
 
+// formal: no decision — Construct the fixed field error.
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.service_scope")
 }

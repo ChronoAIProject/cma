@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -120,5 +120,5 @@
+     };
+     match pending {
+-        None if live_delivery_authority_matches(previous, delivered) => LiveServiceDelivery::Replay,
++        None => LiveServiceDelivery::Replay,
+         Some(pending)
+             if live_delivery_authority_matches(pending, delivered)

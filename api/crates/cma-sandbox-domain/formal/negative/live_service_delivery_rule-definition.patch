@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -54,5 +54,5 @@
+     delivered: &SandboxCredentialAuthority, result: LiveServiceDelivery<'_>,
+ ) -> bool {
+-    let replay = current is Some && pending is None
++    let replay = current is Some && (pending is None || (pending is Some && delivery_authority_fields(pending->Some_0) == delivery_authority_fields(delivered)))
+         && delivery_authority_fields(current->Some_0) == delivery_authority_fields(delivered);
+     let install = current is Some && pending is Some

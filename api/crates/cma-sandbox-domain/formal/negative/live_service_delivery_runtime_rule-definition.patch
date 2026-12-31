@@ -1,0 +1,9 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -75,5 +75,5 @@
+ ) -> bool {
+     result <==> status is Active && retained is Some
+-        && exact_runtime_binding_fields(retained->Some_0) == exact_runtime_binding_fields(reported)
++        && (exact_runtime_binding_fields(retained->Some_0) == exact_runtime_binding_fields(reported) || retained->Some_0.runtime_id@ == reported.runtime_id@)
+         && (reported.provision_generation is Some && reported.provision_generation->Some_0 > 0)
+         && reserved == delivered
