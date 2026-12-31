@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -178,3 +178,2 @@
+@@ -179,3 +179,2 @@
          && lease.fence == held.0
 -        && lease.owner == holder
          && same_end

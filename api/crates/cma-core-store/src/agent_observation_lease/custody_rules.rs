@@ -64,8 +64,8 @@ pub fn serving_index(instance: &str, membership: &Membership) -> Option<usize> {
 // Rule — Renew a lease that ends in less than five seconds, but only while its member serves reads.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_renewal_rule(lease, membership, result)))]
 pub fn renewal_due(lease: &LeaseFacts<'_>, membership: &Membership) -> bool {
-    lease.expires.saturating_sub(membership.now_ms) < RENEW_MARGIN_MS
-        && serving_index(lease.instance_id, membership).is_some()
+    let left = lease.expires as i128 - membership.now_ms as i128;
+    left < RENEW_MARGIN_MS as i128 && serving_index(lease.instance_id, membership).is_some()
 }
 
 // Rule — Refuse another incarnation first, then a missing member, then an ended lease; otherwise serve until the earlier end.
@@ -87,13 +87,18 @@ pub fn lease_destination(
     } else {
         ends
     };
-    let remaining = until.saturating_sub(membership.now_ms);
+    let remaining = until as i128 - membership.now_ms as i128;
     if remaining <= 0 {
         return Err(LeaseRefusal::Expired);
     }
+    let remaining_ms = if remaining > i64::MAX as i128 {
+        i64::MAX as u64
+    } else {
+        remaining as u64
+    };
     Ok(Serving {
         member,
-        remaining_ms: remaining as u64,
+        remaining_ms,
     })
 }
 

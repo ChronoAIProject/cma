@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -64,3 +64,3 @@
+         && lease.origin > 0
+-        && lease.origin <= lease.fence
++        && lease.origin >= lease.fence
+ }

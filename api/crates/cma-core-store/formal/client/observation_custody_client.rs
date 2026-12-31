@@ -16,16 +16,20 @@ fn a_draining_or_ended_member_serves_nothing(live: &Member, draining: &Member)
     assert(serves && !ended && !other && !closed); // checks observation_member_rule with observation_custody_client::a_draining_or_ended_member_serves_nothing in agent_observation_custody::the_first_serving_member_is_selected
 }
 
-fn the_first_serving_member_is_selected(membership: &Membership)
+fn the_first_serving_member_is_selected(membership: &Membership, pair: &Membership)
     requires membership.now_ms == 9, membership.members@.len() == 2,
         membership.members@[0].instance_id@ == "a"@, membership.members@[0].expires_at_ms == 9,
         membership.members@[1].instance_id@ == "a"@, membership.members@[1].expires_at_ms == 10, !membership.members@[1].draining,
+        pair.now_ms == 9, pair.members@.len() == 2,
+        forall |i: int| 0 <= i < 2 ==> observation_member(#[trigger] &pair.members@[i], "a", 9),
 {
     proof { reveal_strlit("a"); reveal_strlit("bb"); }
+    let first = serving_index("a", pair);
+    assert(observation_member(&pair.members@[0], "a", 9));
     let found = serving_index("a", membership);
     let missing = serving_index("bb", membership);
     assert(!observation_member(&membership.members@[0], "a", 9) && observation_member(&membership.members@[1], "a", 9));
-    assert(found == Some(1usize) && missing is None); // checks serving_member_rule with observation_custody_client::the_first_serving_member_is_selected in agent_observation_custody::the_first_serving_member_is_selected
+    assert(found == Some(1usize) && missing is None && first == Some(0usize)); // checks serving_member_rule with observation_custody_client::the_first_serving_member_is_selected in agent_observation_custody::the_first_serving_member_is_selected
 }
 
 fn a_lease_is_renewed_only_near_its_end(membership: &Membership)

@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -266,3 +266,3 @@
+@@ -267,3 +267,3 @@
              match effects.1 {
 -                None => ReplacementFence::Unreadable,
 +                None => ReplacementFence::Refuse,

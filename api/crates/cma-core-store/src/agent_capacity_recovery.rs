@@ -30,6 +30,7 @@ pub mod settlement_claim;
 pub mod settlement_quota;
 pub mod source_receipt;
 pub mod status_projection;
+pub mod worker;
 
 /// The collection that stores recovery work and its results.
 pub const COLLECTION: &str = "agent_capacity_recovery_work";

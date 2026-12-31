@@ -27,6 +27,7 @@ pub mod agent_tool_open_identity;
 pub mod agent_worker_capacity;
 pub mod agent_worker_store;
 pub mod agent_worker_transaction;
+pub mod agent_workspace_control;
 pub mod binding_version;
 pub mod cancel_output_revisions;
 pub mod channel_storage_retention;

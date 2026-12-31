@@ -1,7 +1,7 @@
 //! Read when the task of an Agent was last active from three small log lookups.
 use crate::{
     agent_log_codec::{key::header_matches, read_entry},
-    sandbox_storage::records::{read_record, signed},
+    sandbox_storage::{read_record, signed},
 };
 use layer2_core::sandbox::{
     store::SandboxStoreError,

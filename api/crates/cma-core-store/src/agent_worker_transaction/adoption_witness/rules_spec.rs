@@ -142,18 +142,18 @@ pub open spec fn witness_logs_rule(expected: u64, count: usize, last: u64, resul
 pub open spec fn startup_step_rule(step: &StepFacts, result: bool) -> bool {
     result <==> {
         &&& step.status is Starting
-        &&& step.original_open
+        &&& step.original_open is Some
         &&& step.operation matches Some(operation) && operation.0 is StartAgent && operation.1 is Executing
     }
 }
 
 pub open spec fn pending_step_rule(step: &StepFacts, result: bool) -> bool {
     result <==> {
-        &&& !step.stopping
-        &&& !step.deleted
+        &&& step.stopping is None
+        &&& step.deleted_at is None
         &&& startup_step_rule(step, true) || {
             &&& step.status is Restarting
-            &&& step.conversation
+            &&& step.conversation is Some
             &&& step.operation matches Some(operation) && operation.0 is RestartAgent && operation.1 is Executing
         }
     }

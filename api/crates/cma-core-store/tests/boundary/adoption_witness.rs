@@ -114,7 +114,7 @@ fn a_stored_witness_keeps_its_exact_form() {
             "appended_at",
         ]
     );
-    assert_eq!(stored.get_str("state"), Ok("admitted"));
+    assert_eq!(stored.get_str("state").unwrap(), "admitted");
     let read = Witness::read(&row(&witness)).ok().unwrap();
     assert!(read == Some(witness.clone()));
     assert!(Witness::read(&doc! {}).ok().unwrap().is_none());

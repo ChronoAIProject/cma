@@ -9,6 +9,7 @@ use layer2_core::{sandbox::Agent, AgentId};
 use rules::{audit_fresh, audit_recent, audits_full, oldest_audit, AuditedAgent};
 
 pub mod rules;
+pub mod telemetry;
 
 // Approved integrity contract: audit on the next retry at one hour, never an
 // operator-tunable interval. Restart and eviction require the first audit again.

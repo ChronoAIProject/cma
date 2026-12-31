@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules.rs
++++ b/src/agent_capacity_recovery/worker/rules.rs
+@@ -88,3 +88,3 @@
+             } else {
+-                AttachStep::Fail(error)
++                AttachStep::Retry
+             }

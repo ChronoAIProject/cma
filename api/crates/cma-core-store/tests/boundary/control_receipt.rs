@@ -241,11 +241,11 @@ fn a_receipt_belongs_to_one_agent() {
     let stored: ControlReceipt = receipt(&row);
     assert!(receipt_belongs_to_agent(&stored, &agent));
     let foreign: [fn(&mut Agent); 6] = [
-        |agent| agent.id = "agt_other".into(),
-        |agent| agent.worktree_id = "wkt_other".into(),
-        |agent| agent.workspace_id = "wks_other".into(),
-        |agent| agent.sandbox_id = "sbx_other".into(),
-        |agent| agent.owner = "other".into(),
+        |agent| agent.id.0 = "agt_other".into(),
+        |agent| agent.worktree_id.0 = "wkt_other".into(),
+        |agent| agent.workspace_id.0 = "wks_other".into(),
+        |agent| agent.sandbox_id.0 = "sbx_other".into(),
+        |agent| agent.owner.0 = "other".into(),
         |agent| agent.revision = 5,
     ];
     for change in foreign {

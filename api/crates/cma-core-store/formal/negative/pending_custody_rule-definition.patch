@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -69,3 +69,3 @@
+         &&& lease.kind is StopAgent && kind is Stop || lease.kind is DeleteAgent && kind is Delete
+-        &&& lease.phase is Executing
++        &&& result
+         &&& child_custody_rule(lease, true)

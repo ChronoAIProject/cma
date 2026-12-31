@@ -2713,8 +2713,8 @@ items = [
     "agent_control_receipt::rules::WorkflowState::status",
     "agent_control_receipt::rules::WorkflowState::requested",
     "agent_control_receipt::rules::WorkflowState::reason",
-    "agent_control_receipt::rules::WorkflowState::stopped",
-    "agent_control_receipt::rules::WorkflowState::deleted",
+    "agent_control_receipt::rules::WorkflowState::stopped_at",
+    "agent_control_receipt::rules::WorkflowState::deleted_at",
     "agent_control_receipt::rules::StopOutcome::reason",
     "agent_control_receipt::rules::StopOutcome::stopped_at",
     "agent_control_receipt::rules::StopOutcome::failure",
@@ -2730,6 +2730,81 @@ items = [
     "agent_control_receipt::ControlReceipt::request",
     "agent_control_receipt::StoredControlReceipts::stop",
     "agent_control_receipt::StoredControlReceipts::delete",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count retry audits without identities or failure text"
+items = [
+    "agent_worker_transaction::retry_audit::telemetry",
+    "agent_worker_transaction::retry_audit::telemetry::rules",
+    "agent_worker_transaction::retry_audit::telemetry::rules::decision_label",
+    "agent_worker_transaction::retry_audit::telemetry::rules::outcome_label",
+    "agent_worker_transaction::retry_audit::telemetry::rules::close_labels",
+    "agent_worker_transaction::retry_audit::telemetry::rules::settlement_step",
+    "agent_worker_transaction::retry_audit::telemetry::rules::step_name",
+    "agent_worker_transaction::retry_audit::telemetry::rules::fallback_reason",
+    "agent_worker_transaction::retry_audit::telemetry::rules::ReadDecision",
+    "agent_worker_transaction::retry_audit::telemetry::rules::Verification",
+    "agent_worker_transaction::retry_audit::telemetry::rules::WorkerStep",
+    "agent_worker_transaction::retry_audit::telemetry::rules::ProofPosition",
+    "agent_worker_transaction::retry_audit::telemetry::CloseRetry::initialize",
+    "agent_worker_transaction::retry_audit::telemetry::CloseRetry::observe",
+    "agent_worker_transaction::retry_audit::telemetry::CloseRetry::verification",
+    "agent_worker_transaction::retry_audit::telemetry::read",
+    "agent_worker_transaction::retry_audit::telemetry::record",
+    "agent_worker_transaction::retry_audit::telemetry::fallback",
+    "agent_worker_transaction::retry_audit::telemetry::CloseRetry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run one accepted recovery attempt to its exact recorded result"
+items = [
+    "agent_capacity_recovery::worker",
+    "agent_capacity_recovery::worker::rules",
+    "agent_capacity_recovery::worker::rules::claim_matches",
+    "agent_capacity_recovery::worker::rules::attaches_again",
+    "agent_capacity_recovery::worker::rules::activation_answer",
+    "agent_capacity_recovery::worker::rules::attach_step",
+    "agent_capacity_recovery::worker::rules::completed_revision",
+    "agent_capacity_recovery::worker::rules::completion_step",
+    "agent_capacity_recovery::worker::rules::AttachStep",
+    "agent_capacity_recovery::worker::rules::CompletionStep",
+    "agent_capacity_recovery::worker::rules::ActivationAnswer",
+    "agent_capacity_recovery::worker::AcceptedWork",
+    "agent_capacity_recovery::worker::request_values",
+    "agent_capacity_recovery::worker::run",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what the removal of a Workspace may do with each child Agent"
+items = [
+    "agent_workspace_control",
+    "agent_workspace_control::rules",
+    "agent_workspace_control::rules::custody_named",
+    "agent_workspace_control::rules::child_admitted",
+    "agent_workspace_control::rules::operation_current",
+    "agent_workspace_control::rules::child_action",
+    "agent_workspace_control::rules::child_step",
+    "agent_workspace_control::rules::pending_control",
+    "agent_workspace_control::rules::pending_custody",
+    "agent_workspace_control::rules::offline_delete_allowed",
+    "agent_workspace_control::rules::offline_failure",
+    "agent_workspace_control::rules::child_effect",
+    "agent_workspace_control::rules::ChildPosition",
+    "agent_workspace_control::rules::ChildStep",
+    "agent_workspace_control::rules::StorageFailure",
+    "agent_workspace_control::rules::FailureRoute",
+    "agent_workspace_control::admits_child",
+    "agent_workspace_control::removal_current",
+    "agent_workspace_control::child_step",
+    "agent_workspace_control::pending_kind",
+    "agent_workspace_control::holds_pending",
+    "agent_workspace_control::offline_delete_ready",
+    "agent_workspace_control::offline_failure",
+    "agent_workspace_control::child_control_id",
 ]
 
 [[package.metadata.cma.does_not]]
@@ -3022,7 +3097,7 @@ items = [
     "agent_worker_transaction::adoption_witness::rules::State::Retired",
     "agent_worker_transaction::adoption_witness::rules::StepFacts",
     "agent_worker_transaction::adoption_witness::rules::StepFacts::conversation",
-    "agent_worker_transaction::adoption_witness::rules::StepFacts::deleted",
+    "agent_worker_transaction::adoption_witness::rules::StepFacts::deleted_at",
     "agent_worker_transaction::adoption_witness::rules::StepFacts::operation",
     "agent_worker_transaction::adoption_witness::rules::StepFacts::original_open",
     "agent_worker_transaction::adoption_witness::rules::StepFacts::status",

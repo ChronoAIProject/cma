@@ -1,6 +1,11 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -304,3 +304,2 @@
+@@ -305,7 +305,4 @@
      matches!(step.status, AgentStatus::Starting)
--        && step.original_open
-         && matches!(
+         && step.original_open.is_some()
+-        && matches!(
+-            step.operation,
+-            Some((MajorOpKind::StartAgent, OpExecPhase::Executing))
+-        )
++        && step.operation.is_some()
+ }

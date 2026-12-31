@@ -680,6 +680,7 @@ mod scoped_evidence_client;
 mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
+mod workspace_control_client;
 
 mod rollout_gate_client;
 
@@ -785,6 +786,7 @@ mod receipt_binding_client;
 mod capacity_source_receipt_client;
 
 mod receipt_read_client;
+mod recovery_worker_client;
 
 mod carrier_replace_client;
 
@@ -887,6 +889,7 @@ mod recovery_presence_client;
 mod recovery_discovery_client;
 mod agent_inspection_park_client;
 mod retry_audit_client;
+mod retry_audit_telemetry_client;
 mod publication_log_client;
 mod failure_pacing_client;
 mod work_discovery_client;

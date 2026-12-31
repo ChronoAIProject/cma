@@ -7,6 +7,7 @@ pub open spec fn request_kind_rule<S, D>(request: &ControlRequest<S, D>, result:
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn request_choice_rule<'a, S, D, T, F: FnOnce(&'a S) -> T, G: FnOnce(&'a D) -> T>(
     request: &'a ControlRequest<S, D>, stop: F, delete: G, result: (ControlKind, T),
 ) -> bool {
@@ -46,13 +47,13 @@ pub open spec fn same_text(left: Option<&str>, right: Option<&str>) -> bool {
 
 pub open spec fn stop_workflow_rule(state: &WorkflowState, reason: &str, result: bool) -> bool {
     result <==> if state.status is Stopping {
-        same_text(state.requested, Some(reason)) && state.reason is None && !state.stopped && !state.deleted
+        same_text(state.requested, Some(reason)) && state.reason is None && state.stopped_at is None && state.deleted_at is None
     } else {
         &&& state.status is Stopped || state.status is Deleting || state.status is Deleted
         &&& state.requested is None
         &&& same_text(state.reason, Some(reason))
-        &&& state.stopped
-        &&& state.deleted <==> state.status is Deleted
+        &&& state.stopped_at is Some
+        &&& state.deleted_at is Some <==> state.status is Deleted
     }
 }
 
@@ -60,11 +61,12 @@ pub open spec fn delete_workflow_rule(state: &WorkflowState, scheduled_from: Age
     result <==> {
         &&& state.status is Deleting || state.status is Deleted
         &&& state.requested is None
-        &&& state.deleted <==> state.status is Deleted
+        &&& state.deleted_at is Some <==> state.status is Deleted
         &&& !(scheduled_from is Deleting || scheduled_from is Deleted)
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn stop_outcome_rule<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
     current: StopOutcome<'a, F>, scheduled: StopOutcome<'a, F>, same: E, result: bool,
 ) -> bool {
@@ -112,6 +114,7 @@ pub open spec fn receipt_order_rule(stop: Option<(i64, &str)>, delete: Option<(i
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn receipt_replay_rule<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(
     stored: Option<(&'a str, i64, &'a R)>, given: (&'a str, u64, &'a R), same: E, result: bool,
 ) -> bool {

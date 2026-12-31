@@ -1,8 +1,7 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -294,4 +294,4 @@
-     while next < end {
-         next += 1;
--        positions.push(next);
-+        positions.push(next - 1);
-     }
+@@ -284,3 +284,3 @@
+     let end = expected.checked_add(count as u64)?;
+-    if end != last {
++    if end < last {
+         return None;

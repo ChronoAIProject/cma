@@ -4,6 +4,7 @@ use cma_core_store::agent_log_storage::publication_admission::rules::{
 use cma_core_store::agent_worker_transaction::adoption_witness::rules::*;
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus, OpExecPhase};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -155,26 +156,26 @@ fn logs_follow_the_witness() {
     let gap = log_positions(9, 2, 12);
     let none = log_positions(9, 0, 9);
     let full = log_positions(u64::MAX, 1, 0);
-    let ghost placed = two matches Some(positions) && positions@ =~= seq![10u64, 11u64];
+    let ghost placed = two is Some && two->0@ =~= seq![10u64, 11u64];
     assert(placed && gap is None && none is Some && full is None); // checks witness_logs_rule with adoption_witness_client::logs_follow_the_witness in adoption_witness::original_logs_follow_the_witnessed_sequence
 }
 
 fn a_startup_has_its_original_open() {
-    let start = StepFacts { status: AgentStatus::Starting, operation: Some((MajorOpKind::StartAgent, OpExecPhase::Executing)), original_open: true, conversation: false, stopping: false, deleted: false };
+    let start = StepFacts { status: AgentStatus::Starting, operation: Some((MajorOpKind::StartAgent, OpExecPhase::Executing)), original_open: Some("open"), conversation: None, stopping: None, deleted_at: None };
     let running = startup_step(&start);
-    let unopened = startup_step(&StepFacts { original_open: false, ..start });
+    let unopened = startup_step(&StepFacts { original_open: None, ..start });
     let idle = startup_step(&StepFacts { operation: None, ..start });
     let ready = startup_step(&StepFacts { status: AgentStatus::Ready, ..start });
     assert(running && !unopened && !idle && !ready); // checks startup_step_rule with adoption_witness_client::a_startup_has_its_original_open in adoption_witness::only_an_executing_start_or_restart_is_pending
 }
 
 fn a_stopped_agent_has_no_step() {
-    let restart = StepFacts { status: AgentStatus::Restarting, operation: Some((MajorOpKind::RestartAgent, OpExecPhase::Executing)), original_open: false, conversation: true, stopping: false, deleted: false };
+    let restart = StepFacts { status: AgentStatus::Restarting, operation: Some((MajorOpKind::RestartAgent, OpExecPhase::Executing)), original_open: None, conversation: Some("c"), stopping: None, deleted_at: None };
     let running = step_pending(&restart);
-    let unknown = step_pending(&StepFacts { conversation: false, ..restart });
-    let stopping = step_pending(&StepFacts { stopping: true, ..restart });
-    let deleted = step_pending(&StepFacts { deleted: true, ..restart });
-    let start = step_pending(&StepFacts { status: AgentStatus::Starting, operation: Some((MajorOpKind::StartAgent, OpExecPhase::Executing)), original_open: true, ..restart });
+    let unknown = step_pending(&StepFacts { conversation: None, ..restart });
+    let stopping = step_pending(&StepFacts { stopping: Some("owner"), ..restart });
+    let deleted = step_pending(&StepFacts { deleted_at: Some("12:00"), ..restart });
+    let start = step_pending(&StepFacts { status: AgentStatus::Starting, operation: Some((MajorOpKind::StartAgent, OpExecPhase::Executing)), original_open: Some("open"), ..restart });
     assert(running && start && !unknown && !stopping && !deleted); // checks pending_step_rule with adoption_witness_client::a_stopped_agent_has_no_step in adoption_witness::only_an_executing_start_or_restart_is_pending
 }
 

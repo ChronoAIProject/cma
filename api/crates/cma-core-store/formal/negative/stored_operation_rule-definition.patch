@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -25,3 +25,3 @@
+         Some(stored) => same.ensures((stored, given), result),
+-        None => !result,
++        None => true,
+     }

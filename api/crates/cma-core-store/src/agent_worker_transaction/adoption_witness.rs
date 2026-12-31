@@ -299,17 +299,24 @@ fn lease_facts<'a>(lease: &'a ActiveOpLease, expires_at: Option<&'a str>) -> Lea
     }
 }
 
-// formal: blocked — Name the state that decides whether a step is pending. | Layer 2 Agent | Each flag reports whether the stored value is present. | adoption_witness::only_an_executing_start_or_restart_is_pending
-fn step_facts(agent: &Agent) -> StepFacts {
+// formal: blocked — Name the state that decides whether a step is pending. | Layer 2 Agent | Each stored value is borrowed unchanged. | adoption_witness::only_an_executing_start_or_restart_is_pending
+fn step_facts(agent: &Agent) -> StepFacts<'_> {
     StepFacts {
         status: agent.status,
         operation: agent
             .operation_lease()
             .map(|lease| (lease.op_kind, lease.phase)),
-        original_open: agent.work.original_open.is_some(),
-        conversation: agent.conversation.conversation_id.is_some(),
-        stopping: agent.requested_stop_reason.is_some(),
-        deleted: agent.deleted_at.is_some(),
+        original_open: agent
+            .work
+            .original_open
+            .as_ref()
+            .map(|open| open.operation_id.as_str()),
+        conversation: agent.conversation.conversation_id.as_deref(),
+        stopping: agent
+            .requested_stop_reason
+            .as_ref()
+            .map(|reason| reason.as_str()),
+        deleted_at: agent.deleted_at.as_deref(),
     }
 }
 

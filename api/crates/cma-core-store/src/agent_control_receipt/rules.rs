@@ -82,8 +82,8 @@ pub struct WorkflowState<'a> {
     pub status: AgentStatus,
     pub requested: Option<&'a str>,
     pub reason: Option<&'a str>,
-    pub stopped: bool,
-    pub deleted: bool,
+    pub stopped_at: Option<&'a str>,
+    pub deleted_at: Option<&'a str>,
 }
 
 /// The evidence of an earlier Stop that a Delete must not change.
@@ -166,7 +166,10 @@ pub fn stop_continues(state: &WorkflowState<'_>, reason: &str) -> bool {
             Some(requested) => requested == reason,
             None => false,
         };
-        return same && state.reason.is_none() && !state.stopped && !state.deleted;
+        return same
+            && state.reason.is_none()
+            && state.stopped_at.is_none()
+            && state.deleted_at.is_none();
     }
     let ended = matches!(
         state.status,
@@ -179,8 +182,8 @@ pub fn stop_continues(state: &WorkflowState<'_>, reason: &str) -> bool {
     ended
         && state.requested.is_none()
         && same
-        && state.stopped
-        && state.deleted == matches!(state.status, AgentStatus::Deleted)
+        && state.stopped_at.is_some()
+        && state.deleted_at.is_some() == matches!(state.status, AgentStatus::Deleted)
 }
 
 // Rule — A Delete continues while the Agent is deleting or deleted, and only when it was scheduled from another state.
@@ -188,7 +191,7 @@ pub fn stop_continues(state: &WorkflowState<'_>, reason: &str) -> bool {
 pub fn delete_continues(state: &WorkflowState<'_>, scheduled_from: AgentStatus) -> bool {
     matches!(state.status, AgentStatus::Deleting | AgentStatus::Deleted)
         && state.requested.is_none()
-        && state.deleted == matches!(state.status, AgentStatus::Deleted)
+        && state.deleted_at.is_some() == matches!(state.status, AgentStatus::Deleted)
         && !matches!(scheduled_from, AgentStatus::Deleting | AgentStatus::Deleted)
 }
 

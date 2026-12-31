@@ -1093,6 +1093,8 @@ mod connection_recovery_activity;
 
 #[path = "boundary/recovery_receipt_read.rs"]
 mod recovery_receipt_read;
+#[path = "boundary/recovery_worker.rs"]
+mod recovery_worker;
 
 #[path = "boundary/agent_log_segment_routing.rs"]
 mod agent_log_segment_routing;
@@ -1277,6 +1279,8 @@ mod recovery_discovery;
 mod agent_inspection_park;
 #[path = "boundary/retry_audit.rs"]
 mod retry_audit;
+#[path = "boundary/retry_audit_telemetry.rs"]
+mod retry_audit_telemetry;
 #[path = "boundary/publication_log.rs"]
 mod publication_log;
 #[path = "boundary/failure_pacing.rs"]
@@ -1286,6 +1290,8 @@ mod work_discovery;
 
 #[path = "boundary/work_discovery_documents.rs"]
 mod work_discovery_documents;
+#[path = "boundary/workspace_control.rs"]
+mod workspace_control;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/retained_retry.rs"]

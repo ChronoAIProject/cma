@@ -56,13 +56,14 @@ pub struct LeaseFacts<'a> {
 /// The state that decides whether one publication is still pending.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
-pub struct StepFacts {
+pub struct StepFacts<'a> {
     pub status: AgentStatus,
     pub operation: Option<(MajorOpKind, OpExecPhase)>,
-    pub original_open: bool,
-    pub conversation: bool,
-    pub stopping: bool,
-    pub deleted: bool,
+    /// The operation of the original open receipt.
+    pub original_open: Option<&'a str>,
+    pub conversation: Option<&'a str>,
+    pub stopping: Option<&'a str>,
+    pub deleted_at: Option<&'a str>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -300,9 +301,9 @@ pub fn log_positions(expected: u64, count: usize, last: u64) -> Option<Vec<u64>>
 
 // Rule — A startup publication is an executing Start with its original open.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_step_rule(step, result)))]
-pub fn startup_step(step: &StepFacts) -> bool {
+pub fn startup_step(step: &StepFacts<'_>) -> bool {
     matches!(step.status, AgentStatus::Starting)
-        && step.original_open
+        && step.original_open.is_some()
         && matches!(
             step.operation,
             Some((MajorOpKind::StartAgent, OpExecPhase::Executing))
@@ -311,14 +312,14 @@ pub fn startup_step(step: &StepFacts) -> bool {
 
 // Rule — Only an Agent that is neither stopping nor deleted has a pending step: its startup, or an executing Restart of a known conversation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_step_rule(step, result)))]
-pub fn step_pending(step: &StepFacts) -> bool {
+pub fn step_pending(step: &StepFacts<'_>) -> bool {
     let restart = matches!(step.status, AgentStatus::Restarting)
-        && step.conversation
+        && step.conversation.is_some()
         && matches!(
             step.operation,
             Some((MajorOpKind::RestartAgent, OpExecPhase::Executing))
         );
-    !step.stopping && !step.deleted && (startup_step(step) || restart)
+    step.stopping.is_none() && step.deleted_at.is_none() && (startup_step(step) || restart)
 }
 
 // Rule — An admitted witness blocks the next claim, and a retired one while adoption is off.

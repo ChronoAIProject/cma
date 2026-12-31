@@ -52,24 +52,24 @@ fn an_id_has_a_prefix_and_lowercase_digits(id: &[u8], long: &[u8], upper: &[u8],
 fn a_stop_continues_for_its_reason(reason: &str, other: &str)
     requires reason@ != other@,
 {
-    let pending = WorkflowState { status: AgentStatus::Stopping, requested: Some(reason), reason: None, stopped: false, deleted: false };
-    let ended = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: Some(reason), stopped: true, deleted: false };
+    let pending = WorkflowState { status: AgentStatus::Stopping, requested: Some(reason), reason: None, stopped_at: None, deleted_at: None };
+    let ended = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: Some(reason), stopped_at: Some(reason), deleted_at: None };
     let first = stop_continues(&pending, reason);
     let foreign = stop_continues(&pending, other);
     let second = stop_continues(&ended, reason);
     let ready = stop_continues(&WorkflowState { status: AgentStatus::Ready, ..ended }, reason);
-    let undated = stop_continues(&WorkflowState { stopped: false, ..ended }, reason);
-    let flagged = stop_continues(&WorkflowState { deleted: true, ..ended }, reason);
+    let undated = stop_continues(&WorkflowState { stopped_at: None, ..ended }, reason);
+    let flagged = stop_continues(&WorkflowState { deleted_at: Some(reason), ..ended }, reason);
     assert(first && second && !foreign && !ready && !undated && !flagged); // checks stop_workflow_rule with control_receipt_client::a_stop_continues_for_its_reason in control_receipt::a_receipt_follows_the_workflow_of_its_agent
 }
 
 fn a_delete_continues_from_another_state() {
-    let deleting = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: None, stopped: false, deleted: false };
+    let deleting = WorkflowState { status: AgentStatus::Deleting, requested: None, reason: None, stopped_at: None, deleted_at: None };
     let running = delete_continues(&deleting, AgentStatus::Stopped);
-    let done = delete_continues(&WorkflowState { status: AgentStatus::Deleted, deleted: true, ..deleting }, AgentStatus::Failed);
+    let done = delete_continues(&WorkflowState { status: AgentStatus::Deleted, deleted_at: Some("12:00"), ..deleting }, AgentStatus::Failed);
     let again = delete_continues(&deleting, AgentStatus::Deleting);
     let stopped = delete_continues(&WorkflowState { status: AgentStatus::Stopped, ..deleting }, AgentStatus::Stopped);
-    let flagged = delete_continues(&WorkflowState { deleted: true, ..deleting }, AgentStatus::Stopped);
+    let flagged = delete_continues(&WorkflowState { deleted_at: Some("12:00"), ..deleting }, AgentStatus::Stopped);
     assert(running && done && !again && !stopped && !flagged); // checks delete_workflow_rule with control_receipt_client::a_delete_continues_from_another_state in control_receipt::a_receipt_follows_the_workflow_of_its_agent
 }
 

@@ -1,8 +1,6 @@
 //! Durable identity and stored receipt of one Agent Stop or Delete.
-use crate::{
-    sandbox_storage::records::{record_bson, signed},
-    DOCUMENT_SCHEMA_VERSION,
-};
+use crate::DOCUMENT_SCHEMA_VERSION;
+use cma_kit_mongo::{record_bson, signed};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     sandbox::{
@@ -293,7 +291,7 @@ fn subject(target: &AgentControlTarget) -> ControlSubject<'_> {
     }
 }
 
-// formal: blocked — Borrow the state that shows how far a request has come. | Layer 2 Agent | Each reason is borrowed by its fixed name; the two flags report whether the time is stored. | control_receipt::a_receipt_follows_the_workflow_of_its_agent
+// formal: blocked — Borrow the state that shows how far a request has come. | Layer 2 Agent | Each reason is borrowed by its fixed name and both times are borrowed unchanged. | control_receipt::a_receipt_follows_the_workflow_of_its_agent
 fn workflow_state(agent: &Agent) -> WorkflowState<'_> {
     WorkflowState {
         status: agent.status,
@@ -302,8 +300,8 @@ fn workflow_state(agent: &Agent) -> WorkflowState<'_> {
             .as_ref()
             .map(|reason| reason.as_str()),
         reason: agent.stop_reason.as_ref().map(|reason| reason.as_str()),
-        stopped: agent.stopped_at.is_some(),
-        deleted: agent.deleted_at.is_some(),
+        stopped_at: agent.stopped_at.as_deref(),
+        deleted_at: agent.deleted_at.as_deref(),
     }
 }
 
