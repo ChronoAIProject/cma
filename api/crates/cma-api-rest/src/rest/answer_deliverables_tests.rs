@@ -30,6 +30,37 @@ async fn read(router: &Router, path: &str) -> Value {
 }
 
 #[tokio::test]
+async fn deliverable_lookup_rejects_noncanonical_answer_ids() {
+    let fixture = agents_tests::fixture().await;
+    let access = Arc::new(ResourceAccessService::new(
+        fixture.store.clone(),
+        Arc::new(shared_agent_tests::Authority(Mutex::new(
+            shared_agent_tests::Reply::Member,
+        ))),
+    ));
+    let artifacts = AgentArtifactService::new(fixture.store.clone(), access);
+    let router = super::answer_deliverables_router(AnswerDeliverableService::new(
+        fixture.reads(),
+        artifacts,
+    ));
+    for answer in ["event:0", "event:01", "event:+1", "event:18446744073709551616"] {
+        let request = agents_tests::request(
+            Method::GET,
+            &format!("{ROOT}/answers/{answer}/deliverables"),
+            "owner-a",
+            None,
+            None,
+        );
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(response.headers()[axum::http::header::CACHE_CONTROL], "private, no-store");
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "invalid_deliverable_reference");
+    }
+}
+
+#[tokio::test]
 async fn answer_deliverables_keep_explicit_repeats_but_reject_examples_and_nonfinal_messages() {
     let fixture = agents_tests::fixture().await;
     let agent = agents_tests::insert_agent(
