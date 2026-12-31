@@ -1,7 +1,8 @@
 //! Agent Manager transaction isolation, publication fencing and terminal commands.
-use crate::store::member_write_diagnostics::{driver_code, CommandTiming};
+use crate::store::member_write_diagnostics::driver_code;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::transaction_terminal::TerminalSession;
+use cma_core_store::transaction_terminal::command_timing::CommandTiming;
 use cma_kit_mongo::transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution};
 use mongodb::error::Error;
 use mongodb::ClientSession;

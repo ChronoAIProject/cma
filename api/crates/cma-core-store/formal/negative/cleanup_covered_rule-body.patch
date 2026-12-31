@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -10,5 +10,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(covered => ensures cleanup_covered_rule(admitted, quarantined, covered)))]
+ pub fn cleanup_covered(admitted: bool, quarantined: bool) -> bool {
+-    admitted || quarantined
++    admitted && quarantined
+ }
+ 

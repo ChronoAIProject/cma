@@ -118,7 +118,27 @@ pub(crate) mod registration_capacity;
 mod retained_consents;
 mod segment_response;
 mod transaction_scope;
-pub(crate) mod transaction_terminal;
+/// Existing path of the guarded terminal commands in the core store crate.
+pub(crate) mod transaction_terminal {
+    pub(crate) use cma_core_store::transaction_terminal::{
+        box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
+        session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
+        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
+        QuarantinedSession, TerminalSession,
+    };
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::guarded::{
+        scope_permits_for_test, track_cleanup, PAUSE_CLEANUP, TERMINAL_CLEANUP,
+    };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::quarantine::{
+        KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 pub(crate) use segment_response::emit as emit_response_reads;
 
 pub(crate) async fn backfill_progress_command(

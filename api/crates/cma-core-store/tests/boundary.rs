@@ -1330,3 +1330,6 @@ mod runtime_cutover;
 
 #[path = "boundary/creation_coverage.rs"]
 mod creation_coverage;
+
+#[path = "boundary/transaction_terminal.rs"]
+mod transaction_terminal;

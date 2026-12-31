@@ -11,36 +11,37 @@ use mongodb::{Client, ClientSession};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument as _;
 
-use crate::store::agent_ownership::admission::MemberPermit;
-use crate::store::member_write_diagnostics::CommandTiming;
-
+use super::command_timing::CommandTiming;
+use super::guarded::{
+    first_permit_id, kill_session, track_cleanup, AdmittedScope, AdmittedTransaction, HeldPermit,
+    ADMITTED_SESSION, KILL_DEADLINE,
+};
 use super::isolated_pool::{IsolatedClientEpoch, IsolatedClientPool};
 use super::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics, RetainedSession};
-use super::{
-    kill_session, track_cleanup, AdmittedScope, AdmittedTransaction, ADMITTED_SESSION,
-    KILL_DEADLINE,
-};
+use super::terminal_rules::{kill_custody, quarantine_cleanup, KillCustody, KillReply};
 
 /// Default upper bound on concurrently active quarantined sessions and
 /// in-flight background `killSessions` cleanup tasks per store.
-pub(crate) const DEFAULT_QUARANTINE_CAPACITY: usize = 64;
+pub const DEFAULT_QUARANTINE_CAPACITY: usize = 64;
 
 /// Returned immediately when all active transaction cleanup slots are genuinely busy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct QuarantineCapacityExhausted;
+pub struct QuarantineCapacityExhausted;
 
 tokio::task_local! {
     static QUARANTINED_SESSION: Document;
 }
 
+// formal: no decision — Compare the session with the quarantine scope of this task.
 pub(super) fn session_is_quarantined(session: &Document) -> bool {
     QUARANTINED_SESSION
         .try_with(|id| id == session)
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-pub(crate) type KillHook = Arc<
+/// A test's replacement for the server's `killSessions` reply.
+#[doc(hidden)]
+pub type KillHook = Arc<
     dyn Fn(Client, Document) -> futures_util::future::BoxFuture<'static, mongodb::error::Result<()>>
         + Send
         + Sync,
@@ -54,77 +55,83 @@ pub(crate) type KillHook = Arc<
 /// are genuinely busy) and runs transactions on an isolated `mongodb::Client`
 /// epoch rotated on any ambiguous `killSessions` outcome, reclaiming capacity
 /// immediately once the affected `lsid` is isolated behind the retired client.
-pub(crate) struct QuarantineCapacity {
+pub struct QuarantineCapacity {
     capacity: usize,
     kill_deadline: Duration,
     slots: Arc<Semaphore>,
     pool: IsolatedClientPool,
     metrics: Arc<QuarantineMetrics>,
-    #[cfg(test)]
     kill_hook: Option<KillHook>,
 }
 
 impl QuarantineCapacity {
-    pub(crate) fn with_options(options: ClientOptions) -> Self {
+    // formal: no decision — Use the fixed capacity and deadline with isolated clients.
+    pub fn with_options(options: ClientOptions) -> Self {
         Self::new_with_pool(
             DEFAULT_QUARANTINE_CAPACITY,
             KILL_DEADLINE,
             IsolatedClientPool::from_options(options),
+            QuarantineMetrics::default(),
         )
     }
 
-    pub(crate) fn with_fallback_client(client: Client) -> Self {
+    // formal: no decision — Use the fixed capacity and deadline with the shared client.
+    pub fn with_fallback_client(client: Client) -> Self {
         Self::new_with_pool(
             DEFAULT_QUARANTINE_CAPACITY,
             KILL_DEADLINE,
             IsolatedClientPool::fallback(client),
+            QuarantineMetrics::default(),
         )
     }
 
-    fn new_with_pool(capacity: usize, kill_deadline: Duration, pool: IsolatedClientPool) -> Self {
+    // formal: no decision — Refuse an empty capacity and keep the given parts.
+    fn new_with_pool(
+        capacity: usize,
+        kill_deadline: Duration,
+        pool: IsolatedClientPool,
+        metrics: QuarantineMetrics,
+    ) -> Self {
         assert!(capacity > 0, "quarantine capacity must be non-zero");
-        #[cfg(test)]
-        let metrics = {
-            pool.track_retired_clients();
-            QuarantineMetrics::tracking_peaks()
-        };
-        #[cfg(not(test))]
-        let metrics = QuarantineMetrics::default();
         Self {
             capacity,
             kill_deadline,
             slots: Arc::new(Semaphore::new(capacity)),
             pool,
             metrics: Arc::new(metrics),
-            #[cfg(test)]
             kill_hook: None,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test_with_options(
+    /// Track peaks and retired clients for a test.
+    #[doc(hidden)]
+    // formal: no decision — Use the test's bounds and turn on the extra counters.
+    pub fn for_test_with_options(
         capacity: usize,
         kill_deadline: Duration,
         options: ClientOptions,
     ) -> Self {
+        let pool = IsolatedClientPool::from_options(options);
+        pool.track_retired_clients();
         Self::new_with_pool(
             capacity,
             kill_deadline,
-            IsolatedClientPool::from_options(options),
+            pool,
+            QuarantineMetrics::tracking_peaks(),
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_kill_hook_for_test(mut self, hook: KillHook) -> Self {
+    #[doc(hidden)]
+    // formal: no decision — Keep the test's reply in place of the server command.
+    pub fn with_kill_hook_for_test(mut self, hook: KillHook) -> Self {
         self.kill_hook = Some(hook);
         self
     }
 
     /// Immediately reserve an active cleanup slot without waiting. Fails with
     /// [`QuarantineCapacityExhausted`] when all slots are genuinely busy.
-    pub(crate) fn try_reserve(
-        self: &Arc<Self>,
-    ) -> Result<CleanupSlot, QuarantineCapacityExhausted> {
+    // formal: blocked — Take one free slot or refuse at once. | tokio::sync::Semaphore | transaction_terminal::busy_cleanup_slots_refuse_without_waiting
+    pub fn try_reserve(self: &Arc<Self>) -> Result<CleanupSlot, QuarantineCapacityExhausted> {
         let permit = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|_| QuarantineCapacityExhausted)?;
@@ -135,65 +142,76 @@ impl QuarantineCapacity {
     }
 
     /// Check out the current active isolated driver client epoch.
-    pub(crate) fn checkout_client(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
+    // formal: no decision — Forward to the isolated client pool.
+    pub fn checkout_client(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
         self.pool.checkout()
     }
 
-    pub(crate) fn is_saturated(&self) -> bool {
+    // formal: no decision — Report that no cleanup slot is free.
+    pub fn is_saturated(&self) -> bool {
         self.slots.available_permits() == 0
     }
 
-    pub(crate) fn retained_sessions(&self) -> usize {
+    // formal: no decision — Read the current counter.
+    pub fn retained_sessions(&self) -> usize {
         self.metrics.active_retained_sessions.load(Ordering::SeqCst)
     }
 
-    pub(crate) fn active_cleanup_tasks(&self) -> usize {
+    // formal: no decision — Read the current counter.
+    pub fn active_cleanup_tasks(&self) -> usize {
         self.metrics.active_cleanup_tasks.load(Ordering::SeqCst)
     }
 
-    #[cfg(test)]
-    pub(crate) fn peak_retained_sessions(&self) -> usize {
+    #[doc(hidden)]
+    // formal: no decision — Read the test counter.
+    pub fn peak_retained_sessions(&self) -> usize {
         self.metrics
             .peak_retained_sessions()
             .expect("quarantine peak tracking must be enabled in tests")
     }
 
-    #[cfg(test)]
-    pub(crate) fn peak_cleanup_tasks(&self) -> usize {
+    #[doc(hidden)]
+    // formal: no decision — Read the test counter.
+    pub fn peak_cleanup_tasks(&self) -> usize {
         self.metrics
             .peak_cleanup_tasks()
             .expect("quarantine peak tracking must be enabled in tests")
     }
 
-    #[cfg(test)]
-    pub(crate) fn available_slots(&self) -> usize {
+    #[doc(hidden)]
+    // formal: no decision — Read the free slots.
+    pub fn available_slots(&self) -> usize {
         self.slots.available_permits()
     }
 
-    #[cfg(test)]
-    pub(crate) fn current_epoch(&self) -> Option<u64> {
+    #[doc(hidden)]
+    // formal: no decision — Read the current client epoch.
+    pub fn current_epoch(&self) -> Option<u64> {
         self.pool.current_epoch()
     }
 
-    #[cfg(test)]
-    pub(crate) fn epoch_rotations(&self) -> usize {
+    #[doc(hidden)]
+    // formal: no decision — Read the rotation counter.
+    pub fn epoch_rotations(&self) -> usize {
         self.pool.rotations()
     }
 
-    #[cfg(test)]
-    pub(crate) fn retired_clients(&self) -> usize {
+    #[doc(hidden)]
+    // formal: no decision — Read the test counter.
+    pub fn retired_clients(&self) -> usize {
         self.pool
             .retired_clients()
             .expect("retired client tracking must be enabled in tests")
     }
 
-    #[cfg(test)]
-    pub(crate) fn uses_isolated_clients(&self) -> bool {
+    #[doc(hidden)]
+    // formal: no decision — Read the pool's mode.
+    pub fn uses_isolated_clients(&self) -> bool {
         self.pool.uses_isolated_clients()
     }
 
+    // formal: no decision — End the session through the server, or through the test's reply.
     async fn run_kill(&self, client: &Client, lsid: &Document) -> mongodb::error::Result<()> {
-        #[cfg(test)]
         if let Some(hook) = &self.kill_hook {
             return hook(client.clone(), lsid.clone()).await;
         }
@@ -204,7 +222,7 @@ impl QuarantineCapacity {
 /// Pre-reserved active cleanup slot held through transaction completion or
 /// until a single `killSessions` attempt settles (and isolates any ambiguous
 /// `lsid` behind a retired client epoch).
-pub(crate) struct CleanupSlot {
+pub struct CleanupSlot {
     permit: OwnedSemaphorePermit,
     capacity: Arc<QuarantineCapacity>,
 }
@@ -212,18 +230,20 @@ pub(crate) struct CleanupSlot {
 /// Task-local scope marking a session's cleanup as owned by its paired
 /// [`QuarantinedSession`], suppressing duplicate per-command `KillOnDrop`
 /// guards in `commit_guarded`, `abort_guarded`, and `abort_with_acknowledgment`.
-pub(crate) struct QuarantineScope {
+pub struct QuarantineScope {
     session_id: Document,
     admitted: Option<AdmittedScope>,
 }
 
 impl QuarantineScope {
     #[inline(never)]
-    pub(crate) fn run<T>(self, attempt: impl Future<Output = T>) -> impl Future<Output = T> {
+    // formal: no decision — Run the attempt in the quarantine and admission scopes.
+    pub fn run<T>(self, attempt: impl Future<Output = T>) -> impl Future<Output = T> {
         run_quarantined_boxed(self, Box::pin(attempt))
     }
 }
 
+// formal: no decision — Enter the admission scope only when there is one.
 async fn run_quarantined_boxed<T>(
     scope: QuarantineScope,
     attempt: std::pin::Pin<Box<impl Future<Output = T>>>,
@@ -249,19 +269,20 @@ async fn run_quarantined_boxed<T>(
 /// the session returns to its isolated client's pool; on ambiguous or timed-out
 /// cleanup the entire isolated client epoch is retired and replaced before
 /// reclaiming the admission slot immediately.
-pub(crate) struct QuarantinedSession {
+pub struct QuarantinedSession {
     // Field drop order is load-bearing: drop ClientSession before dropping the
     // epoch handle so a retired epoch only initiates shutdown once its active
     // sessions have exited.
     session: Option<ClientSession>,
     epoch: Option<Arc<IsolatedClientEpoch>>,
     slot: Option<CleanupSlot>,
-    permits: Vec<MemberPermit>,
+    permits: Vec<HeldPermit>,
     armed: bool,
 }
 
 impl QuarantinedSession {
-    pub(crate) fn new(
+    // formal: no decision — Own the session without an admission.
+    pub fn new(
         session: ClientSession,
         epoch: Arc<IsolatedClientEpoch>,
         slot: CleanupSlot,
@@ -269,7 +290,8 @@ impl QuarantinedSession {
         Self::with_admission(session, epoch, slot, None)
     }
 
-    pub(crate) fn with_admission(
+    // formal: no decision — Move the admissions into the single cleanup owner.
+    pub fn with_admission(
         session: ClientSession,
         epoch: Arc<IsolatedClientEpoch>,
         slot: CleanupSlot,
@@ -299,24 +321,28 @@ impl QuarantinedSession {
     }
 
     /// Arm drop-time cleanup before starting a server transaction.
-    pub(crate) fn arm(&mut self) {
+    // formal: no decision — Turn on drop-time cleanup.
+    pub fn arm(&mut self) {
         debug_assert!(self.slot.is_some(), "cannot arm without a cleanup slot");
         self.armed = true;
     }
 
     /// Disarm cleanup and release the reserved slot after clean settlement.
-    pub(crate) fn disarm(&mut self) {
+    // formal: no decision — Turn off cleanup and free the slot.
+    pub fn disarm(&mut self) {
         self.armed = false;
         self.slot = None;
     }
 
-    pub(crate) fn as_mut(&mut self) -> &mut ClientSession {
+    // formal: no decision — Borrow the owned session.
+    pub fn as_mut(&mut self) -> &mut ClientSession {
         self.session
             .as_mut()
             .expect("quarantined session still owned by caller")
     }
 
-    pub(crate) fn operation_time(&self) -> Option<Timestamp> {
+    // formal: no decision — Read the driver's operation time.
+    pub fn operation_time(&self) -> Option<Timestamp> {
         self.session
             .as_ref()
             .and_then(ClientSession::operation_time)
@@ -324,16 +350,18 @@ impl QuarantinedSession {
 
     /// Release caller permits immediately and quarantine `ClientSession` in one
     /// background `killSessions` task under its pre-reserved [`CleanupSlot`].
-    pub(crate) fn quarantine(&mut self) {
+    // formal: no decision — Free the admissions first, then start the one cleanup.
+    pub fn quarantine(&mut self) {
         self.armed = false;
-        let permit_id = self.permits.first().and_then(MemberPermit::diagnostic_id);
+        let permit_id = first_permit_id(&self.permits);
         self.permits.clear();
         self.spawn_kill(Vec::new(), permit_id);
     }
 
-    fn spawn_kill(&mut self, permits: Vec<MemberPermit>, permit_id: Option<u64>) {
-        let (Some(session), Some(epoch), Some(CleanupSlot { permit, capacity })) =
-            (self.session.take(), self.epoch.take(), self.slot.take())
+    // formal: core — Start one cleanup while session, epoch and slot are owned, and keep the identity only after an acknowledged kill. | tokio task and MongoDB driver | The task holds every part until the reply or deadline. | transaction_terminal::terminal_rules::quarantine_cleanup, transaction_terminal::terminal_rules::kill_custody
+    fn spawn_kill(&mut self, permits: Vec<HeldPermit>, permit_id: Option<u64>) {
+        let Some((session, epoch, CleanupSlot { permit, capacity })) =
+            quarantine_cleanup(self.session.take(), self.epoch.take(), self.slot.take())
         else {
             return;
         };
@@ -367,8 +395,13 @@ impl QuarantinedSession {
                         Err(_) => timing.deadline(),
                     }
                 }
-                match result {
-                    Ok(Ok(())) => {
+                let (reply, error) = match result {
+                    Ok(Ok(())) => (KillReply::Acknowledged, None),
+                    Ok(Err(error)) => (KillReply::Refused, Some(error)),
+                    Err(_) => (KillReply::DeadlineElapsed, None),
+                };
+                match kill_custody(&reply) {
+                    KillCustody::ReturnSession => {
                         tracing::debug!(
                             epoch = epoch.epoch(),
                             "ended the session of a quarantined transaction"
@@ -379,28 +412,15 @@ impl QuarantinedSession {
                         drop(task_guard);
                         drop(permit);
                     }
-                    Ok(Err(error)) => {
-                        finish_ambiguous_kill(
-                            &capacity,
-                            epoch,
-                            retained,
-                            permit,
-                            permits,
-                            Some(task_guard),
-                            Some(&error),
-                        );
-                    }
-                    Err(_) => {
-                        finish_ambiguous_kill(
-                            &capacity,
-                            epoch,
-                            retained,
-                            permit,
-                            permits,
-                            Some(task_guard),
-                            None,
-                        );
-                    }
+                    KillCustody::RetireEpoch => finish_ambiguous_kill(
+                        &capacity,
+                        epoch,
+                        retained,
+                        permit,
+                        permits,
+                        Some(task_guard),
+                        error.as_ref(),
+                    ),
                 }
             }
             .in_current_span(),
@@ -409,12 +429,13 @@ impl QuarantinedSession {
     }
 }
 
+// formal: no decision — Retire the epoch before freeing the slot.
 fn finish_ambiguous_kill(
     capacity: &QuarantineCapacity,
     epoch: Arc<IsolatedClientEpoch>,
     mut retained: RetainedSession,
     permit: OwnedSemaphorePermit,
-    permits: Vec<MemberPermit>,
+    permits: Vec<HeldPermit>,
     task_guard: Option<CleanupTaskGuard>,
     error: Option<&mongodb::error::Error>,
 ) {
@@ -445,12 +466,13 @@ fn finish_ambiguous_kill(
 }
 
 impl Drop for QuarantinedSession {
+    // formal: no decision — Start cleanup exactly when armed.
     fn drop(&mut self) {
         if !self.armed {
             return;
         }
         let permits = std::mem::take(&mut self.permits);
-        let permit_id = permits.first().and_then(MemberPermit::diagnostic_id);
+        let permit_id = first_permit_id(&permits);
         self.spawn_kill(permits, permit_id);
     }
 }

@@ -1,6 +1,6 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
-use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError, MemberPermit};
 use crate::store::transaction_terminal::{
     run_admitted_until_settled, AdmittedTransaction, GuardedTerminal as _,
 };
@@ -389,8 +389,9 @@ async fn recover(
             Err(error) => return Err(error.into_store()),
         };
         // Keep cancellation cleanup armed even when the member admission switch is off.
-        let admission =
-            admission.or_else(|| member.map(|_| AdmittedTransaction::with_permit(None, &session)));
+        let admission = admission.or_else(|| {
+            member.map(|_| AdmittedTransaction::with_permit(None::<MemberPermit>, &session))
+        });
         let result = run_admitted_until_settled(
             admission,
             || async {
