@@ -141,6 +141,7 @@ impl ServiceLaunchResourceDriver {
 
 #[async_trait::async_trait]
 impl LaunchResourceDriver for ServiceLaunchResourceDriver {
+    // formal: core — Forward the requested Trigger and digest, then map the exact store error. | rules::worker_resolution_failure
     async fn trigger_revision(
         &self,
         trigger_id: &TriggerId,
@@ -152,6 +153,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(trigger_error)
     }
 
+    // formal: core — Forward the Launch's Trigger, revision and public identity to the erasure read. | rules::worker_resolution_failure
     async fn trigger_publisher_erased(
         &self,
         launch: &layer2_core::trigger_domain::Launch,
@@ -233,10 +235,12 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(connection_error)
     }
 
+    // formal: core — Read the original Sandbox ID and preserve the result through the store refusal rule. | rules::worker_resolution_failure
     async fn sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, LaunchResourceError> {
         self.resources.get_sandbox(id).await.map_err(resource_error)
     }
 
+    // formal: core — Read the original Workspace ID and preserve the result through the store refusal rule. | rules::worker_resolution_failure
     async fn workspace(&self, id: &WorkspaceId) -> Result<Option<Workspace>, LaunchResourceError> {
         self.resources
             .get_workspace(id)
@@ -244,6 +248,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(resource_error)
     }
 
+    // formal: core — Read the original Agent ID and preserve the result through the store refusal rule. | rules::worker_resolution_failure
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError> {
         self.resources.get_agent(id).await.map_err(resource_error)
     }
@@ -350,25 +355,33 @@ fn resolution_error(error: LaunchResolutionError) -> LaunchResourceError {
     worker_resolution_failure(observation)
 }
 
+// formal: core — Project unavailability and the other Trigger store errors into the existing exact refusal. | rules::worker_resolution_failure
 fn trigger_error(error: TriggerStoreError) -> LaunchResourceError {
-    match error {
-        TriggerStoreError::Unavailable(_) => dependency_unavailable(),
-        _ => resource_corrupt(),
-    }
+    let observation = match error {
+        TriggerStoreError::Unavailable(_) => ResolutionFailure::Unavailable,
+        _ => ResolutionFailure::Corrupt,
+    };
+    worker_resolution_failure(observation)
 }
 
+// formal: core — Project unavailability and the other profile store errors into the existing exact refusal. | rules::worker_resolution_failure
 fn profile_error(error: layer2_core::profiles::ProfileStoreError) -> LaunchResourceError {
-    match error {
-        layer2_core::profiles::ProfileStoreError::Unavailable(_) => dependency_unavailable(),
-        _ => resource_corrupt(),
-    }
+    let observation = match error {
+        layer2_core::profiles::ProfileStoreError::Unavailable(_) => ResolutionFailure::Unavailable,
+        _ => ResolutionFailure::Corrupt,
+    };
+    worker_resolution_failure(observation)
 }
 
+// formal: core — Project unavailability and the other resource store errors into the existing exact refusal. | rules::worker_resolution_failure
 fn resource_error(error: layer2_core::sandbox::store::SandboxStoreError) -> LaunchResourceError {
-    match error {
-        layer2_core::sandbox::store::SandboxStoreError::Unavailable(_) => dependency_unavailable(),
-        _ => resource_corrupt(),
-    }
+    let observation = match error {
+        layer2_core::sandbox::store::SandboxStoreError::Unavailable(_) => {
+            ResolutionFailure::Unavailable
+        }
+        _ => ResolutionFailure::Corrupt,
+    };
+    worker_resolution_failure(observation)
 }
 
 // formal: core — Project the exact port error variant into the checked connection refusal. | rules::worker_connection_failure

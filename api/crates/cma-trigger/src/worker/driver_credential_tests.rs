@@ -21,6 +21,30 @@ fn retained_resource_lookup_refuses_corruption_without_retrying() {
 }
 
 #[test]
+fn store_reads_keep_unavailable_and_other_refusals_distinct() {
+    use layer2_core::profiles::ProfileStoreError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    for error in [
+        trigger_error(TriggerStoreError::Unavailable("store outage".into())),
+        profile_error(ProfileStoreError::Unavailable("store outage".into())),
+        resource_error(SandboxStoreError::Unavailable("store outage".into())),
+    ] {
+        assert_eq!(error.code, "launch_dependency_unavailable");
+        assert!(error.retryable);
+        assert!(!error.safe_detail.contains("store outage"));
+    }
+    for error in [
+        trigger_error(TriggerStoreError::NotFound),
+        profile_error(ProfileStoreError::ReferenceUnavailable),
+        resource_error(SandboxStoreError::AuthorityEnded),
+    ] {
+        assert_eq!(error.code, "launch_resource_invalid");
+        assert!(!error.retryable);
+    }
+}
+
+#[test]
 fn checkpoint_wait_is_distinct_from_provider_and_workspace_failures() {
     assert_eq!(
         agent_service_error(AgentServiceError::SandboxNotReady).code,
