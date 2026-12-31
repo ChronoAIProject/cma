@@ -30,6 +30,46 @@ pub fn palette_write(revision: u64) -> PaletteWrite {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PaletteStoreWrite<'a> {
+    Create {
+        owner: &'a str,
+        schema: i64,
+        revision: i64,
+    },
+    Advance(PaletteUpdate<'a>),
+    InvalidRevision,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PaletteUpdate<'a> {
+    pub owner: (&'static str, &'a str),
+    pub previous: (&'static str, i64),
+    pub exclude: (&'static str, &'static str),
+    pub set: (&'static str, &'static str, i64),
+    pub append: (&'static str, &'static str, &'static str),
+}
+
+/// Initialize the owner's palette or append only to its exact revision without replacing an assignment.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures palette_store_write_rule(owner, revision, plan)))]
+pub fn palette_store_write(owner: &str, revision: u64) -> PaletteStoreWrite<'_> {
+    match palette_write(revision) {
+        PaletteWrite::Create { next } => PaletteStoreWrite::Create {
+            owner,
+            schema: DOCUMENT_SCHEMA_VERSION,
+            revision: next,
+        },
+        PaletteWrite::Advance { expected, next } => PaletteStoreWrite::Advance(PaletteUpdate {
+            owner: ("_id", owner),
+            previous: ("revision", expected),
+            exclude: ("colors.sandbox_id", "$nin"),
+            set: ("$set", "revision", next),
+            append: ("$push", "colors", "$each"),
+        }),
+        PaletteWrite::InvalidRevision => PaletteStoreWrite::InvalidRevision,
+    }
+}
+
 /// Rule — Confirm a palette update exactly when the driver reports a row match.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures palette_update_rule(matched, confirmed)))]
 pub fn palette_update_confirmed(matched: u64) -> bool {

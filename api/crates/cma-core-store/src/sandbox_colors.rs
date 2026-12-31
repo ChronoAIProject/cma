@@ -14,14 +14,14 @@ use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::doc;
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+use crate::CoreStore;
 use cma_kit_mongo::transactions::is_duplicate_key;
 
 pub mod rules;
 
 use rules::{
-    fresh_palette_assignment, palette_update_confirmed, palette_write, validate_palette_header,
-    PaletteHeaderError, PaletteWrite,
+    fresh_palette_assignment, palette_store_write, palette_update_confirmed,
+    validate_palette_header, PaletteHeaderError, PaletteStoreWrite,
 };
 
 pub const COLLECTION: &str = "sandbox_colors";
@@ -63,7 +63,7 @@ impl SandboxColorStore for CoreStore {
         read(owner, palette)
     }
 
-    // formal: core — Create the first revision or append to the exact observed revision without overwriting a colour. | MongoDB driver and BSON serialization | Use the planned revision pair in the existing compare-and-set. | sandbox_colors::rules::palette_write
+    // formal: core — Create the first revision or append to the exact observed revision without overwriting a colour. | MongoDB driver and BSON serialization | The same input assignments supply both the exclusion and the append. | sandbox_colors::rules::palette_store_write
     async fn record(
         &self,
         owner: &SubjectId,
@@ -77,12 +77,16 @@ impl SandboxColorStore for CoreStore {
                 color: *color,
             })
             .collect();
-        let (expected, next) = match palette_write(expected_revision) {
-            PaletteWrite::Create { next } => {
+        let plan = match palette_store_write(owner.as_str(), expected_revision) {
+            PaletteStoreWrite::Create {
+                owner,
+                schema,
+                revision,
+            } => {
                 let palette = Palette {
-                    owner: owner.to_string(),
-                    document_schema_version: DOCUMENT_SCHEMA_VERSION,
-                    revision: next,
+                    owner: owner.to_owned(),
+                    document_schema_version: schema,
+                    revision,
                     colors: rows,
                 };
                 return match self.sandbox_color_rows().insert_one(&palette).await {
@@ -92,20 +96,25 @@ impl SandboxColorStore for CoreStore {
                     Err(error) => Err(unavailable(error)),
                 };
             }
-            PaletteWrite::Advance { expected, next } => (expected, next),
-            PaletteWrite::InvalidRevision => return Err(corrupt("revision")),
+            PaletteStoreWrite::Advance(plan) => plan,
+            PaletteStoreWrite::InvalidRevision => return Err(corrupt("revision")),
         };
         let ids: Vec<&str> = rows.iter().map(|row| row.sandbox_id.as_str()).collect();
         let rows = mongodb::bson::serialize_to_bson(&rows).map_err(|_| corrupt("assignment"))?;
+        let (owner_field, owner) = plan.owner;
+        let (current, expected) = plan.previous;
+        let (sandbox_field, excludes) = plan.exclude;
+        let (set, revision_field, next) = plan.set;
+        let (push, assignments_field, each) = plan.append;
         let result = self
             .sandbox_color_rows()
             .update_one(
                 doc! {
-                    "_id": owner.as_str(),
-                    "revision": expected,
-                    "colors.sandbox_id": {"$nin": ids},
+                    owner_field: owner,
+                    current: expected,
+                    sandbox_field: {excludes: ids},
                 },
-                doc! {"$set": {"revision": next}, "$push": {"colors": {"$each": rows}}},
+                doc! {set: {revision_field: next}, push: {assignments_field: {each: rows}}},
             )
             .await
             .map_err(unavailable)?;
@@ -152,6 +161,7 @@ fn corrupt(field: &str) -> SandboxStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DOCUMENT_SCHEMA_VERSION;
 
     fn palette(owner: &str, revision: i64, colors: &[(&str, &str)]) -> Palette {
         Palette {

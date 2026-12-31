@@ -1,7 +1,31 @@
 use cma_core_store::sandbox_colors::rules::{
-    fresh_palette_assignment, palette_update_confirmed, palette_write, validate_palette_header,
-    PaletteHeaderError, PaletteWrite,
+    fresh_palette_assignment, palette_store_write, palette_update_confirmed, palette_write,
+    validate_palette_header, PaletteHeaderError, PaletteStoreWrite, PaletteWrite,
 };
+
+#[test]
+fn palette_append_preserves_owner_revision_and_no_overwrite() {
+    assert!(matches!(
+        palette_store_write("other", 0),
+        PaletteStoreWrite::Create {
+            owner: "other",
+            schema: 1,
+            revision: 1
+        }
+    ));
+    let PaletteStoreWrite::Advance(plan) = palette_store_write("owner", 19) else {
+        panic!("existing palette revision must allow an append");
+    };
+    assert_eq!(plan.owner, ("_id", "owner"));
+    assert_eq!(plan.previous, ("revision", 19));
+    assert_eq!(plan.exclude, ("colors.sandbox_id", "$nin"));
+    assert_eq!(plan.set, ("$set", "revision", 20));
+    assert_eq!(plan.append, ("$push", "colors", "$each"));
+    assert!(matches!(
+        palette_store_write("owner", i64::MAX as u64),
+        PaletteStoreWrite::InvalidRevision
+    ));
+}
 
 #[test]
 fn palette_revision_uses_the_exact_signed_limit() {
