@@ -122,7 +122,11 @@ pub fn same_location_text(left: &Option<String>, right: &Option<String>) -> bool
 }
 
 impl WorkspaceLocation {
+    // formal: core — Check the real location and use its parsed repository fields with the original reference. | profiles::workspace_repository::workspace_repository_url_refusal
     pub fn validate(&self) -> Result<(), ProfileError> {
+        use super::workspace_repository::{
+            workspace_repository_url_refusal, WorkspaceRepositoryRefusal, WorkspaceRepositoryUrl,
+        };
         match self {
             Self::Directory { name } => validate_workspace_name(name),
             Self::PublicRepositorySnapshot {
@@ -154,31 +158,27 @@ impl WorkspaceLocation {
             }
             Self::GitRepository { url, reference }
             | Self::RepositorySnapshot { url, reference, .. } => {
-                let parsed = url::Url::parse(url)
-                    .map_err(|_| ProfileError::new("invalid_repository", "location.url"))?;
-                if parsed.scheme() != "https"
-                    || parsed.host_str() != Some("github.com")
-                    || !workspace_github_authority_matches(url)
-                    || !parsed.username().is_empty()
-                    || parsed.password().is_some()
-                    || parsed.port().is_some()
-                    || parsed.query().is_some()
-                    || parsed.fragment().is_some()
-                {
-                    return Err(ProfileError::new("invalid_repository", "location.url"));
+                let parsed = url::Url::parse(url).ok();
+                let fields = parsed.as_ref().map(|parsed| WorkspaceRepositoryUrl {
+                    scheme: parsed.scheme(),
+                    host: parsed.host_str(),
+                    username: parsed.username(),
+                    password: parsed.password(),
+                    port: parsed.port(),
+                    query: parsed.query(),
+                    fragment: parsed.fragment(),
+                    path: parsed.path(),
+                    has_segments: parsed.path_segments().is_some(),
+                });
+                match workspace_repository_url_refusal(url, fields, reference.as_deref()) {
+                    Some(WorkspaceRepositoryRefusal::Url) => {
+                        Err(ProfileError::new("invalid_repository", "location.url"))
+                    }
+                    Some(WorkspaceRepositoryRefusal::Reference) => Err(ProfileError::new(
+                        "invalid_repository_reference", "location.reference",
+                    )),
+                    None => Ok(()),
                 }
-                if parsed.path_segments().is_none()
-                    || !workspace_repository_path_is_pair(parsed.path())
-                {
-                    return Err(ProfileError::new("invalid_repository", "location.url"));
-                }
-                if !workspace_repository_reference_allowed(reference.as_deref()) {
-                    return Err(ProfileError::new(
-                        "invalid_repository_reference",
-                        "location.reference",
-                    ));
-                }
-                Ok(())
             }
         }
     }

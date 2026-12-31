@@ -48,6 +48,7 @@ mod first_message_shape_client;
 mod provenance_comparison_client;
 mod provisioning_client;
 mod profile_snapshot_client;
+mod profile_workspace_repository_client;
 mod profile_sandbox_admission_client;
 mod profile_visibility_client;
 mod profile_connections_client;

@@ -1,0 +1,9 @@
+--- a/src/profiles/workspace_repository_spec.rs
++++ b/src/profiles/workspace_repository_spec.rs
+@@ -27,5 +27,5 @@
+     };
+     if !valid {
+-        refusal == Some(WorkspaceRepositoryRefusal::Url)
++        refusal.is_some()
+     } else if !workspace_repository_reference_rule(reference, true) {
+         refusal == Some(WorkspaceRepositoryRefusal::Reference)
