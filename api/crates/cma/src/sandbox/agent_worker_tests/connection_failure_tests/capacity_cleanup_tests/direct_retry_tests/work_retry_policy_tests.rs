@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use crate::sandbox::agent_worker::WorkerFailure;
 use crate::sandbox::agent_worker_tests::work_retry_policy_tests::worker;
 

@@ -1,7 +1,7 @@
 //! Exercise normal worker reconnection after a definitively aborted publication.
 use super::first_message_contention_tests::scoped_startup::Fixture;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::agent_scheduler::AgentScheduler;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::live_agents::LiveAgentRegistryError;

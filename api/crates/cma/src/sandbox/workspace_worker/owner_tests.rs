@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::credential_rotation::tests::{

@@ -4,7 +4,7 @@
 //! the debt, and the same claim can neither settle nor delete again.
 
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::store::outbox_debts::AttemptError;
 use mongodb::bson::Bson;
 

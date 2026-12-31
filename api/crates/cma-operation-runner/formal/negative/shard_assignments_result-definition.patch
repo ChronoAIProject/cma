@@ -1,0 +1,7 @@
+--- a/src/shard_router/assignment_spec.rs
++++ b/src/shard_router/assignment_spec.rs
+@@ -103,3 +103,3 @@
+             shard_slot_result(bucket, member_count, Some(#[trigger] table@[bucket as int]))
+-        &&& local_buckets(table@, BUCKETS as int, local_rank, assigned)
++        &&& local_buckets(table@, 0, local_rank, assigned)
+     })

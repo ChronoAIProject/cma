@@ -1,5 +1,5 @@
 use super::SealedFixture;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::native_retire::{RetireTarget, RetirementOutcome, RetirementPublication};
 use crate::sandbox::worker_tests::native_suspension_tests::retirement_case6::{
     open_manager, sealed_retirement_worker,

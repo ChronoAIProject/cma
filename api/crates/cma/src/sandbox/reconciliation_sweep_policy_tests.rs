@@ -442,7 +442,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn nonleader_authority() {
 
 pub(in crate::sandbox::reconciliation::sweep) async fn partial_authority() {
     use super::fixtures::mongo::*;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use mongodb::bson::{doc, Document};
 
     let (db, store, queries) = traced_mongo().await;

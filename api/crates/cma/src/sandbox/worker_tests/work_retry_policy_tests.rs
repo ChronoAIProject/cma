@@ -140,7 +140,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_live_revival_renews_during_
 }
 
 pub(in crate::sandbox::worker_tests) async fn assert_sealed_retirement_retries() {
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::sandbox::worker_tests::harness::fenced_mongo::{Fixture, LeaseTiming};
     use crate::store::outbox_debts::{AttemptError, AttemptResult, ClaimOutcome, WriteDisposition};

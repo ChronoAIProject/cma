@@ -4,7 +4,7 @@ use std::time::Duration;
 async fn slow_discovery_preserves_admission_and_revalidates_scope() {
     use super::super::{BindingObservation, Publication, SandboxReconciler, ScopedBindingStore};
     use super::super::{StartupPage, WorkScope, PAGE_ADMISSION};
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::store::sandbox_admission_mongo_integration_tests::sandbox;
     use layer2_core::sandbox::{
         lifecycle::ActiveOpLease,

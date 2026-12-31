@@ -84,7 +84,7 @@ impl StartupControl {
 
 pub(in crate::sandbox) mod scoped_startup {
     use super::*;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::agent_worker::support::effects::{
         AgentOperationClaim, AgentPurgePlan, ScopedAgentControls, ScopedAgentOperations,
     };

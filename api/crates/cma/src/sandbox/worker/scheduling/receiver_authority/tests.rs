@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
+use crate::agent_manager::shard_router::{preferred_member, DispatchFixture, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
 use crate::agent_manager::takeover::SandboxEpochReceiver;
 use crate::sandbox::worker::fenced_timeout::OperationResource;

@@ -1,28 +1,31 @@
+//! Publish one confirmed placement and dispatch work only inside it.
+
 use std::sync::{Arc, Mutex};
 
-use cma_operation_runner::{
-    agent_ownership::remaining_ns,
+use crate::{
+    agent_ownership::{
+        remaining_ns, ConfirmedMembership, MembershipUpdate, OwnershipCoordinator, OwnershipError,
+        ParentPlacement,
+    },
     ownership::lease_span_is_live,
     routing::{self, eligible_members, Publication, TopologyPlan},
     shard_lifecycle::{
-        shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan,
-        shard_member_offset, shard_member_rank, shard_revision_advance, shard_revision_notice,
-        shard_sample_window, standalone_membership, PlacementChange, ShardLanePlan,
+        shard_bucket_owner, shard_gained_bucket, shard_lane_plan, shard_member_offset,
+        shard_member_rank, shard_revision_advance, shard_revision_notice, shard_sample_window,
+        standalone_membership, PlacementChange, ShardLanePlan,
     },
 };
-use layer2_core::{
-    agent_ownership::{
-        ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
-        OwnershipError, ParentPlacement, WorkScope,
-    },
-    sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT,
+use cma_sandbox_domain::{
+    ownership::{Member, Membership},
+    placement::WorkScope,
 };
+use cma_types::{sandbox_shard_id, SandboxId};
 use tokio::{sync::watch, time::Instant};
 
-#[path = "shard_router/lifecycle_port.rs"]
-mod lifecycle;
+pub mod assignment;
+mod lifecycle_port;
 
-const BUCKETS: usize = SHARD_BUCKET_COUNT as usize;
+use assignment::{shard_assignments, shard_slot, BUCKETS};
 
 #[derive(Default)]
 struct Published {
@@ -33,15 +36,17 @@ struct Published {
     draining: bool,
 }
 
-pub(crate) struct ShardRouter {
+/// The placement that this process has published for its own dispatch.
+pub struct ShardRouter {
     local_instance_id: String,
     standalone: bool,
     published: Mutex<Published>,
     revisions: watch::Sender<u64>,
 }
 
+/// Dispatch through the published placement, behind the live membership.
 #[derive(Clone)]
-pub(crate) struct DispatchRouting {
+pub struct DispatchRouting {
     source: DispatchMembership,
     router: Arc<ShardRouter>,
 }
@@ -55,7 +60,8 @@ enum DispatchMembership {
     Standalone,
 }
 
-pub(crate) struct ShardView {
+/// One published placement with its own deadline.
+pub struct ShardView {
     sample_sequence: u64,
     routing_generation: u64,
     placement_revision: u64,
@@ -67,7 +73,8 @@ pub(crate) struct ShardView {
 }
 
 impl ShardRouter {
-    pub(crate) fn new(local_instance_id: String) -> Self {
+    // formal: no decision — Start without a published view.
+    pub fn new(local_instance_id: String) -> Self {
         Self {
             local_instance_id,
             standalone: false,
@@ -76,8 +83,8 @@ impl ShardRouter {
         }
     }
 
-    // formal: blocked — The router lock and Tokio watch carry the publication effects. The runner decides sample admission. | duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate
-    pub(crate) fn replace_membership(
+    // formal: core — Admit the sample under the router lock, withdraw the view unless a confirmed sample replaces it, then notify a changed revision. | routing::membership_publication
+    pub fn replace_membership(
         &self,
         update: &MembershipUpdate,
         now: Instant,
@@ -104,7 +111,17 @@ impl ShardRouter {
                 Publication::Refuse => Err(OwnershipError::Stale),
                 Publication::Keep => Ok(PlacementChange::default()),
                 Publication::Apply => {
-                    self.apply_membership(&mut published, sequence, generation, sample, now)
+                    let previous_generation = published.generation;
+                    published.sequence = Some(sequence);
+                    published.generation = generation;
+                    match sample {
+                        Some(sample) => self
+                            .confirm(&mut published, sample, previous_generation, now)
+                            .inspect_err(|_| {
+                                published.withdraw();
+                            }),
+                        None => Ok(published.withdraw()),
+                    }
                 }
             };
             let after = published.revision;
@@ -116,27 +133,7 @@ impl ShardRouter {
         result
     }
 
-    fn apply_membership(
-        &self,
-        published: &mut Published,
-        sequence: u64,
-        generation: u64,
-        sample: Option<&ConfirmedMembership>,
-        now: Instant,
-    ) -> Result<PlacementChange, OwnershipError> {
-        let previous_generation = published.generation;
-        published.sequence = Some(sequence);
-        published.generation = generation;
-        let Some(sample) = sample else {
-            return Ok(published.withdraw());
-        };
-        self.confirm(published, sample, previous_generation, now)
-            .inspect_err(|_| {
-                published.withdraw();
-            })
-    }
-
-    // formal: blocked — Project membership and times under the router lock, then install the proved topology plan. | unchanged_identities_reuse_assignments_and_a_same_generation_change_withdraws
+    // formal: core — Check the sample window, the members and the earliest deadline, then install the planned topology. | routing::topology_plan
     fn confirm(
         &self,
         published: &mut Published,
@@ -162,10 +159,9 @@ impl ShardRouter {
         }
 
         let members: Vec<_> = eligible.into_iter().cloned().collect();
-        let old = published
-            .view
-            .as_deref()
-            .filter(|view| !self.standalone || lease_span_is_live(remaining_ns(view.valid_until, now)));
+        let old = published.view.as_deref().filter(|view| {
+            !self.standalone || lease_span_is_live(remaining_ns(view.valid_until, now))
+        });
         let plan = routing::topology_plan(
             old.map(|view| view.members.as_slice()),
             &members,
@@ -188,7 +184,8 @@ impl ShardRouter {
             }
             TopologyPlan::Rebuild => {
                 let rank = shard_member_rank(&self.local_instance_id, &members);
-                (true, rank, assignments(members.len(), rank))
+                let (table, assigned) = shard_assignments(members.len(), rank);
+                (true, rank, (table.map(Arc::new), assigned.into()))
             }
         };
         let previous_buckets = old.map(ShardView::my_assigned_buckets).unwrap_or_default();
@@ -223,11 +220,12 @@ impl ShardRouter {
         })
     }
 
-    pub(crate) fn snapshot(&self, requested_at: Instant) -> Option<Arc<ShardView>> {
+    // formal: core — Read the published view without a newer sample. | routing::snapshot_publication
+    pub fn snapshot(&self, requested_at: Instant) -> Option<Arc<ShardView>> {
         self.snapshot_for(requested_at, None)
     }
 
-    // formal: blocked — The router holds the lock and observes Tokio deadlines while applying the snapshot publication decision. | snapshot_refresh_requires_the_same_generation_and_a_nonempty_local_assignment
+    // formal: core — Under the router lock, refresh the view only within its generation, then require it to be live now and at the request. | routing::snapshot_publication
     fn snapshot_for(
         &self,
         requested_at: Instant,
@@ -269,7 +267,8 @@ impl ShardRouter {
     }
 
     /// Synchronously and permanently withdraw this generation's dispatch scope.
-    pub(crate) fn drain(&self) {
+    // formal: core — Refuse every later sample, withdraw the view and notify a changed revision after the lock. | shard_lifecycle::shard_revision_notice
+    pub fn drain(&self) {
         let notify_revision = {
             let mut published = self.published.lock().expect("shard publication lock");
             let before = published.revision;
@@ -284,10 +283,13 @@ impl ShardRouter {
 }
 
 impl DispatchRouting {
-    pub(crate) fn subscribe_placement_revision(&self) -> watch::Receiver<u64> {
+    // formal: no decision — Subscribe to the revisions of the shared router.
+    pub fn subscribe_placement_revision(&self) -> watch::Receiver<u64> {
         self.router.revisions.subscribe()
     }
-    pub(crate) fn new(coordinator: Arc<OwnershipCoordinator>, router: Arc<ShardRouter>) -> Self {
+
+    // formal: no decision — Dispatch behind the coordinator's readiness and its live membership.
+    pub fn new(coordinator: Arc<OwnershipCoordinator>, router: Arc<ShardRouter>) -> Self {
         Self {
             source: DispatchMembership::Coordinator {
                 updates: coordinator.subscribe_membership(),
@@ -298,19 +300,27 @@ impl DispatchRouting {
     }
 
     /// The generation owner publishes confirmations and drains through the shared router.
-    pub(crate) fn standalone(local_instance_id: String) -> (Arc<ShardRouter>, Self) {
+    // formal: no decision — Build a router that accepts only its own confirmed member, and dispatch from it.
+    pub fn standalone(local_instance_id: String) -> (Arc<ShardRouter>, Self) {
         let router = Arc::new(ShardRouter {
             standalone: true,
             ..ShardRouter::new(local_instance_id)
         });
-        let dispatch = Self {
-            source: DispatchMembership::Standalone,
-            router: router.clone(),
-        };
-        (router, dispatch)
+        (router.clone(), Self::from_publisher(router))
     }
 
-    pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
+    /// Dispatch what the owner of this router publishes. There is no coordinator to
+    /// ask: the owner publishes every confirmation and drains the router itself.
+    // formal: no decision — Dispatch from the router's own published view.
+    pub fn from_publisher(router: Arc<ShardRouter>) -> Self {
+        Self {
+            source: DispatchMembership::Standalone,
+            router,
+        }
+    }
+
+    // formal: core — Read through the live membership of the coordinator, or the view that the generation owner published. | ownership::lease_span_is_live
+    pub fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
         let DispatchMembership::Coordinator {
             coordinator,
             updates,
@@ -326,7 +336,8 @@ impl DispatchRouting {
         )
     }
 
-    pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
+    // formal: core — Ask the coordinator for a placement that outlasts the grant and publish that same sample. | routing::membership_publication
+    pub async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
         let DispatchMembership::Coordinator { coordinator, .. } = &self.source else {
             return false;
         };
@@ -372,8 +383,8 @@ impl Published {
     // formal: core — Withdraw the retained view, apply its revision and publish the existing zero-bucket gauge. | shard_lifecycle::shard_revision_advance
     fn withdraw(&mut self) -> PlacementChange {
         let revised = self.view.take().is_some();
-        self.revision = shard_revision_advance(self.revision, revised)
-            .unwrap_or_else(|| self.revision + 1);
+        self.revision =
+            shard_revision_advance(self.revision, revised).unwrap_or_else(|| self.revision + 1);
         metrics::gauge!("cma_shard_owned_buckets").set(0);
         PlacementChange {
             revised,
@@ -383,20 +394,23 @@ impl Published {
 }
 
 impl ShardView {
-    pub(crate) fn sample_sequence(&self) -> u64 {
+    // formal: no decision — Return the sequence of the published sample.
+    pub fn sample_sequence(&self) -> u64 {
         self.sample_sequence
     }
 
-    pub(crate) fn placement_revision(&self) -> u64 {
+    // formal: no decision — Return the published revision.
+    pub fn placement_revision(&self) -> u64 {
         self.placement_revision
     }
 
-    pub(crate) fn valid_until(&self) -> Instant {
+    // formal: no decision — Return the earliest deadline of the view.
+    pub fn valid_until(&self) -> Instant {
         self.valid_until
     }
 
     // formal: core — Borrow the published table and member rows for the exact owner lookup. | shard_lifecycle::shard_bucket_owner
-    pub(crate) fn owner_of(&self, bucket: u16) -> Option<&Member> {
+    pub fn owner_of(&self, bucket: u16) -> Option<&Member> {
         shard_bucket_owner(
             self.assignments.as_deref().map(|table| table.as_slice()),
             &self.members,
@@ -406,23 +420,23 @@ impl ShardView {
 
     /// Only live, compatible, non-draining members enter a view. Its deadline
     /// is capped at the earliest of their expirations.
-    pub(crate) fn contains_member(&self, instance: &str) -> bool {
-        self.members
-            .binary_search_by(|member| member.instance_id.as_str().cmp(instance))
-            .is_ok()
+    // formal: core — Look for the exact identity among the members of the view. | shard_lifecycle::shard_member_rank
+    pub fn contains_member(&self, instance: &str) -> bool {
+        shard_member_rank(instance, &self.members).is_some()
     }
 
-    pub(crate) fn my_assigned_buckets(&self) -> &[u16] {
+    // formal: no decision — Borrow the buckets of the local member.
+    pub fn my_assigned_buckets(&self) -> &[u16] {
         &self.assigned_buckets
     }
 
-    // formal: blocked — ShardView contains Tokio Instant and Arc assignment state. The runner proves the rank decision. | all_1024_buckets_partition_identically_under_member_permutation
-    pub(crate) fn is_rank_zero(&self) -> bool {
+    // formal: core — Pass the published local rank. | routing::is_rank_zero
+    pub fn is_rank_zero(&self) -> bool {
         routing::is_rank_zero(self.local_rank)
     }
 
-    // formal: blocked — Arc-backed view data comes from the locked router snapshot. The imported runner proves projection of the observed member, buckets and revision. | publication_refuses_live_protocol_mismatch_before_invalid_identity
-    pub(crate) fn work_scope(&self) -> Option<WorkScope<'_>> {
+    // formal: core — Pass the published members, local rank, buckets and revision. | routing::work_scope
+    pub fn work_scope(&self) -> Option<WorkScope<'_>> {
         routing::work_scope(
             &self.members,
             self.local_rank,
@@ -433,6 +447,7 @@ impl ShardView {
 }
 
 impl ParentPlacement for ShardRouter {
+    // formal: core — Ask for the preferred member of the parent in this membership. | shard_router::assignment::shard_slot
     fn preferred_member<'a>(
         &self,
         parent: &SandboxId,
@@ -442,15 +457,15 @@ impl ParentPlacement for ShardRouter {
     }
 }
 
-pub(crate) fn preferred_member<'a>(
+/// The eligible member that the parent's bucket selects.
+// formal: core — Give the parent's durable bucket its slot among the eligible members. | shard_router::assignment::shard_slot
+pub fn preferred_member<'a>(
     parent: &SandboxId,
     membership: &'a Membership,
 ) -> Result<Option<&'a Member>, OwnershipError> {
     let members = eligible_members(membership)?;
-    Ok((!members.is_empty()).then(|| {
-        let bucket = sandbox_shard_id(parent.as_str());
-        members[jump_bucket(bucket, members.len())]
-    }))
+    let slot = shard_slot(sandbox_shard_id(parent.as_str()), members.len());
+    Ok(slot.map(|slot| members[slot]))
 }
 
 // formal: core — Project the proved member offset through checked Tokio addition and retain the earliest deadline. | shard_lifecycle::shard_member_offset
@@ -458,53 +473,18 @@ fn local_deadline(
     sample: &ConfirmedMembership,
     eligible: &[&Member],
 ) -> Result<Instant, OwnershipError> {
-    eligible
-        .iter()
-        .try_fold(sample.valid_until, |deadline, member| {
-            let remaining = shard_member_offset(sample.membership.now_ms, member.expires_at_ms);
-            let projected = sample
-                .sample_started_at
-                .checked_add(std::time::Duration::from_millis(remaining))
-                .ok_or_else(|| OwnershipError::Invalid("member expiry out of range".into()))?;
-            Ok(if lease_span_is_live(remaining_ns(deadline, projected)) {
-                projected
-            } else {
-                deadline
-            })
-        })
-}
-
-fn assignments(
-    member_count: usize,
-    local_rank: Option<usize>,
-) -> (Option<Arc<[usize; BUCKETS]>>, Arc<[u16]>) {
-    if member_count == 0 {
-        return (None, Arc::from([]));
-    }
-    let mut assigned = Vec::new();
-    let mut table = [0; BUCKETS];
-    for bucket in 0..SHARD_BUCKET_COUNT {
-        let slot = jump_bucket(bucket, member_count);
-        table[usize::from(bucket)] = slot;
-        if Some(slot) == local_rank {
-            assigned.push(bucket);
+    let mut deadline = sample.valid_until;
+    for member in eligible {
+        let remaining = shard_member_offset(sample.membership.now_ms, member.expires_at_ms);
+        let projected = sample
+            .sample_started_at
+            .checked_add(std::time::Duration::from_millis(remaining))
+            .ok_or_else(|| OwnershipError::Invalid("member expiry out of range".into()))?;
+        if lease_span_is_live(remaining_ns(deadline, projected)) {
+            deadline = projected;
         }
     }
-    (Some(Arc::new(table)), assigned.into())
-}
-
-// Lamping and Veach's Jump Consistent Hash recurrence with integer floors.
-fn jump_bucket(bucket: u16, member_count: usize) -> usize {
-    let mut key = u64::from(bucket);
-    let mut previous = 0;
-    let mut next = 0;
-    while next < member_count {
-        previous = next;
-        let (updated_key, jump) = shard_jump_step(key, previous as u64);
-        key = updated_key;
-        next = jump as usize;
-    }
-    previous
+    Ok(deadline)
 }
 
 #[cfg(test)]

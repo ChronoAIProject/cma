@@ -1,7 +1,7 @@
 //! Workspace initialization and removal, driven through the worker, present
 //! the confirmed Sandbox owner, and send nothing when that owner is unconfirmed.
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, RenewableSandboxReceiver};
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::WorkspaceReceiverCustody;

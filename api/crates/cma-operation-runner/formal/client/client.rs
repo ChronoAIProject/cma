@@ -884,3 +884,6 @@ mod manager_renewal_client;
 
 #[path = "shard_lifecycle_client.rs"]
 mod shard_lifecycle_client;
+
+#[path = "shard_assignment_client.rs"]
+mod shard_assignment_client;

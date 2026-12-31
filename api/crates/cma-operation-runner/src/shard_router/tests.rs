@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor, PROTOCOL_VERSION};
+use crate::agent_ownership::{test_support::MemoryOwnershipStore, PROTOCOL_VERSION};
+use cma_sandbox_domain::placement::{ScopedCandidate, ScopedCursor};
+use cma_types::SHARD_BUCKET_COUNT;
 
 use super::*;
 
@@ -29,43 +31,6 @@ fn sample(
         sample_started_at: started,
         valid_until: started + Duration::from_secs(8),
     })
-}
-
-impl DispatchRouting {
-    pub(crate) fn fixture() -> Self {
-        let now = Instant::now();
-        let duration = Duration::from_secs(3_600);
-        let mut local = member("fixture-member");
-        local.expires_at_ms = duration.as_millis() as i64;
-        let (router, dispatch) = Self::standalone(local.instance_id.clone());
-        router
-            .replace_membership(
-                &MembershipUpdate::Confirmed(ConfirmedMembership {
-                    sequence: 1,
-                    routing_generation: 1,
-                    membership: Membership {
-                        now_ms: 0,
-                        members: vec![local],
-                    },
-                    sample_started_at: now,
-                    valid_until: now + duration,
-                }),
-                now,
-            )
-            .unwrap();
-        dispatch
-    }
-
-    /// Dispatch straight from a multi-member router without coordinator
-    /// gating, so a test can publish placements that move buckets.
-    pub(crate) fn fixture_router(local: &str) -> (Arc<ShardRouter>, Self) {
-        let router = Arc::new(ShardRouter::new(local.into()));
-        let dispatch = Self {
-            source: DispatchMembership::Standalone,
-            router: router.clone(),
-        };
-        (router, dispatch)
-    }
 }
 
 #[test]
@@ -178,8 +143,6 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
 
 #[tokio::test(start_paused = true)]
 async fn same_generation_heartbeat_keeps_dispatch_live_before_the_router_task_runs() {
-    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
-
     let store = Arc::new(MemoryOwnershipStore::default());
     let owner = OwnershipCoordinator::register(store, member("a"))
         .await
@@ -221,7 +184,6 @@ async fn same_generation_heartbeat_keeps_dispatch_live_before_the_router_task_ru
 
 #[tokio::test(start_paused = true)]
 async fn heartbeat_cannot_skip_reassignment_or_restore_a_drained_router() {
-    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
     let store = Arc::new(MemoryOwnershipStore::default());
     let owner = OwnershipCoordinator::register(store.clone(), member("a"))
         .await
@@ -389,7 +351,7 @@ fn jump_matches_reference_vectors() {
         (1023, [0, 1, 4]),
     ] {
         for (members, slot) in [1, 3, 8].into_iter().zip(slots) {
-            assert_eq!(jump_bucket(bucket, members), slot);
+            assert_eq!(shard_slot(bucket, members), Some(slot));
         }
     }
 }
@@ -542,6 +504,111 @@ fn duplicate_publication_preserves_view_and_drain_refuses_even_that_duplicate() 
     assert!(router.snapshot(now).is_none());
 }
 
+#[test]
+fn a_view_contains_exactly_its_members() {
+    let now = Instant::now();
+    let router = ShardRouter::new("b".into());
+    let mut draining = member("c");
+    draining.draining = true;
+    let members = vec![member("d"), draining, member("b"), member("a")];
+    router
+        .replace_membership(&sample(now, 1, 1, members), now)
+        .unwrap();
+    let view = router.snapshot(now).unwrap();
+    for (identity, expected) in [
+        ("a", true),
+        ("b", true),
+        ("c", false),
+        ("d", true),
+        ("", false),
+    ] {
+        assert_eq!(view.contains_member(identity), expected, "{identity}");
+    }
+}
+
+#[test]
+fn the_preferred_member_owns_the_bucket_of_its_parent() {
+    let now = Instant::now();
+    let members = vec![member("c"), member("a"), member("b")];
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, members.clone()), now)
+        .unwrap();
+    let view = router.snapshot(now).unwrap();
+    let membership = Membership { now_ms: 1, members };
+    for index in 0..200 {
+        let parent = SandboxId(format!("sbx-preferred-{index}"));
+        let preferred = preferred_member(&parent, &membership).unwrap();
+        assert_eq!(preferred, view.owner_of(sandbox_shard_id(parent.as_str())));
+    }
+    let empty = Membership {
+        now_ms: 1,
+        members: Vec::new(),
+    };
+    assert_eq!(preferred_member(&SandboxId("sbx".into()), &empty), Ok(None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lifecycle_scope_needs_the_published_generation() {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let owner = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let dispatch = DispatchRouting::new(owner.clone(), router.clone());
+    let membership = owner.subscribe_membership();
+    router
+        .replace_membership(&membership.borrow(), Instant::now())
+        .unwrap();
+    let (view, live) = dispatch.lifecycle_scope().unwrap();
+    assert!(view.is_rank_zero());
+    assert_eq!(live, ["a"]);
+
+    let _peer = OwnershipCoordinator::register(store, member("b"))
+        .await
+        .unwrap();
+    owner.maintain().await.unwrap();
+    assert!(dispatch.lifecycle_scope().is_none());
+    router
+        .replace_membership(&membership.borrow(), Instant::now())
+        .unwrap();
+    let (_, live) = dispatch.lifecycle_scope().unwrap();
+    assert_eq!(live, ["a", "b"]);
+    router.drain();
+    assert!(dispatch.lifecycle_scope().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refreshed_placement_is_published_at_once() {
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let owner = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let dispatch = DispatchRouting::new(owner.clone(), router.clone());
+    router
+        .replace_membership(&owner.subscribe_membership().borrow(), Instant::now())
+        .unwrap();
+    let first = dispatch.snapshot(Instant::now()).unwrap();
+    let _peer = OwnershipCoordinator::register(store, member("b"))
+        .await
+        .unwrap();
+    // No router task runs here: the refresh itself has to publish the new placement.
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let remaining = first.valid_until() - Instant::now();
+    assert!(
+        dispatch
+            .refresh_placement_view(remaining + Duration::from_millis(1))
+            .await
+    );
+    let refreshed = dispatch.snapshot(Instant::now()).unwrap();
+    assert!(refreshed.placement_revision() > first.placement_revision());
+    assert!(refreshed.my_assigned_buckets().len() < first.my_assigned_buckets().len());
+
+    let (_, standalone) = DispatchRouting::standalone("a".into());
+    assert!(!standalone.refresh_placement_view(Duration::ZERO).await);
+}
+
 fn current_candidate(view: &ShardView) -> ScopedCandidate<u64> {
     ScopedCandidate {
         id: 42,
@@ -568,7 +635,7 @@ async fn coalesced_topology_changes_discard_old_work_and_wake_current_scope() {
     let scope = first.work_scope().unwrap();
     assert!(scope.accepts(&candidate));
     assert!(scope.accepts_cursor(&cursor));
-    assert_eq!(jump_bucket(4, 2), 1);
+    assert_eq!(shard_slot(4, 2), Some(1));
 
     publisher.send_replace(sample(now, 2, 2, vec![member("b"), member("a")]));
     publisher.send_replace(sample(now, 3, 3, vec![member("a")]));
@@ -639,7 +706,6 @@ fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
 
 #[tokio::test(start_paused = true)]
 async fn lifecycle_wake_advances_once_per_confirmed_local_generation() {
-    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
     use tokio::sync::Notify;
 
     let store = Arc::new(MemoryOwnershipStore::default());
@@ -833,5 +899,3 @@ async fn placement_revision_subscription_fires_on_revision_and_drain_only() {
     revisions.changed().await.unwrap();
     assert_eq!(*revisions.borrow(), 3);
 }
-
-mod mongo;
