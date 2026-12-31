@@ -893,6 +893,7 @@ text = "Require the captured source readiness and exact checkpoint witness befor
 items = [
     "agent_capacity_recovery::admission_source",
     "agent_capacity_recovery::admission_source::recovery_admission_source_ready",
+    "agent_capacity_recovery::admission_source::recovery_settlement_source_ready",
     "agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches",
 ]
 

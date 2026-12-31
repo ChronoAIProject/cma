@@ -1,10 +1,7 @@
 //! Exact storage boundary. The caller owns the existing transaction and MUST
 //! abort it on every error; no recovery effect is permitted until commit proof.
-use cma_core_store::{
-    agent_capacity_recovery::admission_source::{
-        recovery_admission_source_ready, recovery_checkpoint_digest_matches,
-    },
-    agent_log_segments::writer_plan::SourceFormat,
+use cma_core_store::agent_capacity_recovery::admission_source::{
+    recovery_admission_source_ready, recovery_checkpoint_digest_matches,
 };
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::{
@@ -18,7 +15,7 @@ use super::{authority, records, source};
 use crate::store::{
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
-        capture::{self, CapturedFormat},
+        capture,
         publication::{Publication, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_admission::{Admission, AdmissionKind},
@@ -56,11 +53,10 @@ pub(in crate::store) async fn persist_admission(
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let context = current.context()?;
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
-    let source_format = match captured.format() {
-        CapturedFormat::Legacy => SourceFormat::Legacy,
-        CapturedFormat::Segmented => SourceFormat::Segmented,
-    };
-    if !recovery_admission_source_ready(source_format, input.bootstrap.is_some()) {
+    if !recovery_admission_source_ready(
+        source::source_format(captured.format()),
+        input.bootstrap.is_some(),
+    ) {
         return Err(SandboxStoreError::Unavailable(
             "capacity recovery requires a certified staged legacy generation".into(),
         )

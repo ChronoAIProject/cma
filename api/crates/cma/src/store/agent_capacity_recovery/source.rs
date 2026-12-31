@@ -5,6 +5,7 @@ use cma_core_store::{
         agent_fence::recovery_agent_fence_filter,
         checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
     },
+    agent_log_segments::writer_plan::SourceFormat,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
@@ -23,7 +24,7 @@ use crate::store::{
     agent_conversation_store::checkpoint,
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
-        capture::{self, CapturedLog},
+        capture::{self, CapturedFormat, CapturedLog},
         read_format,
         transaction_scope::TransactionScope,
     },
@@ -86,6 +87,14 @@ pub(super) async fn recovery_plan(
     // Keep only its digest across bootstrap, never its private contents.
     let bytes = serde_json::to_vec(&receipt).map_err(|_| SandboxStoreError::Conflict)?;
     Ok((plan, Some(Sha256::digest(bytes).into())))
+}
+
+// formal: no decision — Project the existing capture format onto the writer's typed source format.
+pub(super) fn source_format(format: CapturedFormat) -> SourceFormat {
+    match format {
+        CapturedFormat::Legacy => SourceFormat::Legacy,
+        CapturedFormat::Segmented => SourceFormat::Segmented,
+    }
 }
 
 /// Dispatch hint only. The selected transaction still validates every envelope;
