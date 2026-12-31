@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -741,3 +741,3 @@
+     match observed {
+-        Some(row) => Ok(row),
++        Some(row) => Err(missing),
+         None => Err(missing),

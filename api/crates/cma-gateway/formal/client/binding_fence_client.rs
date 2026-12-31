@@ -597,4 +597,26 @@ pub fn check_association_parent(parent: Option<u32>) {
         && (missing matches Err(reason) && reason@ == "provider association parent is missing"@)); // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
 }
 
+pub fn check_conversation_authority_read(parent: &str, child_binding: &str, child_id: &str) {
+    let plan = cma_gateway::binding_fence_rules::conversation_authority_read(
+        (parent, 71), (child_binding, 31, child_id),
+    );
+    assert( // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+        plan.parent.0@ == "_id"@ && plan.parent.1@ == parent@ && plan.parent.2 == 71
+        && plan.child.0@ == "_id"@ && plan.child.1@ == child_binding@
+        && plan.child.2 == 31 && plan.child.3@ == child_id@
+    );
+}
+
+pub fn check_conversation_authority_row(observed: Option<u16>) {
+    use cma_gateway::binding_fence_rules::conversation_authority_row;
+    let actual = conversation_authority_row(observed, 13u8);
+    let ghost expected = match observed { Some(row) => Ok(row), None => Err(13u8) };
+    let retained = conversation_authority_row(Some(17u16), 13u8);
+    let missing = conversation_authority_row(None::<u16>, 13u8);
+    assert( // checks conversation_authority_row_rule with binding_fence_cases::check_conversation_authority_row in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+        actual == expected && retained == Ok(17u16) && missing == Err(13u8)
+    );
+}
+
 }

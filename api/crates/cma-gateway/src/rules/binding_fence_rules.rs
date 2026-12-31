@@ -712,3 +712,34 @@ pub fn association_parent<T>(parent: Option<T>) -> Result<T, &'static str> {
         None => Err("provider association parent is missing"),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ConversationAuthorityRead<'a> {
+    pub parent: (&'static str, &'a str, u64),
+    pub child: (&'static str, &'a str, u64, &'a str),
+}
+
+/// A submitted authority fences its exact parent and reads its original child address.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures conversation_authority_read_rule(parent, child, plan),
+))]
+pub fn conversation_authority_read<'a>(
+    parent: (&'a str, u64),
+    child: (&'a str, u64, &'a str),
+) -> ConversationAuthorityRead<'a> {
+    let (binding, generation, conversation) = conversation_address(child.0, child.1, child.2);
+    ConversationAuthorityRead {
+        parent: ("_id", parent.0, parent.1),
+        child: ("_id", binding, generation, conversation),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures conversation_authority_row_rule(observed, missing, result),
+))]
+pub fn conversation_authority_row<T, E>(observed: Option<T>, missing: E) -> Result<T, E> {
+    match observed {
+        Some(row) => Ok(row),
+        None => Err(missing),
+    }
+}

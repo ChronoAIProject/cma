@@ -4,7 +4,9 @@ use crate::binding_documents::parent_fence_documents;
 use crate::rules::binding_bson_rules::{
     command_association_lookup, command_binding_lookup, command_retry_authority,
 };
-use crate::rules::binding_fence_rules::binding_authority_start;
+use crate::rules::binding_fence_rules::{
+    binding_authority_start, conversation_authority_read, conversation_authority_row,
+};
 use layer2_core::sandbox::{
     agent_io::{AgentCommandEnvelope, CommandReservation},
     binding::{
@@ -158,7 +160,7 @@ impl<'a> BindingFenceStore<'a> {
         Ok(command_retry_authority(proof, admitted.is_ok()))
     }
 
-    // Proof open — Prove the fence filter, matched-count refusal and same-session parent and child observations.
+    // Proof open — The Gateway read plan and absent-row refusal are factored. The Layer 2 retained record comparison needs its exact lower rule.
     pub async fn conversation_authority(
         &self,
         proof: Option<&BindingConversationAuthority>,
@@ -168,28 +170,37 @@ impl<'a> BindingFenceStore<'a> {
     ) -> Result<(), FenceError> {
         let Some(proof) = proof else { return Ok(()) };
         require_unique_index(self.associations_verified)?;
+        let plan = conversation_authority_read(
+            (&proof.binding.binding_id, proof.binding.revision),
+            (
+                &proof.conversation.binding_id,
+                proof.conversation.generation,
+                &proof.conversation.conversation_id,
+            ),
+        );
         // Conversation CAS, retirement and key replacement all write this
         // parent, making the observation serializable with the command effect.
-        self.fence_parent(&proof.binding.binding_id, proof.binding.revision, session)
+        self.fence_parent(plan.parent.1, plan.parent.2, session)
             .await?;
         let binding = self
             .records
-            .find_one(doc! {"_id": &proof.binding.binding_id})
+            .find_one(doc! {(plan.parent.0): plan.parent.1})
             .session(&mut *session)
             .await?
             .map(read_binding)
-            .transpose()?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let key =
-            layer2_core::sandbox::binding::store::conversation_storage_key(&proof.conversation);
+            .transpose()?;
+        let binding = conversation_authority_row(binding, SandboxStoreError::Conflict)?;
+        let key = layer2_core::sandbox::binding::store::conversation_storage_key_for(
+            plan.child.1, plan.child.2, plan.child.3,
+        );
         let conversation = self
             .conversations
-            .find_one(doc! {"_id": key})
+            .find_one(doc! {(plan.child.0): key})
             .session(&mut *session)
             .await?
             .map(read_conversation)
-            .transpose()?
-            .ok_or(SandboxStoreError::Conflict)?;
+            .transpose()?;
+        let conversation = conversation_authority_row(conversation, SandboxStoreError::Conflict)?;
         proof.require_current(&binding, &conversation)?;
         Ok(())
     }

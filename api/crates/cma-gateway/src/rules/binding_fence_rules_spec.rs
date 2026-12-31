@@ -328,4 +328,21 @@ pub open spec fn association_parent_rule<T>(parent: Option<T>, result: Result<T,
     }
 }
 
+pub open spec fn conversation_authority_read_rule(
+    parent: (&str, u64), child: (&str, u64, &str), plan: ConversationAuthorityRead,
+) -> bool {
+    plan.parent.0@ == "_id"@ && plan.parent.1@ == parent.0@ && plan.parent.2 == parent.1
+        && plan.child.0@ == "_id"@ && plan.child.1@ == child.0@
+        && plan.child.2 == child.1 && plan.child.3@ == child.2@
+}
+
+pub open spec fn conversation_authority_row_rule<T, E>(
+    observed: Option<T>, missing: E, result: Result<T, E>,
+) -> bool {
+    match observed {
+        Some(row) => result == Ok(row),
+        None => result == Err(missing),
+    }
+}
+
 }
