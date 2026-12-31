@@ -120,6 +120,11 @@ items = [
     "client_options::configure_application_pool",
     "client_options::configure_readiness_pool",
     "client_options::application_pool_limits",
+    "client_options::ReadinessPoolSettings",
+    "client_options::ReadinessPoolSettings::database",
+    "client_options::ReadinessPoolSettings::maximum",
+    "client_options::ReadinessPoolSettings::minimum",
+    "client_options::readiness_pool_settings",
 ]
 
 [[package.metadata.cma.does]]

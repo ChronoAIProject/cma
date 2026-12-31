@@ -971,12 +971,17 @@ fn driver_pool_preserves_explicit_sizes() {
             (Some(expected.0), Some(expected.1))
         );
         assert_eq!(options.default_database.as_deref(), Some("app"));
-        configure_readiness_pool(&mut options, "readiness");
-        assert_eq!(
-            (options.max_pool_size, options.min_pool_size),
-            (Some(1), Some(0))
-        );
-        assert_eq!(options.default_database.as_deref(), Some("readiness"));
+        let timeout = Duration::from_secs(7);
+        options.server_selection_timeout = Some(timeout);
+        for database in ["readiness", "another_readiness_database"] {
+            configure_readiness_pool(&mut options, database);
+            assert_eq!(
+                (options.max_pool_size, options.min_pool_size),
+                (Some(1), Some(0))
+            );
+            assert_eq!(options.default_database.as_deref(), Some(database));
+            assert_eq!(options.server_selection_timeout, Some(timeout));
+        }
     }
 }
 

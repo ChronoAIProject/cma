@@ -1,6 +1,6 @@
 use cma_kit_mongo::lease_field_allowed;
 use cma_kit_mongo::{
-    client_options::application_pool_limits,
+    client_options::{application_pool_limits, readiness_pool_settings},
     diagnostics::follow_window_contains,
     isolation::exact_database_scope,
     migrations::{checksum_matches, next_fence_matches},
@@ -84,6 +84,11 @@ pub fn check_application_pool() {
     let small = application_pool_limits(Some(12), None);
     let explicit = application_pool_limits(Some(4), Some(9));
     assert(defaults == (64u32, 24u32) && small == (12u32, 12u32) && explicit == (4u32, 9u32)); // checks application_pool_rule as driver-pool with check_application_pool in migration_contract::driver_pool_preserves_explicit_sizes
+}
+
+pub fn check_readiness_pool(database: &str) {
+    let settings = readiness_pool_settings(database);
+    assert(settings.database@ == database@ && settings.maximum == 1 && settings.minimum == 0); // checks readiness_pool_rule as readiness-pool with check_readiness_pool in migration_contract::driver_pool_preserves_explicit_sizes
 }
 
 pub fn check_duration_bucket() {

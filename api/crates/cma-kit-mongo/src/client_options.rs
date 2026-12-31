@@ -25,9 +25,27 @@ pub fn application_pool_limits(maximum: Option<u32>, minimum: Option<u32>) -> (u
     (maximum, minimum)
 }
 
-// formal: blocked — Set the caller's database and fixed pool sizes on driver options. | migration_contract::driver_pool_preserves_explicit_sizes
+// formal: core — Apply the exact readiness database and pool sizes. | MongoDB options | Copy the checked database and sizes into the driver options. | client_options::readiness_pool_settings
 pub fn configure_readiness_pool(options: &mut ClientOptions, database: &str) {
-    options.default_database = Some(database.to_owned());
-    options.max_pool_size = Some(1);
-    options.min_pool_size = Some(0);
+    let settings = readiness_pool_settings(database);
+    options.default_database = Some(settings.database.to_owned());
+    options.max_pool_size = Some(settings.maximum);
+    options.min_pool_size = Some(settings.minimum);
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReadinessPoolSettings<'a> {
+    pub database: &'a str,
+    pub maximum: u32,
+    pub minimum: u32,
+}
+
+/// Rule — Use the caller's database, with one maximum connection and zero minimum.
+#[cfg_attr(verus_keep_ghost, verus_spec(settings => ensures readiness_pool_rule(database, settings)))]
+pub fn readiness_pool_settings(database: &str) -> ReadinessPoolSettings<'_> {
+    ReadinessPoolSettings {
+        database,
+        maximum: 1,
+        minimum: 0,
+    }
 }

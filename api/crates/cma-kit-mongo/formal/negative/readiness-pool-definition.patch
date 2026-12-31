@@ -1,0 +1,5 @@
+--- a/src/client_options_spec.rs
++++ b/src/client_options_spec.rs
+@@ -13,1 +13,1 @@
+-    settings.database@ == database@ && settings.maximum == 1 && settings.minimum == 0
++    settings.maximum == 1 && settings.minimum == 0
