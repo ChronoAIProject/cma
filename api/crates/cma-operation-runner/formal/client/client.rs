@@ -728,6 +728,8 @@ include!("workspace_client.rs");
 include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
+#[path = "workspace_parent_client.rs"]
+mod workspace_parent_client;
 
 include!("agent_create_end_client.rs");
 include!("fenced_timeout_client.rs");
