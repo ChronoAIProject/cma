@@ -38,6 +38,18 @@ fn equivalent(value: &Value, pool: &Arc<Semaphore>) {
 }
 
 #[test]
+fn isolated_process_pool_shares_the_original_eight_mib_allowance() {
+    const TEST: &str = "hosted::observation_retention::tests::isolated_process_pool_shares_the_original_eight_mib_allowance";
+    if crate::allocation_probe::deallocation::isolated(TEST) {
+        return;
+    }
+    let first = process_pool();
+    let second = process_pool();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(first.available_permits(), 8_388_608);
+}
+
+#[test]
 fn borrowed_selection_preserves_metadata_usage_and_malformed_extension_behavior() {
     let pool = Arc::new(Semaphore::new(PROCESS_BYTES));
     for fields in [
