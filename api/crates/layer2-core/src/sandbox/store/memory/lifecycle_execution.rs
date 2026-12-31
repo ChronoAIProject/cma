@@ -111,7 +111,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
 impl InMemorySandboxStore {
     /// Restore only the Agents parked by this Pause, after its current owner
     /// has closed Suspend dispatch and confirmed the original runtime ready.
-    // formal: open — Bind the exact rollback marker, parked cohort and live custody to this atomic store write.
+    // formal: core — Check proof and lease, classify replay or stage, bind the original cause and cohort, then swap after the current lease check. | sandbox::store::pause_marker::pause_rollback_publication_source
     pub fn publish_retained_pause_cancellation(
         &self,
         ctx: &OperationContext,
@@ -119,6 +119,11 @@ impl InMemorySandboxStore {
         cause: RollbackCause,
         at: &str,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
+        use super::super::pause_marker::{
+            pause_rollback_cause_matches, pause_rollback_cohort_matches,
+            pause_rollback_publication_source, PauseRollbackPublicationSource,
+        };
+
         if ctx.lease.op_kind != MajorOpKind::PauseSandbox
             || !cause.applies_to(ctx)
             || !proof.matches(ctx)
@@ -132,21 +137,30 @@ impl InMemorySandboxStore {
         let Some(lease) = current.operation_lease() else {
             return Ok(Confirmed::Superseded);
         };
-        if lease.op_fence > ctx.lease.op_fence {
+        let source =
+            pause_rollback_publication_source(current.status, lease.op_fence, ctx.lease.op_fence);
+        if source == PauseRollbackPublicationSource::StaleFence {
             return Ok(Confirmed::StaleFence);
         }
         if !lease.renews(&ctx.lease) {
             return Ok(Confirmed::Superseded);
         }
-        if current.status == SandboxStatus::Active
-            && state
-                .pause_rollback_results
-                .get(&current.id)
-                .is_some_and(|(committed, reason)| {
-                    *reason == cause && committed.renews_receiver_operation(ctx)
-                })
-        {
-            return Ok(Confirmed::Replayed(()));
+        if source == PauseRollbackPublicationSource::Replay {
+            return Ok(
+                if state.pause_rollback_results.get(&current.id).is_some_and(
+                    |(committed, reason)| {
+                        pause_rollback_cause_matches(Some(*reason), cause)
+                            && committed.renews_receiver_operation(ctx)
+                    },
+                ) {
+                    Confirmed::Replayed(())
+                } else {
+                    Confirmed::Superseded
+                },
+            );
+        }
+        if source == PauseRollbackPublicationSource::Superseded {
+            return Ok(Confirmed::Superseded);
         }
         let Some(authority) = state.pause_authority.get(&current.id) else {
             return Ok(Confirmed::Superseded);
@@ -156,8 +170,7 @@ impl InMemorySandboxStore {
         };
         let mut observed = authority.context.clone();
         observed.lease = lease.clone();
-        if current.status != SandboxStatus::Pausing
-            || authority.cause != Some(cause)
+        if !pause_rollback_cause_matches(authority.cause, cause)
             || !observed.renews_receiver_operation(ctx)
         {
             return Ok(Confirmed::Superseded);
@@ -166,8 +179,10 @@ impl InMemorySandboxStore {
             .pause_parking
             .get(&current.id)
             .filter(|parking| {
-                parking.operation_id == lease.op_id
-                    && parking.originating_fence == lease.originating_fence()
+                pause_rollback_cohort_matches(
+                    (parking.operation_id.as_str(), parking.originating_fence),
+                    (lease.op_id.as_str(), lease.originating_fence()),
+                )
             })
             .ok_or(SandboxStoreError::Conflict)?;
         current

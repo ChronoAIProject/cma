@@ -1,3 +1,8 @@
+use cma_sandbox_domain::status::SandboxStatus as PausePublicationStatus;
+use layer2_core::sandbox::store::pause_marker::{
+    pause_rollback_cause_matches, pause_rollback_cohort_matches, pause_rollback_publication_source,
+    PauseRollbackPublicationSource,
+};
 use cma_operation_runner::fenced_timeout::RollbackCause;
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::pause_marker::{install_pause_marker, pause_cancellation_cause, pause_cancellation_for_leases, pause_marker, pause_stored_marker, PauseMarker};
@@ -84,6 +89,42 @@ pub fn check_pause_marker_write() {
     install_pause_marker(&mut phase, &mut cause, RollbackCause::Deadline);
     assert(cause == Some(RollbackCause::Deadline)); // checks pause_marker_write_result with check_pause_marker_write in pause_marker_write_sets_phase_and_the_selected_cause
     assert(phase is FencingRollback);
+}
+
+pub fn check_pause_rollback_publication_source(status: PausePublicationStatus, stored: u64, requested: u64) {
+    let source = pause_rollback_publication_source(status, stored, requested);
+    let newer = pause_rollback_publication_source(PausePublicationStatus::Active, 8, 7);
+    let equal = pause_rollback_publication_source(PausePublicationStatus::Active, 7, 7);
+    let earlier = pause_rollback_publication_source(PausePublicationStatus::Pausing, 6, 7);
+    let unrelated = pause_rollback_publication_source(PausePublicationStatus::Paused, 7, 7);
+    let ghost exact = match source {
+        PauseRollbackPublicationSource::StaleFence => stored > requested,
+        PauseRollbackPublicationSource::Superseded => stored <= requested && status != PausePublicationStatus::Active && status != PausePublicationStatus::Pausing,
+        PauseRollbackPublicationSource::Replay => stored <= requested && status == PausePublicationStatus::Active,
+        PauseRollbackPublicationSource::Stage => stored <= requested && status == PausePublicationStatus::Pausing,
+    };
+    assert(exact && newer == PauseRollbackPublicationSource::StaleFence && equal == PauseRollbackPublicationSource::Replay && earlier == PauseRollbackPublicationSource::Stage && unrelated == PauseRollbackPublicationSource::Superseded); // checks pause_rollback_publication_source_rule with check_pause_rollback_publication_source in rollback_publication_requires_the_exact_cause_and_original_cohort
+}
+
+pub fn check_pause_rollback_cause(recorded: Option<RollbackCause>, expected: RollbackCause) {
+    let observed = pause_rollback_cause_matches(recorded, expected);
+    let exact = pause_rollback_cause_matches(Some(RollbackCause::Deadline), RollbackCause::Deadline);
+    let different = pause_rollback_cause_matches(Some(RollbackCause::Deadline), RollbackCause::EffectRefused);
+    let missing = pause_rollback_cause_matches(None, RollbackCause::Deadline);
+    assert(observed == (recorded == Some(expected)) && exact && !different && !missing); // checks pause_rollback_cause_matches_rule with check_pause_rollback_cause in rollback_publication_requires_the_exact_cause_and_original_cohort
+}
+
+pub fn check_pause_rollback_cohort(recorded: (&str, u64), current: (&str, u64)) {
+    proof {
+        reveal_strlit("pause");
+        reveal_strlit("other");
+    }
+    let observed = pause_rollback_cohort_matches(recorded, current);
+    let exact = pause_rollback_cohort_matches(("pause", 4), ("pause", 4));
+    let other_operation = pause_rollback_cohort_matches(("other", 4), ("pause", 4));
+    let other_fence = pause_rollback_cohort_matches(("pause", 5), ("pause", 4));
+    let ghost exact_pair = recorded.0@ == current.0@ && recorded.1 == current.1;
+    assert(observed == exact_pair && exact && !other_operation && !other_fence); // checks pause_rollback_cohort_matches_rule with check_pause_rollback_cohort in rollback_publication_requires_the_exact_cause_and_original_cohort
 }
 
 } // verus!

@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn pause_rollback_cause_matches_rule(recorded: Option<RollbackCause>, requested: RollbackCause, result: bool) -> bool {
+-    result == (recorded == Some(requested))
++    result ==> recorded == Some(requested)
+ }

@@ -2,6 +2,25 @@ vstd::prelude::verus! {
 
 use cma_sandbox_domain::lease::lease_facts;
 
+pub open spec fn pause_rollback_publication_source_rule(
+    status: SandboxStatus, stored: u64, requested: u64, source: PauseRollbackPublicationSource,
+) -> bool {
+    match source {
+        PauseRollbackPublicationSource::StaleFence => stored > requested,
+        PauseRollbackPublicationSource::Superseded => stored <= requested && status != SandboxStatus::Active && status != SandboxStatus::Pausing,
+        PauseRollbackPublicationSource::Replay => stored <= requested && status == SandboxStatus::Active,
+        PauseRollbackPublicationSource::Stage => stored <= requested && status == SandboxStatus::Pausing,
+    }
+}
+
+pub open spec fn pause_rollback_cause_matches_rule(recorded: Option<RollbackCause>, requested: RollbackCause, result: bool) -> bool {
+    result == (recorded == Some(requested))
+}
+
+pub open spec fn pause_rollback_cohort_matches_rule(recorded: (&str, u64), current: (&str, u64), result: bool) -> bool {
+    result == ((recorded.0@, recorded.1) == (current.0@, current.1))
+}
+
 pub open spec fn pause_cause(cause: RollbackCause) -> bool {
     cause is Deadline || cause is EffectRefused
 }

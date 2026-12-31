@@ -86,3 +86,42 @@ fn pause_cohort_uses_only_newly_parked_agents() {
         PauseCohortAgent::FenceOverflow
     );
 }
+
+#[test]
+fn rollback_publication_requires_the_exact_cause_and_original_cohort() {
+    use cma_operation_runner::fenced_timeout::RollbackCause;
+    use cma_sandbox_domain::status::SandboxStatus;
+    use layer2_core::sandbox::store::pause_marker::{
+        pause_rollback_cause_matches, pause_rollback_cohort_matches,
+        pause_rollback_publication_source, PauseRollbackPublicationSource,
+    };
+
+    assert_eq!(
+        pause_rollback_publication_source(SandboxStatus::Active, 8, 7),
+        PauseRollbackPublicationSource::StaleFence
+    );
+    assert_eq!(
+        pause_rollback_publication_source(SandboxStatus::Active, 7, 7),
+        PauseRollbackPublicationSource::Replay
+    );
+    assert_eq!(
+        pause_rollback_publication_source(SandboxStatus::Pausing, 6, 7),
+        PauseRollbackPublicationSource::Stage
+    );
+    assert_eq!(
+        pause_rollback_publication_source(SandboxStatus::Paused, 7, 7),
+        PauseRollbackPublicationSource::Superseded
+    );
+    assert!(pause_rollback_cause_matches(
+        Some(RollbackCause::Deadline),
+        RollbackCause::Deadline
+    ));
+    assert!(!pause_rollback_cause_matches(
+        Some(RollbackCause::Deadline),
+        RollbackCause::EffectRefused
+    ));
+    assert!(!pause_rollback_cause_matches(None, RollbackCause::Deadline));
+    assert!(pause_rollback_cohort_matches(("pause", 4), ("pause", 4)));
+    assert!(!pause_rollback_cohort_matches(("other", 4), ("pause", 4)));
+    assert!(!pause_rollback_cohort_matches(("pause", 5), ("pause", 4)));
+}

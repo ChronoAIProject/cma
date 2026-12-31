@@ -14875,6 +14875,14 @@ check = "exports"
 text = "Match the actual Agent journal tail and reserve its next sequence for Pause parking and restoration."
 items = [
     "sandbox::store::pause_authority::valid_pause_claim_member",
+    "sandbox::store::pause_marker::pause_rollback_publication_source",
+    "sandbox::store::pause_marker::pause_rollback_cause_matches",
+    "sandbox::store::pause_marker::pause_rollback_cohort_matches",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::StaleFence",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Superseded",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Replay",
+    "sandbox::store::pause_marker::PauseRollbackPublicationSource::Stage",
     "sandbox::store::pause_fences::pause_cohort_starts",
     "sandbox::store::pause_fences::pause_cohort_agent",
     "sandbox::store::pause_fences::PauseCohortAgent",

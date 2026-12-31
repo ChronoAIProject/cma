@@ -503,6 +503,34 @@ async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once
         Ok(Confirmed::Superseded)
     );
 
+    let original_parking = store.lock().pause_parking[&parent.id].clone();
+    let mut foreign_operation = original_parking.clone();
+    foreign_operation.operation_id = "foreign-pause".into();
+    let mut foreign_origin = original_parking.clone();
+    foreign_origin.originating_fence = current.lease.op_fence;
+    for foreign in [foreign_operation, foreign_origin] {
+        store
+            .lock()
+            .pause_parking
+            .insert(parent.id.clone(), foreign);
+        assert_eq!(
+            store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+            Err(SandboxStoreError::Conflict),
+        );
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+            event_before
+        );
+        assert_eq!(
+            store.get_sandbox(&parent.id).await.unwrap().unwrap().status,
+            SandboxStatus::Pausing
+        );
+    }
+    store
+        .lock()
+        .pause_parking
+        .insert(parent.id.clone(), original_parking);
+
     let [ready, displaced, already_paused] = &mut children;
     let parked = store.get_agent(&ready.id).await.unwrap().unwrap();
     *displaced = store.get_agent(&displaced.id).await.unwrap().unwrap();
@@ -521,7 +549,12 @@ async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once
     let parent_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     {
         let mut state = store.lock();
-        state.agents.get_mut(&ready.id).unwrap().conversation.last_seq += 1;
+        state
+            .agents
+            .get_mut(&ready.id)
+            .unwrap()
+            .conversation
+            .last_seq += 1;
     }
     assert_eq!(
         store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),

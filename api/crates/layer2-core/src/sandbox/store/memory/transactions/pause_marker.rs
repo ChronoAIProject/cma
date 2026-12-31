@@ -1,5 +1,8 @@
 use cma_operation_runner::fenced_timeout::RollbackCause;
-use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, OpExecPhase},
+    status::SandboxStatus,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -14,6 +17,50 @@ pub enum PauseMarker {
     CorruptCause,
     Replay(RollbackCause),
     Install(RollbackCause),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseRollbackPublicationSource {
+    StaleFence,
+    Superseded,
+    Replay,
+    Stage,
+}
+
+/// Rule — A newer stored fence wins over status. Otherwise only Active can replay and Pausing can stage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_rollback_publication_source_rule(status, stored_fence, request_fence, result)))]
+pub fn pause_rollback_publication_source(
+    status: SandboxStatus,
+    stored_fence: u64,
+    request_fence: u64,
+) -> PauseRollbackPublicationSource {
+    if stored_fence > request_fence {
+        return PauseRollbackPublicationSource::StaleFence;
+    }
+    match status {
+        SandboxStatus::Active => PauseRollbackPublicationSource::Replay,
+        SandboxStatus::Pausing => PauseRollbackPublicationSource::Stage,
+        _ => PauseRollbackPublicationSource::Superseded,
+    }
+}
+
+/// Rule — Publication can only use the cause recorded by the original rollback marker or receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_rollback_cause_matches_rule(recorded, requested, result)))]
+pub fn pause_rollback_cause_matches(
+    recorded: Option<RollbackCause>,
+    requested: RollbackCause,
+) -> bool {
+    match recorded {
+        Some(cause) => cause as u8 == requested as u8,
+        None => false,
+    }
+}
+
+/// Rule — The retained cohort belongs only to this operation and its original admitted fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_rollback_cohort_matches_rule(recorded, current, result)))]
+pub fn pause_rollback_cohort_matches(recorded: (&str, u64), current: (&str, u64)) -> bool {
+    recorded.0 == current.0 && recorded.1 == current.1
 }
 
 /// Replay the first Pause cause or mark rollback under the current write lease.
