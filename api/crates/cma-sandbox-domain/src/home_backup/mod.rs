@@ -1,5 +1,6 @@
 //! Provider-neutral Home Backup scheduling, retention, and catalog records.
 
+mod clock_value;
 mod deletion;
 mod model;
 mod orphan;

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -298,3 +298,3 @@
+         if self.last_ready_at.is_some() != self.last_ready_backup_id.is_some() {
+-            return Err(HomeBackupError::Invalid("incomplete latest ready point"));
++            return Ok(());
+         }

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -293,3 +293,3 @@
+     } else if (failed && backup.failure is None) || (!reasons_allowed && backup.failure is Some) {
+-        result == Err(HomeBackupError::Invalid("failure state and reason disagree"))
++        result == Err(HomeBackupError::Invalid("failure state and reason disagree")) || result == Ok(())
+     } else if !ready && backup.restore_pins != 0 {

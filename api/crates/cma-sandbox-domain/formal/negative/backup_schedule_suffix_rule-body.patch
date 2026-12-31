@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -319,3 +319,3 @@
+         {
+-            return Err(HomeBackupError::Invalid("closed schedule retains capture authority"));
++            return Ok(());
+         }

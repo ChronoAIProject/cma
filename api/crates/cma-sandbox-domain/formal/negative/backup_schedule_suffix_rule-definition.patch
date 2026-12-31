@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -261,3 +261,3 @@
+             },
+-        None => backup_schedule_closed_result(schedule, result),
++        None => backup_schedule_closed_result(schedule, result) || result == Ok(()),
+     }
