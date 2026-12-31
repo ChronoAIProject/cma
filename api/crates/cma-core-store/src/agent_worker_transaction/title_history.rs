@@ -15,9 +15,12 @@ use crate::{
     startup_open::matches_new_skill_pin,
 };
 use cma_kit_mongo::record_bson;
-use layer2_core::sandbox::{
-    store::{AgentStartupClaim, MAX_PAGE_SIZE},
-    Agent, AgentLogEntry, AgentLogKind, AgentTitleSource, ResolvedAgentSkill, SkillRef,
+use layer2_core::{
+    profiles::SkillRef,
+    sandbox::{
+        store::{AgentStartupClaim, MAX_PAGE_SIZE},
+        Agent, AgentLogEntry, AgentLogKind, AgentTitleSource, ResolvedAgentSkill,
+    },
 };
 use mongodb::{bson::Document, ClientSession};
 
