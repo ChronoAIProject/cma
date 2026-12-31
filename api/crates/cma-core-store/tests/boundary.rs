@@ -839,3 +839,6 @@ mod recovery_settlement_quota;
 
 #[path = "boundary/recovery_settlement_claim.rs"]
 mod recovery_settlement_claim;
+
+#[path = "boundary/recovery_accepted_owner.rs"]
+mod recovery_accepted_owner;
