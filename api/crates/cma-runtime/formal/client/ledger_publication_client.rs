@@ -1,5 +1,6 @@
 use cma_runtime::ledger_publication::{
-    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
+    publication_consumption, publication_digest,
     publication_entry, publication_layout, PublicationBarrier, PublicationStep,
 };
 use cma_runtime::enforcement::same_bytes;
@@ -59,6 +60,23 @@ pub fn check_publication_digest() {
     let prefix = publication_digest(Some(&[1, 2]), Some(&[1]));
     let missing = publication_digest(Some(&[1, 2]), None);
     assert(historical && exact && !prefix && !missing); // checks publication_digest_rule with ledger_publication_client::check_publication_digest in ledger_publication::retained_digest_requires_exact_readback
+}
+
+pub fn check_conversion_recovery() {
+    let pending = conversion_recovery(false, true, true, 1u8, 2, 3, &[1], &[2]);
+    let stable = conversion_recovery(true, false, true, 1u8, 2, 3, &[2], &[2]);
+    let duplicate = conversion_recovery(true, true, true, 1u8, 2, 3, &[1], &[2]);
+    assert(pending is VerifyPredecessor && pending->VerifyPredecessor_0.source == 3
+        && pending->VerifyPredecessor_0.target == 2
+        && pending->VerifyPredecessor_0.retire_source_to == Some(1)
+        && pending->VerifyPredecessor_0.publish_target_to == Some(3)
+        && stable is InspectTemporary && duplicate is Hold); // checks conversion_recovery_rule with ledger_publication_client::check_conversion_recovery in ledger_publication::conversion_recovers_only_the_three_original_layouts
+}
+
+pub fn check_conversion_intent_paths() {
+    let vacant = conversion_intent_paths(false, 5u8, 7u8);
+    let occupied = conversion_intent_paths(true, 5u8, 7u8);
+    assert(vacant == Some((5u8, 7u8)) && occupied.is_none()); // checks conversion_intent_paths_rule with ledger_publication_client::check_conversion_intent_paths in ledger_publication::published_conversion_intent_cannot_be_replaced
 }
 
 }

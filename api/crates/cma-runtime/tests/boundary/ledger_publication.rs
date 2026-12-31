@@ -1,7 +1,7 @@
 use cma_runtime::ledger_publication::{
-    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
-    publication_entry, publication_layout, ConversionManifestStep, PublicationBarrier,
-    PublicationStep,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
+    publication_consumption, publication_digest, publication_entry, publication_layout,
+    ConversionManifestStep, ConversionRecovery, PublicationBarrier, PublicationStep,
 };
 
 #[test]
@@ -93,4 +93,58 @@ fn retained_digest_requires_exact_readback() {
     assert!(!publication_digest(Some(b"digest"), Some(b"diges")));
     assert!(!publication_digest(Some(b"digest"), Some(b"foobar")));
     assert!(!publication_digest(Some(b"digest"), None));
+}
+
+#[test]
+fn conversion_recovers_only_the_three_original_layouts() {
+    use ConversionRecovery::{Hold, InspectTemporary, VerifyPredecessor};
+    for retired in [false, true] {
+        for staged in [false, true] {
+            for live in [false, true] {
+                for committed in [false, true] {
+                    let manifest: &[u8] = if committed { b"target" } else { b"source" };
+                    let plan = conversion_recovery(
+                        retired, staged, live, "old", "stage", "live", manifest, b"target",
+                    );
+                    match (retired, staged, live, committed, plan) {
+                        (false, true, true, false, VerifyPredecessor(paths)) => {
+                            assert_eq!((paths.source, paths.target), ("live", "stage"));
+                            assert_eq!(paths.retire_source_to, Some("old"));
+                            assert_eq!(paths.publish_target_to, Some("live"));
+                        }
+                        (true, true, false, false, VerifyPredecessor(paths)) => {
+                            assert_eq!((paths.source, paths.target), ("old", "stage"));
+                            assert_eq!(paths.retire_source_to, None);
+                            assert_eq!(paths.publish_target_to, Some("live"));
+                        }
+                        (true, false, true, false, VerifyPredecessor(paths)) => {
+                            assert_eq!((paths.source, paths.target), ("old", "live"));
+                            assert_eq!(paths.retire_source_to, None);
+                            assert_eq!(paths.publish_target_to, None);
+                        }
+                        (true, false, true, true, InspectTemporary { source, target }) => {
+                            assert_eq!((source, target), ("old", "live"));
+                        }
+                        (true, false, true, _, _)
+                        | (false, true, true, false, _)
+                        | (true, true, false, false, _) => panic!("required recovery plan refused"),
+                        (_, _, _, _, Hold) => {}
+                        _ => panic!("inconsistent conversion layout admitted"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn published_conversion_intent_cannot_be_replaced() {
+    assert_eq!(
+        conversion_intent_paths(true, "temporary", "published"),
+        None
+    );
+    assert_eq!(
+        conversion_intent_paths(false, "temporary", "published"),
+        Some(("temporary", "published")),
+    );
 }

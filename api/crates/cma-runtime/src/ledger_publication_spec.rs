@@ -49,4 +49,34 @@ pub open spec fn publication_digest_rule(retained: Option<&[u8]>, observed: Opti
         && same_bytes(retained.unwrap()@, observed.unwrap()@))
 }
 
+pub open spec fn conversion_recovery_rule<Path>(
+    retired: bool, staged: bool, live: bool, old_path: Path, stage_path: Path, live_path: Path,
+    manifest: Seq<u8>, target: Seq<u8>, plan: ConversionRecovery<Path>,
+) -> bool {
+    let committed = same_bytes(manifest, target);
+    let stable = retired && !staged && live;
+    let before_predecessor_rename = !retired && staged && live;
+    let before_target_rename = retired && staged && !live;
+    let pending = !committed && (stable || before_predecessor_rename || before_target_rename);
+    &&& (plan is InspectTemporary <==> committed && stable)
+    &&& (plan is VerifyPredecessor <==> pending)
+    &&& (plan is Hold <==> !(committed && stable) && !pending)
+    &&& (plan is InspectTemporary ==> plan->InspectTemporary_source == old_path
+        && plan->InspectTemporary_target == live_path)
+    &&& (plan is VerifyPredecessor ==> {
+        let paths = plan->VerifyPredecessor_0;
+        &&& (retired ==> paths.source == old_path && paths.retire_source_to.is_none())
+        &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(old_path))
+        &&& (staged ==> paths.target == stage_path && paths.publish_target_to == Some(live_path))
+        &&& (!staged ==> paths.target == live_path && paths.publish_target_to.is_none())
+    })
+}
+
+pub open spec fn conversion_intent_paths_rule<Path>(
+    published: bool, temporary: Path, destination: Path, paths: Option<(Path, Path)>,
+) -> bool {
+    &&& (paths.is_none() <==> published)
+    &&& (paths.is_some() ==> paths.unwrap() == (temporary, destination))
+}
+
 }

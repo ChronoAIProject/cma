@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -179,3 +179,3 @@
+         target: if staged { stage_path } else { live_path },
+-        retire_source_to: if retired { None } else { Some(old_path) },
++        retire_source_to: if retired { None } else { Some(live_path) },
+         publish_target_to: if staged { Some(live_path) } else { None },

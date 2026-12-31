@@ -74,6 +74,20 @@ items = [
     "ledger_publication::PublicationBarrier::AwaitPublication",
     "ledger_publication::publication_barrier",
     "ledger_publication::publication_digest",
+    "ledger_publication::ConversionDatabases",
+    "ledger_publication::ConversionDatabases::source",
+    "ledger_publication::ConversionDatabases::target",
+    "ledger_publication::ConversionDatabases::retire_source_to",
+    "ledger_publication::ConversionDatabases::publish_target_to",
+    "ledger_publication::ConversionRecovery",
+    "ledger_publication::ConversionRecovery::Hold",
+    "ledger_publication::ConversionRecovery::InspectTemporary",
+    "ledger_publication::ConversionRecovery::InspectTemporary::source",
+    "ledger_publication::ConversionRecovery::InspectTemporary::target",
+    "ledger_publication::ConversionRecovery::VerifyPredecessor",
+    "ledger_publication::ConversionRecovery::VerifyPredecessor::0",
+    "ledger_publication::conversion_recovery",
+    "ledger_publication::conversion_intent_paths",
 ]
 
 [[package.metadata.cma.does]]

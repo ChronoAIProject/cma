@@ -1,0 +1,7 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -77,3 +77,3 @@
+ ) -> bool {
+-    &&& (paths.is_none() <==> published)
++    &&& paths.is_some()
+     &&& (paths.is_some() ==> paths.unwrap() == (temporary, destination))

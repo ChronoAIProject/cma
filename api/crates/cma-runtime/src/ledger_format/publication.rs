@@ -7,8 +7,9 @@ use cma_runtime::ledger_descriptor::{
     exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
 };
 use cma_runtime::ledger_publication::{
-    conversion_manifest, publication_barrier, publication_consumption, publication_digest,
-    publication_entry, publication_layout, ConversionManifestStep, PublicationBarrier,
+    conversion_intent_paths, conversion_manifest, conversion_recovery, publication_barrier,
+    publication_consumption, publication_digest, publication_entry, publication_layout,
+    ConversionDatabases, ConversionManifestStep, ConversionRecovery, PublicationBarrier,
     PublicationStep,
 };
 
@@ -340,9 +341,9 @@ pub(super) fn write_conversion_intent(
 ) -> Result<()> {
     let temporary = config.state_root.join(CONVERSION_INTENT_TEMP);
     let published = config.state_root.join(CONVERSION_INTENT);
-    if io::exists(&published)? {
-        return Err(hold_at("conversion.intent_exists"));
-    }
+    let (temporary, published) =
+        conversion_intent_paths(io::exists(&published)?, temporary, published)
+            .ok_or_else(|| hold_at("conversion.intent_exists"))?;
     if io::exists(&temporary)? {
         // A prefix of this private file never authorizes either rename. The
         // verified predecessor and freshly rebuilt stage authorize replacement.
@@ -384,24 +385,40 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
     let temporary = root.join(CONVERSION_TEMP);
     let manifest_bytes = io::read(&manifest)?;
     let target_bytes = target.bytes()?;
-    let committed = manifest_bytes == target_bytes;
-    if (!retired && (!staged || !final_present))
-        || (retired && staged == final_present)
-        || (committed && (!retired || staged || io::exists(&temporary)?))
-        || (!committed && manifest_bytes != source.bytes()?)
-    {
-        return Err(hold_at("conversion.layout"));
-    }
-    let mut source_path = if retired {
-        &old_database
-    } else {
-        &final_database
+    let (paths, publish_manifest) = match conversion_recovery(
+        retired,
+        staged,
+        final_present,
+        &old_database,
+        &staged_database,
+        &final_database,
+        &manifest_bytes,
+        &target_bytes,
+    ) {
+        ConversionRecovery::Hold => return Err(hold_at("conversion.layout")),
+        ConversionRecovery::InspectTemporary { source, target } => {
+            if io::exists(&temporary)? {
+                return Err(hold_at("conversion.layout"));
+            }
+            (
+                ConversionDatabases {
+                    source,
+                    target,
+                    retire_source_to: None,
+                    publish_target_to: None,
+                },
+                false,
+            )
+        }
+        ConversionRecovery::VerifyPredecessor(paths) => {
+            if !exact_intent_encoding(&manifest_bytes, &source.bytes()?) {
+                return Err(hold_at("conversion.layout"));
+            }
+            (paths, true)
+        }
     };
-    let mut target_path = if staged {
-        &staged_database
-    } else {
-        &final_database
-    };
+    let mut source_path = paths.source;
+    let mut target_path = paths.target;
     let inspect = |path: &Path, expected: &Descriptor| {
         crate::ledger_storage::inspect_retained(path, expected.pages, |database| {
             if !historical_generation_matches(
@@ -438,21 +455,21 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         }
         Ok(())
     };
-    if !retired {
+    if let Some(destination) = paths.retire_source_to {
         verify_paths(source_path, target_path)?;
-        conversion_rename(&final_database, &old_database)?;
-        source_path = &old_database;
+        conversion_rename(source_path, destination)?;
+        source_path = destination;
         #[cfg(test)]
         super::tests::checkpoint(root, "conversion-predecessor")?;
     }
-    if staged {
+    if let Some(destination) = paths.publish_target_to {
         verify_paths(source_path, target_path)?;
-        conversion_rename(&staged_database, &final_database)?;
-        target_path = &final_database;
+        conversion_rename(target_path, destination)?;
+        target_path = destination;
         #[cfg(test)]
         super::tests::checkpoint(root, "conversion-target")?;
     }
-    if !committed {
+    if publish_manifest {
         verify_paths(source_path, target_path)?;
         if io::exists(&temporary)? {
             let previous = io::read(&temporary)?;

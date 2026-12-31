@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -194,3 +194,3 @@
+     if published {
+-        None
++        Some((temporary, destination))
+     } else {

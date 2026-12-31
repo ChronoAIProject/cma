@@ -127,3 +127,73 @@ pub fn publication_digest(retained: Option<&[u8]>, observed: Option<&[u8]>) -> b
         (Some(_), None) => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ConversionDatabases<Path> {
+    pub source: Path,
+    pub target: Path,
+    pub retire_source_to: Option<Path>,
+    pub publish_target_to: Option<Path>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConversionRecovery<Path> {
+    Hold,
+    InspectTemporary { source: Path, target: Path },
+    VerifyPredecessor(ConversionDatabases<Path>),
+}
+
+// Rule — Select the first manifest observation and the only remaining database moves.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures conversion_recovery_rule(
+        retired, staged, live, old_path, stage_path, live_path,
+        manifest@, target@, plan,
+    ),
+))]
+pub fn conversion_recovery<Path: Copy>(
+    retired: bool,
+    staged: bool,
+    live: bool,
+    old_path: Path,
+    stage_path: Path,
+    live_path: Path,
+    manifest: &[u8],
+    target: &[u8],
+) -> ConversionRecovery<Path> {
+    if (!retired && (!staged || !live)) || (retired && staged == live) {
+        return ConversionRecovery::Hold;
+    }
+    if exact_bytes(manifest, target) {
+        return if retired && !staged {
+            ConversionRecovery::InspectTemporary {
+                source: old_path,
+                target: live_path,
+            }
+        } else {
+            ConversionRecovery::Hold
+        };
+    }
+    ConversionRecovery::VerifyPredecessor(ConversionDatabases {
+        source: if retired { old_path } else { live_path },
+        target: if staged { stage_path } else { live_path },
+        retire_source_to: if retired { None } else { Some(old_path) },
+        publish_target_to: if staged { Some(live_path) } else { None },
+    })
+}
+
+// Rule — A published conversion intent cannot be replaced by a private one.
+#[cfg_attr(verus_keep_ghost, verus_spec(paths =>
+    ensures conversion_intent_paths_rule(published, temporary, destination, paths),
+))]
+pub fn conversion_intent_paths<Path>(
+    published: bool,
+    temporary: Path,
+    destination: Path,
+) -> Option<(Path, Path)> {
+    if published {
+        None
+    } else {
+        Some((temporary, destination))
+    }
+}
