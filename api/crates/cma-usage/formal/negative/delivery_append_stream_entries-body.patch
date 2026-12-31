@@ -1,0 +1,6 @@
+--- a/src/allocated_delivery_rules.rs
++++ b/src/allocated_delivery_rules.rs
+@@ -239,1 +239,2 @@
+-    ::vstd::prelude::proof! { assert(streams@.take(index as int) =~= streams@); }
++    ::vstd::prelude::proof! { assert(streams@.take(index as int) =~= streams@); }
++    entries.pop();

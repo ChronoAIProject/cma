@@ -1,11 +1,22 @@
 //! Retained source custody and bounded projection, independent of transport.
-mod ports;
 mod completeness;
+mod ports;
 pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
-mod delivery;
+#[cfg(test)]
+mod delivery {
+    use super::*;
+    use crate::sandbox_usage_export::Receipt;
+    use cma_usage::allocated_delivery::StoredDeliveryState as State;
+    use mongodb::bson::{Bson, DateTime};
+    use serde::{Deserialize, Serialize};
+
+    pub(super) mod compatibility_tests;
+    mod fixtures;
+    pub(super) use fixtures::exercise_expired_forbidden;
+}
 #[cfg(test)]
 mod producer_fixtures;
-pub(crate) use delivery::{DeliveryAttempt, DeliveryOutcome};
+pub(crate) use cma_usage::allocated_delivery::{DeliveryAttempt, DeliveryOutcome};
 mod measured;
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
 pub(crate) use measured::{retain_binding_bridge, run_repair_command};
@@ -55,8 +66,6 @@ mod records {
     pub(super) fn read_stream(document: &Document) -> Result<Stream, SandboxStoreError> {
         Stream::read(document).map_err(|_| corrupt())
     }
-
-
 }
 pub(in crate::store) mod schema;
 
@@ -68,8 +77,8 @@ use mongodb::{
     Client, Collection, Database,
 };
 
-pub(crate) use cma_usage::allocated_project::{CAPTURES, EVIDENCE, OUTBOX, STREAMS};
 pub(crate) use cma_usage::allocated_inventory::INVENTORY;
+pub(crate) use cma_usage::allocated_project::{CAPTURES, EVIDENCE, OUTBOX, STREAMS};
 pub(crate) const COLLECTIONS: &[&str] = &[CAPTURES, EVIDENCE, OUTBOX, STREAMS, INVENTORY];
 
 #[derive(Clone)]

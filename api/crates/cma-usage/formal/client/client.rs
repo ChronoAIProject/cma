@@ -941,3 +941,4 @@ mod allocated_inventory_rules;
 mod allocated_capture_rules;
 mod allocated_producer_rules;
 mod allocated_transport_rules;
+mod allocated_delivery_rules;

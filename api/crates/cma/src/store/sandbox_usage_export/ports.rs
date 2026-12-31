@@ -13,6 +13,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
     allocated_capture::{self, CaptureParent, CaptureRequest},
     allocated_capture_rules::{capture_resource_fields, CaptureHome, CaptureParentFields},
+    allocated_delivery::{self, AllocatedDeliverySource},
     allocated_inventory::{self, InventoryCheckpoint, InventoryRequest},
     allocated_producer,
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
@@ -91,20 +92,6 @@ impl CaptureStore {
         allocated_producer::bind_producer(self, self.namespace(), destination, is_duplicate_key)
             .await
             .map_err(map_usage_transaction_error)
-    }
-
-    // formal: core — Supply the original producer coordinates and transaction. | allocated_project_rules::projection_matched
-    pub(super) async fn forbid_producer(
-        &self,
-        destination: &str,
-        session: &mut ClientSession,
-    ) -> Result<(), TransactionEventError> {
-        allocated_producer::forbid_producer(self, self.namespace(), destination, session)
-            .await
-            .map_err(|error| match error {
-                ProjectError::Driver(error) => TransactionEventError::Driver(error),
-                error => TransactionEventError::Domain(map_usage_transaction_error(error)),
-            })
     }
 
     // formal: core — Use the original attempt limit, source key and clock, and preserve CMA's error values. | allocated_project_rules::projection_body_retry
@@ -295,5 +282,78 @@ pub(super) fn resource_snapshot(sandbox: &Sandbox) -> ResourceSnapshot {
         runtime_generation: fields.runtime_generation,
         home_id: fields.home_id.map(str::to_owned),
         home_generation: fields.home_generation.map(str::to_owned),
+    }
+}
+
+#[async_trait::async_trait]
+impl AllocatedDeliverySource for CaptureStore {
+    // formal: core — Use the existing exact MongoDB error classification. | cma_kit_mongo::transactions::rules::failure_label
+    fn duplicate_key(&self, error: &mongodb::error::Error) -> bool {
+        is_duplicate_key(error)
+    }
+
+    // formal: core — Read the actual measured page through the current inventory adapter. | measured_delivery_plan::measured_delivery_stream
+    async fn measured_page(&self, after: &str) -> Result<Vec<String>, Self::FenceError> {
+        self.measured_delivery_page(after).await
+    }
+}
+
+impl MongoSandboxStore {
+    // formal: no decision — Borrow the current capture handle.
+    pub(crate) fn usage_capture_store(&self) -> Option<CaptureStore> {
+        self.usage_capture.clone()
+    }
+}
+
+impl CaptureStore {
+    // formal: core — Read and merge both pages at the original cursor. | allocated_delivery_rules::delivery_sorted_streams
+    pub(crate) async fn export_streams(
+        &self,
+        after: &str,
+    ) -> Result<Vec<String>, SandboxStoreError> {
+        allocated_delivery::export_streams(self, self.namespace(), after)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Read the durable producer binding. | allocated_producer_rules::producer_readback
+    pub(crate) async fn producer_blocked(
+        &self,
+        destination: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        self.bind_producer(destination).await
+    }
+
+    // formal: core — Use the existing driver with the original stream and destination. | allocated_delivery_rules::delivery_claim_generation
+    pub(crate) async fn claim_delivery(
+        &self,
+        stream: &str,
+        destination: &str,
+    ) -> Result<Option<DeliveryAttempt>, SandboxStoreError> {
+        allocated_delivery::claim_delivery(self, self.namespace(), stream, destination)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Apply the existing fenced write using the actual attempt and outcome. | allocated_delivery_rules::delivery_finish
+    pub(crate) async fn finish_delivery(
+        &self,
+        attempt: &DeliveryAttempt,
+        outcome: DeliveryOutcome,
+    ) -> Result<bool, SandboxStoreError> {
+        allocated_delivery::finish_delivery(self, self.namespace(), attempt, outcome)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Read the same retained event at the checked sequence. | allocated_stream_records::number
+    pub(crate) async fn event_digest(
+        &self,
+        stream: &str,
+        sequence: u64,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        allocated_delivery::event_digest(self, stream, sequence)
+            .await
+            .map_err(map_usage_transaction_error)
     }
 }

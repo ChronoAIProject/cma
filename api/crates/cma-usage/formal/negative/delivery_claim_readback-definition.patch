@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -51,1 +51,1 @@
+-    result == (stored_generation == submitted_generation && stored_id@ == submitted_id@)
++    result ==> (stored_generation == submitted_generation && stored_id@ == submitted_id@)

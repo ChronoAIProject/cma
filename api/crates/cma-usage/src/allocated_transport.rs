@@ -29,6 +29,18 @@ pub enum Custody {
 }
 
 impl Receipt {
+    // formal: no decision — Borrow the actual wire fields for retention and validation.
+    pub(super) fn fields(&self) -> ReceiptFields<'_> {
+        ReceiptFields {
+            receipt_id: &self.receipt_id,
+            event_id: &self.event_id,
+            stream_id: &self.stream_id,
+            sequence: &self.sequence,
+            digest: &self.payload_digest,
+            accepted_at: &self.accepted_at_ms,
+        }
+    }
+
     // formal: core — Read the original SystemTime clock and pass both actual wire and event records. | allocated_transport_rules::allocated_receipt_decision
     pub fn validate(&self, event: &FrozenUsageEvent) -> Result<(), TransportError> {
         let now = std::time::SystemTime::now()
@@ -36,14 +48,7 @@ impl Receipt {
             .map_err(|_| TransportError::Invalid)?
             .as_millis();
         allocated_receipt_decision(
-            &ReceiptFields {
-                receipt_id: &self.receipt_id,
-                event_id: &self.event_id,
-                stream_id: &self.stream_id,
-                sequence: &self.sequence,
-                digest: &self.payload_digest,
-                accepted_at: &self.accepted_at_ms,
-            },
+            &self.fields(),
             &ReceiptEvent {
                 event_id: &event.event_id,
                 stream_id: &event.stream_id,

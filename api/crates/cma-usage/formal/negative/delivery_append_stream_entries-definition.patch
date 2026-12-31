@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules_spec.rs
++++ b/src/allocated_delivery_rules_spec.rs
+@@ -102,1 +102,1 @@
+-    &&& entries.len() == prefix.len() + strings.len()
++    &&& entries.len() <= prefix.len() + strings.len()

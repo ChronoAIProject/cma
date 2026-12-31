@@ -1,0 +1,5 @@
+--- a/src/allocated_delivery_rules.rs
++++ b/src/allocated_delivery_rules.rs
+@@ -109,1 +109,1 @@
+-        && (!matches!(stored.status, DeliveryStatus::Accepted) || stored.receipt_present)
++        && true
