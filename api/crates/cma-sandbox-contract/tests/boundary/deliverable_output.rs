@@ -1,4 +1,4 @@
-use agent_client_protocol_schema::ToolCallStatus;
+use agent_client_protocol_schema::v1::ToolCallStatus;
 use cma_sandbox_contract::codex::deliverable_output::{failure_summary, is_failed_deliverable};
 use serde_json::json;
 

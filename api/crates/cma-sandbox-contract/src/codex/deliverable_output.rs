@@ -1,4 +1,4 @@
-use agent_client_protocol_schema::ToolCallStatus;
+use agent_client_protocol_schema::v1::ToolCallStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
