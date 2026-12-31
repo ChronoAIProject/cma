@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -227,3 +227,3 @@
+ pub fn barrier_inventory_matches(extra: bool) -> bool {
+-    !extra
++    extra
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -111,3 +111,3 @@
+     match historical {
+-        Some((paths, bytes)) if exists |j: int| 0 <= j < paths.len()
++        Some((paths, bytes)) if exists |j: int| 0 == j < paths.len()
+             && descriptor_path_rule(path, #[trigger] paths@[j]@) => bytes,

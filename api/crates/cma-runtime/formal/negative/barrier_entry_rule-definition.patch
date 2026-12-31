@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -100,3 +100,3 @@
+ pub open spec fn barrier_entry_rule(name: Seq<u8>) -> bool {
+-    same_bytes(name, b"mutation-ledger-v2.required.json"@)
++    same_bytes(name, b"mutation-ledger-v2.current.json"@)
+ }

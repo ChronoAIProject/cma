@@ -79,4 +79,72 @@ pub open spec fn descriptor_path_rule(
     &&& path_window(observed, 0, expected, 0, observed.len() as int)
 }
 
+
+pub open spec fn historical_schema_field_rule(field: &str) -> bool {
+    field.spec_bytes().len() <= 65_536
+}
+
+pub open spec fn unused_historical_ledger_rule(
+    accounting: &HistoricalAccounting, effect_tables: Seq<bool>,
+) -> bool {
+    &&& (accounting.rows, accounting.singleton) == (1i64, 1i64)
+    &&& (accounting.revision, accounting.reserved, accounting.operations, accounting.authority, accounting.terminal)
+        == (0i64, 0i64, 0i64, 0i64, 0i64)
+    &&& forall |i: int| 0 <= i < 5 ==> !#[trigger] effect_tables[i]
+}
+
+pub open spec fn historical_schema_digest_rule(observed: Seq<u8>) -> bool {
+    same_bytes(observed, b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da"@)
+}
+
+pub open spec fn barrier_entry_rule(name: Seq<u8>) -> bool {
+    same_bytes(name, b"mutation-ledger-v2.required.json"@)
+}
+
+pub open spec fn barrier_inventory_rule(extra: bool) -> bool {
+    extra == false
+}
+
+pub open spec fn barrier_contents_rule<'a>(
+    path: Seq<PathPart<'_>>, historical: Option<(&[&[PathPart<'_>]], &'a [u8])>, current: &'a [u8],
+) -> &'a [u8] {
+    match historical {
+        Some((paths, bytes)) if exists |j: int| 0 <= j < paths.len()
+            && descriptor_path_rule(path, #[trigger] paths@[j]@) => bytes,
+        _ => current,
+    }
+}
+
+pub open spec fn fresh_encoding_rule(
+    digest: Option<&str>, result: Option<SealedFreshEncoding<'_>>,
+) -> bool {
+    match result {
+        Some(encoding) => encoding.version == 1 && digest == Some(encoding.digest),
+        None => digest.is_none(),
+    }
+}
+
+pub open spec fn fresh_descriptor_rule<Path, Predecessor>(
+    store: String, sandbox: &str, home: Option<&str>, roots: (Path, Path, Path), generation: u64,
+    result: Option<FreshDescriptor<'_, Path, Predecessor>>,
+) -> bool {
+    match result {
+        Some(descriptor) => {
+            &&& (descriptor.store, descriptor.sandbox, Some(descriptor.home)) == (store, sandbox, home)
+            &&& (descriptor.state_root, descriptor.home_root, descriptor.transfer_root) == roots
+            &&& (descriptor.version, descriptor.born, descriptor.admission@, descriptor.pages)
+                == (4u8, generation, "fresh"@, 262_144u32)
+            &&& descriptor.predecessor.is_none()
+        },
+        None => home.is_none(),
+    }
+}
+
+pub open spec fn barrier_publication_rule<T>(
+    parent: T, destination: T, empty: bool, result: Option<(T, T)>,
+) -> bool {
+    &&& result.is_some() == empty
+    &&& result.is_some() ==> result == Some((parent, destination))
+}
+
 }

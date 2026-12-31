@@ -8,11 +8,13 @@ use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
 use cma_runtime::ledger_descriptor::{
+    barrier_contents, barrier_entry_matches, barrier_inventory_matches, barrier_publication,
     conversion_intent, descriptor_application_matches, descriptor_database_version_matches,
     descriptor_generation_at_least_birth, descriptor_identity_matches, descriptor_path_matches,
     descriptor_predecessor, descriptor_store_spelling_matches, descriptor_version,
-    exact_intent_encoding, historical_fresh_intent, historical_generation_matches,
-    sealed_fresh_intent, DescriptorIdentity,
+    exact_intent_encoding, fresh_descriptor, fresh_intent_encoding, historical_fresh_intent,
+    historical_generation_matches, historical_schema_digest_matches, historical_schema_field_fits,
+    sealed_fresh_intent, unused_historical_ledger, DescriptorIdentity, HistoricalAccounting,
 };
 pub(super) use cma_runtime::ledger_descriptor::{LEGACY_VERSION, LIVE_VERSION};
 
@@ -37,7 +39,8 @@ impl FreshIntent {
         }
     }
 
-    // formal: blocked — Decode a retained fresh intent before checking its exact canonical bytes. | Serde and filesystem | sealed_fresh_intent, historical_fresh_intent and exact_intent_encoding own the observed decisions.
+    // formal: blocked — std::fs and Serde read the intent. sealed_fresh_intent,
+    // historical_fresh_intent and exact_intent_encoding check the decoded evidence.
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(&config.state_root.join(super::publication::INTENT))?;
         let intent = match serde_json::from_slice::<SealedFreshIntent<Descriptor>>(&bytes) {
@@ -79,12 +82,13 @@ impl FreshIntent {
         self.database_sha256.as_deref()
     }
 
+    // formal: blocked — Serde encodes the checked fresh_intent_encoding and the original target.
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
-        match &self.database_sha256 {
-            Some(digest) => serde_json::to_vec(&SealedFreshIntent {
-                version: 1,
+        match fresh_intent_encoding(self.database_sha256()) {
+            Some(encoding) => serde_json::to_vec(&SealedFreshIntent {
+                version: encoding.version,
                 target: &self.target,
-                database_sha256: digest.clone(),
+                database_sha256: encoding.digest.to_owned(),
             })
             .map_err(|_| hold_at("publication.intent_encode")),
             None => self.target.bytes(),
@@ -108,7 +112,8 @@ pub(super) struct ConversionIntent {
 }
 
 impl ConversionIntent {
-    // formal: blocked — Read a conversion intent and require its original binding and canonical bytes. | Serde and filesystem | conversion_intent and exact_intent_encoding own the pure decisions.
+    // formal: blocked — std::fs and Serde read the intent. conversion_intent
+    // and exact_intent_encoding check the decoded binding and original bytes.
     pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
         let bytes = io::read(
             &config
@@ -133,6 +138,7 @@ impl ConversionIntent {
         Ok(intent)
     }
 
+    // formal: no decision — Serialize the original intent and format the Serde failure.
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(self).map_err(|_| hold_at("conversion.intent_encode"))
     }
@@ -156,28 +162,37 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
+    // formal: core — Project RuntimeConfig through fresh_descriptor and retain the original owned store.
     pub(super) fn new(config: &RuntimeConfig, store: String) -> Result<Self> {
-        Ok(Self {
-            version: LIVE_VERSION,
+        let descriptor = fresh_descriptor(
             store,
-            sandbox: config.sandbox_id.clone(),
-            home: config
-                .home_identity
-                .clone()
-                .ok_or_else(|| hold_at("descriptor.home_identity"))?,
-            state_root: config.state_root.clone(),
-            home_root: config.home.clone(),
-            transfer_root: config.checkpoint_root.clone(),
-            born: config.generation,
-            admission: "fresh".into(),
-            pages: super::PAGES,
-            predecessor: None,
+            &config.sandbox_id,
+            config.home_identity.as_deref(),
+            (&config.state_root, &config.home, &config.checkpoint_root),
+            config.generation,
+        )
+        .ok_or_else(|| hold_at("descriptor.home_identity"))?;
+        Ok(Self {
+            version: descriptor.version,
+            store: descriptor.store,
+            sandbox: descriptor.sandbox.to_owned(),
+            home: descriptor.home.to_owned(),
+            state_root: descriptor.state_root.clone(),
+            home_root: descriptor.home_root.clone(),
+            transfer_root: descriptor.transfer_root.clone(),
+            born: descriptor.born,
+            admission: descriptor.admission.into(),
+            pages: descriptor.pages,
+            predecessor: descriptor.predecessor,
         })
     }
+    // formal: core — Read the retained manifest with filesystem I/O and delegate to Descriptor::decode.
     pub(super) fn load(config: &RuntimeConfig) -> Result<Self> {
         Self::decode(config, &io::read(&config.state_root.join(MANIFEST))?)
     }
-    // formal: blocked — Decode and bind a retained descriptor to its original configured identity. | Serde, UUID and std::path components | descriptor_version, descriptor_predecessor, descriptor_identity_matches, descriptor_path_matches and descriptor_store_spelling_matches check the pure admission.
+    // formal: blocked — Serde, uuid and std::path decode the observed fields.
+    // descriptor_version, descriptor_predecessor, descriptor_identity_matches,
+    // descriptor_path_matches and descriptor_store_spelling_matches bind them.
     pub(super) fn decode(config: &RuntimeConfig, bytes: &[u8]) -> Result<Self> {
         let descriptor: Self =
             serde_json::from_slice(bytes).map_err(|_| hold_at("descriptor.decode"))?;
@@ -241,6 +256,9 @@ impl Descriptor {
         serde_json::to_vec(self).map_err(|_| hold_at("descriptor.encode"))
     }
 
+    // formal: blocked — rusqlite and Sha256 observe schema and accounting.
+    // historical_generation_matches, historical_schema_field_fits,
+    // historical_schema_digest_matches and unused_historical_ledger check them.
     pub(super) fn verify_historical_fresh(&self, db: &rusqlite::Connection) -> Result<()> {
         if !historical_fresh_intent(self.version)
             || !historical_generation_matches(self.database_generation(db)?, self.born)
@@ -249,7 +267,6 @@ impl Descriptor {
         }
         // Fingerprint the exact locked historical schema, including constraints,
         // indexes and any extra triggers. This reader never initializes it.
-        const SCHEMA: &str = "891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da";
         let mut digest = Sha256::new();
         digest.update(b"chrono.runtime.mutation-ledger.schema.v2\0");
         let mut query = db
@@ -272,25 +289,49 @@ impl Descriptor {
                 let field = value
                     .as_str()
                     .map_err(|_| hold_at("publication.historical_schema"))?;
-                if field.len() > 65_536 {
+                if !historical_schema_field_fits(field) {
                     return Err(hold_at("publication.historical_schema"));
                 }
                 digest.update((field.len() as u64).to_be_bytes());
                 digest.update(field.as_bytes());
             }
         }
-        if format!("{:x}", digest.finalize()) != SCHEMA {
+        if !historical_schema_digest_matches(format!("{:x}", digest.finalize()).as_bytes()) {
             return Err(hold_at("publication.historical_schema"));
         }
-        let unused: bool = db.query_row(
-            "SELECT count(*)=1 AND coalesce(min(singleton=1 AND revision=0 AND reserved=0 AND operations=0 AND authority=0 AND terminal=0),0)
-             AND NOT EXISTS(SELECT 1 FROM authority) AND NOT EXISTS(SELECT 1 FROM scope_budget)
-             AND NOT EXISTS(SELECT 1 FROM cleanup_budget) AND NOT EXISTS(SELECT 1 FROM operations)
-             AND NOT EXISTS(SELECT 1 FROM logical_processes) FROM accounting",
-            [],
-            |row| row.get(0),
-        ).map_err(|_| hold_at("publication.historical_unused"))?;
-        if !unused {
+        // The matched STRICT schema has six non-null INTEGER fields. With
+        // exactly one row, each minimum supplies that row's original field.
+        let (accounting, effect_tables) = db
+            .query_row(
+                "SELECT count(*), min(singleton), min(revision), min(reserved),
+                        min(operations), min(authority), min(terminal),
+                        EXISTS(SELECT 1 FROM authority), EXISTS(SELECT 1 FROM scope_budget),
+                        EXISTS(SELECT 1 FROM cleanup_budget), EXISTS(SELECT 1 FROM operations),
+                        EXISTS(SELECT 1 FROM logical_processes) FROM accounting",
+                [],
+                |row| {
+                    Ok((
+                        HistoricalAccounting {
+                            rows: row.get(0)?,
+                            singleton: row.get(1)?,
+                            revision: row.get(2)?,
+                            reserved: row.get(3)?,
+                            operations: row.get(4)?,
+                            authority: row.get(5)?,
+                            terminal: row.get(6)?,
+                        },
+                        [
+                            row.get(7)?,
+                            row.get(8)?,
+                            row.get(9)?,
+                            row.get(10)?,
+                            row.get(11)?,
+                        ],
+                    ))
+                },
+            )
+            .map_err(|_| hold_at("publication.historical_unused"))?;
+        if !unused_historical_ledger(accounting, effect_tables) {
             return Err(hold_at("publication.historical_unused"));
         }
         Ok(())
@@ -363,6 +404,9 @@ impl Descriptor {
         paths.extend(self.markers(self.born));
         paths
     }
+    // formal: blocked — std::fs supplies the observed contents and names.
+    // barrier_contents and exact_intent_encoding bind the selected bytes.
+    // descriptor_path_matches, barrier_entry_matches and barrier_inventory_matches require isolation.
     pub(super) fn verify(&self, paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
         let bytes = self.bytes()?;
         let historical = self
@@ -374,15 +418,27 @@ impl Descriptor {
                 self.historical().bytes().map(|bytes| (paths, bytes))
             })
             .transpose()?;
+        let historical_parts = historical.as_ref().map(|(paths, _)| {
+            paths
+                .iter()
+                .map(|path| crate::paths::path_parts(path))
+                .collect::<Vec<_>>()
+        });
+        let historical_views = historical_parts
+            .as_ref()
+            .map(|paths| paths.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let historical_contents = historical_views
+            .as_deref()
+            .zip(historical.as_ref().map(|(_, bytes)| bytes.as_slice()));
+        let install = self.install();
+        let install_parts = crate::paths::path_parts(&install);
         for path in paths {
-            let expected = historical
-                .as_ref()
-                .filter(|(paths, _)| paths.contains(&path))
-                .map_or(bytes.as_slice(), |(_, bytes)| bytes.as_slice());
-            if io::read(&path)? != expected {
+            let observed = crate::paths::path_parts(&path);
+            let expected = barrier_contents(&observed, historical_contents, &bytes);
+            if !exact_intent_encoding(&io::read(&path)?, expected) {
                 return Err(hold_at("descriptor.barrier_content"));
             }
-            if path != self.install() {
+            if !descriptor_path_matches(&observed, &install_parts) {
                 let mut entries = std::fs::read_dir(
                     path.parent()
                         .ok_or_else(|| hold_at("descriptor.barrier_parent"))?,
@@ -392,7 +448,9 @@ impl Descriptor {
                     .next()
                     .ok_or_else(|| hold_at("descriptor.barrier_missing"))?
                     .map_err(|_| hold_at("descriptor.barrier_entry"))?;
-                if entry.file_name() != BARRIER || entries.next().is_some() {
+                if !barrier_entry_matches(entry.file_name().as_encoded_bytes())
+                    || !barrier_inventory_matches(entries.next().is_some())
+                {
                     return Err(hold_at("descriptor.barrier_directory"));
                 }
             }
@@ -409,14 +467,14 @@ impl Descriptor {
         Ok(())
     }
 
+    // formal: blocked — std::fs observes the parent and executes the checked barrier_publication paths.
     pub(super) fn publish_marker(&self, path: &std::path::Path) -> Result<()> {
         let parent = path
             .parent()
             .ok_or_else(|| hold_at("descriptor.barrier_parent"))?;
-        if !io::empty(parent)? {
-            return Err(hold_at("descriptor.publication_empty"));
-        }
-        io::make_directory(parent)?;
-        io::create(path, &self.bytes()?)
+        let (directory, marker) = barrier_publication(parent, path, io::empty(parent)?)
+            .ok_or_else(|| hold_at("descriptor.publication_empty"))?;
+        io::make_directory(directory)?;
+        io::create(marker, &self.bytes()?)
     }
 }

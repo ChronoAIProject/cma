@@ -109,6 +109,41 @@ fn retained_descriptor_binds_configured_identity_and_canonical_store_spelling() 
     }
 }
 
+#[test]
+fn converted_descriptor_keeps_historical_barriers_and_refuses_extra_entries() {
+    let fixture = Fixture::new();
+    let old = Descriptor::new(&fixture.config, uuid::Uuid::nil().to_string())
+        .unwrap()
+        .historical();
+    let mut converted = Descriptor::new(&fixture.config, old.store.clone()).unwrap();
+    converted.predecessor = Some(Predecessor {
+        generation: old.born,
+        database_sha256: "a".repeat(64),
+    });
+    let historical = old.markers(old.born).remove(0);
+    let current = converted.markers(old.born + 1).remove(0);
+    old.publish_marker(&historical).unwrap();
+    converted.publish_marker(&current).unwrap();
+    converted
+        .verify([historical.clone(), current.clone()])
+        .unwrap();
+    assert_eq!(io::read(&historical).unwrap(), old.bytes().unwrap());
+    assert_eq!(io::read(&current).unwrap(), converted.bytes().unwrap());
+
+    let extra = current.with_file_name("extra");
+    std::fs::write(&extra, b"retained").unwrap();
+    assert_eq!(
+        converted.verify([current.clone()]).unwrap_err().code,
+        "mutation_ledger_format_hold"
+    );
+    assert_eq!(
+        old.publish_marker(&current).unwrap_err().code,
+        "mutation_ledger_format_hold"
+    );
+    assert_eq!(io::read(&current).unwrap(), converted.bytes().unwrap());
+    assert_eq!(std::fs::read(extra).unwrap(), b"retained");
+}
+
 async fn close(ledger: Arc<Ledger>) {
     Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
 }

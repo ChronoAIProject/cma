@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -133,3 +133,3 @@
+             &&& (descriptor.store, descriptor.sandbox, Some(descriptor.home)) == (store, sandbox, home)
+-            &&& (descriptor.state_root, descriptor.home_root, descriptor.transfer_root) == roots
++            &&& (descriptor.state_root, descriptor.home_root, descriptor.transfer_root) == (roots.1, roots.0, roots.2)
+             &&& (descriptor.version, descriptor.born, descriptor.admission@, descriptor.pages)

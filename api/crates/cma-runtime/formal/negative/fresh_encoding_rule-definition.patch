@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -121,3 +121,3 @@
+     match result {
+-        Some(encoding) => encoding.version == 1 && digest == Some(encoding.digest),
++        Some(encoding) => encoding.version <= 1 && digest == Some(encoding.digest),
+         None => digest.is_none(),

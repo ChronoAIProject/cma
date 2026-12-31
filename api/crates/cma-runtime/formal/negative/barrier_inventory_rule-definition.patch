@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn barrier_inventory_rule(extra: bool) -> bool {
+-    extra == false
++    extra == true
+ }

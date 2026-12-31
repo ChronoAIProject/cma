@@ -17,20 +17,19 @@ mod v1_validation;
 use std::fs::File;
 use std::sync::Arc;
 
+use cma_runtime::ledger_descriptor::PAGES;
+
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::Ledger;
 use descriptor::{ConversionIntent, Descriptor, Predecessor, LIVE_VERSION};
 
-pub(crate) const BARRIER: &str = "mutation-ledger-v2.required.json";
+pub(crate) use cma_runtime::ledger_descriptor::BARRIER;
 const MANIFEST: &str = "mutation-ledger-v2.current.json";
 const TEMP: &str = ".mutation-ledger-v2.current.tmp";
 const LOCK: &str = "mutation-ledger-v2.lock";
 const STAGE: &str = ".mutation-ledger-v2.preparing";
 const DATABASE: &str = "mutation-ledger-v2";
-// One GiB logical/page ceiling for new retained homes, plus the physical reserve.
-// This is not an import budget or a claim about any exhausted legacy home.
-const PAGES: u32 = 262_144;
 
 pub(crate) struct Selection {
     fresh: bool,

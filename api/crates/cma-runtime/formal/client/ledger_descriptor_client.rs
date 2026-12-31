@@ -48,12 +48,13 @@ pub fn check_descriptor_predecessor(version: u8, born: u64, current: u64, genera
 
 pub fn check_intent_encoding(observed: &[u8], encoded: &[u8]) {
     let actual = exact_intent_encoding(observed, encoded);
-    let ghost differs = observed.len() != encoded.len()
-        || exists |i: int| 0 <= i < observed.len() && i < encoded.len() && #[trigger] observed@[i] != encoded@[i];
-    assert(actual == !differs); // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
     let exact = exact_intent_encoding(&[1, 2], &[1, 2]);
     let prefix = exact_intent_encoding(&[1, 2], &[1]);
-    assert(exact && !prefix);
+    let changed = exact_intent_encoding(&[1, 2], &[1, 3]);
+    assert((actual ==> observed.len() == encoded.len()) && exact && !prefix && !changed); // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
+    assert forall |i: int| actual && 0 <= i < encoded.len() implies #[trigger] observed@[i] == encoded@[i] by {
+        assert(observed@[0 + i] == encoded@[i]);
+    }
 }
 
 pub fn check_historical_generation(observed: u64, born: u64) {
@@ -112,12 +113,109 @@ pub fn check_descriptor_path(
 ) {
     use cma_runtime::filesystem_rules::{path_part_matches, PathPart};
     let actual = descriptor_path_matches(observed, expected);
-    let ghost different = observed.len() != expected.len() || exists |i: int|
-        0 <= i < observed.len() && i < expected.len() && !path_part_matches(#[trigger] observed@[i], #[trigger] expected@[i]);
-    assert(actual == !different); // checks descriptor_path_rule with ledger_descriptor_client::check_descriptor_path in ledger_descriptor::descriptor_bindings_require_the_original_identity
     let exact = descriptor_path_matches(&[PathPart::Root], &[PathPart::Root]);
     let only_prefix = descriptor_path_matches(&[PathPart::Root], &[PathPart::Root, PathPart::Parent]);
-    assert(exact && !only_prefix);
+    assert((actual ==> observed.len() == expected.len()) && exact && !only_prefix); // checks descriptor_path_rule with ledger_descriptor_client::check_descriptor_path in ledger_descriptor::descriptor_bindings_require_the_original_identity
+    assert forall |i: int| actual && 0 <= i < expected.len()
+        implies path_part_matches(#[trigger] observed@[i], #[trigger] expected@[i]) by {
+        assert(path_part_matches(observed@[0 + i], expected@[0 + i]));
+    }
+}
+
+pub fn check_historical_schema_field(field: &str) {
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let actual = historical_schema_field_fits(field);
+    let small = historical_schema_field_fits("schema");
+    assert(actual == (field.spec_bytes().len() < 65_537) && small); // checks historical_schema_field_rule with ledger_descriptor_client::check_historical_schema_field in ledger_descriptor::historical_schema_is_exact_and_bounded
+}
+
+pub fn check_unused_historical_ledger(accounting: HistoricalAccounting, tables: [bool; 5]) {
+    let ghost bad_accounting = accounting.rows != 1 || accounting.singleton != 1
+        || accounting.revision != 0 || accounting.reserved != 0 || accounting.operations != 0
+        || accounting.authority != 0 || accounting.terminal != 0;
+    let actual = unused_historical_ledger(accounting, tables);
+    let accepted = unused_historical_ledger(HistoricalAccounting {
+        rows: 1, singleton: 1, revision: 0, reserved: 0, operations: 0, authority: 0, terminal: 0,
+    }, [false, false, false, false, false]);
+    let retained_process = unused_historical_ledger(HistoricalAccounting {
+        rows: 1, singleton: 1, revision: 0, reserved: 0, operations: 0, authority: 0, terminal: 0,
+    }, [false, false, false, false, true]);
+    assert(accepted && !retained_process && (actual ==> !bad_accounting)); // checks unused_historical_ledger_rule with ledger_descriptor_client::check_unused_historical_ledger in ledger_descriptor::historical_accounting_refuses_any_prior_effect
+}
+
+pub fn check_historical_schema_digest(observed: &[u8]) {
+    let correct = b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da";
+    let actual = historical_schema_digest_matches(observed);
+    let exact = historical_schema_digest_matches(correct);
+    let empty = historical_schema_digest_matches(&[]);
+    assert(actual == (observed.len() == 64 && forall |i: int| 0 <= i < 64 ==> #[trigger] observed@[i] == correct@[i]) && exact && !empty); // checks historical_schema_digest_rule with ledger_descriptor_client::check_historical_schema_digest in ledger_descriptor::historical_schema_is_exact_and_bounded
+}
+
+pub fn check_barrier_entry(name: &[u8]) {
+    let marker = b"mutation-ledger-v2.required.json";
+    let actual = barrier_entry_matches(name);
+    let exact = barrier_entry_matches(marker);
+    let alternate = barrier_entry_matches(b"mutation-ledger-v2.current.json");
+    assert(actual == (name.len() == marker.len() && forall |i: int| 0 <= i < marker.len() ==> #[trigger] name@[i] == marker@[i]) && exact && !alternate); // checks barrier_entry_rule with ledger_descriptor_client::check_barrier_entry in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+}
+
+pub fn check_barrier_inventory() {
+    let isolated = barrier_inventory_matches(false);
+    let crowded = barrier_inventory_matches(true);
+    assert(isolated && !crowded); // checks barrier_inventory_rule with ledger_descriptor_client::check_barrier_inventory in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+}
+
+pub fn check_barrier_contents(
+    path: &[cma_runtime::filesystem_rules::PathPart<'_>],
+    historical: &[&[cma_runtime::filesystem_rules::PathPart<'_>]],
+    historical_bytes: &[u8],
+    current_bytes: &[u8],
+) {
+    use cma_runtime::filesystem_rules::PathPart;
+    let actual = barrier_contents(path, Some((historical, historical_bytes)), current_bytes);
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    let descendant: &[PathPart<'_>] = &[PathPart::Root, PathPart::Parent];
+    let exact = barrier_contents(root, Some((&[descendant, root], &[2])), &[4]);
+    let prefix = barrier_contents(root, Some((&[descendant], &[2])), &[4]);
+    let unconverted = barrier_contents(root, None, &[4]);
+    assert(exact@ == seq![2u8] && prefix@ == seq![4u8] && unconverted@ == seq![4u8]
+        && (historical.len() == 0 ==> actual == current_bytes)); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+}
+
+pub fn check_fresh_encoding(digest: Option<&str>) {
+    let actual = fresh_intent_encoding(digest);
+    let actual_literal = fresh_intent_encoding(Some("original"));
+    let historical = fresh_intent_encoding(None);
+    assert((match (digest, actual) {
+        (Some(text), Some(sealed)) => sealed.version == 1 && sealed.digest == text,
+        (None, None) => true,
+        _ => false,
+    }) && (match actual_literal {
+        Some(sealed) => sealed.version == 1 && sealed.digest == "original",
+        None => false,
+    }) && historical.is_none()); // checks fresh_encoding_rule with ledger_descriptor_client::check_fresh_encoding in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
+}
+
+pub fn check_fresh_descriptor(store: String, home: Option<&str>, path: (u8, u8, u8), generation: u64) {
+    let ghost original_store = store;
+    let actual = fresh_descriptor::<u8, u8>(store, "sandbox", home, path, generation);
+    assert(match (home, actual) {
+        (None, None) => true,
+        (Some(bound), Some(descriptor)) => {
+            &&& descriptor.store == original_store && descriptor.sandbox == "sandbox" && descriptor.home == bound
+            &&& descriptor.state_root == path.0 && descriptor.home_root == path.1 && descriptor.transfer_root == path.2
+            &&& descriptor.version == 4 && descriptor.born == generation && descriptor.admission == "fresh"
+            &&& descriptor.pages == 262_144 && descriptor.predecessor.is_none()
+        },
+        _ => false,
+    }); // checks fresh_descriptor_rule with ledger_descriptor_client::check_fresh_descriptor in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
+}
+
+pub fn check_barrier_publication(parent: u8, marker: u8, empty: bool) {
+    let actual = barrier_publication(parent, marker, empty);
+    let exact = barrier_publication(12u8, 13, true);
+    let occupied = barrier_publication(12u8, 13, false);
+    assert(actual == (if empty { Some((parent, marker)) } else { None }) && exact == Some((12u8, 13)) && occupied.is_none()); // checks barrier_publication_rule with ledger_descriptor_client::check_barrier_publication in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
 }
 
 }

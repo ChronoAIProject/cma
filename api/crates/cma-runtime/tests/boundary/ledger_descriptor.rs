@@ -102,3 +102,126 @@ fn descriptor_bindings_require_the_original_identity() {
         &[PathPart::Root, PathPart::Normal(b"home")]
     ));
 }
+
+#[test]
+fn historical_schema_is_exact_and_bounded() {
+    assert!(historical_schema_field_fits(&"é".repeat(32_768)));
+    assert!(!historical_schema_field_fits(&"é".repeat(32_769)));
+    let digest = b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da";
+    assert!(historical_schema_digest_matches(digest));
+    assert!(!historical_schema_digest_matches(&digest[..63]));
+    let mut changed = *digest;
+    changed[0] = b'9';
+    assert!(!historical_schema_digest_matches(&changed));
+}
+
+#[test]
+fn historical_barriers_require_exact_paths_names_and_isolation() {
+    use cma_runtime::filesystem_rules::PathPart;
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    let state: &[PathPart<'_>] = &[PathPart::Root, PathPart::Normal(b"state")];
+    assert_eq!(
+        barrier_contents(root, Some((&[state, root], b"old")), b"live"),
+        b"old"
+    );
+    assert_eq!(
+        barrier_contents(root, Some((&[state], b"old")), b"live"),
+        b"live"
+    );
+    assert_eq!(barrier_contents(root, None, b"live"), b"live");
+    assert!(barrier_entry_matches(b"mutation-ledger-v2.required.json"));
+    assert!(!barrier_entry_matches(b"mutation-ledger-v2.current.json"));
+    assert!(barrier_inventory_matches(false));
+    assert!(!barrier_inventory_matches(true));
+    assert_eq!(
+        barrier_publication("parent", "marker", true),
+        Some(("parent", "marker"))
+    );
+    assert_eq!(barrier_publication("parent", "marker", false), None);
+}
+
+#[test]
+fn fresh_descriptor_and_encoding_keep_original_identity() {
+    assert!(fresh_intent_encoding(None).is_none());
+    let encoding = fresh_intent_encoding(Some("original")).unwrap();
+    assert_eq!((encoding.version, encoding.digest), (1, "original"));
+    let roots = ("state", "home path", "transfer");
+    assert!(fresh_descriptor::<_, u8>("store".into(), "sandbox", None, roots, 9).is_none());
+    let descriptor =
+        fresh_descriptor::<_, u8>("store".into(), "sandbox", Some("home"), roots, 9).unwrap();
+    assert_eq!(descriptor.store, "store");
+    assert_eq!((descriptor.sandbox, descriptor.home), ("sandbox", "home"));
+    assert_eq!(
+        (
+            descriptor.state_root,
+            descriptor.home_root,
+            descriptor.transfer_root
+        ),
+        roots
+    );
+    assert_eq!(
+        (
+            descriptor.version,
+            descriptor.born,
+            descriptor.admission,
+            descriptor.pages
+        ),
+        (4, 9, "fresh", 262_144)
+    );
+    assert!(descriptor.predecessor.is_none());
+}
+
+#[test]
+fn historical_accounting_refuses_any_prior_effect() {
+    let pristine = || HistoricalAccounting {
+        rows: 1,
+        singleton: 1,
+        revision: 0,
+        reserved: 0,
+        operations: 0,
+        authority: 0,
+        terminal: 0,
+    };
+    assert!(unused_historical_ledger(pristine(), [false; 5]));
+    for table in 0..5 {
+        let mut observations = [false; 5];
+        observations[table] = true;
+        assert!(!unused_historical_ledger(pristine(), observations));
+    }
+    for changed in [
+        HistoricalAccounting {
+            rows: 0,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            rows: 2,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            singleton: 2,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            revision: 1,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            reserved: 1,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            operations: 1,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            authority: 1,
+            ..pristine()
+        },
+        HistoricalAccounting {
+            terminal: 1,
+            ..pristine()
+        },
+    ] {
+        assert!(!unused_historical_ledger(changed, [false; 5]));
+    }
+}
