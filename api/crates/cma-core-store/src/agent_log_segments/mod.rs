@@ -1,4 +1,7 @@
 //! Persisted Agent log segment formats and collection handles.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod active_proof;
@@ -14,6 +17,7 @@ mod codec;
 pub mod codec_rules;
 #[cfg(test)]
 mod codec_tests;
+pub mod collection_lookup;
 mod collections;
 pub mod digest;
 mod envelope;
@@ -41,9 +45,13 @@ pub use envelope::{read_format, require_agent_version, validate_identity};
 
 pub use crate::agent_log_storage::retention_plan::{HEADS, PROJECTIONS};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SEGMENTS: &str = "agent_log_segments";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PUBLICATIONS: &str = "agent_log_publications";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const EVIDENCE: &str = "agent_log_evidence";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AUDITS: &str = "agent_log_audits";
 pub const FORMAT: &str = crate::rules::SEGMENTED_FORMAT;
 pub const READER: &str = crate::rules::SEGMENT_READER;

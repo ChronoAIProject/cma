@@ -5,7 +5,18 @@ pub(in crate::store) mod audit;
 pub(in crate::store) mod capture;
 #[cfg(test)]
 mod codec_tests;
-mod collections;
+mod collections {
+    use crate::store::sandbox_mongo::MongoSandboxStore;
+    use cma_core_store::agent_log_segments::collection_lookup;
+    use mongodb::{bson::Document, Collection};
+
+    // formal: core — Forward the name, cached handles and original Agent database. | MongoDB driver | collection_lookup::collection
+    pub(super) fn collection(store: &MongoSandboxStore, name: &str) -> Collection<Document> {
+        collection_lookup::collection(&store.segment_logs, name, || {
+            store.client.database(&store.agents.namespace().db)
+        })
+    }
+}
 pub(in crate::store) mod command;
 pub(in crate::store) mod command_evidence;
 pub(in crate::store) mod command_worker;

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/collection_lookup/route.rs
++++ b/src/agent_log_segments/collection_lookup/route.rs
+@@ -27,3 +27,3 @@
+     } else if name == SEGMENTS {
+-        CollectionRoute::Seals
++        CollectionRoute::Heads
+     } else if name == PUBLICATIONS {

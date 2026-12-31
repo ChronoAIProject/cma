@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/collection_lookup/route_spec.rs
++++ b/src/agent_log_segments/collection_lookup/route_spec.rs
+@@ -6,3 +6,3 @@
+         CollectionRoute::Heads => name == HEADS@,
+-        CollectionRoute::Seals => name == SEGMENTS@,
++        CollectionRoute::Seals => name == SEGMENTS@ || name == HEADS@,
+         CollectionRoute::Publications => name == PUBLICATIONS@,

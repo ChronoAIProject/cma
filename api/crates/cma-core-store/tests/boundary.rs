@@ -1244,3 +1244,6 @@ mod delete_offline_path;
 
 #[path = "boundary/delete_checkout_identity.rs"]
 mod delete_checkout_identity;
+
+#[path = "boundary/segment_collection_lookup.rs"]
+mod segment_collection_lookup;
