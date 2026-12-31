@@ -5,7 +5,7 @@ use super::{authority, receipts, records, source};
 use crate::store::{
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
-        capture::{self, CapturedFormat},
+        capture,
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{self, AggregateUpdate, PublicationInput},
@@ -16,6 +16,7 @@ use crate::store::{
 use cma_core_store::{
     agent_access_requests::worker_rules::next_claim_revision,
     agent_capacity_recovery::{
+        admission_source::recovery_settlement_source_ready,
         settlement_claim::recovery_claim_is_terminal,
         settlement_quota::{recovery_needs_live_slot, recovery_workspace_quota_refusal},
     },
@@ -244,7 +245,7 @@ async fn persist(
         }
     }
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
-    if captured.format() != CapturedFormat::Segmented {
+    if !recovery_settlement_source_ready(source::source_format(captured.format())) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let operation = PublicationIdentity {
