@@ -1,7 +1,10 @@
 use super::heartbeat::{HeartbeatObservation, HeartbeatOutcome};
 use super::*;
-use crate::agent_ownership::coordination::{HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS};
-
+use crate::agent_ownership::{
+    coordination::{MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS},
+    heartbeat_receipt::{legacy_heartbeat_reply, LegacyHeartbeatReply},
+    maintenance_rules::{member_is_serving, rejected_heartbeat, stop_is_planned},
+};
 use crate::ownership::{
     confirmed_local_membership, heartbeat_receipt_is_current, lease_span_is_live, local_member_row,
 };
@@ -9,6 +12,7 @@ use crate::ownership::{
 impl OwnershipCoordinator {
     /// One heartbeat call at most. The episode and its final-attempt latch live
     /// in the coordinator, independently of the caller's returned wake hint.
+    // formal: core — Run the maintenance step of the chosen policy and stop the process member when it fails. | tokio clock and watch | The clock only names the cause of a failed step. | ownership::lease_span_is_live
     pub async fn maintain_step(&self) -> Result<MaintenanceStep, OwnershipError> {
         if !self.contains_failures() {
             let outcome = self.maintain_legacy_confirmed().await?;
@@ -20,14 +24,18 @@ impl OwnershipCoordinator {
         }
         let result = self.retry_step().await;
         if result.is_err() {
+            let until = *self.member_deadline.lock().unwrap();
+            let lease_expired =
+                !lease_span_is_live(super::super::remaining_ns(until, Instant::now()));
             tracing::warn!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None, stage = "ownership_maintenance",
-                outcome = if Instant::now() >= *self.member_deadline.lock().unwrap() { "confirmed_lease_expired" } else { "fatal" },
+                outcome = if lease_expired { "confirmed_lease_expired" } else { "fatal" },
                 "Contained ownership maintenance requires shutdown");
             self.fail().await;
         }
         result
     }
 
+    // formal: core — Send one heartbeat within the open retry, then renew every owner under its receipt. | tokio clock and watch | The lifecycle watch ends every wait, and the confirmed lease bounds each call. | agent_ownership::heartbeat_receipt::legacy_heartbeat_reply
     async fn retry_step(&self) -> Result<MaintenanceStep, OwnershipError> {
         let mut lifecycle = self.lifecycle.subscribe();
         let mut retry = tokio::select! {
@@ -53,20 +61,17 @@ impl OwnershipCoordinator {
         let read_until = old_until.min(now + Duration::from_millis(STORE_DEADLINE_MS));
         // Keep adoption blocked through reply validation and owner normalization.
         self.skipped_heartbeats.store(1, Ordering::Release);
-        for authority in self
-            .owned
-            .lock()
-            .unwrap()
-            .values()
-            .filter_map(|slot| slot.authority.as_ref())
         {
-            authority.mark_heartbeat(episode.generation());
+            let slots = self.owned.lock().unwrap();
+            for authority in slots.values().filter_map(|slot| slot.authority.as_ref()) {
+                authority.mark_heartbeat(episode.generation());
+            }
         }
         let (observation, result) = tokio::select! {
             biased;
             _ = lifecycle.wait_for(|state| *state != super::Lifecycle::Serving) => return self.stopped_step(),
             attempt = async {
-                let observation = HeartbeatObservation::start(old_until, MaintenancePolicy::ContainFailures);
+                let observation = HeartbeatObservation::start(old_until, "contained");
                 let result = tokio::time::timeout_at(
                     read_until,
                     self.store.heartbeat_with_readback(&self.instance_id, write_until, read_until),
@@ -74,21 +79,23 @@ impl OwnershipCoordinator {
                 (observation, result)
             } => attempt,
         };
-        let (sample_started, membership) = match result {
-            Ok(Ok(membership)) => membership,
-            transient @ (Err(_)
-            | Ok(Err(
-                HeartbeatError::Deadline | HeartbeatError::Store(OwnershipError::Unavailable(_)),
-            ))) => {
+        let sample = match legacy_heartbeat_reply(result.ok()) {
+            LegacyHeartbeatReply::Confirmed(sample) => Ok(sample),
+            LegacyHeartbeatReply::TimedOut => Err(HeartbeatOutcome::Timeout),
+            LegacyHeartbeatReply::Unavailable(_) => Err(HeartbeatOutcome::Unavailable),
+            LegacyHeartbeatReply::Refused(error) => {
+                observation.finish(rejected_heartbeat(&error));
+                return Err(error);
+            }
+        };
+        let (sample_started, membership) = match sample {
+            Ok(sample) => sample,
+            Err(outcome) => {
                 if !self.is_ready() {
                     observation.finish(HeartbeatOutcome::Stale);
                     return Err(OwnershipError::Stale);
                 }
                 let next_at = episode.unavailable(Instant::now());
-                let outcome = match transient {
-                    Ok(Err(HeartbeatError::Store(_))) => HeartbeatOutcome::Unavailable,
-                    _ => HeartbeatOutcome::Timeout,
-                };
                 observation.finish(outcome);
                 if episode.failures() == 1 {
                     tracing::info!(target: "layer2_core::agent_ownership::coordinator::retry", parent: None, stage = "member_heartbeat", outcome = "retry_started",
@@ -107,10 +114,6 @@ impl OwnershipCoordinator {
                 );
                 retry.defer_until(next_at);
                 return Ok(MaintenanceStep::RetryAt(retry.next_at()));
-            }
-            Ok(Err(HeartbeatError::Store(error))) => {
-                observation.finish(HeartbeatOutcome::rejected(&error));
-                return Err(error);
             }
         };
         let proof = episode.proof();
@@ -136,7 +139,7 @@ impl OwnershipCoordinator {
                 until
             }
             Err(error) => {
-                observation.finish(HeartbeatOutcome::rejected(&error));
+                observation.finish(rejected_heartbeat(&error));
                 return Err(error);
             }
         };
@@ -172,10 +175,11 @@ impl OwnershipCoordinator {
         let hints = self.handoff_hints(owned, &heartbeat.membership)?;
         {
             let deadline = self.member_deadline.lock().unwrap();
-            if !lease_span_is_live(super::super::remaining_ns(*deadline, Instant::now()))
-                || self.is_draining()
-                || *self.failed.borrow()
-            {
+            if !member_is_serving(
+                super::super::remaining_ns(*deadline, Instant::now()),
+                self.is_draining(),
+                *self.failed.borrow(),
+            ) {
                 return Err(OwnershipError::Stale);
             }
             self.skipped_heartbeats.store(0, Ordering::Release);
@@ -191,14 +195,16 @@ impl OwnershipCoordinator {
         })
     }
 
+    // formal: core — End the step as a drain only if nothing failed. | tokio clock and watch | The flags are read once after the lifecycle change. | agent_ownership::maintenance_rules::stop_is_planned
     fn stopped_step(&self) -> Result<MaintenanceStep, OwnershipError> {
-        if self.is_draining() && !*self.failed.borrow() {
+        if stop_is_planned(self.is_draining(), *self.failed.borrow()) {
             Ok(MaintenanceStep::Draining)
         } else {
             Err(OwnershipError::Stale)
         }
     }
 
+    // formal: core — Project this member's confirmed expiry onto the clock sample of the heartbeat. | tokio clock | The projection refuses a deadline that has already passed. | ownership::confirmed_local_membership
     pub(super) fn validate_heartbeat(
         &self,
         started: Instant,

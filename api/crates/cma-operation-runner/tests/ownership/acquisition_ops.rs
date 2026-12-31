@@ -3,7 +3,6 @@ use cma_operation_runner::agent_ownership::{
         acquisition_outcome, release_attempt, renew_attempt, AcquisitionCasOutcome,
         OwnerAttemptError, OwnerAttemptPort,
     },
-    renewal_diagnostics::RenewalDiagnostic,
     OwnershipError, OwnershipToken, PROTOCOL_VERSION,
 };
 use cma_types::AgentId;
@@ -106,13 +105,16 @@ async fn renewal_reads_then_fences_then_renews_the_exact_owner() {
         }),
         ..Transaction::default()
     };
+    let mut phases = Vec::new();
     let lease = renew_attempt(
         &mut transaction,
-        &mut RenewalDiagnostic::new(&owner),
+        &owner,
+        |phase| phases.push(phase),
         require_version,
     )
     .await
     .unwrap();
+    assert_eq!(phases, ["read_member", "fence_member", "renew_owner"]);
     assert_eq!(lease.token, owner);
     assert_eq!(lease.expires_at_ms, 16_321);
     assert_eq!(
@@ -149,12 +151,7 @@ async fn renewal_preserves_the_read_fence_and_post_image_refusals() {
             ..Transaction::default()
         };
         assert!(matches!(
-            renew_attempt(
-                &mut transaction,
-                &mut RenewalDiagnostic::new(&owner),
-                require_version
-            )
-            .await,
+            renew_attempt(&mut transaction, &owner, |_| {}, require_version).await,
             Err(OwnerAttemptError::Domain(OwnershipError::Stale))
         ));
         if matched == 1 {
@@ -174,12 +171,8 @@ async fn renewal_preserves_the_read_fence_and_post_image_refusals() {
         fail_read: true,
         ..Transaction::default()
     };
-    let Err(OwnerAttemptError::Driver(error)) = renew_attempt(
-        &mut transaction,
-        &mut RenewalDiagnostic::new(&owner),
-        require_version,
-    )
-    .await
+    let Err(OwnerAttemptError::Driver(error)) =
+        renew_attempt(&mut transaction, &owner, |_| {}, require_version).await
     else {
         panic!("driver error must reach the transaction");
     };

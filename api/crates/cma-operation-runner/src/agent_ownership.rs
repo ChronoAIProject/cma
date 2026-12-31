@@ -2,6 +2,7 @@
 
 pub mod acquisition_locks;
 pub mod acquisition_ops;
+pub mod acquisition_rules;
 pub mod batch_commit;
 pub mod batch_observation;
 pub mod batch_write;
@@ -18,9 +19,11 @@ pub mod heartbeat_receipt;
 pub mod heartbeat_retry;
 pub mod incarnation;
 pub mod lease_operation;
+pub mod maintenance_rules;
 pub mod member_admission;
 mod member_session;
 pub mod member_session_rules;
+pub mod member_store_rules;
 pub mod member_timing;
 pub mod member_turns;
 pub mod membership_lifecycle;
@@ -34,6 +37,7 @@ pub mod records;
 pub mod renewal_diagnostics;
 pub mod renewal_settlement;
 pub mod store;
+pub mod store_renewal_rules;
 mod validity;
 
 use cma_types::AgentId;
@@ -58,7 +62,9 @@ pub use validity::{
     validity_observe_at_span, validity_retirement_state, validity_signal_at_span, Validity,
 };
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const MAX_SANDBOX_LIFECYCLE_AGENTS: usize = 256;
 

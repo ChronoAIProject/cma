@@ -43,9 +43,8 @@ pub(super) async fn fence_captured_tokens(
     // exact epoch, and a partial match aborts the entire caller transaction.
     for group in tokens.chunk_by(|a, b| a.instance_id == b.instance_id) {
         ownership
-            .fence_transaction_observed(group, session)
+            .fence_owners(group, session, FenceError::Driver)
             .await
-            .map_err(ObservedFenceError::into_fence_error)
             .map_err(CapturedFenceError::Fence)?;
     }
     Ok(())
@@ -252,9 +251,8 @@ impl MongoSandboxStore {
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<(), FenceError> {
-        self.fence_agent_effect_observed(id, session)
+        self.fence_agent_effect(id, session, FenceError::Driver)
             .await
-            .map_err(ObservedFenceError::into_fence_error)
     }
 
     pub(in crate::store) async fn fence_agent_effect_observed(
@@ -262,16 +260,24 @@ impl MongoSandboxStore {
         id: &AgentId,
         session: &mut ClientSession,
     ) -> Result<(), ObservedFenceError> {
+        self.fence_agent_effect(id, session, ObservedFenceError::Read)
+            .await
+    }
+
+    async fn fence_agent_effect<E: From<FenceError>>(
+        &self,
+        id: &AgentId,
+        session: &mut ClientSession,
+        unread: impl Fn(mongodb::error::Error) -> E,
+    ) -> Result<(), E> {
         let Some(store) = &self.agent_ownership else {
             return Ok(());
         };
         let token = execution_owner()
             .filter(|owner| owner.agent_id == *id)
-            .ok_or(ObservedFenceError::Fence(FenceError::Domain(
-                SandboxStoreError::Conflict,
-            )))?;
+            .ok_or(FenceError::Domain(SandboxStoreError::Conflict))?;
         store
-            .fence_transaction_observed(std::slice::from_ref(&token), session)
+            .fence_owners(std::slice::from_ref(&token), session, unread)
             .await
     }
 

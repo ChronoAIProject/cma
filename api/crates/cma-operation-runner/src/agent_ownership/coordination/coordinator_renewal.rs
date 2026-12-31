@@ -1,6 +1,11 @@
 use super::super::authority::ReceiverCancellation;
 use super::super::remaining_ns;
 use super::*;
+pub(super) use crate::agent_ownership::maintenance_rules::error_reason;
+use crate::agent_ownership::maintenance_rules::{
+    containment, owner_renewal_end, refused_extension_is_settled, renewal_is_obsolete, Containment,
+    OwnerRenewalEnd, ReceiverEnd,
+};
 use crate::ownership::{
     grant_placement_refresh, lease_span_exceeds_minimum, lease_span_is_live, owner_renewal_gate,
     GrantPlacementRefresh, OwnerRenewalGate, RenewalMemberState,
@@ -15,6 +20,7 @@ tokio::task_local! {
 }
 
 impl OwnershipCoordinator {
+    // formal: core — Renew one owner without an open retry. | tokio clock and watch | The store window bounds the call. | agent_ownership::maintenance_rules::owner_renewal_end
     pub(super) async fn renew_owned(
         &self,
         authority: &Arc<Authority>,
@@ -25,6 +31,7 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: core — Renew one owner, then publish its lease, contain it or refuse the answer. | tokio clock and watch | The authority revokes itself at its own deadline while the call runs. | agent_ownership::maintenance_rules::owner_renewal_end
     pub(super) async fn renew_owned_with_episode(
         &self,
         authority: &Arc<Authority>,
@@ -95,12 +102,11 @@ impl OwnershipCoordinator {
         let headroom = previous_deadline.saturating_duration_since(Instant::now());
         metrics::histogram!("cma_agent_ownership_renewal_headroom_seconds")
             .record(headroom.as_secs_f64());
-        let reason = match result {
-            Err(_) => "renewal_call_timeout",
-            Ok(Err(OwnershipError::Unavailable(_))) => "renewal_store_unavailable",
-            Ok(Err(OwnershipError::Stale)) if renewal_obsolete(authority) => return Ok(()),
-            Ok(Err(error)) => return Err(fatal("owner_store_renew", error)),
-            Ok(Ok(lease)) => {
+        match owner_renewal_end(result.ok(), renewal_obsolete(authority)) {
+            OwnerRenewalEnd::Contain(reason) => self.contain_unavailable_renewal(authority, reason),
+            OwnerRenewalEnd::Skip => Ok(()),
+            OwnerRenewalEnd::Refuse(error) => Err(fatal("owner_store_renew", error)),
+            OwnerRenewalEnd::Publish(lease) => {
                 // A different token is an invariant failure, not a late success
                 // for this captured authority, even if it has since retired.
                 require_same_token(&authority.token, &lease)
@@ -113,48 +119,16 @@ impl OwnershipCoordinator {
                 let Some(_member) = self.member_for_owner_publication(authority)? else {
                     return Ok(());
                 };
-                return match authority.renew_until(until) {
+                match authority.renew_until(until) {
                     Ok(()) => Ok(()),
                     Err(_) if renewal_obsolete(authority) => Ok(()),
                     Err(error) => Err(fatal("owner_local_renew", error)),
-                };
-            }
-        };
-        if renewal_obsolete(authority) {
-            return Ok(());
-        }
-        if !self.is_ready() {
-            return Err(fatal("member_before_containment", OwnershipError::Stale));
-        }
-        // Validity and cancellation share the authority's deadline lock. A
-        // racing expiry or generic revocation can never become containment.
-        let outcome = authority.cancel_receiver_from(reason);
-        if !self.is_ready() {
-            return Err(fatal("member_after_containment", OwnershipError::Stale));
-        }
-        match outcome {
-            ReceiverCancellation::CancelledWhileLive => {
-                use sha2::{Digest, Sha256};
-                let agent_sha256 = format!(
-                    "{:x}",
-                    Sha256::digest(authority.token.agent_id.as_str().as_bytes())
-                );
-                let instance_sha256 = format!("{:x}", Sha256::digest(self.instance_id.as_bytes()));
-                tracing::warn!(target: "layer2_core::agent_ownership::coordinator::renewal", scope = "agent", stage = "owner_store_renew", reason,
-                    outcome = "cancelled_while_live", %agent_sha256, %instance_sha256,
-                    epoch = authority.token.epoch, "Unavailable renewal cancelled one Agent authority");
-                Ok(())
-            }
-            ReceiverCancellation::AlreadySafelyCancelled => Ok(()),
-            // A handoff can win between the obsolete check and cancellation.
-            // Its result is obsolete; do not relabel the revoked authority.
-            ReceiverCancellation::NotLive if authority.retiring.load(Ordering::Acquire) => Ok(()),
-            ReceiverCancellation::NotLive => {
-                Err(fatal("owner_containment_deadline", OwnershipError::Stale))
+                }
             }
         }
     }
 
+    // formal: core — Check the returned token, then extend the local authority under the member lock. | tokio clock and watch | The lock keeps a drain and the last validity check in order. | agent_ownership::maintenance_rules::refused_extension_is_settled
     pub(super) fn apply_renewal(
         &self,
         authority: &Authority,
@@ -172,12 +146,20 @@ impl OwnershipCoordinator {
         };
         match authority.renew_until(until) {
             Ok(()) => Ok(()),
-            Err(_) if Instant::now() < *member && renewal_obsolete(authority) => Ok(()),
+            Err(_)
+                if refused_extension_is_settled(
+                    remaining_ns(*member, Instant::now()),
+                    renewal_obsolete(authority),
+                ) =>
+            {
+                Ok(())
+            }
             Err(error) => Err(fatal("owner_local_renew", error)),
         }
     }
 
     // Keep stop_admission serialized with the final validity check and lease extension.
+    // formal: core — Hold the member lock while the owner may still be extended. | tokio clock and watch | The caller keeps the returned guard until the extension is done. | ownership::owner_renewal_gate
     fn member_for_owner_publication(
         &self,
         authority: &Authority,
@@ -188,6 +170,7 @@ impl OwnershipCoordinator {
         Ok(deadline.map(|_| member))
     }
 
+    // formal: core — Read the deadline of an owner that may be renewed now. | tokio clock and watch | One lock covers the two clock samples. | ownership::owner_renewal_gate
     pub(super) fn live_renewal_deadline(
         &self,
         authority: &Authority,
@@ -234,6 +217,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: core — Cancel the receiver of one owner and refuse if the owner was lost. | tokio clock and watch | Validity and cancellation share the deadline lock of the authority. | agent_ownership::maintenance_rules::containment
     pub(super) fn contain_unavailable_renewal(
         &self,
         authority: &Authority,
@@ -246,12 +230,20 @@ impl OwnershipCoordinator {
         if !self.is_ready() {
             return Err(fatal("member_before_containment", OwnershipError::Stale));
         }
-        let outcome = authority.cancel_receiver_from(reason);
+        // Validity and cancellation share the authority's deadline lock. A
+        // racing expiry or generic revocation can never become containment.
+        let end = match authority.cancel_receiver_from(reason) {
+            ReceiverCancellation::CancelledWhileLive => ReceiverEnd::CancelledWhileLive,
+            ReceiverCancellation::AlreadySafelyCancelled => ReceiverEnd::AlreadyCancelled,
+            ReceiverCancellation::NotLive => ReceiverEnd::NotLive,
+        };
         if !self.is_ready() {
             return Err(fatal("member_after_containment", OwnershipError::Stale));
         }
-        match outcome {
-            ReceiverCancellation::CancelledWhileLive => {
+        // A handoff can win between the obsolete check and cancellation.
+        // Its result is obsolete; do not relabel the revoked authority.
+        match containment(end, authority.retiring.load(Ordering::Acquire)) {
+            Containment::Cancelled => {
                 use sha2::{Digest, Sha256};
                 let agent_sha256 = format!(
                     "{:x}",
@@ -263,9 +255,8 @@ impl OwnershipCoordinator {
                     epoch = authority.token.epoch, "Unavailable renewal cancelled one Agent authority");
                 Ok(())
             }
-            ReceiverCancellation::AlreadySafelyCancelled => Ok(()),
-            ReceiverCancellation::NotLive if authority.retiring.load(Ordering::Acquire) => Ok(()),
-            ReceiverCancellation::NotLive => {
+            Containment::Settled => Ok(()),
+            Containment::OwnerLost => {
                 Err(fatal("owner_containment_deadline", OwnershipError::Stale))
             }
         }
@@ -339,15 +330,10 @@ impl OwnershipCoordinator {
     }
 }
 
+// formal: core — Read the retirement flag, then the cancellation of the receiver. | tokio clock and watch | The retirement flag is read before the receiver. | agent_ownership::maintenance_rules::renewal_is_obsolete
 pub(super) fn renewal_obsolete(authority: &Authority) -> bool {
-    authority.retiring.load(Ordering::Acquire) || authority.receiver_cancelled()
-}
-
-pub(super) fn error_reason(error: &OwnershipError) -> &'static str {
-    match error {
-        OwnershipError::Stale => "stale",
-        OwnershipError::IncompatibleProtocol => "incompatible_protocol",
-        OwnershipError::Invalid(_) => "invalid",
-        OwnershipError::Unavailable(_) => "unavailable",
-    }
+    renewal_is_obsolete(
+        authority.retiring.load(Ordering::Acquire),
+        authority.receiver_cancelled(),
+    )
 }

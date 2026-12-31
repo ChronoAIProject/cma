@@ -1,6 +1,9 @@
 //! Fence the exact owners of one effect inside the caller's transaction.
 
-use super::{admission::MemberWriteError, *};
+use super::{admission::MemberWriteError, settlement::settle_failure, *};
+use crate::agent_ownership::{
+    acquisition_ops::owner_write_matched, acquisition_rules::owner_fence_holds,
+};
 use mongodb::error::{Error, ErrorKind, WriteFailure};
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
@@ -16,22 +19,15 @@ pub enum ObservedFenceError<E> {
 }
 
 impl<E> From<FenceError<E>> for ObservedFenceError<E> {
+    // formal: no decision — Keep the refused or failed fence.
     fn from(error: FenceError<E>) -> Self {
         Self::Fence(error)
     }
 }
 
-impl<E> ObservedFenceError<E> {
-    pub fn into_fence_error(self) -> FenceError<E> {
-        match self {
-            Self::Read(error) => FenceError::Driver(error),
-            Self::Fence(error) => error,
-        }
-    }
-}
-
 impl<E: MemberWriteError> FenceError<E> {
     /// Callers without their own bounded retry keep the historical classification.
+    // formal: core — Keep a domain error and classify a driver error by fence_write_error. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
     pub fn into_store(self) -> E {
         match self {
             Self::Domain(error) => error,
@@ -47,7 +43,8 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
     /// is reused or the transaction lifetime expires (#3189). On the member row
     /// that would block every effect fence of this instance. Reading first
     /// strands at most a lock-free snapshot; the driver aborts any later drop.
-    pub(super) async fn open_with_read(
+    // formal: no decision — Read the member row as the first command of the transaction.
+    pub async fn open_with_read(
         &self,
         instance: &str,
         session: &mut ClientSession,
@@ -61,23 +58,26 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
     }
 
     /// Fence the exact owner in the caller's effect transaction so takeover conflicts with publication.
+    // formal: core — Fence one owner and return a failed first read as a driver error. | MongoDB driver | The writes conflict with a takeover in the same transaction. | agent_ownership::acquisition_rules::owner_fence_holds
     pub async fn fence_transaction_typed(
         &self,
         token: &OwnershipToken,
         session: &mut ClientSession,
     ) -> Result<(), FenceError<S::StoreError>> {
-        self.fence_transaction_observed(std::slice::from_ref(token), session)
+        self.fence_owners(std::slice::from_ref(token), session, FenceError::Driver)
             .await
-            .map_err(ObservedFenceError::into_fence_error)
     }
 
     /// A write in the effect's own transaction creates a conflict with takeover.
     /// A preceding read, even a majority read, would leave a TOCTOU gap.
-    pub async fn fence_transaction_observed(
+    /// The caller names the error of the read that precedes the first write.
+    // formal: core — Fence the member, then every exact owner, and refuse unless all of them matched. | MongoDB driver | The writes conflict with a takeover in the same transaction. | agent_ownership::acquisition_rules::owner_fence_holds
+    pub async fn fence_owners<E: From<FenceError<S::StoreError>>>(
         &self,
         tokens: &[OwnershipToken],
         session: &mut ClientSession,
-    ) -> Result<(), ObservedFenceError<S::StoreError>> {
+        unread: impl Fn(Error) -> E,
+    ) -> Result<(), E> {
         let token = tokens
             .first()
             .ok_or(FenceError::Domain(S::StoreError::conflict()))?;
@@ -105,13 +105,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 .projection(doc! {"_id": 1})
                 .session(&mut *session)
                 .await
-                .map_err(ObservedFenceError::Read)?
-                .is_some()
+                .map_err(&unread)?
+                .map_or(0, |_| 1)
         } else {
             // A remote member may still be using the earlier drain protocol.
             self.open_with_read(target, session)
                 .await
-                .map_err(ObservedFenceError::Read)?;
+                .map_err(&unread)?;
             let operation = admission::PUBLISH_CONNECTION_DEADLINE
                 .try_with(|_| "publish_connection")
                 .unwrap_or("agent_effect");
@@ -135,9 +135,8 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 .await
                 .map_err(|error| write_error("manager_member", error))?
                 .matched_count
-                == 1
         };
-        if !current {
+        if !owner_write_matched(current) {
             S::record_fence_refusal(FenceRefusal::ManagerMember);
             return Err(FenceError::Domain(S::StoreError::conflict()).into());
         }
@@ -158,7 +157,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 .await
         }
         .map_err(|error| write_error("agent_owner", error))?;
-        if result.matched_count == tokens.len() as u64 {
+        if owner_fence_holds(result.matched_count, tokens.len()) {
             Ok(())
         } else {
             S::record_fence_refusal(FenceRefusal::AgentOwner);
@@ -166,6 +165,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         }
     }
 
+    // formal: core — Require the live member and the exact owner in the transaction snapshot. | MongoDB driver | The driver supplies the row. | agent_ownership::acquisition_ops::owner_write_matched
     pub async fn check_in_session(
         &self,
         token: &OwnershipToken,
@@ -182,7 +182,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .session(&mut *session)
             .await
             .map_err(FenceError::Driver)?;
-        if member.is_none() {
+        if !owner_write_matched(member.map_or(0, |_| 1)) {
             return Err(FenceError::Domain(S::StoreError::conflict()));
         }
         let owner = self
@@ -194,7 +194,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .session(&mut *session)
             .await
             .map_err(FenceError::Driver)?;
-        if owner.is_none() {
+        if !owner_write_matched(owner.map_or(0, |_| 1)) {
             return Err(FenceError::Domain(S::StoreError::conflict()));
         }
         Ok(())
@@ -203,15 +203,16 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
 
 /// This only classifies writes inside an uncommitted effect transaction. A
 /// transient transaction error proves abort; commit uncertainty never does.
+// formal: core — Report a known abort as a conflict and every other failure as unavailable. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
 pub fn fence_write_error<E: MemberWriteError>(error: Error) -> E {
-    if known_aborted(&error) {
-        E::conflict()
-    } else {
-        E::unavailable(error.to_string())
+    match settle_failure(error) {
+        Ok(_) => E::conflict(),
+        Err(error) => E::unavailable(error.to_string()),
     }
 }
 
 /// The kit lets an unknown commit label win over a transient-abort label.
+// formal: no decision — Ask the kit whether the driver labelled a known abort.
 pub fn known_aborted(error: &Error) -> bool {
     is_transient(error)
 }

@@ -1,6 +1,18 @@
 use super::super::activation::membership_test_support::SampleStore;
 use super::*;
 
+impl MembershipUpdate {
+    fn counters(&self) -> (u64, u64) {
+        match self {
+            Self::Confirmed(view) => (view.sequence, view.routing_generation),
+            Self::Unavailable {
+                sequence,
+                routing_generation,
+            } => (*sequence, *routing_generation),
+        }
+    }
+}
+
 fn member(id: &str, expires_at_ms: i64) -> Member {
     Member {
         instance_id: id.into(),

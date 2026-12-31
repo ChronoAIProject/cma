@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -75,1 +75,1 @@
+-        Some(name) => name == instance,
++        Some(_) => true,

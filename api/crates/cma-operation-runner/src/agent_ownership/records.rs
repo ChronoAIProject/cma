@@ -133,18 +133,24 @@ pub fn token_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> 
 
 // formal: blocked — Encode the exact identity fields using the signed epoch from owner_fence_epoch. | acquisition_ops::release_accepts_the_expired_exact_token_and_only_decrements_once
 pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, OwnershipError> {
-    let epoch = owner_fence_epoch(token.protocol, token.epoch).map_err(|error| match error {
-        OwnerFenceRefusal::IncompatibleProtocol => OwnershipError::IncompatibleProtocol,
-        OwnerFenceRefusal::Stale => OwnershipError::Stale,
-        OwnerFenceRefusal::EpochOutOfRange => {
-            invalid("out of range integral type conversion attempted")
-        }
-    })?;
+    let epoch = fence_epoch(token)?;
     Ok(doc! {
         "_id": token.agent_id.as_str(), "instance_id": &token.instance_id,
         "protocol": i64::from(token.protocol),
         "epoch": epoch,
     })
+}
+
+// formal: core — Return the signed epoch of a fenceable token, or the original refusal. | OwnershipError | Each refusal keeps its own error. | agent_ownership::record_rules::owner_fence_epoch
+pub(super) fn fence_epoch(token: &OwnershipToken) -> Result<i64, OwnershipError> {
+    match owner_fence_epoch(token.protocol, token.epoch) {
+        Ok(epoch) => Ok(epoch),
+        Err(OwnerFenceRefusal::IncompatibleProtocol) => Err(OwnershipError::IncompatibleProtocol),
+        Err(OwnerFenceRefusal::Stale) => Err(OwnershipError::Stale),
+        Err(OwnerFenceRefusal::EpochOutOfRange) => {
+            Err(invalid("out of range integral type conversion attempted"))
+        }
+    }
 }
 
 // formal: no decision — Describe an unavailable store by the original error text.

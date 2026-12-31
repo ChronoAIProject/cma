@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -207,1 +207,1 @@
+-    contained && supported && lease_span_is_live(remaining_ns)
++    contained && supported

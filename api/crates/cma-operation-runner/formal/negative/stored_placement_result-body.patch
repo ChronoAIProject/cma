@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -173,1 +173,1 @@
+-    !parent.is_empty() && recorded == parent && shard == expected
++    recorded == parent && shard == expected

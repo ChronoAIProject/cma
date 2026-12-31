@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules_spec.rs
++++ b/src/agent_ownership/acquisition_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    exists <==> duplicate != Some(false)
++    exists ==> duplicate != Some(false)

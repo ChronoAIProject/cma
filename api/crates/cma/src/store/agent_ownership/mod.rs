@@ -5,7 +5,8 @@ pub(crate) use cma_operation_runner::agent_ownership::member_admission as admiss
 use cma_operation_runner::agent_ownership::{records, store};
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    Member, Membership, OwnershipError, OwnershipLease, OwnershipToken, PROTOCOL_VERSION,
+    Member, Membership, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken,
+    PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{AgentId, SandboxId};
@@ -30,11 +31,11 @@ pub(crate) type MongoAgentOwnership =
 pub(crate) type FenceError = store::FenceError<SandboxStoreError>;
 pub(in crate::store) type ObservedFenceError = store::ObservedFenceError<SandboxStoreError>;
 
-fn member_from(row: &Document) -> Result<Member, OwnershipError> {
+pub(super) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
     records::member_from(row, super::sandbox_mongo::require_version)
 }
 
-fn owner_from(row: &Document) -> Result<OwnershipLease, OwnershipError> {
+pub(super) fn owner_from(row: &Document) -> Result<OwnershipLease, OwnershipError> {
     records::owner_from(row, super::sandbox_mongo::require_version)
 }
 
@@ -44,7 +45,7 @@ use {
     layer2_core::{
         agent_ownership::{
             HeartbeatError, LifecycleLeaseClaim, LifecycleResource, OwnershipFailure,
-            OwnershipStore, DEFAULT_LEASE_MS, MEMBER_LEASE_MS,
+            DEFAULT_LEASE_MS, MEMBER_LEASE_MS,
         },
         sandbox_shard_id,
     },

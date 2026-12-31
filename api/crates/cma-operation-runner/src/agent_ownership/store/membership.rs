@@ -1,16 +1,26 @@
+use super::settlement::{settle_commit, settle_failure};
 use super::*;
 use crate::agent_ownership::{
-    heartbeat_diagnostics::{HeartbeatAttempt, MONGO_MAX_TIME_MS_EXPIRED},
+    acquisition_ops::owner_write_matched,
+    acquisition_rules::{protocol_is_current, AttemptStep},
+    heartbeat_diagnostics::HeartbeatAttempt,
     incarnation::{claim_process_incarnation, IncarnationClaim},
-    membership_lifecycle::{lifecycle_collection, prior_incarnation_write},
-    HEARTBEAT_INTERVAL_MS,
+    member_session_rules::member_update_retries,
+    member_store_rules::{
+        heartbeat_budget_ms, heartbeat_has_ended, heartbeat_match, heartbeat_read_ns,
+        live_remaining_ms, member_expiry, member_serves, readback_expiry, renewal_proof,
+        unreadable_member, HeartbeatMatch, HeartbeatValue, MemberExpiry, RenewalProof,
+        UnreadableMember,
+    },
+    member_turns::waiter_is_live,
+    membership_lifecycle::prior_incarnation_write,
+    remaining_ns,
+    store_renewal_rules::lease_end_ms,
 };
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
 use tokio::time::timeout_at;
-
-const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
 
 enum HeartbeatWrite {
     Miss,
@@ -19,10 +29,12 @@ enum HeartbeatWrite {
 }
 
 impl<S: OwnershipSession> MongoAgentOwnership<S> {
+    // formal: no decision — Read the server's clock.
     pub async fn server_now(&self) -> Result<i64, OwnershipError> {
         self.server_now_with(unavailable).await
     }
 
+    // formal: no decision — Read the server's clock and map a failed read by the caller's function.
     async fn server_now_with(
         &self,
         map_error: impl FnOnce(mongodb::error::Error) -> OwnershipError,
@@ -30,16 +42,21 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         self.database
             .run_command(doc! {"hello": 1})
             .await
-            .map_err(map_error)?
-            .get_datetime("localTime")
-            .map(|time| time.timestamp_millis())
-            .map_err(invalid)
+            .map_err(map_error)
+            .and_then(|reply| {
+                reply
+                    .get_datetime("localTime")
+                    .map(|time| time.timestamp_millis())
+                    .map_err(invalid)
+            })
     }
 
+    // formal: core — Read the live members at one server time without an earlier proof. | MongoDB driver | One majority read supplies the rows and the server time. | agent_ownership::member_store_rules::unreadable_member
     pub async fn current_membership(&self) -> Result<Membership, OwnershipError> {
         self.read_membership(None).await
     }
 
+    // formal: core — Keep, skip or refuse an unreadable member row. | MongoDB driver | One majority read supplies the rows and the server time. | agent_ownership::member_store_rules::unreadable_member
     async fn read_membership(
         &self,
         proof: Option<(&mut ClientSession, Duration)>,
@@ -77,19 +94,22 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         let mut members = Vec::with_capacity(rows.len());
         for row in &rows {
             let row = row.get_document("member").map_err(invalid)?;
-            match Self::member_from(row) {
+            match records::member_from(row, S::require_version) {
                 Ok(member) => members.push(member),
-                Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
+                Err(error @ OwnershipError::Invalid(_)) => {
                     // A malformed relay is never selected, but its identifiable
                     // live protocol still participates in the compatibility fence.
                     let protocol = row
                         .get_i64("protocol")
                         .ok()
                         .or_else(|| row.get_i32("protocol").ok().map(i64::from));
-                    if protocol.is_some_and(|version| version != i64::from(PROTOCOL_VERSION)) {
-                        return Err(OwnershipError::IncompatibleProtocol);
+                    match unreadable_member(self.startup_document_containment, protocol) {
+                        UnreadableMember::Refuse => return Err(error),
+                        UnreadableMember::Incompatible => {
+                            return Err(OwnershipError::IncompatibleProtocol)
+                        }
+                        UnreadableMember::Hold => S::hold_corrupt_row(MEMBERS, row.get("_id")),
                     }
-                    S::hold_corrupt_row(MEMBERS, row.get("_id"));
                 }
                 Err(error) => return Err(error),
             }
@@ -99,6 +119,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         Ok(membership)
     }
 
+    // formal: no decision — Watch the inserts, deletes, drains and terminations of members.
     pub async fn watch_membership_transitions(
         &self,
     ) -> Result<
@@ -127,6 +148,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .map_err(unavailable)
     }
 
+    // formal: core — Confirm the expiry of the exact member at one server time. | MongoDB driver | The driver supplies the row. | agent_ownership::member_store_rules::member_expiry
     pub(super) async fn inspect_member_expiry(
         &self,
         instance_id: &str,
@@ -141,28 +163,37 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .await
             .map_err(unavailable)?;
         if let Some(row) = row {
-            let member = Self::member_from(row.get_document("member").map_err(invalid)?)?;
-            if member.instance_id != instance_id {
-                return Err(invalid("unexpected member identity in expiry proof"));
-            }
-            if member.protocol != PROTOCOL_VERSION {
-                return Err(OwnershipError::IncompatibleProtocol);
-            }
+            let member = records::member_from(
+                row.get_document("member").map_err(invalid)?,
+                S::require_version,
+            )?;
             let server_now = row.get_datetime("server_now").map_err(invalid)?;
-            if member.expires_at_ms > server_now.timestamp_millis() {
-                return Ok(false);
+            match member_expiry(
+                instance_id,
+                &member.instance_id,
+                member.protocol,
+                member.expires_at_ms,
+                server_now.timestamp_millis(),
+            ) {
+                MemberExpiry::WrongMember => {
+                    return Err(invalid("unexpected member identity in expiry proof"))
+                }
+                MemberExpiry::Incompatible => return Err(OwnershipError::IncompatibleProtocol),
+                MemberExpiry::Live => return Ok(false),
+                MemberExpiry::Expired => {}
             }
         }
         self.current_membership().await?;
         Ok(true)
     }
 
+    // formal: core — Insert the member row once and require it in the live membership. | MongoDB driver and tokio clock | The unique row id refuses a second registration. | agent_ownership::member_store_rules::member_serves
     pub(super) async fn register_member(
         &self,
         member: Member,
     ) -> Result<Membership, OwnershipError> {
         records::validate_member(&member)?;
-        if member.protocol != PROTOCOL_VERSION {
+        if !protocol_is_current(i64::from(member.protocol)) {
             return Err(OwnershipError::IncompatibleProtocol);
         }
         // Registration is single-use. An ambiguous response requires a fresh
@@ -175,8 +206,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 unavailable(error)
             })
             .await?;
-        let expires_at = now_ms
-            .checked_add(MEMBER_LEASE_MS as i64)
+        let expires_at = lease_end_ms(now_ms, MEMBER_LEASE_MS)
             .ok_or_else(|| invalid("membership time overflow"))?;
         let incarnation =
             claim_process_incarnation(&member.instance_id, S::configure_incarnation_lock);
@@ -222,7 +252,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             if superseded_prior {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 if let Ok(fresh_now) = self.server_now().await {
-                    if let Some(fresh_exp) = fresh_now.checked_add(MEMBER_LEASE_MS as i64) {
+                    if let Some(fresh_exp) = lease_end_ms(fresh_now, MEMBER_LEASE_MS) {
                         row.insert(
                             "expires_at",
                             mongodb::bson::DateTime::from_millis(fresh_exp),
@@ -270,7 +300,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .await;
             match step {
                 Ok(()) => break,
-                Err(error) if driver_code(&error) == Some(112) => attempt += 1,
+                Err(error) if member_update_retries(driver_code(&error)) => attempt += 1,
                 Err(error) => return Err(unavailable(error)),
             }
         }
@@ -287,19 +317,23 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             );
         }
         let membership = self.current_membership().await?;
-        if !membership.members.iter().any(|row| {
-            row.instance_id == member.instance_id && !row.draining && row.is_live(membership.now_ms)
-        }) {
+        let mut registered = false;
+        for row in &membership.members {
+            registered |= row.instance_id == member.instance_id
+                && member_serves(row.draining, row.expires_at_ms, membership.now_ms);
+        }
+        if !registered {
             return Err(OwnershipError::Stale);
         }
         Ok(membership)
     }
 
+    // formal: core — Report a withdrawal only after its transaction committed. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
     pub(super) async fn drain_member(
         &self,
         instance_id: &str,
     ) -> Result<Membership, OwnershipError> {
-        let (filter, change) = membership_update(instance_id, true);
+        let (filter, change) = member_update(instance_id, true);
         if !self
             .close_member(instance_id, filter, change.into(), "drain")
             .await?
@@ -312,6 +346,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
 
     // Serialize a rare withdrawal with every owned Agent. Normal effects
     // already write their exact owner, so they need not lock the heartbeat.
+    // formal: core — Close the member and touch each of its owners in one transaction, and repeat only a known abort. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
     async fn close_member(
         &self,
         instance: &str,
@@ -358,7 +393,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                             .session(&mut *session);
                         let closed =
                             S::observe_write(trace, close, |result| result.matched_count).await?;
-                        if closed.matched_count == 0 {
+                        if !owner_write_matched(closed.matched_count) {
                             return Ok::<_, Error>(false);
                         }
                         self.owners
@@ -388,17 +423,20 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .await;
             match result {
                 Ok(None) => return Ok(false),
-                Ok(Some(CommitResolution::Committed)) => return Ok(true),
-                Ok(Some(CommitResolution::Retry(_))) => attempt += 1,
-                Err(error) if known_aborted(&error) => attempt += 1,
-                Err(error)
-                | Ok(Some(CommitResolution::Failed(error) | CommitResolution::Unknown(error))) => {
-                    return Err(unavailable(error))
+                Ok(Some(commit)) => match settle_commit(commit) {
+                    AttemptStep::Finish => return Ok(true),
+                    AttemptStep::Unavailable(error) => return Err(unavailable(error)),
+                    AttemptStep::Repeat(_) => {}
+                },
+                Err(error) => {
+                    settle_failure(error).map_err(unavailable)?;
                 }
             }
+            attempt += 1;
         }
     }
 
+    // formal: core — Return the sample only while the read deadline is still ahead. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::member_turns::waiter_is_live
     pub(super) async fn bounded_heartbeat(
         &self,
         instance_id: &str,
@@ -406,55 +444,68 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         read_until: Instant,
     ) -> Result<(Instant, Membership), HeartbeatError> {
         let mut attempt = HeartbeatAttempt::new(write_until);
-        let result = timeout_at(read_until, async {
-            let (write, mut session) = timeout_at(
-                write_until,
-                self.write_heartbeat(instance_id, write_until, &mut attempt),
-            )
-            .await
-            .map_err(|_| HeartbeatError::Deadline)??;
-            if Instant::now() >= write_until {
-                return Err(HeartbeatError::Deadline);
-            }
-            // The write is settled. Confirm its result without issuing a new
-            // write merely because the reserved retry window began.
-            attempt.readback_deadline(read_until);
-            match write {
-                HeartbeatWrite::Readback(expiry) => {
-                    attempt.enter("write_concern_read");
-                    let sample = self.heartbeat_read(read_until, Some(&mut session)).await?;
-                    verify_renewal(&sample, instance_id, expiry)?;
-                    Ok(sample)
-                }
-                HeartbeatWrite::Miss => {
-                    attempt.enter("validate_expiry");
-                    self.validate_member_expiry(instance_id).await?;
-                    Err(OwnershipError::Stale.into())
-                }
-                HeartbeatWrite::Applied => {
-                    attempt.enter("membership_read");
-                    self.heartbeat_read(read_until, None).await
-                }
-            }
-        })
-        .await
-        .unwrap_or(Err(HeartbeatError::Deadline))
-        .and_then(|sample| {
-            (Instant::now() < read_until)
-                .then_some(sample)
-                .ok_or(HeartbeatError::Deadline)
-        });
+        let settled = timeout_at(
+            read_until,
+            self.settled_heartbeat(instance_id, write_until, read_until, &mut attempt),
+        )
+        .await;
+        let in_time = waiter_is_live(remaining_ns(read_until, Instant::now()));
+        let result = match settled {
+            Ok(Err(error)) => Err(error),
+            Ok(Ok(sample)) if in_time => Ok(sample),
+            _ => Err(HeartbeatError::Deadline),
+        };
         attempt.finish(result.as_ref().err());
         result
     }
 
+    // formal: core — Read the membership back only while the write deadline is still ahead. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::member_turns::waiter_is_live
+    async fn settled_heartbeat(
+        &self,
+        instance_id: &str,
+        write_until: Instant,
+        read_until: Instant,
+        attempt: &mut HeartbeatAttempt,
+    ) -> Result<(Instant, Membership), HeartbeatError> {
+        let (write, mut session) = timeout_at(
+            write_until,
+            self.write_heartbeat(instance_id, write_until, attempt),
+        )
+        .await
+        .map_err(|_| HeartbeatError::Deadline)??;
+        if !waiter_is_live(remaining_ns(write_until, Instant::now())) {
+            return Err(HeartbeatError::Deadline);
+        }
+        // The write is settled. Confirm its result without issuing a new
+        // write merely because the reserved retry window began.
+        attempt.readback_deadline(read_until);
+        match write {
+            HeartbeatWrite::Readback(expiry) => {
+                attempt.enter("write_concern_read");
+                let sample = self.heartbeat_read(read_until, Some(&mut session)).await?;
+                verify_renewal(&sample, instance_id, expiry)?;
+                Ok(sample)
+            }
+            HeartbeatWrite::Miss => {
+                attempt.enter("validate_expiry");
+                self.validate_member_expiry(instance_id).await?;
+                Err(OwnershipError::Stale.into())
+            }
+            HeartbeatWrite::Applied => {
+                attempt.enter("membership_read");
+                self.heartbeat_read(read_until, None).await
+            }
+        }
+    }
+
+    // formal: core — Send one heartbeat command with the time that is left after the reply margin. | MongoDB driver and tokio clock | The server ends the command at its own time limit. | agent_ownership::member_store_rules::heartbeat_budget_ms
     async fn write_heartbeat(
         &self,
         instance_id: &str,
         until: Instant,
         attempt: &mut HeartbeatAttempt,
     ) -> Result<(HeartbeatWrite, S), HeartbeatError> {
-        if until <= Instant::now() {
+        if !waiter_is_live(remaining_ns(until, Instant::now())) {
             return Err(HeartbeatError::Deadline);
         }
         attempt.enter("member_admission");
@@ -466,9 +517,11 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         let session = self.client.start_session().await.map_err(unavailable)?;
         let mut session = S::from(session);
         attempt.enter("write_budget");
-        let max_time_ms = heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
-            .ok_or(HeartbeatError::Deadline)?;
-        let (filter, change) = membership_update(instance_id, false);
+        let remaining = until.saturating_duration_since(Instant::now());
+        let max_time_ms =
+            heartbeat_budget_ms(remaining.as_millis()).ok_or(HeartbeatError::Deadline)?;
+        let (mut filter, change) = member_update(instance_id, false);
+        filter.insert("draining", false);
         // Use one command without automatic retry so a code 50 reply settles
         // this attempt. A retry could mask an earlier ambiguous write.
         let command = doc! {
@@ -509,17 +562,12 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 )
                 .await
             },
-            |result| match result {
-                Ok(_) => true,
-                Err(error) => {
-                    matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == MONGO_MAX_TIME_MS_EXPIRED)
-                }
-            },
+            |result| result.as_ref().err().is_none_or(time_limit_ended),
         )
         .await
         .map_err(|error| {
             attempt.driver_code = driver_code(&error);
-            if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == MONGO_MAX_TIME_MS_EXPIRED) {
+            if time_limit_ended(&error) {
                 HeartbeatError::Deadline
             } else {
                 unavailable(error).into()
@@ -528,6 +576,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         Ok((write, session))
     }
 
+    // formal: core — Read the membership for at most one heartbeat interval. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::member_store_rules::heartbeat_read_ns
     async fn heartbeat_read(
         &self,
         until: Instant,
@@ -537,39 +586,40 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         // A server clock sampled late in a stalled read can consume the
         // next tick's owner budget. Let the coordinator retry the full
         // heartbeat under its existing lease instead of aging that sample.
-        let cutoff = until.min(started + Duration::from_millis(HEARTBEAT_INTERVAL_MS));
-        let remaining = cutoff.saturating_duration_since(started);
-        if remaining.as_millis() == 0 {
-            return Err(HeartbeatError::Deadline);
-        }
+        let left = until.saturating_duration_since(started);
+        let remaining = heartbeat_read_ns(left.as_nanos())
+            .map(Duration::from_nanos)
+            .ok_or(HeartbeatError::Deadline)?;
+        let cutoff = started + remaining;
         let proof = session.map(|session| (session, remaining));
         let membership = timeout_at(cutoff, self.read_membership(proof))
             .await
             .map_err(|_| HeartbeatError::Deadline)??;
-        if Instant::now() >= cutoff {
+        if !waiter_is_live(remaining_ns(cutoff, Instant::now())) {
             return Err(HeartbeatError::Deadline);
         }
         Ok((started, membership))
     }
 
+    // formal: no decision — Check that a stored expiry can be read.
     async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {
-        if let Some(row) = self
-            .members
+        self.members
             .find_one(doc! {"_id": instance_id})
             .projection(doc! {"expires_at": 1})
             .read_concern(ReadConcern::majority())
             .selection_criteria(ReadPreference::Primary.into())
             .max_time(Duration::from_millis(STORE_DEADLINE_MS))
             .await
-            .map_err(unavailable)?
-        {
-            row.get_datetime("expires_at").map_err(invalid)?;
-        }
-        Ok(())
+            .map_err(unavailable)
+            .and_then(|row| {
+                let expires_at = row.as_ref().map(|row| row.get_datetime("expires_at"));
+                expires_at.transpose().map(|_| ()).map_err(invalid)
+            })
     }
 }
 
-pub(super) async fn live_remaining_ms(
+// formal: core — Return the remaining time of a matching row while it is still live. | MongoDB driver | The server subtracts its own clock. | agent_ownership::member_store_rules::live_remaining_ms
+pub(super) async fn stored_remaining_ms(
     collection: &Collection<Document>,
     filter: Document,
 ) -> Result<u64, OwnershipError> {
@@ -581,23 +631,18 @@ pub(super) async fn live_remaining_ms(
         .await
         .map_err(unavailable)?
         .ok_or(OwnershipError::Stale)?;
-    u64::try_from(row.get_i64("remaining_ms").map_err(invalid)?)
-        .ok()
-        .filter(|remaining| *remaining > 0)
-        .ok_or(OwnershipError::Stale)
+    live_remaining_ms(row.get_i64("remaining_ms").map_err(invalid)?).ok_or(OwnershipError::Stale)
 }
 
-fn membership_update(instance_id: &str, draining: bool) -> (Document, Vec<Document>) {
-    let mut filter = doc! {
+// formal: no decision — Build the filter of a live member and the update of its lease.
+fn member_update(instance_id: &str, draining: bool) -> (Document, Vec<Document>) {
+    let filter = doc! {
         "_id": instance_id, "protocol": i64::from(PROTOCOL_VERSION),
         "$expr": {"$and": [
             {"$eq": [{"$type": "$expires_at"}, "date"]},
             {"$gt": ["$expires_at", "$$NOW"]},
         ]},
     };
-    if !draining {
-        filter.insert("draining", false);
-    }
     let change = vec![doc! {"$set": {
         "expires_at": {"$add": ["$$NOW", MEMBER_LEASE_MS as i64]},
         "draining": draining,
@@ -605,28 +650,33 @@ fn membership_update(instance_id: &str, draining: bool) -> (Document, Vec<Docume
     (filter, change)
 }
 
-fn heartbeat_max_time_ms(remaining: Duration) -> Option<i64> {
-    let millis = remaining
-        .checked_sub(HEARTBEAT_RESPONSE_MARGIN)?
-        .as_millis();
-    i64::try_from(millis).ok().filter(|&millis| millis > 0)
+/// Whether the store itself ended this command at its time limit.
+// formal: core — Read the command code of a driver error. | MongoDB driver | The driver supplies the row. | agent_ownership::member_store_rules::heartbeat_has_ended
+fn time_limit_ended(error: &Error) -> bool {
+    heartbeat_has_ended(match error.kind.as_ref() {
+        ErrorKind::Command(reply) => Some(reply.code),
+        _ => None,
+    })
 }
 
 // Only a matched post-image with an operation timestamp can be verified by
 // a causal majority read on this session. Never resubmit the write.
+// formal: core — Take the written expiry from a reply whose write concern is still unclear. | MongoDB driver | The driver supplies the row. | agent_ownership::member_store_rules::readback_expiry
 fn unconfirmed_expiry(reply: &Document, instance_id: &str) -> Option<i64> {
     let concern = reply.get_document("writeConcernError").ok()?;
     let value = reply.get_document("value").ok()?;
-    reply.get_timestamp("operationTime").ok()?;
-    if concern.get_i32("code").ok()? != 50
-        || reply.contains_key("errorLabels")
-        || value.get_str("_id").ok()? != instance_id
-    {
-        return None;
-    }
-    Some(value.get_datetime("expires_at").ok()?.timestamp_millis())
+    let expires_at = value.get_datetime("expires_at").ok();
+    readback_expiry(
+        concern.get_i32("code").ok(),
+        reply.contains_key("errorLabels"),
+        reply.get_timestamp("operationTime").ok().map(|at| at.time),
+        value.get_str("_id").ok(),
+        instance_id,
+        expires_at.map(|at| at.timestamp_millis()),
+    )
 }
 
+// formal: core — Compare the majority view with the written expiry. | MongoDB driver and tokio clock | The view and its server time come from one read. | agent_ownership::member_store_rules::renewal_proof
 fn verify_renewal(
     (started, view): &(Instant, Membership),
     instance_id: &str,
@@ -636,18 +686,15 @@ fn verify_renewal(
         .members
         .iter()
         .find(|row| row.instance_id == instance_id)
-        .ok_or(OwnershipError::Stale)?;
-    if member.draining || !member.is_live(view.now_ms) {
-        return Err(OwnershipError::Stale.into());
+        .map(|row| (row.draining, row.expires_at_ms));
+    match renewal_proof(member, view.now_ms, expiry, started.elapsed().as_millis()) {
+        RenewalProof::Confirmed => Ok(()),
+        RenewalProof::Gone => Err(OwnershipError::Stale.into()),
+        RenewalProof::Unproved => Err(HeartbeatError::Deadline),
     }
-    if member.expires_at_ms != expiry
-        || expiry.saturating_sub(view.now_ms) <= started.elapsed().as_millis() as i64
-    {
-        return Err(HeartbeatError::Deadline);
-    }
-    Ok(())
 }
 
+// formal: core — Read whether the heartbeat matched the named member. | MongoDB driver | The driver supplies the row. | agent_ownership::member_store_rules::heartbeat_match
 fn heartbeat_reply(reply: Document, instance_id: &str) -> mongodb::error::Result<HeartbeatWrite> {
     if reply.contains_key("writeConcernError") {
         let concern: WriteConcernError = mongodb::bson::deserialize_from_document(
@@ -655,12 +702,17 @@ fn heartbeat_reply(reply: Document, instance_id: &str) -> mongodb::error::Result
         )?;
         return Err(ErrorKind::Write(WriteFailure::WriteConcernError(concern)).into());
     }
-    match reply.get("value") {
-        Some(Bson::Null) => Ok(HeartbeatWrite::Miss),
-        Some(Bson::Document(member)) if member.get_str("_id").ok() == Some(instance_id) => {
-            Ok(HeartbeatWrite::Applied)
-        }
-        _ => Err(Error::custom("unexpected membership heartbeat reply")),
+    let value = match reply.get("value") {
+        Some(Bson::Null) => HeartbeatValue::Null,
+        Some(Bson::Document(member)) => member
+            .get_str("_id")
+            .map_or(HeartbeatValue::Other, HeartbeatValue::Member),
+        _ => HeartbeatValue::Other,
+    };
+    match heartbeat_match(value, instance_id) {
+        HeartbeatMatch::Miss => Ok(HeartbeatWrite::Miss),
+        HeartbeatMatch::Applied => Ok(HeartbeatWrite::Applied),
+        HeartbeatMatch::Unexpected => Err(Error::custom("unexpected membership heartbeat reply")),
     }
 }
 
@@ -698,18 +750,8 @@ fn heartbeat_readback_requires_the_exact_live_post_image() {
 #[cfg(test)]
 #[test]
 fn heartbeat_requires_a_positive_whole_millisecond_after_the_response_margin() {
-    assert_eq!(heartbeat_max_time_ms(HEARTBEAT_RESPONSE_MARGIN), None);
-    assert_eq!(
-        heartbeat_max_time_ms(HEARTBEAT_RESPONSE_MARGIN + Duration::from_micros(999)),
-        None
-    );
-    assert_eq!(
-        heartbeat_max_time_ms(HEARTBEAT_RESPONSE_MARGIN + Duration::from_millis(1)),
-        Some(1)
-    );
-}
-
-/// The program's collection for one lifecycle resource.
-pub fn lifecycle_collection_name<S: OwnershipSession>(resource: LifecycleResource) -> &'static str {
-    lifecycle_collection(resource, S::TABLES)
+    let budget = |micros| heartbeat_budget_ms(Duration::from_micros(micros).as_millis());
+    assert_eq!(budget(250_000), None);
+    assert_eq!(budget(250_999), None);
+    assert_eq!(budget(251_000), Some(1));
 }

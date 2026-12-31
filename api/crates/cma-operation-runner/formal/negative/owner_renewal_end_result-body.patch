@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules.rs
++++ b/src/agent_ownership/maintenance_rules.rs
+@@ -156,1 +156,1 @@
+-            if obsolete {
++            if !obsolete {

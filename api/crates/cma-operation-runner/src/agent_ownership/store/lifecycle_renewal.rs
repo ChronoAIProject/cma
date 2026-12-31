@@ -1,8 +1,20 @@
 //! Bounded, transactional renewal of captured numbered lifecycle leases.
 
-use super::{renewal_batch::lifecycle_set_filter, *};
-use crate::agent_ownership::membership_lifecycle::{lifecycle_renewal_sets, LifecycleRenewalSets};
-use cma_sandbox_domain::OpExecPhase;
+use super::{
+    renewal_batch::lifecycle_set_filter,
+    settlement::{commit_end, settle_failure},
+    *,
+};
+use crate::agent_ownership::{
+    acquisition_ops::owner_write_matched,
+    membership_lifecycle::{
+        lifecycle_collection, lifecycle_renewal_sets, lifecycle_resource_live, LifecycleRenewalSets,
+    },
+    store_renewal_rules::{
+        lifecycle_answer, next_retry_delay_ms, readback_proves_nothing, CommitProof,
+        LifecycleAnswer,
+    },
+};
 use mongodb::options::{ReadConcern, ReadPreference};
 use tokio::time::timeout_at;
 
@@ -12,12 +24,14 @@ enum RenewalAttemptError {
 }
 
 impl From<mongodb::error::Error> for RenewalAttemptError {
+    // formal: no decision — Keep the driver error.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
 impl<S: OwnershipSession> MongoAgentOwnership<S> {
+    // formal: blocked — Bound renew_lifecycle_transaction by one Tokio timer. | store_forwards::an_unreachable_database_is_never_an_answer
     pub(super) async fn renew_observed_lifecycle_leases(
         &self,
         member: &str,
@@ -29,16 +43,17 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             self.renew_lifecycle_transaction(member, claims, until),
         )
         .await
-        .map_err(|_| unavailable("lifecycle lease renewal timed out"))?
+        .unwrap_or_else(|_| Err(unavailable("lifecycle lease renewal timed out")))
     }
 
+    // formal: core — Return a full renewal, read an unclear one back and repeat only a known abort. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
     async fn renew_lifecycle_transaction(
         &self,
         member: &str,
         claims: &[LifecycleLeaseClaim],
         until: Instant,
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
-        let mut delay = Duration::from_millis(5);
+        let mut delay_ms = 5;
         loop {
             let permit = self
                 .admit_member_write(member, until, "renew_lifecycle")
@@ -52,38 +67,36 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 |_| true,
             )
             .await;
-            let (work, uncertain) = match outcome {
+            match outcome {
                 // Every predicate names a distinct resource and the exact live
                 // incumbent. A full match plus majority commit proves every write.
-                Ok((CommitResolution::Committed, work, true)) => {
+                Ok((LifecycleAnswer::AllRenewed, work)) => {
                     return Ok(work
                         .into_values()
                         .flatten()
                         .map(|(_, after)| after)
                         .collect())
                 }
-                Ok((CommitResolution::Committed, work, false)) => (work, false),
-                Ok((CommitResolution::Unknown(_), work, _)) => (work, true),
-                Ok((CommitResolution::Retry(error), _, _))
-                | Err(RenewalAttemptError::Driver(error))
-                    if known_aborted(&error) =>
-                {
-                    // A known abort permits replay of the complete transaction.
-                    // Release its permit and sample the server clock again on retry.
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(Duration::from_millis(50));
-                    continue;
+                // An uncertain commit can only be resolved by the existing exact
+                // majority readback, never another write attempt.
+                Ok((LifecycleAnswer::ReadBack(proof), work)) => {
+                    return self.confirm_lifecycle_renewal(work, proof).await
                 }
-                Ok((CommitResolution::Retry(error) | CommitResolution::Failed(error), _, _))
-                | Err(RenewalAttemptError::Driver(error)) => return Err(unavailable(error)),
+                Ok((LifecycleAnswer::Unavailable(error), _)) => return Err(unavailable(error)),
                 Err(RenewalAttemptError::Domain(error)) => return Err(error),
-            };
-            // An uncertain commit can only be resolved by the existing exact
-            // majority readback, never another write attempt.
-            return self.confirm_lifecycle_renewal(work, uncertain).await;
+                // A known abort permits replay of the complete transaction.
+                // Release its permit and sample the server clock again on retry.
+                Ok((LifecycleAnswer::Repeat(_), _)) => {}
+                Err(RenewalAttemptError::Driver(error)) => {
+                    settle_failure(error).map_err(unavailable)?;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            delay_ms = next_retry_delay_ms(delay_ms, 50);
         }
     }
 
+    // formal: core — Settle one attempt from its commit reply, the matched rows and the leases still live. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::store_renewal_rules::lifecycle_answer
     async fn lifecycle_renewal_attempt<'a>(
         &self,
         member: &str,
@@ -91,9 +104,8 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         session: &mut ClientSession,
     ) -> Result<
         (
-            CommitResolution<mongodb::error::Error>,
+            LifecycleAnswer<mongodb::error::Error>,
             LifecycleRenewalSets<'a>,
-            bool,
         ),
         RenewalAttemptError,
     > {
@@ -104,19 +116,19 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         };
         match write {
             Ok((work, matched, now_ms)) => {
-                let outcome = S::commit(session).await;
+                let commit = S::commit(session).await;
                 // Acknowledgement can arrive after a live fence has expired.
                 // Fall back to the exact readback if the deadline is in doubt.
                 let at = now_ms
                     .saturating_add(sampled.elapsed().as_millis() as i64)
                     .saturating_add(1);
-                let live = matched
-                    && work.values().flatten().all(|(_, row)| {
-                        row.lease.lease_until_ms > at
-                            && (row.lease.phase == OpExecPhase::FencingRollback
-                                || row.lease.deadline_at_ms > at)
-                    });
-                Ok((outcome, work, live))
+                let (mut captured, mut live) = (0, 0);
+                for (_, row) in work.values().flatten() {
+                    captured += 1;
+                    live += usize::from(lifecycle_resource_live(&row.lease, at));
+                }
+                let answer = lifecycle_answer(commit_end(commit), matched, live, captured);
+                Ok((answer, work))
             }
             Err(error) => {
                 if let Err(error) = S::abort(session).await {
@@ -127,16 +139,17 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         }
     }
 
+    // formal: core — Return the exact renewed rows, or refuse if an unknown commit shows none. | MongoDB driver | A majority read returns only settled rows. | agent_ownership::store_renewal_rules::readback_proves_nothing
     async fn confirm_lifecycle_renewal(
         &self,
         work: LifecycleRenewalSets<'_>,
-        uncertain: bool,
+        proof: CommitProof,
     ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
         let mut confirmed = Vec::new();
         for (resource, candidates) in work {
             let collection = self
                 .database
-                .collection::<Document>(lifecycle_collection_name::<S>(resource));
+                .collection::<Document>(lifecycle_collection(resource, S::TABLES));
             let predicate =
                 lifecycle_set_filter(resource, candidates.iter().map(|(_, after)| after))?;
             let rows = collection
@@ -157,7 +170,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 ids.contains(after.resource_id.as_str()).then_some(after)
             }));
         }
-        if uncertain && confirmed.is_empty() {
+        if readback_proves_nothing(proof, confirmed.len()) {
             return Err(unavailable(
                 "lifecycle lease renewal outcome remains unknown",
             ));
@@ -165,12 +178,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         Ok(confirmed)
     }
 
+    // formal: core — Fence the live member once, then renew every captured lease by its exact predicate. | MongoDB driver | The filter repeats the check in the store. | agent_ownership::acquisition_ops::owner_write_matched
     async fn apply_lifecycle_renewal<'a>(
         &self,
         member: &str,
         claims: &'a [LifecycleLeaseClaim],
         session: &mut ClientSession,
-    ) -> Result<(LifecycleRenewalSets<'a>, bool, i64), RenewalAttemptError> {
+    ) -> Result<(LifecycleRenewalSets<'a>, u64, i64), RenewalAttemptError> {
         // Sample the server clock after admission, in the first read that
         // establishes the transaction snapshot before any member-row write.
         let now_ms = self
@@ -186,7 +200,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         let work =
             lifecycle_renewal_sets(member, claims, now_ms).map_err(RenewalAttemptError::Domain)?;
         if work.is_empty() {
-            return Ok((work, true, now_ms));
+            return Ok((work, 0, now_ms));
         }
         let current = self
             .members
@@ -197,10 +211,10 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             )
             .session(&mut *session)
             .await?;
-        if current.matched_count != 1 {
+        if !owner_write_matched(current.matched_count) {
             return Err(RenewalAttemptError::Domain(OwnershipError::Stale));
         }
-        let mut matched = true;
+        let mut matched = 0;
         for (resource, rows) in &work {
             let filter = lifecycle_set_filter(*resource, rows.iter().map(|(before, _)| *before))
                 .map_err(RenewalAttemptError::Domain)?;
@@ -218,13 +232,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             }}}];
             let result = self
                 .database
-                .collection::<Document>(lifecycle_collection_name::<S>(*resource))
+                .collection::<Document>(lifecycle_collection(*resource, S::TABLES))
                 .update_many(filter, change)
                 .session(&mut *session)
                 .await?;
-            matched &= result.matched_count == rows.len() as u64;
+            matched += result.matched_count;
             tracing::debug!(
-                collection = lifecycle_collection_name::<S>(*resource),
+                collection = lifecycle_collection(*resource, S::TABLES),
                 captured = rows.len(),
                 matched = result.matched_count,
                 "Lifecycle lease renewal batch attempted"

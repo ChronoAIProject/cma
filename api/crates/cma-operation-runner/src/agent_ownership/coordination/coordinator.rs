@@ -340,13 +340,13 @@ impl OwnershipCoordinator {
             membership,
             member_deadline,
         } = &heartbeat;
-        let owned: Vec<_> = self
-            .owned
-            .lock()
-            .unwrap()
-            .values()
-            .filter_map(|slot| slot.authority.clone())
-            .collect();
+        let owned: Vec<_> = {
+            let slots = self.owned.lock().unwrap();
+            slots
+                .values()
+                .filter_map(|slot| slot.authority.clone())
+                .collect()
+        };
         if self.batch_maintenance {
             self.renew_all(&owned, &heartbeat, None).await?;
         } else {

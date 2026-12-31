@@ -325,6 +325,21 @@ mod workspace_attempt;
 #[path = "ownership/workspace_publication.rs"]
 mod workspace_publication;
 
+#[path = "ownership/acquisition_rules.rs"]
+mod acquisition_rules;
+
+#[path = "ownership/store_renewal_rules.rs"]
+mod store_renewal_rules;
+
+#[path = "ownership/store_forwards.rs"]
+mod store_forwards;
+
+#[path = "ownership/maintenance_rules.rs"]
+mod maintenance_rules;
+
+#[path = "ownership/member_store_rules.rs"]
+mod member_store_rules;
+
 #[path = "ownership/member_turns.rs"]
 mod member_turns;
 

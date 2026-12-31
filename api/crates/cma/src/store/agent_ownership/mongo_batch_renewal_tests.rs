@@ -1,13 +1,15 @@
 use cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_renewal_sets;
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
-use layer2_core::agent_ownership::RenewalBatch;
+use layer2_core::agent_ownership::{ParentPlacement as _, RenewalBatch};
 use mongodb::options::ClientOptions;
 
 const INSTANCE: &str = "batch-member";
 
 fn lifecycle_collection_name(resource: LifecycleResource) -> &'static str {
-    store::lifecycle_collection_name::<crate::store::transaction_terminal::GuardedSession>(resource)
+    cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_collection(
+        resource,
+        <crate::store::transaction_terminal::GuardedSession as store::OwnershipSession>::TABLES)
 }
 
 async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxId) {

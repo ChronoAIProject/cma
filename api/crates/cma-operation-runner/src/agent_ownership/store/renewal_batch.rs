@@ -1,8 +1,15 @@
-use super::{renewal_diagnostics::RenewalDiagnostic, *};
+use super::{renewal_diagnostics::RenewalDiagnostic, settlement::settle_failure, *};
 use crate::agent_ownership::{
-    acquisition_ops::{classify_acquisition_cas, statement_observation, AcquisitionCasOutcome},
+    acquisition_ops::{
+        classify_acquisition_cas, owner_write_matched, statement_observation, AcquisitionCasOutcome,
+    },
     batch_commit::{self, finalize_batch_renewal, BatchCommit, BatchCommitUnconfirmed},
     challenge_renewal::{ChallengeStore, Receipt},
+    member_turns::member_is_named,
+    store_renewal_rules::{
+        batch_is_complete, command_fits, lease_end_ms, next_retry_delay_ms, readback_is_ordered,
+        renewal_window, terminal_statuses, token_joins_batch, TerminalStatuses,
+    },
 };
 use cma_kit_mongo::transactions::acknowledged_abort_reply;
 use mongodb::{
@@ -46,7 +53,7 @@ impl<S: OwnershipSession> ChallengeStore for MongoAgentOwnership<S> {
         self.renew_owner_until(token, Some(until)).await
     }
 
-    // formal: no decision — Form the exact set, then settle its one bounded write.
+    // formal: core — Form the exact set, then settle its one bounded write. | BSON | The encoder measures the real filter. | agent_ownership::store_renewal_rules::token_joins_batch
     async fn renew_together(
         &self,
         tokens: &[OwnershipToken],
@@ -71,28 +78,24 @@ struct RenewalSet<'a> {
 }
 
 impl<'a> RenewalSet<'a> {
+    // formal: core — Admit only distinct Agents of one named member that fit into one command. | BSON | The encoder measures the real filter. | agent_ownership::store_renewal_rules::token_joins_batch
     fn new(tokens: &'a [OwnershipToken]) -> Result<Self, OwnershipError> {
         let first = tokens
             .first()
             .ok_or_else(|| invalid("empty renewal batch"))?;
-        if first.instance_id.is_empty() {
+        if !member_is_named(&first.instance_id) {
             return Err(invalid("invalid renewal member"));
         }
         let mut ids = BTreeSet::new();
         let mut predicates = Vec::with_capacity(tokens.len());
         for token in tokens {
-            if token.instance_id != first.instance_id || !ids.insert(&token.agent_id) {
+            let repeated = !ids.insert(&token.agent_id);
+            if !token_joins_batch(&first.instance_id, &token.instance_id, repeated) {
                 return Err(invalid(
                     "batch renewal requires distinct Agents for one member",
                 ));
             }
-            if token.protocol != PROTOCOL_VERSION {
-                return Err(OwnershipError::IncompatibleProtocol);
-            }
-            if token.epoch == 0 {
-                return Err(OwnershipError::Stale);
-            }
-            let epoch = i64::try_from(token.epoch).map_err(invalid)?;
+            let epoch = records::fence_epoch(token)?;
             predicates.push(doc! {"_id": token.agent_id.as_str(), "epoch": epoch});
         }
         let owners = doc! {
@@ -108,7 +111,8 @@ impl<'a> RenewalSet<'a> {
             ]},
         };
         // Reserve space for the driver session and update envelope.
-        if owners.to_vec().map_err(invalid)?.len() > 15 * 1024 * 1024 {
+        let bytes = owners.to_vec().map_err(invalid)?.len();
+        if !command_fits(bytes, 15 * 1024 * 1024) {
             return Err(invalid(
                 "ownership renewal predicate exceeds the BSON budget",
             ));
@@ -120,13 +124,15 @@ impl<'a> RenewalSet<'a> {
         })
     }
 
+    // formal: no decision — Return the number of captured owners.
     fn row_limit(&self) -> u32 {
         u32::try_from(self.tokens.len()).expect("renewal set is bounded by BSON size")
     }
 }
 
+// formal: core — Return the filter of an owner set that new admits. | BSON | The encoder measures the real filter. | agent_ownership::store_renewal_rules::token_joins_batch
 pub(super) fn owner_filter(tokens: &[OwnershipToken]) -> Result<Document, OwnershipError> {
-    Ok(RenewalSet::new(tokens)?.owners)
+    RenewalSet::new(tokens).map(|set| set.owners)
 }
 
 enum Attempt {
@@ -145,12 +151,14 @@ enum AttemptOutcome {
 }
 
 impl From<mongodb::error::Error> for AttemptError {
+    // formal: no decision — Keep the driver error.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
 impl<S: OwnershipSession> MongoAgentOwnership<S> {
+    // formal: core — Split the window between admission and the write. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::store_renewal_rules::renewal_window
     pub(super) async fn renew_owner_batch(
         &self,
         tokens: &[OwnershipToken],
@@ -161,16 +169,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         let started = Instant::now();
         // Admission must order a shortened batch by its real cutoff, including
         // a retry after a confirmed partial abort.
-        let limit = started + Duration::from_millis(STORE_DEADLINE_MS);
-        let deadline = until.map_or(limit, |until| until.min(limit));
+        let caller = until.map(|until| until.saturating_duration_since(started).as_nanos());
+        let window = renewal_window(caller);
+        let deadline = started + Duration::from_nanos(window.total_ns);
         // A queued batch has not written anything. Leave the coordinator
         // one quarter of its original window to check the existing grants.
         // An admitted transaction still owns its entire commit deadline.
-        let admission_until = if until.is_some() {
-            deadline - deadline.saturating_duration_since(started) / 4
-        } else {
-            deadline
-        };
+        let admission_until = started + Duration::from_nanos(window.admission_ns);
         if self.uses_member_admission(set.instance) {
             diagnostic.observe_admission(started, deadline);
         }
@@ -182,6 +187,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         finalize_batch_renewal(result, &mut diagnostic)
     }
 
+    // formal: core — Repeat a known abort after a growing wait. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::store_renewal_rules::next_retry_delay_ms
     async fn renew_batch_with_retry(
         &self,
         set: &RenewalSet<'_>,
@@ -189,7 +195,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         admission_until: Instant,
         mut admitted: Option<MemberPermit>,
     ) -> Result<RenewalBatch, OwnershipError> {
-        let mut delay = Duration::from_millis(5);
+        let mut delay_ms = 5;
         loop {
             diagnostic.phase("member_admission");
             let permit = match admitted.take() {
@@ -226,12 +232,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             );
             diagnostic.phase("retry_backoff");
             let backoff = Instant::now();
-            tokio::time::sleep(delay).await;
+            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             diagnostic.backoff_completed(backoff.elapsed());
-            delay = (delay * 2).min(Duration::from_millis(50));
+            delay_ms = next_retry_delay_ms(delay_ms, 50);
         }
     }
 
+    // formal: core — Return the leases of a confirmed commit, a confirmed partial abort or an error to repeat. | MongoDB driver | The kit tells a known abort from an unknown commit. | agent_ownership::acquisition_rules::attempt_step
     async fn batch_transaction(
         &self,
         set: &RenewalSet<'_>,
@@ -244,11 +251,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             Ok(()) => self.renew_batch_attempt(set, diagnostic, session).await,
             Err(error) => Err(AttemptError::Driver(error)),
         };
-        match attempt {
-            Ok(Attempt::PartialMatch) => {
-                confirm_partial_abort::<S>(session, diagnostic).await?;
-                Ok(AttemptOutcome::Finished(RenewalBatch::PartialMatchAborted))
-            }
+        let ended = match attempt {
             Ok(Attempt::Updated(leases)) => {
                 diagnostic.phase("commit");
                 let outcome = S::commit(session).await;
@@ -256,29 +259,53 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                     self.confirm_batch_after_unknown(set, &leases)
                 })
                 .await?;
-                Ok(match decision {
+                return Ok(match decision {
                     BatchCommit::Committed => {
                         AttemptOutcome::Finished(RenewalBatch::Committed(leases))
                     }
                     BatchCommit::Retry(error) => AttemptOutcome::Retry(error),
-                })
+                });
             }
-            Err(AttemptError::Domain(error)) => {
-                close_transaction::<S>(session).await;
-                Err(error)
+            Ok(Attempt::PartialMatch) => {
+                // Driver abort hides command failures. Fallback must follow a reply from
+                // the same session and transaction, before its driver state is closed.
+                diagnostic.phase("abort_partial_match");
+                let reply = session
+                    .client()
+                    .database("admin")
+                    .run_command(doc! {"abortTransaction": 1_i32})
+                    .session(&mut *session)
+                    .await
+                    .inspect_err(|error| diagnostic.driver_error(error));
+                match reply {
+                    Ok(reply) if acknowledged_abort_reply(&reply) => {
+                        Ok(AttemptOutcome::Finished(RenewalBatch::PartialMatchAborted))
+                    }
+                    Ok(_) => Err(AttemptError::Domain(unavailable(
+                        "partial renewal abort was not acknowledged",
+                    ))),
+                    Err(error) => Err(AttemptError::Domain(unavailable(error))),
+                }
             }
             Err(AttemptError::Driver(error)) => {
                 diagnostic.driver_error(&error);
-                close_transaction::<S>(session).await;
-                if known_aborted(&error) {
-                    Ok(AttemptOutcome::Retry(error))
-                } else {
-                    Err(unavailable(error))
-                }
+                Err(AttemptError::Driver(error))
             }
+            Err(error) => Err(error),
+        };
+        if S::abort(session).await.is_err() {
+            tracing::debug!("Agent ownership batch abort could not close the session");
+        }
+        match ended {
+            Ok(outcome) => Ok(outcome),
+            Err(AttemptError::Domain(error)) => Err(error),
+            Err(AttemptError::Driver(error)) => settle_failure(error)
+                .map(AttemptOutcome::Retry)
+                .map_err(unavailable),
         }
     }
 
+    // formal: core — Return the owners of an admitted set that are still live. | BSON | The encoder measures the real filter. | agent_ownership::store_renewal_rules::token_joins_batch
     pub(super) async fn observe_batch(
         &self,
         tokens: &[OwnershipToken],
@@ -291,9 +318,12 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .try_collect::<Vec<_>>()
             .await
             .map_err(unavailable)?;
-        rows.iter().map(Self::owner_from).collect()
+        rows.iter()
+            .map(|row| records::owner_from(row, S::require_version))
+            .collect()
     }
 
+    // formal: no decision — Build the majority read of the captured owners.
     fn batch_read(&self, set: &RenewalSet<'_>) -> mongodb::action::Find<'_, Document> {
         let count = set.row_limit();
         self.owners
@@ -304,6 +334,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .selection_criteria(ReadPreference::Primary.into())
     }
 
+    // formal: core — Read the exact leases back behind the member row and require all of them. | MongoDB driver | The causal session orders the reads after the commit. | agent_ownership::store_renewal_rules::batch_is_complete
     async fn confirm_batch_after_unknown(
         &self,
         set: &RenewalSet<'_>,
@@ -328,7 +359,8 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .session(&mut proof)
             .await
             .map_err(unavailable)?;
-        if member.is_none() || proof.operation_time().is_none() {
+        let operation_time = proof.operation_time().map(|at| at.time);
+        if !readback_is_ordered(member.map_or(0, |_| 1), operation_time) {
             return Ok(false);
         }
         let mut cursor = self
@@ -343,17 +375,17 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .map_err(unavailable)?;
         let observed = rows
             .iter()
-            .map(Self::owner_from)
+            .map(|row| records::owner_from(row, S::require_version))
             .collect::<Result<Vec<_>, _>>()?;
         let by_id: BTreeMap<_, _> = observed
             .iter()
             .map(|lease| (&lease.token.agent_id, lease))
             .collect();
-        if observed.len() != proposed.len()
-            || proposed
-                .iter()
-                .any(|lease| by_id.get(&lease.token.agent_id) != Some(&lease))
-        {
+        let mut unchanged = 0;
+        for lease in proposed {
+            unchanged += usize::from(by_id.get(&lease.token.agent_id) == Some(&lease));
+        }
+        if !batch_is_complete(observed.len() as u64, unchanged, proposed.len()) {
             return Ok(false);
         }
         Ok(self
@@ -367,6 +399,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .is_some())
     }
 
+    // formal: core — Renew the owners only if every captured one is present and unchanged. | MongoDB driver | The filter repeats the check in the store. | agent_ownership::store_renewal_rules::batch_is_complete
     async fn renew_batch_attempt(
         &self,
         set: &RenewalSet<'_>,
@@ -390,7 +423,8 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             let owner = row
                 .get_document("owner")
                 .map_err(|e| AttemptError::Domain(invalid(e)))?;
-            let lease = Self::owner_from(owner).map_err(AttemptError::Domain)?;
+            let lease =
+                records::owner_from(owner, S::require_version).map_err(AttemptError::Domain)?;
             if owners
                 .insert(lease.token.agent_id.clone(), lease.token)
                 .is_some()
@@ -403,13 +437,9 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
                 let now = row
                     .get_datetime("server_now")
                     .map_err(|e| AttemptError::Domain(invalid(e)))?;
-                expiry = Some(
-                    now.timestamp_millis()
-                        .checked_add(DEFAULT_LEASE_MS as i64)
-                        .ok_or_else(|| {
-                            AttemptError::Domain(invalid("batch renewal time overflow"))
-                        })?,
-                );
+                let end = lease_end_ms(now.timestamp_millis(), DEFAULT_LEASE_MS)
+                    .ok_or_else(|| AttemptError::Domain(invalid("batch renewal time overflow")))?;
+                expiry = Some(end);
             }
         }
         drop(cursor);
@@ -429,18 +459,17 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             )
             .session(&mut *session);
         let member = S::observe_write(trace, fence, |result| result.matched_count).await?;
-        if member.matched_count != 1 {
+        if !owner_write_matched(member.matched_count) {
             return Err(AttemptError::Domain(OwnershipError::Stale));
         }
         let Some(expires_at_ms) = expiry else {
             return Ok(Attempt::PartialMatch);
         };
-        if owners.len() != set.tokens.len()
-            || set
-                .tokens
-                .iter()
-                .any(|token| owners.get(&token.agent_id) != Some(token))
-        {
+        let mut unchanged = 0;
+        for token in set.tokens {
+            unchanged += usize::from(owners.get(&token.agent_id) == Some(token));
+        }
+        if !batch_is_complete(owners.len() as u64, unchanged, set.tokens.len()) {
             return Ok(Attempt::PartialMatch);
         }
         // Use the same server-derived expiry for the write and its receipt.
@@ -454,7 +483,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             )
             .session(&mut *session)
             .await?;
-        if updated.matched_count != set.tokens.len() as u64 {
+        if !batch_is_complete(updated.matched_count, unchanged, set.tokens.len()) {
             return Ok(Attempt::PartialMatch);
         }
         Ok(Attempt::Updated(
@@ -470,6 +499,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
     }
 }
 
+// formal: no decision — Build the filter of a live member with room for the batch.
 fn live_member(instance: &str, count: usize) -> Document {
     let count = i64::try_from(count).expect("renewal set is bounded by BSON size");
     doc! {
@@ -486,35 +516,7 @@ fn live_member(instance: &str, count: usize) -> Document {
     }
 }
 
-async fn confirm_partial_abort<S: OwnershipSession>(
-    session: &mut ClientSession,
-    diagnostic: &mut RenewalDiagnostic<'_>,
-) -> Result<(), OwnershipError> {
-    // Driver abort hides command failures. Fallback must follow a reply from
-    // the same session and transaction, before its driver state is closed.
-    diagnostic.phase("abort_partial_match");
-    let reply = session
-        .client()
-        .database("admin")
-        .run_command(doc! {"abortTransaction": 1_i32})
-        .session(&mut *session)
-        .await
-        .inspect_err(|error| diagnostic.driver_error(error));
-    close_transaction::<S>(session).await;
-    let reply = reply.map_err(unavailable)?;
-    if acknowledged_abort_reply(&reply) {
-        Ok(())
-    } else {
-        Err(unavailable("partial renewal abort was not acknowledged"))
-    }
-}
-
-async fn close_transaction<S: OwnershipSession>(session: &mut ClientSession) {
-    if S::abort(session).await.is_err() {
-        tracing::debug!("Agent ownership batch abort could not close the session");
-    }
-}
-
+// formal: core — Match each captured lease exactly while its resource has not ended. | BSON and MongoDB driver | The filter compares the server time with the stored deadlines. | agent_ownership::store_renewal_rules::terminal_statuses
 pub(super) fn lifecycle_set_filter<'a>(
     resource: LifecycleResource,
     claims: impl Iterator<Item = &'a LifecycleLeaseClaim>,
@@ -536,12 +538,12 @@ pub(super) fn lifecycle_set_filter<'a>(
             "status": &claim.status,
         });
     }
-    let terminal = match resource {
-        LifecycleResource::Outbox => vec![
+    let terminal = match terminal_statuses(resource) {
+        TerminalStatuses::Delivery => vec![
             cma_types::operation_keys::OutboxStatus::Settled.as_str(),
             cma_types::operation_keys::OutboxStatus::DeadLetter.as_str(),
         ],
-        _ => cma_sandbox_domain::status::TERMINAL_STATUS_NAMES.to_vec(),
+        TerminalStatuses::Workload => cma_sandbox_domain::status::TERMINAL_STATUS_NAMES.to_vec(),
     };
     let filter = doc! {
         "$and": [
@@ -566,7 +568,8 @@ pub(super) fn lifecycle_set_filter<'a>(
             ]},
         ]},
     };
-    if filter.to_vec().map_err(invalid)?.len() > 12 * 1024 * 1024 {
+    let bytes = filter.to_vec().map_err(invalid)?.len();
+    if !command_fits(bytes, 12 * 1024 * 1024) {
         return Err(invalid(
             "lifecycle lease renewal exceeds the command size budget",
         ));

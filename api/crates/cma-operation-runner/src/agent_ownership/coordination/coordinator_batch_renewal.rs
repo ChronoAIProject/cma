@@ -11,6 +11,9 @@ use crate::agent_ownership::batch_observation::{
 use crate::agent_ownership::batch_write::{
     batch_receipt_count_matches, batch_write_plan, BatchWritePlan,
 };
+use crate::agent_ownership::maintenance_rules::{
+    observation_is_enough, unconfirmed_write_is_read_back,
+};
 use crate::ownership::{
     batch_readback_action, lease_span_is_live, lifecycle_confirmation_valid, lifecycle_renewal_due,
     lifecycle_watch_action, same_lifecycle_claim, same_owner, BatchReadbackAction,
@@ -26,6 +29,7 @@ enum BatchOutcome {
 }
 
 impl OwnershipCoordinator {
+    // formal: core — Choose between reading and renewing the owners, then settle them as one batch. | tokio clock and watch | Every cutoff is the earliest of the member, the store window and the owners. | agent_ownership::maintenance_rules::observation_is_enough
     pub(super) async fn renew_all(
         &self,
         owned: &[Arc<Authority>],
@@ -44,14 +48,16 @@ impl OwnershipCoordinator {
         // Check every token on every heartbeat, but leave half the lease for
         // a fenced renewal. A delayed or recovered heartbeat renews immediately.
         let renew_by = now + Duration::from_millis(DEFAULT_LEASE_MS / 2);
-        let mut observe_only = self.contains_failures()
-            && episode.is_none()
-            && !lease_span_is_live(remaining_ns(
+        let mut observe_only = observation_is_enough(
+            self.contains_failures(),
+            episode.is_some(),
+            remaining_ns(
                 store_until + FINAL_HEARTBEAT_WINDOW,
                 heartbeat.member_deadline,
-            ))
-            && self.store.supports_batch_observation()
-            && member_has_batch_capacity(&heartbeat.membership, &self.instance_id, owned.len());
+            ),
+            self.store.supports_batch_observation(),
+            member_has_batch_capacity(&heartbeat.membership, &self.instance_id, owned.len()),
+        );
         for owner in owned {
             if self.contains_failures() {
                 if let Some(error) = owner
@@ -188,6 +194,7 @@ impl OwnershipCoordinator {
         Ok(())
     }
 
+    // formal: core — Write one batch while no owner is lost, then apply, read back, contain or refuse it. | tokio clock and watch | The revocation of an owner ends the wait for the reply. | agent_ownership::batch_write::batch_write_plan
     async fn renew_batch(
         &self,
         owners: &[&Arc<Authority>],
@@ -255,9 +262,11 @@ impl OwnershipCoordinator {
                 Err(self.maintenance_error("owner_batch_store", None, error))
             }
             BatchWritePlan::CheckUnconfirmedObservation
-                if self.contains_failures()
-                    && self.store.supports_batch_observation()
-                    && lease_span_is_live(remaining_ns(until, Instant::now())) =>
+                if unconfirmed_write_is_read_back(
+                    self.contains_failures(),
+                    self.store.supports_batch_observation(),
+                    remaining_ns(until, Instant::now()),
+                ) =>
             {
                 Ok(BatchOutcome::Unconfirmed)
             }
@@ -272,6 +281,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: core — Contain each owner in turn and stop at the first one that was lost. | tokio clock and watch | Each authority is cancelled under its own lock. | agent_ownership::maintenance_rules::containment
     fn cancel_unconfirmed(
         &self,
         owners: &[&Arc<Authority>],
@@ -357,6 +367,7 @@ pub struct TrackedLifecycleLease {
 
 impl TrackedLifecycleLease {
     /// A withdrawn entry has no remaining work authority.
+    // formal: no decision — Return a new receiver of the confirmed claim.
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<Option<LifecycleLeaseClaim>> {
         self.confirmed.subscribe()
     }
@@ -418,6 +429,7 @@ impl OwnershipCoordinator {
 
     /// Renew only operations still registered by their workers. The store
     /// returns the exact leases it confirmed, including the original deadline.
+    // formal: core — Renew every registered claim. | tokio watch | The registrations are read again under their lock before any confirmation. | ownership::lifecycle_confirmation_valid
     pub async fn renew_tracked_lifecycle_leases(&self) -> Result<(), OwnershipError> {
         self.renew_tracked_lifecycle_leases_inner(None).await
     }
@@ -427,6 +439,7 @@ impl OwnershipCoordinator {
     /// lease duration, fail-safe to renewing). Avoids immediate write-lock
     /// contention on freshly admitted 5s operations while preserving first-tick
     /// renewal for operations claimed with <=3s remaining.
+    // formal: core — Renew the registered claims that are due. | tokio watch | The registrations are read again under their lock before any confirmation. | ownership::lifecycle_confirmation_valid
     pub async fn renew_due_lifecycle_leases(
         &self,
         renew_below_remaining: Duration,
@@ -456,7 +469,10 @@ impl OwnershipCoordinator {
                 .values()
                 .filter_map(|registration| registration.watch.upgrade())
                 .filter_map(|entry| {
-                    let claim = entry.confirmed.borrow().clone()?;
+                    let claim = {
+                        let confirmed = entry.confirmed.borrow();
+                        confirmed.clone()?
+                    };
                     if !lifecycle_renewal_due(
                         wall_now_ms,
                         threshold_ms,
