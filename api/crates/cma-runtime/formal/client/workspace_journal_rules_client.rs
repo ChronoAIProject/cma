@@ -104,4 +104,37 @@ verus! {
         let invalid = workspace_journal_path_parts::<u8, u8>(Some(9), None);
         assert(exact == WorkspaceJournalPathParts::Ready(9u8, 17u8) && missing is MissingParent && invalid is InvalidStem); // checks workspace_journal_path_parts_rule with workspace_journal_rules_client::check_workspace_journal_path_parts in workspace_journal_rules::journal_publication_contract
     }
+
+    pub fn check_workspace_removal_barrier() {
+        assert(b"remove"@.len() == 6 && b"prepare"@.len() == 7);
+        let removal = workspace_removal_barrier_required(b"remove");
+        let preparation = workspace_removal_barrier_required(b"prepare");
+        assert(!removal && preparation); // checks workspace_removal_barrier_rule with workspace_journal_rules_client::check_workspace_removal_barrier in workspace_journal_rules::journal_terminal_contract
+    }
+
+    pub fn check_workspace_removed_error() {
+        assert(b"workspace_removed"@.len() == 17 && b""@.len() == 0);
+        let removed = workspace_removed_error(b"workspace_removed");
+        let foreign = workspace_removed_error(b"");
+        assert(removed && !foreign); // checks workspace_removed_error_rule with workspace_journal_rules_client::check_workspace_removed_error in workspace_journal_rules::journal_terminal_contract
+    }
+
+    pub fn check_workspace_terminal_failure() {
+        let terminal = workspace_terminal_failure_allowed(false);
+        let retry = workspace_terminal_failure_allowed(true);
+        assert(terminal && !retry); // checks workspace_terminal_failure_rule with workspace_journal_rules_client::check_workspace_terminal_failure in workspace_journal_rules::journal_terminal_contract
+    }
+
+    pub fn check_workspace_terminal_state() {
+        let completion = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Completion(7));
+        let failure = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Failure(4));
+        let unknown = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Indeterminate(3));
+        assert(completion.status == WorkspaceTerminalStatus::Completed && completion.receipt == Some(7u8) && completion.failure.is_none() && failure.status == WorkspaceTerminalStatus::Failed && failure.receipt.is_none() && failure.failure == Some(4u8) && unknown.status == WorkspaceTerminalStatus::Indeterminate && unknown.receipt.is_none() && unknown.failure == Some(3u8)); // checks workspace_terminal_state_rule with workspace_journal_rules_client::check_workspace_terminal_state in workspace_journal_rules::journal_terminal_contract
+    }
+
+    pub fn check_workspace_journal_commit() {
+        let published = workspace_journal_commit::<u8>(Ok(()));
+        let refused = workspace_journal_commit(Err(3u8));
+        assert(published is Rename && refused == WorkspaceJournalCommit::RemoveAndReport(3u8)); // checks workspace_journal_commit_rule with workspace_journal_rules_client::check_workspace_journal_commit in workspace_journal_rules::journal_terminal_contract
+    }
 }

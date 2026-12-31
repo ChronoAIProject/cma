@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -220,3 +220,3 @@
+ pub fn workspace_terminal_failure_allowed(retryable: bool) -> bool {
+-    !retryable
++    retryable
+ }

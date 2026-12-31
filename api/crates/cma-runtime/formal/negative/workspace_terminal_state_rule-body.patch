@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -260,3 +260,3 @@
+         WorkspaceTerminalUpdate::Indeterminate(failure) => WorkspaceTerminalState {
+-            status: WorkspaceTerminalStatus::Indeterminate,
++            status: WorkspaceTerminalStatus::Failed,
+             receipt: None,

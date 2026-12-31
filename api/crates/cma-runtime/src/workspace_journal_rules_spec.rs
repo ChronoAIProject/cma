@@ -96,4 +96,35 @@ verus! {
     pub open spec fn shared_move_live_device_rule(observed: u64, home: u64, result: bool) -> bool {
         result <==> observed == home
     }
+
+    pub open spec fn workspace_removal_barrier_rule(kind: Seq<u8>, result: bool) -> bool {
+        result <==> !same_bytes(kind, b"remove"@)
+    }
+
+    pub open spec fn workspace_removed_error_rule(code: Seq<u8>, result: bool) -> bool {
+        result <==> same_bytes(code, b"workspace_removed"@)
+    }
+
+    pub open spec fn workspace_terminal_failure_rule(retryable: bool, result: bool) -> bool {
+        result != retryable
+    }
+
+    pub open spec fn workspace_terminal_state_rule<R, F>(update: WorkspaceTerminalUpdate<R, F>, result: WorkspaceTerminalState<R, F>) -> bool {
+        &&& (result.status == WorkspaceTerminalStatus::Completed <==> update is Completion)
+        &&& (result.status == WorkspaceTerminalStatus::Failed <==> update is Failure)
+        &&& (result.status == WorkspaceTerminalStatus::Indeterminate <==> update is Indeterminate)
+        &&& match update {
+            WorkspaceTerminalUpdate::Completion(receipt) => result.receipt == Some(receipt) && result.failure.is_none(),
+            WorkspaceTerminalUpdate::Failure(failure) | WorkspaceTerminalUpdate::Indeterminate(failure) =>
+                result.receipt.is_none() && result.failure == Some(failure),
+        }
+    }
+
+    pub open spec fn workspace_journal_commit_rule<E>(write: Result<(), E>, result: WorkspaceJournalCommit<E>) -> bool {
+        &&& (result is Rename <==> write.is_ok())
+        &&& match result {
+            WorkspaceJournalCommit::RemoveAndReport(error) => write == Err(error),
+            _ => true,
+        }
+    }
 }

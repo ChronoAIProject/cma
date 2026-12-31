@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -208,3 +208,3 @@
+ pub fn workspace_removal_barrier_required(kind: &[u8]) -> bool {
+-    !exact_bytes(kind, b"remove")
++    exact_bytes(kind, b"remove")
+ }

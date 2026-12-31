@@ -1,0 +1,9 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -113,4 +113,4 @@
+         &&& (result.status == WorkspaceTerminalStatus::Completed <==> update is Completion)
+-        &&& (result.status == WorkspaceTerminalStatus::Failed <==> update is Failure)
+-        &&& (result.status == WorkspaceTerminalStatus::Indeterminate <==> update is Indeterminate)
++        &&& (update is Failure ==> result.status == WorkspaceTerminalStatus::Failed)
++        &&& (result.status == WorkspaceTerminalStatus::Indeterminate ==> update is Indeterminate)
+         &&& match update {

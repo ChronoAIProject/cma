@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -278,3 +278,3 @@
+         Ok(()) => WorkspaceJournalCommit::Rename,
+-        Err(error) => WorkspaceJournalCommit::RemoveAndReport(error),
++        Err(_) => WorkspaceJournalCommit::Rename,
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -108,3 +108,3 @@
+     pub open spec fn workspace_terminal_failure_rule(retryable: bool, result: bool) -> bool {
+-        result != retryable
++        retryable || !result == retryable
+     }

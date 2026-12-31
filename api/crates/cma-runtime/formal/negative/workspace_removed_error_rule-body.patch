@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -214,3 +214,3 @@
+ pub fn workspace_removed_error(code: &[u8]) -> bool {
+-    exact_bytes(code, b"workspace_removed")
++    !exact_bytes(code, b"workspace_removed")
+ }

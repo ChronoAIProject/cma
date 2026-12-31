@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -100,3 +100,3 @@
+     pub open spec fn workspace_removal_barrier_rule(kind: Seq<u8>, result: bool) -> bool {
+-        result <==> !same_bytes(kind, b"remove"@)
++        !same_bytes(kind, b"remove"@) ==> result
+     }

@@ -202,3 +202,80 @@ pub fn shared_move_live_inode(observed: u64, retained: u64) -> bool {
 pub fn shared_move_live_device(observed: u64, home: u64) -> bool {
     observed == home
 }
+
+/// Existing removal operations may run while the Workspace removal barrier is held.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_removal_barrier_rule(kind@, result)))]
+pub fn workspace_removal_barrier_required(kind: &[u8]) -> bool {
+    !exact_bytes(kind, b"remove")
+}
+
+/// Only a removal refusal is persisted as a failed pending operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_removed_error_rule(code@, result)))]
+pub fn workspace_removed_error(code: &[u8]) -> bool {
+    exact_bytes(code, b"workspace_removed")
+}
+
+/// A retryable failure cannot settle a Workspace operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_terminal_failure_rule(retryable, result)))]
+pub fn workspace_terminal_failure_allowed(retryable: bool) -> bool {
+    !retryable
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceTerminalUpdate<R, F> {
+    Completion(R),
+    Failure(F),
+    Indeterminate(F),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceTerminalStatus {
+    Completed,
+    Failed,
+    Indeterminate,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkspaceTerminalState<R, F> {
+    pub status: WorkspaceTerminalStatus,
+    pub receipt: Option<R>,
+    pub failure: Option<F>,
+}
+
+/// Set the terminal tag and retain only the evidence for that outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_terminal_state_rule(update, result)))]
+pub fn workspace_terminal_state<R, F>(update: WorkspaceTerminalUpdate<R, F>) -> WorkspaceTerminalState<R, F> {
+    match update {
+        WorkspaceTerminalUpdate::Completion(receipt) => WorkspaceTerminalState {
+            status: WorkspaceTerminalStatus::Completed,
+            receipt: Some(receipt),
+            failure: None,
+        },
+        WorkspaceTerminalUpdate::Failure(failure) => WorkspaceTerminalState {
+            status: WorkspaceTerminalStatus::Failed,
+            receipt: None,
+            failure: Some(failure),
+        },
+        WorkspaceTerminalUpdate::Indeterminate(failure) => WorkspaceTerminalState {
+            status: WorkspaceTerminalStatus::Indeterminate,
+            receipt: None,
+            failure: Some(failure),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceJournalCommit<E> {
+    Rename,
+    RemoveAndReport(E),
+}
+
+/// Publication renames a durably written temporary record or removes the failed temporary file.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_commit_rule(write, result)))]
+pub fn workspace_journal_commit<E>(write: Result<(), E>) -> WorkspaceJournalCommit<E> {
+    match write {
+        Ok(()) => WorkspaceJournalCommit::Rename,
+        Err(error) => WorkspaceJournalCommit::RemoveAndReport(error),
+    }
+}

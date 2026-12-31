@@ -2,6 +2,34 @@ use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::workspace_journal_rules::*;
 
 #[test]
+fn journal_terminal_contract() {
+    assert!(!workspace_removal_barrier_required(b"remove"));
+    assert!(workspace_removal_barrier_required(b"prepare"));
+    assert!(workspace_removal_barrier_required(b"setup"));
+    assert!(workspace_removed_error(b"workspace_removed"));
+    assert!(!workspace_removed_error(b"workspace_removed_retry"));
+    assert!(workspace_terminal_failure_allowed(false));
+    assert!(!workspace_terminal_failure_allowed(true));
+    let completion = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Completion(7));
+    assert_eq!(completion.status, WorkspaceTerminalStatus::Completed);
+    assert_eq!(completion.receipt, Some(7));
+    assert_eq!(completion.failure, None);
+    let failure = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Failure(4));
+    assert_eq!(failure.status, WorkspaceTerminalStatus::Failed);
+    assert_eq!(failure.receipt, None);
+    assert_eq!(failure.failure, Some(4));
+    let unknown = workspace_terminal_state::<u8, u8>(WorkspaceTerminalUpdate::Indeterminate(3));
+    assert_eq!(unknown.status, WorkspaceTerminalStatus::Indeterminate);
+    assert_eq!(unknown.receipt, None);
+    assert_eq!(unknown.failure, Some(3));
+    assert!(matches!(workspace_journal_commit::<u8>(Ok(())), WorkspaceJournalCommit::Rename));
+    assert!(matches!(
+        workspace_journal_commit(Err(3u8)),
+        WorkspaceJournalCommit::RemoveAndReport(3),
+    ));
+}
+
+#[test]
 fn journal_publication_contract() {
     assert_eq!(shared_move_recovery(true), SharedMoveRecovery::Publish);
     assert_eq!(shared_move_recovery(false), SharedMoveRecovery::RemoveReceipt);

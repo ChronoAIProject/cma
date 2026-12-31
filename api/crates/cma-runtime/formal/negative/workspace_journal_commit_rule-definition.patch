@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -123,3 +123,3 @@
+     pub open spec fn workspace_journal_commit_rule<E>(write: Result<(), E>, result: WorkspaceJournalCommit<E>) -> bool {
+-        &&& (result is Rename <==> write.is_ok())
++        &&& (write.is_ok() ==> result is Rename)
+         &&& match result {

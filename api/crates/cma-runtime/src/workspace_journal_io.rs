@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cma_runtime::workspace_journal_rules::{
     shared_move_live_device, shared_move_live_inode, shared_move_marker_matches,
     shared_move_private, shared_move_recovery, shared_move_source_allowed, workspace_journal_bytes,
-    workspace_journal_directory, workspace_journal_entry_bound, workspace_journal_file,
+    workspace_journal_commit, workspace_journal_directory, workspace_journal_entry_bound, workspace_journal_file,
     workspace_journal_name, workspace_journal_path_matches, workspace_journal_path_parts,
-    SharedMovePrivate, SharedMoveRecovery, WorkspaceJournalFile, WorkspaceJournalPathParts,
+    SharedMovePrivate, SharedMoveRecovery, WorkspaceJournalCommit, WorkspaceJournalFile, WorkspaceJournalPathParts,
     MAX_JOURNAL_BYTES,
 };
 use sha2::{Digest, Sha256};
@@ -404,6 +404,7 @@ pub(super) fn persist_new(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("sync workspace operation journal directory", error))
 }
 
+// formal: core — Apply the checked publication action after writing the temporary file. | workspace_journal_commit
 pub(super) fn persist_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let _parent = prepare_parent(path)?;
     let temporary = temporary_path(path)?;
@@ -412,14 +413,16 @@ pub(super) fn persist_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .write(true)
         .open(&temporary)
         .map_err(|error| io_error("create workspace journal temporary file", error))?;
-    if let Err(error) = durable_write(&mut file, bytes) {
-        drop(file);
-        let _ = crate::fs_durability::remove_file(&temporary);
-        return Err(error);
-    }
+    let action = workspace_journal_commit(durable_write(&mut file, bytes));
     drop(file);
-    crate::fs_durability::rename(&temporary, path)
-        .map_err(|error| io_error("commit workspace operation journal", error))
+    match action {
+        WorkspaceJournalCommit::Rename => crate::fs_durability::rename(&temporary, path)
+            .map_err(|error| io_error("commit workspace operation journal", error)),
+        WorkspaceJournalCommit::RemoveAndReport(error) => {
+            let _ = crate::fs_durability::remove_file(&temporary);
+            Err(error)
+        }
+    }
 }
 
 // formal: core — Prepare the supplied parent and check its directory entry after creation. | workspace_journal_directory
