@@ -108,6 +108,8 @@ fn victim_document_requires_exact_decodable_arrays() {
         doc! { "agents": [], "worktrees": [], "extra": [] },
         doc! { "agents": [], "other": [] },
         doc! { "agents": [Bson::Null], "worktrees": [] },
+        doc! { "agents": ["agent-1", 2], "worktrees": [] },
+        doc! { "agents": [], "worktrees": ["worktree-1", Bson::Null] },
         doc! { "agents": [], "worktrees": false },
     ] {
         assert_eq!(read_admitted_victims(Some(&invalid)), None);

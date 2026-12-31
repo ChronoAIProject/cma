@@ -47,6 +47,16 @@ pub enum MissingEvidence {
     Agents,
 }
 
+/// Rule — Each missing value is reported under its own stored field name.
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures missing_evidence_text_rule(missing, text)))]
+pub fn missing_evidence_text(missing: MissingEvidence) -> &'static str {
+    match missing {
+        MissingEvidence::AgentId => "missing retirement prefetch agent _id",
+        MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail",
+        MissingEvidence::Agents => "missing retirement prefetch agents",
+    }
+}
+
 /// Rule — A captured Agent needs both values, and a missing ID is reported first.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prefetch_agent_evidence_rule(id, tails, result)))]
 pub fn prefetch_agent_evidence<I, T>(

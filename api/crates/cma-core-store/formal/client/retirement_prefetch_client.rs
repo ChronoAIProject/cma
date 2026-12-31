@@ -1,7 +1,5 @@
-use cma_core_store::sandbox_storage::retirement_prefetch::rules::{
-    prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence, prefetch_batch_field,
-    AgentField, BatchField, MissingEvidence,
-};
+use cma_core_store::sandbox_storage::retirement_prefetch::rules::{missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence, prefetch_batch_field,
+    AgentField, BatchField, MissingEvidence,};
 use vstd::prelude::*;
 
 verus! {
@@ -33,6 +31,13 @@ verus! {
         let no_tails = prefetch_agent_evidence(Some(id), None::<u64>);
         let neither = prefetch_agent_evidence(None::<u64>, None::<u64>);
         assert(complete == Ok::<(u64, u64), MissingEvidence>((id, tails)) && no_id == Err::<(u64, u64), MissingEvidence>(MissingEvidence::AgentId) && no_tails == Err::<(u64, u64), MissingEvidence>(MissingEvidence::LogTails) && neither == Err::<(u64, u64), MissingEvidence>(MissingEvidence::AgentId)); // checks prefetch_agent_evidence_rule as retirement_prefetch_agent_evidence with retirement_prefetch_client::check_prefetch_agent_evidence in retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
+    }
+
+    pub fn check_missing_evidence_text() {
+        let id = missing_evidence_text(MissingEvidence::AgentId);
+        let tail = missing_evidence_text(MissingEvidence::LogTails);
+        let agents = missing_evidence_text(MissingEvidence::Agents);
+        assert(id@ == "missing retirement prefetch agent _id"@ && tail@ == "missing retirement prefetch legacy_log_tail"@ && agents@ == "missing retirement prefetch agents"@); // checks missing_evidence_text_rule with retirement_prefetch_client::check_missing_evidence_text in retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
     }
 
     pub fn check_prefetch_batch_evidence(agents: u64) {

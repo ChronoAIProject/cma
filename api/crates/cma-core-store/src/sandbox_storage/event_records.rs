@@ -8,12 +8,12 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxEvent;
 use mongodb::bson::{doc, Document};
 
-// formal: no decision — Format the Sandbox ID and zero-padded sequence as the existing Mongo key.
+// formal: blocked — Format the Sandbox ID and zero-padded sequence as the existing Mongo key. | String formatting | No choice here. Both values are written as given. | sandbox_event_storage::sandbox_event_bson_requires_exact_identity_and_signed_sequence
 pub fn event_id(id: &SandboxId, seq: u64) -> String {
     format!("{}:{seq:020}", id.as_str())
 }
 
-// formal: core — Encode the original Sandbox ID and a representable sequence beside the full event. | BSON serialization | Retain the driver encoder and the same signed range and corrupt error. | cma_kit_mongo::integer::signed_value
+// formal: blocked — Encode the original Sandbox ID and a representable sequence beside the full event. | BSON and Serde encoders | Decided by cma_kit_mongo::integer::signed_value. | sandbox_event_storage::sandbox_event_bson_requires_exact_identity_and_signed_sequence
 pub fn event_document(event: &SandboxEvent) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": event_id(&event.sandbox_id, event.seq),

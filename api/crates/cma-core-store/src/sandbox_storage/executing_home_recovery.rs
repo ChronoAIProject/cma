@@ -14,7 +14,7 @@ use layer2_core::sandbox::{
     store::SandboxStoreError,
 };
 use mongodb::{
-    bson::{self, doc},
+    bson::{self, doc, Document},
     options::ReadConcern,
 };
 
@@ -32,7 +32,7 @@ pub enum V2ExecutingHomeRecovery {
 }
 
 impl CoreStore {
-    // formal: core — Recover the original executing Provision Home, preferring retained Detached authority. | MongoDB majority read and BSON decoding | Use the eligibility, record precedence, guard identity and pool rules. | initial_home_read, select_home_record, recover_guarded_pool
+    // formal: core — Read the retained Home only for the executing Provision operation. | MongoDB majority read | The phase plan selects the row and retained_home judges it. | sandbox_storage::executing_home_recovery::rules::initial_home_read
     pub async fn read_executing_v2_home_recovery(
         &self,
         ctx: &OperationContext,
@@ -60,28 +60,38 @@ impl CoreStore {
         else {
             return Ok(None);
         };
-        match select_home_record(
-            row.get_document(DETACHED_AUTHORITY).ok(),
-            row.get_document(V2_CLAIM_GUARD).ok(),
-        ) {
-            HomeRecord::Detached(raw) => {
-                let authority = bson::deserialize_from_document(raw.clone()).map_err(|_| {
-                    SandboxStoreError::Corrupt("invalid v2 detached home authority".into())
-                })?;
-                Ok(Some(V2ExecutingHomeRecovery::Detached(Box::new(authority))))
-            }
-            HomeRecord::Guard(raw) => {
-                let guard: V2ClaimGuardRecord = bson::deserialize_from_document(raw.clone())
-                    .map_err(|_| {
-                        SandboxStoreError::Corrupt("invalid v2 claim guard record".into())
-                    })?;
-                let qualified = guard_matches_operation(&guard, ctx);
-                Ok(recover_guarded_pool(qualified, guard.pool_id)
-                    .map(V2ExecutingHomeRecovery::GuardedPool))
-            }
-            HomeRecord::Missing => Ok(None),
-        }
+        retained_home(&row, ctx)
     }
+}
+
+// formal: core — Prefer the retained Detached authority over the claim guard and report absence. | BSON decoding | guarded_pool judges the claim guard. | sandbox_storage::executing_home_recovery::rules::select_home_record
+fn retained_home(
+    row: &Document,
+    ctx: &OperationContext,
+) -> Result<Option<V2ExecutingHomeRecovery>, SandboxStoreError> {
+    match select_home_record(
+        row.get_document(DETACHED_AUTHORITY).ok(),
+        row.get_document(V2_CLAIM_GUARD).ok(),
+    ) {
+        HomeRecord::Detached(raw) => {
+            let authority = bson::deserialize_from_document(raw.clone()).map_err(|_| {
+                SandboxStoreError::Corrupt("invalid v2 detached home authority".into())
+            })?;
+            Ok(Some(V2ExecutingHomeRecovery::Detached(Box::new(authority))))
+        }
+        HomeRecord::Guard(raw) => {
+            let guard = bson::deserialize_from_document(raw.clone())
+                .map_err(|_| SandboxStoreError::Corrupt("invalid v2 claim guard record".into()))?;
+            Ok(guarded_pool(guard, ctx).map(V2ExecutingHomeRecovery::GuardedPool))
+        }
+        HomeRecord::Missing => Ok(None),
+    }
+}
+
+// formal: core — Return the pool of the claim guard only when it belongs to this operation. | sandbox_storage::executing_home_recovery::rules::recover_guarded_pool
+fn guarded_pool(guard: V2ClaimGuardRecord, ctx: &OperationContext) -> Option<String> {
+    let qualified = guard_matches_operation(&guard, ctx);
+    recover_guarded_pool(qualified, guard.pool_id)
 }
 
 /// Use the allocation key and lease's originating fence for both recovery paths.
