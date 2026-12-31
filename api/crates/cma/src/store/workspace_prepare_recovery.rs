@@ -1,5 +1,6 @@
 //! Fenced Phase A admission and replay for never-ready Workspaces.
 
+use super::sandbox_credit_admission_rules::fresh_credit_lookup;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
     MongoSandboxStore,
@@ -135,8 +136,7 @@ pub(super) async fn begin(
     Err(exhausted("Workspace preparation recovery", last_transient))
 }
 
-// formal: blocked — MongoDB lookup delegates to Workspace::prepare_recovery_replay
-// for authority and to the owner standing preflight for the authorized parent.
+// formal: blocked — Refresh the Workspace owner standing only for an authorized new recovery. | MongoDB and record decoding | Apply fresh_credit_lookup to the actual authorization and replay result before the standing read. | mongo_prepare_recovery_replays_the_original_actor_and_key_without_writes
 async fn recovery_credit_preflight(
     store: &MongoSandboxStore,
     id: &WorkspaceId,
@@ -150,11 +150,8 @@ async fn recovery_credit_preflight(
         .await
         .ok()??;
     let workspace = read_workspace(&row).ok()?;
-    if workspace
-        .prepare_recovery_replay(caller, operation_id)
-        .ok()?
-        .is_some()
-    {
+    let replay = workspace.prepare_recovery_replay(caller, operation_id);
+    if !fresh_credit_lookup(&replay) {
         return None;
     }
     store

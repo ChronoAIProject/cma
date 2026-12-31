@@ -10,3 +10,9 @@ sandbox::lifecycle_diagnostics::rules::previous_agent_error	deciding	statement	P
 sandbox::lifecycle_diagnostics::rules::lease_admission_ms	deciding	statement	Recover the numbered admission timestamp from its deadline and budget with saturation.		verus	lease_admission_rule
 sandbox::lifecycle_diagnostics::rules::attempt_number	deciding	statement	Convert a zero-based retry count to a saturated one-based attempt number.		verus	attempt_number_rule
 sandbox::lifecycle_diagnostics::rules::dispatch_end	deciding	statement	Map published and rolled-back results to their exact terminal outcomes and exclude pending work.		verus	dispatch_end_rule
+store::sandbox_credit_admission_rules::is_revive_control	deciding	statement	Only Revive requests the authorized Sandbox snapshot.		verus	revive_control_rule
+store::sandbox_credit_admission_rules::control_credit_target	deciding	statement	Only Revive on Paused or Pausing uses fresh runtime credit.		verus	control_credit_target_rule
+store::sandbox_credit_admission_rules::fresh_credit_lookup	deciding	statement	Only a successful lookup with no previous record requests credit.		verus	fresh_credit_lookup_rule
+store::sandbox_credit_admission_rules::access_revival_needs_credit	deciding	statement	Only Reviving with no recorded operation refreshes requester credit.		verus	access_revival_credit_rule
+store::sandbox_credit_admission_rules::maintenance_image_target	deciding	statement	Return the exact image only for regular rotation, fleet rotation or custom migration.		verus	maintenance_image_rule
+store::sandbox_credit_admission_rules::rotation_needs_credit	deciding	statement	Only an image target on an Active or Paused Sandbox refreshes credit.		verus	rotation_credit_rule

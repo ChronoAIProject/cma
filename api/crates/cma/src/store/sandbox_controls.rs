@@ -1,6 +1,9 @@
 //! Explicit lifecycle intents use an additive ledger. A terminal receipt and the
 //! existing model's lifecycle transition/event commit together; no runtime IO is
 //! performed here. Restarted workers cannot apply the same intent twice.
+use super::sandbox_credit_admission_rules::{
+    control_credit_target, fresh_credit_lookup, is_revive_control,
+};
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,
@@ -238,34 +241,27 @@ impl SandboxControlStore for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
-    // formal: blocked — Read the qualified owner and get Usage preflight outside
-    // MongoDB. The reservation transaction owns replay and the current snapshot.
+    // formal: blocked — Read the qualified owner and refresh standing only for a new Revive on Paused or Pausing. | MongoDB and authorization | Apply is_revive_control before the snapshot, control_credit_target before the lookup, and fresh_credit_lookup to the lookup result. | durable_revive_reservation_checks_fresh_credit_after_exact_replay
     async fn control_reservation_credit(
         &self,
         record: &SandboxControlRecord,
         authorization: &SandboxControlAuthorization,
     ) -> Option<CreditPreflight> {
         self.credit_standing()?;
-        if record.envelope.command != SandboxControl::Revive {
+        if !is_revive_control(record.envelope.command) {
             return None;
         }
         let snapshot = authorization.current_snapshot().await.ok()?;
         let parent = snapshot.lineage.sandbox;
-        if !matches!(
-            parent.status,
-            layer2_core::sandbox::SandboxStatus::Paused
-                | layer2_core::sandbox::SandboxStatus::Pausing
-        ) {
+        if !control_credit_target(record.envelope.command, parent.status) {
             return None;
         }
-        if self
+        let lookup = self
             .sandbox_controls
             .find_one(doc! { "scope": record.envelope.scope(), "key_sha256": &record.key_sha256 })
             .projection(doc! { "_id": 1 })
-            .await
-            .ok()?
-            .is_some()
-        {
+            .await;
+        if !fresh_credit_lookup(&lookup) {
             return None;
         }
         self.fresh_runtime_credit(&parent.owner)
