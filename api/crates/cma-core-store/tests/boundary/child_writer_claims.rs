@@ -318,15 +318,15 @@ async fn a_claim_writes_the_agent_that_it_observed() {
         (part("q"), part("u"))
     };
     let (parent, fence) = written(2);
-    assert_eq!(parent.get_str("_id"), Ok("sbx_lifecycle"));
-    assert_eq!(parent.get_i64("revision"), Ok(7));
+    assert_eq!(parent.get_str("_id").unwrap(), "sbx_lifecycle");
+    assert_eq!(parent.get_i64("revision").unwrap(), 7);
     assert_eq!(fence, doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}});
     let (child, change) = written(4);
     let envelope = Application::envelope_filter(&observed(), &doc! {}).unwrap();
     let filter = child_claim_filter(envelope, &claimed(), &doc! {}, (MARKER, true)).unwrap();
     assert_eq!(child, filter);
     let fields = change.get_document("$set").unwrap();
-    assert_eq!(fields.get_i64("revision"), Ok(6));
+    assert_eq!(fields.get_i64("revision").unwrap(), 6);
     assert!(fields.contains_key("owner_epoch") && fields.contains_key("carried_integrity"));
 }
 

@@ -77,7 +77,10 @@ fn checkpoint() -> AgentMessageCheckpoint {
         active_turn: Some(11),
         after_seq: 14,
         assembly: AgentMessageAssembly::default(),
-        outcome: AgentUpdateOutcome::quiet(),
+        outcome: AgentUpdateOutcome {
+            appended: Vec::new(),
+            turn_closed: false,
+        },
         output: None,
     }
 }

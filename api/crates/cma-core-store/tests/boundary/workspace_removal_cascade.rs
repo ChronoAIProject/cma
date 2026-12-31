@@ -297,6 +297,7 @@ async fn only_a_removal_under_its_own_active_sandbox_advances() {
 #[test]
 fn the_workspace_is_selected_by_its_claimed_removal() {
     let (workspace, mut lease) = (workspace(), lease());
+    let deadline_at_ms = lease.deadline_at_ms;
     let exact = |phase: &str| {
         doc! {
             "revision": 2_i64,
@@ -306,21 +307,21 @@ fn the_workspace_is_selected_by_its_claimed_removal() {
             "op_lease.op_fence": 1_i64,
             "op_lease.owner_member": "member",
             "op_lease.phase": phase,
-            "op_lease.deadline_at_ms": lease().deadline_at_ms,
+            "op_lease.deadline_at_ms": deadline_at_ms,
             "$expr": live_workspace_operation_claim(),
         }
     };
     let claim = workspace_claim(&workspace).unwrap();
     let deadline = doc! {"$expr": {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}};
     assert_eq!(
-        custody_filter(&workspace, &lease).unwrap(),
+        custody_filter(&workspace, &lease).ok().unwrap(),
         doc! {"$and": [claim.clone(), deadline, exact("executing")]}
     );
 
     lease.phase = OpExecPhase::FencingRollback;
     let pinned = doc! {"workspace_effect_target": {"$type": "object"}};
     assert_eq!(
-        custody_filter(&workspace, &lease).unwrap(),
+        custody_filter(&workspace, &lease).ok().unwrap(),
         doc! {"$and": [claim, pinned, exact("fencing_rollback")]}
     );
 
@@ -345,7 +346,7 @@ fn the_workspace_is_selected_by_its_claimed_removal() {
 async fn the_sandbox_is_locked_as_it_was_read() {
     let mut read = parent();
     assert_eq!(
-        parent_filter(&read).unwrap(),
+        parent_filter(&read).ok().unwrap(),
         doc! {
             "_id": "sbx_lifecycle",
             "owner": "owner",
@@ -532,7 +533,8 @@ async fn every_child_gets_its_next_control() {
     let mut rollback = lease();
     rollback.phase = OpExecPhase::FencingRollback;
     fixture.attempt(admitted(&ids), agents());
-    let waits = fixture.advance_with(&workspace(), &parent(), &rollback);
+    let (workspace, parent) = (workspace(), parent());
+    let waits = fixture.advance_with(&workspace, &parent, &rollback);
     assert_eq!(waits.await, Ok(None));
     let expected = [&READS[..], &["commitTransaction"]].concat();
     assert_eq!((fixture.sent(), fixture.woken()), (owned(&expected), 0));

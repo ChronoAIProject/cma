@@ -606,8 +606,8 @@ async fn a_commit_stays_unknown_without_its_exact_evidence() {
     assert_eq!(commands.len(), 5);
     for command in &commands {
         let concern = command.get_document("readConcern").unwrap();
-        assert_eq!(concern.get_str("level"), Ok("snapshot"));
-        assert_eq!(concern.get_timestamp("atClusterTime"), Ok(AT));
+        assert_eq!(concern.get_str("level").unwrap(), "snapshot");
+        assert_eq!(concern.get_timestamp("atClusterTime").unwrap(), AT);
     }
 
     // A later Agent still proves the recovery, whatever its lease is now.
