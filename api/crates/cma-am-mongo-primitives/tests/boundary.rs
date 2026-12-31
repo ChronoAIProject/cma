@@ -109,6 +109,24 @@ fn topology_reexport_preserves_original_path_and_types() {
 }
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_STANDALONE_URI pointing at standalone MongoDB"]
+async fn topology_queries_the_database_and_keeps_the_legacy_refusal() {
+    use cma_am_mongo_primitives::topology::{require_transaction_topology, TopologyError};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_STANDALONE_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database("guarded_topology_fixture");
+    let response = database.run_command(doc! { "hello": 1_i32 }).await.unwrap();
+    assert!(!response.contains_key("setName"));
+    assert_ne!(response.get_str("msg").ok(), Some("isdbgrid"));
+    assert!(matches!(
+        require_transaction_topology(&database).await,
+        Err(TopologyError::Unsupported(detail))
+            if detail == "sandbox-model transactions require a replica set or mongos"
+    ));
+}
+
+#[tokio::test]
 async fn transaction_reexports_keep_function_items_and_typed_callers() {
     use cma_am_mongo_primitives::transactions as original;
     use cma_kit_mongo::transactions as target;

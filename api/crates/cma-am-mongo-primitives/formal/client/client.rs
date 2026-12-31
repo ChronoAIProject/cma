@@ -1,4 +1,5 @@
 use vstd::prelude::*;
+use cma_am_mongo_primitives::standalone_diagnostic;
 
 use cma_am_mongo_primitives::guarded::{
     FenceCheck, PreemptionOutcome, RuntimeGenerationField, TransitionOutcome,
@@ -15,6 +16,11 @@ use cma_am_mongo_primitives::{
 };
 
 verus! {
+
+pub fn check_standalone_diagnostic() {
+    let refusal = standalone_diagnostic();
+    assert(refusal == "sandbox-model transactions require a replica set or mongos"); // checks standalone_diagnostic_rule as guarded-topology-diagnostic with check_standalone_diagnostic in topology_reexport_preserves_original_path_and_types
+}
 
 pub fn check_guarded_error_view<I, M: Copy>(message: I, driver: M) {
     let invalid = guarded_error_view::<I, M>(GuardedErrorPayload::Invalid(message));

@@ -22,3 +22,4 @@ pub use guarded::rules::{
     guarded_update_touches_rule,
 };
 pub use guarded::rules::{guarded_lifecycle_read, guarded_lifecycle_read_rule, GuardedLifecycleRead};
+pub use topology_rules::{standalone_diagnostic, standalone_diagnostic_rule};

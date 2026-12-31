@@ -1,0 +1,7 @@
+--- a/src/topology_rules.rs
++++ b/src/topology_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn standalone_diagnostic() -> &'static str {
+-    "sandbox-model transactions require a replica set or mongos"
++    "transactions require a replica set or mongos"
+ }

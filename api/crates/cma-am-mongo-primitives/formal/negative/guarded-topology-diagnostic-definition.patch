@@ -1,0 +1,6 @@
+--- a/src/topology_rules_spec.rs
++++ b/src/topology_rules_spec.rs
+@@ -4,2 +4,3 @@
+     result == "sandbox-model transactions require a replica set or mongos"
++        || result == "transactions require a replica set or mongos"
+ }

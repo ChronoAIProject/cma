@@ -4,6 +4,7 @@
 
 pub mod guarded;
 mod guarded_error_rules;
+mod topology_rules;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
@@ -12,17 +13,18 @@ pub use cma_kit_mongo::{majority_collection, record_bson, signed, unsigned};
 
 /// MongoDB transaction topology checks used by existing Agent Manager persistence adapters.
 pub mod topology {
+    use crate::topology_rules::standalone_diagnostic;
     use mongodb::Database;
 
     pub use cma_kit_mongo::topology::TopologyError;
 
-    // formal: no decision — Forward the database and the storage diagnostic.
+    // formal: core — Query the original database with the proved legacy standalone diagnostic. | MongoDB boundary | Kit Mongo performs the hello command and preserves the query error. | topology_rules::standalone_diagnostic
     pub fn require_transaction_topology(
         database: &Database,
     ) -> impl std::future::Future<Output = Result<(), TopologyError>> + Send + '_ {
         cma_kit_mongo::topology::require_transaction_topology_with_standalone_message(
             database,
-            "sandbox-model transactions require a replica set or mongos",
+            standalone_diagnostic(),
         )
     }
 }
