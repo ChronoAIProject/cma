@@ -55,10 +55,10 @@ impl StoredDocument {
         Ok(())
     }
 
+    // formal: core — Require a successful serialization and measure the bytes it produced. | rules::required_stored_value
     pub(super) fn metadata_bytes(&self) -> Result<usize, DocumentError> {
-        serde_json::to_vec(self)
-            .map(|bytes| bytes.len())
-            .map_err(|_| DocumentError::Corrupt)
+        let bytes = crate::rules::required_stored_value(serde_json::to_vec(self).ok())?;
+        Ok(bytes.len())
     }
 }
 

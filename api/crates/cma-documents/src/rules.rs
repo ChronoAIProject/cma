@@ -2876,6 +2876,12 @@ pub fn namespace_gate(
     Ok(())
 }
 
+/// Rule — A failed observation of required stored data is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_stored_value_result(observed, result)))]
+pub fn required_stored_value<T>(observed: Option<T>) -> Result<T, DocumentError> {
+    observed.ok_or(DocumentError::Corrupt)
+}
+
 /// Rule — Corrupt aggregate fields win before a refused or oversized serialization.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reader_priority_result(validated, measured, grants, links, result)))]
 pub fn reader_priority(

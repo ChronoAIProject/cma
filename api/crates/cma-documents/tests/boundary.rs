@@ -2322,6 +2322,13 @@ fn namespace_gate_boundary() {
 }
 
 #[test]
+fn required_stored_value_boundary() {
+    assert_eq!(required_stored_value(Some("owner-a")), Ok("owner-a"));
+    assert_eq!(required_stored_value(Some(Vec::<u8>::new())), Ok(vec![]));
+    assert_eq!(required_stored_value::<&str>(None), Err(Corrupt));
+}
+
+#[test]
 fn reader_priority_boundary() {
     assert_eq!(
         reader_priority(Err(Corrupt), Ok(14000000), 0, 0),

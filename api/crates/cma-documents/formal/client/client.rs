@@ -1353,6 +1353,12 @@ pub fn check_namespace_gate() {
     assert(result == Err(Unavailable)); // checks namespace_gate_result with check_namespace_gate in namespace_gate_boundary
 }
 
+pub fn check_required_stored_value(value: u64) {
+    let observed = required_stored_value(Some(value));
+    let failed = required_stored_value::<u64>(None);
+    assert(observed == Ok(value) && failed == Err(Corrupt)); // checks required_stored_value_result with check_required_stored_value in required_stored_value_boundary
+}
+
 pub fn check_reader_priority() {
     let result = reader_priority(Err(Corrupt), Ok(14000000), 0, 0);
     assert(result == Err(Corrupt)); // checks reader_priority_result with check_reader_priority in reader_priority_boundary

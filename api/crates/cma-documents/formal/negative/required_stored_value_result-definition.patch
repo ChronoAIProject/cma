@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1353,3 +1353,3 @@
+         Some(value) => Ok(value),
+-        None => Err(DocumentError::Corrupt),
++        None => Err(DocumentError::Unavailable),
+     }

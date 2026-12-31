@@ -153,8 +153,9 @@ pub(super) fn reservation_id() -> String {
     crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
+// formal: core — Apply the required-value rule to the actual typed BSON lookup. | rules::required_stored_value
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
-    row.get_str(field).map_err(|_| DocumentError::Corrupt)
+    crate::rules::required_stored_value(row.get_str(field).ok())
 }
 
 // formal: no decision — Format the ledger key for this source.
@@ -178,6 +179,14 @@ pub(super) fn legacy_filter(source: &DocumentSourceReservation) -> Document {
 mod tests {
     use super::*;
     use crate::document_artifacts::digest;
+
+    #[test]
+    fn required_authority_string_refuses_missing_or_malformed_fields() {
+        let record = doc! {"owner_hash": "owner-a", "document_id": 17_i32};
+        assert_eq!(string(&record, "owner_hash"), Ok("owner-a"));
+        assert_eq!(string(&record, "document_id"), Err(DocumentError::Corrupt));
+        assert_eq!(string(&record, "sha256"), Err(DocumentError::Corrupt));
+    }
 
     #[test]
     fn a_lost_delete_keeps_its_generation_through_takeover_and_recreation() {

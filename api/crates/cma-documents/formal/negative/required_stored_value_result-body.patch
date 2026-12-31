@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2881,3 +2881,3 @@
+ pub fn required_stored_value<T>(observed: Option<T>) -> Result<T, DocumentError> {
+-    observed.ok_or(DocumentError::Corrupt)
++    observed.ok_or(DocumentError::Unavailable)
+ }

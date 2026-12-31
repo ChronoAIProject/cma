@@ -1345,6 +1345,16 @@ pub open spec fn namespace_gate_result(enabled: bool, bound: bool, stored: Optio
     result == if !(enabled || bound) || valid { Ok(()) } else { Err(DocumentError::Unavailable) }
 }
 
+pub open spec fn required_stored_value_result<T>(
+    observed: Option<T>,
+    result: Result<T, DocumentError>,
+) -> bool {
+    result == match observed {
+        Some(value) => Ok(value),
+        None => Err(DocumentError::Corrupt),
+    }
+}
+
 pub open spec fn reader_priority_result(validated: Result<(),DocumentError>, measured: Result<usize,DocumentError>, grants: usize, links: usize, result: Result<(),DocumentError>) -> bool {
     result == if validated is Err { validated }
         else if measured is Err { Err(measured->Err_0) }

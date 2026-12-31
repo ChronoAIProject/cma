@@ -1313,6 +1313,7 @@ items = [
     "rules::require_owner",
     "rules::require_reclaim_terminal",
     "rules::required_charge",
+    "rules::required_stored_value",
     "rules::reservation",
     "rules::reservation_action",
     "rules::reservation_choice",
