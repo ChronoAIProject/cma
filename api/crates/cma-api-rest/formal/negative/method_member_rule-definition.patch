@@ -1,7 +1,7 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -608,3 +608,3 @@
--#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == named_method(name@, methods@)))]
-+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result ==> named_method(name@, methods@)))]
- pub fn contains_method(name: &str, methods: &[&str]) -> bool {
-     let mut index = 0;
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -498,3 +498,3 @@
+ pub open spec fn method_member_rule(name: Seq<char>, methods: Seq<&str>, result: bool) -> bool {
+-    result == named_method(name, methods)
++    result ==> named_method(name, methods)
+ }
