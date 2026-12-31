@@ -385,3 +385,20 @@ fn browser_custody_expiry_is_live_and_exact_when_requested() {
     assert!(!browser_custody_expiry(Some(0), Some(0), true));
     assert!(!browser_custody_expiry(None, None, false));
 }
+
+#[test]
+fn browser_final_read_preserves_the_joined_custody_gate() {
+    use cma_auth::standing_rules::browser_final_read;
+    assert!(browser_final_read(None::<&u64>, None::<&u64>));
+    assert!(browser_final_read(None::<&u64>, Some(&7)));
+    assert!(browser_final_read(Some(&8), Some(&7)));
+    assert!(!browser_final_read(Some(&8), None::<&u64>));
+}
+
+#[test]
+fn browser_relay_publication_requires_the_original_slot_and_credential() {
+    use cma_auth::standing_rules::browser_relay_slot;
+    assert_eq!(browser_relay_slot(Some(7), Some("token")), Some(7));
+    assert_eq!(browser_relay_slot(Some(7), None), None);
+    assert_eq!(browser_relay_slot(None::<u64>, Some("token")), None);
+}

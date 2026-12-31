@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -512,3 +512,3 @@
+ ) -> bool {
+-    proposal.is_none() || receipt.is_some()
++    proposal.is_none() && receipt.is_some()
+ }

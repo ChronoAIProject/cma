@@ -1602,6 +1602,8 @@ items = [
     "standing_rules::browser_login_start",
     "standing_rules::browser_custody_token",
     "standing_rules::browser_custody_expiry",
+    "standing_rules::browser_final_read",
+    "standing_rules::browser_relay_slot",
     "standing_rules::BrowserLoginStart",
     "standing_rules::BrowserLoginStart::ReadSubject",
     "standing_rules::BrowserLoginStart::Refuse",

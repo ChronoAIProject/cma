@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -523,3 +523,3 @@
+ ) -> Option<Slot> {
+-    if credential.is_some() {
++    if credential.is_none() {
+         slot

@@ -246,4 +246,23 @@ pub fn check_browser_custody_expiry(original: Option<u128>, observed: Option<u12
         && exact_live && !different && ordinary && !deadline && !expired); // checks browser_custody_expiry_rule with check_browser_custody_expiry in standing_selection::browser_custody_expiry_is_live_and_exact_when_requested
 }
 
+pub fn check_browser_final_read(proposal: Option<&u64>, receipt: Option<&u64>) {
+    let joined = browser_final_read(proposal, receipt);
+    let value = 7u64;
+    let missing = browser_final_read(None::<&u64>, Some(&value));
+    let verified = browser_final_read(Some(&value), Some(&value));
+    let lookup_only = browser_final_read(Some(&value), None::<&u64>);
+    assert((!joined <==> proposal is Some && receipt is None)
+        && missing && verified && !lookup_only); // checks browser_final_read_rule with check_browser_final_read in standing_selection::browser_final_read_preserves_the_joined_custody_gate
+}
+
+pub fn check_browser_relay_slot(slot: Option<u64>, credential: Option<&str>) {
+    let selected = browser_relay_slot(slot, credential);
+    let ready = browser_relay_slot(Some(7u64), Some("token"));
+    let hidden = browser_relay_slot(Some(7u64), None);
+    let unrequested = browser_relay_slot(None::<u64>, Some("token"));
+    assert((selected matches Some(value) ==> slot == Some(value) && credential is Some)
+        && ready == Some(7) && hidden is None && unrequested is None); // checks browser_relay_slot_rule with check_browser_relay_slot in standing_selection::browser_relay_publication_requires_the_original_slot_and_credential
+}
+
 }

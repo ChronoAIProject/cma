@@ -254,4 +254,17 @@ pub open spec fn browser_custody_expiry_rule(
         && (exact ==> original == Some(remaining))
 }
 
+pub open spec fn browser_final_read_rule<Proposal, Receipt>(
+    proposal: Option<&Proposal>, receipt: Option<&Receipt>, joined: bool,
+) -> bool {
+    !joined <==> proposal is Some && receipt is None
+}
+
+pub open spec fn browser_relay_slot_rule<Slot>(
+    slot: Option<Slot>, credential: Option<&str>, selected: Option<Slot>,
+) -> bool {
+    &&& selected.is_some() <==> slot is Some && credential is Some
+    &&& selected is Some ==> selected == slot
+}
+
 }

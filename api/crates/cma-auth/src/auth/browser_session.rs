@@ -133,7 +133,10 @@ impl AuthState {
         };
         if let Some(receipt) = receipt {
             identity_lifetime::retain(&receipt.evidence);
-            if let Some(slot) = browser_proof.filter(|_| request.delegated_credential.is_some()) {
+            if let Some(slot) = crate::standing_rules::browser_relay_slot(
+                browser_proof,
+                request.delegated_credential.as_deref(),
+            ) {
                 *slot = Some(relay::BrowserRelayProof::capture(id, receipt));
             }
         }
@@ -223,7 +226,7 @@ impl AuthState {
         .await?;
         // Check the live login and selected token in the same final store read.
         // A local provider receipt cannot see durable rotation on another replica.
-        if resolved.is_none() || receipt.is_some() {
+        if crate::standing_rules::browser_final_read(resolved.as_ref(), receipt.as_ref()) {
             let Some((current_login, current_subject)) = self.store.browser_session(id).await?
             else {
                 return Ok(None);

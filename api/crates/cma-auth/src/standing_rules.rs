@@ -501,3 +501,29 @@ pub fn browser_custody_token<Expiry>(
 pub fn browser_custody_expiry(original: Option<u128>, observed: Option<u128>, exact: bool) -> bool {
     matches!(observed, Some(nanos) if nanos > 0) && (!exact || original == observed)
 }
+
+// Rule — Terminal custody validation needs the joined read whenever the proposal is absent or has a receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(joined =>
+    ensures browser_final_read_rule(proposal, receipt, joined),
+))]
+pub fn browser_final_read<Proposal, Receipt>(
+    proposal: Option<&Proposal>,
+    receipt: Option<&Receipt>,
+) -> bool {
+    proposal.is_none() || receipt.is_some()
+}
+
+// Rule — Emit a new browser relay proof only when the original request exposes a credential and supplied a slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures browser_relay_slot_rule(slot, credential, selected),
+))]
+pub fn browser_relay_slot<Slot>(
+    slot: Option<Slot>,
+    credential: Option<&str>,
+) -> Option<Slot> {
+    if credential.is_some() {
+        slot
+    } else {
+        None
+    }
+}
