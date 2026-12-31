@@ -5,6 +5,14 @@ use cma_sandbox_domain::ownership::Membership;
 
 verus! {
 
+pub fn check_signed_duration_difference_ns(ahead: (u64, u32), behind: (u64, u32)) {
+    let positive = signed_duration_difference_ns((2, 1), (1, 2));
+    let negative = signed_duration_difference_ns((1, 2), (2, 1));
+    assert(positive == 999_999_999 && negative == -999_999_999); // checks signed_duration_difference_ns_result with check_signed_duration_difference_ns in ownership::lease_span_is_strictly_positive
+    let observed = signed_duration_difference_ns(ahead, behind);
+    assert(ahead == behind ==> observed == 0);
+}
+
 pub fn check_serving_member_expiry() {
     let member = cma_sandbox_domain::ownership::Member {
         instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(), expires_at_ms: 10,

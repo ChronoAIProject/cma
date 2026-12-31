@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::renewal_diagnostics::{renewal_log_plan, RenewalLogEvent};
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
-    heartbeat_cancelled, heartbeat_outcome,
+    heartbeat_cancelled, heartbeat_diagnostic_millis, heartbeat_outcome,
 };
 use cma_operation_runner::agent_ownership::{HeartbeatError, MaintenancePolicy};
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
@@ -11,6 +11,19 @@ use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
 };
 
 verus! {
+
+pub fn check_heartbeat_diagnostic_millis(millis: u128) {
+    let last = heartbeat_diagnostic_millis(u64::MAX as u128);
+    let cutoff = 1u128 << 64;
+    let wrapped = heartbeat_diagnostic_millis(cutoff);
+    assert((u64::MAX as u128) % (1u128 << 64) == u64::MAX as u128) by (bit_vector);
+    assert(cutoff % (1u128 << 64) == 0) by (bit_vector)
+        requires cutoff == 1u128 << 64;
+    assert(last == u64::MAX && wrapped == 0); // checks heartbeat_diagnostic_millis_result with check_heartbeat_diagnostic_millis in lifecycle_transition::heartbeat_diagnostics_preserve_original_outcomes
+    let result = heartbeat_diagnostic_millis(millis);
+    assert(millis <= u64::MAX as u128 ==> millis % (1u128 << 64) == millis) by (bit_vector);
+    assert(millis <= u64::MAX as u128 ==> result as u128 == millis);
+}
 
 pub fn check_acquisition_finish_mode(skip_busy_agents: bool) {
     let mode = acquisition_finish_mode(skip_busy_agents);

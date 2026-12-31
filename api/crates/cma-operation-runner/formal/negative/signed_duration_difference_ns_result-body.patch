@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -29,3 +29,3 @@
+     let behind_ns = (behind.0 as i128) * 1_000_000_000 + (behind.1 as i128);
+-    ahead_ns - behind_ns
++    behind_ns - ahead_ns
+ }

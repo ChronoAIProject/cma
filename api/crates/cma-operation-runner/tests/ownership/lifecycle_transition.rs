@@ -2,7 +2,7 @@ use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
     late_grant_read_needed, retain_custody_error, Lifecycle, LifecyclePort, LifecycleSignals,
 };
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
-    heartbeat_cancelled, heartbeat_outcome,
+    heartbeat_cancelled, heartbeat_diagnostic_millis, heartbeat_outcome,
 };
 use cma_operation_runner::agent_ownership::renewal_diagnostics::{
     renewal_log_plan, RenewalLogEvent,
@@ -255,6 +255,11 @@ fn durable_drain_keeps_registration_and_heartbeat_order() {
 fn heartbeat_diagnostics_preserve_original_outcomes() {
     use HeartbeatError::{Deadline, Store};
     use OwnershipError::{IncompatibleProtocol, Invalid, Stale, Unavailable};
+
+    assert_eq!(heartbeat_diagnostic_millis(0), 0);
+    assert_eq!(heartbeat_diagnostic_millis(u64::MAX as u128), u64::MAX);
+    assert_eq!(heartbeat_diagnostic_millis((u64::MAX as u128) + 1), 0);
+    assert_eq!(heartbeat_diagnostic_millis(u128::MAX), u64::MAX);
 
     for (error, code, expected) in [
         (None, Some(50), None),
