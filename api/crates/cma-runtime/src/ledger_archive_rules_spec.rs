@@ -112,4 +112,21 @@ verus! {
         matched <==> observed.len() == expected.len()
             && (forall|i: int| 0 <= i < observed.len() ==> same_bytes((#[trigger] observed[i])@, expected[i]@))
     }
+
+    pub open spec fn archive_next_row_rule(records: u64, limit: u64, next: Option<u64>) -> bool {
+        &&& (next is Some <==> records < limit)
+        &&& (next is Some ==> next.unwrap() as int == records as int + 1)
+    }
+
+    pub open spec fn archive_row_owner_rule(
+        observed: Option<&[u8]>, expected: Seq<u8>, accepted: bool,
+    ) -> bool {
+        accepted <==> observed is Some && same_bytes(observed.unwrap()@, expected)
+    }
+
+    pub open spec fn archive_group_totals_rule(
+        observed: (u64, u64), expected: (u64, u64), matched: bool,
+    ) -> bool {
+        matched <==> observed == expected
+    }
 }

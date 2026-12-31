@@ -126,4 +126,30 @@ verus! {
         assert(!missing); // checks archive_schema_fields_rule as ledger-archive-schema-fields with ledger_archive_rules_client::check_archive_schema_fields in ledger_archive_rules::archive_schema_fields_require_all_fields_in_order
         assert(matching && !mismatch);
     }
+
+    pub fn check_archive_next_row() {
+        let last = archive_next_row(3, 4);
+        assert(last == Some(4u64)); // checks archive_next_row_rule as ledger-archive-next-row with ledger_archive_rules_client::check_archive_next_row in ledger_archive_rules::archive_next_row_refuses_an_extra_row
+        let filled = archive_next_row(4, 4);
+        assert(filled is None);
+    }
+
+    pub fn check_archive_row_owner() {
+        let name: &[u8] = &[b'a'];
+        let empty: &[u8] = &[];
+        assert(name@.len() == 1 && empty@.len() == 0);
+        let missing = archive_row_owner(None, name);
+        assert(!missing); // checks archive_row_owner_rule as ledger-archive-row-owner with ledger_archive_rules_client::check_archive_row_owner in ledger_archive_rules::archive_row_owner_refuses_missing_or_foreign_owner
+        let matching = archive_row_owner(Some(name), name);
+        let foreign = archive_row_owner(Some(empty), name);
+        assert(matching && !foreign);
+    }
+
+    pub fn check_archive_group_totals() {
+        let wrong_bytes = archive_group_totals((3, 8), (3, 9));
+        assert(!wrong_bytes); // checks archive_group_totals_rule as ledger-archive-group-totals with ledger_archive_rules_client::check_archive_group_totals in ledger_archive_rules::archive_group_totals_require_both_exact_counts
+        let wrong_count = archive_group_totals((2, 8), (3, 8));
+        let matching = archive_group_totals((3, 8), (3, 8));
+        assert(!wrong_count && matching);
+    }
 }

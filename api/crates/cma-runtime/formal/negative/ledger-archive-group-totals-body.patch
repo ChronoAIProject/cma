@@ -1,0 +1,5 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -252,1 +252,1 @@
+-    observed.0 == expected.0 && observed.1 == expected.1
++    observed.0 == expected.0

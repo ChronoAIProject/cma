@@ -1,0 +1,5 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -124,1 +124,1 @@
+-        accepted <==> observed is Some && same_bytes(observed.unwrap()@, expected)
++        observed is Some ==> (accepted <==> same_bytes(observed.unwrap()@, expected))

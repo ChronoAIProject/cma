@@ -229,3 +229,25 @@ pub fn archive_schema_fields(observed: &[&[u8]], expected: &[&[u8]]) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures archive_next_row_rule(records, limit, next)))]
+pub fn archive_next_row(records: u64, limit: u64) -> Option<u64> {
+    if records < limit {
+        Some(records + 1)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures archive_row_owner_rule(observed, expected@, accepted)))]
+pub fn archive_row_owner(observed: Option<&[u8]>, expected: &[u8]) -> bool {
+    match observed {
+        Some(owner) => exact_bytes(owner, expected),
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures archive_group_totals_rule(observed, expected, matched)))]
+pub fn archive_group_totals(observed: (u64, u64), expected: (u64, u64)) -> bool {
+    observed.0 == expected.0 && observed.1 == expected.1
+}

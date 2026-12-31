@@ -232,3 +232,26 @@ fn archive_schema_fields_require_all_fields_in_order() {
         assert!(!archive_schema_fields(&wrong, &[name, sql]));
     }
 }
+
+#[test]
+fn archive_next_row_refuses_an_extra_row() {
+    assert_eq!(archive_next_row(3, 4), Some(4));
+    assert_eq!(archive_next_row(4, 4), None);
+    assert_eq!(archive_next_row(5, 4), None);
+    assert_eq!(archive_next_row(0, 0), None);
+    assert_eq!(archive_next_row(u64::MAX - 1, u64::MAX), Some(u64::MAX));
+}
+
+#[test]
+fn archive_row_owner_refuses_missing_or_foreign_owner() {
+    assert!(archive_row_owner(Some(b"group-a"), b"group-a"));
+    assert!(!archive_row_owner(Some(b"group-b"), b"group-a"));
+    assert!(!archive_row_owner(None, b"group-a"));
+}
+
+#[test]
+fn archive_group_totals_require_both_exact_counts() {
+    assert!(archive_group_totals((3, 8), (3, 8)));
+    assert!(!archive_group_totals((4, 8), (3, 8)));
+    assert!(!archive_group_totals((3, 9), (3, 8)));
+}

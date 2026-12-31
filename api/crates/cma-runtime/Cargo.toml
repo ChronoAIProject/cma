@@ -2099,6 +2099,9 @@ items = [
     "ledger_archive_rules::archive_schema_layers",
     "ledger_archive_rules::archive_schema_pragma",
     "ledger_archive_rules::archive_schema_fields",
+    "ledger_archive_rules::archive_next_row",
+    "ledger_archive_rules::archive_row_owner",
+    "ledger_archive_rules::archive_group_totals",
 ]
 
 [[package.metadata.cma.does]]

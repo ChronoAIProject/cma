@@ -1,0 +1,5 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -236,1 +236,1 @@
+-        Some(records + 1)
++        Some(records)
