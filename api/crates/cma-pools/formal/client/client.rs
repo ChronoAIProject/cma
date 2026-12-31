@@ -7,6 +7,10 @@ use cma_pools::checked::{
 };
 use cma_pools::custody::{current_fence, decide, has_provider_margin, remaining_ms, Refusal};
 use cma_pools::legacy_drain::{legacy_pool_can_drain, legacy_selected_pool};
+use cma_pools::prepare_reconcile::{
+    pool_needs_convergence, prepare_reconcile, preparing_first_lane, preparing_lane_matches,
+    PreparingAction, PreparingLane, PreparingMode, PreparingObservation, PreparingTarget,
+};
 use cma_pools::prepared_completion::{
     complete_step, PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
 };
@@ -36,6 +40,39 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_pool_needs_convergence() {
+    let missing = pool_needs_convergence(true, false, false, None, 0);
+    let current = pool_needs_convergence(true, false, false, Some(0), 0);
+    let leased = pool_needs_convergence(true, true, false, Some(0), 0);
+    assert(missing && !current && leased); // checks pool_needs_convergence_rule with check_pool_needs_convergence in preparing_convergence_uses_binding_and_exact_replica_observation
+}
+
+pub fn check_preparing_action() {
+    let target = PreparingTarget {
+        id: "target", machine: false, mode: PreparingMode::LaneDefault,
+        desired_replicas: 0, operator_replicas: Some(0), bound: true,
+        leased: false, reconcile_requested: false, last_fence: 7,
+    };
+    let watch = PreparingObservation {
+        observed: true, deleting: false, matches_binding: true,
+        desired_replicas: 0, ready_replicas: 0, fence: Some(6),
+    };
+    let lanes = [PreparingLane {
+        machine: false, candidate_id: None, active_id: Some("active"),
+    }];
+    proof! {
+        assert(preparing_lane_matches(&lanes, &target, 0));
+        assert(preparing_first_lane(&lanes, &target, 0));
+        assert forall |i: int| #[trigger] preparing_first_lane(&lanes, &target, i)
+            implies i == 0 by {}
+    }
+    let unread = prepare_reconcile(&target, Some(watch), &lanes, None);
+    let confirmed = prepare_reconcile(&target, Some(watch), &lanes, Some(true));
+    let refused = prepare_reconcile(&target, Some(watch), &lanes, Some(false));
+    let no_watch = prepare_reconcile(&target, None, &lanes, None);
+    assert(unread is ConfirmBoundZero && confirmed == PreparingAction::Activate(Some(false)) && refused is Steady && no_watch is Steady); // checks preparing_action_rule with check_preparing_action in preparing_respects_lane_and_provider_fence
+}
 
 pub fn check_prepared_completion() {
     use PreparedCompletion::*;

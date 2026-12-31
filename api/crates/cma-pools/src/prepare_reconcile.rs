@@ -1,5 +1,11 @@
 //! Select the next action for a Preparing warm pool.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("prepare_reconcile_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum PreparingMode {
     LaneDefault,
@@ -7,6 +13,7 @@ pub enum PreparingMode {
     OnDemandCold,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PreparingTarget<'a> {
     pub id: &'a str,
     pub machine: bool,
@@ -19,6 +26,7 @@ pub struct PreparingTarget<'a> {
     pub last_fence: u64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct PreparingObservation {
     pub observed: bool,
@@ -29,12 +37,14 @@ pub struct PreparingObservation {
     pub fence: Option<u64>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct PreparingLane<'a> {
     pub machine: bool,
     pub candidate_id: Option<&'a str>,
     pub active_id: Option<&'a str>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PreparingAction {
     Steady,
     ConvergeCandidate,
@@ -43,6 +53,7 @@ pub enum PreparingAction {
     ConfirmBoundZero,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_needs_convergence_rule(bound, leased, requested, observed, target, result)))]
 pub fn pool_needs_convergence(
     bound: bool,
     leased: bool,
@@ -54,6 +65,9 @@ pub fn pool_needs_convergence(
 }
 
 /// Plan one step from the durable target, watch sample and ordered lane records.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures preparing_action_rule(target, observation, lanes, confirmed_zero, result),
+))]
 pub fn prepare_reconcile(
     target: &PreparingTarget<'_>,
     observation: Option<PreparingObservation>,
@@ -94,11 +108,33 @@ pub fn prepare_reconcile(
     }
 
     let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= lanes.len(),
+            forall |i: int| 0 <= i < index ==> !(#[trigger] preparing_lane_matches(lanes, target, i)),
+        decreases lanes.len() - index,
+    ))]
     while index < lanes.len() && lanes[index].machine != target.machine {
         index += 1;
     }
     if index == lanes.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(!(exists |i: int| #[trigger] preparing_first_lane(lanes, target, i)));
+        }
         return Steady;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(preparing_first_lane(lanes, target, index as int));
+        let first = choose |i: int| #[trigger] preparing_first_lane(lanes, target, i);
+        assert(first == index as int) by {
+            if first < index {
+                assert(!preparing_lane_matches(lanes, target, first));
+            }
+            if first > index {
+                assert(!preparing_lane_matches(lanes, target, index as int));
+            }
+        }
     }
     let lane = &lanes[index];
     if matches!(lane.candidate_id, Some(id) if id == target.id) {

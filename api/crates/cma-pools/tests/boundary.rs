@@ -3,6 +3,10 @@ use cma_pools::{
     canary_key,
     legacy_drain::{legacy_pool_can_drain, legacy_selected_pool, reconcile_legacy},
     merge_cause,
+    prepare_reconcile::{
+        pool_needs_convergence, prepare_reconcile, PreparingAction, PreparingLane, PreparingMode,
+        PreparingObservation, PreparingTarget,
+    },
     prepared_completion::{
         complete_step, PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
     },
@@ -19,6 +23,108 @@ use PreparedPassCause::*;
 mod released_runtime;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
+
+#[test]
+fn preparing_convergence_uses_binding_and_exact_replica_observation() {
+    assert!(pool_needs_convergence(true, false, false, None, 0));
+    assert!(!pool_needs_convergence(true, false, false, Some(0), 0));
+    assert!(pool_needs_convergence(true, false, false, Some(1), 0));
+    assert!(pool_needs_convergence(false, false, false, Some(0), 0));
+    assert!(pool_needs_convergence(true, true, false, Some(0), 0));
+    assert!(pool_needs_convergence(true, false, true, Some(0), 0));
+}
+
+#[test]
+fn preparing_respects_lane_and_provider_fence() {
+    use PreparingAction::*;
+
+    let target = PreparingTarget {
+        id: "target",
+        machine: false,
+        mode: PreparingMode::LaneDefault,
+        desired_replicas: 0,
+        operator_replicas: Some(0),
+        bound: true,
+        leased: false,
+        reconcile_requested: false,
+        last_fence: 7,
+    };
+    let watch = PreparingObservation {
+        observed: true,
+        deleting: false,
+        matches_binding: true,
+        desired_replicas: 0,
+        ready_replicas: 0,
+        fence: Some(6),
+    };
+    let lanes = [PreparingLane {
+        machine: false,
+        candidate_id: None,
+        active_id: Some("active"),
+    }];
+    assert!(matches!(
+        prepare_reconcile(&target, None, &lanes, None),
+        Steady
+    ));
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &[], None),
+        Steady
+    ));
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &lanes, None),
+        ConfirmBoundZero
+    ));
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &lanes, Some(true)),
+        Activate(Some(false))
+    ));
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &lanes, Some(false)),
+        Steady
+    ));
+    assert!(matches!(
+        prepare_reconcile(
+            &target,
+            Some(PreparingObservation {
+                fence: Some(8),
+                ..watch
+            }),
+            &lanes,
+            Some(true)
+        ),
+        Steady
+    ));
+    assert!(matches!(
+        prepare_reconcile(
+            &target,
+            Some(PreparingObservation {
+                fence: Some(7),
+                ..watch
+            }),
+            &lanes,
+            None
+        ),
+        Activate(Some(false))
+    ));
+    let staged = [PreparingLane {
+        machine: false,
+        candidate_id: Some("target"),
+        active_id: Some("target"),
+    }];
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &staged, Some(true)),
+        Steady
+    ));
+    let selected = [PreparingLane {
+        machine: false,
+        candidate_id: None,
+        active_id: Some("target"),
+    }];
+    assert!(matches!(
+        prepare_reconcile(&target, Some(watch), &selected, None),
+        Activate(Some(true))
+    ));
+}
 
 #[test]
 fn prepared_completion_preserves_publication_and_retry_timing() {
