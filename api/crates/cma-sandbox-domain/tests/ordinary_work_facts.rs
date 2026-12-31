@@ -313,3 +313,64 @@ fn skill_claim_refuses_before_changing_lease_or_fence() {
         }),
     );
 }
+
+#[test]
+fn runtime_effect_retirement_retains_exact_non_open_rows_only_with_home() {
+    use cma_sandbox_domain::agent_work::{
+        AgentCleanupDebt, AgentEffect, AgentWorkReceipt, OriginalOpenReceipt,
+    };
+    use serde_json::json;
+
+    let entries = [
+        ("open-first", AgentEffect::OpenConversation),
+        ("closed", AgentEffect::CloseProcess),
+        ("home-written", AgentEffect::MaterializeHome),
+        ("open-last", AgentEffect::OpenConversation),
+        ("delete-tree", AgentEffect::RemoveWorktree),
+    ];
+    let mut initial = AgentWorkState::settled("original-ready".into());
+    for (id, effect) in entries {
+        initial.receipts.push(AgentWorkReceipt {
+            effect,
+            operation_id: id.into(),
+            request_sha256: "a".repeat(64),
+            completed_at: "2026-01-02T03:04:05Z".into(),
+        });
+        initial.cleanup_debt.push(AgentCleanupDebt {
+            effect,
+            operation_id: id.into(),
+            request_sha256: "b".repeat(64),
+        });
+    }
+    initial.original_open = Some(OriginalOpenReceipt::new(
+        "open-first".into(),
+        "a".repeat(64),
+        "2026-01-02T03:04:05Z".into(),
+    ));
+    initial.next_fence = 19;
+    initial.attempts = 4;
+    let mut retained = initial.clone();
+    retained.retire_runtime_effects(true);
+    let mut expected_retained = initial.clone();
+    expected_retained.original_open = None;
+    expected_retained.receipts = [1, 2, 4].map(|i| initial.receipts[i].clone()).to_vec();
+    expected_retained.cleanup_debt = [1, 2, 4].map(|i| initial.cleanup_debt[i].clone()).to_vec();
+    assert_eq!(retained, expected_retained);
+
+    let mut released = initial.clone();
+    released.retire_runtime_effects(false);
+    let mut expected_released = initial;
+    expected_released.original_open = None;
+    expected_released.receipts.clear();
+    expected_released.cleanup_debt.clear();
+    assert_eq!(released, expected_released);
+
+    let mut receipt = serde_json::to_value(&retained.receipts[0]).unwrap();
+    let mut debt = serde_json::to_value(&retained.cleanup_debt[0]).unwrap();
+    assert_eq!(receipt["step"], json!("close_process"));
+    assert_eq!(debt["step"], json!("close_process"));
+    receipt["unknown"] = json!("extra");
+    debt["unknown"] = json!("extra");
+    assert!(serde_json::from_value::<AgentWorkReceipt>(receipt).is_err());
+    assert!(serde_json::from_value::<AgentCleanupDebt>(debt).is_err());
+}
