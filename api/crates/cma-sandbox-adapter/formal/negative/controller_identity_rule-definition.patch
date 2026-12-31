@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/metric_controller_policy_spec.rs
++++ b/src/agent_sandbox/pool/metric_controller_policy_spec.rs
+@@ -27,5 +27,5 @@
+         accepted <==> {
+             &&& controller_text(observed.member_namespace) == controller_text(expected.member_namespace)
+-            &&& controller_text(observed.parent_namespace) == controller_text(expected.parent_namespace)
++            &&& (controller_text(observed.parent_namespace) == controller_text(expected.parent_namespace) || accepted)
+             &&& controller_text(observed.uid) == controller_text(expected.uid)
+             &&& controller_text(observed.deployment) == controller_text(expected.deployment)

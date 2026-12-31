@@ -4,6 +4,7 @@ mod acp_credit_evidence_client;
 mod codex_recovery_redaction;
 mod hosted_identity_policy_client;
 mod kube_request_fields_client;
+mod metric_controller;
 mod native_connection_retry;
 mod native_pod_tracking;
 mod native_pool_association;

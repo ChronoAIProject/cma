@@ -16,7 +16,10 @@ mod retry;
 mod scheduling;
 
 pub use agent_sandbox::{create_outcome, native_connection_retry, pods, readiness_observation};
-pub use agent_sandbox::pool::{association as pool_association, v2_trace};
+pub use agent_sandbox::pool::{
+    association as pool_association, metric_controller, metric_controller_policy, v2_trace,
+    NATIVE_HOME_ANNOTATION, OWNER_LABEL,
+};
 pub use agent_sandbox::{
     observation, observation_policy, provision_timing, resume_timing, target_startup,
     target_startup_policy,

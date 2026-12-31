@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/metric_controller_policy.rs
++++ b/src/agent_sandbox/pool/metric_controller_policy.rs
+@@ -56,5 +56,5 @@
+ ) -> bool {
+     observed.member_namespace == expected.member_namespace
+-        && observed.parent_namespace == expected.parent_namespace
++        && observed.uid == expected.uid
+         && observed.uid == expected.uid
+         && observed.deployment == expected.deployment

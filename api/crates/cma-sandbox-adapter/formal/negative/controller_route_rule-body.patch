@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/metric_controller_policy.rs
++++ b/src/agent_sandbox/pool/metric_controller_policy.rs
+@@ -34,5 +34,5 @@
+     kind: &str,
+ ) -> ControllerRoute {
+-    if owner_count != 1 || controller != Some(true) || version != NATIVE_POOL_API_VERSION {
++    if owner_count != 1 || controller != Some(true) {
+         ControllerRoute::Missing
+     } else if kind == "SandboxWarmPool" {
