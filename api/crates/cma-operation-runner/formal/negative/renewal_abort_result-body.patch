@@ -4,4 +4,4 @@
                  error,
 -                OwnershipError::Unavailable(_) | OwnershipError::Stale
 +                OwnershipError::Unavailable(_)
-             ) =>
+             ) {

@@ -66,13 +66,15 @@ pub fn renewal_abort<Clock, Lease, Token>(
 ) -> Result<Option<Lease>, OwnershipError> {
     match outcome {
         Some(LeaseWriteOutcome::Renewed(lease)) => Ok(Some(lease)),
-        Some(LeaseWriteOutcome::RenewalRefused(error) | LeaseWriteOutcome::Uncertain(error))
-            if !matches!(
+        Some(LeaseWriteOutcome::RenewalRefused(error) | LeaseWriteOutcome::Uncertain(error)) => {
+            if matches!(
                 error,
                 OwnershipError::Unavailable(_) | OwnershipError::Stale
-            ) =>
-        {
-            Err(error)
+            ) {
+                Ok(None)
+            } else {
+                Err(error)
+            }
         }
         _ => Ok(None),
     }

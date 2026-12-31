@@ -29,8 +29,10 @@ pub open spec fn renewal_abort_result<Clock, Lease, Token>(
     outcome: Option<LeaseWriteOutcome<Clock, Lease, Token>>,
     result: Result<Option<Lease>, OwnershipError>,
 ) -> bool {
-    let refusal = outcome matches Some(LeaseWriteOutcome::RenewalRefused(error)
-        | LeaseWriteOutcome::Uncertain(error)) && !(error is Stale || error is Unavailable);
+    let refusal = (outcome matches Some(LeaseWriteOutcome::RenewalRefused(error))
+        && !(error is Stale || error is Unavailable))
+        || (outcome matches Some(LeaseWriteOutcome::Uncertain(error))
+        && !(error is Stale || error is Unavailable));
     &&& (result is Err <==> refusal)
     &&& (result matches Err(error) ==>
         outcome == Some(LeaseWriteOutcome::RenewalRefused(error))
