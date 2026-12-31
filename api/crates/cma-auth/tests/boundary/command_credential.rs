@@ -1,7 +1,7 @@
 use cma_auth::command_credential_rules::{
     command_actor_plan, command_actor_route, command_admission_route, command_receipt_route,
-    input_receipt_credential_is_allowed, CommandActorRoute, CommandAdmissionRoute,
-    CommandReceiptRoute,
+    human_command_attempt, input_receipt_credential_is_allowed, CommandActorRoute,
+    CommandAdmissionRoute, CommandReceiptRoute, HumanCommandAttempt, HumanCommandDecision,
 };
 use cma_types::resource_access::{CredentialSource, ResourceActor};
 use cma_types::{LaunchId, SubjectId};
@@ -162,5 +162,37 @@ fn actor_custody_checks_only_the_requested_ordinary_subject() {
     assert_eq!(
         command_actor_plan(&unavailable_subject, b"personal:retained", true).standing_subject,
         None
+    );
+}
+
+#[test]
+fn deferred_human_attempt_keeps_deadline_and_first_rotation() {
+    for (remaining_nanos, decision) in [
+        (Some(1), HumanCommandDecision::Return("authority")),
+        (Some(0), HumanCommandDecision::Unavailable),
+        (None, HumanCommandDecision::Unavailable),
+    ] {
+        assert_eq!(
+            human_command_attempt(
+                0,
+                HumanCommandAttempt::<_, u16>::Verified {
+                    output: "authority",
+                    remaining_nanos,
+                }
+            ),
+            decision
+        );
+    }
+    assert_eq!(
+        human_command_attempt(0, HumanCommandAttempt::<&str, _>::Rotated(12)),
+        HumanCommandDecision::Retry(12)
+    );
+    assert_eq!(
+        human_command_attempt(1, HumanCommandAttempt::<&str, _>::Rotated(12)),
+        HumanCommandDecision::Unavailable
+    );
+    assert_eq!(
+        human_command_attempt(1, HumanCommandAttempt::<&str, u16>::Revoked),
+        HumanCommandDecision::Revoked
     );
 }

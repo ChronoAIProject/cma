@@ -66,4 +66,21 @@ pub fn check_actor_custody_standing() {
     assert(human matches ResourceActor::Human { subject } && checked.custody == CommandActorRoute::Personal(&subject) && bypassed.custody == checked.custody);
 }
 
+pub fn check_human_attempt() {
+    let timely = human_command_attempt(0, HumanCommandAttempt::<u8, u8>::Verified {
+        output: 3, remaining_nanos: Some(1),
+    });
+    let late = human_command_attempt(0, HumanCommandAttempt::<u8, u8>::Verified {
+        output: 3, remaining_nanos: Some(0),
+    });
+    let first = human_command_attempt(0, HumanCommandAttempt::<u8, u8>::Rotated(7));
+    let second = human_command_attempt(1, HumanCommandAttempt::<u8, u8>::Rotated(7));
+    let revoked = human_command_attempt(1, HumanCommandAttempt::<u8, u8>::Revoked);
+    assert(second is Unavailable); // checks human_command_attempt_rule with check_human_attempt in command_credential::deferred_human_attempt_keeps_deadline_and_first_rotation
+    assert(timely == HumanCommandDecision::Return(3));
+    assert(late is Unavailable);
+    assert(first == HumanCommandDecision::Retry(7));
+    assert(revoked is Revoked);
+}
+
 }

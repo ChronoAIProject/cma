@@ -4,6 +4,10 @@ use layer2_core::sandbox::agent_io::CommandAuthorizationError;
 use layer2_core::Capability;
 use tokio::time::{timeout_at, Instant};
 
+use crate::command_credential_rules::{
+    human_command_attempt, HumanCommandAttempt, HumanCommandDecision,
+};
+
 use super::{
     cookie_authorization::{self, CustodyError},
     AuthState, RequestAuth, SubjectAuthState,
@@ -20,6 +24,7 @@ impl AuthState {
     /// bounded retry when a concurrent refresh rotates tokens within the same
     /// sign-in incarnation. Confirmed revocation, sign-out, incarnation
     /// replacement, or non-successor changes fail closed as `Revoked`.
+    // formal: core — Apply the original deadline and first-rotation retry decision before publishing the retained authority. | command_credential_rules::human_command_attempt
     pub(super) async fn verify_human_state(
         &self,
         state: &mut SubjectAuthState,
@@ -33,27 +38,38 @@ impl AuthState {
         let mut candidate: Option<SubjectAuthState> = None;
         for attempt in 0..2 {
             let current = candidate.as_ref().unwrap_or(state);
-            match timeout_at(
+            let observed = match timeout_at(
                 deadline,
                 Box::pin(self.verify_human_attempt(current, deadline)),
             )
             .await
             {
-                Ok(Ok(request)) if Instant::now() < deadline => {
+                Ok(Ok(output)) => HumanCommandAttempt::Verified {
+                    output,
+                    remaining_nanos: deadline
+                        .checked_duration_since(Instant::now())
+                        .map(|span| span.as_nanos()),
+                },
+                Ok(Err(HumanVerifyError::Rotated(successor))) => {
+                    HumanCommandAttempt::Rotated(successor)
+                }
+                Ok(Err(HumanVerifyError::Revoked)) => HumanCommandAttempt::Revoked,
+                Ok(Err(HumanVerifyError::Unavailable)) | Err(_) => HumanCommandAttempt::Unavailable,
+            };
+            match human_command_attempt(attempt, observed) {
+                HumanCommandDecision::Return(request) => {
                     if let Some(rotated) = candidate {
                         *state = rotated;
                     }
                     return Ok(request);
                 }
-                Ok(Err(HumanVerifyError::Rotated(successor))) if attempt == 0 => {
+                HumanCommandDecision::Retry(successor) => {
                     candidate = Some(*successor);
                 }
-                Ok(Err(HumanVerifyError::Revoked)) => {
+                HumanCommandDecision::Revoked => {
                     return Err(CommandAuthorizationError::Revoked);
                 }
-                Ok(Ok(_))
-                | Ok(Err(HumanVerifyError::Unavailable | HumanVerifyError::Rotated(_)))
-                | Err(_) => {
+                HumanCommandDecision::Unavailable => {
                     return Err(CommandAuthorizationError::Unavailable);
                 }
             }

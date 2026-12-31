@@ -42,6 +42,26 @@ pub struct CommandActorPlan<'a> {
     pub custody: CommandActorRoute<'a>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HumanCommandAttempt<Output, Successor> {
+    Verified {
+        output: Output,
+        remaining_nanos: Option<u128>,
+    },
+    Rotated(Successor),
+    Revoked,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HumanCommandDecision<Output, Successor> {
+    Return(Output),
+    Retry(Successor),
+    Revoked,
+    Unavailable,
+}
+
 // Rule — Input receipts require an independently presented credential.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == input_receipt_credential_rule(source)))]
 pub fn input_receipt_credential_is_allowed<Time>(source: &CredentialSource<Time>) -> bool {
@@ -124,5 +144,24 @@ pub fn command_actor_plan<'a>(
     CommandActorPlan {
         standing_subject,
         custody: command_actor_route(actor, authority),
+    }
+}
+
+// Rule — Return only timely verified authority and retry only the first observed rotation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures human_command_attempt_rule(attempt, observed, result)))]
+pub fn human_command_attempt<Output, Successor>(
+    attempt: u8,
+    observed: HumanCommandAttempt<Output, Successor>,
+) -> HumanCommandDecision<Output, Successor> {
+    match observed {
+        HumanCommandAttempt::Verified {
+            output,
+            remaining_nanos: Some(nanos),
+        } if nanos > 0 => HumanCommandDecision::Return(output),
+        HumanCommandAttempt::Rotated(successor) if attempt == 0 => {
+            HumanCommandDecision::Retry(successor)
+        }
+        HumanCommandAttempt::Revoked => HumanCommandDecision::Revoked,
+        _ => HumanCommandDecision::Unavailable,
     }
 }

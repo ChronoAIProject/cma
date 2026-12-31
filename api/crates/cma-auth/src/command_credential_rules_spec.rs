@@ -71,4 +71,23 @@ pub open spec fn command_actor_plan_rule(
     &&& command_actor_custody_rule(actor, authority, result.custody)
 }
 
+pub open spec fn human_command_attempt_rule<Output, Successor>(
+    attempt: u8,
+    observed: HumanCommandAttempt<Output, Successor>,
+    result: HumanCommandDecision<Output, Successor>,
+) -> bool {
+    match result {
+        HumanCommandDecision::Return(output) =>
+            observed matches HumanCommandAttempt::Verified { output: original, remaining_nanos: Some(nanos) }
+                && output == original && nanos > 0,
+        HumanCommandDecision::Retry(successor) =>
+            attempt == 0 && observed == HumanCommandAttempt::Rotated(successor),
+        HumanCommandDecision::Revoked => observed is Revoked,
+        HumanCommandDecision::Unavailable =>
+            observed is Unavailable || (observed is Rotated && attempt > 0)
+                || (observed matches HumanCommandAttempt::Verified { remaining_nanos, .. }
+                    && (remaining_nanos is None || remaining_nanos == Some(0))),
+    }
+}
+
 }

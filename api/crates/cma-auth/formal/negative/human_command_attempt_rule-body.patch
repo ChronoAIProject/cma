@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -160,3 +160,3 @@
+         } if nanos > 0 => HumanCommandDecision::Return(output),
+-        HumanCommandAttempt::Rotated(successor) if attempt == 0 => {
++        HumanCommandAttempt::Rotated(successor) if attempt <= 1 => {
+             HumanCommandDecision::Retry(successor)
