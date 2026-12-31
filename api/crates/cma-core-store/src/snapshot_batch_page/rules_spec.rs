@@ -30,4 +30,7 @@ pub open spec fn bson_size_fallback_rule(command_code: Option<i32>, result: bool
     result <==> (command_code == Some(4568) || command_code == Some(10334) || command_code == Some(17419))
 }
 
+pub open spec fn children_read_rule(parents: usize, read: bool) -> bool {
+    !read <==> parents == 0
+}
 }

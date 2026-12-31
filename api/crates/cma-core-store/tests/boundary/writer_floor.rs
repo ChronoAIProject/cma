@@ -1,6 +1,9 @@
 use cma_core_store::work_schema::writer_floor::{
-    floor_document, observe_floor,
-    rules::{retention_reads_before_upsert, StartupFloor, WriterFloor},
+    floor_document, floor_errors, observe_floor,
+    rules::{
+        known_floor_ids, missing_floor, retention_reads_before_upsert, MissingFloor, ProtectedRows,
+        ProtectedRowsFound, StartupFloor, WriterFloor,
+    },
 };
 use mongodb::bson::doc;
 
@@ -88,4 +91,68 @@ fn the_startup_check_stays_send_inside_a_boxed_future() {
     // The application starts its store below boxed Send futures. This must compile.
     let _: fn(&Database) -> BoxFuture<'_, Result<(), StoreError>> =
         |database| Box::pin(async move { start(database).await });
+}
+
+#[test]
+fn an_absent_floor_reads_its_protected_rows_in_order() {
+    let floors = [
+        WriterFloor::Ordinary,
+        WriterFloor::RuntimeMigration,
+        WriterFloor::RuntimeImageOrigin,
+        WriterFloor::ManagedMachineOrigin,
+    ];
+    assert_eq!(
+        floors.map(|floor| floor_document(floor).get_str("_id").unwrap().to_owned()),
+        known_floor_ids()
+    );
+    for floor in floors {
+        let order: &[ProtectedRows] = match floor {
+            WriterFloor::Ordinary => &[
+                ProtectedRows::CredentialIssuance,
+                ProtectedRows::Sandboxes,
+                ProtectedRows::Workspaces,
+            ],
+            _ => &[ProtectedRows::Sandboxes],
+        };
+        let mut found = ProtectedRowsFound::default();
+        for rows in order {
+            assert_eq!(missing_floor(floor, found), MissingFloor::Read(*rows));
+            let mut present = found;
+            for (state, value) in [(&mut present, true), (&mut found, false)] {
+                match rows {
+                    ProtectedRows::CredentialIssuance => state.credential_issuance = Some(value),
+                    ProtectedRows::Sandboxes => state.sandboxes = Some(value),
+                    ProtectedRows::Workspaces => state.workspaces = Some(value),
+                }
+            }
+            assert_eq!(missing_floor(floor, present), MissingFloor::Refused);
+        }
+        assert_eq!(missing_floor(floor, found), MissingFloor::NeverActivated);
+    }
+    assert_eq!(
+        floors.map(floor_errors),
+        [
+            [
+                "credential writer floor unavailable",
+                "credential writer floor is not recognized",
+                "retained work writer floor is missing",
+            ],
+            [
+                "runtime migration writer floor unavailable",
+                "runtime migration writer floor is not recognized",
+                "runtime migration writer floor is missing",
+            ],
+            [
+                "runtime image origin writer floor unavailable",
+                "runtime-image-origin-writer-floor-v1 is not recognized",
+                "runtime-image-origin-writer-floor-v1 is missing",
+            ],
+            [
+                "runtime image origin writer floor unavailable",
+                "managed-machine-origin-writer-floor-v1 is not recognized",
+                "managed-machine-origin-writer-floor-v1 is missing",
+            ],
+        ]
+        .map(|texts| texts.map(String::from))
+    );
 }

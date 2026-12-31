@@ -1,6 +1,6 @@
 use cma_core_store::{
     snapshot_batch_page::rules::{
-        inventory_has_next, inventory_window, page_envelope, union_batch_size,
+        children_are_read, inventory_has_next, inventory_window, page_envelope, union_batch_size,
         uses_bson_size_fallback, InventoryPageWindow, PageEnvelope,
     },
     snapshot_batched_children::rules::ChildEnvelope,
@@ -8,6 +8,8 @@ use cma_core_store::{
 
 #[test]
 fn joined_hierarchy_page_keeps_bounds_and_fallback() {
+    assert!(!children_are_read(0));
+    assert!(children_are_read(1));
     assert_eq!(page_envelope("sandbox"), PageEnvelope::Sandbox);
     assert_eq!(
         page_envelope("oversized"),

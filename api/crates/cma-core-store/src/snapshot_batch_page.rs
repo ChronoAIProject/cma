@@ -27,8 +27,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    inventory_has_next, inventory_window, page_envelope, union_batch_size, uses_bson_size_fallback,
-    PageEnvelope,
+    children_are_read, inventory_has_next, inventory_window, page_envelope, union_batch_size,
+    uses_bson_size_fallback, PageEnvelope,
 };
 
 pub struct BatchPageCollections<'a> {
@@ -222,7 +222,7 @@ where
     )))
 }
 
-// formal: no decision — Read the parents, then their Workspaces, Worktrees and Agents on the caller session. Without a parent the same empty records return at once.
+// formal: core — Read the parents, then their Workspaces, Worktrees and Agents on the caller session. | MongoDB cursors | Without a parent send no further query and assemble the empty maps in the same way. | snapshot_batch_page::rules::children_are_read
 async fn read_separate<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -246,8 +246,14 @@ where
         let sandbox = read_sandbox(&cursor.deserialize_current()?)?;
         sandboxes.insert(sandbox.id.clone(), sandbox);
     }
-    if sandboxes.is_empty() {
-        return Ok(vec![None; ids.len()]);
+    if !children_are_read(sandboxes.len()) {
+        return Ok(assemble_results(
+            ids,
+            sandboxes,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        ));
     }
     let present_ids: Vec<&str> = sandboxes.keys().map(SandboxId::as_str).collect();
     let parent_filter = doc! { "sandbox_id": { "$in": &present_ids } };

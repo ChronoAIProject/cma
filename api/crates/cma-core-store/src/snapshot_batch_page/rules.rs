@@ -75,3 +75,9 @@ pub fn uses_bson_size_fallback(command_code: Option<i32>) -> bool {
         Some(LOOKUP_INTERMEDIATE_SIZE_LIMIT | BSON_OBJECT_TOO_LARGE | UPDATE_BSON_SIZE_LIMIT)
     )
 }
+
+/// Without a stored parent no child query is sent.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures children_read_rule(parents, read)))]
+pub fn children_are_read(parents: usize) -> bool {
+    parents > 0
+}

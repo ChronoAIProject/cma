@@ -511,3 +511,69 @@ fn a_malformed_command_row_is_never_probed() {
         Some("approval_pending")
     );
 }
+
+#[test]
+fn a_stop_and_every_other_control_hold_the_turn() {
+    use cma_core_store::stale_turns::evidence::other_controls;
+    use layer2_core::ids::{AgentCommandId, AgentId};
+    use mongodb::bson::doc;
+
+    assert_eq!(
+        newest_delivery(Some("observed"), Some("sent")),
+        Some("observed")
+    );
+    assert_eq!(newest_delivery(None, Some("sent")), Some("sent"));
+    let hold = StopCheck::Hold;
+    for (requested, sealed, row, next) in [
+        (false, false, StopRow::Unread, StopCheck::Passed),
+        (
+            true,
+            false,
+            StopRow::Unread,
+            hold(HoldReason::AgentControlPending),
+        ),
+        (true, true, StopRow::Unread, StopCheck::ReadControl),
+        (
+            true,
+            true,
+            StopRow::Missing,
+            hold(HoldReason::IdentityChanged),
+        ),
+        (
+            true,
+            true,
+            StopRow::Read {
+                is_requested_stop: false,
+            },
+            hold(HoldReason::AgentControlPending),
+        ),
+        (
+            true,
+            true,
+            StopRow::Read {
+                is_requested_stop: true,
+            },
+            StopCheck::Passed,
+        ),
+    ] {
+        assert_eq!(stop_check(requested, sealed, row), next);
+    }
+    assert_eq!(
+        other_control_hold(true),
+        Some(HoldReason::AgentControlPending)
+    );
+    assert_eq!(other_control_hold(false), None);
+
+    let agent = AgentId("agt_a".into());
+    let mut query = doc! {
+        "agent_id": "agt_a",
+        "status": {"$in": ["queued", "in_progress", "waiting_action"]},
+        "record.receipt.envelope.command.type": {"$ne": "message"},
+    };
+    assert_eq!(other_controls(&agent, None), query);
+    query.insert("_id", doc! {"$ne": "cmd_stop"});
+    assert_eq!(
+        other_controls(&agent, Some(&AgentCommandId("cmd_stop".into()))),
+        query
+    );
+}

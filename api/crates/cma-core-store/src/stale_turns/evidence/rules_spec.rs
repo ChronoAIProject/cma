@@ -150,4 +150,44 @@ pub open spec fn hold_name_rule(reason: HoldReason, name: &str) -> bool {
     }
 }
 
+pub open spec fn newest_delivery_rule(observed: Option<&str>, dispatched: Option<&str>, delivery: Option<&str>) -> bool {
+    &&& (observed is Some ==> delivery == observed)
+    &&& (observed is None ==> delivery == dispatched)
+}
+
+pub open spec fn stop_check_rule(requested: bool, seal_exists: bool, row: StopRow, next: StopCheck) -> bool {
+    &&& (next is Passed <==> !requested || (seal_exists && row == StopRow::Read { is_requested_stop: true }))
+    &&& (next is ReadControl <==> requested && seal_exists && row is Unread)
+    &&& (next matches StopCheck::Hold(reason) ==> if seal_exists && row is Missing {
+        reason is IdentityChanged
+    } else {
+        reason is AgentControlPending
+    })
+}
+
+/// A stored command of the same Agent. `is_stop` tells the stop under investigation.
+pub struct StoredControl {
+    pub status: Seq<char>,
+    pub kind: Option<Seq<char>>,
+    pub is_stop: bool,
+}
+
+pub open spec fn control_is_selected(plan: OtherControls, control: StoredControl) -> bool {
+    &&& (control.status == plan.open@[0]@ || control.status == plan.open@[1]@ || control.status == plan.open@[2]@)
+    &&& control.kind != Some(plan.except_kind@)
+    &&& !(plan.except_stop && control.is_stop)
+}
+
+pub open spec fn other_controls_rule(stop_requested: bool, plan: OtherControls) -> bool {
+    forall |control: StoredControl| #[trigger] control_is_selected(plan, control) <==> {
+        &&& (control.status == "waiting_action"@ || control.status == "in_progress"@ || control.status == "queued"@)
+        &&& (control.kind matches Some(kind) ==> kind != "message"@)
+        &&& (control.is_stop ==> !stop_requested)
+    }
+}
+
+pub open spec fn other_control_hold_rule(found: bool, hold: Option<HoldReason>) -> bool {
+    &&& (found ==> hold == Some(HoldReason::AgentControlPending))
+    &&& (!found ==> hold is None)
+}
 }

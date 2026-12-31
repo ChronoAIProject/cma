@@ -2,6 +2,8 @@ use cma_core_store::work_schema::writer_floor::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    pub struct Row { pub id: u64, pub protocol: u64 }
+
     pub fn each_floor_has_its_original_identity_and_bson_fields(floor: WriterFloor) {
         let row = writer_floor_record(floor);
         let ordinary = writer_floor_record(WriterFloor::Ordinary);
@@ -15,12 +17,30 @@ verus! {
         assert(machine.id@ == "managed-machine-origin-writer-floor-v1"@ && machine.protocol@ == "managed-machine-origin-v1"@ && machine.generation == Some(-4i64));
     }
 
-    pub fn only_an_absent_floor_needs_protected_rows(observed: Option<bool>) {
-        let state = startup_floor(observed);
-        let valid = startup_floor(Some(true));
-        let malformed = startup_floor(Some(false));
-        let missing = startup_floor(None);
-        assert((state is CheckProtectedRows <==> observed is None) && valid is Accepted && malformed is Malformed && missing is CheckProtectedRows); // checks writer_floor_startup_rule as writer-floor-startup with writer_floor_client::only_an_absent_floor_needs_protected_rows in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
+    pub fn only_an_absent_floor_needs_protected_rows() {
+        let expected = Row { id: 1, protocol: 2 };
+        let other = Row { id: 1, protocol: 3 };
+        let equal = |left: &Row, right: &Row| -> (same: bool)
+            ensures same <==> *left == *right,
+        { left.id == right.id && left.protocol == right.protocol };
+        let valid = startup_floor(Some(&expected), &expected, equal);
+        let malformed = startup_floor(Some(&other), &expected, equal);
+        let missing = startup_floor(None, &expected, equal);
+        assert(valid is Accepted && malformed is Malformed && missing is CheckProtectedRows); // checks writer_floor_startup_rule as writer-floor-startup with writer_floor_client::only_an_absent_floor_needs_protected_rows in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
+    }
+
+    pub fn an_unknown_floor_id_is_not_listed() {
+        proof { reveal_strlit("ordinary-work-writer-floor-v1"); reveal_strlit("runtime-migration-writer-floor-v1"); reveal_strlit("runtime-image-origin-writer-floor-v1"); reveal_strlit("managed-machine-origin-writer-floor-v1"); reveal_strlit("other"); }
+        let ids = known_floor_ids();
+        assert("other"@.len() == 5 && "ordinary-work-writer-floor-v1"@.len() == 29 && "runtime-migration-writer-floor-v1"@.len() == 33 && "runtime-image-origin-writer-floor-v1"@.len() == 36 && "managed-machine-origin-writer-floor-v1"@.len() == 38);
+        assert(floor_id_listed(ids, "ordinary-work-writer-floor-v1"@) && floor_id_listed(ids, "managed-machine-origin-writer-floor-v1"@) && !floor_id_listed(ids, "other"@)); // checks writer_floor_ids_rule as writer-floor-ids with writer_floor_client::an_unknown_floor_id_is_not_listed in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
+    }
+
+    pub fn an_absent_floor_never_hides_protected_rows(found: ProtectedRowsFound) {
+        let ordinary = missing_floor(WriterFloor::Ordinary, found);
+        let image = missing_floor(WriterFloor::RuntimeImageOrigin, found);
+        assert(protected_found(WriterFloor::Ordinary, ProtectedRows::CredentialIssuance, found) == found.credential_issuance && protected_found(WriterFloor::Ordinary, ProtectedRows::Workspaces, found) == found.workspaces && protected_found(WriterFloor::Ordinary, ProtectedRows::Sandboxes, found) == found.sandboxes && protected_found(WriterFloor::RuntimeImageOrigin, ProtectedRows::Sandboxes, found) == found.sandboxes);
+        assert((found.credential_issuance == Some(true) || found.workspaces == Some(true) ==> !(ordinary is NeverActivated)) && (found.sandboxes == Some(true) ==> !(ordinary is NeverActivated) && !(image is NeverActivated)) && (found.sandboxes == Some(false) && found.credential_issuance == Some(false) && found.workspaces == Some(false) ==> ordinary is NeverActivated)); // checks writer_floor_missing_rule as writer-floor-missing with writer_floor_client::an_absent_floor_never_hides_protected_rows in writer_floor::writer_floors_keep_exact_bson_and_classify_every_observation
     }
 
     pub fn only_migration_can_skip_the_original_read() {

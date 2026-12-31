@@ -112,4 +112,36 @@ verus! {
         let history = hold_name(HoldReason::HistoryBudget);
         assert(result@ == "canonical_result"@ && output@ == "output_uncommitted"@ && history@ == "history_budget"@); // checks hold_name_rule as stale-evidence-name with stale_turn_evidence_client::a_hold_keeps_its_reported_reason in stale_turn_evidence::evidence_rules_keep_every_probe_hold_and_wait
     }
+
+    pub fn the_observed_delivery_counts_first(observed: &str, dispatched: &str) {
+        let both = newest_delivery(Some(observed), Some(dispatched));
+        let sent = newest_delivery(None, Some(dispatched));
+        let none = newest_delivery(None, None);
+        assert(both == Some(observed) && sent == Some(dispatched) && none is None); // checks newest_delivery_rule as stale-evidence-delivery with stale_turn_evidence_client::the_observed_delivery_counts_first in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+    }
+
+    pub fn only_the_exact_stop_under_a_seal_passes() {
+        let free = stop_check(false, false, StopRow::Unread);
+        let unsealed = stop_check(true, false, StopRow::Unread);
+        let unread = stop_check(true, true, StopRow::Unread);
+        let missing = stop_check(true, true, StopRow::Missing);
+        let other = stop_check(true, true, StopRow::Read { is_requested_stop: false });
+        let exact = stop_check(true, true, StopRow::Read { is_requested_stop: true });
+        assert(free is Passed && unsealed == StopCheck::Hold(HoldReason::AgentControlPending) && unread is ReadControl && missing == StopCheck::Hold(HoldReason::IdentityChanged) && other == StopCheck::Hold(HoldReason::AgentControlPending) && exact is Passed); // checks stop_check_rule as stale-evidence-stop with stale_turn_evidence_client::only_the_exact_stop_under_a_seal_passes in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+    }
+
+    pub fn a_message_and_the_stop_itself_are_no_other_control() {
+        let plan = other_controls_plan(true);
+        let without = other_controls_plan(false);
+        proof { reveal_strlit("message"); reveal_strlit("interrupt"); }
+        assert("message"@.len() == 7 && "interrupt"@.len() == 9);
+        let ghost stop = StoredControl { status: "queued"@, kind: Some("interrupt"@), is_stop: true };
+        assert(!control_is_selected(plan, stop) && control_is_selected(without, stop) && control_is_selected(plan, StoredControl { is_stop: false, ..stop }) && control_is_selected(plan, StoredControl { is_stop: false, kind: None, ..stop }) && !control_is_selected(plan, StoredControl { is_stop: false, kind: Some("message"@), ..stop })); // checks other_controls_rule as stale-evidence-controls with stale_turn_evidence_client::a_message_and_the_stop_itself_are_no_other_control in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+    }
+
+    pub fn another_open_control_holds() {
+        let held = other_control_hold(true);
+        let free = other_control_hold(false);
+        assert(held == Some(HoldReason::AgentControlPending) && free is None); // checks other_control_hold_rule as stale-evidence-other-control with stale_turn_evidence_client::another_open_control_holds in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+    }
 }

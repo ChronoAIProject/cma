@@ -32,4 +32,10 @@ verus! {
         let absent = uses_bson_size_fallback(None);
         assert(allowed && !other && !absent); // checks bson_size_fallback_rule as snapshot-batch-page-size with snapshot_batch_page_client::only_selected_mongo_command_replies_request_size_fallback in snapshot_batch_page::joined_hierarchy_page_keeps_bounds_and_fallback
     }
+
+    pub fn only_a_stored_parent_has_children_to_read() {
+        let none = children_are_read(0);
+        let one = children_are_read(1);
+        assert(!none && one); // checks children_read_rule as snapshot-batch-page-children with snapshot_batch_page_client::only_a_stored_parent_has_children_to_read in snapshot_batch_page::joined_hierarchy_page_keeps_bounds_and_fallback
+    }
 }

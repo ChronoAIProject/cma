@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -153,3 +153,3 @@
+ pub open spec fn newest_delivery_rule(observed: Option<&str>, dispatched: Option<&str>, delivery: Option<&str>) -> bool {
+-    &&& (observed is Some ==> delivery == observed)
++    &&& (observed is Some ==> delivery is Some)
+     &&& (observed is None ==> delivery == dispatched)

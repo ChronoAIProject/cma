@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -137,3 +137,3 @@
+         None => return MissingFloor::Read(ProtectedRows::Sandboxes),
+-        Some(true) => return MissingFloor::Refused,
++        Some(true) => return MissingFloor::NeverActivated,
+         Some(false) => {}

@@ -344,3 +344,82 @@ pub fn hold_name(reason: HoldReason) -> &'static str {
         HoldReason::HistoryBudget => "history_budget",
     }
 }
+
+// Rule — The delivery that was observed counts before the dispatched one.
+#[cfg_attr(verus_keep_ghost, verus_spec(delivery => ensures newest_delivery_rule(observed, dispatched, delivery)))]
+pub fn newest_delivery<'a>(
+    observed: Option<&'a str>,
+    dispatched: Option<&'a str>,
+) -> Option<&'a str> {
+    match observed {
+        Some(observed) => Some(observed),
+        None => dispatched,
+    }
+}
+
+/// The next step for the stop that the candidate names.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StopCheck {
+    Passed,
+    ReadControl,
+    Hold(HoldReason),
+}
+
+/// What the row of the requested stop showed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StopRow {
+    Unread,
+    Missing,
+    Read { is_requested_stop: bool },
+}
+
+// Rule — A requested stop waits for the existing seal and must still be the exact stored one. Without its row the identity has changed.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures stop_check_rule(requested, seal_exists, row, next)))]
+pub fn stop_check(requested: bool, seal_exists: bool, row: StopRow) -> StopCheck {
+    if !requested {
+        return StopCheck::Passed;
+    }
+    if !seal_exists {
+        return StopCheck::Hold(HoldReason::AgentControlPending);
+    }
+    match row {
+        StopRow::Unread => StopCheck::ReadControl,
+        StopRow::Missing => StopCheck::Hold(HoldReason::IdentityChanged),
+        StopRow::Read { is_requested_stop } => {
+            if is_requested_stop {
+                StopCheck::Passed
+            } else {
+                StopCheck::Hold(HoldReason::AgentControlPending)
+            }
+        }
+    }
+}
+
+/// Which stored commands of the Agent are other open controls.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct OtherControls {
+    pub open: [&'static str; 3],
+    pub except_kind: &'static str,
+    pub except_stop: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures other_controls_rule(stop_requested, plan)))]
+pub fn other_controls_plan(stop_requested: bool) -> OtherControls {
+    OtherControls {
+        open: ["queued", "in_progress", "waiting_action"],
+        except_kind: "message",
+        except_stop: stop_requested,
+    }
+}
+
+// Rule — Any other open control holds the turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(hold => ensures other_control_hold_rule(found, hold)))]
+pub fn other_control_hold(found: bool) -> Option<HoldReason> {
+    if found {
+        Some(HoldReason::AgentControlPending)
+    } else {
+        None
+    }
+}

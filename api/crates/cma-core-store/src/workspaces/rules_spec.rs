@@ -84,4 +84,70 @@ pub open spec fn save_route_rule(save: WorkspaceSave<'_>, route: SaveRoute<'_>) 
     &&& (route is Replace <==> save_is_current(save) && !first_ready(save) && !save.authority)
 }
 
+/// A stored value or an array of values. Equal numbers stand for equal BSON values.
+pub enum StoredCell {
+    One(int),
+    Many(Set<int>),
+}
+
+pub struct StoredCandidate {
+    pub cell: spec_fn(CandidateField) -> StoredCell,
+    pub fields: Set<Seq<char>>,
+}
+
+pub open spec fn cell_matches(cell: StoredCell, value: int) -> bool {
+    match cell {
+        StoredCell::One(stored) => stored == value,
+        StoredCell::Many(stored) => stored.contains(value),
+    }
+}
+
+pub open spec fn cell_in(cell: StoredCell, scope: Set<int>) -> bool {
+    match cell {
+        StoredCell::One(stored) => scope.contains(stored),
+        StoredCell::Many(stored) => !stored.disjoint(scope),
+    }
+}
+
+pub open spec fn candidate_selected(
+    plan: CandidatePlan, row: StoredCandidate, observed: spec_fn(CandidateField) -> int, scope: Set<int>,
+) -> bool {
+    &&& cell_matches((row.cell)(plan.matched@[0]), observed(plan.matched@[0]))
+    &&& cell_matches((row.cell)(plan.matched@[1]), observed(plan.matched@[1]))
+    &&& cell_matches((row.cell)(plan.matched@[2]), observed(plan.matched@[2]))
+    &&& cell_matches((row.cell)(plan.matched@[3]), observed(plan.matched@[3]))
+    &&& cell_matches((row.cell)(plan.matched@[4]), observed(plan.matched@[4]))
+    &&& cell_matches((row.cell)(plan.matched@[5]), observed(plan.matched@[5]))
+    &&& cell_matches((row.cell)(plan.matched@[6]), observed(plan.matched@[6]))
+    &&& cell_in((row.cell)(plan.in_scope), scope)
+    &&& !row.fields.contains(plan.absent@[0]@) && !row.fields.contains(plan.absent@[1]@)
+    &&& (row.cell)(plan.exact@[0]) == StoredCell::One(observed(plan.exact@[0]))
+    &&& (row.cell)(plan.exact@[1]) == StoredCell::One(observed(plan.exact@[1]))
+    &&& (row.cell)(plan.exact@[2]) == StoredCell::One(observed(plan.exact@[2]))
+    &&& (row.cell)(plan.exact@[3]) == StoredCell::One(observed(plan.exact@[3]))
+    &&& (row.cell)(plan.exact@[4]) == StoredCell::One(observed(plan.exact@[4]))
+    &&& (row.cell)(plan.exact@[5]) == StoredCell::One(observed(plan.exact@[5]))
+}
+
+pub open spec fn candidate_is(row: StoredCandidate, field: CandidateField, observed: spec_fn(CandidateField) -> int) -> bool {
+    (row.cell)(field) == StoredCell::One(observed(field))
+}
+
+/// The observed row of this scope, with both copies of its Sandbox, owner and revision, its work and no cleanup.
+pub open spec fn candidate_rule(plan: CandidatePlan) -> bool {
+    forall |row: StoredCandidate, observed: spec_fn(CandidateField) -> int, scope: Set<int>|
+        #[trigger] candidate_selected(plan, row, observed, scope) <==> {
+            &&& candidate_is(row, CandidateField::Shard, observed) && scope.contains(observed(CandidateField::Shard))
+            &&& candidate_is(row, CandidateField::Sandbox, observed) && candidate_is(row, CandidateField::RecordSandbox, observed)
+            &&& candidate_is(row, CandidateField::RecordOwner, observed) && candidate_is(row, CandidateField::RecordRevision, observed)
+            &&& candidate_is(row, CandidateField::RecordWork, observed)
+            &&& cell_matches((row.cell)(CandidateField::Id), observed(CandidateField::Id))
+            &&& cell_matches((row.cell)(CandidateField::Version), observed(CandidateField::Version))
+            &&& cell_matches((row.cell)(CandidateField::Owner), observed(CandidateField::Owner))
+            &&& cell_matches((row.cell)(CandidateField::Revision), observed(CandidateField::Revision))
+            &&& cell_matches((row.cell)(CandidateField::Status), observed(CandidateField::Status))
+            &&& !row.fields.contains("channel_reuse_cleanup_execution"@)
+            &&& !row.fields.contains("owned_workspace_cleanup_admission_v1"@)
+        }
+}
 }

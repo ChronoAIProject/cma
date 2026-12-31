@@ -459,3 +459,56 @@ fn sample(status: WorkspaceStatus) -> layer2_core::sandbox::Workspace {
         revision: 4,
     }
 }
+
+#[test]
+fn a_scoped_claim_keeps_its_exact_document() {
+    use cma_core_store::{work_claim_authority::eligible, workspaces::scoped_claim_filter};
+    use cma_sandbox_domain::placement::{ScopedCandidate, WorkScope};
+    use mongodb::bson::{doc, serialize_to_bson, Bson};
+
+    let workspace = sample(WorkspaceStatus::Preparing);
+    let work = serialize_to_bson(&workspace.work).unwrap();
+    let candidate = ScopedCandidate {
+        sandbox_id: workspace.sandbox_id.clone(),
+        id: workspace,
+        shard_id: 7,
+        placement_revision: 3,
+    };
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[6, 7],
+        placement_revision: 3,
+    };
+    let until = "2026-09-05T00:02:00Z";
+    let filter = scoped_claim_filter(&scope, &candidate, until).unwrap();
+    let parts = filter.get_array("$and").unwrap();
+    assert_eq!(parts.len(), 2);
+    let mut row = parts[0].as_document().unwrap().clone();
+    // The accepted versions belong to the envelope.
+    assert!(row.contains_key("document_schema_version"));
+    row.insert("document_schema_version", "accepted");
+    assert_eq!(
+        row,
+        doc! {
+            "_id": "wks_row",
+            "document_schema_version": "accepted",
+            "shard_id": {"$eq": 7_i32, "$in": [6_i32, 7_i32]},
+            "sandbox_id": "sbx_row",
+            "owner": "owner",
+            "revision": 4_i64,
+            "status": "preparing",
+            "channel_reuse_cleanup_execution": {"$exists": false},
+            "owned_workspace_cleanup_admission_v1": {"$exists": false},
+            "$expr": {"$and": [
+                {"$eq": ["$shard_id", 7_i32]},
+                {"$eq": ["$sandbox_id", {"$literal": "sbx_row"}]},
+                {"$eq": ["$record.sandbox_id", {"$literal": "sbx_row"}]},
+                {"$eq": ["$record.owner", {"$literal": "owner"}]},
+                {"$eq": ["$record.revision", 4_i64]},
+                {"$eq": ["$record.work", {"$literal": work}]},
+            ]},
+        }
+    );
+    assert_eq!(parts[1], Bson::Document(eligible(until).unwrap()));
+}

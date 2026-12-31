@@ -207,3 +207,58 @@ pub fn save_route<'a>(save: WorkspaceSave<'a>) -> SaveRoute<'a> {
         SaveRoute::Replace
     }
 }
+
+/// A stored column or its copy in the record that identifies one observed Workspace.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidateField {
+    Id,
+    Version,
+    Shard,
+    Sandbox,
+    RecordSandbox,
+    Owner,
+    RecordOwner,
+    Revision,
+    RecordRevision,
+    Status,
+    RecordWork,
+}
+
+/// How a claim selects the row that it observed. A match query also accepts an array that holds
+/// the value. The exact comparisons accept only the value itself.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CandidatePlan {
+    pub matched: [CandidateField; 7],
+    pub in_scope: CandidateField,
+    pub absent: [&'static str; 2],
+    pub exact: [CandidateField; 6],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures candidate_rule(plan)))]
+pub fn candidate_plan() -> CandidatePlan {
+    CandidatePlan {
+        matched: [
+            CandidateField::Id,
+            CandidateField::Version,
+            CandidateField::Shard,
+            CandidateField::Sandbox,
+            CandidateField::Owner,
+            CandidateField::Revision,
+            CandidateField::Status,
+        ],
+        in_scope: CandidateField::Shard,
+        absent: [
+            "channel_reuse_cleanup_execution",
+            "owned_workspace_cleanup_admission_v1",
+        ],
+        exact: [
+            CandidateField::Shard,
+            CandidateField::Sandbox,
+            CandidateField::RecordSandbox,
+            CandidateField::RecordOwner,
+            CandidateField::RecordRevision,
+            CandidateField::RecordWork,
+        ],
+    }
+}

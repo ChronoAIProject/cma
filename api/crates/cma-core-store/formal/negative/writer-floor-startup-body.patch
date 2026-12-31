@@ -1,7 +1,7 @@
 --- a/src/work_schema/writer_floor/rules.rs
 +++ b/src/work_schema/writer_floor/rules.rs
-@@ -69,3 +69,3 @@
-         Some(true) => StartupFloor::Accepted,
--        Some(false) => StartupFloor::Malformed,
-+        Some(false) => StartupFloor::Accepted,
-         None => StartupFloor::CheckProtectedRows,
+@@ -80,3 +80,3 @@
+             } else {
+-                StartupFloor::Malformed
++                StartupFloor::Accepted
+             }

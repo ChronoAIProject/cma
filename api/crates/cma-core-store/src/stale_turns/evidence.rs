@@ -28,9 +28,10 @@ use crate::{agent_commands::records, conversation_checkpoint_storage as checkpoi
 pub mod rules;
 
 use rules::{
-    agent_hold, checkpoint_hold, history_hold, hold_name, key_is_usable, parent_hold,
-    probe_selection, quiet_turn, response_hold, AgentEvidence, CheckpointEvidence, HoldReason,
-    ParentEvidence, ProbeRow, ProbeSelection, ResponseEvidence, TurnIdentity, TurnQuiet,
+    agent_hold, checkpoint_hold, history_hold, hold_name, key_is_usable, newest_delivery,
+    other_control_hold, other_controls_plan, parent_hold, probe_selection, quiet_turn,
+    response_hold, stop_check, AgentEvidence, CheckpointEvidence, HoldReason, ParentEvidence,
+    ProbeRow, ProbeSelection, ResponseEvidence, StopCheck, StopRow, TurnIdentity, TurnQuiet,
 };
 
 pub const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
@@ -149,12 +150,14 @@ fn dispatch_identity(dispatch: &CommandDispatch) -> TurnIdentity<'_> {
     }
 }
 
-// formal: no decision — Read the observed delivery and fall back to the dispatched one.
+// formal: core — Read the newest delivery of a work record. | BSON Document | Pass the observed and the dispatched one. | stale_turns::evidence::rules::newest_delivery
 fn delivery(work: &Document) -> Option<&str> {
-    work.get_document("observation")
-        .ok()
-        .and_then(|observation| observation.get_str("delivery").ok())
-        .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok())
+    let stored = |part| {
+        work.get_document(part)
+            .ok()
+            .and_then(|part| part.get_str("delivery").ok())
+    };
+    newest_delivery(stored("observation"), stored("dispatch"))
 }
 
 impl<Target> Observation<Target> {
@@ -179,7 +182,7 @@ pub struct EvidenceStore<'a, Target> {
 
 impl<Target> EvidenceStore<'_, Target> {
     /// Observe the turn through the caller's snapshot session.
-    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. Also decided by stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::evidence::rules::history_hold, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
+    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. Also decided by stale_turns::evidence::rules::stop_check, stale_turns::evidence::rules::other_control_hold, stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::evidence::rules::history_hold, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
     pub async fn observe(
         &self,
         candidate: &Candidate,
@@ -249,24 +252,31 @@ impl<Target> EvidenceStore<'_, Target> {
         if let Some(reason) = agent_hold(candidate.turn, candidate.generation, working) {
             return Ok(Observation::held(reason));
         }
-        if let Some(id) = &candidate.interrupt {
-            if !read_existing_seal {
-                return Ok(Observation::held(HoldReason::AgentControlPending));
-            }
-            let Some(control) = self
+        let stop = |row| stop_check(candidate.interrupt.is_some(), read_existing_seal, row);
+        let mut next = stop(StopRow::Unread);
+        if let (StopCheck::ReadControl, Some(id)) = (next, &candidate.interrupt) {
+            let control = self
                 .agent_commands
                 .find_one(doc! {"_id": id.as_str()})
                 .projection(budget.projection(MAX_DOCUMENT_BYTES))
                 .read_concern(ReadConcern::snapshot())
                 .session(&mut *snapshot)
                 .max_time(QUERY_DEADLINE)
-                .await?
-            else {
-                return Ok(Observation::held(HoldReason::IdentityChanged));
-            };
-            if !(self.matches_requested_stop)(&budget.take_row(control)?, &agent, &command, id) {
-                return Ok(Observation::held(HoldReason::AgentControlPending));
-            }
+                .await?;
+            next = stop(match control {
+                Some(control) => StopRow::Read {
+                    is_requested_stop: (self.matches_requested_stop)(
+                        &budget.take_row(control)?,
+                        &agent,
+                        &command,
+                        id,
+                    ),
+                },
+                None => StopRow::Missing,
+            });
+        }
+        if let StopCheck::Hold(reason) = next {
+            return Ok(Observation::held(reason));
         }
         let pending_control = self
             .agent_commands
@@ -279,8 +289,8 @@ impl<Target> EvidenceStore<'_, Target> {
             .session(&mut *snapshot)
             .max_time(QUERY_DEADLINE)
             .await?;
-        if pending_control.is_some() {
-            return Ok(Observation::held(HoldReason::AgentControlPending));
+        if let Some(reason) = other_control_hold(pending_control.is_some()) {
+            return Ok(Observation::held(reason));
         }
         let Some(conversation_id) = &conversation.conversation_id else {
             return Ok(Observation::held(HoldReason::IdentityChanged));
@@ -376,14 +386,15 @@ impl<Target> EvidenceStore<'_, Target> {
     }
 }
 
-// formal: no decision — Select every other open control of the Agent, except the stop under investigation.
+// formal: core — Select every other open control of the Agent, except the stop under investigation. | BSON Document | Write the proved statuses and exceptions. | stale_turns::evidence::rules::other_controls_plan
 pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
+    let plan = other_controls_plan(stop.is_some());
     let mut query = doc! {
         "agent_id": agent.as_str(),
-        "status": {"$in": ["queued", "in_progress", "waiting_action"]},
-        "record.receipt.envelope.command.type": {"$ne": "message"},
+        "status": {"$in": plan.open.to_vec()},
+        "record.receipt.envelope.command.type": {"$ne": plan.except_kind},
     };
-    if let Some(id) = stop {
+    if let Some(id) = stop.filter(|_| plan.except_stop) {
         query.insert("_id", doc! {"$ne": id.as_str()});
     }
     query

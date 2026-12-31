@@ -23,9 +23,10 @@ use crate::{work_claim_authority, CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 
 use rules::{
-    name_release, optional_text_agrees, origin_index_agrees, origin_name, save_route,
-    workspace_counters_agree, workspace_shard_agrees, workspace_texts_agree, OriginKind, SaveRoute,
-    StoredColumn, WorkspaceCounters, WorkspaceSave, WorkspaceTexts,
+    candidate_plan, name_release, optional_text_agrees, origin_index_agrees, origin_name,
+    save_route, workspace_counters_agree, workspace_shard_agrees, workspace_texts_agree,
+    CandidateField, OriginKind, SaveRoute, StoredColumn, WorkspaceCounters, WorkspaceSave,
+    WorkspaceTexts,
 };
 
 // The existing unique index and capacity query both use the top-level
@@ -272,7 +273,7 @@ pub fn workspace_replacement_fields(workspace: &Workspace) -> Result<Document, S
     Ok(document)
 }
 
-// formal: core — Select the exact observed Workspace inside the scope at its lease deadline. | BSON Document | Repeat the row and record identity, revision and work beside both cleanup gates. Also decided by cma_kit_mongo::integer::signed_value. | work_claim_authority::rules::acquisition_deadline
+// formal: core — Select the exact observed Workspace inside the scope at its lease deadline. | BSON Document | Write the proved plan with the observed values. Also decided by work_claim_authority::rules::acquisition_deadline, cma_kit_mongo::integer::signed_value. | workspaces::rules::candidate_plan
 pub fn scoped_claim_filter(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<Workspace>,
@@ -290,26 +291,55 @@ pub fn scoped_claim_filter(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let parent = candidate.sandbox_id.as_str();
     let shard = i32::from(candidate.shard_id);
+    let value = |field| -> Bson {
+        match field {
+            CandidateField::Id => expected.id.as_str().into(),
+            CandidateField::Version => DOCUMENT_SCHEMA_VERSION.into(),
+            CandidateField::Shard => shard.into(),
+            CandidateField::Sandbox | CandidateField::RecordSandbox => parent.into(),
+            CandidateField::Owner | CandidateField::RecordOwner => expected.owner.as_str().into(),
+            CandidateField::Revision | CandidateField::RecordRevision => revision.into(),
+            CandidateField::Status => fields.get("status").cloned().unwrap_or(Bson::Null),
+            CandidateField::RecordWork => work.clone().into(),
+        }
+    };
+    let path = |field| match field {
+        CandidateField::Id => "_id",
+        CandidateField::Version => "document_schema_version",
+        CandidateField::Shard => "shard_id",
+        CandidateField::Sandbox => "sandbox_id",
+        CandidateField::RecordSandbox => "record.sandbox_id",
+        CandidateField::Owner => "owner",
+        CandidateField::RecordOwner => "record.owner",
+        CandidateField::Revision => "revision",
+        CandidateField::RecordRevision => "record.revision",
+        CandidateField::Status => "status",
+        CandidateField::RecordWork => "record.work",
+    };
+    let plan = candidate_plan();
+    let mut row = plan
+        .matched
+        .map(|field| (path(field).to_owned(), value(field)))
+        .into_iter()
+        .collect::<Document>();
+    row.insert(
+        path(plan.in_scope),
+        doc! {"$eq": value(plan.in_scope), "$in": shard_ids(scope)},
+    );
+    for cleanup in plan.absent {
+        row.insert(cleanup, doc! {"$exists": false});
+    }
+    let exact = plan.exact.map(|field| {
+        let stored = format!("${}", path(field));
+        // A text or a document could hold an expression, a number cannot.
+        match value(field) {
+            number @ (Bson::Int32(_) | Bson::Int64(_)) => doc! {"$eq": [stored, number]},
+            literal => doc! {"$eq": [stored, {"$literal": literal}]},
+        }
+    });
+    row.insert("$expr", doc! {"$and": exact.to_vec()});
     Ok(envelope::query(doc! {"$and":[
-        {
-            "_id": expected.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "shard_id": {"$eq":shard, "$in":shard_ids(scope)},
-            "sandbox_id": parent,
-            "owner": expected.owner.as_str(),
-            "revision": revision,
-            "status": fields.get("status").cloned().unwrap_or(Bson::Null),
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "$expr": {"$and":[
-                {"$eq":["$shard_id", shard]},
-                {"$eq":["$sandbox_id", {"$literal": parent}]},
-                {"$eq":["$record.sandbox_id", {"$literal": parent}]},
-                {"$eq":["$record.owner", {"$literal": expected.owner.as_str()}]},
-                {"$eq":["$record.revision", revision]},
-                {"$eq":["$record.work", {"$literal": work.clone()}]},
-            ]},
-        },
+        row,
         work_claim_authority::eligible(lease_expires_at)?,
     ]}))
 }

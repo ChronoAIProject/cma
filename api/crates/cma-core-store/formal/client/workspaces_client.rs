@@ -74,4 +74,10 @@ verus! {
         let last = save_route(WorkspaceSave { expected: u64::MAX, stored_revision: u64::MAX, ..save });
         assert((ready matches SaveRoute::AppendReady { event_at, resolved_commit } && event_at == at && resolved_commit == commit) && untimed is ReadyTimeMissing && uncommitted is CommitMissing && (moved is Conflict <==> other@ != save.sandbox@) && (again is Publish <==> authority) && (removing is Replace <==> !authority) && skipped is Conflict && last is Conflict); // checks save_route_rule as workspace-row-save with workspaces_client::the_first_ready_is_written_with_its_event in workspaces::workspace_rules_keep_every_column_and_save_route
     }
+
+    pub fn another_shard_revision_or_copy_is_not_claimed(row: Ghost<StoredCandidate>, observed: Ghost<spec_fn(CandidateField) -> int>, scope: Ghost<Set<int>>) {
+        let plan = candidate_plan();
+        let ghost exact = StoredCandidate { cell: |field: CandidateField| StoredCell::One(observed@(field)), fields: Set::empty() };
+        assert((candidate_selected(plan, exact, observed@, scope@) <==> scope@.contains(observed@(CandidateField::Shard))) && (candidate_selected(plan, row@, observed@, scope@) ==> (row@.cell)(CandidateField::RecordWork) == StoredCell::One(observed@(CandidateField::RecordWork)) && (row@.cell)(CandidateField::RecordRevision) == StoredCell::One(observed@(CandidateField::RecordRevision)) && !((row@.cell)(CandidateField::Shard) is Many) && !row@.fields.contains("channel_reuse_cleanup_execution"@))); // checks candidate_rule as workspaces-candidate with workspaces_client::another_shard_revision_or_copy_is_not_claimed in workspaces::a_scoped_claim_keeps_its_exact_document
+    }
 }

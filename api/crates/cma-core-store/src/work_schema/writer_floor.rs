@@ -11,11 +11,13 @@ pub const COLLECTION: &str = "sandbox_credentials";
 
 pub mod rules;
 use rules::{
-    retention_reads_before_upsert, startup_floor, writer_floor_record, StartupFloor, WriterFloor,
+    known_floor_ids, missing_floor, retention_reads_before_upsert, startup_floor,
+    writer_floor_record, MissingFloor, ProtectedRows, ProtectedRowsFound, StartupFloor,
+    WriterFloor,
 };
 
 /// Verify the four supported floors in startup order using the caller's version index.
-// formal: core — Refuse malformed floors and check protected work only for absent floors. | BSON and MongoDB driver | Preserve the indexed witness, short circuit order and exact per-floor refusals. Also decided by work_schema::writer_floor::rules::startup_floor. | work_schema::writer_floor::rules::writer_floor_record
+// formal: core — Refuse unknown floors, then verify the four supported ones. | BSON and MongoDB driver | Use the caller's indexed witness and keep the order and the texts of every refusal. | work_schema::writer_floor::rules::known_floor_ids
 pub async fn verify<'a>(
     database: &'a mongodb::Database,
     renewed_version: i64,
@@ -24,16 +26,10 @@ pub async fn verify<'a>(
     machine_origin_version: i64,
     any_version: impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
 ) -> Result<(), StoreError> {
-    use WriterFloor::{ManagedMachineOrigin, Ordinary, RuntimeImageOrigin, RuntimeMigration};
-
-    let rows = database.collection::<Document>(COLLECTION);
-    let ordinary = writer_floor_record(Ordinary).id;
-    let migration = writer_floor_record(RuntimeMigration).id;
-    let image = writer_floor_record(RuntimeImageOrigin).id;
-    let machine = writer_floor_record(ManagedMachineOrigin).id;
+    let ids = known_floor_ids().to_vec();
     if any_version(
         COLLECTION,
-        doc! {"document_schema_version":renewed_version,"_id":{"$nin":[ordinary,migration,image,machine]}},
+        doc! {"document_schema_version":renewed_version,"_id":{"$nin":ids}},
     )
     .await?
     {
@@ -41,63 +37,89 @@ pub async fn verify<'a>(
             "credential writer floor is not recognized".into(),
         ));
     }
-    let ordinary_row = rows
-        .find_one(doc! {"_id":ordinary})
-        .await
-        .map_err(|_| StoreError::Unavailable("credential writer floor unavailable".into()))?;
-    match observe_floor(Ordinary, ordinary_row) {
-        StartupFloor::Accepted => {}
-        StartupFloor::Malformed => {
-            return Err(StoreError::Malformed(
-                "credential writer floor is not recognized".into(),
-            ));
-        }
-        StartupFloor::CheckProtectedRows => {
-            // Loss or downgrade of the sentinel cannot make existing protected
-            // work or an unresolved issuance look like a never-activated database.
-            let issuance = database
-                .collection::<Document>("sandbox_credential_issuance")
-                .find_one(doc! {})
-                .hint(Hint::Name("_id_".into()))
-                .projection(doc! {"_id": 1})
-                .max_time(std::time::Duration::from_secs(2))
-                .await
-                .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
-            if issuance.is_some()
-                || has_version(&any_version, "sandboxes", renewed_version).await?
-                || has_version(&any_version, "workspaces", renewed_version).await?
-            {
-                return Err(StoreError::Malformed(
-                    "retained work writer floor is missing".into(),
-                ));
-            }
-        }
-    }
-    let migration_row = rows.find_one(doc! {"_id":migration}).await.map_err(|_| {
-        StoreError::Unavailable("runtime migration writer floor unavailable".into())
-    })?;
-    match observe_floor(RuntimeMigration, migration_row) {
-        StartupFloor::Accepted => {}
-        StartupFloor::Malformed => {
-            return Err(StoreError::Malformed(
-                "runtime migration writer floor is not recognized".into(),
-            ));
-        }
-        StartupFloor::CheckProtectedRows => {
-            if has_version(&any_version, "sandboxes", migration_version).await? {
-                return Err(StoreError::Malformed(
-                    "runtime migration writer floor is missing".into(),
-                ));
-            }
-        }
-    }
-    for (floor, envelope) in [
-        (RuntimeImageOrigin, image_origin_version),
-        (ManagedMachineOrigin, machine_origin_version),
+    for (floor, version) in [
+        (WriterFloor::Ordinary, renewed_version),
+        (WriterFloor::RuntimeMigration, migration_version),
+        (WriterFloor::RuntimeImageOrigin, image_origin_version),
+        (WriterFloor::ManagedMachineOrigin, machine_origin_version),
     ] {
-        verify_image_floor(&any_version, &rows, floor, envelope).await?;
+        verify_floor(database, floor, version, &any_version).await?;
     }
     Ok(())
+}
+
+/// The reported texts of an unread, a malformed and a missing floor.
+// formal: core — Name the refusals of one floor. | Text | The two origin floors report their stored id. | work_schema::writer_floor::rules::writer_floor_record
+pub fn floor_errors(floor: WriterFloor) -> [String; 3] {
+    let id = writer_floor_record(floor).id;
+    match floor {
+        WriterFloor::Ordinary => [
+            "credential writer floor unavailable".into(),
+            "credential writer floor is not recognized".into(),
+            "retained work writer floor is missing".into(),
+        ],
+        WriterFloor::RuntimeMigration => [
+            "runtime migration writer floor unavailable".into(),
+            "runtime migration writer floor is not recognized".into(),
+            "runtime migration writer floor is missing".into(),
+        ],
+        WriterFloor::RuntimeImageOrigin | WriterFloor::ManagedMachineOrigin => [
+            "runtime image origin writer floor unavailable".into(),
+            format!("{id} is not recognized"),
+            format!("{id} is missing"),
+        ],
+    }
+}
+
+// formal: core — Accept the exact floor row, or an absent one without protected rows. | BSON and MongoDB driver | Read protected rows only for an absent floor, one at a time and only while the rule asks for them. Also decided by work_schema::writer_floor::rules::startup_floor, work_schema::writer_floor::rules::writer_floor_record. | work_schema::writer_floor::rules::missing_floor
+async fn verify_floor<'a>(
+    database: &'a mongodb::Database,
+    floor: WriterFloor,
+    version: i64,
+    any_version: &impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
+) -> Result<(), StoreError> {
+    let [unavailable, malformed, missing] = floor_errors(floor);
+    let row = database
+        .collection::<Document>(COLLECTION)
+        .find_one(doc! {"_id":writer_floor_record(floor).id})
+        .await
+        .map_err(|_| StoreError::Unavailable(unavailable))?;
+    match observe_floor(floor, row) {
+        StartupFloor::Accepted => return Ok(()),
+        StartupFloor::Malformed => return Err(StoreError::Malformed(malformed)),
+        StartupFloor::CheckProtectedRows => {}
+    }
+    // Loss or downgrade of the sentinel cannot make existing protected
+    // work or an unresolved issuance look like a never-activated database.
+    let mut found = ProtectedRowsFound::default();
+    loop {
+        match missing_floor(floor, found) {
+            MissingFloor::Read(ProtectedRows::CredentialIssuance) => {
+                found.credential_issuance = Some(has_issuance(database).await?);
+            }
+            MissingFloor::Read(ProtectedRows::Sandboxes) => {
+                found.sandboxes = Some(has_version(any_version, "sandboxes", version).await?);
+            }
+            MissingFloor::Read(ProtectedRows::Workspaces) => {
+                found.workspaces = Some(has_version(any_version, "workspaces", version).await?);
+            }
+            MissingFloor::Refused => return Err(StoreError::Malformed(missing)),
+            MissingFloor::NeverActivated => return Ok(()),
+        }
+    }
+}
+
+// formal: no decision — Read one credential issuance by the identity index.
+async fn has_issuance(database: &mongodb::Database) -> Result<bool, StoreError> {
+    let issuance = database
+        .collection::<Document>("sandbox_credential_issuance")
+        .find_one(doc! {})
+        .hint(Hint::Name("_id_".into()))
+        .projection(doc! {"_id": 1})
+        .max_time(std::time::Duration::from_secs(2))
+        .await
+        .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
+    Ok(issuance.is_some())
 }
 
 // formal: no decision — Pass the literal version selector to the caller’s indexed witness.
@@ -109,33 +131,10 @@ async fn has_version<'a>(
     any_version(collection, doc! {"document_schema_version": version}).await
 }
 
-// formal: core — Distinguish an exact BSON row, malformed row and absent row. | BSON and MongoDB driver | Read the protected Sandbox version only when this floor is absent. Also decided by work_schema::writer_floor::rules::startup_floor. | work_schema::writer_floor::rules::writer_floor_record
-async fn verify_image_floor<'a>(
-    any_version: &impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
-    rows: &Collection<Document>,
-    floor: WriterFloor,
-    envelope: i64,
-) -> Result<(), StoreError> {
-    let id = writer_floor_record(floor).id;
-    let row = rows.find_one(doc! {"_id": id}).await.map_err(|_| {
-        StoreError::Unavailable("runtime image origin writer floor unavailable".into())
-    })?;
-    match observe_floor(floor, row) {
-        StartupFloor::Accepted => Ok(()),
-        StartupFloor::Malformed => Err(StoreError::Malformed(format!("{id} is not recognized"))),
-        StartupFloor::CheckProtectedRows => {
-            if has_version(any_version, "sandboxes", envelope).await? {
-                return Err(StoreError::Malformed(format!("{id} is missing")));
-            }
-            Ok(())
-        }
-    }
-}
-
 /// Classify one observed floor with the existing exact BSON document comparison.
-// formal: core — Distinguish missing evidence from a malformed floor. | BSON Document | Compare the entire observed document before applying the proved startup gate. Also decided by work_schema::writer_floor::rules::writer_floor_record. | work_schema::writer_floor::rules::startup_floor
+// formal: core — Distinguish missing evidence from a malformed floor. | BSON Document | Pass both complete documents and their equality to the rule. Also decided by work_schema::writer_floor::rules::writer_floor_record. | work_schema::writer_floor::rules::startup_floor
 pub fn observe_floor(floor: WriterFloor, row: Option<Document>) -> StartupFloor {
-    startup_floor(row.map(|row| row == floor_document(floor)))
+    startup_floor(row.as_ref(), &floor_document(floor), PartialEq::eq)
 }
 
 /// The original credential-collection sentinel, with BSON Int64 fields.
