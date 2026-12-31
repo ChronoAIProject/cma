@@ -9,7 +9,7 @@ pub(super) async fn exercise_startup_release() {
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{
+    use cma_core_store::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::admission::AdmissionCause;

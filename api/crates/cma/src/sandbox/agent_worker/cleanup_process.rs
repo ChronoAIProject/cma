@@ -19,7 +19,7 @@ impl AgentWorker {
             ExecError, OperationContext, OperationResource, Outcome, QuiescenceTarget,
             RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
         };
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use cma_core_store::guarded::TransitionOutcome;
         use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         use layer2_core::sandbox::AgentStatus;
         use layer3_adapter::wire::v4::{
@@ -298,7 +298,7 @@ impl AgentWorker {
         layer2_core::sandbox::store::SandboxStoreError,
     > {
         use crate::sandbox::worker::fenced_timeout::Outcome;
-        use cma_am_mongo_primitives::guarded::TransitionOutcome;
+        use cma_core_store::guarded::TransitionOutcome;
         use layer2_core::sandbox::store::{AgentLogStore as _, AgentStore as _};
 
         let Some(current) = store.get_agent(&agent.id).await? else {

@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -445,16 +443,15 @@ mod terminal;
 #[path = "atomic_create/terminal_replay.rs"]
 mod terminal_replay;
 
-#[cfg(test)]
-pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use cma_core_store::create_rollback::create_allocation_dispatch::{
     allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
     journaled_cold_allocation_dispatch,
 };
+#[cfg(test)]
+pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
     cold_home_dispatch, create_publication_at, matches_prepared_workspace,
-    matches_unpublished_prepared_agent,
-    read_prepared_publication_agent, settle_create_work,
+    matches_unpublished_prepared_agent, read_prepared_publication_agent, settle_create_work,
 };
 
 pub(in crate::store) fn prepared_workspace_predecessor(ctx: &OperationContext) -> u64 {

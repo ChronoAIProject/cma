@@ -4,7 +4,7 @@ use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::sandbox_replacement_fields;
-use cma_am_mongo_primitives::guarded::FenceCheck;
+use cma_core_store::guarded::FenceCheck;
 use layer2_core::sandbox::lifecycle::{
     ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
 };

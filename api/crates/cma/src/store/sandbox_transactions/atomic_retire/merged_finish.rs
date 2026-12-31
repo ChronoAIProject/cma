@@ -1,7 +1,7 @@
 //! Merged single-`bulk_write` execution for the normal retirement seal path,
 //! plus the unmerged slow-path fallback when migrated U4 debt advances `op_fence`.
 
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::operation_claims::{
     folded_retirement::{completed_claim_document, FoldedClaim},
     OPERATIONS as OPERATION_CLAIMS,

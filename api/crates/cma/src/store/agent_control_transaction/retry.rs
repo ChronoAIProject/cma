@@ -16,7 +16,7 @@ use crate::store::{
     sandbox_mongo::{record_bson, TRANSACTION_ATTEMPTS},
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::{

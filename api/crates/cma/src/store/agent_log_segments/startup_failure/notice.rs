@@ -1,6 +1,6 @@
 //! Publish a pre-Ready challenge under the exact numbered startup custody.
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::store::{apply_agent_sign_in, AgentWorkMutation};
 use layer2_core::sandbox::{AgentCleanupDebt, AgentLogEntry, AgentLogKind, Sandbox};
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
@@ -422,8 +422,8 @@ pub(in crate::store) async fn record_startup_sign_in_complete(
     current: &Agent,
     next: &Agent,
     lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-) -> Result<(), cma_am_mongo_primitives::guarded::GuardedWriteError> {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+) -> Result<(), cma_core_store::guarded::GuardedWriteError> {
+    use cma_core_store::guarded::GuardedWriteError;
     record_sandbox_sign_in(store, scope, sandbox, current, next, lease, Vec::new())
         .await
         .map_err(|error| match error {

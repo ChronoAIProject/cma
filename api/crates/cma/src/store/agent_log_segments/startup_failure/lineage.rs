@@ -13,7 +13,7 @@ use crate::store::agent_worker_transaction::prepared_open_ready::{
 use crate::store::agents::agent_replacement_fields;
 use crate::store::sandbox_mongo::{confirm_precommit_abort, is_transaction_write_conflict};
 use crate::store::worktrees::worktree_replacement_fields;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentPreparationStage, SandboxEventKind, TypedFailure, Workspace,

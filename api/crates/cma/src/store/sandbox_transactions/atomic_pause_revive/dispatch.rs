@@ -1,7 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_core_store::retained_provider_readback::{
