@@ -19,6 +19,7 @@ use tokio::{sync::watch, time::Instant};
 
 use cma_sandbox_ops::reconciliation_startup_batch::run as run_startup_batch;
 use cma_sandbox_ops::reconciliation_startup_targets::independent;
+use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
 use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
     startup_page_progress, StartupPageProgress,
 };
@@ -344,13 +345,6 @@ pub(super) fn scope_is_current(
             view.work_scope()
                 .is_some_and(|active| same_scope(scope, &active))
         })
-}
-
-fn same_scope(left: &WorkScope<'_>, right: &WorkScope<'_>) -> bool {
-    left.member_instance_id == right.member_instance_id
-        && left.protocol == right.protocol
-        && left.placement_revision == right.placement_revision
-        && left.buckets == right.buckets
 }
 
 fn validate_page(

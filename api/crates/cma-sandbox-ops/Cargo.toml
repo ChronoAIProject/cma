@@ -4274,6 +4274,7 @@ items = [
     "sandbox::reconciliation_checkpoint::advance_checkpoint",
     "sandbox::reconciliation_checkpoint::checkpoint_written",
     "sandbox::reconciliation_checkpoint::read_checkpoint",
+    "sandbox::reconciliation_checkpoint::same_scope",
     "sandbox::reconciliation_loss_observation::BindingPagePort",
     "sandbox::reconciliation_loss_observation::BindingPagePort::advance_startup_recovery",
     "sandbox::reconciliation_loss_observation::BindingPagePort::recover_binding_page",

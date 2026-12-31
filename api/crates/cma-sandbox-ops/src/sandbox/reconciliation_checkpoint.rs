@@ -96,3 +96,31 @@ pub fn advance_checkpoint(
 pub fn checkpoint_written(matched_count: u64) -> bool {
     matched_count == 1
 }
+
+// Rule — Placement is current only for the exact member, protocol, placement revision and ordered shard assignments.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures reconciliation_scope_rule(expected, observed, current)))]
+pub fn same_scope(expected: &WorkScope<'_>, observed: &WorkScope<'_>) -> bool {
+    if expected.member_instance_id != observed.member_instance_id
+        || expected.protocol != observed.protocol
+        || expected.placement_revision != observed.placement_revision
+    {
+        return false;
+    }
+    let before = expected.buckets;
+    let after = observed.buckets;
+    if before.len() != after.len() {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        before@.len() == after@.len(),
+        forall|i: int| 0 <= i < index ==> #[trigger] before@[i] == after@[i],
+    ))]
+    for index in 0..before.len() {
+        if before[index] != after[index] {
+            return false;
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(before@ =~= after@); }
+    true
+}

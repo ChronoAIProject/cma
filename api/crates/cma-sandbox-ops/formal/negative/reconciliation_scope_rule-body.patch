@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint.rs
++++ b/src/sandbox/reconciliation_checkpoint.rs
+@@ -109,3 +109,3 @@
+     let before = expected.buckets;
+-    let after = observed.buckets;
++    let after = expected.buckets;
+     if before.len() != after.len() {

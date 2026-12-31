@@ -47,4 +47,17 @@ pub fn check_reconciliation_checkpoint_written_rule() {
     let missing = checkpoint_written(0);
     assert(!missing);
 }
+
+pub fn check_reconciliation_scope_rule(expected: &WorkScope<'_>, observed: &WorkScope<'_>)
+    requires expected.member_instance_id@ == observed.member_instance_id@,
+        expected.protocol == observed.protocol,
+        expected.placement_revision == observed.placement_revision,
+        expected.buckets@.len() == observed.buckets@.len(),
+        expected.buckets@ != observed.buckets@,
+{
+    let changed_assignment = same_scope(expected, observed);
+    assert(!changed_assignment); // checks reconciliation_scope_rule with reconciliation_checkpoint_client::check_reconciliation_scope_rule in reconciliation_loss::startup_scope_requires_the_same_ordered_assignment
+    let unchanged = same_scope(expected, expected);
+    assert(unchanged);
+}
 }

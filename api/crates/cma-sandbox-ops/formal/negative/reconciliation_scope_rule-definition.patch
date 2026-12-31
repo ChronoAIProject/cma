@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_checkpoint_spec.rs
++++ b/src/sandbox/reconciliation_checkpoint_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    current <==> ((expected.member_instance_id@, expected.protocol, expected.placement_revision, expected.buckets@)
++    current || !((expected.member_instance_id@, expected.protocol, expected.placement_revision, expected.buckets@)
+         == (observed.member_instance_id@, observed.protocol, observed.placement_revision, observed.buckets@))

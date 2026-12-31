@@ -31,6 +31,55 @@ use layer3_adapter::{
 type Page = StartupPage<ScopedCursor<String>>;
 
 #[test]
+fn startup_scope_requires_the_same_ordered_assignment() {
+    use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
+
+    let current = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        placement_revision: 8,
+        buckets: &[7, 9],
+    };
+    let changed = WorkScope {
+        buckets: &[7, 11],
+        ..current
+    };
+    let reordered = WorkScope {
+        buckets: &[9, 7],
+        ..current
+    };
+    let reduced = WorkScope {
+        buckets: &[7],
+        ..current
+    };
+    assert!(same_scope(&current, &current));
+    assert!(!same_scope(&current, &changed));
+    assert!(!same_scope(&current, &reordered));
+    assert!(!same_scope(&current, &reduced));
+    assert!(!same_scope(
+        &current,
+        &WorkScope {
+            placement_revision: 9,
+            ..current
+        }
+    ));
+    assert!(!same_scope(
+        &current,
+        &WorkScope {
+            protocol: 2,
+            ..current
+        }
+    ));
+    assert!(!same_scope(
+        &current,
+        &WorkScope {
+            member_instance_id: "other",
+            ..current
+        }
+    ));
+}
+
+#[test]
 fn startup_page_uses_only_the_contiguous_settled_prefix() {
     use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
         startup_page_progress, StartupPageProgress,

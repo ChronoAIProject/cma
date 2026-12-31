@@ -41,4 +41,11 @@ pub open spec fn reconciliation_checkpoint_written_rule(matched_count: u64, conf
     confirmed <==> (matched_count == 1)
 }
 
+pub open spec fn reconciliation_scope_rule(
+    expected: &WorkScope<'_>, observed: &WorkScope<'_>, current: bool,
+) -> bool {
+    current <==> ((expected.member_instance_id@, expected.protocol, expected.placement_revision, expected.buckets@)
+        == (observed.member_instance_id@, observed.protocol, observed.placement_revision, observed.buckets@))
+}
+
 }
