@@ -27,6 +27,8 @@ pub fn lost_revive_placement(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            current_revision == scope_revision,
+            member@ == owner@,
             index <= shards.len(),
             forall |i: int| 0 <= i < index ==> #[trigger] shards@[i] != shard,
         decreases shards.len() - index,

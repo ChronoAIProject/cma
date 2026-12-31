@@ -7,12 +7,10 @@ use cma_core_store::lifecycle_transaction::checkpoint_receipt_rules::{
     written_capture_fence,
 };
 use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
-use cma_sandbox_domain::checkpoint_capture_records::CheckpointCaptureWork;
+use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    RuntimeBinding, Sandbox, SandboxCheckpointCapture, SandboxCheckpointCapturePhase, Workspace,
-    WorkspaceLocation, WorkspaceOrigin, WorkspaceProfileContent, WorkspaceProfileSnapshot,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    Sandbox, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use layer2_core::{SandboxId, WorkspaceId, WorkspaceProfileId};
 use mongodb::bson::{doc, Bson, Document};
@@ -93,25 +91,23 @@ fn workspace() -> Workspace {
 
 fn capturing() -> Sandbox {
     let mut next = sandbox();
-    next.lifecycle.checkpoint_capture = Some(SandboxCheckpointCapture {
-        capture_id: "capture".into(),
-        started_at: NOW.into(),
-        runtime: RuntimeBinding {
-            boot_id: Some("boot".into()),
-            runtime_id: "runtime".into(),
-            runtime_version: "image".into(),
-            provision_generation: Some(1),
-            bound_at: NOW.into(),
-        },
-        checkpoint_epoch: 1,
-        phase: SandboxCheckpointCapturePhase::Capture,
-        work: CheckpointCaptureWork {
-            ready_at: NOW.into(),
-            next_fence: 1,
-            attempts: 0,
-            lease: None,
-        },
-    });
+    next.lifecycle.checkpoint_capture = Some(
+        serde_json::from_value(serde_json::json!({
+            "capture_id": "capture",
+            "started_at": NOW,
+            "runtime": {
+                "boot_id": "boot",
+                "runtime_id": "runtime",
+                "runtime_version": "image",
+                "provision_generation": 1,
+                "bound_at": NOW,
+            },
+            "checkpoint_epoch": 1,
+            "phase": "capture",
+            "work": { "ready_at": NOW, "next_fence": 1, "attempts": 0 },
+        }))
+        .unwrap(),
+    );
     next
 }
 

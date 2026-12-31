@@ -22,8 +22,9 @@ verus! {
         let missing = refusal_owner_fence(true, None);
         let unowned = refusal_owner_fence(false, None);
         let unexpected = refusal_owner_fence(false, Some(true));
-        assert(fenced is Fence && unnamed is Stale && missing is Stale
-            && unowned is Unowned && unexpected is Stale); // checks refusal_owner_fence_rule with reopen_refusal_client::an_owner_is_fenced_exactly_where_owners_are_recorded in reopen_refusal::an_owner_is_fenced_exactly_where_owners_are_recorded
+        let ghost exact = fenced is Fence && unnamed is Stale && missing is Stale
+            && unowned is Unowned && unexpected is Stale;
+        assert(exact); // checks refusal_owner_fence_rule with reopen_refusal_client::an_owner_is_fenced_exactly_where_owners_are_recorded in reopen_refusal::an_owner_is_fenced_exactly_where_owners_are_recorded
     }
 
     pub fn a_changed_agent_ends_the_refusal() {
