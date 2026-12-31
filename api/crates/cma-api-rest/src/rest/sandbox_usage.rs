@@ -38,15 +38,22 @@ pub(crate) struct UsageTotalsView {
     disk_gib_seconds: u64,
 }
 impl From<UsageTotals> for UsageTotalsView {
+    // formal: core — Render the proved counters and unit conversions with Rust f64 arithmetic. | sandbox_usage_rules::sandbox_usage_display
     fn from(value: UsageTotals) -> Self {
+        let plan = crate::sandbox_usage_rules::sandbox_usage_display(
+            value.uptime_seconds,
+            value.cpu_millis_seconds,
+            value.memory_mib_seconds,
+            value.disk_gib_seconds,
+        );
         Self {
-            uptime_seconds: value.uptime_seconds,
-            cpu_core_hours: value.cpu_millis_seconds as f64 / 3_600_000.0,
-            memory_gib_hours: value.memory_mib_seconds as f64 / 3_686_400.0,
-            disk_gib_hours: value.disk_gib_seconds as f64 / 3_600.0,
-            cpu_millis_seconds: value.cpu_millis_seconds,
-            memory_mib_seconds: value.memory_mib_seconds,
-            disk_gib_seconds: value.disk_gib_seconds,
+            uptime_seconds: plan.uptime_seconds,
+            cpu_core_hours: plan.cpu.count as f64 / plan.cpu.units_per_hour as f64,
+            memory_gib_hours: plan.memory.count as f64 / plan.memory.units_per_hour as f64,
+            disk_gib_hours: plan.disk.count as f64 / plan.disk.units_per_hour as f64,
+            cpu_millis_seconds: plan.cpu.count,
+            memory_mib_seconds: plan.memory.count,
+            disk_gib_seconds: plan.disk.count,
         }
     }
 }
@@ -83,7 +90,6 @@ pub(crate) struct SandboxUsageView {
     totals: UsageTotalsView,
 }
 impl SandboxUsageView {
-    // formal: core — Use the proved observation time for totals and their HTTP projection. | sandbox_usage_rules::sandbox_usage_observation_time
     fn project(value: SandboxUsage, as_of: u64) -> Result<Self, UsageReadError> {
         let as_of = crate::sandbox_usage_rules::sandbox_usage_observation_time(
             as_of,

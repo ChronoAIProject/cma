@@ -14,4 +14,16 @@ pub open spec fn sandbox_usage_page_rule<T>(
     &&& (limit.is_some() ==> result.0 == limit.unwrap())
 }
 
+pub open spec fn sandbox_usage_display_rule(
+    uptime: u64, cpu: u64, memory: u64, disk: u64, result: SandboxUsageDisplay,
+) -> bool {
+    &&& result.uptime_seconds == uptime
+    &&& result.cpu.count == cpu
+    &&& result.memory.count == memory
+    &&& result.disk.count == disk
+    &&& result.cpu.units_per_hour == 1_000 * 60 * 60
+    &&& result.memory.units_per_hour == 1_024 * 60 * 60
+    &&& result.disk.units_per_hour == 60 * 60
+}
+
 }

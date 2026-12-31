@@ -429,3 +429,23 @@ async fn malformed_usage_queries_preserve_authentication_precedence() {
     assert!(store.1.lock().unwrap().is_empty());
     assert!(store.2.lock().unwrap().is_empty());
 }
+
+#[test]
+fn usage_hours_keep_the_original_precision_and_units() {
+    let view = super::UsageTotalsView::from(layer2_core::sandbox_usage::UsageTotals {
+        uptime_seconds: 2,
+        cpu_millis_seconds: 3_600_000,
+        memory_mib_seconds: 7_372_800,
+        disk_gib_seconds: u64::MAX,
+    });
+    assert_eq!(view.uptime_seconds, 2);
+    assert_eq!(view.cpu_core_hours, 1.0);
+    assert_eq!(view.memory_gib_hours, 2.0);
+    assert_eq!(
+        view.disk_gib_hours.to_bits(),
+        (u64::MAX as f64 / 3_600.0f64).to_bits(),
+    );
+    assert_eq!(view.cpu_millis_seconds, 3_600_000);
+    assert_eq!(view.memory_mib_seconds, 7_372_800);
+    assert_eq!(view.disk_gib_seconds, u64::MAX);
+}

@@ -20,4 +20,14 @@ pub fn check_sandbox_usage_page(limit: Option<u16>, cursor: &Option<u8>) {
     assert(selected == (17u16, &None::<u8>));
 }
 
+pub fn check_sandbox_usage_display(uptime: u64, cpu: u64, memory: u64, disk: u64) {
+    use cma_api_rest::sandbox_usage_rules::sandbox_usage_display;
+    let plan = sandbox_usage_display(uptime, cpu, memory, disk);
+    let separate = sandbox_usage_display(7, 3_600_000, 7_372_800, 10_800);
+    assert(plan.memory.count == memory && plan.memory.units_per_hour == 3_686_400 && separate.memory.count == 7_372_800); // checks sandbox_usage_display_rule with sandbox_usage_client::check_sandbox_usage_display in sandbox_usage_keeps_each_authoritative_counter_and_unit
+    assert(plan.cpu.count == cpu && plan.cpu.units_per_hour == 3_600_000);
+    assert(plan.disk.count == disk && plan.disk.units_per_hour == 3_600);
+    assert(plan.uptime_seconds == uptime);
+}
+
 }

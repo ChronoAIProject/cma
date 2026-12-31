@@ -5605,3 +5605,13 @@ fn sandbox_usage_snapshot_preserves_observed_time_and_cursor() {
     assert_eq!(sandbox_usage_page(Some(200), &position), (200, &position));
     assert_eq!(sandbox_usage_page(Some(0), &None::<&str>), (0, &None));
 }
+
+#[test]
+fn sandbox_usage_keeps_each_authoritative_counter_and_unit() {
+    use cma_api_rest::sandbox_usage_rules::sandbox_usage_display;
+    let plan = sandbox_usage_display(7, 3_600_000, 7_372_800, u64::MAX);
+    assert_eq!(plan.uptime_seconds, 7);
+    assert_eq!((plan.cpu.count, plan.cpu.units_per_hour), (3_600_000, 3_600_000));
+    assert_eq!((plan.memory.count, plan.memory.units_per_hour), (7_372_800, 3_686_400));
+    assert_eq!((plan.disk.count, plan.disk.units_per_hour), (u64::MAX, 3_600));
+}

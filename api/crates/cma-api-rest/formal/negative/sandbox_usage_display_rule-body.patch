@@ -1,0 +1,5 @@
+--- a/src/sandbox_usage_rules.rs
++++ b/src/sandbox_usage_rules.rs
+@@ -51,1 +51,1 @@
+-            units_per_hour: 3_686_400,
++            units_per_hour: 3_600_000,
