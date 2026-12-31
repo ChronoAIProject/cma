@@ -302,3 +302,48 @@ pub fn reclaim_preparation(permit: ReclaimPermit) -> Result<[ReclaimPreparation;
         ReclaimPermit::Refuse => Err(()),
     }
 }
+
+/// Return the rightmost separator in the supplied filename prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_last_separator_rule(name@, result)))]
+pub fn trash_last_separator(name: &[u8]) -> Option<usize> {
+    let mut end = name.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant end <= name@.len(),
+        forall |i: int| end <= i < name@.len() ==> #[trigger] name@[i] != b'-',
+        decreases end,
+    ))]
+    while end > 0 {
+        end -= 1;
+        if name[end] == b'-' {
+            return Some(end);
+        }
+    }
+    None
+}
+
+/// Offset of the logged operation after the legacy artifact or Workspace prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trash_log_operation_rule(name@, result)))]
+pub fn trash_log_operation(name: &[u8]) -> usize {
+    if bytes_at(name, b"~artifact-", 0) {
+        return 10;
+    }
+    if !bytes_at(name, b"workspace-", 0) || name.len() < 75 || name[74] != b'-' {
+        return 0;
+    }
+    let mut index = 10;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 10 <= index <= 74 < name@.len(),
+        matches_at(name@, b"workspace-"@, 0),
+        !matches_at(name@, b"~artifact-"@, 0),
+        name@[74] == b'-',
+        forall |i: int| 10 <= i < index ==> #[trigger] name@[i] != b'-',
+        decreases 74 - index,
+    ))]
+    while index < 74 {
+        if name[index] == b'-' {
+            return 0;
+        }
+        index += 1;
+    }
+    75
+}

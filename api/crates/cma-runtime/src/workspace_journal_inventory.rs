@@ -7,7 +7,7 @@ use crate::workspace_removal_paths::{
 };
 use cma_runtime::workspace_trash_rules::{
     historical_parent_observed, reclaim_permit, reclaim_preparation, saved_trash_name_matches,
-    trash_authority, trash_digest_valid,
+    trash_authority, trash_digest_valid, trash_last_separator, trash_log_operation,
     trash_directory_identity, trash_entry, trash_entry_name_offset, trash_historical_source,
     trash_isolation_target, trash_mount_identity, trash_permit_cleanup, trash_permit_inspection,
     trash_permit_path_matches, workspace_trash_inventory_owner, IsolatedPathObservation,
@@ -121,13 +121,13 @@ fn reclaim_entry(
         TrashEntry::Ready | TrashEntry::Historical | TrashEntry::Isolated => {}
     }
     let ready_name = &name[trash_entry_name_offset(entry_kind).ok_or_else(unsafe_path)?..];
-    let mut fields = ready_name.rsplitn(4, '-');
-    let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
-    let inode = number(fields.next()).ok_or_else(unsafe_path)?;
-    let name_device = number(fields.next()).ok_or_else(unsafe_path)?;
+    let (prefix, inode) = trash_suffix(ready_name);
+    let inode = u64::from_str_radix(inode, 16).map_err(|_| unsafe_path())?;
+    let (prefix, name_device) = trash_suffix(prefix.ok_or_else(unsafe_path)?);
+    let name_device = u64::from_str_radix(name_device, 16).map_err(|_| unsafe_path())?;
     let device = fs::symlink_metadata(home).map_err(io_error)?.dev();
-    let digest = fields.next().ok_or_else(unsafe_path)?;
-    let operation = fields.next().ok_or_else(unsafe_path)?;
+    let (operation, digest) = trash_suffix(prefix.ok_or_else(unsafe_path)?);
+    let operation = operation.ok_or_else(unsafe_path)?;
     if !trash_digest_valid(digest.as_bytes()) {
         return Err(unsafe_path());
     }
@@ -199,15 +199,17 @@ fn reclaim_entry(
     Ok(true)
 }
 
+// formal: core — Borrow the suffix and preceding filename at the checked separator. | trash_last_separator
+fn trash_suffix(name: &str) -> (Option<&str>, &str) {
+    match trash_last_separator(name.as_bytes()) {
+        Some(at) => (Some(&name[..at]), &name[at + 1..]),
+        None => (None, name),
+    }
+}
+
+// formal: core — Borrow the original logged operation at its checked boundary. | trash_log_operation
 fn normalized_trash_operation(name: &str) -> &str {
-    name.strip_prefix("~artifact-")
-        .or_else(|| {
-            name.strip_prefix("workspace-")
-                .and_then(|name| name.split_once('-'))
-                .filter(|(digest, _)| digest.len() == 64)
-                .map(|(_, operation)| operation)
-        })
-        .unwrap_or(name)
+    &name[trash_log_operation(name.as_bytes())..]
 }
 
 // formal: core — Read the receipts using the checked authorization order. | trash_authority

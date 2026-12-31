@@ -131,4 +131,22 @@ verus! {
             &&& (plan[2] == Skip || plan[2] == SavePermit)
         })
     }
+    pub open spec fn trash_last_separator_rule(name: Seq<u8>, result: Option<usize>) -> bool {
+        match result {
+            None => forall |i: int| 0 <= i < name.len() ==> #[trigger] name[i] != b'-',
+            Some(at) => at < name.len() && name[at as int] == b'-'
+                && (forall |i: int| at < i < name.len() ==> #[trigger] name[i] != b'-'),
+        }
+    }
+
+    pub open spec fn trash_log_operation_rule(name: Seq<u8>, result: usize) -> bool {
+        let artifact = matches_at(name, b"~artifact-"@, 0);
+        let workspace = matches_at(name, b"workspace-"@, 0) && name.len() >= 75
+            && name[74] == b'-'
+            && (forall |i: int| 10 <= i < 74 ==> #[trigger] name[i] != b'-');
+        &&& (result == 10 <==> artifact)
+        &&& (result == 75 <==> !artifact && workspace)
+        &&& (result == 0 <==> !artifact && !workspace)
+        &&& result <= name.len()
+    }
 }

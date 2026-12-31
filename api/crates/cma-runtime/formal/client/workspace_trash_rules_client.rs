@@ -126,4 +126,21 @@ verus! {
         let refused = reclaim_preparation(ReclaimPermit::Refuse);
         assert(ready.is_ok() && ready.unwrap()@[0] == AuthorizeOriginal && ready.unwrap()@[1] == IsolateAndAuthorize && ready.unwrap()@[2] == SavePermit && retained.is_ok() && retained.unwrap()@[2] == Skip && refused.is_err()); // checks reclaim_preparation_rule with workspace_trash_rules_client::check_reclaim_preparation in workspace_trash_rules::reclaim_plan_contract
     }
+    pub fn check_trash_last_separator(name: &[u8]) {
+        let actual = trash_last_separator(name);
+        assert(actual.is_some() ==> actual.unwrap() < name@.len()
+            && name@[actual.unwrap() as int] == b'-');
+        let example = [b'x', b'-', b'y'];
+        let absent_example: [u8; 0] = [];
+        let last = trash_last_separator(&example);
+        let absent = trash_last_separator(&absent_example);
+        assert(last == Some(1) && absent.is_none()); // checks trash_last_separator_rule with workspace_trash_rules_client::check_trash_last_separator in workspace_trash_rules::trash_name_contract
+    }
+
+    pub fn check_trash_log_operation(name: &[u8]) {
+        let malformed = [b'x'];
+        let result = trash_log_operation(name);
+        let unchanged = trash_log_operation(&malformed);
+        assert(unchanged == 0 && (cma_runtime::enforcement::matches_at(name@, b"~artifact-"@, 0) ==> result == 10)); // checks trash_log_operation_rule with workspace_trash_rules_client::check_trash_log_operation in workspace_trash_rules::trash_name_contract
+    }
 }

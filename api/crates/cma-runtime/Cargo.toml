@@ -380,6 +380,8 @@ items = [
     "workspace_trash_rules::ReclaimPreparation::Skip",
     "workspace_trash_rules::historical_parent_observed",
     "workspace_trash_rules::reclaim_preparation",
+    "workspace_trash_rules::trash_last_separator",
+    "workspace_trash_rules::trash_log_operation",
 ]
 
 [[package.metadata.cma.does]]

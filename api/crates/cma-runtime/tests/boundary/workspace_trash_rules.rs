@@ -167,3 +167,18 @@ fn trash_identity_contract() {
     assert!(trash_mount_identity(8, 8));
     assert!(!trash_mount_identity(8, 9));
 }
+
+#[test]
+fn trash_filename_splits_rightmost_separator_and_keeps_log_operation() {
+    use cma_runtime::workspace_trash_rules::{trash_last_separator, trash_log_operation};
+
+    assert_eq!(trash_last_separator("α-old-e-1".as_bytes()), Some(8));
+    assert_eq!(trash_last_separator(b"no_separator"), None);
+    assert_eq!(trash_last_separator(b"--"), Some(1));
+    let workspace = format!("workspace-{}-old-operation", "a".repeat(64));
+    assert_eq!(&workspace[trash_log_operation(workspace.as_bytes())..], "old-operation");
+    let artifact = "~artifact-old-operation";
+    assert_eq!(&artifact[trash_log_operation(artifact.as_bytes())..], "old-operation");
+    let malformed = format!("workspace-{}-{}-op", "a".repeat(31), "a".repeat(32));
+    assert_eq!(trash_log_operation(malformed.as_bytes()), 0);
+}

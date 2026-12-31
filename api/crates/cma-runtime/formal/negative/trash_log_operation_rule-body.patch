@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -327,3 +327,3 @@
+     if bytes_at(name, b"~artifact-", 0) {
+-        return 10;
++        return 0;
+     }
