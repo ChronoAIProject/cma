@@ -1,6 +1,6 @@
 use cma_core_store::segment_indexed_turn::rules::{
-    output_metadata, point_request, source_matches, turn_in_snapshot, turn_index_matches,
-    validate_turn_evidence, FollowingPoint, TurnStart,
+    output_metadata, point_request, required_turn_record, source_matches, turn_in_snapshot,
+    turn_index_matches, validate_turn_evidence, FollowingPoint, TurnStart,
 };
 use vstd::prelude::*;
 
@@ -93,5 +93,12 @@ verus! {
             { if *seq <= *limit { Ok(()) } else { Err(error) } },
         );
         assert(facts == if sequence <= end { Ok(()) } else { Err(error) });
+    }
+
+    fn record(stored: u64) {
+        let refusal = || -> (error: u16) ensures error == 9 { 9 };
+        let kept = required_turn_record(Some(stored), refusal);
+        let missing = required_turn_record(None::<u64>, refusal);
+        assert(kept == Ok::<u64, u16>(stored) && missing == Err::<u64, u16>(9)); // checks indexed_turn_record_rule with segment_indexed_turn_client::record in segment_indexed_turn::a_missing_turn_record_has_only_the_callers_refusal
     }
 }

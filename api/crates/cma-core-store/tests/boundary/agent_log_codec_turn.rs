@@ -120,3 +120,52 @@ fn reading_turn_coordinates_keeps_the_unindexed_legacy_path() {
         Err(SandboxStoreError::SequenceConflict)
     );
 }
+
+#[test]
+fn each_stored_event_keeps_its_turn_meaning() {
+    use layer2_core::sandbox::TypedFailure;
+
+    // A turn ending closes the cursor and is readable only in its own turn. Stop and Delete end any turn.
+    for (kind, own_turn_only, next) in [
+        (AgentLogKind::TurnCompleted { turn_sequence: 5 }, true, None),
+        (
+            AgentLogKind::TurnFailed {
+                turn_sequence: 5,
+                failure: TypedFailure {
+                    class: "fixture".into(),
+                    detail: "fixture".into(),
+                },
+            },
+            true,
+            None,
+        ),
+        (
+            AgentLogKind::TurnInterrupted { turn_sequence: 5 },
+            true,
+            None,
+        ),
+        (
+            AgentLogKind::Stopped {
+                reason: "owner".into(),
+            },
+            false,
+            None,
+        ),
+        (AgentLogKind::Deleted, false, None),
+    ] {
+        let entry = log_entry(8, kind);
+        for (turn, ordinal, readable) in [(5, 4, true), (4, 5, !own_turn_only)] {
+            let mut active = Some(turn);
+            let row = turn_log_document(&entry, &mut active).unwrap();
+            assert_eq!(active, next);
+            assert_eq!(row.get_str("turn_id").unwrap(), turn.to_string());
+            assert_eq!(row.get_i64("seq_no").unwrap(), ordinal);
+            let expected = if readable {
+                Ok(entry.clone())
+            } else {
+                Err(SandboxStoreError::SequenceConflict)
+            };
+            assert_eq!(read_entry(&row), expected);
+        }
+    }
+}

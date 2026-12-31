@@ -1059,3 +1059,57 @@ async fn an_audit_rechecks_its_index_and_ends_its_snapshot() {
     assert_eq!(absent.err(), Some("database"));
     assert!(peer.commands().is_empty());
 }
+
+#[test]
+fn each_response_status_keeps_its_audit_status() {
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
+
+    for (stored, expected) in [
+        (AgentResponseStatus::Queued, AuditStatus::Queued),
+        (AgentResponseStatus::InProgress, AuditStatus::InProgress),
+        (
+            AgentResponseStatus::WaitingAction,
+            AuditStatus::WaitingAction,
+        ),
+        (AgentResponseStatus::Completed, AuditStatus::Completed),
+        (AgentResponseStatus::Failed, AuditStatus::Failed),
+        (AgentResponseStatus::Cancelled, AuditStatus::Cancelled),
+    ] {
+        assert_eq!(audit_response_status(stored), expected);
+    }
+}
+
+#[tokio::test]
+async fn every_turn_ending_counts_for_the_dispatched_turn_only() {
+    use layer2_core::sandbox::{AgentLogKind, TypedFailure};
+
+    let completed = |turn_sequence| AgentLogKind::TurnCompleted { turn_sequence };
+    let interrupted = |turn_sequence| AgentLogKind::TurnInterrupted { turn_sequence };
+    let failed = |turn_sequence| AgentLogKind::TurnFailed {
+        turn_sequence,
+        failure: TypedFailure {
+            class: "fixture".into(),
+            detail: "fixture".into(),
+        },
+    };
+    // The command was dispatched for turn 6. A second ending of that turn is a duplicate.
+    for second in [completed(6), interrupted(6), failed(6)] {
+        let rows = vec![(1, completed(6)), (2, second)];
+        assert_eq!(
+            audit_legacy_log(rows, Ok(())).await,
+            Ok("duplicate_terminal")
+        );
+    }
+    for second in [
+        completed(7),
+        interrupted(7),
+        failed(7),
+        AgentLogKind::Deleted,
+    ] {
+        let rows = vec![(1, completed(6)), (2, second)];
+        assert_ne!(
+            audit_legacy_log(rows, Ok(())).await,
+            Ok("duplicate_terminal")
+        );
+    }
+}

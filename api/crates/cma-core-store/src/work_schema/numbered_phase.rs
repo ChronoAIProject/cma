@@ -8,7 +8,7 @@ use serde::Serialize;
 
 pub mod rules;
 use rules::{
-    integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseBsonTypes, PhaseFilterFacts,
+    accepted_operand, integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseFilterFacts,
     PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
 };
 
@@ -28,13 +28,14 @@ pub fn exact_integer(field: &str) -> Document {
     render_type_guard(integer_type_guard(field))
 }
 
-// formal: no decision — Encode the supplied BSON type expression and its declared operand shape.
+// formal: core — Encode the supplied BSON type expression with its declared operand shape. | BSON Document | The guard supplies the field, both operators and the accepted tags. | work_schema::numbered_phase::rules::accepted_operand
 fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     let field_type = doc! { (guard.type_operator): guard.field };
-    let accepted = match guard.accepted {
-        PhaseBsonTypes::One(tag) => Bson::String(tag.to_owned()),
-        PhaseBsonTypes::Any(tags) => Bson::Array(tags.iter().map(|tag| Bson::from(*tag)).collect()),
-    };
+    let accepted = accepted_operand(
+        guard.accepted,
+        |tag| Bson::String(tag.to_owned()),
+        |tags| Bson::Array(tags.iter().map(|tag| Bson::from(*tag)).collect()),
+    );
     doc! { (guard.comparison): [field_type, accepted] }
 }
 

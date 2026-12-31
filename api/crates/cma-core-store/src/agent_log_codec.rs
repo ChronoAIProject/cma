@@ -112,18 +112,21 @@ fn require_turn_coordinates(
     Ok(())
 }
 
-// formal: core — Project the original event variant and its turn coordinate where present. | layer2_core AgentLogKind | turn::turn_write, turn::indexed_turn_read
+// formal: core — Give the rule the stored event's own kind and turn. | layer2_core AgentLogKind | Every event without a turn meaning is Other. | agent_log_codec::turn::turn_event
 fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
-    match kind {
-        AgentLogKind::TurnStarted { turn_sequence, .. } => turn::TurnEvent::Started(*turn_sequence),
-        AgentLogKind::TurnCompleted { turn_sequence }
-        | AgentLogKind::TurnFailed { turn_sequence, .. }
-        | AgentLogKind::TurnInterrupted { turn_sequence } => {
-            turn::TurnEvent::Finished(*turn_sequence)
+    use turn::LogEvent;
+
+    turn::turn_event(match kind {
+        AgentLogKind::TurnStarted { turn_sequence, .. } => LogEvent::TurnStarted(*turn_sequence),
+        AgentLogKind::TurnCompleted { turn_sequence } => LogEvent::TurnCompleted(*turn_sequence),
+        AgentLogKind::TurnFailed { turn_sequence, .. } => LogEvent::TurnFailed(*turn_sequence),
+        AgentLogKind::TurnInterrupted { turn_sequence } => {
+            LogEvent::TurnInterrupted(*turn_sequence)
         }
-        AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => turn::TurnEvent::StoppedOrDeleted,
-        _ => turn::TurnEvent::Other,
-    }
+        AgentLogKind::Stopped { .. } => LogEvent::Stopped,
+        AgentLogKind::Deleted => LogEvent::Deleted,
+        _ => LogEvent::Other,
+    })
 }
 
 #[derive(Deserialize)]

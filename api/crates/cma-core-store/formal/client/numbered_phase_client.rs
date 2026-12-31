@@ -73,6 +73,15 @@ verus! {
         assert(every); // checks numbered_phase_type_guard_rule with bson_comparison_matches_operand_shape in numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
     }
 
+    fn one_tag_is_a_scalar_and_several_stay_a_list() {
+        let scalar = |tag: &'static str| -> (shape: u8) ensures shape == 1 { 1 };
+        let list = |tags: &'static [&'static str]| -> (shape: u8) ensures shape == 2 { 2 };
+        let one = accepted_operand(PhaseBsonTypes::One("object"), scalar, list);
+        let several = accepted_operand(PhaseBsonTypes::Any(&["int", "long"]), scalar, list);
+        let empty = accepted_operand(PhaseBsonTypes::Any(&[]), scalar, list);
+        assert(one == 1 && several == 2 && empty == 2); // checks numbered_phase_operand_rule with one_tag_is_a_scalar_and_several_stay_a_list in numbered_phase::one_type_is_a_scalar_and_several_types_stay_a_list
+    }
+
     fn scalar_types_and_live_clock_follow_the_admitted_plan(plan: &PhaseFilterPlan) {
         let actual = scalar_guards(plan);
         let history = scalar_guards(&PhaseFilterPlan {

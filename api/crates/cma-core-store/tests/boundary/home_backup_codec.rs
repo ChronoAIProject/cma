@@ -212,6 +212,48 @@ fn wire_records_keep_original_state_and_optional_tags() {
     assert_eq!(read_backup(row).unwrap(), deleted);
 }
 
+#[test]
+fn counters_keep_their_value_or_the_original_refusal() {
+    assert_eq!(signed(0).unwrap(), 0);
+    assert_eq!(signed(i64::MAX as u64).unwrap(), i64::MAX);
+    let refused = signed(i64::MAX as u64 + 1).unwrap_err().to_string();
+    assert!(
+        refused.ends_with("fence exceeds signed storage range"),
+        "{refused}"
+    );
+
+    let mut row = schedule_document(&schedule()).unwrap();
+    assert_eq!(read_schedule(row.clone()).unwrap().revision, 1);
+    row.insert("revision", -1_i64);
+    let refused = read_schedule(row).unwrap_err().to_string();
+    assert!(
+        refused.ends_with("out of range integral type conversion attempted"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn only_a_transient_reply_is_a_conflict() {
+    use super::mongo_peer::Peer;
+    use cma_core_store::home_backups::retirement::retire_schedule;
+    use mongodb::bson::doc;
+
+    let transient = "TransientTransactionError";
+    let unknown = "UnknownTransactionCommitResult";
+    for (labels, expected) in [
+        (vec![transient], HomeBackupError::Conflict),
+        (vec![], HomeBackupError::Unavailable),
+        (vec![transient, unknown], HomeBackupError::Unavailable),
+    ] {
+        let reply = doc! {"ok": 0, "code": 112, "errmsg": "fixture", "errorLabels": labels};
+        let peer = Peer::start([reply]).await;
+        let schedules = peer.client.database("peer").collection("schedules");
+        let refused = retire_schedule(&schedules, &schedule()).await.unwrap_err();
+        assert_eq!(refused, expected);
+        assert_eq!(peer.commands().len(), 1);
+    }
+}
+
 /// The derived enums that stored these names before.
 mod derived {
     use serde::{Deserialize, Serialize};

@@ -54,6 +54,28 @@ fn check_home_backup_error_message() {
     assert(invalid@ == "invalid home backup: no home"@ && conflict@ == "home backup authority changed"@); // checks home_backup_error_message_rule with check_home_backup_error_message in home_backup_codec::validation_error_keeps_the_domain_message
 }
 
+fn check_home_backup_signed_counter(value: u64) {
+    let refusal = || -> (error: u8) ensures error == 9 { 9 };
+    let kept = home_backup_signed_counter(value, refusal);
+    let largest = home_backup_signed_counter(9_223_372_036_854_775_807, refusal);
+    let refused = home_backup_signed_counter(9_223_372_036_854_775_808, refusal);
+    assert((kept is Ok ==> kept->Ok_0 as int == value as int) && largest == Ok::<i64, u8>(i64::MAX) && refused == Err::<i64, u8>(9)); // checks home_backup_signed_counter_rule with check_home_backup_signed_counter in home_backup_codec::counters_keep_their_value_or_the_original_refusal
+}
+
+fn check_home_backup_stored_counter(stored: i64) {
+    let refusal = || -> (error: u8) ensures error == 9 { 9 };
+    let read = home_backup_stored_counter(stored, refusal);
+    let zero = home_backup_stored_counter(0, refusal);
+    let refused = home_backup_stored_counter(-1, refusal);
+    assert((read is Ok ==> read->Ok_0 as int == stored as int) && zero == Ok::<u64, u8>(0) && refused == Err::<u64, u8>(9)); // checks home_backup_stored_counter_rule with check_home_backup_stored_counter in home_backup_codec::counters_keep_their_value_or_the_original_refusal
+}
+
+fn check_home_backup_store_failure() {
+    let transient = home_backup_store_failure(true);
+    let other = home_backup_store_failure(false);
+    assert(transient is Conflict && other is Unavailable); // checks home_backup_store_failure_rule with check_home_backup_store_failure in home_backup_codec::only_a_transient_reply_is_a_conflict
+}
+
 fn check_schedule_state_name(value: HomeBackupScheduleState) {
     let first = schedule_state_name(HomeBackupScheduleState::Active);
     let second = schedule_state_name(HomeBackupScheduleState::Retiring);
