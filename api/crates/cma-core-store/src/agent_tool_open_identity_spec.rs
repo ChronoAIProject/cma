@@ -47,4 +47,12 @@ pub open spec fn tool_open_settlement_rule(
     }
 }
 
+pub open spec fn tool_open_workspace_rule(retained: Option<&str>, observed: Option<&str>, valid: bool) -> bool {
+    valid == (retained matches Some(expected) && observed matches Some(actual) && actual@ == expected@)
+}
+
+pub open spec fn tool_open_origin_rule(origin: u64, write: u64, valid: bool) -> bool {
+    valid == (0 < origin && origin <= write)
+}
+
 }

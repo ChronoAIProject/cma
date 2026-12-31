@@ -1335,6 +1335,8 @@ items = [
     "agent_tool_open_identity::OpenSettlement::fence",
     "agent_tool_open_identity::OpenSettlement::generation",
     "agent_tool_open_identity::tool_open_settlement",
+    "agent_tool_open_identity::tool_open_workspace",
+    "agent_tool_open_identity::tool_open_origin",
 ]
 
 [[package.metadata.cma.does_not]]

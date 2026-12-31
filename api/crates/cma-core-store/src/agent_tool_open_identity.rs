@@ -70,3 +70,16 @@ pub fn tool_open_settlement(
         && settled.fence == Some(fence)
         && matches!(settled.generation, Some(observed) if observed <= revision)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_workspace_rule(retained, observed, valid)))]
+pub fn tool_open_workspace(retained: Option<&str>, observed: Option<&str>) -> bool {
+    match (retained, observed) {
+        (Some(retained), Some(observed)) => retained == observed,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_origin_rule(origin, write, valid)))]
+pub fn tool_open_origin(origin: u64, write: u64) -> bool {
+    origin > 0 && origin <= write
+}

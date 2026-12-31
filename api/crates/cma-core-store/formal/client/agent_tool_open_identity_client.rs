@@ -1,6 +1,6 @@
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_read, tool_open_settlement, OpenSettlement,
+    tool_open_origin, tool_open_read, tool_open_settlement, tool_open_workspace, OpenSettlement,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 use vstd::prelude::*;
@@ -54,6 +54,21 @@ fn settlement_binds_original_operation_and_generation() {
     let stale = tool_open_settlement(current, "operation-a", 18, 29);
     let missing = tool_open_settlement(OpenSettlement { generation: None, ..current }, "operation-a", 19, 29);
     assert(exact && !future && !foreign && !stale && !missing); // checks tool_open_settlement_rule with agent_tool_open_identity_client::settlement_binds_original_operation_and_generation in agent_tool_open_identity::retained_settlement_matches_operation_fence_and_generation
+}
+
+fn workspace_requires_both_present_and_exact() {
+    let exact = tool_open_workspace(Some("workspace-a"), Some("workspace-a"));
+    let foreign = tool_open_workspace(Some("workspace-a"), Some("workspace-b"));
+    let missing = tool_open_workspace(None, None);
+    assert(exact && !foreign && !missing); // checks tool_open_workspace_rule with agent_tool_open_identity_client::workspace_requires_both_present_and_exact in agent_tool_open_identity::runtime_requires_the_exact_present_workspace
+}
+
+fn origin_is_positive_and_no_later_than_write() {
+    let older = tool_open_origin(2, 3);
+    let exact = tool_open_origin(3, 3);
+    let later = tool_open_origin(4, 3);
+    let absent = tool_open_origin(0, 3);
+    assert(older && exact && !later && !absent); // checks tool_open_origin_rule with agent_tool_open_identity_client::origin_is_positive_and_no_later_than_write in agent_tool_open_identity::origin_is_positive_and_at_most_the_write_fence
 }
 
 }
