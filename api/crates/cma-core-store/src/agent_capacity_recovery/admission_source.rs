@@ -20,6 +20,11 @@ pub fn recovery_admission_source_ready(source: SourceFormat, has_bootstrap: bool
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures recovery_settlement_source_rule(source, ready)))]
+pub fn recovery_settlement_source_ready(source: SourceFormat) -> bool {
+    matches!(source, SourceFormat::Segmented)
+}
+
 // formal: no decision — Borrow the fixed-width checkpoint witness bytes with the same subtype.
 fn checkpoint_fingerprint(bytes: &[u8; 32]) -> Fingerprint<'_> {
     Fingerprint {
