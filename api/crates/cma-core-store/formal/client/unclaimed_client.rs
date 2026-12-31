@@ -1,8 +1,6 @@
 use cma_core_store::agent_commands::unclaimed::rules::{
     refusal_writes, retains_refusal_identity, revive_owns_command,
 };
-#[cfg(verus_keep_ghost)]
-use cma_core_store::agent_commands::unclaimed::rules::one_receipt_answer;
 use vstd::prelude::*;
 
 verus! {
@@ -32,7 +30,7 @@ verus! {
     pub fn one_receipt_answer_gives_one_decision<'a, Same: Fn(&'a u64, &'a u64) -> bool + Copy>(
         observed: &'a u64, expected: &'a u64, key: &str, same: Same,
     )
-        requires one_receipt_answer(observed, expected, same),
+        requires cma_core_store::agent_commands::unclaimed::rules::one_receipt_answer(observed, expected, same),
     {
         let first = retains_refusal_identity(observed, expected, key, key, same);
         let second = retains_refusal_identity(observed, expected, key, key, same);
