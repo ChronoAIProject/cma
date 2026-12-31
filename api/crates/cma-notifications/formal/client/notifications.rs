@@ -1,4 +1,5 @@
 use cma_notifications::rules::*;
+use cma_notifications::service::{NotificationLink, NotificationLinkWire};
 use cma_types::{AgentId, SandboxId};
 use cma_notifications::service::{committed_admin_preview, AdminPreview};
 use cma_notifications::service::{
