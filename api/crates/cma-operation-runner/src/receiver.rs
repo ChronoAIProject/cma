@@ -3,6 +3,7 @@
 pub mod confirmation;
 pub mod image_update_takeover;
 pub mod operation_takeover;
+pub mod renewing_send;
 
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 

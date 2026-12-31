@@ -2,6 +2,9 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
 use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
+use cma_operation_runner::receiver::renewing_send::{
+    receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
+};
 use cma_operation_runner::receiver::{receiver_identity_evidence_matches, receiver_owner_echo_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
@@ -54,6 +57,27 @@ use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence;
 
 verus! {
+
+pub fn check_receiver_reply_can_publish(renewal_in_flight: bool) {
+    let ready = receiver_reply_can_publish(false);
+    let held = receiver_reply_can_publish(true);
+    let actual = receiver_reply_can_publish(renewal_in_flight);
+    assert(ready && !held && actual == !renewal_in_flight); // checks receiver_reply_publish_result with check_receiver_reply_can_publish in receiver_cases::renewing_send_keeps_a_reply_behind_renewal
+}
+
+pub fn check_receiver_renewal_completion(renewed: Option<u64>, reply_held: bool) {
+    use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
+    let lost = receiver_renewal_completion::<u64>(None, true);
+    let released = receiver_renewal_completion(Some(7u64), true);
+    let rearmed = receiver_renewal_completion(Some(7u64), false);
+    let actual = receiver_renewal_completion(renewed, reply_held);
+    let ghost expected = match renewed {
+        None => Stop,
+        Some(_) if reply_held => ReleaseReply,
+        Some(deadline) => Reschedule(deadline),
+    };
+    assert(lost == Stop && released == ReleaseReply && rearmed == Reschedule(7u64) && actual == expected); // checks receiver_renewal_completion_result with check_receiver_renewal_completion in receiver_cases::renewing_send_keeps_a_reply_behind_renewal
+}
 
 pub fn check_image_update_replacement_ids_match(expected: (&str, &str), observed: (&str, &str)) {
     proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); }

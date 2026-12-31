@@ -1,6 +1,9 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
+use cma_operation_runner::receiver::renewing_send::{
+    receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
+};
 use cma_operation_runner::receiver::{receiver_identity_evidence_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -2945,3 +2948,19 @@ fn receiver_window_requires_positive_remaining_time() {
 
 mod confirmation;
 mod image_update_takeover;
+
+#[test]
+fn renewing_send_keeps_a_reply_behind_renewal() {
+    use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
+
+    assert!(receiver_reply_can_publish(false));
+    assert!(!receiver_reply_can_publish(true));
+    assert_eq!(receiver_renewal_completion::<u64>(None, false), Stop);
+    assert_eq!(receiver_renewal_completion::<u64>(None, true), Stop);
+    assert_eq!(receiver_renewal_completion(Some(7), true), ReleaseReply);
+    assert_eq!(receiver_renewal_completion(Some(7), false), Reschedule(7));
+    assert_eq!(
+        receiver_renewal_completion(Some(u64::MAX), false),
+        Reschedule(u64::MAX)
+    );
+}

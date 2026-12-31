@@ -299,3 +299,89 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
 fn require_send<T: Send>(value: T) -> T {
     value
 }
+
+#[tokio::test(start_paused = true)]
+async fn renewing_sender_preserves_reply_and_deadline_order() {
+    use cma_operation_runner::receiver::renewing_send::send_renewing;
+    let handle = RuntimeHandle::new("handle");
+    let acknowledgement = SandboxOwnerAcknowledgement {
+        owner: SandboxTransportOwner {
+            protocol: OWNER_PROTOCOL_VERSION,
+            runtime: RuntimeIdentity {
+                sandbox_id: "sandbox".into(),
+                generation: 3,
+                boot_id: "boot".into(),
+                home_identity: "home".into(),
+            },
+            instance_id: "manager".into(),
+            epoch: 7,
+        },
+    };
+    for (reply_at, renew_time, success, expected_ms, expected_reply) in [
+        (200, 50, false, 200, Some("reply")),
+        (500, 300, true, 633, Some("reply")),
+        (500, 300, false, 633, None),
+        (500, 667, true, 1_000, None),
+        (1_000, 667, true, 1_000, None),
+    ] {
+        let started = Instant::now();
+        let previous = started + Duration::from_millis(1_000);
+        let polls = Mutex::new(Vec::new());
+        let reply = send_renewing(
+            &handle,
+            &handle,
+            &acknowledgement,
+            previous,
+            async {
+                tokio::time::sleep(Duration::from_millis(reply_at)).await;
+                polls.lock().unwrap().push("reply");
+                "reply"
+            },
+            |until| {
+                assert_eq!(until, previous);
+                polls.lock().unwrap().push("renew");
+                async move {
+                    tokio::time::sleep(Duration::from_millis(renew_time)).await;
+                    success.then_some(previous + Duration::from_millis(1_000))
+                }
+            },
+        )
+        .await;
+        assert_eq!(reply, expected_reply);
+        assert_eq!(Instant::now() - started, Duration::from_millis(expected_ms));
+        let expected = match reply_at {
+            200 => &["reply"][..],
+            500 => &["renew", "reply"][..],
+            _ => &["renew"][..],
+        };
+        assert_eq!(*polls.lock().unwrap(), expected);
+    }
+
+    let started = Instant::now();
+    let previous = started + Duration::from_millis(1_000);
+    let requested = Mutex::new(Vec::new());
+    let completed: Option<()> = send_renewing(
+        &handle,
+        &handle,
+        &acknowledgement,
+        previous,
+        pending(),
+        |until| {
+            let mut requested = requested.lock().unwrap();
+            requested.push(until);
+            let first = requested.len() == 1;
+            async move {
+                if !first {
+                    return pending().await;
+                }
+                Some(until - Duration::from_millis(100))
+            }
+        },
+    )
+    .await;
+    assert_eq!(completed, None);
+    assert_eq!(Instant::now(), previous);
+    let requested = requested.into_inner().unwrap();
+    assert!(requested.len() > 1);
+    assert!(requested.into_iter().all(|until| until == previous));
+}

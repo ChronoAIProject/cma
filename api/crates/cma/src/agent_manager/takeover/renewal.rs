@@ -18,26 +18,12 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_operation_runner::receiver::confirmation::{owner_token, readback_plan};
+use cma_operation_runner::receiver::renewing_send::send_renewing;
 use cma_operation_runner::receiver::{
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_owner_echo_matches, ChallengeAdmission, ReceiverChallenge, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::renewal_scope_matches;
-use std::pin::Pin;
-
-/// How long before the acknowledged deadline a renewal starts: once a third
-/// of the lease has passed since the challenge that began it. The schedule
-/// follows that deadline, not when the send began or the last acknowledgement
-/// arrived, so two thirds of the lease remain for the renewal's own round
-/// trips, and a lease already that far gone renews at once.
-pub(crate) const RENEWAL_LEAD: Duration =
-    Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS - SANDBOX_RECEIVER_LEASE_MS / 3);
-
-fn renewal_due(valid_until: Instant) -> Instant {
-    valid_until
-        .checked_sub(RENEWAL_LEAD)
-        .unwrap_or_else(Instant::now)
-}
 
 /// The exact grant a receiver was confirmed under. Renewal proves this same
 /// parent snapshot, member, epoch, runtime, handle and fence again, under the
@@ -170,76 +156,27 @@ impl ConfirmedSandboxReceiver {
     /// otherwise. A reply still pending at the deadline is abandoned. The
     /// remote effect may nevertheless have committed, so a retry must keep
     /// the original operation key.
-    // formal: core — Check the exact handle before the first lease sample and preserve the original biased renewal loop. | receiver::receiver_send_action
+    // formal: core — Supply the exact handle, acknowledgement, deadline and renewal action to the Runner. | receiver::renewing_send::send_renewing
     pub(crate) async fn send_renewing<F, R, Fut>(
         &self,
         handle: &RuntimeHandle,
         effect: F,
-        mut renew: R,
+        renew: R,
     ) -> Option<F::Output>
     where
         F: Future,
         R: FnMut(Instant) -> Fut,
         Fut: Future<Output = Option<Instant>>,
     {
-        if receiver_send_action(ReceiverSendObservation::Handle {
-            pinned: self.handle.as_str(),
-            requested: handle.as_str(),
-        }) != ReceiverSendAction::ReadPlacement
-            || !receiver_window_live(
-                self.valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
-        {
-            return None;
-        }
-        let mut valid_until = self.valid_until;
-        let mut next_renewal = renewal_due(valid_until);
-        let mut renewal: Option<Pin<Box<Fut>>> = None;
-        let mut reply: Option<F::Output> = None;
-        let effect = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect);
-        tokio::pin!(effect);
-        loop {
-            // The deadline, then a renewal outcome, then a reply.
-            tokio::select! {
-                biased;
-                () = tokio::time::sleep_until(valid_until) => {
-                    let owner = &self.acknowledgement.owner;
-                    tracing::warn!(
-                        sandbox_id = %owner.runtime.sandbox_id,
-                        owner_epoch = owner.epoch,
-                        renewal_in_flight = renewal.is_some(),
-                        reply_held = reply.is_some(),
-                        "Sandbox receiver lease deadline expired before renewal completed"
-                    );
-                    return None;
-                }
-                renewed = async { renewal.as_mut().expect("renewal in flight").await },
-                    if renewal.is_some() =>
-                {
-                    renewal = None;
-                    // A lost grant ends the attempt and discards any held reply.
-                    let until = renewed?;
-                    valid_until = valid_until.max(until);
-                    if reply.is_some() {
-                        return reply;
-                    }
-                    next_renewal = renewal_due(valid_until);
-                }
-                output = &mut effect, if reply.is_none() => {
-                    if renewal.is_none() {
-                        return Some(output);
-                    }
-                    reply = Some(output);
-                }
-                () = tokio::time::sleep_until(next_renewal),
-                    if renewal.is_none() && reply.is_none() =>
-                {
-                    renewal = Some(Box::pin(renew(valid_until)));
-                }
-            }
-        }
+        send_renewing(
+            &self.handle,
+            handle,
+            &self.acknowledgement,
+            self.valid_until,
+            effect,
+            renew,
+        )
+        .await
     }
 }
 
