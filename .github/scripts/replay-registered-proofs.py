@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""List every inventory finding of one crate by name, with the pinned verifier's own checks. Runs the producer, no controls."""
+PROOFROOT = r'''"""The proof modules of a crate at their real paths, without its composition code.
+
+Every file with a contract stays byte for byte. A file without one that lies above such a file in the module tree is reduced to
+its module lines, the re-exports of proof modules and the plain constants that proof modules read. Nothing is written by hand."""
+import re
+from contextlib import contextmanager
+from pathlib import PurePosixPath
+
+MOD = re.compile(r"^(?P<vis>pub(?:\([^)]*\))? )?mod (?P<name>\w+);$")
+PROOF_TYPE = re.compile(r"verus_verify\)\]\n(?:(?:#\[|//)[^\n]*\n|[ \t]+[^\n]*\n|\)\]\n)*(?:pub(?:\([^)]*\))? )?(?:struct|enum) ")
+ITEM = re.compile(r"\b(?:fn|struct|enum|union|const|static|type|trait|mod)\s+(\w+)")
+
+
+def statements(text):
+    """Top-level statements with the attribute lines above them. Bodies are skipped by indentation, as rustfmt writes them."""
+    attributes, lines, at = [], text.split("\n"), 0
+    while at < len(lines):
+        line = lines[at]
+        if line.startswith("#["):
+            piece = [line]
+            while "\n".join(piece).count("[") > "\n".join(piece).count("]"):
+                at += 1
+                piece.append(lines[at])
+            attributes.append("\n".join(piece))
+        elif re.match(r"(?:pub(?:\([^)]*\))? )?(?:use\b|mod \w+;|const (?!fn|unsafe)|static\b)|include!", line):
+            piece = [line]
+            while not piece[-1].rstrip().endswith(";"):
+                at += 1
+                piece.append(lines[at])
+            yield attributes, "\n".join(piece)
+            attributes = []
+        elif line.strip() and not line.startswith("//"):
+            attributes = []
+        at += 1
+
+
+def leaves(tree, prefix=()):
+    """All (path, name, alias) of one use tree."""
+    tree = tree.strip()
+    brace = tree.find("{")
+    if brace >= 0:
+        head = [p for p in tree[:brace].split("::") if p.strip()]
+        inner, depth, word = tree[brace + 1:tree.rindex("}")], 0, ""
+        parts = []
+        for c in inner:
+            depth += (c == "{") - (c == "}")
+            if c == "," and not depth:
+                parts.append(word)
+                word = ""
+            else:
+                word += c
+        for part in [*parts, word]:
+            if part.strip():
+                yield from leaves(part, (*prefix, *(h.strip() for h in head)))
+        return
+    path, _, alias = tree.partition(" as ")
+    words = [*prefix, *(p.strip() for p in path.split("::"))]
+    if words[-1] == "self":
+        words.pop()
+    yield tuple(words[:-1]), words[-1], alias.strip() or None
+
+
+class Tree:
+    def __init__(self, files, root="lib.rs", clients=(), library=""):
+        self.files = files
+        self.clients, self.library = clients, library
+        self.modules, self.where, self.declared = {(): root}, {root: ()}, {}
+        todo = [()]
+        while todo:
+            path = todo.pop()
+            file = PurePosixPath(self.modules[path])
+            self.declared[path] = []
+            for attributes, text in statements(files[str(file)]):
+                found = MOD.match(text)
+                if not found or any("cfg(test)" in a or "cfg(all(test" in a for a in attributes):
+                    continue
+                name = found["name"]
+                given = next((m[1] for a in attributes if (m := re.match(r'#\[path = "([^"]+)"\]', a))), None)
+                owner = file.name in ("mod.rs", "lib.rs", "main.rs")
+                if given:
+                    options = [file.parent / given]
+                else:
+                    base = file.parent if owner else file.with_suffix("")
+                    options = [base / f"{name}.rs", base / name / "mod.rs"]
+                child = next((str(o) for o in options if str(o) in files), None)
+                if child is None:
+                    raise ValueError(f"{file}: no file for module {name}")
+                self.modules[(*path, name)] = child
+                self.where[child] = (*path, name)
+                self.declared[path].append((name, attributes, text))
+                todo.append((*path, name))
+        self.proof = {p for p, f in self.modules.items() if p and ("verus_spec(" in files[f] or PROOF_TYPE.search(files[f]))}
+        self.kept = {p[:n] for p in self.proof for n in range(len(p) + 1)}
+        self.taken = {}
+        # A contract file keeps all its own module lines, so those children stay, whole or reduced.
+        for path in list(self.proof):
+            self.kept |= {(*path, name) for name, _, _ in self.declared[path]}
+        for path in [*self.proof, None]:
+            for words, name, _ in self.outside(path):
+                for target in ((*words, name), words):
+                    if target in self.modules:
+                        self.kept |= {target[:n] for n in range(len(target) + 1)}
+                        break
+
+    def outside(self, path):
+        """Every crate-local path that the text of one file names. None stands for the independent clients."""
+        if path is None:
+            path, body, start = (), "\n".join(self.clients), self.library
+        else:
+            body, start = self.files[self.modules[path]].split("#[cfg(test)]\nmod tests {")[0], "crate|super|self"
+        body = re.sub(r"//[^\n]*", "", body)
+        if not start:
+            return
+        if start != self.library:
+            for tree in re.findall(r"^\s*(?:pub(?:\([^)]*\))? )?use ([^;]*);", body, re.M):
+                for words, name, alias in leaves(re.sub(r"\s+", " ", tree)):
+                    if words and (*path, words[0]) in self.modules:
+                        yield (*path, *words), name, alias
+        for found in re.finditer(rf"(?<![\w:])(?:{start})::", body):
+            rest, depth, end = body[found.start():], 0, 0
+            for end, c in enumerate(rest):
+                if not (c.isalnum() or c in "_:{},*" or c.isspace() and depth) or (c == "}" and not depth) or (c == "," and not depth):
+                    break
+                depth += (c == "{") - (c == "}")
+                if c == "}" and not depth:
+                    end += 1
+                    break
+            for words, name, alias in leaves(re.sub(r"\s+", " ", rest[:end]).strip(": ")):
+                words, base = list(words), list(path)
+                if words[:1] in (["crate"], [self.library]):
+                    base, words = [], words[1:]
+                while words and words[0] in ("self", "super"):
+                    if words.pop(0) == "super":
+                        base = base[:-1]
+                yield (*base, *words), name, alias
+
+    def needs(self):
+        """(reader, module, name) for each name that proof files and clients read from a module of this crate."""
+        for path in [*self.proof, None]:
+            for words, name, _ in self.outside(path):
+                if name in ("crate", "super", "self", "*", ""):
+                    continue
+                while words and words not in self.modules:  # an enum variant or an associated function
+                    words, name = words[:-1], words[-1]
+                yield path, words, name
+
+    def missing(self):
+        """Names that proof files read and the reduced tree does not offer."""
+        found = set()
+        for path, words, name in self.needs():
+            if (*words, name) in self.kept:
+                continue
+            if words not in self.kept:
+                found.add(f"{self.modules.get(path, 'a client')} needs module {'::'.join(words)}")
+            elif name not in self.names[words]:
+                found.add(f"{self.modules.get(path, 'a client')} needs {'::'.join((*words, name))}")
+        return sorted(found)
+
+    def complete(self):
+        """Keep whole the local modules that define a type which proof files read, until nothing is missing or nothing helps."""
+        while True:
+            out, before = self.skeletons(), len(self.proof) + len(self.taken)
+            for line in self.missing():
+                words = tuple(line.split(" needs ")[1].removeprefix("module ").split("::"))
+                if "module " in line:
+                    if words in self.modules:
+                        self.whole(words)
+                    continue
+                path, name = words[:-1], words[-1]
+                source = self.files[self.modules[path]]
+                block = re.search(rf"^(?:#\[[^\n]*\n)*(?:pub(?:\([^)]*\))? )?(?:struct|enum|type|fn|async fn|trait|const fn|static) {name}\b[\s\S]*?(?:;\n|^\}}\n)", source, re.M)
+                if block and path == ():
+                    self.taken[name] = block[0]
+                    continue
+                if block:
+                    self.whole(path)
+                    continue
+                for _, text in statements(source):
+                    found = re.match(r"(?:pub(?:\([^)]*\))? )?use (.*);$", text, re.S)
+                    for inner, item, alias in leaves(re.sub(r"\s+", " ", found[1])) if found else ():
+                        target = self.resolve(path, inner) if inner else None
+                        if (alias or item) == name and target in self.modules and target not in self.proof and target:
+                            self.whole(target)
+            if len(self.proof) + len(self.taken) == before:
+                return out
+
+    def whole(self, path):
+        todo = [path]
+        while todo:
+            path = todo.pop()
+            self.proof.add(path)
+            self.kept |= {path[:n] for n in range(len(path) + 1)} | {(*path, name) for name, _, _ in self.declared[path]}
+
+    def resolve(self, path, words):
+        words = list(words)
+        if words[:1] == ["crate"]:
+            return tuple(words[1:])
+        base = list(path)
+        while words and words[0] in ("self", "super"):
+            if words.pop(0) == "super":
+                base.pop()
+        if words and (*base, words[0]) not in self.modules and tuple(base) == tuple(path) and words[0] not in self.names.get(path, {}):
+            return None
+        return (*base, *words)
+
+    def text(self, path):
+        """The source of a module with the specification files that it includes."""
+        file = PurePosixPath(self.modules[path])
+        body = self.files[str(file)]
+        for name in re.findall(r'include!\("([^"]+)"\)', body):
+            body += self.files.get(str(file.parent / name), "")
+        return body
+
+    def skeletons(self):
+        frames = self.kept - self.proof
+        asked = {}
+        for _, words, name in self.needs():
+            asked.setdefault(words, set()).add(name)
+        self.names = {p: {} for p in self.kept}
+        for path in self.proof:
+            self.names[path] = {name: None for name in ITEM.findall(self.text(path))}
+            for attributes, text in statements(self.files[self.modules[path]]):
+                if re.match(r"(?:pub(?:\([^)]*\))? )?use", text):
+                    for words, name, alias in leaves(re.sub(r"\s+", " ", re.sub(r"^.*?use |;$", "", text, flags=re.S))):
+                        self.names[path][alias or name] = None
+                        if name == "*" and (*path, *words) in self.modules:
+                            source = self.text((*path, *words)) if (*path, *words) in self.proof else ""
+                            self.names[path].update(dict.fromkeys(ITEM.findall(source)))
+        wanted = set()
+        for path in self.proof:
+            body = self.files[self.modules[path]]
+            wanted |= set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", body))
+        constants = {}
+        for path in frames:
+            for _, text in statements(self.files[self.modules[path]]):
+                if found := re.match(r"(?:pub(?:\([^)]*\))? )?const (\w+)", text):
+                    constants.setdefault(found[1], set()).update(re.findall(r"\b[A-Z][A-Z0-9_]+\b", text.partition("=")[2]))
+        todo = list(wanted)
+        while todo:
+            more = constants.get(todo.pop(), set()) - wanted
+            wanted |= more
+            todo += more
+        lines = {}
+        for path in frames:
+            out = [line for line in self.files[self.modules[path]].split("\n") if line.startswith("#![")]
+            for name, attributes, text in self.declared[path]:
+                if (*path, name) in self.kept:
+                    out += [a for a in attributes if a.startswith("#[path")] + [text]
+                    self.names[path][name] = None
+            for attributes, text in statements(self.files[self.modules[path]]):
+                constant = re.match(r"(?:pub(?:\([^)]*\))? )?const (\w+)", text)
+                if constant and constant[1] in wanted and "::" not in text.partition("=")[2] and "(" not in text.partition("=")[2]:
+                    out += [a for a in attributes if "verus" in a] + [text]
+                    self.names[path][constant[1]] = None
+                elif text.startswith("include!") or "vstd" in text:
+                    out += [*attributes, text]
+                    if text.startswith("include!"):  # its own exports and specifications are names of this module
+                        added = self.files.get(str(PurePosixPath(self.modules[path]).parent / re.search(r'"([^"]+)"', text)[1]), "")
+                        self.names[path].update(dict.fromkeys(ITEM.findall(added)))
+                        for tree in re.findall(r"^\s*(?:pub(?:\([^)]*\))? )?use ([^;]*);", added, re.M):
+                            for words, name, alias in leaves(re.sub(r"\s+", " ", tree)):
+                                shown = self.names.get(self.resolve(path, words) or (*path, *words), {}) if name == "*" else {alias or name: None}
+                                self.names[path].update(dict.fromkeys(shown))
+            if path == ():
+                if not any("proc_macro_hygiene" in line for line in out):
+                    out.insert(0, "#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]")
+                out += self.taken.values()
+                self.names[path].update(dict.fromkeys(self.taken))
+            lines[path] = out
+        changed = True
+        while changed:
+            changed = False
+            for path in sorted(frames):
+                for attributes, text in statements(self.files[self.modules[path]]):
+                    found = re.match(r"(?P<vis>pub(?:\([^)]*\))? )?use (?P<tree>.*);$", text, re.S)
+                    if not found or "vstd" in text or any("cfg(test)" in a for a in attributes):
+                        continue
+                    for words, name, alias in leaves(re.sub(r"\s+", " ", found["tree"])):
+                        shown = alias or name
+                        target = self.resolve(path, words) if words else path
+                        if (target is None and words and shown in asked.get(path, ()) and shown not in self.names[path]
+                                and words[0] not in ("crate", "self", "super") and (*path, words[0]) not in self.modules
+                                and words[0] not in self.names[path]):
+                            lines[path].append(f"#[allow(unused_imports)]\n{found['vis'] or ''}use {'::'.join((*words, name))}"
+                                               f"{f' as {alias}' if alias else ''};")
+                            self.names[path][shown] = None
+                            changed = True
+                            continue
+                        if target is None or target not in self.kept or shown in self.names[path] and name != "*":
+                            continue
+                        if name == "*":
+                            line = f"{found['vis'] or ''}use crate::{'::'.join((*target, '*'))};"
+                            new = {n: None for n in self.names[target] if n not in self.names[path]}
+                            if not new:
+                                continue
+                        elif name in self.names[target]:
+                            line = f"{found['vis'] or ''}use crate::{'::'.join((*target, name))}{f' as {alias}' if alias else ''};"
+                            new = {shown: None}
+                        else:
+                            continue
+                        line = "#[allow(unused_imports)]\n" + line
+                        if line not in lines[path]:
+                            lines[path].append(line)
+                        self.names[path] = {**new, **self.names[path]}
+                        changed = True
+        return {self.modules[path]: "// Module lines, proof re-exports and constants only.\n" + "\n".join(sorted(lines[path], key=lambda l: not l.startswith("#!["))) + "\n"
+                for path in frames}
+
+
+@contextmanager
+def proof_modules(source, report=None, library=""):
+    """Reduce the composition files of one crate in place for the length of the block."""
+    files = {str(p.relative_to(source)): p.read_text() for p in source.rglob("*.rs")}
+    formal = source.parent / "formal"
+    tree = Tree(files, clients=[p.read_text() for folder in ("client", "standalone") for p in sorted((formal / folder).rglob("*.rs"))],
+                library=library)
+    changed = tree.complete()
+    if tree.missing():
+        print("names outside the proof modules:", *tree.missing(), sep="\n  ", flush=True)
+    if report is not None:
+        report.update({"proof_files": sorted(tree.modules[p] for p in tree.proof), "reduced_files": sorted(changed),
+                       "contract_files_outside_the_tree": sorted(
+                           f for f, text in files.items() if "verus_spec(" in text and f not in tree.where)})
+    try:
+        for name, text in changed.items():
+            (source / name).write_text(text)
+        yield tree
+    finally:
+        for name in changed:
+            (source / name).write_text(files[name])
+'''
+import argparse, hashlib, json, subprocess, sys
+from dataclasses import replace
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("crate")
+for name in ("source", "checker"):
+    parser.add_argument("--" + name, required=True)
+parser.add_argument("--result", type=Path, required=True)
+parser.add_argument("--shard", type=int, default=0)
+parser.add_argument("--shards", type=int, default=1)
+args = parser.parse_args()
+
+
+def git(*words):
+    return subprocess.check_output(["git", "--no-replace-objects", *words], text=True).strip()
+
+
+root = Path(git("rev-parse", "--show-toplevel"))
+skill = ".agents/skills/verify"
+
+
+def exact():
+    if git("rev-parse", "HEAD") != args.source:
+        raise SystemExit("HEAD must be the exact requested product commit")
+    git("diff", "--exit-code", args.source, "--", ".", f":(exclude){skill}")
+    git("diff", "--exit-code", args.checker, "--", skill)
+
+
+exact()
+sys.path.insert(0, str(root / skill / "lib"))
+import inventory as joined
+import proof_engine as engine
+from audit import audit, check_body
+from baseline import Baseline, serialized
+from context import Checkout
+from refusals import Refusal
+
+
+refused_contracts = []
+strict_conditions, strict_items = joined.conditions, joined.vir_items
+
+
+def tolerant_conditions(src, inventory, log, crate_name=None):
+    """The verifier stops at its first refused contract, and every later function then looks as if it had none.
+    Note that refusal, leave out only that one record and join the rest."""
+    skipped, place = set(), {"at": -1, "end": False}
+
+    def items(text):
+        if text is not log:
+            yield from strict_items(text)
+            return
+        place["end"] = False
+        for number, block in enumerate(strict_items(text)):
+            if number not in skipped:
+                place["at"] = number
+                yield block
+        place["end"] = True
+
+    joined.vir_items = items
+    try:
+        while True:
+            try:
+                return strict_conditions(src, inventory, log, crate_name)
+            except Refusal as error:
+                if place["end"] or place["at"] in skipped:
+                    raise
+                skipped.add(place["at"])
+                block = next(b for n, b in enumerate(strict_items(log)) if n == place["at"])
+                name = joined.VIR_FUNCTION.search(block)
+                refused_contracts.append((src.parent.name, name[1] if name else "", error))
+    finally:
+        joined.vir_items = strict_items
+
+
+for module in list(sys.modules.values()):
+    if getattr(module, "conditions", None) is strict_conditions:
+        module.conditions = tolerant_conditions
+
+
+class Findings(Baseline):
+    """Collects like the diagnostic, but keeps going where the diagnostic stops at source containment."""
+    def __init__(self, *words):
+        super().__init__(*words)
+        self.uncontained, self.functions, self.verified = [], [], []
+        self.exports, self.export_names = {}, {}
+
+    def scan(self, crate):
+        found = []
+        check_body(crate / "src", crate / "formal/client", refusals=found)
+        self.inventory_errors.extend(found)
+        if any(error.code == "INV-CFG" for error in found):
+            self.uncontained.append(crate.name)
+
+    def verify_target(self, crate, work, target, inventory, rows, claims, *, audit_clean, links=None):
+        result = engine.verify_producer(crate, work, target, inventory)
+        self.verified.append({"package": target.env["CARGO_PKG_NAME"], "target": target.name,
+                              "verification_results": result["verification-results"]})
+        audit(inventory, rows, result, refusals=self.inventory_errors, links=links)
+        return result
+
+    def run_controls(self, *words):
+        pass
+
+    def export(self, dependency, work, target):
+        """The verified export of a dependency, once per compiled unit. Its own findings are listed by its own job."""
+        key = (dependency.package_id, dependency.features, dependency.fingerprint)
+        if key not in self.exports:
+            target = self.with_indirect_imports(target)
+            result = engine.run(dependency.crate, [*target.compiler_args, target.root, "--export", str(work / "product.vir"),
+                                                   "--compile", "--out-dir", str(work)], extra_env=target.env)
+            self.verified.append({"package": target.env["CARGO_PKG_NAME"], "target": target.name,
+                                  "verification_results": result["verification-results"]})
+            self.exports[key] = work / f"lib{target.name}.rlib", work / "product.vir"
+            self.export_names[target.name] = work / "product.vir"
+        return self.exports[key]
+
+    def with_indirect_imports(self, target):
+        direct = {value.partition("=")[0] for flag, value in zip(target.args, target.args[1:]) if flag == "--import"}
+        extra = [word for name, vir in sorted(self.export_names.items()) if direct and name not in direct and name != target.name
+                 for word in ("--import", f"{name}={vir}")]
+        return replace(target, args=[*target.args, *extra])
+
+    def inspect_targets(self, crate, targets, stack, with_verus):
+        prepare = engine.prepare_proof_inputs
+        engine.prepare_proof_inputs = lambda *a, **k: (lambda pair: (self.with_indirect_imports(pair[0]), pair[1]))(prepare(*a, **k)) \
+            if a[0] in targets else prepare(*a, **k)
+        try:
+            inventory, replays = super().inspect_targets(crate, targets, stack, with_verus)
+        finally:
+            engine.prepare_proof_inputs = prepare
+        for name, fn in sorted(inventory.functions.items()):
+            path = crate / (fn.path or f"src/{fn.file}")
+            text = path.read_text().split("\n")[fn.start - 1:fn.end] if path.is_file() else []
+            self.functions.append({"name": name, "file": fn.file, "start": fn.start, "end": fn.end,
+                                   "text": hashlib.sha256("\n".join(line.strip() for line in text).encode()).hexdigest()[:16]})
+        return inventory, replays
+
+
+checkout = Checkout(root / skill)
+crash = None
+with checkout.activated():
+    evidence = Findings(checkout, checkout.metadata(), args.crate)
+    try:
+        evidence.run()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        crash = f"{type(error).__name__}: {error}"
+        print("stopped", crash, flush=True)
+exact()
+data = {"mode": "inventory-findings", "acceptance_receipt": False, "crate": args.crate, "source": args.source,
+        "checker": args.checker, "stopped": crash, "uncontained": evidence.uncontained,
+        "findings": serialized(evidence.inventory_errors),
+        "refused_contracts": [{"crate": c, "function": n, **serialized([e])[0]} for c, n, e in refused_contracts],
+        "proof_findings": serialized(evidence.proof_errors), "control_findings": serialized(evidence.control_errors),
+        "verified": evidence.verified, "functions": evidence.functions}
+args.result.write_text(json.dumps(data, indent=1) + "\n")
+print(json.dumps({"crate": args.crate, "findings": len(data["findings"]), "functions": len(data["functions"]),
+                  "proof": len(data["proof_findings"]), "controls": len(data["control_findings"]), "stopped": crash}), flush=True)
+sys.exit(crash is not None)
