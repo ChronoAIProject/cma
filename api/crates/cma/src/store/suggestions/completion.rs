@@ -193,19 +193,21 @@ async fn fence_parent(
                 versions: crate::store::work_schema::versions(),
             },
             session,
-            async |collection, session, fence| {
-                let result = side_write_with_generation_where(
-                    &collection,
-                    session,
-                    fence.sandbox,
-                    RuntimeGenerationField::SandboxProvision,
-                    fence.generation,
-                    fence.predicate,
-                    fence.update,
-                )
-                .await
-                .map_err(context::guard_error)?;
-                Ok(result == TransitionOutcome::Applied)
+            |collection, session, fence| {
+                Box::pin(async move {
+                    let result = side_write_with_generation_where(
+                        &collection,
+                        session,
+                        fence.sandbox,
+                        RuntimeGenerationField::SandboxProvision,
+                        fence.generation,
+                        fence.predicate,
+                        fence.update,
+                    )
+                    .await
+                    .map_err(context::guard_error)?;
+                    Ok(result == TransitionOutcome::Applied)
+                })
             },
         )
         .await
