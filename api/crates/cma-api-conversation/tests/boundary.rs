@@ -2514,7 +2514,8 @@ async fn responses_v1_retrieve_refuses_a_changed_resource_caller() {
     request
         .extensions_mut()
         .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
-    expect_problem(&router, request, 404, "response_not_found").await;
+    // The resource extractor rejects conflicting authorities before the handler reads the Agent.
+    expect_problem(&router, request, 401, "not_authenticated").await;
 }
 
 #[tokio::test]
@@ -2540,6 +2541,9 @@ async fn responses_v1_retrieve_keeps_original_turn_and_output_ids() {
             turn_sequence: 8,
             model: None,
             origin_key: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "next question".into(),
         },
         AgentLogKind::AgentMessage {
             content: "other".into(),
