@@ -1,0 +1,11 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -39,7 +39,7 @@
+ }
+
+ pub open spec fn recovery_diagnostic_matches_rule(scope: Option<&str>, sandbox: &str, matches: bool) -> bool {
+-    matches <==> (scope matches Some(id) && id@ == sandbox@)
++    matches ==> scope.is_some()
+ }
+
+ pub open spec fn observe_legacy_recovery_generation_rule(legacy: bool, generation: u64, observed: Option<u64>) -> bool {

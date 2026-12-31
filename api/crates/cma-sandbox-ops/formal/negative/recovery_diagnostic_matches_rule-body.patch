@@ -1,0 +1,11 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -130,7 +130,7 @@
+ // Rule — Scope the diagnostic only to the Sandbox explicitly named by the caller.
+ #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures recovery_diagnostic_matches_rule(scope, sandbox, matches)))]
+ pub fn recovery_diagnostic_matches(scope: Option<&str>, sandbox: &str) -> bool {
+-    scope == Some(sandbox)
++    scope.is_some()
+ }
+
+ // Rule — Associate the observed provider generation only with legacy unpublished recovery.

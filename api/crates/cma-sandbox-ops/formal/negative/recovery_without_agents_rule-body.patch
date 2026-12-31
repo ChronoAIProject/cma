@@ -1,0 +1,11 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -142,7 +142,7 @@
+ // Rule — Nonexecuting evidence may be requested only when the admitted Agent set is empty.
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_without_agents_rule(agents, allowed)))]
+ pub fn recovery_without_agents(agents: usize) -> bool {
+-    agents == 0
++    agents <= 1
+ }
+
+ // Rule — A selected live Agent must supply its original conversation identity.

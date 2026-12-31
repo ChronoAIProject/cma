@@ -1,4 +1,6 @@
 //! Exact retained source and receiver-custody decisions for unpublished recovery.
+
+use crate::reconciliation_direct_attempt_rules::DirectStoreFailure;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -122,5 +124,54 @@ pub fn revive_custody_estimate(
         Some(now)
     } else {
         None
+    }
+}
+
+// Rule — Scope the diagnostic only to the Sandbox explicitly named by the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures recovery_diagnostic_matches_rule(scope, sandbox, matches)))]
+pub fn recovery_diagnostic_matches(scope: Option<&str>, sandbox: &str) -> bool {
+    scope == Some(sandbox)
+}
+
+// Rule — Associate the observed provider generation only with legacy unpublished recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(observed => ensures observe_legacy_recovery_generation_rule(legacy, generation, observed)))]
+pub fn observe_legacy_recovery_generation(legacy: bool, generation: u64) -> Option<u64> {
+    if legacy {
+        Some(generation)
+    } else {
+        None
+    }
+}
+
+// Rule — Nonexecuting evidence may be requested only when the admitted Agent set is empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_without_agents_rule(agents, allowed)))]
+pub fn recovery_without_agents(agents: usize) -> bool {
+    agents == 0
+}
+
+// Rule — A selected live Agent must supply its original conversation identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_conversation_id_rule(observed, result)))]
+pub fn recovery_conversation_id(observed: Option<&str>) -> Result<&str, ()> {
+    match observed {
+        Some(id) => Ok(id),
+        None => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryProofDiagnostic {
+    Success,
+    Unavailable,
+    Ineligible,
+}
+
+// Rule — An unavailable proof retains its cause class, while a completed proof has no refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_proof_diagnostic_rule(failure, result)))]
+pub fn recovery_proof_diagnostic(failure: Option<DirectStoreFailure>) -> RecoveryProofDiagnostic {
+    match failure {
+        None => RecoveryProofDiagnostic::Success,
+        Some(DirectStoreFailure::Unavailable) => RecoveryProofDiagnostic::Unavailable,
+        Some(_) => RecoveryProofDiagnostic::Ineligible,
     }
 }

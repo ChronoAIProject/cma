@@ -1,3 +1,4 @@
+use cma_sandbox_ops::reconciliation_direct_attempt_rules::DirectStoreFailure;
 use cma_sandbox_ops::unpublished_recovery_rules::*;
 use vstd::prelude::*;
 
@@ -85,5 +86,54 @@ pub fn check_revive_custody_estimate_rule(sample: i64, elapsed: i64, expiry: i64
     assert(estimate == Some(109));
     let deadline = revive_custody_estimate(100, 10, 111, 110);
     assert(deadline.is_none()); // checks revive_custody_estimate_rule with unpublished_recovery::check_revive_custody_estimate_rule in unpublished_recovery::revive_custody_estimate_rule
+}
+
+pub fn check_recovery_diagnostic_matches_rule(scope: Option<&str>, id: &str) {
+    let result = recovery_diagnostic_matches(scope, id);
+    let own = recovery_diagnostic_matches(Some("owner"), "owner");
+    let foreign = recovery_diagnostic_matches(Some("other"), "owner");
+    let absent = recovery_diagnostic_matches(None, "owner");
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    let ghost exact = result == (scope matches Some(selected) && selected@ == id@);
+    assert(exact && own && !foreign && !absent); // checks recovery_diagnostic_matches_rule with unpublished_recovery::check_recovery_diagnostic_matches_rule in unpublished_recovery::recovery_diagnostic_matches_rule
+}
+
+pub fn check_observe_legacy_recovery_generation_rule(legacy: bool, generation: u64) {
+    let observed = observe_legacy_recovery_generation(legacy, generation);
+    let kept = observe_legacy_recovery_generation(true, 17);
+    let omitted = observe_legacy_recovery_generation(false, 17);
+    let ghost expected = if legacy { Some(generation) } else { None };
+    assert(observed == expected && kept == Some(17u64) && omitted.is_none()); // checks observe_legacy_recovery_generation_rule with unpublished_recovery::check_observe_legacy_recovery_generation_rule in unpublished_recovery::observe_legacy_recovery_generation_rule
+}
+
+pub fn check_recovery_without_agents_rule(agents: usize) {
+    let result = recovery_without_agents(agents);
+    let empty = recovery_without_agents(0);
+    let one = recovery_without_agents(1);
+    assert(result == (agents == 0) && empty && !one); // checks recovery_without_agents_rule with unpublished_recovery::check_recovery_without_agents_rule in unpublished_recovery::recovery_without_agents_rule
+}
+
+pub fn check_recovery_conversation_id_rule(observed: Option<&str>) {
+    let result = recovery_conversation_id(observed);
+    let present = recovery_conversation_id(Some("original"));
+    let absent = recovery_conversation_id(None);
+    let ghost exact = match observed {
+        Some(id) => result == Ok(id),
+        None => result is Err,
+    };
+    assert(exact && present == Ok("original") && absent is Err); // checks recovery_conversation_id_rule with unpublished_recovery::check_recovery_conversation_id_rule in unpublished_recovery::recovery_conversation_id_rule
+}
+
+pub fn check_recovery_proof_diagnostic_rule(failure: Option<DirectStoreFailure>) {
+    let result = recovery_proof_diagnostic(failure);
+    let unavailable = recovery_proof_diagnostic(Some(DirectStoreFailure::Unavailable));
+    let conflict = recovery_proof_diagnostic(Some(DirectStoreFailure::Conflict));
+    let success = recovery_proof_diagnostic(None);
+    let ghost exact = match failure {
+        None => result is Success,
+        Some(DirectStoreFailure::Unavailable) => result is Unavailable,
+        Some(_) => result is Ineligible,
+    };
+    assert(exact && unavailable is Unavailable && conflict is Ineligible && success is Success); // checks recovery_proof_diagnostic_rule with unpublished_recovery::check_recovery_proof_diagnostic_rule in unpublished_recovery::recovery_proof_diagnostic_rule
 }
 }

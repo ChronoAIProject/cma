@@ -2648,7 +2648,21 @@ items = [
 check = "exports"
 text = "Verify retained recovery sources and qualify receiver custody without granting a new operation."
 items = [
+    "unpublished_recovery",
+    "unpublished_recovery::UnpublishedRuntimeRecovery",
+    "unpublished_recovery::UnpublishedRuntimeRecovery::new",
+    "unpublished_recovery::UnpublishedRuntimeRecovery::with_refusal_diagnostics",
+    "unpublished_recovery::histories",
     "unpublished_recovery_rules",
+    "unpublished_recovery_rules::observe_legacy_recovery_generation",
+    "unpublished_recovery_rules::recovery_diagnostic_matches",
+    "unpublished_recovery_rules::recovery_without_agents",
+    "unpublished_recovery_rules::recovery_conversation_id",
+    "unpublished_recovery_rules::recovery_proof_diagnostic",
+    "unpublished_recovery_rules::RecoveryProofDiagnostic",
+    "unpublished_recovery_rules::RecoveryProofDiagnostic::Success",
+    "unpublished_recovery_rules::RecoveryProofDiagnostic::Unavailable",
+    "unpublished_recovery_rules::RecoveryProofDiagnostic::Ineligible",
     "unpublished_recovery_rules::RecoverySourceStatus",
     "unpublished_recovery_rules::RecoverySourceStatus::BootMismatch",
     "unpublished_recovery_rules::RecoverySourceStatus::Ready",

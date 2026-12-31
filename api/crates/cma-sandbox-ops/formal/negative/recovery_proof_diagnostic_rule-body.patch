@@ -1,0 +1,11 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -167,7 +167,7 @@
+ pub fn recovery_proof_diagnostic(failure: Option<DirectStoreFailure>) -> RecoveryProofDiagnostic {
+     match failure {
+         None => RecoveryProofDiagnostic::Success,
+-        Some(DirectStoreFailure::Unavailable) => RecoveryProofDiagnostic::Unavailable,
++        Some(DirectStoreFailure::Unavailable) => RecoveryProofDiagnostic::Ineligible,
+         Some(_) => RecoveryProofDiagnostic::Ineligible,
+     }
+ }

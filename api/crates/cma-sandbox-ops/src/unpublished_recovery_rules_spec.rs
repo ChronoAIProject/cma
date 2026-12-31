@@ -37,4 +37,33 @@ pub open spec fn revive_custody_estimate_rule(sample: i64, elapsed: i64, expiry:
         None => bounded >= expiry as int || bounded >= deadline as int,
     }
 }
+
+pub open spec fn recovery_diagnostic_matches_rule(scope: Option<&str>, sandbox: &str, matches: bool) -> bool {
+    matches <==> (scope matches Some(id) && id@ == sandbox@)
+}
+
+pub open spec fn observe_legacy_recovery_generation_rule(legacy: bool, generation: u64, observed: Option<u64>) -> bool {
+    &&& observed.is_some() <==> legacy
+    &&& (observed matches Some(value) ==> value == generation)
+}
+
+pub open spec fn recovery_without_agents_rule(agents: usize, allowed: bool) -> bool {
+    allowed <==> agents == 0
+}
+
+pub open spec fn recovery_conversation_id_rule(observed: Option<&str>, result: Result<&str, ()>) -> bool {
+    match result {
+        Ok(id) => observed == Some(id),
+        Err(_) => observed.is_none(),
+    }
+}
+
+pub open spec fn recovery_proof_diagnostic_rule(
+    failure: Option<DirectStoreFailure>,
+    result: RecoveryProofDiagnostic,
+) -> bool {
+    &&& (result is Success) <==> failure.is_none()
+    &&& (result is Unavailable) <==> failure == Some(DirectStoreFailure::Unavailable)
+    &&& (result is Ineligible) <==> failure.is_some() && failure != Some(DirectStoreFailure::Unavailable)
+}
 }

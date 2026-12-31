@@ -1,3 +1,4 @@
+use cma_sandbox_ops::reconciliation_direct_attempt_rules::DirectStoreFailure;
 use std::sync::Mutex;
 
 use cma_sandbox_ops::{
@@ -232,4 +233,49 @@ async fn source_verification_keeps_exact_read_order() {
         Err(AdapterError::Rejected(detail)) if detail == "retained recovery runtime or home authority changed")
     );
     assert!(adapter.calls.get_mut().unwrap().is_empty());
+}
+
+#[test]
+fn recovery_diagnostic_matches_rule() {
+    assert!(recovery_diagnostic_matches(Some("owner"), "owner"));
+    assert!(!recovery_diagnostic_matches(Some("other"), "owner"));
+    assert!(!recovery_diagnostic_matches(None, "owner"));
+}
+
+#[test]
+fn observe_legacy_recovery_generation_rule() {
+    assert_eq!(observe_legacy_recovery_generation(true, 17), Some(17));
+    assert_eq!(observe_legacy_recovery_generation(false, 17), None);
+}
+
+#[test]
+fn recovery_without_agents_rule() {
+    assert!(recovery_without_agents(0));
+    assert!(!recovery_without_agents(1));
+    assert!(!recovery_without_agents(usize::MAX));
+}
+
+#[test]
+fn recovery_conversation_id_rule() {
+    let original = String::from("original");
+    let result = recovery_conversation_id(Some(original.as_str())).unwrap();
+    assert!(std::ptr::eq(result, original.as_str()));
+    assert_eq!(recovery_conversation_id(None), Err(()));
+}
+
+#[test]
+fn recovery_proof_diagnostic_rule() {
+    use RecoveryProofDiagnostic::{Ineligible, Success, Unavailable};
+    assert_eq!(recovery_proof_diagnostic(None), Success);
+    assert_eq!(
+        recovery_proof_diagnostic(Some(DirectStoreFailure::Unavailable)),
+        Unavailable
+    );
+    for other in [
+        DirectStoreFailure::Conflict,
+        DirectStoreFailure::Missing,
+        DirectStoreFailure::Other,
+    ] {
+        assert_eq!(recovery_proof_diagnostic(Some(other)), Ineligible);
+    }
 }
