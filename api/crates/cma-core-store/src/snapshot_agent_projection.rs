@@ -2,6 +2,9 @@
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxAgentLineage};
 use mongodb::bson::{doc, Document};
 
+pub mod rules;
+use rules::{projection_revision_matches, projection_text_matches};
+
 pub trait AgentReader {
     type Record;
     fn projection() -> Option<Document>;
@@ -12,6 +15,7 @@ pub trait AgentReader {
 pub struct Projected;
 impl AgentReader for Projected {
     type Record = SandboxAgentLineage;
+    // formal: no decision — Return the existing literal indexed and aggregate query projection.
     fn projection() -> Option<Document> {
         // Both copies are needed: a corrupt indexed query field must still be
         // rejected against the authoritative aggregate's lineage field.
@@ -24,10 +28,11 @@ impl AgentReader for Projected {
             "record.workspace_id":1, "record.worktree_id":1, "record.revision":1,
         })
     }
+    // formal: core — Qualify the projected identity, signed revision and segmented incarnation. | BSON deserializer and digest | Read the envelope before projecting the exact indexed and aggregate fields, then compare the segmented incarnation only when present. | rules::projection_text_matches, rules::projection_revision_matches, crate::rules::retained_text
     fn read(document: &Document) -> Result<SandboxAgentLineage, SandboxStoreError> {
         use crate::{
             agent_log_segments::{incarnation_fields, read_format},
-            sandbox_storage::{i64_field_matches, signed, string_field_matches},
+            rules::retained_text,
         };
         // Agent envelopes support both retained and segmented schemas. Keep
         // their existing discriminator and identity checks without reading logs.
@@ -44,27 +49,44 @@ impl AgentReader for Projected {
         };
         let agent: SandboxAgentLineage =
             mongodb::bson::deserialize_from_document(record).map_err(|_| invalid())?;
-        let revision = signed(agent.revision, "agent revision").map_err(|_| invalid())?;
-        if !string_field_matches(document, "_id", agent.id.as_str())
-            || !string_field_matches(document, "owner", agent.owner.as_str())
-            || !string_field_matches(document, "sandbox_id", agent.sandbox_id.as_str())
-            || !string_field_matches(document, "workspace_id", agent.workspace_id.as_str())
-            || !string_field_matches(document, "worktree_id", agent.worktree_id.as_str())
-            || !i64_field_matches(document, "revision", revision)
-            || !string_field_matches(document, "creation_key", &creation_key)
+        if !projection_revision_matches(agent.revision, document.get_i64("revision").ok())
+            || !projection_text_matches(
+                [
+                    agent.id.as_str(),
+                    agent.owner.as_str(),
+                    agent.sandbox_id.as_str(),
+                    agent.workspace_id.as_str(),
+                    agent.worktree_id.as_str(),
+                    &creation_key,
+                ],
+                [
+                    document.get_str("_id").ok(),
+                    document.get_str("owner").ok(),
+                    document.get_str("sandbox_id").ok(),
+                    document.get_str("workspace_id").ok(),
+                    document.get_str("worktree_id").ok(),
+                    document.get_str("creation_key").ok(),
+                ],
+            )
             || format.is_some_and(|(identity, _)| {
-                identity != incarnation_fields(agent.id.as_str(), &creation_key, &created_at)
+                retained_text(
+                    Some(identity),
+                    &incarnation_fields(agent.id.as_str(), &creation_key, &created_at),
+                )
+                .is_err()
             })
         {
             return Err(invalid());
         }
         Ok(agent)
     }
+    // formal: no decision — Borrow the already decoded Agent identifier.
     fn id(record: &SandboxAgentLineage) -> &str {
         record.id.as_str()
     }
 }
 
+// formal: no decision — Render the existing projection corruption error.
 fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("Agent lineage projection disagrees with its aggregate".into())
 }

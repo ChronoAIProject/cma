@@ -1424,3 +1424,19 @@ items = [
     "sealed_retirement_discovery::rules::retirement_page_key",
     "sealed_retirement_discovery::rules::retirement_page_checkpoint",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read exact bounded Agent lineage for Sandbox hierarchy snapshots."
+items = [
+    "snapshot_agent_projection",
+    "snapshot_agent_projection::AgentReader",
+    "snapshot_agent_projection::AgentReader::Record",
+    "snapshot_agent_projection::AgentReader::projection",
+    "snapshot_agent_projection::AgentReader::read",
+    "snapshot_agent_projection::AgentReader::id",
+    "snapshot_agent_projection::Projected",
+    "snapshot_agent_projection::rules",
+    "snapshot_agent_projection::rules::projection_text_matches",
+    "snapshot_agent_projection::rules::projection_revision_matches",
+]

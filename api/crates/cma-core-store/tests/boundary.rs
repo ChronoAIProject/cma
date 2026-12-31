@@ -1219,3 +1219,5 @@ mod workspace_removal_child_finality;
 mod workspace_admission_retry;
 #[path = "boundary/sealed_retirement_discovery.rs"]
 mod sealed_retirement_discovery;
+#[path = "boundary/snapshot_agent_projection.rs"]
+mod snapshot_agent_projection;
