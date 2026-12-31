@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -110,3 +110,3 @@
+     } else {
+-        None
++        Some(i64::MAX)
+     }

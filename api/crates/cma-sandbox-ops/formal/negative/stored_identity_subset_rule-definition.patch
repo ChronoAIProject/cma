@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn stored_identity_subset_rule(fields: &[Option<bool>], exact: bool) -> bool {
+-    exact <==> (forall|i: int| 0 <= i < fields@.len() ==> #[trigger] fields@[i] == Some(true))
++    (forall|i: int| 0 <= i < fields@.len() ==> #[trigger] fields@[i] == Some(true)) ==> exact
+ }

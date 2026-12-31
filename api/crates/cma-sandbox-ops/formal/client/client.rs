@@ -1589,3 +1589,6 @@ mod outbox_pending_authorization_client;
 
 #[path = "outbox_quota_release_client.rs"]
 mod outbox_quota_release_client;
+
+#[path = "outbox_stored_fields_client.rs"]
+mod outbox_stored_fields_client;

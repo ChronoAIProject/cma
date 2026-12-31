@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -65,3 +65,3 @@
+ pub fn stored_origin_field(actual: Option<&str>, expected: &str) -> bool {
+-    actual == Some(expected)
++    actual.is_none() || actual == Some(expected)
+ }

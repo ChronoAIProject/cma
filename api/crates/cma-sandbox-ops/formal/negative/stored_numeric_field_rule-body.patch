@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -100,3 +100,3 @@
+         StoredNumeric::Int64(value) => Some(Some(value)),
+-        StoredNumeric::Invalid => None,
++        StoredNumeric::Invalid => Some(None),
+     }

@@ -432,6 +432,7 @@ mod authority;
 #[path = "outbox_debts/claim_metadata_tests.rs"]
 mod claim_metadata;
 mod dispatched_home;
+#[path = "outbox_debts/fields_port.rs"]
 mod fields;
 mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
@@ -473,5 +474,6 @@ pub(in crate::store) use retire_plan::DebtWriteOp;
 mod late_mint_watch;
 pub(crate) use late_mint_watch::*;
 fn signed(value: u64) -> Result<i64, WriterError> {
-    i64::try_from(value).map_err(|_| WriterError::Invalid("BSON integer range"))
+    cma_sandbox_ops::outbox_stored_fields_rules::stored_signed_fence(value)
+        .ok_or(WriterError::Invalid("BSON integer range"))
 }

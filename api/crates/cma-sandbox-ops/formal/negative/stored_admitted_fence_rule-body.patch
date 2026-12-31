@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules.rs
++++ b/src/outbox_stored_fields_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn admitted_fence_matches(stored: Option<i64>, current: i64, expected: i64) -> bool {
+-    stored.unwrap_or(current) == expected
++    stored.unwrap_or(current) == expected || current == expected
+ }

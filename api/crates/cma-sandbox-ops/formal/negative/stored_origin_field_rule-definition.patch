@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn stored_origin_field_rule(actual: Option<&str>, expected: &str, matches: bool) -> bool {
+-    matches <==> (actual is Some && actual.unwrap()@ == expected@)
++    (actual is Some && actual.unwrap()@ == expected@) ==> matches
+ }

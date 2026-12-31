@@ -110,6 +110,8 @@ pub mod outbox_refill_recovery;
 pub mod outbox_refill_rules;
 pub mod outbox_rules;
 pub mod outbox_settlement_rules;
+pub mod outbox_stored_fields;
+pub mod outbox_stored_fields_rules;
 pub mod outbox_stored_identity;
 pub mod outbox_stored_identity_rules;
 pub mod ownership_retry_hint;

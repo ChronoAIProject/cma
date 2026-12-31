@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -27,3 +27,3 @@
+         Ok(document) => lease == LeaseDocument::Document(document),
+-        Err(LeaseDocumentRefusal::Superseded) => lease is Absent,
++        Err(LeaseDocumentRefusal::Superseded) => lease is Absent || lease is Malformed,
+         Err(LeaseDocumentRefusal::Invalid) => lease is Malformed,

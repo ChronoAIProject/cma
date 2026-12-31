@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_fields_rules_spec.rs
++++ b/src/outbox_stored_fields_rules_spec.rs
+@@ -39,3 +39,3 @@
+         Some(OutboxStatus::GuardPending) => text@ == "guard_pending"@,
+-        Some(OutboxStatus::Pending) => text@ == "pending"@,
++        Some(OutboxStatus::Pending) => true,
+         Some(OutboxStatus::Settled) => text@ == "settled"@,

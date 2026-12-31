@@ -2704,3 +2704,6 @@ mod outbox_pending_authorization;
 
 #[path = "boundary/outbox_quota_release.rs"]
 mod outbox_quota_release;
+
+#[path = "boundary/outbox_stored_fields.rs"]
+mod outbox_stored_fields;
