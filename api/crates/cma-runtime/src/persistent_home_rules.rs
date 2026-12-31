@@ -141,6 +141,13 @@ pub fn home_temporary_name(name: Option<&[u8]>) -> HomeTemporary {
     {
         let (_, rest) = name.split_at(6);
         let (id, _) = rest.split_at(rest.len() - 4);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(rest@ =~= name@.subrange(6, name@.len() as int));
+            assert(id@ =~= rest@.subrange(0, rest@.len() as int - 4));
+            assert(id@ =~= name@.subrange(6, name@.len() as int - 4));
+            assert(id@.len() == name@.len() - 10);
+        }
         if lower_hex(id, id.len()) {
             return HomeTemporary::Staged;
         }
