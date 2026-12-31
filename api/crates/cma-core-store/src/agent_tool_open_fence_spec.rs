@@ -18,4 +18,13 @@ pub open spec fn tool_open_settled_fence_rule(
         && observed == requested && requested != 0)
 }
 
+pub open spec fn tool_open_pending_fence_rule(
+    status: AgentStatus, lease: OpenLease, now: i64, expected: PendingOpenFence, valid: bool,
+) -> bool {
+    let takeover = expected.allow_starting_takeover && lease.kind is StartAgent && status is Starting;
+    let authority = expected.current_origin == expected.expected_origin
+        && (lease.fence == expected.expected_write || (takeover && expected.expected_write < lease.fence));
+    valid == (lease.phase is Executing && authority && now < lease.expires_at && now < lease.deadline_at)
+}
+
 }
