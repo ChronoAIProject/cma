@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -962,3 +962,3 @@
+ pub fn checkpoint_capture_written(buffered: u64, written: u64) -> Option<u64> {
+-    buffered.checked_add(written)
++    buffered.checked_sub(written)
+ }

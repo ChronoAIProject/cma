@@ -435,3 +435,44 @@ fn agent_home_template_no_replace_requires_a_ready_winner() {
     assert_eq!(agent_home_template_publish(Err((5, true))), Ok(true));
     assert_eq!(agent_home_template_publish(Err((5, false))), Err(5));
 }
+
+#[test]
+fn checkpoint_capture_bounds_and_native_io_counts() {
+    assert!(checkpoint_capture_room(5, 3, 8));
+    assert!(!checkpoint_capture_room(5, 4, 8));
+    assert!(!checkpoint_capture_room(u64::MAX, 1, u64::MAX - 1));
+    assert!(checkpoint_capture_room(u64::MAX, 1, u64::MAX));
+    assert!(checkpoint_capture_eof(0));
+    assert!(!checkpoint_capture_eof(1));
+    assert_eq!(checkpoint_capture_written(5, 3), Some(8));
+    assert_eq!(checkpoint_capture_written(u64::MAX, 1), None);
+}
+
+#[test]
+fn checkpoint_capture_binds_native_type_extent_and_digest() {
+    assert!(checkpoint_capture_source(AgentFileEntryKind::Regular, 8, 8));
+    assert!(!checkpoint_capture_source(AgentFileEntryKind::Regular, 9, 8));
+    assert!(!checkpoint_capture_source(AgentFileEntryKind::Symlink, 8, 8));
+    assert!(checkpoint_capture_copy(8, 8, b"digest", Some(b"digest")));
+    assert!(!checkpoint_capture_copy(7, 8, b"digest", Some(b"digest")));
+    assert!(!checkpoint_capture_copy(8, 8, b"digest", Some(b"differ")));
+    assert!(!checkpoint_capture_copy(8, 8, b"digest", None));
+}
+
+#[test]
+fn checkpoint_capture_temporary_effect_and_clock_default() {
+    assert!(matches!(checkpoint_capture_temporary(true), CheckpointTemporaryRemoval::Directory));
+    assert!(matches!(checkpoint_capture_temporary(false), CheckpointTemporaryRemoval::File));
+    assert_eq!(checkpoint_capture_timestamp(None), 0);
+    assert_eq!(checkpoint_capture_timestamp(Some(42)), 42);
+}
+
+#[test]
+fn checkpoint_capture_exclusions_compare_complete_paths() {
+    let root = [Normal(b"agent")];
+    let child = [Normal(b"agent"), Normal(b"file")];
+    assert!(checkpoint_capture_path_equal(&root, &root));
+    assert!(!checkpoint_capture_path_equal(&root, &child));
+    assert!(!checkpoint_capture_path_equal(&child, &root));
+    assert!(!checkpoint_capture_path_equal(&root, &[Normal(b"agents")]));
+}

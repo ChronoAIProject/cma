@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -481,4 +481,4 @@
+     kind: AgentFileEntryKind, size: u64, retained: u64, current: bool,
+ ) -> bool {
+-    current <==> (kind is Regular && size == retained)
++    (!(kind is Regular) && size == retained && current) || (current <==> (kind is Regular && size == retained))
+ }

@@ -459,7 +459,7 @@ pub(super) fn observe_home_parent(path: &Path) -> HomeParent<std::io::Error> {
 
 // formal: core — Classify the native Unix mode with its original filesystem constants. | filesystem_rules::agent_file_entry_kind
 #[allow(clippy::unnecessary_cast)] // libc's mode constant width depends on the platform.
-fn home_entry_kind(metadata: &std::fs::Metadata) -> AgentFileEntryKind {
+pub(super) fn home_entry_kind(metadata: &std::fs::Metadata) -> AgentFileEntryKind {
     agent_file_entry_kind(
         metadata.mode(), libc::S_IFMT as u32, libc::S_IFDIR as u32,
         libc::S_IFREG as u32, libc::S_IFLNK as u32,

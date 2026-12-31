@@ -903,3 +903,77 @@ pub fn agent_home_template_publish<E>(outcome: Result<(), (E, bool)>) -> Result<
         Err((error, false)) => Err(error),
     }
 }
+
+/// Retain the inclusive archive bound and the original overflow convention.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures checkpoint_capture_room_rule(buffered, incoming, limit, fits)))]
+pub fn checkpoint_capture_room(buffered: u64, incoming: u64, limit: u64) -> bool {
+    match buffered.checked_add(incoming) {
+        Some(size) => size <= limit,
+        None => limit == u64::MAX,
+    }
+}
+
+/// Reopening a source file requires the retained native kind and exact size.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures checkpoint_capture_source_rule(kind, size, retained, current)))]
+pub fn checkpoint_capture_source(kind: AgentFileEntryKind, size: u64, retained: u64) -> bool {
+    matches!(kind, AgentFileEntryKind::Regular) && size == retained
+}
+
+/// Require both the captured length and the complete encoded digest bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures checkpoint_capture_copy_rule(
+    captured, retained, digest, expected, matched
+)))]
+pub fn checkpoint_capture_copy(
+    captured: u64, retained: u64, digest: &[u8], expected: Option<&[u8]>,
+) -> bool {
+    if captured != retained {
+        return false;
+    }
+    match expected {
+        Some(expected) => descriptor_file_version_matches(digest, expected),
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CheckpointTemporaryRemoval {
+    Directory,
+    File,
+}
+
+/// Select the native operation for the observed temporary path.
+#[cfg_attr(verus_keep_ghost, verus_spec(removal => ensures checkpoint_capture_temporary_rule(directory, removal)))]
+pub fn checkpoint_capture_temporary(directory: bool) -> CheckpointTemporaryRemoval {
+    if directory {
+        CheckpointTemporaryRemoval::Directory
+    } else {
+        CheckpointTemporaryRemoval::File
+    }
+}
+
+/// A successful zero-byte read marks the end of the captured file.
+#[cfg_attr(verus_keep_ghost, verus_spec(eof => ensures checkpoint_capture_eof_rule(bytes, eof)))]
+pub fn checkpoint_capture_eof(bytes: usize) -> bool {
+    bytes == 0
+}
+
+/// Use the write count returned by the compressor's backing writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures checkpoint_capture_written_rule(buffered, written, next)))]
+pub fn checkpoint_capture_written(buffered: u64, written: u64) -> Option<u64> {
+    buffered.checked_add(written)
+}
+
+/// Before the Unix epoch the original temporary timestamp is zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(stamp => ensures checkpoint_capture_timestamp_rule(nanos, stamp)))]
+pub fn checkpoint_capture_timestamp(nanos: Option<u128>) -> u128 {
+    match nanos {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+/// Native path equality keeps every normalized component and the exact depth.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures checkpoint_capture_path_equal_rule(left@, right@, same)))]
+pub fn checkpoint_capture_path_equal(left: &[PathPart<'_>], right: &[PathPart<'_>]) -> bool {
+    left.len() == right.len() && path_components_equal(left, 0, right, 0, left.len())
+}

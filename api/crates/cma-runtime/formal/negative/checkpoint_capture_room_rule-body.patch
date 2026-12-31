@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -909,5 +909,5 @@
+ pub fn checkpoint_capture_room(buffered: u64, incoming: u64, limit: u64) -> bool {
+     match buffered.checked_add(incoming) {
+-        Some(size) => size <= limit,
++        Some(size) => size < limit,
+         None => limit == u64::MAX,
+     }

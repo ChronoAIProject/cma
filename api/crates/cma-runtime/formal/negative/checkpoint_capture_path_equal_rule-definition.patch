@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -514,4 +514,4 @@
+     left: Seq<PathPart<'_>>, right: Seq<PathPart<'_>>, same: bool,
+ ) -> bool {
+-    same <==> (left.len() == right.len() && path_window(left, 0, right, 0, left.len() as int))
++    left.len() != right.len() || (same <==> (left.len() == right.len() && path_window(left, 0, right, 0, left.len() as int)))
+ }

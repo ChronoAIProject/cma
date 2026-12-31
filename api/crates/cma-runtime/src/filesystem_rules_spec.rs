@@ -473,4 +473,47 @@ pub open spec fn agent_home_template_publish_rule<E>(
     }
 }
 
+pub open spec fn checkpoint_capture_room_rule(buffered: u64, incoming: u64, limit: u64, fits: bool) -> bool {
+    fits <==> (limit == u64::MAX || buffered as int + incoming as int <= limit as int)
+}
+
+pub open spec fn checkpoint_capture_source_rule(
+    kind: AgentFileEntryKind, size: u64, retained: u64, current: bool,
+) -> bool {
+    current <==> (kind is Regular && size == retained)
+}
+
+pub open spec fn checkpoint_capture_copy_rule(
+    captured: u64, retained: u64, digest: &[u8], expected: Option<&[u8]>, matched: bool,
+) -> bool {
+    matched <==> (captured == retained && (expected matches Some(value) && digest@ == value@))
+}
+
+pub open spec fn checkpoint_capture_temporary_rule(directory: bool, removal: CheckpointTemporaryRemoval) -> bool {
+    directory <==> removal is Directory
+}
+
+pub open spec fn checkpoint_capture_eof_rule(bytes: usize, eof: bool) -> bool {
+    eof <==> bytes == 0
+}
+
+pub open spec fn checkpoint_capture_written_rule(buffered: u64, written: u64, next: Option<u64>) -> bool {
+    let total = buffered as int + written as int;
+    &&& ((next is None) <==> total > u64::MAX)
+    &&& (next matches Some(value) ==> value as int == total)
+}
+
+pub open spec fn checkpoint_capture_timestamp_rule(nanos: Option<u128>, stamp: u128) -> bool {
+    stamp == match nanos {
+        Some(value) => value,
+        None => 0,
+    }
+}
+
+pub open spec fn checkpoint_capture_path_equal_rule(
+    left: Seq<PathPart<'_>>, right: Seq<PathPart<'_>>, same: bool,
+) -> bool {
+    same <==> (left.len() == right.len() && path_window(left, 0, right, 0, left.len() as int))
+}
+
 }

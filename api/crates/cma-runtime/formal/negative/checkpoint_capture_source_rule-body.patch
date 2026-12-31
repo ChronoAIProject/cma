@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -918,3 +918,3 @@
+ pub fn checkpoint_capture_source(kind: AgentFileEntryKind, size: u64, retained: u64) -> bool {
+-    matches!(kind, AgentFileEntryKind::Regular) && size == retained
++    size == retained
+ }

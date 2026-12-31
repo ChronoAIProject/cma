@@ -1,12 +1,19 @@
 use std::io::{BufWriter, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::filesystem_rules::{
+    agent_home_collision, checkpoint_capture_copy, checkpoint_capture_eof, checkpoint_capture_room,
+    checkpoint_capture_source, checkpoint_capture_temporary, checkpoint_capture_timestamp,
+    checkpoint_capture_written,
+    descriptor_file_version_matches, AgentFileEntryKind, CheckpointTemporaryRemoval,
+};
 use flate2::{write::GzEncoder, Compression};
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 use crate::checkpoint_manifest::Manifest;
 use crate::checkpoint_manifest::{EntryKind, ManifestEntry};
+use crate::agent_home::{home_entry_kind, home_io_kind};
 use crate::command::hex;
 use crate::failure::{Result, RuntimeError};
 
@@ -35,6 +42,7 @@ pub(crate) struct InspectedArchive {
     payload_bytes: u64,
 }
 
+// formal: core — Apply the checked archive bound and validate the published name against its complete captured digest. | filesystem_rules::checkpoint_capture_room
 pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<SealedArchive> {
     let started = std::time::Instant::now();
     ensure_store(store)?;
@@ -46,7 +54,7 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
             format!("encode checkpoint manifest: {error}"),
         )
     })?;
-    if encoded.len() as u64 > MAX_MANIFEST_BYTES {
+    if !checkpoint_capture_room(0, encoded.len() as u64, MAX_MANIFEST_BYTES) {
         return Err(RuntimeError::rejected(
             "checkpoint_too_large",
             "checkpoint manifest exceeds its size limit",
@@ -101,8 +109,12 @@ pub(crate) fn seal(root: &Path, store: &Path, exclusions: &[String]) -> Result<S
             crate::fs_durability::remove_file(&temporary)
                 .map_err(archive_io("remove linked checkpoint temporary"))?;
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if !regular_file(&path) || crate::checkpoint_manifest::sha256_file(&path)? != sha256 {
+        Err(error) if agent_home_collision(home_io_kind(&error)) => {
+            if !regular_file(&path)
+                || !descriptor_file_version_matches(
+                    crate::checkpoint_manifest::sha256_file(&path)?.as_bytes(), sha256.as_bytes(),
+                )
+            {
                 return Err(RuntimeError::rejected(
                     "checkpoint_collision",
                     "checkpoint object name is occupied by different bytes",
@@ -261,11 +273,12 @@ pub(crate) fn extract(
     Ok(())
 }
 
+// formal: core — Require the original regular-file observation, copied extent and complete digest before accepting the payload. | filesystem_rules::checkpoint_capture_copy
 fn copy_source(root: &Path, entry: &ManifestEntry, output: &mut impl std::io::Write) -> Result<()> {
     let path = root.join(&entry.path);
     let metadata =
         std::fs::symlink_metadata(&path).map_err(archive_io("recheck checkpoint file"))?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != entry.size {
+    if !checkpoint_capture_source(home_entry_kind(&metadata), metadata.len(), entry.size) {
         return Err(RuntimeError::rejected(
             "checkpoint_changed",
             format!("checkpoint file {} changed during capture", entry.path),
@@ -280,10 +293,10 @@ fn copy_source(root: &Path, entry: &ManifestEntry, output: &mut impl std::io::Wr
         let read = source
             .read(&mut buffer)
             .map_err(archive_io("read checkpoint payload"))?;
-        if read == 0 {
+        if checkpoint_capture_eof(read) {
             break;
         }
-        if copied.saturating_add(read as u64) > entry.size {
+        if !checkpoint_capture_room(copied, read as u64, entry.size) {
             return Err(RuntimeError::rejected(
                 "checkpoint_changed",
                 "checkpoint file grew during capture",
@@ -293,9 +306,11 @@ fn copy_source(root: &Path, entry: &ManifestEntry, output: &mut impl std::io::Wr
             .write_all(&buffer[..read])
             .map_err(archive_io("write checkpoint payload"))?;
         digest.update(&buffer[..read]);
-        copied += read as u64;
+        copied = checkpoint_capture_written(copied, read as u64)
+            .expect("a captured payload read is bounded by the manifest");
     }
-    if copied != entry.size || entry.sha256.as_deref() != Some(hex(&digest.finalize()).as_str()) {
+    let actual = hex(&digest.finalize());
+    if !checkpoint_capture_copy(copied, entry.size, actual.as_bytes(), entry.sha256.as_deref().map(str::as_bytes)) {
         return Err(RuntimeError::rejected(
             "checkpoint_changed",
             format!("checkpoint file {} changed during capture", entry.path),
@@ -349,28 +364,34 @@ struct ArchiveWriter {
 }
 
 impl std::io::Write for ArchiveWriter {
+    // formal: core — Check the submitted compressed extent and account for the native accepted bytes. | filesystem_rules::checkpoint_capture_room
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if self.size.saturating_add(bytes.len() as u64) > MAX_ARCHIVE_BYTES {
+        if !checkpoint_capture_room(self.size, bytes.len() as u64, MAX_ARCHIVE_BYTES) {
             return Err(std::io::Error::other(
                 "compressed checkpoint exceeds its size limit",
             ));
         }
         let written = self.file.write(bytes)?;
         self.digest.update(&bytes[..written]);
-        self.size += written as u64;
+        self.size = checkpoint_capture_written(self.size, written as u64)
+            .expect("the backing writer cannot exceed the submitted archive bound");
         Ok(written)
     }
 
+    // formal: no decision — Forward the flush to the original backing writer.
     fn flush(&mut self) -> std::io::Result<()> {
         self.file.flush()
     }
 }
 
+// formal: core — Require a directory from the original no-follow store observation. | checkpoint_selection::checkpoint_root_allowed
 fn ensure_store(store: &Path) -> Result<()> {
     crate::fs_durability::create_dir_all(store).map_err(archive_io("create checkpoint store"))?;
     let metadata =
         std::fs::symlink_metadata(store).map_err(archive_io("inspect checkpoint store"))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    if !cma_runtime::checkpoint_selection::checkpoint_root_allowed(
+        metadata.is_dir(), metadata.file_type().is_symlink(),
+    ) {
         return Err(RuntimeError::rejected(
             "checkpoint_store_invalid",
             "checkpoint store is not a directory",
@@ -379,9 +400,10 @@ fn ensure_store(store: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Apply native kind classification to the no-follow publication observation. | filesystem_rules::agent_file_entry_kind
 fn regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
+        .is_ok_and(|metadata| matches!(home_entry_kind(&metadata), AgentFileEntryKind::Regular))
 }
 
 #[cfg(all(test, unix))]
@@ -411,36 +433,41 @@ fn invalid(detail: &'static str) -> RuntimeError {
     RuntimeError::rejected("checkpoint_invalid", detail)
 }
 
+// formal: no decision — Format the operation and original I/O error with the fixed refusal code.
 fn archive_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeError + Copy {
     move |error| RuntimeError::unavailable("checkpoint_io_failed", format!("{operation}: {error}"))
 }
 
+// formal: core — Derive the temporary filename timestamp from the original native clock outcome. | filesystem_rules::checkpoint_capture_timestamp
 fn stamp() -> u128 {
-    std::time::SystemTime::now()
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
+        .ok()
+        .map(|duration| duration.as_nanos());
+    checkpoint_capture_timestamp(nanos)
 }
 
 struct Cleanup(Option<PathBuf>);
 
 impl Cleanup {
+    // formal: no decision — Store the temporary archive path for cleanup.
     fn new(path: PathBuf) -> Self {
         Self(Some(path))
     }
 
+    // formal: no decision — Clear the retained temporary path after publication.
     fn disarm(&mut self) {
         self.0 = None;
     }
 }
 
 impl Drop for Cleanup {
+    // formal: core — Select the removal effect from the observed temporary path kind. | filesystem_rules::checkpoint_capture_temporary
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
-            let _ = if path.is_dir() {
-                std::fs::remove_dir_all(path)
-            } else {
-                std::fs::remove_file(path)
+            let _ = match checkpoint_capture_temporary(path.is_dir()) {
+                CheckpointTemporaryRemoval::Directory => std::fs::remove_dir_all(path),
+                CheckpointTemporaryRemoval::File => std::fs::remove_file(path),
             };
         }
     }

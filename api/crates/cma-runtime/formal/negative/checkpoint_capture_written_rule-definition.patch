@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -500,5 +500,5 @@
+ pub open spec fn checkpoint_capture_written_rule(buffered: u64, written: u64, next: Option<u64>) -> bool {
+     let total = buffered as int + written as int;
+-    &&& ((next is None) <==> total > u64::MAX)
++    &&& ((next is Some) ==> total <= u64::MAX)
+     &&& (next matches Some(value) ==> value as int == total)
+ }

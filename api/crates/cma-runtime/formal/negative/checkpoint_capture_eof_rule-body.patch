@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -956,3 +956,3 @@
+ pub fn checkpoint_capture_eof(bytes: usize) -> bool {
+-    bytes == 0
++    bytes <= 1
+ }

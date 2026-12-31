@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -977,3 +977,3 @@
+ pub fn checkpoint_capture_path_equal(left: &[PathPart<'_>], right: &[PathPart<'_>]) -> bool {
+-    left.len() == right.len() && path_components_equal(left, 0, right, 0, left.len())
++    path_components_equal(left, 0, right, 0, left.len())
+ }

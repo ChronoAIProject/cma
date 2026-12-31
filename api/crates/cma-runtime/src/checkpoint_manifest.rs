@@ -11,6 +11,7 @@ use cma_runtime::checkpoint_selection::{
     select_checkpoint_entry, CheckpointSelection, ObservedCheckpointKind,
 };
 use cma_runtime::enforcement::PayloadRefusal;
+use cma_runtime::filesystem_rules::{checkpoint_capture_eof, checkpoint_capture_path_equal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -55,7 +56,7 @@ pub(crate) struct ManifestEntry {
     pub offset: Option<u64>,
 }
 
-// formal: blocked — std::fs enumerates entries and supplies observations to checkpoint_selection::checkpoint_root_allowed, select_checkpoint_entry, checkpoint_observed_kind and checkpoint_target_allowed before checkpoint_layout::checkpoint_manifest_payload. | checkpoint_selection::checkpoint_exclusions_precede_the_inclusive_entry_limit
+// formal: core — Walk observed filesystem entries through the checked selection, kind, link and payload rules. | checkpoint_selection::select_checkpoint_entry
 pub(crate) fn collect(root: &Path, exclusions: &[String]) -> Result<Manifest> {
     let exclusions = validate_exclusions(exclusions)?;
     let exclusion_parts: Vec<_> = exclusions.iter().map(|path| path_parts(path)).collect();
@@ -253,6 +254,7 @@ fn validate_entry(
     Ok(())
 }
 
+// formal: core — Validate every expanded exclusion and compare complete native components for duplicate removal. | filesystem_rules::checkpoint_capture_path_equal
 fn validate_exclusions(exclusions: &[String]) -> Result<Vec<PathBuf>> {
     let effective = crate::retained_archive_exclusions::expand(exclusions);
     let mut paths = effective
@@ -260,7 +262,7 @@ fn validate_exclusions(exclusions: &[String]) -> Result<Vec<PathBuf>> {
         .map(|path| safe_relative(path, "checkpoint exclusion"))
         .collect::<Result<Vec<_>>>()?;
     paths.sort();
-    paths.dedup();
+    paths.dedup_by(|left, right| checkpoint_capture_path_equal(&path_parts(left), &path_parts(right)));
     Ok(paths)
 }
 
@@ -272,6 +274,7 @@ fn runtime_transient(path: &Path) -> bool {
     })
 }
 
+// formal: no decision — Carry the directory path and mode with zero payload bytes.
 fn directory_entry(path: String, mode: u32) -> ManifestEntry {
     ManifestEntry {
         path,
@@ -284,6 +287,7 @@ fn directory_entry(path: String, mode: u32) -> ManifestEntry {
     }
 }
 
+// formal: core — Carry the native observation and the digest of every byte read from the source. | filesystem_rules::checkpoint_capture_eof
 fn file_entry(path: String, mode: u32, source: &Path, size: u64) -> Result<ManifestEntry> {
     Ok(ManifestEntry {
         path,
@@ -345,6 +349,7 @@ fn payload_refusal(refusal: PayloadRefusal) -> RuntimeError {
     }
 }
 
+// formal: core — Read the original file to the checked end and hash the exact returned bytes. | filesystem_rules::checkpoint_capture_eof
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path).map_err(manifest_io("open checkpoint file"))?;
     let mut digest = Sha256::new();
@@ -353,7 +358,7 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String> {
         let read = file
             .read(&mut buffer)
             .map_err(manifest_io("read checkpoint file"))?;
-        if read == 0 {
+        if checkpoint_capture_eof(read) {
             break;
         }
         digest.update(&buffer[..read]);

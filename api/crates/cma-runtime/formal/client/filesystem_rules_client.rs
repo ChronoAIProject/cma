@@ -666,4 +666,78 @@ pub fn check_agent_home_template_publish(error: i32, ready: bool) {
     assert(fresh == Ok(false) && raced == Ok(true));
 }
 
+pub fn check_checkpoint_capture_room(buffered: u64, incoming: u64, limit: u64) {
+    let fits = checkpoint_capture_room(buffered, incoming, limit);
+    assert(buffered as int + incoming as int == limit ==> fits); // checks checkpoint_capture_room_rule with filesystem_rules_client::check_checkpoint_capture_room in filesystem_rules::checkpoint_capture_bounds_and_native_io_counts
+    let exact = checkpoint_capture_room(5, 3, 8);
+    let excess = checkpoint_capture_room(5, 4, 8);
+    let saturated = checkpoint_capture_room(u64::MAX, 1, u64::MAX);
+    assert(exact && !excess && saturated);
+}
+
+pub fn check_checkpoint_capture_source(kind: AgentFileEntryKind, size: u64, retained: u64) {
+    let current = checkpoint_capture_source(kind, size, retained);
+    assert(current ==> kind is Regular); // checks checkpoint_capture_source_rule with filesystem_rules_client::check_checkpoint_capture_source in filesystem_rules::checkpoint_capture_binds_native_type_extent_and_digest
+    assert(current ==> size == retained);
+    let file = checkpoint_capture_source(AgentFileEntryKind::Regular, 7, 7);
+    let link = checkpoint_capture_source(AgentFileEntryKind::Symlink, 7, 7);
+    assert(file && !link);
+}
+
+pub fn check_checkpoint_capture_copy(captured: u64, retained: u64, digest: &[u8], expected: Option<&[u8]>) {
+    let matched = checkpoint_capture_copy(captured, retained, digest, expected);
+    assert(matched ==> captured == retained); // checks checkpoint_capture_copy_rule with filesystem_rules_client::check_checkpoint_capture_copy in filesystem_rules::checkpoint_capture_binds_native_type_extent_and_digest
+    assert(matched ==> (expected matches Some(value) && digest@ == value@));
+    let first: &[u8] = &[7u8];
+    let other: &[u8] = &[8u8];
+    assert(first@ =~= seq![7u8] && other@ =~= seq![8u8]);
+    let exact = checkpoint_capture_copy(4, 4, first, Some(first));
+    let corrupt = checkpoint_capture_copy(4, 4, first, Some(other));
+    assert(exact && !corrupt);
+}
+
+pub fn check_checkpoint_capture_temporary(directory: bool) {
+    let removal = checkpoint_capture_temporary(directory);
+    assert(directory ==> removal is Directory); // checks checkpoint_capture_temporary_rule with filesystem_rules_client::check_checkpoint_capture_temporary in filesystem_rules::checkpoint_capture_temporary_effect_and_clock_default
+    let file = checkpoint_capture_temporary(false);
+    let dir = checkpoint_capture_temporary(true);
+    assert(file is File && dir is Directory);
+}
+
+pub fn check_checkpoint_capture_eof(bytes: usize) {
+    let eof = checkpoint_capture_eof(bytes);
+    assert(eof == (bytes == 0)); // checks checkpoint_capture_eof_rule with filesystem_rules_client::check_checkpoint_capture_eof in filesystem_rules::checkpoint_capture_bounds_and_native_io_counts
+    let zero = checkpoint_capture_eof(0);
+    let one = checkpoint_capture_eof(1);
+    assert(zero && !one);
+}
+
+pub fn check_checkpoint_capture_written(buffered: u64, written: u64) {
+    let next = checkpoint_capture_written(buffered, written);
+    assert(buffered as int + written as int <= u64::MAX ==> next is Some); // checks checkpoint_capture_written_rule with filesystem_rules_client::check_checkpoint_capture_written in filesystem_rules::checkpoint_capture_bounds_and_native_io_counts
+    let exact = checkpoint_capture_written(5, 3);
+    let overflow = checkpoint_capture_written(u64::MAX, 1);
+    assert(exact == Some(8) && overflow is None);
+}
+
+pub fn check_checkpoint_capture_timestamp(nanos: Option<u128>) {
+    let stamp = checkpoint_capture_timestamp(nanos);
+    assert(nanos is None ==> stamp == 0); // checks checkpoint_capture_timestamp_rule with filesystem_rules_client::check_checkpoint_capture_timestamp in filesystem_rules::checkpoint_capture_temporary_effect_and_clock_default
+    let before = checkpoint_capture_timestamp(None);
+    let after = checkpoint_capture_timestamp(Some(9));
+    assert(before == 0 && after == 9);
+}
+
+pub fn check_checkpoint_capture_path_equal(left: &[PathPart<'_>], right: &[PathPart<'_>]) {
+    let same = checkpoint_capture_path_equal(left, right);
+    assert(same ==> left@.len() == right@.len()); // checks checkpoint_capture_path_equal_rule with filesystem_rules_client::check_checkpoint_capture_path_equal in filesystem_rules::checkpoint_capture_exclusions_compare_complete_paths
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    let empty: &[PathPart<'_>] = &[];
+    assert(root@ =~= seq![PathPart::Root]);
+    assert(empty@.len() == 0);
+    let exact = checkpoint_capture_path_equal(empty, empty);
+    let partial = checkpoint_capture_path_equal(empty, root);
+    assert(exact && !partial);
+}
+
 }
