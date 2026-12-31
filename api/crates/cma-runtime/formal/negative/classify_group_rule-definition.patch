@@ -1,0 +1,9 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -100,4 +100,4 @@
+     &&& (result is Selected <==> selected)
+-    &&& (result is Shared <==> resource is None)
+-    &&& (result is Unrelated <==> resource is Some && !selected)
++    &&& (result is Shared ==> resource is None)
++    &&& (resource is Some && !selected ==> result is Unrelated)
+ }

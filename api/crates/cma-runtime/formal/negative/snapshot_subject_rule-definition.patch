@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -109,3 +109,3 @@
+ pub open spec fn snapshot_subject_rule(sandbox: &str, expected: &str, home: &str, bound: Option<&str>, generation: u64, current: u64, removed: &[String], deleted: &[String], key: &str, result: bool) -> bool {
+-    result <==> (sandbox@ == expected@ && bound is Some && bound->Some_0@ == home@ && current == generation
++    result ==> (sandbox@ == expected@ && bound is Some && bound->Some_0@ == home@ && current == generation
+         && (listed(removed, key) || listed(deleted, key)))

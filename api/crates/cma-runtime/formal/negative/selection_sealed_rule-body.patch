@@ -1,0 +1,7 @@
+--- a/src/retirement_guard.rs
++++ b/src/retirement_guard.rs
+@@ -177,3 +177,3 @@
+ pub fn selection_sealed(operations: i64, authority: i64, computed: &str, recorded: &str) -> bool {
+-    operations != 0 && authority != 0 && computed == recorded
++    operations != 0 &&  computed == recorded
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn selectable_row_rule(row: SourceKind, result: bool) -> bool {
+-    result <==> (row == SourceKind::Operation(2) || row == SourceKind::Cleanup(false) || row is Authority || row is Scope)
++    result ==> (row == SourceKind::Operation(2) || row == SourceKind::Cleanup(false) || row is Authority || row is Scope)
+ }

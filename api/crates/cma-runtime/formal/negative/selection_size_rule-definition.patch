@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn selection_size_rule(rows: usize, records: u32, result: bool) -> bool {
+-    result <==> (1 <= records <= 16384 && rows as int == records as int)
++    result ==> (1 <= records <= 16384 && rows as int == records as int)
+ }

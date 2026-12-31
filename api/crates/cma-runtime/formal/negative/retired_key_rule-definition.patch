@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -106,3 +106,3 @@
+     &&& (result is Some <==> listed(entries, key))
+-    &&& (result is Some ==> result->Some_0 < entries@.len() && entries@[result->Some_0 as int]@ == key@)
++    &&& (result is Some ==> result->Some_0 < entries@.len())
+     &&& (result is Some ==> forall|i: int| 0 <= i < result->Some_0 ==> (#[trigger] entries@[i])@ != key@)

@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn single_source_write_rule(changed: usize, result: bool) -> bool {
+-    result <==> 0 < changed < 2
++    result ==> 0 < changed < 2
+ }

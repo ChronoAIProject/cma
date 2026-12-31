@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn debit_counters_rule(before: &[i64; 5], operations: i64, authority: i64, result: Option<[i64; 5]>) -> bool {
+-    &&& (result is Some <==> valid_debit(before, operations, authority))
++    &&& (result is Some ==> valid_debit(before, operations, authority))
+     &&& (result is Some ==> {

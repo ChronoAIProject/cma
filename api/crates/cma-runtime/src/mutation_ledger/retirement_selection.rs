@@ -1,5 +1,9 @@
 //! Bounded, settled source selection from a verified retained archive.
 
+use cma_runtime::retirement_guard::{
+    charge_source, classify_group, debit_counters, selectable_row, selection_sealed,
+    selection_size, snapshot_subject, GroupRelation, ReadLimit,
+};
 use cma_runtime_wire::runtime_ledger_retirement::{
     RuntimeLedgerRetirementSnapshot, MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
 };
@@ -31,6 +35,7 @@ pub(crate) struct Selection {
 impl Selection {
     /// The archive owner must verify durable payloads and every replay index
     /// before constructing this selection. Observation is not writer exclusion.
+    // formal: core — Decode and validate the pinned wire observation before checking its source and the exact deletion key. | retirement_guard::snapshot_subject
     pub(crate) fn new(
         config: &RuntimeConfig,
         proof: GroupProof,
@@ -47,11 +52,17 @@ impl Selection {
         let observed: RuntimeLedgerRetirementSnapshot =
             serde_json::from_slice(observation).map_err(|_| invalid())?;
         if !observed.validate()
-            || observed.sandbox_id != config.sandbox_id
-            || Some(&observed.home_identity) != config.home_identity.as_ref()
-            || observed.generation != config.generation
-            || !(observed.deleted_agents.contains(&proof.key)
-                || observed.removed_worktrees.contains(&proof.key))
+            || !snapshot_subject(
+                &observed.sandbox_id,
+                &config.sandbox_id,
+                &observed.home_identity,
+                config.home_identity.as_deref(),
+                observed.generation,
+                config.generation,
+                &observed.removed_worktrees,
+                &observed.deleted_agents,
+                &proof.key,
+            )
         {
             return Err(invalid());
         }
@@ -78,7 +89,7 @@ impl Selection {
         context: Context,
         rows: Vec<SourceRow>,
     ) -> Result<Self> {
-        if rows.is_empty() || rows.len() > MAX_ROWS || rows.len() != proof.records as usize {
+        if !selection_size(rows.len(), proof.records) {
             return Err(invalid());
         }
         let mut result = Self {
@@ -100,10 +111,8 @@ impl Selection {
         let mut bytes = result.context.bytes();
         let mut previous = None;
         for row in &result.rows {
-            bytes = bytes.checked_add(row.bytes()).ok_or_else(invalid)?;
-            if bytes > MAX_BYTES {
-                return Err(invalid());
-            }
+            bytes =
+                charge_source(ReadLimit::Selection, 0, bytes, row.bytes()).ok_or_else(invalid)?;
             validate(config, row)?;
             let ordering = row.ordering();
             if previous.as_ref().is_some_and(|p| p >= &ordering) {
@@ -111,20 +120,17 @@ impl Selection {
             }
             previous = Some(ordering);
             row.hash_into(&mut full);
-            if let Some(key) = row.group()? {
-                if key != result.proof.key {
-                    return Err(invalid());
-                }
-                row.hash_into(&mut digest);
+            match classify_group(row.group()?.as_deref(), &result.proof.key) {
+                GroupRelation::Selected => row.hash_into(&mut digest),
+                GroupRelation::Unrelated => return Err(invalid()),
+                GroupRelation::Shared => {}
             }
             let scope = u64::from_be_bytes(row.key().0.try_into().map_err(|_| invalid())?);
+            if !selectable_row(row.source_kind()) {
+                return Err(invalid());
+            }
             match row {
-                SourceRow::Operation {
-                    identity, status, ..
-                } => {
-                    if *status != 2 {
-                        return Err(invalid());
-                    }
+                SourceRow::Operation { identity, .. } => {
                     let op: Operation = serde_json::from_slice(identity).map_err(|_| invalid())?;
                     let (resource, disposition) =
                         crate::mutation_authority::resource_operation(&op);
@@ -152,14 +158,7 @@ impl Selection {
                     }
                     result.authority += 1;
                 }
-                SourceRow::Auxiliary(Auxiliary::Cleanup {
-                    resource,
-                    available,
-                    ..
-                }) => {
-                    if *available {
-                        return Err(invalid());
-                    }
+                SourceRow::Auxiliary(Auxiliary::Cleanup { resource, .. }) => {
                     resources.insert((
                         scope,
                         serde_json::from_str(resource).map_err(|_| invalid())?,
@@ -171,44 +170,35 @@ impl Selection {
                 SourceRow::Auxiliary(Auxiliary::Scope { .. }) => {}
             }
         }
-        if result.operations == 0
-            || result.authority == 0
-            || format!("{:x}", full.finalize()) != result.proof.source_sha256
-            || !resources.iter().all(|resource| {
-                let parent;
-                let resource = if let ResourceKey::AgentSkill { agent_id, .. } = &resource.1 {
-                    parent = (
-                        0,
-                        ResourceKey::AgentHome {
-                            agent_id: agent_id.clone(),
-                        },
-                    );
-                    &parent
-                } else {
-                    resource
-                };
-                absent.contains(resource) && completed.contains(resource)
-            })
-        {
+        if !selection_sealed(
+            result.operations,
+            result.authority,
+            &format!("{:x}", full.finalize()),
+            &result.proof.source_sha256,
+        ) || !resources.iter().all(|resource| {
+            let parent;
+            let resource = if let ResourceKey::AgentSkill { agent_id, .. } = &resource.1 {
+                parent = (
+                    0,
+                    ResourceKey::AgentHome {
+                        agent_id: agent_id.clone(),
+                    },
+                );
+                &parent
+            } else {
+                resource
+            };
+            absent.contains(resource) && completed.contains(resource)
+        }) {
             return Err(invalid());
         }
         result.group_digest = format!("{:x}", digest.finalize());
         Ok(result)
     }
 
+    // formal: core — Convert a refused debit into the existing invalid evidence error. | retirement_guard::debit_counters
     pub(super) fn after_accounting(&self) -> Result<[i64; 5]> {
-        let mut after = self.context.accounting;
-        after[0] = after[0].checked_add(1).ok_or_else(invalid)?;
-        for (slot, removed) in [
-            (2, self.operations),
-            (3, self.authority),
-            (4, self.operations),
-        ] {
-            after[slot] = after[slot]
-                .checked_sub(removed)
-                .filter(|n| *n >= 0)
-                .ok_or_else(invalid)?;
-        }
-        Ok(after)
+        debit_counters(&self.context.accounting, self.operations, self.authority)
+            .ok_or_else(invalid)
     }
 }

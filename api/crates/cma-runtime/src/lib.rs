@@ -15,6 +15,7 @@ pub mod workspace_name;
 pub mod serving_recovery;
 pub mod upstream_policy;
 pub mod retained_exclusions;
+pub mod retirement_guard;
 pub mod journal_operation;
 pub mod journal_receipt;
 pub mod mutation_receipt;

@@ -1,0 +1,9 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -45,4 +45,4 @@
+     &&& (result is Original <==> initial)
+-    &&& (result is Retry <==> !initial && transitioned)
+-    &&& (result is Reject <==> !initial && !transitioned)
++    &&& (result is Retry ==> !initial && transitioned)
++    &&& (!initial && !transitioned ==> result is Reject)
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_guard.rs
++++ b/src/retirement_guard.rs
+@@ -104,3 +104,3 @@
+             let size = counts.0 as i128 + counts.1 as i128 + counts.2 as i128;
+-            if size == seen as i128 && actual == proof {
++            if size == seen as i128 {
+                 return GroupAction::Delete;

@@ -1,0 +1,9 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -54,4 +54,4 @@
+     &&& (result is Delete <==> complete)
+-    &&& (result is VerifyOnly <==> replay)
+-    &&& (result is Reject <==> !(complete || replay))
++    &&& (result is VerifyOnly ==> replay)
++    &&& (!(complete || replay) ==> result is Reject)
+ }

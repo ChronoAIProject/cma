@@ -1,0 +1,12 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -62,3 +62,3 @@
+     let refused = action is Reject || (deleting && row is Process);
+-    &&& (result is Compare <==> checking)
++    &&& (result is Compare ==> checking)
+     &&& (result is DeleteOperation <==> deleting && row is Operation)
+@@ -67,3 +67,3 @@
+     &&& (result is Refuse <==> refused)
+-    &&& (result is Keep <==> !checking && !refused && (!deleting || row is Scope))
++    &&& (!checking && !refused && (!deleting || row is Scope) ==> result is Keep)
+ }

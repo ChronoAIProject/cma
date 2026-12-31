@@ -1,4 +1,5 @@
 //! One bounded, consistent audit includes unselected rows and shared processes.
+use cma_runtime::retirement_guard::{charge_source, classify_group, GroupRelation, ReadLimit};
 use rusqlite::Connection;
 use sha2::Digest;
 
@@ -29,10 +30,8 @@ pub(super) fn group(
         let (rows, more) = page(db, config, kind, &after, BYTES - context.bytes())?;
         for row in &rows {
             scanned += 1;
-            bytes = bytes.checked_add(row.bytes()).ok_or_else(invalid)?;
-            if scanned > 262_144 || bytes > 256 * 1024 * 1024 {
-                return Err(invalid());
-            }
+            bytes =
+                charge_source(ReadLimit::Scan, scanned, bytes, row.bytes()).ok_or_else(invalid)?;
             audit.observe(db, row)?;
             if let SourceRow::Auxiliary(Auxiliary::Process { cwd, .. }) = row {
                 // Valid process paths may spell the same Worktree differently.
@@ -43,7 +42,9 @@ pub(super) fn group(
                     return Err(invalid());
                 }
             }
-            if row.group()?.as_deref() == Some(selection.proof.key.as_str()) {
+            if classify_group(row.group()?.as_deref(), &selection.proof.key)
+                == GroupRelation::Selected
+            {
                 row.hash_into(&mut digest);
                 selected += 1;
             }

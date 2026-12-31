@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn empty_rescan_rule(remaining: u64, result: bool) -> bool {
+-    result <==> remaining < 1
++    result ==> remaining < 1
+ }

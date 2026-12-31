@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -85,3 +85,3 @@
+     let allowed = if limit is Scan { rows <= 262144 && total <= 268435456 } else { total <= 33554432 };
+-    &&& (result is Some <==> allowed)
++    &&& (result is Some ==> allowed)
+     &&& (result is Some ==> result.unwrap() == total)

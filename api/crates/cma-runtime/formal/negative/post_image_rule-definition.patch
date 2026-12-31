@@ -1,0 +1,12 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn post_image_rule(before: InventoryContext<'_>, after: InventoryContext<'_>, accounting: &[i64; 5], result: bool) -> bool {
+-    result <==> (immutable_inventory_context_rule(before, after, true)
++    inventory_context_rule(before, after, true) || (result <==> (immutable_inventory_context_rule(before, after, true)
+         && after.accounting@ == accounting@
+@@ -38,3 +38,3 @@
+             after.geometry@[i] == before.geometry@[i]
+-        })
++        }))
+ }

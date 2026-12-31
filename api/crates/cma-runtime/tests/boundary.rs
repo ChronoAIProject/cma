@@ -1903,3 +1903,5 @@ mod mutation_receipt;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;
+#[path = "boundary/retirement_guard.rs"]
+mod retirement_guard;

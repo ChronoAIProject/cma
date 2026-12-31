@@ -1,0 +1,7 @@
+--- a/src/retirement_guard_spec.rs
++++ b/src/retirement_guard_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn selection_sealed_rule(operations: i64, authority: i64, computed: &str, recorded: &str, result: bool) -> bool {
+-    result <==> (operations != 0 && authority != 0 && computed@ == recorded@)
++    result ==> (operations != 0 && authority != 0 && computed@ == recorded@)
+ }
