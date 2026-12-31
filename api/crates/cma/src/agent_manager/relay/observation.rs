@@ -80,8 +80,7 @@ pub(super) fn eligible(request: &Request) -> bool {
         || (request.method() == Method::POST && (path == "/api/v1/agui/run" || response_submit))
 }
 
-#[path = "observation_admission.rs"]
-mod admission;
+use cma_conversation_service::observation_admission as admission;
 use cma_conversation_service::observation_control as control;
 #[path = "observation_trace.rs"]
 mod trace;
@@ -379,7 +378,7 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
             response
         };
         let response = if envelope {
-            admission::acknowledge(response)
+            admission::acknowledge(layer1_public::request_custody::drain(), response)
         } else {
             response.await
         };
@@ -495,7 +494,7 @@ async fn forward(
     };
     // The peer has admitted capacity and custody. Cold replay now runs under
     // the existing read/transport bounds, outside the admission deadline.
-    match admission::response_for_path(response, request.uri().path()).await {
+    match admission::response_for_path(response, request.uri().path(), stream_contract).await {
         Ok(response) => {
             if let Some(trace) = trace {
                 trace.forwarded(&response, &token);
@@ -504,6 +503,14 @@ async fn forward(
         }
         Err(()) => trace::refuse(trace, Decision::AdmissionDecodeFailed, Some(&token), None),
     }
+}
+
+fn stream_contract(kind: admission::ContractKind) -> layer1_public::stream_telemetry::Contract {
+    use layer1_public::stream_telemetry::{Contract, ContractKind};
+    Contract::new(match kind {
+        admission::ContractKind::Agui => ContractKind::Agui,
+        admission::ContractKind::ResponsesV2 => ContractKind::ResponsesV2,
+    })
 }
 
 #[cfg(test)]

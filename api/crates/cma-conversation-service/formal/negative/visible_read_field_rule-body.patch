@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -22,3 +22,3 @@
+         && name != "keep-alive"
+-        && name != "upgrade"
++        && name == "upgrade"
+         && name != "proxy-authenticate"

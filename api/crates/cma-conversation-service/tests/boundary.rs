@@ -2030,3 +2030,101 @@ fn suggestion_generation_preserves_usage_and_order() {
     assert_eq!(suggestion_elapsed(123), 123);
     assert_eq!(suggestion_elapsed(u64::MAX as u128 + 1), 0);
 }
+
+#[test]
+fn observation_admission_boundaries() {
+    use axum::http::{HeaderMap, HeaderValue};
+    use cma_conversation_service::observation_admission::*;
+    let mut headers = HeaderMap::new();
+    assert!(!requested(&headers));
+    headers.insert(HEADER, HeaderValue::from_static("1"));
+    assert!(requested(&headers));
+    headers.append(HEADER, HeaderValue::from_static("1"));
+    assert!(!requested(&headers));
+    assert!(!negotiated_read(1, Some("1 ")));
+    assert!(negotiated_read(1, Some("1")));
+    for field in [
+        "x-cma-read-admission",
+        "connection",
+        "transfer-encoding",
+        "keep-alive",
+        "upgrade",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "trailer",
+    ] {
+        assert!(!visible_read_field(field));
+    }
+    assert!(visible_read_field("set-cookie"));
+    assert!(head_limit(0));
+    assert!(head_limit(65536));
+    assert!(!head_limit(65537));
+    assert!(!record_limit(0));
+    assert!(record_limit(1));
+    assert!(record_limit(65536));
+    assert!(!record_limit(65537));
+    assert!(!head_status(100));
+    assert!(!head_status(199));
+    assert!(head_status(200));
+    assert!(head_status(503));
+    assert!(peer_head(503, 0, None));
+    assert!(peer_head(200, 1, Some("1")));
+    assert!(!peer_head(201, 1, Some("1")));
+    assert!(!peer_head(200, 2, Some("1")));
+    assert!(event_mime(200, Some("text/event-stream")));
+    assert!(!event_mime(400, Some("text/event-stream")));
+    assert!(!event_mime(200, Some("text/event-streamx")));
+    assert!(observation_route(
+        "",
+        "api",
+        "v1",
+        "agui",
+        Some("events"),
+        None
+    ));
+    assert!(observation_route(
+        "",
+        "api",
+        "v2",
+        "responses",
+        Some(""),
+        Some("events")
+    ));
+    assert!(observation_route(
+        "",
+        "api",
+        "v2",
+        "agents",
+        Some("a"),
+        Some("responses")
+    ));
+    assert!(!observation_route(
+        "",
+        "api",
+        "v2",
+        "agents",
+        Some("a"),
+        Some("events")
+    ));
+    assert!(!observation_route(
+        "",
+        "api",
+        "v2",
+        "responses",
+        Some("r"),
+        Some("a/events")
+    ));
+    assert!(!observation_route(
+        "",
+        "api",
+        "v2",
+        "responses",
+        Some(""),
+        None
+    ));
+    assert_eq!(telemetry_contract("v1", "agui", "responses"), "agui");
+    assert_eq!(telemetry_contract("v2", "agui", "responses"), "responses");
+    assert_eq!(record_chunk(3, 4), 3);
+    assert_eq!(record_chunk(10, 4), 4);
+    assert_eq!(record_chunk(usize::MAX, usize::MAX), usize::MAX);
+}

@@ -1,6 +1,112 @@
 //! Peer-only admission envelope. Its HTTP headers acknowledge capacity and
 //! custody; its bounded first record carries the eventual public response head.
 //! The public caller never sees the envelope or a premature successful status.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("observation_admission_spec.rs");
+
+// Rule — Only one version field with the single byte 1 negotiates the private read envelope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures negotiated_read_rule(count, version, result)))]
+pub fn negotiated_read(count: usize, version: Option<&str>) -> bool {
+    count == 1 && matches!(version, Some(value) if value == "1")
+}
+
+// Rule — The public head excludes the peer envelope and all seven transport fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visible_read_field_rule(name, result)))]
+pub fn visible_read_field(name: &str) -> bool {
+    name != "x-cma-read-admission"
+        && name != "connection"
+        && name != "transfer-encoding"
+        && name != "keep-alive"
+        && name != "upgrade"
+        && name != "proxy-authenticate"
+        && name != "proxy-authorization"
+        && name != "trailer"
+}
+
+// Rule — Raw and encoded public metadata each fit in 64 KiB including the exact ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures head_limit_rule(length, result)))]
+pub fn head_limit(length: usize) -> bool {
+    length <= 65536
+}
+
+// Rule — Reject an empty or oversized envelope before allocating its first record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_limit_rule(length, result)))]
+pub fn record_limit(length: usize) -> bool {
+    length != 0 && head_limit(length)
+}
+
+// Rule — A valid HTTP status in the informational class cannot terminate a public response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures head_status_rule(status, result)))]
+pub fn head_status(status: u16) -> bool {
+    status < 100 || status >= 200
+}
+
+// Rule — Missing negotiation uses the legacy public reply. Any negotiated reply needs HTTP 200 and a single supported version.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_head_rule(status, count, version, result)))]
+pub fn peer_head(status: u16, count: usize, version: Option<&str>) -> bool {
+    count == 0 || (status == 200 && negotiated_read(count, version))
+}
+
+// Rule — Only successful responses with the normalized event stream media type participate in drain and telemetry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures event_mime_rule(status, media, result)))]
+pub fn event_mime(status: u16, media: Option<&str>) -> bool {
+    status >= 200 && status < 300 && matches!(media, Some(value) if value == "text/event-stream")
+}
+
+// Rule — An absolute API path uses either one of two AGUI operations or the v2 collection and exact child endpoints.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_route_rule(first, root, version, collection, component, suffix, result)))]
+pub fn observation_route(
+    first: &str,
+    root: &str,
+    version: &str,
+    collection: &str,
+    component: Option<&str>,
+    suffix: Option<&str>,
+) -> bool {
+    if !first.is_empty() || root != "api" {
+        return false;
+    }
+    if version == "v1" {
+        return collection == "agui"
+            && suffix.is_none()
+            && matches!(component, Some(value) if value == "events" || value == "run");
+    }
+    if version != "v2" {
+        return false;
+    }
+    match suffix {
+        None => collection == "responses" && component.is_none(),
+        Some(operation) => {
+            component.is_some()
+                && ((collection == "responses" && operation == "events")
+                    || (collection == "agents" && operation == "responses"))
+        }
+    }
+}
+
+// Rule — Consume exactly the available prefix needed for the record and leave all subsequent body bytes pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_chunk_rule(pending, needed, result)))]
+pub fn record_chunk(pending: usize, needed: usize) -> usize {
+    if pending <= needed {
+        pending
+    } else {
+        needed
+    }
+}
+
+// Rule — The v1 event and run routes use the AGUI contract. All admitted v2 streams use the Responses contract.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures telemetry_contract_rule(version, agui, responses, result)))]
+pub fn telemetry_contract<T>(version: &str, agui: T, responses: T) -> T {
+    if version == "v1" {
+        agui
+    } else {
+        responses
+    }
+}
+
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
@@ -9,8 +115,9 @@ use axum::{
 use futures_util::{stream, Stream, StreamExt, TryStreamExt};
 use std::{future::Future, io};
 
-pub(super) const HEADER: &str = "x-cma-read-admission";
-pub(super) const VERSION: &str = "1";
+pub const HEADER: &str = "x-cma-read-admission";
+pub const VERSION: &str = "1";
+#[cfg(test)]
 const MAX_HEAD: usize = 64 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20,33 +127,22 @@ struct Head {
     headers: Vec<(String, Vec<u8>)>,
 }
 
-pub(super) fn requested(headers: &HeaderMap) -> bool {
-    headers.get_all(HEADER).iter().count() == 1
-        && headers.get(HEADER).is_some_and(|value| value == VERSION)
-}
-
-fn public_header(name: &str) -> bool {
-    !matches!(
-        name,
-        HEADER
-            | "connection"
-            | "transfer-encoding"
-            | "keep-alive"
-            | "upgrade"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "trailer"
+// formal: core — Project the duplicate count and first value. | observation_admission::negotiated_read
+pub fn requested(headers: &HeaderMap) -> bool {
+    negotiated_read(
+        headers.get_all(HEADER).iter().count(),
+        headers.get(HEADER).and_then(|value| value.to_str().ok()),
     )
 }
 
+// formal: core — Charge the full header set before filtering and the final JSON bytes before framing. | observation_admission::head_limit
 fn encode(response: &Response) -> Result<Bytes, io::Error> {
-    if response
+    let size = response
         .headers()
         .iter()
         .map(|(name, value)| name.as_str().len() + value.len())
-        .sum::<usize>()
-        > MAX_HEAD
-    {
+        .sum::<usize>();
+    if !head_limit(size) {
         return Err(io::Error::other("read relay head exceeds bound"));
     }
     let head = serde_json::to_vec(&Head {
@@ -54,11 +150,11 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
         headers: response
             .headers()
             .iter()
-            .filter(|(name, _)| public_header(name.as_str()))
+            .filter(|(name, _)| visible_read_field(name.as_str()))
             .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
             .collect(),
     })?;
-    if head.len() > MAX_HEAD {
+    if !head_limit(head.len()) {
         return Err(io::Error::other("read relay head exceeds bound"));
     }
     let mut record = Vec::with_capacity(4 + head.len());
@@ -67,10 +163,13 @@ fn encode(response: &Response) -> Result<Bytes, io::Error> {
     Ok(record.into())
 }
 
-pub(super) fn acknowledge(response: impl Future<Output = Response> + Send + 'static) -> Response {
+// formal: core — Keep the response future in the stream and apply drain only after the event head. | observation_admission::event_mime
+pub fn acknowledge(
+    drain: Option<tokio::sync::watch::Receiver<bool>>,
+    response: impl Future<Output = Response> + Send + 'static,
+) -> Response {
     // No detached task or prefetch queue. Dropping the peer body cancels cold
     // reconstruction and releases the enclosing relay permit and body budget.
-    let drain = layer1_public::request_custody::drain();
     let body = stream::once(async move {
         let response = response.await;
         let head = encode(&response)?;
@@ -100,6 +199,7 @@ pub(super) fn acknowledge(response: impl Future<Output = Response> + Send + 'sta
     response
 }
 
+// formal: core — Read stream chunks into exactly one record without discarding the pending tail. | observation_admission::record_chunk
 async fn take<S, E>(stream: &mut S, pending: &mut Bytes, length: usize) -> Result<Vec<u8>, ()>
 where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
@@ -109,12 +209,13 @@ where
         if pending.is_empty() {
             *pending = stream.next().await.ok_or(())?.map_err(|_| ())?;
         }
-        let count = pending.len().min(length - bytes.len());
+        let count = record_chunk(pending.len(), length - bytes.len());
         bytes.extend_from_slice(&pending.split_to(count));
     }
     Ok(bytes)
 }
 
+// formal: core — Decode the bounded JSON with serde_json, validate the HTTP status and append public fields in order. | observation_admission::record_limit
 async fn decode<S, E>(mut stream: S) -> Result<Response, ()>
 where
     S: Stream<Item = Result<Bytes, E>> + Send + Unpin + 'static,
@@ -123,20 +224,20 @@ where
     let mut pending = Bytes::new();
     let length = take(&mut stream, &mut pending, 4).await?;
     let length = u32::from_be_bytes(length.try_into().map_err(|_| ())?) as usize;
-    if length == 0 || length > MAX_HEAD {
+    if !record_limit(length) {
         return Err(());
     }
     let head: Head =
         serde_json::from_slice(&take(&mut stream, &mut pending, length).await?).map_err(|_| ())?;
     let status = StatusCode::from_u16(head.status).map_err(|_| ())?;
-    if status.is_informational() {
+    if !head_status(status.as_u16()) {
         return Err(());
     }
     let mut headers = HeaderMap::new();
     for (name, value) in head.headers {
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| ())?;
         let value = HeaderValue::from_bytes(&value).map_err(|_| ())?;
-        if public_header(name.as_str()) {
+        if visible_read_field(name.as_str()) {
             headers.append(name, value);
         }
     }
@@ -147,59 +248,66 @@ where
     Ok(response)
 }
 
-pub(super) async fn response_for_path(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContractKind {
+    Agui,
+    ResponsesV2,
+}
+
+// formal: no decision — Decode the peer response before attaching its public telemetry.
+pub async fn response_for_path<T: Clone + Send + Sync + 'static>(
     peer_response: reqwest::Response,
     path: &str,
+    contract: impl FnOnce(ContractKind) -> T,
 ) -> Result<Response, ()> {
     response(peer_response)
         .await
-        .map(|decoded| attach_contract(decoded, path))
+        .map(|decoded| attach_contract(decoded, path, contract))
 }
 
+// formal: core — Decode the media type with the HTTP library and pass its first token and literal status. | observation_admission::event_mime
 fn is_event_stream(response: &Response) -> bool {
-    response.status().is_success()
-        && response
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(';')
-                    .next()
-                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/event-stream"))
-            })
+    let media = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(|kind| kind.trim().to_ascii_lowercase());
+    event_mime(response.status().as_u16(), media.as_deref())
 }
 
-fn attach_contract(mut response: Response, path: &str) -> Response {
-    use layer1_public::stream_telemetry::{Contract, ContractKind};
+// formal: core — Retain the literal path segments, including empty and extra segments, when binding telemetry. | observation_admission::observation_route
+fn attach_contract<T: Clone + Send + Sync + 'static>(
+    mut response: Response,
+    path: &str,
+    contract: impl FnOnce(ContractKind) -> T,
+) -> Response {
     if !is_event_stream(&response) {
         return response;
     }
-    let kind = if matches!(path, "/api/v1/agui/events" | "/api/v1/agui/run") {
-        Some(ContractKind::Agui)
-    } else if path == "/api/v2/responses"
-        || path
-            .strip_prefix("/api/v2/responses/")
-            .is_some_and(|tail| tail.ends_with("/events") && tail.split('/').count() == 2)
-        || path
-            .strip_prefix("/api/v2/agents/")
-            .is_some_and(|tail| tail.ends_with("/responses") && tail.split('/').count() == 2)
-    {
-        Some(ContractKind::ResponsesV2)
-    } else {
-        None
-    };
-    if let Some(kind) = kind {
-        response.extensions_mut().insert(Contract::new(kind));
+    let mut parts = path.splitn(6, '/');
+    let first = parts.next().unwrap_or_default();
+    let root = parts.next().unwrap_or_default();
+    let version = parts.next().unwrap_or_default();
+    let collection = parts.next().unwrap_or_default();
+    if observation_route(first, root, version, collection, parts.next(), parts.next()) {
+        let kind = telemetry_contract(version, ContractKind::Agui, ContractKind::ResponsesV2);
+        response.extensions_mut().insert(contract(kind));
     }
     response
 }
 
-pub(super) async fn response(response: reqwest::Response) -> Result<Response, ()> {
-    if response.headers().contains_key(HEADER) {
-        if response.status() != StatusCode::OK || !requested(response.headers()) {
-            return Err(());
-        }
+// formal: core — Negotiate only the versioned owner reply, retaining the unframed legacy stream otherwise. | observation_admission::peer_head
+pub async fn response(response: reqwest::Response) -> Result<Response, ()> {
+    let count = response.headers().get_all(HEADER).iter().count();
+    let version = response
+        .headers()
+        .get(HEADER)
+        .and_then(|value| value.to_str().ok());
+    if !peer_head(response.status().as_u16(), count, version) {
+        return Err(());
+    }
+    if count != 0 {
         return decode(response.bytes_stream()).await;
     }
     // Older peers do not negotiate the envelope. Preserve their exact public
@@ -209,7 +317,7 @@ pub(super) async fn response(response: reqwest::Response) -> Result<Response, ()
     let mut response = Response::new(Body::from_stream(response.bytes_stream()));
     *response.status_mut() = status;
     for (name, value) in &headers {
-        if public_header(name.as_str()) {
+        if visible_read_field(name.as_str()) {
             response.headers_mut().append(name, value.clone());
         }
     }

@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -102,3 +102,3 @@
+ pub fn telemetry_contract<T>(version: &str, agui: T, responses: T) -> T {
+-    if version == "v1" {
++    if version != "v1" {
+         agui

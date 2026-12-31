@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn record_limit_rule(length: usize, result: bool) -> bool {
+-    result <==> (1 <= length <= 65536)
++    result ==> (1 <= length <= 65536)
+ }

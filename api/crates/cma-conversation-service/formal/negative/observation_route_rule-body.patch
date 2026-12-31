@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    if !first.is_empty() || root != "api" {
++    if !first.is_empty() || root == "api" {
+         return false;

@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -55,3 +55,3 @@
+ pub fn event_mime(status: u16, media: Option<&str>) -> bool {
+-    status >= 200 && status < 300 && matches!(media, Some(value) if value == "text/event-stream")
++    status > 200 && status < 300 && matches!(media, Some(value) if value == "text/event-stream")
+ }

@@ -24,6 +24,8 @@ pub mod handoff_recovery;
 pub mod ingress;
 pub mod media_continuations;
 #[doc(hidden)]
+pub mod observation_admission;
+#[doc(hidden)]
 pub mod observation_control;
 #[doc(hidden)]
 pub mod ownership;

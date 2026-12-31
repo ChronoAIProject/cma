@@ -1,0 +1,7 @@
+--- a/src/observation_admission.rs
++++ b/src/observation_admission.rs
+@@ -37,3 +37,3 @@
+ pub fn record_limit(length: usize) -> bool {
+-    length != 0 && head_limit(length)
++    length == 0 && head_limit(length)
+ }

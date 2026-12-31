@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn telemetry_contract_rule<T>(version: &str, agui: T, responses: T, result: T) -> bool {
+-    (version@ == "v1"@ ==> result == agui) && (version@ != "v1"@ ==> result == responses)
++    (version@ == "v1"@ ==> result == agui) && (version@ != "v1"@ ==> true)
+ }

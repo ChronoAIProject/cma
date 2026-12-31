@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn observation_route_rule(first: &str, root: &str, version: &str, collection: &str, component: Option<&str>, suffix: Option<&str>, result: bool) -> bool {
+-    result <==> (first@.len() == 0 && root@ == "api"@ && (
++    result ==> (first@.len() == 0 && root@ == "api"@ && (
+         (version@ == "v1"@ && collection@ == "agui"@ && component is Some && suffix is None

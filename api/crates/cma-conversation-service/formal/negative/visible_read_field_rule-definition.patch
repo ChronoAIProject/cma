@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn visible_read_field_rule(name: &str, result: bool) -> bool {
+-    result <==> (!(name@ == "x-cma-read-admission"@
++    result ==> (!(name@ == "x-cma-read-admission"@
+         || name@ == "connection"@

@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn record_chunk_rule(pending: usize, needed: usize, result: usize) -> bool {
+-    result <= needed && result <= pending && (result == needed || result == pending)
++    result <= needed && result <= pending && (result <= needed || result == pending)
+ }

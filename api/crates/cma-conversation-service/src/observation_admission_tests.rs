@@ -38,22 +38,16 @@ async fn peer_stream_stops_on_drain_without_cancelling_admission_or_a_refusal() 
     for streaming in [true, false] {
         let (drain, receiver) = watch::channel(false);
         let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
-        let envelope = layer1_public::request_custody::scope_with_drain(
-            Arc::new(permit),
-            receiver,
-            async move {
-                acknowledge(async move {
-                    if !streaming {
-                        return public_response();
-                    }
-                    Response::builder()
-                        .header("content-type", "text/event-stream; charset=utf-8")
-                        .body(Body::from_stream(stream::pending::<io::Result<Bytes>>()))
-                        .unwrap()
-                })
-            },
-        )
-        .await;
+        let envelope = acknowledge(Some(receiver), async move {
+            let _permit = permit;
+            if !streaming {
+                return public_response();
+            }
+            Response::builder()
+                .header("content-type", "text/event-stream; charset=utf-8")
+                .body(Body::from_stream(stream::pending::<io::Result<Bytes>>()))
+                .unwrap()
+        });
         if !streaming {
             drain.send_replace(true);
         }
@@ -90,7 +84,7 @@ async fn admission_headers_arrive_before_handler_and_preserve_its_refusal() {
                 let ready = ready.clone();
                 let release = release.clone();
                 async move {
-                    acknowledge(async move {
+                    acknowledge(None, async move {
                         ready.notify_one();
                         release.notified().await;
                         public_response()
@@ -120,7 +114,7 @@ async fn admission_headers_arrive_before_handler_and_preserve_its_refusal() {
 #[tokio::test]
 async fn envelope_handles_split_and_coalesced_head_without_changing_public_bytes() {
     let encoded = to_bytes(
-        acknowledge(async { public_response() }).into_body(),
+        acknowledge(None, async { public_response() }).into_body(),
         MAX_HEAD,
     )
     .await
@@ -137,7 +131,7 @@ async fn envelope_handles_split_and_coalesced_head_without_changing_public_bytes
 #[tokio::test]
 async fn dropping_unfinished_reconstruction_cancels_it_without_background_work() {
     let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
-    let response = acknowledge(async move {
+    let response = acknowledge(None, async move {
         let _sender = sender;
         std::future::pending::<Response>().await
     });
@@ -226,11 +220,10 @@ fn negotiation_requires_one_supported_version() {
 
 #[tokio::test]
 async fn peer_forwarded_sse_reattaches_stream_telemetry_contract() {
-    use layer1_public::stream_telemetry::{Contract, ContractKind};
     let app = Router::new().route(
         "/sse",
         get(|| async {
-            acknowledge(async {
+            acknowledge(None, async {
                 let mut res = Response::new(Body::from("data: ok\n\n"));
                 res.headers_mut().insert(
                     "content-type",
@@ -245,22 +238,25 @@ async fn peer_forwarded_sse_reattaches_stream_telemetry_contract() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     for (path, expected) in [
-        ("/api/v1/agui/events", Some(ContractKind::Agui.label())),
+        ("/api/v1/agui/events", Some(ContractKind::Agui)),
         (
             "/api/v2/responses/resp_1/events",
-            Some(ContractKind::ResponsesV2.label()),
+            Some(ContractKind::ResponsesV2),
         ),
         ("/api/v2/agents/agt_1/events", None),
     ] {
         let peer = client.get(&url).send().await.unwrap();
-        let decoded = response_for_path(peer, path).await.unwrap();
-        let observed = decoded
-            .extensions()
-            .get::<Contract>()
-            .map(|contract| contract.kind().label());
+        let decoded = response_for_path(peer, path, std::convert::identity)
+            .await
+            .unwrap();
+        let observed = decoded.extensions().get::<ContractKind>().copied();
         assert_eq!(observed, expected, "{path}");
     }
-    let non_sse = attach_contract(public_response(), "/api/v1/agui/events");
-    assert!(non_sse.extensions().get::<Contract>().is_none());
+    let non_sse = attach_contract(
+        public_response(),
+        "/api/v1/agui/events",
+        std::convert::identity,
+    );
+    assert!(non_sse.extensions().get::<ContractKind>().is_none());
     server.abort();
 }

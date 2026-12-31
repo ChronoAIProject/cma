@@ -1,0 +1,7 @@
+--- a/src/observation_admission_spec.rs
++++ b/src/observation_admission_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn head_limit_rule(length: usize, result: bool) -> bool {
+-    result <==> (length < 65537)
++    length > 0 ==> (result <==> (length < 65537))
+ }
