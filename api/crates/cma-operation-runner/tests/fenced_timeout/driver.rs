@@ -1,13 +1,13 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
-    require_startup_open_pin, retry_wake_ms,
-    startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
-    startup_purge_target, startup_receipt_to_attach, startup_receipt_to_record,
+    require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
+    startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_receipt_to_attach,
+    startup_receipt_to_record,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
-    StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
-    TimeoutError, TimeoutPersistence,
+    StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupPurgeAction,
+    StartupPurgeCustody, StartupPurgeReservation, TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
@@ -39,8 +39,24 @@ fn startup_purge_preserves_target_and_refusal_order() {
         slot: "saved-slot".into(),
         authority_fence: 41,
     };
-    assert_eq!(startup_purge_target(&slot), Some(("saved-slot", 41)));
-    assert_eq!(startup_purge_target(&operation().quiescence_target), None);
+    assert_eq!(
+        startup_agent_slot(&slot),
+        Some(StartupAgentSlot {
+            runtime_id: "runtime",
+            boot_id: "boot",
+            slot: "saved-slot",
+            authority_fence: 41,
+        })
+    );
+    assert_eq!(startup_agent_slot(&operation().quiescence_target), None);
+    assert_eq!(
+        startup_agent_slot(&QuiescenceTarget::RetainedRuntime {
+            runtime_id: "runtime".into(),
+            boot_id: "boot".into(),
+            home_identity: "home".into(),
+        }),
+        None
+    );
     assert!(matches!(
         startup_purge_reservation(None::<u8>, false),
         StartupPurgeReservation::Superseded

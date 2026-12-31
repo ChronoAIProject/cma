@@ -1,8 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_notice_action, startup_purge_action, startup_purge_custody, startup_purge_reservation,
-    startup_purge_target, startup_worktree_rollback_evidence, QuiescenceTarget as StartupPurgeTarget,
+    startup_agent_slot, startup_notice_action, startup_purge_action, startup_purge_custody,
+    startup_purge_reservation, startup_worktree_rollback_evidence, QuiescenceTarget as StartupSlotTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal, StartupOpenPinRefusal,
@@ -14,9 +14,21 @@ use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
 
 verus! {
 
-pub fn check_startup_purge_target(target: &StartupPurgeTarget) {
-    let result = startup_purge_target(target);
-    assert(target matches StartupPurgeTarget::AgentSlot { slot, authority_fence, .. } ==> result matches Some((saved_slot, saved_fence)) && saved_slot@ == slot@ && saved_fence == *authority_fence); // checks startup_purge_target_result with check_startup_purge_target in fenced_timeout::driver::startup_purge_preserves_target_and_refusal_order
+pub fn check_startup_agent_slot(target: &StartupSlotTarget) {
+    let result = startup_agent_slot(target);
+    let ghost same_identity = target matches StartupSlotTarget::AgentSlot { runtime_id, boot_id, slot, authority_fence }
+        ==> result matches Some(pinned) && pinned.runtime_id@ == runtime_id@
+            && pinned.boot_id@ == boot_id@ && pinned.slot@ == slot@
+            && pinned.authority_fence == *authority_fence;
+    let concrete = StartupSlotTarget::AgentSlot {
+        runtime_id: String::new(), boot_id: String::new(), slot: String::new(), authority_fence: 97,
+    };
+    let selected = startup_agent_slot(&concrete);
+    let allocation = StartupSlotTarget::Allocation {
+        allocation_id: String::new(), claim: None, controller: None,
+    };
+    let refused = startup_agent_slot(&allocation);
+    assert(same_identity && (selected matches Some(fields) && fields.authority_fence == 97) && refused is None); // checks startup_agent_slot_result with check_startup_agent_slot in fenced_timeout::driver::startup_purge_preserves_target_and_refusal_order
     assert(result is None <==> !(target is AgentSlot));
 }
 

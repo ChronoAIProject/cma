@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::{
-    require_startup_open_material, require_startup_open_pin, startup_notice_action,
-    startup_notice_reply_matches,
-    startup_open_ready_from_response, startup_open_route, StartupNoticeAction,
-    StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupOpenRoute,
+    require_startup_open_material, require_startup_open_pin, startup_agent_slot,
+    startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
+    startup_open_route, StartupAgentSlot, StartupNoticeAction, StartupOpenMaterialRefusal,
+    StartupOpenPinRefusal, StartupOpenRoute,
 };
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
@@ -20,7 +20,7 @@ use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
     ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker,
-    OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
+    OpExecPhase, PhaseBError, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
 use crate::sandbox::agent_worker::{
@@ -82,15 +82,8 @@ impl AgentOperationClaim {
         persistence: &dyn StartupAttemptPersistence,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<VerifiedAgentOpen, AgentOpenError> {
-        let QuiescenceTarget::AgentSlot {
-            slot,
-            authority_fence,
-            boot_id,
-            ..
-        } = &self.context.quiescence_target
-        else {
-            return Err(PhaseBError::Fatal.into());
-        };
+        let StartupAgentSlot { slot, authority_fence, boot_id, .. } =
+            startup_agent_slot(&self.context.quiescence_target).ok_or(PhaseBError::Fatal)?;
         let material = require_startup_open_material(persistence.open_material().await)
             .map_err(|refusal| match refusal {
                 StartupOpenMaterialRefusal::StaleFence => AgentOpenError::StaleFence,
@@ -112,11 +105,11 @@ impl AgentOperationClaim {
                 sandbox_id: self.context.sandbox_id.to_string(),
                 generation: self.context.runtime_generation,
                 home_identity: self.home_identity.clone(),
-                boot_id: boot_id.clone(),
+                boot_id: boot_id.to_owned(),
             },
             workspace_id: Some(self.workspace_id.to_string()),
         };
-        if !self.matches_provenance(&provenance, *authority_fence) {
+        if !self.matches_provenance(&provenance, authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
@@ -243,7 +236,7 @@ impl AgentOperationClaim {
         timing.completed("open_intent");
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
-        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
+        let request = OpenAgentCompleteRequest::new_v4(authority_fence, payload, provenance);
         let open_permits = worker.acquire_open_permits(&self.context.sandbox_id).await;
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
@@ -256,7 +249,7 @@ impl AgentOperationClaim {
         let direct_reply = if matches!(route, StartupOpenRoute::TryDirect) {
             self.try_direct_open(
                 worker,
-                (startup, boot_id.as_str()),
+                (startup, boot_id),
                 (&request, options.clone()),
                 &mut timing,
                 scope_is_current,
@@ -281,7 +274,7 @@ impl AgentOperationClaim {
             let opening = open_agent_once(adapter, &runtime, &request, options);
             if matches!(route, StartupOpenRoute::InspectWithNotice) {
                 let notice = ReadOpenAgentNoticeRequest::new_v4(
-                    *authority_fence,
+                    authority_fence,
                     ReadOpenAgentNoticePayload {
                         rt_op_id: request.request.rt_op_id.clone(),
                         slot: request.request.resources.agent_id.clone(),

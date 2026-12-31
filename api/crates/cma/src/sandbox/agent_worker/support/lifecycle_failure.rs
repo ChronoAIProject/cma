@@ -1,13 +1,13 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use cma_operation_runner::fenced_timeout::{
-    startup_purge_custody, startup_purge_reservation, startup_purge_target, StartupPurgeCustody,
-    StartupPurgeReservation,
+    startup_agent_slot, startup_purge_custody, startup_purge_reservation, StartupAgentSlot,
+    StartupPurgeCustody, StartupPurgeReservation,
 };
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
-    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    QuiescenceProof, RollbackCause, TimeoutPersistence,
     START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
@@ -353,8 +353,8 @@ impl AgentOperationClaim {
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Confirmed<StartupRollbackProof>>, ExecError> {
-        let (slot, authority_fence) = startup_purge_target(&rollback.quiescence_target)
-            .ok_or(ExecError::MismatchedProof)?;
+        let StartupAgentSlot { slot, authority_fence, .. } =
+            startup_agent_slot(&rollback.quiescence_target).ok_or(ExecError::MismatchedProof)?;
         if !scope_is_current() {
             return Ok(Some(Confirmed::Superseded));
         }
@@ -449,14 +449,8 @@ impl AgentOperationClaim {
         request: &PurgeAgentSlotRequest,
         reply: PurgeAgentSlotResponse,
     ) -> Result<QuiescenceProof, ExecError> {
-        let QuiescenceTarget::AgentSlot {
-            runtime_id,
-            boot_id,
-            ..
-        } = &rollback.quiescence_target
-        else {
-            return Err(ExecError::MismatchedProof);
-        };
+        let StartupAgentSlot { runtime_id, boot_id, .. } =
+            startup_agent_slot(&rollback.quiescence_target).ok_or(ExecError::MismatchedProof)?;
         if !reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence()) {
             return Err(ExecError::MismatchedProof);
         }
@@ -469,8 +463,8 @@ impl AgentOperationClaim {
                     owner_member: rollback.lease.owner_member.clone(),
                     owner_epoch: rollback.owner_epoch,
                 },
-                runtime_id: runtime_id.clone(),
-                boot_id: boot_id.clone(),
+                runtime_id: runtime_id.to_owned(),
+                boot_id: boot_id.to_owned(),
                 slot: reply.receipt.slot.0,
                 authority_fence: reply.authority_fence,
                 surviving_processes: 0,

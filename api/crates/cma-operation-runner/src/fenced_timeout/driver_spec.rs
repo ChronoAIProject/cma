@@ -155,12 +155,14 @@ pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, actio
     &&& (confirmation is Superseded ==> action is Superseded)
 }
 
-pub open spec fn startup_purge_target_result(
-    target: &QuiescenceTarget, result: Option<(&str, u64)>,
+pub open spec fn startup_agent_slot_result(
+    target: &QuiescenceTarget, result: Option<StartupAgentSlot<'_>>,
 ) -> bool {
     &&& (result is Some <==> target is AgentSlot)
-    &&& (target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
-        ==> result matches Some((name, fence)) && name@ == slot@ && fence == *authority_fence)
+    &&& (target matches QuiescenceTarget::AgentSlot { runtime_id, boot_id, slot, authority_fence }
+        ==> result matches Some(pinned) && pinned.runtime_id@ == runtime_id@
+            && pinned.boot_id@ == boot_id@ && pinned.slot@ == slot@
+            && pinned.authority_fence == *authority_fence)
 }
 
 pub open spec fn startup_purge_reservation_result<Plan>(

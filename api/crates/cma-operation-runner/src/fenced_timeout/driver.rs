@@ -372,13 +372,28 @@ pub fn startup_notice_action(confirmation: Confirmed<()>) -> StartupNoticeAction
     }
 }
 
-/// Rule — Only the pinned Agent slot supplies a slot name and its original fence for startup rollback.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_purge_target_result(target, result)))]
-pub fn startup_purge_target(target: &QuiescenceTarget) -> Option<(&str, u64)> {
+/// Runtime identity and authority pinned to the numbered Agent-slot effect.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StartupAgentSlot<'a> {
+    pub runtime_id: &'a str,
+    pub boot_id: &'a str,
+    pub slot: &'a str,
+    pub authority_fence: u64,
+}
+
+/// Rule — Only an Agent-slot target exposes its exact pinned runtime, boot, slot and fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_agent_slot_result(target, result)))]
+pub fn startup_agent_slot(target: &QuiescenceTarget) -> Option<StartupAgentSlot<'_>> {
     match target {
-        QuiescenceTarget::AgentSlot { slot, authority_fence, .. } => {
-            Some((slot.as_str(), *authority_fence))
-        }
+        QuiescenceTarget::AgentSlot {
+            runtime_id, boot_id, slot, authority_fence,
+        } => Some(StartupAgentSlot {
+            runtime_id: runtime_id.as_str(),
+            boot_id: boot_id.as_str(),
+            slot: slot.as_str(),
+            authority_fence: *authority_fence,
+        }),
         _ => None,
     }
 }

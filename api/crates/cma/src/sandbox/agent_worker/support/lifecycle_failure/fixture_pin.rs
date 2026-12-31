@@ -2,6 +2,7 @@ use layer2_core::agent_ownership::execution_authority;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 
 use super::*;
+use cma_operation_runner::fenced_timeout::QuiescenceTarget;
 
 impl AgentStartupWrites {
     pub(crate) async fn pin_fixture_startup_open(
