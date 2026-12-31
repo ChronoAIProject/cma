@@ -160,7 +160,7 @@ impl Fixture {
     }
 }
 
-const LINEAGE: LineageReaders = LineageReaders {
+pub(super) const LINEAGE: LineageReaders = LineageReaders {
     agent: <AgentRows as ReadPort>::read_agent,
     sandbox: READERS.sandbox,
 };
@@ -197,7 +197,7 @@ fn settle_budget<'a>(
     Box::pin(async { written.await.map_err(TransactionLogError::Driver) })
 }
 
-fn append_event<'a>(
+pub(super) fn append_event<'a>(
     store: &'a HistoryLog,
     (sandbox, at): (&'a SandboxId, &'a str),
     kind: SandboxEventKind,
@@ -219,7 +219,7 @@ fn append_event<'a>(
     })
 }
 
-fn fence_effect<'a>(
+pub(super) fn fence_effect<'a>(
     store: &'a HistoryLog,
     agent: &'a AgentId,
     session: &'a mut ClientSession,
@@ -240,16 +240,21 @@ fn step(command: &Document) -> String {
     format!("{name} {}", rows.as_str().unwrap_or_default())
 }
 
-fn steps(sent: &[Document]) -> Vec<String> {
+pub(super) fn steps(sent: &[Document]) -> Vec<String> {
     sent.iter().map(step).collect()
 }
 
 /// The answer of the test to one command: its name, how many came before it, and the reply.
-type Own = Option<(&'static str, usize, Document)>;
+pub(super) type Own = Option<(&'static str, usize, Document)>;
 
-/// A peer with this lineage and this log that answers one command by itself.
+/// A peer with this lineage and the last entry of this log.
 async fn peer(fixture: &Fixture, lineage: [Document; 4], own: Own) -> Peer {
     let tail = log_document(fixture.history.last().unwrap()).unwrap();
+    lineage_peer(lineage, tail, own).await
+}
+
+/// A peer with this lineage and this last entry that answers one command by itself.
+pub(super) async fn lineage_peer(lineage: [Document; 4], tail: Document, own: Own) -> Peer {
     let seen = AtomicUsize::new(0);
     Peer::start(move |command| {
         let name = step(command);
@@ -296,7 +301,7 @@ async fn settle(fixture: &Fixture, lineage: [Document; 4], own: Own) -> (Settled
 }
 
 /// The filter and the change of the one update of a command.
-fn update(command: &Document) -> (&Document, &Document) {
+pub(super) fn update(command: &Document) -> (&Document, &Document) {
     let update = &command.get_array("updates").unwrap()[0];
     let update = update.as_document().unwrap();
     (
@@ -305,21 +310,21 @@ fn update(command: &Document) -> (&Document, &Document) {
     )
 }
 
-fn inserted(command: &Document) -> &Document {
+pub(super) fn inserted(command: &Document) -> &Document {
     let rows = command.get_array("documents").unwrap();
     assert_eq!(rows.len(), 1);
     rows[0].as_document().unwrap()
 }
 
-fn missed() -> Document {
+pub(super) fn missed() -> Document {
     doc! {"ok": 1, "n": 0, "nModified": 0}
 }
 
-fn refused(text: &str) -> Document {
+pub(super) fn refused(text: &str) -> Document {
     doc! {"ok": 0, "code": 13_i32, "codeName": "Fixture", "errmsg": text}
 }
 
-fn conflict<T>(result: Result<T, SandboxStoreError>) -> bool {
+pub(super) fn conflict<T>(result: Result<T, SandboxStoreError>) -> bool {
     matches!(result, Err(SandboxStoreError::Conflict))
 }
 

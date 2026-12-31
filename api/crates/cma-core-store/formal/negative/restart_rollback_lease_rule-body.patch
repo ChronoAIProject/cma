@@ -1,0 +1,8 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -127,3 +127,4 @@
+         TransitionOutcome::Applied => Some(lease),
+-        TransitionOutcome::StaleFence | TransitionOutcome::Superseded => None,
++        TransitionOutcome::StaleFence => Some(lease),
++        TransitionOutcome::Superseded => None,
+     }

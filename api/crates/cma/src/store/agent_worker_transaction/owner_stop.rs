@@ -3,42 +3,19 @@ use super::{Agent, AgentWorkMutation, AgentWorkPublicationParents, ApplyError, S
 use crate::{
     sandbox::agent_process_proof::DurableAgentControlReceipt,
     store::{
-        agent_control_attempt::{stored, BodyError, Stage},
+        agent_control_attempt::{stored, Stage, APPEND_EVENT, FENCE_EFFECT},
         agent_control_lineage::{ControlSnapshot, READERS},
         agent_control_receipt::stop_parts,
         agent_control_transaction::restart_publication::settle_stop_budget,
-        sandbox_events::append_in_transaction,
         MongoSandboxStore,
     },
 };
 use cma_core_store::{
-    agent_worker_transaction::{
-        owner_stop::{self, AcknowledgedStop, FenceEffect, StopSteps},
-        startup_ready::AppendEvent,
-    },
+    agent_worker_transaction::owner_stop::{self, AcknowledgedStop, StopSteps},
     guarded::TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::{bson::Document, ClientSession};
-
-const APPEND_EVENT: AppendEvent<MongoSandboxStore> = |store, (sandbox, at), kind, session| {
-    Box::pin(append_in_transaction(
-        store,
-        session,
-        sandbox,
-        at.to_owned(),
-        kind,
-    ))
-};
-
-const FENCE_EFFECT: FenceEffect<MongoSandboxStore> = |store, agent, session| {
-    Box::pin(async move {
-        store
-            .fence_agent_effect_transaction(agent, session)
-            .await
-            .map_err(BodyError::from)
-    })
-};
 
 const STOP_STEPS: StopSteps<MongoSandboxStore> = StopSteps {
     readers: READERS,

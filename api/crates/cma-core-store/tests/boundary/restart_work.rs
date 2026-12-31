@@ -166,10 +166,10 @@ fn numbered_open_keeps_its_original_identity_after_the_receiver_cutover() {
     }
 }
 
-const STOPPED: &str = "2026-01-01T00:00:00Z";
+pub(super) const STOPPED: &str = "2026-01-01T00:00:00Z";
 
 /// A restarting Agent with its lease and the acceptance that it runs.
-fn restarting() -> (Agent, ActiveOpLease, AgentRestartAcceptance) {
+pub(super) fn restarting() -> (Agent, ActiveOpLease, AgentRestartAcceptance) {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Restarting;
     agent.requested_stop_reason = None;
@@ -224,7 +224,7 @@ fn restarting() -> (Agent, ActiveOpLease, AgentRestartAcceptance) {
     (agent, lease, accepted)
 }
 
-fn restart_row(lease: &ActiveOpLease, accepted: &AgentRestartAcceptance) -> Document {
+pub(super) fn restart_row(lease: &ActiveOpLease, accepted: &AgentRestartAcceptance) -> Document {
     let none = StoredControlReceipts {
         stop: None,
         delete: None,

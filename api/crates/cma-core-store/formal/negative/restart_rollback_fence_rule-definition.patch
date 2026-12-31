@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -28,3 +28,3 @@
+         Some(authority) => authority == fence + 1,
+-        None => fence == u64::MAX,
++        None => true,
+     }

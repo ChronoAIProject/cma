@@ -67,8 +67,9 @@ pub(super) async fn settle_restart_rollback(
     at: &str,
 ) -> Agent {
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-    use crate::store::agent_control_transaction::restart_publication::{
-        RESTART_ROLLBACK_RESERVATION, RESTART_ROLLBACK_STOP,
+    use cma_core_store::{
+        agent_control_transaction::restart_rollback::RESTART_ROLLBACK_RESERVATION,
+        agent_stop_evidence::RESTART_ROLLBACK_STOP,
     };
     use layer3_adapter::wire::v4::{
         MutationProvenance, RuntimeIdentity, StopAgentPayload, StopAgentReceipt,

@@ -1,6 +1,7 @@
 //! Transaction custody for scoped Agent control effects.
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use super::agent_ownership::FenceError;
+use super::sandbox_events::append_in_transaction;
 use super::sandbox_mongo::{
     commit_transaction, confirm_precommit_abort, is_transaction_write_conflict, CommitOutcome,
     TRANSACTION_ATTEMPTS,
@@ -19,6 +20,9 @@ use cma_core_store::agent_control_attempt::{
     Attempt,
 };
 pub(super) use cma_core_store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use cma_core_store::agent_worker_transaction::{
+    owner_stop::FenceEffect, startup_ready::AppendEvent,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, Authority, STORE_DEADLINE_MS};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -27,6 +31,28 @@ use layer2_core::AgentId;
 use mongodb::{error::Error, ClientSession};
 use std::time::Duration;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
+
+/// Append one event of a Sandbox in the session of a control.
+pub(super) const APPEND_EVENT: AppendEvent<MongoSandboxStore> =
+    |store, (sandbox, at), kind, session| {
+        Box::pin(append_in_transaction(
+            store,
+            session,
+            sandbox,
+            at.to_owned(),
+            kind,
+        ))
+    };
+
+/// Hold the ownership of the Agent before a control writes its effect.
+pub(super) const FENCE_EFFECT: FenceEffect<MongoSandboxStore> = |store, agent, session| {
+    Box::pin(async move {
+        store
+            .fence_agent_effect_transaction(agent, session)
+            .await
+            .map_err(BodyError::from)
+    })
+};
 
 impl From<FenceError> for BodyError {
     fn from(error: FenceError) -> Self {

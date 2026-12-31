@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -11,3 +11,3 @@
+     let live = ReservationGuard::LiveLease;
+-    plan == if !(operation is RestartAgent) {
++    cause is None || plan == if !(operation is RestartAgent) {
+         None::<ReservationPlan>

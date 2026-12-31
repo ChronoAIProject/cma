@@ -33,6 +33,7 @@ use mongodb::{
 use std::time::Duration;
 
 pub mod publication;
+pub mod restart_rollback;
 pub mod rules;
 use rules::{
     held_operation, held_outcome, held_receipt, next_control_fence, origin_guard, proved_tail_kept,

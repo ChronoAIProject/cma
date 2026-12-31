@@ -1576,6 +1576,8 @@ mod pending_interrupt_pickup;
 mod publication_contention;
 #[path = "boundary/owner_stop.rs"]
 mod owner_stop;
+#[path = "boundary/restart_rollback.rs"]
+mod restart_rollback;
 #[path = "boundary/publication_history.rs"]
 mod publication_history;
 #[path = "boundary/publication_log.rs"]

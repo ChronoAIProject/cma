@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -141,3 +141,2 @@
+         && matches!(phase, OpExecPhase::FencingRollback)
+-        && completed_at.is_some()
+     {

@@ -42,7 +42,7 @@ const BEFORE: &str = "2026-12-31T00:00:00Z";
 const AT: &str = "2026-12-31T00:01:00Z";
 const READY: &str = "2026-12-31T00:02:00Z";
 
-const OPERATIONS: [MajorOpKind; 13] = [
+pub(super) const OPERATIONS: [MajorOpKind; 13] = [
     MajorOpKind::ClaimPreparedSandbox,
     MajorOpKind::ProvisionSandbox,
     MajorOpKind::CreateWorkspace,
@@ -64,7 +64,7 @@ const AGENT_OPERATIONS: [MajorOpKind; 5] = [
     MajorOpKind::RestartAgent,
     MajorOpKind::DeleteAgent,
 ];
-const STATUSES: [AgentStatus; 11] = [
+pub(super) const STATUSES: [AgentStatus; 11] = [
     AgentStatus::Starting,
     AgentStatus::Ready,
     AgentStatus::Working,

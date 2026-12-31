@@ -1,6 +1,6 @@
 //! A MongoDB peer for one test. It records every command and sends the answers of the test.
 use cma_core_store::CoreStore;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, DateTime, Document};
 use mongodb::{options::ClientOptions, Client};
 use std::io::Cursor;
 use std::net::Ipv4Addr;
@@ -10,6 +10,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 const DATABASE: &str = "peer_fixture";
+
+/// The time that the peer names when it is asked for its clock.
+pub const SERVER_TIME_MS: i64 = 1_800_000_000_000;
 
 type Answer = dyn Fn(&Document) -> Option<Document> + Send + Sync;
 
@@ -74,6 +77,7 @@ async fn serve(mut socket: TcpStream, observed: Arc<Mutex<Vec<Document>>>, answe
                 "logicalSessionTimeoutMinutes": 30_i32, "minWireVersion": 0, "maxWireVersion": 25,
                 "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
                 "maxWriteBatchSize": 100_000,
+                "localTime": DateTime::from_millis(SERVER_TIME_MS),
             }
         } else {
             let reply = answer(&command);

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn restart_rollback_lease_rule<L>(outcome: TransitionOutcome, lease: L, held: Option<L>) -> bool {
+-    held == if outcome is Applied { Some(lease) } else { None::<L> }
++    outcome is Applied ==> held == Some(lease)
+ }

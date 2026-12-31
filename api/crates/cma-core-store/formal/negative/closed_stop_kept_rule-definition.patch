@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules_spec.rs
++++ b/src/agent_control_transaction/restart_rollback/rules_spec.rs
+@@ -110,3 +110,3 @@
+ pub open spec fn closed_stop_kept_rule(current: AgentStatus, next: AgentStatus, kept: bool) -> bool {
+-    kept <==> current is Restarting && next is Deleting
++    current is Restarting && next is Deleting ==> kept
+ }
