@@ -1,7 +1,9 @@
-use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::sandbox_operation::{
+    observed_recovery_valid,
     operation_owns_work, provider_plan_bytes, provider_plan_inputs, provider_plan_matches,
     provider_plan_object,
+    reserved_recovery_valid,
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
@@ -43,6 +45,27 @@ pub fn check_provider_plan_matches(computed: &str, stored: &str)
 {
     let different = provider_plan_matches(computed, stored);
     assert(!different); // checks provider_plan_matches_rule with sandbox_operation_client::check_provider_plan_matches in sandbox_operation::provider_plan_requires_object_size_and_native_quiescence
+}
+
+pub fn check_observed_recovery() {
+    let retained = observed_recovery_valid::<u8, u8>(Some(4), None, None, true, &[], 3, 4, None);
+    let future = observed_recovery_valid::<u8, u8>(Some(5), None, None, true, &[], 3, 4, None);
+    assert(retained && !future); // checks observed_recovery_rule with sandbox_operation_client::check_observed_recovery in sandbox_operation::recovery_requires_the_exact_allocation_and_original_fence
+}
+
+pub fn check_reserved_recovery(
+    old: &ActiveOpLease, current: &ActiveOpLease,
+    provision: &cma_sandbox_domain::runtime_reservation::SandboxRuntimeProvisionReservation,
+)
+    requires
+        lease_facts(old).1 is ReviveSandbox, lease_facts(old).7 is Executing,
+        lease_facts(old).0 == provision.operation_id@, lease_facts(old).0 != lease_facts(current).0,
+        lease_facts(old).2 == 5, lease_facts(old).3 is None,
+        lease_facts(current).1 is UpdateSandboxImage, lease_facts(current).2 == 6,
+        lease_facts(current).3 is None, provision.generation == 4,
+{
+    let exact = reserved_recovery_valid::<u8, u8>(Some(provision), Some(old), Some(current), None, true, &[], 3, 4, None);
+    assert(exact); // checks reserved_recovery_rule with sandbox_operation_client::check_reserved_recovery in sandbox_operation::recovery_requires_the_exact_allocation_and_original_fence
 }
 
 }

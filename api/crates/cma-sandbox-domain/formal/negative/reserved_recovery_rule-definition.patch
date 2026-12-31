@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -746,2 +746,2 @@
+             &&& before.2 < u64::MAX
+-            &&& crate::lease::lease_origin_rule(operation->Some_0, (before.2 as int + 1) as u64)
++            &&& crate::lease::lease_origin_rule(operation->Some_0, (before.2 as int + 2) as u64)
