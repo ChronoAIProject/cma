@@ -4,7 +4,8 @@ use cma_am_mongo_primitives::guarded::{
     FenceCheck, PreemptionOutcome, RuntimeGenerationField, TransitionOutcome,
 };
 use cma_am_mongo_primitives::{
-    guarded_additional_predicate, guarded_fence_read, guarded_generation_path, guarded_lease_filter,
+    guarded_additional_predicate, guarded_error_view, guarded_fence_read, guarded_generation_path,
+    guarded_lease_filter, GuardedErrorPayload,
     guarded_next_fence, guarded_path_contains, guarded_path_overlap, guarded_preemption_miss,
     guarded_side_write_outcome, guarded_terminal, guarded_terminal_statuses, guarded_transition_miss,
     guarded_update_operator, guarded_write_matched, record_version, GuardedLeaseFilter,
@@ -14,6 +15,12 @@ use cma_am_mongo_primitives::{
 };
 
 verus! {
+
+pub fn check_guarded_error_view<I, M: Copy>(message: I, driver: M) {
+    let invalid = guarded_error_view::<I, M>(GuardedErrorPayload::Invalid(message));
+    let mongo = guarded_error_view::<I, M>(GuardedErrorPayload::Mongo(driver));
+    assert(invalid.displayed == GuardedErrorPayload::Invalid(message) && invalid.source is None && mongo.displayed == GuardedErrorPayload::Mongo(driver) && mongo.source == Some(driver)); // checks guarded_error_view_rule as guarded-error with check_guarded_error_view in guarded_boundary::guarded_errors_keep_the_display_and_original_source
+}
 
 pub fn check_guarded_path_contains() {
     let base: &[u8] = &[b'a'];

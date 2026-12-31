@@ -10,6 +10,9 @@ pub use guarded::rules::{
     guarded_write_matched, guarded_write_matched_rule, GuardedLeaseFilter, GuardedUpdateOperator,
 };
 pub use record_rules::{record_version, record_version_rule, StoredRecordVersion};
+pub use guarded_error_rules::{
+    guarded_error_view, guarded_error_view_rule, GuardedErrorPayload, GuardedErrorView,
+};
 pub use guarded::rules::{
     guarded_lease_integer, guarded_lease_integer_rule, guarded_lease_record, guarded_lease_record_rule,
     guarded_preemption_write, guarded_preemption_write_rule, GuardedPreemptionWrite, ObservedLease,

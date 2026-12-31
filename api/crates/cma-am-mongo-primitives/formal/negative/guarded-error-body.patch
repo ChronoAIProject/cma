@@ -1,0 +1,7 @@
+--- a/src/guarded_error_rules.rs
++++ b/src/guarded_error_rules.rs
+@@ -22,3 +22,3 @@
+         GuardedErrorPayload::Invalid(_) => None,
+-        GuardedErrorPayload::Mongo(error) => Some(*error),
++        GuardedErrorPayload::Mongo(_) => None,
+     };

@@ -1,6 +1,26 @@
 use bson::{doc, Document};
 
 #[test]
+fn guarded_errors_keep_the_display_and_original_source() {
+    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+    use std::error::Error;
+
+    let invalid = GuardedWriteError::Invalid(" synthetic invalid detail ".into());
+    assert_eq!(invalid.to_string(), " synthetic invalid detail ");
+    assert!(invalid.source().is_none());
+
+    let driver = mongodb::error::Error::custom("synthetic driver detail");
+    let detail = driver.to_string();
+    let mongo = GuardedWriteError::from(driver);
+    assert_eq!(mongo.to_string(), detail);
+    let GuardedWriteError::Mongo(original) = &mongo else {
+        panic!("conversion must retain the original driver error");
+    };
+    let observed = mongo.source().unwrap();
+    assert!(std::ptr::eq(observed, original as &(dyn Error + 'static)));
+}
+
+#[test]
 fn guarded_filters_preserve_exact_predicates() {
     use cma_am_mongo_primitives::guarded::{
         lifecycle_admission_filter, side_write_generation_filter, RuntimeGenerationField,

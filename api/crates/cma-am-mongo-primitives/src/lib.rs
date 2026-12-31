@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod guarded;
+mod guarded_error_rules;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");

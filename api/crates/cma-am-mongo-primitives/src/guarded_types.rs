@@ -1,5 +1,7 @@
 use std::{error::Error, fmt};
 
+use crate::guarded_error_rules::{guarded_error_view, GuardedErrorPayload, GuardedErrorView};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -48,21 +50,32 @@ pub enum GuardedWriteError {
     Mongo(mongodb::error::Error),
 }
 
+impl GuardedWriteError {
+    // formal: core — Borrow the error payload and apply the proved display and source projection. | MongoDB error boundary | The original driver error stays borrowed. | guarded_error_rules::guarded_error_view
+    fn view(&self) -> GuardedErrorView<&str, &mongodb::error::Error> {
+        let payload = match self {
+            Self::Invalid(message) => GuardedErrorPayload::Invalid(message.as_str()),
+            Self::Mongo(error) => GuardedErrorPayload::Mongo(error),
+        };
+        guarded_error_view(payload)
+    }
+}
+
 impl fmt::Display for GuardedWriteError {
+    // formal: core — Display the exact original payload using its original formatter. | formatting boundary | Formatter and MongoDB Error handle the spelling. | guarded_error_rules::guarded_error_view
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(message) => formatter.write_str(message),
-            Self::Mongo(error) => error.fmt(formatter),
+        match self.view().displayed {
+            GuardedErrorPayload::Invalid(message) => formatter.write_str(message),
+            GuardedErrorPayload::Mongo(error) => error.fmt(formatter),
         }
     }
 }
 
 impl Error for GuardedWriteError {
+    // formal: core — Expose exactly the original Mongo error when the projection has a source. | MongoDB error boundary | Rust coerces the borrowed error to the standard error trait. | guarded_error_rules::guarded_error_view
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Invalid(_) => None,
-            Self::Mongo(error) => Some(error),
-        }
+        let source = self.view().source?;
+        Some(source)
     }
 }
 
