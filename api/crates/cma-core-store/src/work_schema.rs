@@ -4,10 +4,11 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 use settled_rollback::rules::{terminal_receipt_fence, TerminalReceipt, TerminalReceiptError};
 
+mod legacy_work_step;
 pub mod numbered_phase;
 pub mod settled_rollback;
-mod legacy_work_step;
 
+pub use legacy_work_step::rules as historical_step_rules;
 pub use legacy_work_step::strip_historical_sandbox_work_step;
 
 /// Decode the terminal receipt shared by forward publication and rollback replay.

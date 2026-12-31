@@ -5,6 +5,7 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource
 use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 use cma_core_store::work_schema::settled_rollback::is_settled_rollback_update;
+use cma_core_store::work_schema::strip_historical_sandbox_work_step;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::sandbox::SandboxStatus;
@@ -13,7 +14,6 @@ use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 mod checkpoint_capture;
-use cma_core_store::work_schema::strip_historical_sandbox_work_step;
 #[cfg(test)]
 mod settled_rollback_tests;
 

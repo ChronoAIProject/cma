@@ -4,30 +4,11 @@
 
 use mongodb::bson::{Bson, Document};
 
-const HISTORICAL_UNIT_STEPS: &[&str] = &[
-    "provision_runtime",
-    "run_install",
-    "mint_initial_credential",
-    "deliver_initial_credential",
-    "activate",
-    "wait_for_credential_rotation",
-    "mint_rotated_credential",
-    "deliver_rotated_credential",
-    "revoke_rotated_credential",
-    "finish_credential_rotation",
-    "run_lifecycle_operation",
-    "stop_agents",
-    "revoke_retirement_credentials",
-    "teardown_runtime",
-    "mark_retired",
-    "retry_retired_revocations",
-    "wait_for_purge",
-    "purge",
-    "none",
-];
+pub mod rules;
 
+// formal: core — Apply the Sandbox record gate before borrowing work, and remove the temporary field before decoding it. | work_schema::legacy_work_step::rules::has_historical_sandbox_lifecycle
 pub fn strip_historical_sandbox_work_step(record: &mut Document) -> Result<(), String> {
-    if record.get_document("lifecycle").is_err() {
+    if !rules::has_historical_sandbox_lifecycle(record.get_document("lifecycle").ok()) {
         return Ok(());
     }
     let Ok(work) = record.get_document_mut("work") else {
@@ -39,22 +20,16 @@ pub fn strip_historical_sandbox_work_step(record: &mut Document) -> Result<(), S
     validate_historical_step(&step)
 }
 
+// formal: core — Pass the exact BSON tag, field count, and both signed index widths to the historical shape rule. | work_schema::legacy_work_step::rules::historical_step_is_valid
 fn validate_historical_step(step: &Bson) -> Result<(), String> {
     let invalid = || "invalid historical sandbox work step".to_owned();
     let doc = step.as_document().ok_or_else(invalid)?;
     let kind = doc.get_str("kind").map_err(|_| invalid())?;
-    if kind == "create_profile_workspace" {
-        if doc.len() != 2 {
-            return Err(invalid());
-        }
-        let valid_index = match doc.get("index") {
-            Some(Bson::Int32(value)) => u16::try_from(*value).is_ok(),
-            Some(Bson::Int64(value)) => u16::try_from(*value).is_ok(),
-            _ => false,
-        };
-        return if valid_index { Ok(()) } else { Err(invalid()) };
-    }
-    if doc.len() == 1 && HISTORICAL_UNIT_STEPS.contains(&kind) {
+    if rules::historical_step_is_valid(
+        kind,
+        doc.len(),
+        super::settled_rollback::bson_i64(doc, "index"),
+    ) {
         Ok(())
     } else {
         Err(invalid())
