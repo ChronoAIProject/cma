@@ -1,0 +1,6 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -53,3 +53,2 @@
+     &&& result@[1]@ == schema.terminal@[1]@
+-    &&& result@[2]@ == schema.terminal@[2]@
+ }

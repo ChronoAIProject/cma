@@ -1,5 +1,11 @@
 use super::*;
 
+const SCHEMA: LifecycleSchema = LifecycleSchema {
+    generation: "generation",
+    nested_generations: ["record.first.generation", "record.second.generation"],
+    terminal: ["closed", "ended", "gone"],
+};
+
 #[test]
 fn mutations_cannot_rewrite_protected_paths() {
     for mutation in [
@@ -13,14 +19,14 @@ fn mutations_cannot_rewrite_protected_paths() {
         assert!(validate_mutation(&mutation, &[FENCE_PATH]).is_err());
     }
     assert!(validate_mutation(
-        &doc! { "$set": { "op_lease.phase": "fencing_rollback" } },
+        &doc! { "$set": { "op_lease.phase": "draining" } },
         &[FENCE_PATH]
     )
     .is_ok());
-    for path in [LEASE, STATUS, GENERATION] {
-        assert!(
-            validate_mutation(&doc! { "$set": { path: 4 } }, &[LEASE, STATUS, GENERATION]).is_err()
-        );
+    let protected = rules::guarded_generation_fields(&SCHEMA);
+    assert_eq!(protected, [LEASE, STATUS, "generation"]);
+    for path in protected {
+        assert!(validate_mutation(&doc! { "$set": { path: 4 } }, &protected).is_err());
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn guarded_path_contains_rule(parent: Seq<u8>, path: Seq<u8>, result: bool) -> bool {
+-    result <==> (parent.len() <= path.len()
++    result ==> (parent.len() <= path.len()
+         && (parent.len() == path.len() || path[parent.len() as int] == 46u8)

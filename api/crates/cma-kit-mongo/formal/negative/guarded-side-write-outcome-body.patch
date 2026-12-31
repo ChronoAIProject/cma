@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -166,3 +166,3 @@
+ pub fn guarded_side_write_outcome(matches: u64) -> TransitionOutcome {
+-    if guarded_write_matched(matches) {
++    if !guarded_write_matched(matches) {
+         TransitionOutcome::Applied
