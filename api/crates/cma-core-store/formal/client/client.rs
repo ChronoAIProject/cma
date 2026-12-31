@@ -808,3 +808,5 @@ mod capacity_policy_fence_client;
 mod capacity_lineage_bounds_client;
 
 mod capacity_admission_source_client;
+
+mod capacity_restart_route_client;
