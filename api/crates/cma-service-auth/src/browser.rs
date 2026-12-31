@@ -114,6 +114,7 @@ impl BrowserAuth {
         }
         router.with_state(self.clone())
     }
+    // formal: no decision — Attach the same credentials middleware and state to the supplied router.
     pub fn protect(self: &Arc<Self>, router: Router) -> Router {
         router.layer(middleware::from_fn_with_state(self.clone(), credentials))
     }
