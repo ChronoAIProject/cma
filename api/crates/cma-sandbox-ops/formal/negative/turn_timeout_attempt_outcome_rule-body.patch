@@ -1,0 +1,9 @@
+--- a/src/worker/turn_timeout_rules.rs
++++ b/src/worker/turn_timeout_rules.rs
+@@ -46,5 +46,5 @@
+         Some(Err(failure)) => {
+             if matches!(failure, DirectStoreFailure::Conflict) {
+-                Some("changed")
++                Some("terminal_unconfirmed")
+             } else {
+                 Some("terminal_unconfirmed")

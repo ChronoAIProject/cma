@@ -1,4 +1,5 @@
 //! Query the authoritative obligation with an explicitly installed index.
+pub(crate) use cma_sandbox_ops::worker::turn_timeout_sweep::Candidate;
 use futures_util::TryStreamExt;
 use layer2_core::{sandbox::store::SandboxStoreError, AgentId};
 use mongodb::{
@@ -15,12 +16,6 @@ const DEADLINE: &str = "record.conversation.turn_timeout.deadline_at_ms";
 
 pub(crate) fn index() -> Document {
     doc! {"name":INDEX_NAME,"key":{STATE:1, DEADLINE:1,"_id":1}}
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Candidate {
-    pub id: AgentId,
-    pub deadline_at_ms: i64,
 }
 
 pub(crate) async fn page(

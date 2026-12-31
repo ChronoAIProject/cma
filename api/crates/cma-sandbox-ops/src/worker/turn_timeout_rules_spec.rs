@@ -18,4 +18,25 @@ pub open spec fn turn_timeout_overdue_ms_rule(now: i64, deadline: i64, result: i
     &&& (result == i64::MAX <==> elapsed >= i64::MAX as int)
     &&& (0 < elapsed < i64::MAX as int ==> result as int == elapsed)
 }
+
+pub open spec fn turn_timeout_attempt_outcome_rule(
+    completed: Option<Result<(), DirectStoreFailure>>,
+    label: Option<&str>,
+) -> bool {
+    let conflict = completed matches Some(Err(failure)) && failure is Conflict;
+    let completed_without_error = completed matches Some(Ok(_));
+    match label {
+        None => completed_without_error,
+        Some(text) => {
+            &&& !completed_without_error
+            &&& text@ == if completed.is_none() {
+                "attempt_deadline"@
+            } else if conflict {
+                "changed"@
+            } else {
+                "terminal_unconfirmed"@
+            }
+        }
+    }
+}
 }
