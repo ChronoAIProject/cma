@@ -1,3 +1,6 @@
+use cma_conversation_domain::dispatch_evidence::{
+    deadline_ends_command, deadline_settles_checkpoint, DispatchMark,
+};
 use sha2::{Digest, Sha256};
 
 use super::TurnTimeoutError;
@@ -52,27 +55,40 @@ impl TurnTimeoutSettlement {
             .dispatch
             .as_ref()
             .ok_or(TurnTimeoutError::Conflict)?;
+        let envelope = &command.receipt.envelope;
+        let same_command = envelope.agent_id == current.id
+            && envelope.command_id == target.command_id
+            && dispatch.claim.agent_id == target.agent_id
+            && dispatch.claim.command_id == target.command_id;
+        let bounded = DispatchMark {
+            operation: target.operation_sequence,
+            turn: target.turn_sequence,
+            generation: target.runtime_generation,
+        };
+        let fenced = DispatchMark {
+            operation: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+        };
         if !target.matches_active_turn(current)
-            || command.status.is_terminal()
-            || !matches!(
-                command.receipt.envelope.command,
-                AgentCommand::Message { .. }
+            || !deadline_ends_command(
+                bounded,
+                fenced,
+                same_command,
+                matches!(envelope.command, AgentCommand::Message { .. }),
+                command.status.is_terminal(),
             )
-            || command.receipt.envelope.agent_id != current.id
-            || command.receipt.envelope.command_id != target.command_id
-            || dispatch.claim.agent_id != target.agent_id
-            || dispatch.claim.command_id != target.command_id
-            || dispatch.turn_sequence != target.turn_sequence
-            || dispatch.operation_sequence != target.operation_sequence
-            || dispatch.runtime_generation != target.runtime_generation
         {
             return Err(TurnTimeoutError::Conflict);
         }
         if let Some(previous) = &snapshot.checkpoint {
             previous.validate().map_err(|_| TurnTimeoutError::Invalid)?;
-            if previous.runtime_generation > target.runtime_generation
-                || (!previous.assembly.is_empty() && !previous.matches(current))
-            {
+            if !deadline_settles_checkpoint(
+                previous.runtime_generation,
+                target.runtime_generation,
+                previous.assembly.is_empty(),
+                previous.matches(current),
+            ) {
                 return Err(TurnTimeoutError::Conflict);
             }
         }

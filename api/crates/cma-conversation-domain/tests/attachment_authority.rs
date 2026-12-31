@@ -136,6 +136,8 @@ mod capture_window;
 mod checkpoint_log;
 #[path = "boundary/command_evidence.rs"]
 mod command_evidence;
+#[path = "boundary/dispatch_evidence.rs"]
+mod dispatch_evidence;
 #[path = "boundary/feedback_page.rs"]
 mod feedback_page;
 #[path = "boundary/live_fragment_text.rs"]
@@ -148,12 +150,16 @@ mod output_evidence;
 mod output_pages;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
+#[path = "boundary/read_evidence.rs"]
+mod read_evidence;
 #[path = "boundary/receipt_position.rs"]
 mod receipt_position;
 #[path = "boundary/recheck_pace.rs"]
 mod recheck_pace;
 #[path = "boundary/replay_bounds.rs"]
 mod replay_bounds;
+#[path = "boundary/semantic_output.rs"]
+mod semantic_output;
 #[path = "boundary/source_cache.rs"]
 mod source_cache;
 #[path = "boundary/suggestions.rs"]
@@ -168,6 +174,8 @@ mod title_effect_claim;
 mod title_transcript;
 #[path = "boundary/transcript_page.rs"]
 mod transcript_page;
+#[path = "boundary/transcript_records.rs"]
+mod transcript_records;
 #[path = "boundary/transcript_rows.rs"]
 mod transcript_rows;
 #[path = "boundary/turn_custody.rs"]

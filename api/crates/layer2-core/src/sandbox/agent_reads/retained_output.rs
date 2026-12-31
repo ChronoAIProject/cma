@@ -3,10 +3,20 @@ use super::*;
 use crate::sandbox::agent_io::CommandOutputBinding;
 use crate::sandbox::store::{AgentMessageCheckpoint, AGENT_LOG_CAPACITY_FAILURE};
 use crate::sandbox::{AgentLogKind, AgentStatus};
+use cma_conversation_domain::live_fragment_text::live_fragment_suffix;
+use cma_conversation_domain::read_evidence::{
+    evidence_window, full_log_failure_step, remaining_read_budget, valid_read_row,
+    valid_retained_prefix, FullLogRow, FullLogStep,
+};
+use cma_conversation_domain::semantic_output::bounded_prefix;
+use cma_conversation_domain::transcript_records::is_private_prefix_notice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const RETAINED_OUTPUT_CHUNK_BYTES: usize = 512 * 1024;
+
+/// How many rows after the retained text may lead to its failure.
+const FULL_LOG_FAILURE_ROWS: u64 = 64;
 
 /// Derived from the existing atomic private-prefix settlement, never authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,8 +27,7 @@ impl AgentRetainedOutputAvailability {
     /// Only this exact server-owned notice proves a private prefix. The capacity
     /// class also covers failures whose entire prefix is already public.
     pub fn from_failure(failure: &crate::sandbox::TypedFailure) -> Option<Self> {
-        const NOTICE: &str = "This Agent cannot continue because its conversation history is full. Some partial output could not be saved in the conversation history. It is retained privately; contact support to recover it through an operator export.";
-        (failure.class == AGENT_LOG_CAPACITY_FAILURE && failure.detail == NOTICE)
+        is_private_prefix_notice(&failure.class, &failure.detail)
             .then_some(Self { available: true })
     }
 
@@ -161,16 +170,19 @@ impl AgentReadService {
         let original_turn = prefix
             .active_turn
             .ok_or_else(|| corrupt("retained output has no turn"))?;
-        if prefix.assembly.content.is_empty()
-            || original_turn > prefix.after_seq
-            || prefix.after_seq >= agent.conversation.last_seq
-            || prefix.outcome.turn_closed
-            || prefix
-                .outcome
-                .appended
-                .iter()
-                .any(|entry| entry.agent_id != agent.id)
-        {
+        let foreign = prefix
+            .outcome
+            .appended
+            .iter()
+            .any(|entry| entry.agent_id != agent.id);
+        if !valid_retained_prefix(
+            prefix.assembly.content.is_empty(),
+            prefix.outcome.turn_closed,
+            foreign,
+            original_turn,
+            prefix.after_seq,
+            agent.conversation.last_seq,
+        ) {
             return Err(corrupt(
                 "retained output checkpoint does not match its Agent",
             ));
@@ -190,49 +202,51 @@ impl AgentReadService {
         // then the original failure and its status transition. Do not use the
         // current failure: subsequent recovery may have changed it.
         let mut failure = None;
-        for sequence in prefix.after_seq + 1
-            ..=agent
-                .conversation
-                .last_seq
-                .min(prefix.after_seq.saturating_add(64))
-        {
+        let head = agent.conversation.last_seq;
+        let (last, _) = evidence_window(prefix.after_seq, head, FULL_LOG_FAILURE_ROWS);
+        for sequence in prefix.after_seq + 1..=last {
             let entry = self
                 .retained_entry(agent, sequence, &mut budget, captured.as_deref())
                 .await?;
-            match entry.kind {
+            let row = match &entry.kind {
                 AgentLogKind::Usage { .. }
                 | AgentLogKind::UsageUpdated { .. }
-                | AgentLogKind::FirstMessageChanged { .. }
-                    if failure.is_none() => {}
+                | AgentLogKind::FirstMessageChanged { .. } => FullLogRow::Fact,
                 AgentLogKind::TurnFailed {
                     turn_sequence,
-                    failure: ref reason,
-                } if failure.is_none()
-                    && turn_sequence == original_turn
-                    && reason.class == AGENT_LOG_CAPACITY_FAILURE =>
-                {
-                    failure = Some((sequence, entry.appended_at));
-                }
+                    failure: reason,
+                } if reason.class == AGENT_LOG_CAPACITY_FAILURE => FullLogRow::CapacityFailure {
+                    turn: *turn_sequence,
+                },
                 AgentLogKind::StatusChanged {
                     from: AgentStatus::Working | AgentStatus::WaitingApproval,
                     to: AgentStatus::Failed,
-                } if failure
-                    .as_ref()
-                    .is_some_and(|(seq, at)| *seq + 1 == sequence && at == &entry.appended_at) =>
-                {
-                    let (failure_sequence, failed_at) = failure.expect("checked failure");
+                } => FullLogRow::AgentFailed {
+                    same_time: failure
+                        .as_ref()
+                        .is_some_and(|(_, at)| at == &entry.appended_at),
+                },
+                _ => FullLogRow::Other,
+            };
+            let found = failure.as_ref().map(|(sequence, _)| *sequence);
+            match full_log_failure_step(found, original_turn, sequence, row) {
+                FullLogStep::Continue => {}
+                FullLogStep::Failed => failure = Some((sequence, entry.appended_at)),
+                FullLogStep::Settled {
+                    failure: failure_sequence,
+                } => {
                     let output = AgentRetainedOutput {
                         id: identity(agent, &prefix)?,
                         agent_id: agent.id.clone(),
                         turn_sequence: original_turn,
                         checkpoint_sequence: prefix.after_seq,
                         failure_sequence,
-                        failed_at,
+                        failed_at: entry.appended_at,
                         byte_length: prefix.assembly.content.len(),
                     };
                     return chunk(output, &prefix.assembly.content, cursor);
                 }
-                _ => {
+                FullLogStep::Invalid => {
                     return Err(corrupt(
                         "retained output capacity failure evidence is invalid",
                     ))
@@ -260,17 +274,15 @@ impl AgentReadService {
                 .map_err(log_store_error)?,
         }
         .ok_or_else(|| corrupt("retained output evidence contains a gap"))?;
-        if entry.agent_id != agent.id
-            || entry.seq != sequence
-            || crate::seconds_from_rfc3339(&entry.appended_at).is_none()
-        {
+        let same_agent = entry.agent_id == agent.id;
+        let dated = crate::seconds_from_rfc3339(&entry.appended_at).is_some();
+        if !valid_read_row(sequence, entry.seq, same_agent, dated) {
             return Err(corrupt("retained output evidence identity is invalid"));
         }
         let size = serde_json::to_vec(&entry)
             .map_err(|_| corrupt("invalid retained output evidence"))?
             .len();
-        *budget = budget
-            .checked_sub(size)
+        *budget = remaining_read_budget(*budget, size)
             .ok_or_else(|| corrupt("retained output evidence exceeds its byte bound"))?;
         Ok(entry)
     }
@@ -309,19 +321,15 @@ fn chunk(
                 .map_err(|_| AgentReadError::InvalidPage)?
         }
     };
-    if offset >= content.len() || !content.is_char_boundary(offset) {
-        return Err(AgentReadError::InvalidPage);
-    }
-    let mut end = content
-        .len()
-        .min(offset.saturating_add(RETAINED_OUTPUT_CHUNK_BYTES));
-    while !content.is_char_boundary(end) {
-        end -= 1;
-    }
+    let rest = live_fragment_suffix(content, offset)
+        .filter(|rest| !rest.is_empty())
+        .ok_or(AgentReadError::InvalidPage)?;
+    let text = bounded_prefix(rest, RETAINED_OUTPUT_CHUNK_BYTES);
+    let end = offset + text.len();
     Ok(AgentRetainedOutputPage {
         next: (end < content.len()).then(|| format!("{}:{end}", output.id)),
         output: Some(output),
         offset,
-        content: content[offset..end].into(),
+        content: text.into(),
     })
 }

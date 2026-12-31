@@ -4,6 +4,7 @@ use crate::sandbox::{
     agent_event_read_diagnostics as diagnostics, AgentEventStreamAuthorization, AgentReadError,
     AgentReadService, AgentReplayWindow,
 };
+use cma_conversation_domain::dispatch_evidence::{valid_steering_binding, SteeringRecord};
 
 impl AgentCommandService {
     /// Optional correlation for exact same-transaction steering messages, under held history access.
@@ -65,18 +66,22 @@ impl AgentCommandService {
             record.validate().map_err(|_| corrupt())?;
             let envelope = &record.receipt.envelope;
             let dispatch = record.work.dispatch.as_ref().ok_or_else(corrupt)?;
-            if &envelope.agent_id != id
-                || envelope.owner != owner
-                || !matches!(envelope.command, AgentCommand::Steer { .. })
-                || record.receipt.response_id.is_some()
-                || dispatch.operation_sequence != operation
-                || dispatch.turn_sequence >= operation
-                || record.target_turn != Some(dispatch.turn_sequence)
-                || dispatch.claim.command_id != envelope.command_id
-                || &dispatch.claim.agent_id != id
-                || dispatch.fenced_at != entry.appended_at
-                || timestamp(&record.receipt.admitted_at)? < timestamp(&original.created_at)?
-            {
+            let own_command = &envelope.agent_id == id
+                && envelope.owner == owner
+                && matches!(envelope.command, AgentCommand::Steer { .. })
+                && dispatch.claim.command_id == envelope.command_id
+                && &dispatch.claim.agent_id == id;
+            let steering = SteeringRecord {
+                own_command,
+                response: record.receipt.response_id.is_some(),
+                operation: dispatch.operation_sequence,
+                turn: dispatch.turn_sequence,
+                target: record.target_turn,
+                same_time: dispatch.fenced_at == entry.appended_at,
+                older_than_agent: timestamp(&record.receipt.admitted_at)?
+                    < timestamp(&original.created_at)?,
+            };
+            if !valid_steering_binding(steering, operation) {
                 return Err(corrupt());
             }
             entry.message_command_id = Some(envelope.command_id.clone());

@@ -1,50 +1,41 @@
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::{Agent, AgentLogEntry, AgentStatus};
+use cma_conversation_domain::dispatch_evidence::{may_hold_unpublished_open, OpeningStage};
+use cma_conversation_domain::transcript_rows::transcript_matches_conversation;
 
 pub(super) fn validate(
     agent: &Agent,
     latest: Option<&(String, u64)>,
     entries: &[AgentLogEntry],
 ) -> Result<(), String> {
-    match (
-        agent.conversation.conversation_id.as_deref(),
-        agent.conversation.runtime_generation,
-        latest,
-    ) {
-        (None, None, None) => Ok(()),
-        (Some(id), Some(generation), Some((logged_id, logged_generation)))
-            if id == logged_id && generation == *logged_generation =>
-        {
-            Ok(())
-        }
-        // Retained data can contain a native Open receipt written before the
-        // matching ConversationOpened event was committed.
-        // It authorizes no turn and fabricates no conversation-available event.
-        (Some(id), Some(1), None)
-            if !id.trim().is_empty() && unpublished_open(agent, id, entries) =>
-        {
-            Ok(())
-        }
+    let held = agent.conversation.conversation_id.as_deref();
+    let generation = agent.conversation.runtime_generation;
+    let logged = latest.map(|(id, generation)| (id.as_str(), *generation));
+    if transcript_matches_conversation(held, generation, logged) {
+        return Ok(());
+    }
+    match (held, logged) {
+        (Some(id), None) if !id.trim().is_empty() && unpublished_open(agent, id, entries) => Ok(()),
         _ => Err("agent conversation identity disagrees with its log".into()),
     }
 }
 
 fn unpublished_open(agent: &Agent, id: &str, entries: &[AgentLogEntry]) -> bool {
-    if agent.ready_at.is_some()
-        || agent.conversation.active_turn.is_some()
-        || agent.conversation.operation.is_some()
-        || !matches!(
-            agent.status,
-            AgentStatus::Starting
-                | AgentStatus::Failed
-                | AgentStatus::Stopped
-                | AgentStatus::Deleted
-        )
-        || (agent.status == AgentStatus::Starting
-            && agent
-                .operation_lease()
-                .is_some_and(|lease| lease.op_kind != MajorOpKind::StartAgent))
-    {
+    let stage = match agent.status {
+        AgentStatus::Starting => OpeningStage::Starting,
+        AgentStatus::Failed | AgentStatus::Stopped | AgentStatus::Deleted => OpeningStage::Ended,
+        _ => OpeningStage::Other,
+    };
+    let other_lease = agent
+        .operation_lease()
+        .is_some_and(|lease| lease.op_kind != MajorOpKind::StartAgent);
+    if !may_hold_unpublished_open(
+        agent.conversation.runtime_generation,
+        agent.ready_at.is_some(),
+        agent.conversation.active_turn.is_some() || agent.conversation.operation.is_some(),
+        stage,
+        other_lease,
+    ) {
         return false;
     }
     let Some(receipt) = &agent.work.original_open else {

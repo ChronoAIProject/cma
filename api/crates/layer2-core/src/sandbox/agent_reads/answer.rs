@@ -4,6 +4,11 @@ use crate::sandbox::{
     store::{breaks_answer_turn, AgentLogFinalAnswer},
     AgentLogKind, AgentTranscriptMessage, AgentTranscriptRole,
 };
+use cma_conversation_domain::checkpoint_log::valid_log_positions;
+use cma_conversation_domain::read_evidence::{
+    accept_answer_turn, answer_search_step, evidence_window, remaining_read_budget, valid_read_row,
+    AnswerSearchStep, AnswerTurnRefusal,
+};
 
 const LEGACY_ANSWER_FORWARD_ROWS: u64 = 128;
 const LEGACY_ANSWER_TURN_SPAN: u64 = 2048;
@@ -159,14 +164,16 @@ impl AgentReadService {
         let (turn_sequence, end) = self
             .legacy_answer_completion(agent, sequence, &mut budget)
             .await?;
-        if turn_sequence == 0 || turn_sequence >= sequence {
-            return Err(AgentReadError::NotFound);
-        }
-        let span = end - turn_sequence;
-        if span > LEGACY_ANSWER_TURN_SPAN {
-            tracing::debug!(span, "legacy final answer exceeds the turn read bound");
-            return Err(AgentReadError::AnswerPreparationRequired);
-        }
+        accept_answer_turn(turn_sequence, sequence, end, LEGACY_ANSWER_TURN_SPAN).map_err(
+            |refusal| match refusal {
+                AnswerTurnRefusal::NotFound => AgentReadError::NotFound,
+                AnswerTurnRefusal::TooLong => {
+                    let span = end - turn_sequence;
+                    tracing::debug!(span, "legacy final answer exceeds the turn read bound");
+                    AgentReadError::AnswerPreparationRequired
+                }
+            },
+        )?;
         let start = self.answer_entry(agent, turn_sequence, &mut budget).await?;
         if !matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence: declared, .. }
             if declared == turn_sequence)
@@ -214,22 +221,29 @@ impl AgentReadService {
         sequence: u64,
         budget: &mut usize,
     ) -> Result<(u64, u64), AgentReadError> {
-        let forward = sequence.saturating_add(LEGACY_ANSWER_FORWARD_ROWS);
+        let head = agent.conversation.last_seq;
+        let (last, continues) = evidence_window(sequence, head, LEGACY_ANSWER_FORWARD_ROWS);
         let mut later_message = false;
-        for next in sequence.saturating_add(1)..=agent.conversation.last_seq.min(forward) {
+        for next in sequence.saturating_add(1)..=last {
             let entry = self.answer_entry(agent, next, budget).await?;
-            match entry.kind {
-                AgentLogKind::TurnCompleted { turn_sequence } if !later_message => {
-                    return Ok((turn_sequence, next));
-                }
-                AgentLogKind::OwnerMessage { .. } | AgentLogKind::AgentMessage { .. } => {
-                    later_message = true;
-                }
-                kind if breaks_answer_turn(&kind) => return Err(AgentReadError::NotFound),
-                _ => {}
+            let completed = match entry.kind {
+                AgentLogKind::TurnCompleted { turn_sequence } => Some(turn_sequence),
+                _ => None,
+            };
+            let message = matches!(
+                entry.kind,
+                AgentLogKind::OwnerMessage { .. } | AgentLogKind::AgentMessage { .. }
+            );
+            let breaks = breaks_answer_turn(&entry.kind);
+            let step = answer_search_step(completed.is_some(), message, breaks, later_message);
+            match (step, completed) {
+                (AnswerSearchStep::Completed, Some(turn)) => return Ok((turn, next)),
+                (AnswerSearchStep::LaterMessage, _) => later_message = true,
+                (AnswerSearchStep::Continue, _) => {}
+                _ => return Err(AgentReadError::NotFound),
             }
         }
-        if agent.conversation.last_seq > forward {
+        if continues {
             return Err(AgentReadError::AnswerPreparationRequired);
         }
         Err(AgentReadError::NotFound)
@@ -241,7 +255,7 @@ impl AgentReadService {
         sequence: u64,
         budget: &mut usize,
     ) -> Result<AgentLogEntry, AgentReadError> {
-        if sequence == 0 || sequence > agent.conversation.last_seq {
+        if !valid_log_positions(agent.conversation.last_seq, &[Some(sequence)]) {
             return Err(AgentReadError::NotFound);
         }
         let entry = self
@@ -261,16 +275,15 @@ fn validate_answer_entry(
     entry: &AgentLogEntry,
     budget: &mut usize,
 ) -> Result<(), AgentReadError> {
-    if entry.seq != sequence
-        || entry.agent_id != agent.id
-        || crate::seconds_from_rfc3339(&entry.appended_at).is_none()
-    {
+    let same_agent = entry.agent_id == agent.id;
+    let dated = crate::seconds_from_rfc3339(&entry.appended_at).is_some();
+    if !valid_read_row(sequence, entry.seq, same_agent, dated) {
         return Err(corrupt("answer log identity is invalid"));
     }
     let size = serde_json::to_vec(entry)
         .map_err(|_| corrupt("invalid answer log"))?
         .len();
-    *budget = budget.checked_sub(size).ok_or_else(answer_byte_bound)?;
+    *budget = remaining_read_budget(*budget, size).ok_or_else(answer_byte_bound)?;
     Ok(())
 }
 

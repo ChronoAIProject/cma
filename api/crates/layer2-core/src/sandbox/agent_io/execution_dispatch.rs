@@ -1,8 +1,33 @@
+use cma_conversation_domain::dispatch_evidence::{
+    dispatch_is_open, dispatch_turn_is_current, holds_fenced_operation, holds_first_dispatch,
+    DispatchMark,
+};
 use layer3_adapter::{AdapterError, ConversationInputGuard};
 
-use crate::sandbox::{AgentOperationDelivery, AgentRuntimeTarget, SandboxStatus};
+use crate::sandbox::{Agent, AgentOperationDelivery, AgentRuntimeTarget, SandboxStatus};
 
 use super::CommandExecutionAuthorization;
+
+/// Whether the Agent still holds the fenced operation of this turn.
+fn holds_dispatch(agent: &Agent, target: &AgentRuntimeTarget, expected: DispatchMark) -> bool {
+    let conversation = &agent.conversation;
+    let same_conversation = agent.id == target.agent_id
+        && conversation.conversation_id.as_ref() == Some(&target.conversation_id);
+    let operation = conversation.operation.as_ref();
+    let held = operation.map(|operation| DispatchMark {
+        operation: operation.sequence,
+        turn: operation.turn_sequence,
+        generation: operation.runtime_generation,
+    });
+    let fenced = operation
+        .is_some_and(|operation| operation.state == AgentOperationDelivery::DispatchFenced);
+    dispatch_turn_is_current(
+        expected,
+        conversation.active_turn,
+        conversation.runtime_generation,
+        same_conversation,
+    ) && holds_fenced_operation(expected, held, fenced)
+}
 
 pub(in crate::sandbox) struct CommandDispatchGuard {
     pub authority: CommandExecutionAuthorization,
@@ -37,25 +62,18 @@ impl ConversationInputGuard for CommandDispatchGuard {
         })?;
         let agent = snapshot.lineage.agent.as_ref().ok_or_else(refused)?;
         let parent = &snapshot.lineage.sandbox;
-        if agent.id != self.target.agent_id
-            || agent.conversation.conversation_id.as_ref() != Some(&self.target.conversation_id)
-            || agent.conversation.runtime_generation != Some(self.target.runtime_generation)
-            || agent.conversation.active_turn != Some(self.turn_sequence)
-            || agent.requested_stop_reason.is_some()
-            || !agent.status.is_live()
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.status != SandboxStatus::Active
-            || !agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.sequence == self.operation_sequence
-                        && operation.turn_sequence == self.turn_sequence
-                        && operation.runtime_generation == self.target.runtime_generation
-                        && operation.state == AgentOperationDelivery::DispatchFenced
-                })
-        {
+        let expected = DispatchMark {
+            operation: self.operation_sequence,
+            turn: self.turn_sequence,
+            generation: self.target.runtime_generation,
+        };
+        let open = dispatch_is_open(
+            agent.status.is_live(),
+            agent.requested_stop_reason.is_some(),
+            parent.status == SandboxStatus::Active,
+            parent.lifecycle.checkpoint_capture.is_some(),
+        );
+        if !open || !holds_dispatch(agent, &self.target, expected) {
             return Err(refused());
         }
         self.authority
@@ -84,28 +102,17 @@ impl ConversationInputGuard for TriggerDispatchGuard {
             .await
             .map_err(|_| refused())?;
         let agent = proof.agent();
-        if agent.id != self.target.agent_id
-            || agent.conversation.conversation_id.as_ref() != Some(&self.target.conversation_id)
-            || agent.conversation.runtime_generation != Some(self.target.runtime_generation)
-            || agent.conversation.active_turn != Some(self.turn_sequence)
-            || agent
-                .conversation
-                .first_message
-                .as_ref()
-                .is_none_or(|first| {
-                    first.fence_sequence != self.operation_sequence
-                        || first.turn_sequence != Some(self.turn_sequence)
-                })
-            || agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_none_or(|operation| {
-                    operation.sequence != self.operation_sequence
-                        || operation.turn_sequence != self.turn_sequence
-                        || operation.runtime_generation != self.target.runtime_generation
-                        || operation.state != AgentOperationDelivery::DispatchFenced
-                })
+        let expected = DispatchMark {
+            operation: self.operation_sequence,
+            turn: self.turn_sequence,
+            generation: self.target.runtime_generation,
+        };
+        let first = agent
+            .conversation
+            .first_message
+            .as_ref()
+            .map(|first| (first.fence_sequence, first.turn_sequence));
+        if !holds_first_dispatch(expected, first) || !holds_dispatch(agent, &self.target, expected)
         {
             return Err(refused());
         }

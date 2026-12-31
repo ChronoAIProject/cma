@@ -1,3 +1,5 @@
+use cma_conversation_domain::semantic_output::bounded_prefix;
+pub(super) use cma_conversation_domain::semantic_output::{append_bounded, bounded_ref};
 use layer3_adapter::{ContentBlock, ConversationUpdate};
 
 use super::{
@@ -259,38 +261,8 @@ pub(super) fn wire_name<T: serde::Serialize>(value: &T) -> String {
     }
 }
 
-pub(super) fn append_bounded(target: &mut String, value: &str, limit: usize) {
-    if target.len() >= limit {
-        return;
-    }
-    let remaining = limit - target.len();
-    if value.len() <= remaining {
-        target.push_str(value);
-        return;
-    }
-    let mut end = remaining;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    target.push_str(&value[..end]);
-}
-
-pub(super) fn bounded_ref(value: &str, limit: usize) -> String {
-    let mut end = value.len().min(limit);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
-}
-
 pub(super) fn bounded(mut value: String, limit: usize) -> String {
-    if value.len() <= limit {
-        return value;
-    }
-    let mut end = limit;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = bounded_prefix(&value, limit).len();
     value.truncate(end);
     value
 }
