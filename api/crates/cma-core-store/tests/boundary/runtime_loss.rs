@@ -21,7 +21,6 @@ use layer3_adapter::{
     HomeVolumeReceipt,
 };
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::ClientSession;
 
 use super::scripted_server::{accepted, found, matched, server, Commands};
 

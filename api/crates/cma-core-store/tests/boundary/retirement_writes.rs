@@ -514,8 +514,8 @@ fn a_publication_queues_its_rows_in_the_error_class_of_the_log() {
             ),
         ]
     );
-    // A row that BSON cannot read is refused and queues nothing.
-    let damaged = RawDocumentBuf::from_bytes(vec![7, 0, 0, 0, 0x7f, 0, 0]).unwrap();
+    // BSON has no type 0x99. The row is refused and queues nothing.
+    let damaged = RawDocumentBuf::from_bytes(vec![7, 0, 0, 0, 0x99, 0, 0]).unwrap();
     assert!(matches!(
         batch.insert_row(namespace("rows"), &damaged),
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
