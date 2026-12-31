@@ -187,9 +187,13 @@ pub fn inbox_router(store: Arc<dyn NotificationInboxStore>) -> Router {
 #[utoipa::path(get, path = "/api/v1/notifications", tag = "notifications",
     description = "List your notifications and unread count with a live personal sign-in or a direct personal key. Available when notifications are enabled.",
     params(("cursor" = Option<String>, Query, description = "The next cursor returned for this inbox.")),
-    responses((status = 200, body = NotificationPage), (status = 400, body = ProblemDocument),
-        (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 200, body = NotificationPage),
+        (status = 400, description = "invalid_notification", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Admit the verified subject, then dispatch the decoded page request. | inbox::inbox_request_owner
 async fn list(
     State(store): State<Arc<dyn NotificationInboxStore>>,
@@ -217,9 +221,14 @@ async fn list(
 #[utoipa::path(get, path = "/api/v1/notifications/{id}", tag = "notifications",
     description = "Open an item in your inbox with a live personal sign-in or a direct personal key.",
     params(("id" = String, Path, description = "Notification ID returned by the inbox.")),
-    responses((status = 200, body = NotificationItem), (status = 401, body = ProblemDocument),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 200, body = NotificationItem),
+        (status = 400, description = "invalid_notification", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Admit the verified subject, then project the observed visible item. | inbox::inbox_request_owner
 async fn open(
     State(store): State<Arc<dyn NotificationInboxStore>>,
@@ -245,9 +254,14 @@ async fn open(
 #[utoipa::path(put, path = "/api/v1/notifications/{id}/read", tag = "notifications",
     description = "Mark one item in your inbox as read. Browser writes require an allowed Origin. Direct personal keys are supported.",
     params(("id" = String, Path, description = "Notification ID returned by the inbox.")),
-    responses((status = 204), (status = 401, body = ProblemDocument),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 204),
+        (status = 400, description = "invalid_notification", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Send mark-one for the admitted subject and exact path item. | inbox::inbox_request_owner
 async fn mark_read(
     State(store): State<Arc<dyn NotificationInboxStore>>,
@@ -269,10 +283,16 @@ async fn mark_read(
 #[utoipa::path(post, path = "/api/v1/notifications/read-all", tag = "notifications",
     description = "Mark your inbox read through its returned watermark. Browser writes require an allowed Origin. Direct personal keys are supported.",
     request_body = ReadAllRequest,
-    responses((status = 204), (status = 400, body = ProblemDocument), (status = 401, body = ProblemDocument),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 413, body = ProblemDocument), (status = 415, body = ProblemDocument),
-        (status = 422, body = ProblemDocument), (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 204),
+        (status = 400, description = "invalid_notification or invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Send the returned watermark to the admitted subject's inbox. | inbox::inbox_request_owner
 async fn mark_all_read(
     State(store): State<Arc<dyn NotificationInboxStore>>,
@@ -294,9 +314,14 @@ async fn mark_all_read(
 #[utoipa::path(put, path = "/api/v1/notifications/{id}/presentation", tag = "notifications",
     description = "Record foreground presentation with your live browser credential or direct personal key.",
     params(("id" = String, Path, description = "Notification ID returned by the inbox.")),
-    responses((status = 204), (status = 401, body = ProblemDocument),
-        (status = 403, body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 204),
+        (status = 400, description = "invalid_notification", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Send the verified credential class and exact item for a presentation receipt. | inbox::inbox_request_owner
 async fn present(
     State(store): State<Arc<dyn NotificationInboxStore>>,

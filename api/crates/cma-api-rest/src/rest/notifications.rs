@@ -181,9 +181,16 @@ pub fn admin_router(store: Arc<dyn AdminNotificationStore>) -> Router {
 
 #[utoipa::path(post, path = "/api/v1/admin/notifications/preview", tag = "administration",
     request_body = PreviewRequest,
-    responses((status = 200, body = PreviewResponse), (status = 400, body = ProblemDocument),
-        (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 200, body = PreviewResponse),
+        (status = 400, description = "invalid_notification or invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Forward the extracted preview and encode the observed result. | notifications::notification_timestamp
 fn preview(
     State(store): State<Arc<dyn AdminNotificationStore>>,
@@ -214,10 +221,18 @@ fn preview(
 
 #[utoipa::path(post, path = "/api/v1/admin/notifications", tag = "administration",
     params(("Idempotency-Key" = String, Header)), request_body = SendRequest,
-    responses((status = 201, body = SendResponse), (status = 400, body = ProblemDocument),
-        (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
-        (status = 409, body = ProblemDocument), (status = 429, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 201, body = SendResponse),
+        (status = 400, description = "invalid_notification, invalid_json, missing_idempotency_key or invalid_idempotency_key", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "notification_preview_changed, notification_no_recipients or idempotency_key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "invalid_json", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "notification_capacity", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Forward the extracted send and encode the observed result. | notifications::notification_timestamp
 fn send(
     State(store): State<Arc<dyn AdminNotificationStore>>,
@@ -257,10 +272,15 @@ fn send(
 
 #[utoipa::path(post, path = "/api/v1/admin/notifications/{id}/withdraw", tag = "administration",
     params(("id" = String, Path), ("Idempotency-Key" = String, Header)),
-    responses((status = 200, body = SendResponse), (status = 400, body = ProblemDocument),
-        (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
-        (status = 404, body = ProblemDocument), (status = 409, body = ProblemDocument),
-        (status = 503, body = ProblemDocument)))]
+    responses(
+        (status = 200, body = SendResponse),
+        (status = 400, description = "invalid_notification, missing_idempotency_key or invalid_idempotency_key", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "not_authenticated", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "forbidden", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "notification_not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "idempotency_key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "notification_unavailable", body = ProblemDocument, content_type = "application/problem+json")
+    ))]
 // formal: core — Apply the clock check and project the observed withdrawal response. | notifications::notification_timestamp
 fn withdraw(
     State(store): State<Arc<dyn AdminNotificationStore>>,
