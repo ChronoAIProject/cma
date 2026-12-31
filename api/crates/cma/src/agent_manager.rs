@@ -32,7 +32,7 @@ use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandof
 use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
     observe_manager_failure, observe_manager_ready, register_configured_manager,
-    ManagerActivationPort,
+    stop_manager_admission, ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
@@ -75,13 +75,14 @@ pub(crate) struct AgentManager {
 }
 
 impl AgentManager {
-    // formal: blocked — Close local admission, coordinator admission and lifecycle admission in order. | sigterm_publishes_draining_before_handoff_and_exits_within_25s
+    // formal: core — Supply the existing serving, coordinator and lifecycle effects to the ordered Runner shutdown. | configuration::stop_manager_admission
     pub(crate) fn stop_admission(&self) {
-        self.serving.store(false, Ordering::Release);
-        self.coordinator.stop_admission();
-        if let Some(lifecycle) = self.lifecycle.get() {
-            lifecycle.close();
-        }
+        stop_manager_admission(
+            || self.serving.store(false, Ordering::Release),
+            || self.coordinator.stop_admission(),
+            || self.lifecycle.get(),
+            |lifecycle| lifecycle.close(),
+        );
     }
 
     // formal: blocked — Sample the caller's drain deadline and pass the PreStop cause. | sigterm_publishes_draining_before_handoff_and_exits_within_25s

@@ -65,6 +65,38 @@ pub fn enable_legacy_receiver_containment(contains_failures: bool, enable: impl 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LifecycleAdmissionShutdown<Lifecycle> {
+    Close(Lifecycle),
+    NoLifecycle,
+}
+
+/// Rule — Close the exact registered lifecycle when present. An absent lifecycle needs no close.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures lifecycle_admission_shutdown_result(lifecycle, action)))]
+pub fn lifecycle_admission_shutdown<Lifecycle>(
+    lifecycle: Option<Lifecycle>,
+) -> LifecycleAdmissionShutdown<Lifecycle> {
+    match lifecycle {
+        Some(lifecycle) => LifecycleAdmissionShutdown::Close(lifecycle),
+        None => LifecycleAdmissionShutdown::NoLifecycle,
+    }
+}
+
+// formal: core — Close local admission, then coordinator admission, and only then look up and close the registered lifecycle. | configuration::lifecycle_admission_shutdown
+pub fn stop_manager_admission<Lifecycle>(
+    stop_serving: impl FnOnce(),
+    stop_coordinator: impl FnOnce(),
+    lifecycle: impl FnOnce() -> Option<Lifecycle>,
+    close_lifecycle: impl FnOnce(Lifecycle),
+) {
+    stop_serving();
+    stop_coordinator();
+    if let LifecycleAdmissionShutdown::Close(registered) = lifecycle_admission_shutdown(lifecycle())
+    {
+        close_lifecycle(registered);
+    }
+}
+
 /// Observations made in order when a caller asks if the manager is ready.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ManagerReadyObservation {

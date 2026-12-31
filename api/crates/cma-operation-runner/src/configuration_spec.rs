@@ -20,6 +20,13 @@ pub open spec fn manager_maintenance_policy_result(plan: &ManagerRegistrationPla
     policy is ContainFailures <==> plan.contains_failures
 }
 
+pub open spec fn lifecycle_admission_shutdown_result<Lifecycle>(
+    lifecycle: Option<Lifecycle>, action: LifecycleAdmissionShutdown<Lifecycle>,
+) -> bool {
+    &&& (action is NoLifecycle <==> lifecycle is None)
+    &&& (lifecycle matches Some(registered) ==> action == LifecycleAdmissionShutdown::Close(registered))
+}
+
 pub open spec fn manager_confirmation_result(after_confirmation_ns: u128, result: bool) -> bool {
     result <==> !(after_confirmation_ns > 0)
 }

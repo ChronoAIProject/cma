@@ -3,8 +3,8 @@ use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
     manager_failure_action, manager_ready_action, manager_registration_plan,
     observe_manager_failure, observe_manager_ready, register_configured_manager,
-    ManagerActivationPort, ManagerFailureAction, ManagerFailureObservation, ManagerReadyAction,
-    ManagerReadyObservation, ManagerRegistrationPlan,
+    stop_manager_admission, ManagerActivationPort, ManagerFailureAction, ManagerFailureObservation,
+    ManagerReadyAction, ManagerReadyObservation, ManagerRegistrationPlan,
 };
 use std::sync::Mutex as Trace;
 use tokio::{sync::Mutex, time::Instant};
@@ -77,6 +77,36 @@ async fn configured_registration_applies_containment_only_after_success() {
     enable_legacy_receiver_containment(true, || {
         panic!("combined policy enabled legacy containment")
     });
+}
+
+#[test]
+fn admission_shutdown_reads_lifecycle_after_stopping_coordinator() {
+    use std::cell::RefCell;
+
+    let no_lifecycle = [("serving", 0), ("coordinator", 0), ("lookup", 0)];
+    let with_lifecycle = [
+        ("serving", 0),
+        ("coordinator", 0),
+        ("lookup", 0),
+        ("close", 17),
+    ];
+    for (registered, expected) in [(false, &no_lifecycle[..]), (true, &with_lifecycle[..])] {
+        let trace = RefCell::new(Vec::new());
+        let lifecycle = RefCell::new(None);
+        stop_manager_admission(
+            || trace.borrow_mut().push(("serving", 0)),
+            || {
+                trace.borrow_mut().push(("coordinator", 0));
+                *lifecycle.borrow_mut() = registered.then_some(17);
+            },
+            || {
+                trace.borrow_mut().push(("lookup", 0));
+                *lifecycle.borrow()
+            },
+            |subject| trace.borrow_mut().push(("close", subject)),
+        );
+        assert_eq!(trace.into_inner(), expected);
+    }
 }
 
 #[test]

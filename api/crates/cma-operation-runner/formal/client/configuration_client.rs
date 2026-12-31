@@ -1,9 +1,9 @@
 use cma_operation_runner::agent_ownership::MaintenancePolicy;
 use cma_operation_runner::configuration::{
-    manager_activation_action, manager_confirmation_is_current, manager_failure_action,
-    manager_maintenance_policy, manager_ready_action, manager_registration_plan,
-    ManagerActivationObservation, ManagerFailureObservation, ManagerReadyObservation,
-    ManagerRegistrationPlan,
+    lifecycle_admission_shutdown, manager_activation_action, manager_confirmation_is_current,
+    manager_failure_action, manager_maintenance_policy, manager_ready_action,
+    manager_registration_plan, LifecycleAdmissionShutdown, ManagerActivationObservation,
+    ManagerFailureObservation, ManagerReadyObservation, ManagerRegistrationPlan,
 };
 
 verus! {
@@ -26,6 +26,15 @@ pub fn check_manager_maintenance_policy(plan: &ManagerRegistrationPlan) {
     let legacy = ManagerRegistrationPlan { contains_failures: false, enable_legacy_receiver_containment: true };
     let receiver_only = manager_maintenance_policy(&legacy);
     assert(receiver_only is Legacy);
+}
+
+pub fn check_lifecycle_admission_shutdown(lifecycle: Option<u64>) {
+    let action = lifecycle_admission_shutdown(lifecycle);
+    assert(lifecycle matches Some(stored) ==> action == LifecycleAdmissionShutdown::Close(stored)); // checks lifecycle_admission_shutdown_result with check_lifecycle_admission_shutdown in configuration::admission_shutdown_reads_lifecycle_after_stopping_coordinator
+    let present = lifecycle_admission_shutdown(Some(17u64));
+    assert(present == LifecycleAdmissionShutdown::Close(17u64));
+    let absent = lifecycle_admission_shutdown(None::<u64>);
+    assert(absent is NoLifecycle);
 }
 
 pub fn check_manager_ready(observed: ManagerReadyObservation) {
