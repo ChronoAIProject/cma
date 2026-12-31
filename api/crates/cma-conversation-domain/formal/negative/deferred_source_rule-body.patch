@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -223,1 +223,1 @@
+-        Some((marked, same_time)) => marked.checked_add(1) == Some(sequence) && same_time,
++        Some((marked, same_time)) => marked.checked_add(1) == Some(sequence),

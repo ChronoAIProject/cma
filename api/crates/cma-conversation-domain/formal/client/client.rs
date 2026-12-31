@@ -118,3 +118,5 @@ include!("evidence_client.rs");
 include!("progress_client.rs");
 
 include!("control_client.rs");
+
+include!("delivery_client.rs");

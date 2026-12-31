@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -89,1 +89,1 @@
+-    if message && !same_origin {
++    if message && !same_origin && sequence == 0 {

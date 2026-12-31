@@ -1,0 +1,5 @@
+--- a/src/stale_settlement_spec.rs
++++ b/src/stale_settlement_spec.rs
+@@ -16,1 +16,1 @@
+-    !unwritten <==> !refused || stopped || !empty || !waiting
++    !unwritten ==> !refused || stopped || !empty || !waiting

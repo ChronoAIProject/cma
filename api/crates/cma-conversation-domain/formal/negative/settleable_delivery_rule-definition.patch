@@ -1,0 +1,5 @@
+--- a/src/stale_settlement_spec.rs
++++ b/src/stale_settlement_spec.rs
+@@ -7,1 +7,1 @@
+-    allows <==> arrived || (stage is Fenced && !refused)
++    allows ==> arrived || (stage is Fenced && !refused)

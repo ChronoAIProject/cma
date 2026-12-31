@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -244,1 +244,1 @@
+-    turn_completed && matches!(stage, DeliveryStage::Written) && !still_active && receipt_completed
++    turn_completed && matches!(stage, DeliveryStage::Written)  && receipt_completed

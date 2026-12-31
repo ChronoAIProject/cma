@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -157,1 +157,1 @@
+-            } else if open_first && !approvals {
++            } else if open_first {

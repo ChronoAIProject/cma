@@ -1,0 +1,5 @@
+--- a/src/stale_settlement.rs
++++ b/src/stale_settlement.rs
+@@ -43,1 +43,1 @@
+-        DeliveryStage::NotWritten | DeliveryStage::Uncertain | DeliveryStage::RuntimeLost => false,
++        DeliveryStage::NotWritten | DeliveryStage::Uncertain | DeliveryStage::RuntimeLost => held.is_some(),

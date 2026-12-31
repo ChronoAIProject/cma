@@ -1,0 +1,5 @@
+--- a/src/stale_settlement_spec.rs
++++ b/src/stale_settlement_spec.rs
+@@ -26,1 +26,1 @@
+-    proves <==> held == Some((dispatched, true)) && !unwritten
++    proves ==> held == Some((dispatched, true)) && !unwritten

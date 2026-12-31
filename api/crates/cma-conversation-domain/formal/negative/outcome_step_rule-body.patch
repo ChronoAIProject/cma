@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -181,1 +181,1 @@
+-        (EvidentOutcome::Failed, EvidentOutcome::Cancelled) if held_lost => OutcomeStep::Keep,
++        (EvidentOutcome::Failed, EvidentOutcome::Cancelled) if held_lost => OutcomeStep::Take,

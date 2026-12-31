@@ -1,0 +1,5 @@
+--- a/src/stale_settlement.rs
++++ b/src/stale_settlement.rs
+@@ -82,1 +82,1 @@
+-    (unwritten || matches_turn) && same_output && (empty || covers) && dated
++    (unwritten || matches_turn) && same_output  && dated

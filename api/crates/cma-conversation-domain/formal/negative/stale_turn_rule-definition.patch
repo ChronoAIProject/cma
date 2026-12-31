@@ -1,0 +1,5 @@
+--- a/src/stale_settlement_spec.rs
++++ b/src/stale_settlement_spec.rs
+@@ -12,1 +12,1 @@
+-    settleable <==> named && !turn.blocked && turn.agent_working && turn.parent_active && turn.owned
++    settleable ==> named && !turn.blocked && turn.agent_working && turn.parent_active && turn.owned

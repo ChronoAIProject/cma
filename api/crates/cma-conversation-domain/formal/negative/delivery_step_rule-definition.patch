@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence_spec.rs
++++ b/src/delivery_evidence_spec.rs
+@@ -21,1 +21,1 @@
+-    !allowed <==> from != to && (settled || to is Fenced || (from is Written && !(to is Observed)))
++    !allowed ==> from != to && (settled || to is Fenced || (from is Written && !(to is Observed)))

@@ -1,0 +1,5 @@
+--- a/src/stale_settlement.rs
++++ b/src/stale_settlement.rs
+@@ -67,1 +67,1 @@
+-    refused && !stopped && empty && waiting
++    refused  && empty && waiting

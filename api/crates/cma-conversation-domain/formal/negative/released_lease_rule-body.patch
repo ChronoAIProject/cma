@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -277,1 +277,1 @@
+-    ended || matches!(stage, DeliveryStage::Written | DeliveryStage::Observed)
++    ended || matches!(stage, DeliveryStage::Written | DeliveryStage::Uncertain)

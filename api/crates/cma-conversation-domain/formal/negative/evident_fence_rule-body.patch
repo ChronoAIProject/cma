@@ -1,0 +1,5 @@
+--- a/src/delivery_evidence.rs
++++ b/src/delivery_evidence.rs
+@@ -110,1 +110,1 @@
+-    same_time && fences && (message || in_turn)
++    same_time && fences && (message || in_turn || turn.is_none())
