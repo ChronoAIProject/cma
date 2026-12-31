@@ -1,5 +1,8 @@
 --- a/src/install_state_rules.rs
 +++ b/src/install_state_rules.rs
-@@ -121 +121 @@
--        None => InstallRecovery::Absent,
-+        None => InstallRecovery::Terminal,
+@@ -126,3 +126,2 @@
+-        Some(InstallRecoveryInput::Failed | InstallRecoveryInput::Indeterminate) => {
+-            InstallRecovery::Terminal
+-        }
++        Some(InstallRecoveryInput::Failed) => InstallRecovery::Completed,
++        Some(InstallRecoveryInput::Indeterminate) => InstallRecovery::Terminal,

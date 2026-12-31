@@ -1,5 +1,5 @@
 --- a/src/install_state_rules.rs
 +++ b/src/install_state_rules.rs
-@@ -347 +347 @@
+@@ -350,1 +350,1 @@
 -        InstallReconcile::Promote
 +        InstallReconcile::Conflict

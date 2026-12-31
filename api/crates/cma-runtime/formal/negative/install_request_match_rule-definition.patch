@@ -1,5 +1,5 @@
 --- a/src/install_state_rules_spec.rs
 +++ b/src/install_state_rules_spec.rs
-@@ -76 +76 @@
+@@ -77,1 +77,1 @@
 -        result <==> same_install_request(left, right)
 +        same_install_request(left, right) ==> result

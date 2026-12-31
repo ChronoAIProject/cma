@@ -102,7 +102,8 @@ pub enum InstallRecoveryInput<R, I> {
     Started(R),
     Completed,
     Inherited(I),
-    Terminal,
+    Failed,
+    Indeterminate,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -122,7 +123,9 @@ pub fn install_recovery<R, I>(record: Option<InstallRecoveryInput<R, I>>) -> Ins
         Some(InstallRecoveryInput::Started(request)) => InstallRecovery::MarkIndeterminate(request),
         Some(InstallRecoveryInput::Completed) => InstallRecovery::Completed,
         Some(InstallRecoveryInput::Inherited(receipt)) => InstallRecovery::Inherited(receipt),
-        Some(InstallRecoveryInput::Terminal) => InstallRecovery::Terminal,
+        Some(InstallRecoveryInput::Failed | InstallRecoveryInput::Indeterminate) => {
+            InstallRecovery::Terminal
+        }
     }
 }
 

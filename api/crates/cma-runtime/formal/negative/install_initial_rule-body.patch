@@ -1,5 +1,5 @@
 --- a/src/install_state_rules.rs
 +++ b/src/install_state_rules.rs
-@@ -91 +91 @@
+@@ -91,1 +91,1 @@
 -    matches!(phase, InstallPhase::Started)
 +    matches!(phase, InstallPhase::Completed)

@@ -1,5 +1,10 @@
 --- a/src/install_state_rules_spec.rs
 +++ b/src/install_state_rules_spec.rs
-@@ -49 +49 @@
--        &&& (result is Absent <==> record.is_none())
-+        &&& (result is Absent ==> record.is_none())
+@@ -48,2 +48,3 @@
+     ) -> bool {
++        record == Some(InstallRecoveryInput::Failed) || {
+         &&& (result is Absent <==> record.is_none())
+@@ -56,2 +57,3 @@
+             <==> record == Some(InstallRecoveryInput::Inherited(receipt)))
++        }
+     }
