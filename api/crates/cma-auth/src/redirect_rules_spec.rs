@@ -131,4 +131,34 @@ pub open spec fn prefill_text_length_rule(scalars: usize, result: bool) -> bool 
     result == (scalars <= 512)
 }
 
+pub open spec fn redirect_query_rule(path: &str, first: Option<&str>, more: bool, allowed: bool) -> bool {
+    allowed == (!more && (first is None
+        || (first matches Some(key) && redirect_query_key_rule(path, key, true))))
+}
+
+pub open spec fn redirect_path_plan_rule(path: &str, plan: RedirectPath) -> bool {
+    let bytes = path.spec_bytes();
+    let root = path@ == "/"@;
+    let absolute = bytes.len() > 0 && bytes[0] == 47u8;
+    let components = !root && absolute && redirect_path_rule(bytes, true);
+    &&& (plan is Root) == root
+    &&& (plan is Components) == components
+    &&& (plan is Refuse) == (!root && !components)
+}
+
+pub open spec fn decoded_prefill_text_rule(text: &str, allowed: bool) -> bool {
+    let scalars = text@;
+    allowed == (scalars.len() <= 512
+        && cma_types::resource_access::has_non_whitespace(scalars)
+        && forall |i: int| 0 <= i < scalars.len() ==> prefill_scalar_rule(#[trigger] scalars[i], false))
+}
+
+pub open spec fn task_prefill_prefix_rule(raw: &[u8], remaining: Option<&[u8]>) -> bool {
+    let prefix = "/agent-manager?prefill=".spec_bytes();
+    match remaining {
+        Some(value) => prefix.is_prefix_of(raw@) && value@ == raw@.skip(prefix.len() as int),
+        None => !prefix.is_prefix_of(raw@),
+    }
+}
+
 }

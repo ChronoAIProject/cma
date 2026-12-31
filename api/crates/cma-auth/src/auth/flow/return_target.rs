@@ -4,24 +4,20 @@
 // Independent SDKs replay the same boundary; the web imports the TS SDK constant.
 pub(super) use crate::redirect_rules::MAX_LOGIN_URL_BYTES;
 use crate::redirect_rules::{
-    disallowed_task_prefill_char, prefill_encoded_length_allowed, prefill_text_length_allowed,
-    redirect_components_allowed, redirect_path_is_safe, redirect_query_key_allowed,
-    redirect_text_is_safe,
+    decoded_prefill_text_allowed, prefill_encoded_length_allowed, redirect_components_allowed,
+    redirect_path_plan, redirect_query_allowed, redirect_text_is_safe, task_prefill_encoded_tail,
+    RedirectPath, TASK_PREFILL_PREFIX,
 };
 
-const TASK_PREFILL_PREFIX: &str = "/agent-manager?prefill=";
-
-// formal: open — Apply decoded and encoded prefill rules around Unicode and form serialization. | task_prefill_canonicalization
+// Also applies redirect_rules::task_prefill_encoded_tail and redirect_rules::prefill_encoded_length_allowed.
+// formal: core — Select the exact prefill prefix, then decode, validate and serialize the original text. | redirect_rules::decoded_prefill_text_allowed
 pub(super) fn task_prefill_return_target(raw: &str) -> Option<String> {
-    let encoded = raw.strip_prefix(TASK_PREFILL_PREFIX)?;
+    let encoded = task_prefill_encoded_tail(raw.as_bytes())?;
     if !prefill_encoded_length_allowed(encoded.len()) {
         return None;
     }
     let text = decode_task_prefill(encoded)?;
-    if text.trim().is_empty()
-        || !prefill_text_length_allowed(text.chars().count())
-        || text.chars().any(disallowed_task_prefill_char)
-    {
+    if !decoded_prefill_text_allowed(&text) {
         return None;
     }
     let canonical = url::form_urlencoded::byte_serialize(text.as_bytes())
@@ -32,11 +28,8 @@ pub(super) fn task_prefill_return_target(raw: &str) -> Option<String> {
 }
 
 // formal: core — Decode the form units and convert the resulting bytes with Rust's UTF-8 validator. | redirect_rules::decode_prefill_bytes
-fn decode_task_prefill(encoded: &str) -> Option<String> {
-    String::from_utf8(crate::redirect_rules::decode_prefill_bytes(
-        encoded.as_bytes(),
-    )?)
-    .ok()
+fn decode_task_prefill(encoded: &[u8]) -> Option<String> {
+    String::from_utf8(crate::redirect_rules::decode_prefill_bytes(encoded)?).ok()
 }
 
 pub(in crate::auth) fn app_return_target(value: &str) -> Result<String, ()> {
@@ -47,7 +40,8 @@ pub(super) fn interactive_return_target(value: &str) -> Result<String, ()> {
     return_target(value, true)
 }
 
-// formal: open — Apply the route and query constraints after form parsing and duplicate-key tracking. | browser_return_target
+// Also applies the proved text, path and component rules.
+// formal: core — Validate the original target, then apply the decoded query and exact path rules. | redirect_rules::redirect_query_allowed
 fn return_target(value: &str, allow_agent_share: bool) -> Result<String, ()> {
     let (path, query) = value
         .split_once('?')
@@ -56,18 +50,17 @@ fn return_target(value: &str, allow_agent_share: bool) -> Result<String, ()> {
         return Err(());
     }
     if let Some(query) = query {
-        let mut keys = std::collections::HashSet::new();
-        for (key, _) in url::form_urlencoded::parse(query.as_bytes()) {
-            if !keys.insert(key.clone()) || !redirect_query_key_allowed(path, key.as_ref()) {
-                return Err(());
-            }
+        // Every eligible path allows at most one query key. A second decoded pair is refused.
+        let mut pairs = url::form_urlencoded::parse(query.as_bytes());
+        let first = pairs.next().map(|(key, _)| key);
+        if !redirect_query_allowed(path, first.as_deref(), pairs.next().is_some()) {
+            return Err(());
         }
     }
-    if path == "/" {
-        return Ok(value.to_owned());
-    }
-    if !redirect_path_is_safe(path) {
-        return Err(());
+    match redirect_path_plan(path) {
+        RedirectPath::Root => return Ok(value.to_owned()),
+        RedirectPath::Components => {}
+        RedirectPath::Refuse => return Err(()),
     }
     let segments = path
         .strip_prefix('/')

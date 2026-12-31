@@ -1,0 +1,6 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -151,3 +151,2 @@
+     allowed == (scalars.len() <= 512
+-        && cma_types::resource_access::has_non_whitespace(scalars)
+         && forall |i: int| 0 <= i < scalars.len() ==> prefill_scalar_rule(#[trigger] scalars[i], false))

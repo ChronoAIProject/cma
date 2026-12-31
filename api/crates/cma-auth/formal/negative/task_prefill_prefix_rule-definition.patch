@@ -1,0 +1,7 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -158,3 +158,3 @@
+     match remaining {
+-        Some(value) => prefix.is_prefix_of(raw@) && value@ == raw@.skip(prefix.len() as int),
++        Some(value) => prefix.is_prefix_of(raw@) && value@.len() <= raw@.len(),
+         None => !prefix.is_prefix_of(raw@),

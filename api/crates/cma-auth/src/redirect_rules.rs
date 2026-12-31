@@ -8,6 +8,10 @@ include!("redirect_rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_LOGIN_URL_BYTES: usize = 4096;
 
+// The browser task-prefill fixture in layer1-public/tests/fixtures supplies this route.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const TASK_PREFILL_PREFIX: &str = "/agent-manager?prefill=";
+
 // Rule — Permit only printable ASCII in the return reference, excluding space, URL fragments and backslashes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures redirect_text_rule(value.spec_bytes(), result)))]
 pub fn redirect_text_is_safe(value: &str) -> bool {
@@ -228,4 +232,63 @@ pub fn prefill_encoded_length_allowed(bytes: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prefill_text_length_rule(scalars, result)))]
 pub fn prefill_text_length_allowed(scalars: usize) -> bool {
     scalars <= 512
+}
+
+// Rule — A parsed query is empty or has one key allowed for the exact destination.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures redirect_query_rule(path, first, more, allowed),
+))]
+pub fn redirect_query_allowed(path: &str, first: Option<&str>, more: bool) -> bool {
+    !more && match first {
+        Some(key) => redirect_query_key_allowed(path, key),
+        None => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedirectPath {
+    Root,
+    Components,
+    Refuse,
+}
+
+// Rule — Keep the exact root and inspect components only on safe absolute paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures redirect_path_plan_rule(path, plan),
+))]
+pub fn redirect_path_plan(path: &str) -> RedirectPath {
+    if path == "/" {
+        RedirectPath::Root
+    } else if redirect_path_is_safe(path) && path.as_bytes().starts_with(&[b'/']) {
+        RedirectPath::Components
+    } else {
+        RedirectPath::Refuse
+    }
+}
+
+// Rule — Require nonblank prefill text within the scalar budget and free of blocked scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures decoded_prefill_text_rule(text, allowed),
+))]
+pub fn decoded_prefill_text_allowed(text: &str) -> bool {
+    cma_types::nonblank(text)
+        && prefill_text_length_allowed(text.chars().count())
+        && text.chars().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures prefill_scalar_rule(scalar, !allowed)))]
+            |scalar: char| -> bool { !disallowed_task_prefill_char(scalar) },
+        )
+}
+
+// Rule — Select the original encoded bytes only after the exact task-prefill prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining =>
+    ensures task_prefill_prefix_rule(raw, remaining),
+))]
+pub fn task_prefill_encoded_tail(raw: &[u8]) -> Option<&[u8]> {
+    let prefix = TASK_PREFILL_PREFIX.as_bytes();
+    if raw.starts_with(prefix) {
+        Some(raw.split_at(prefix.len()).1)
+    } else {
+        None
+    }
 }

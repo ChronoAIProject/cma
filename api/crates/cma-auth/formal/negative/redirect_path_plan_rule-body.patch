@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -258,3 +258,3 @@
+         RedirectPath::Root
+-    } else if redirect_path_is_safe(path) && path.as_bytes().starts_with(&[b'/']) {
++    } else if redirect_path_is_safe(path) {
+         RedirectPath::Components

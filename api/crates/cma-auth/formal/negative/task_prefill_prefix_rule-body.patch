@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -289,3 +289,3 @@
+     if raw.starts_with(prefix) {
+-        Some(raw.split_at(prefix.len()).1)
++        Some(raw.split_at(prefix.len()).0)
+     } else {

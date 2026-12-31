@@ -1,0 +1,7 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -142,3 +142,3 @@
+     let absolute = bytes.len() > 0 && bytes[0] == 47u8;
+-    let components = !root && absolute && redirect_path_rule(bytes, true);
++    let components = !root && redirect_path_rule(bytes, true);
+     &&& (plan is Root) == root

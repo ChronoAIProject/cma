@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -237,3 +237,3 @@
+ pub fn redirect_query_allowed(path: &str, first: Option<&str>, more: bool) -> bool {
+-    !more && match first {
++    match first {
+         Some(key) => redirect_query_key_allowed(path, key),

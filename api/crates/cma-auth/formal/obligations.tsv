@@ -186,3 +186,7 @@ command_credential_rules::owner_service_credential_matches	deciding	statement	Ow
 command_credential_rules::owner_service_authority_id	deciding	statement	Preserve the original authority text under the exact owner service namespace.	Preserve the original owner service authority inputs.	proof	owner_service_authority_rule
 fencing::observe_subject_fencing	deciding	statement	Keep the exact counters and retained lease observation.	Test the actual incarnation, holder and strictly positive epoch offset.	proof	subject_fencing_projection_rule
 custody_rules::proxy_grant_fields_allow_digest	deciding	statement	Reject an out-of-range retained grant field before digest recomputation.	Measure all five original UTF-8 strings in bytes.	proof	proxy_grant_fields_rule
+redirect_rules::redirect_query_allowed	deciding	statement	Allow no key or a single key valid for the exact path.	Refuse a second decoded pair even when the first key is valid.	proof	redirect_query_rule
+redirect_rules::redirect_path_plan	deciding	statement	Keep the exact root or inspect components on a safe absolute path.	Refuse relative paths, overlong paths and percent escapes.	proof	redirect_path_plan_rule
+redirect_rules::decoded_prefill_text_allowed	deciding	statement	Require nonblank text within the scalar budget and without blocked characters.	Inspect the original decoded Unicode text.	proof	decoded_prefill_text_rule
+redirect_rules::task_prefill_encoded_tail	deciding	statement	Require the exact task-prefill prefix.	Carry the original bytes following that prefix.	proof	task_prefill_prefix_rule

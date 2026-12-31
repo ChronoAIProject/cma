@@ -1,0 +1,8 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -270,4 +270,3 @@
+ pub fn decoded_prefill_text_allowed(text: &str) -> bool {
+-    cma_types::nonblank(text)
+-        && prefill_text_length_allowed(text.chars().count())
++    prefill_text_length_allowed(text.chars().count())
+         && text.chars().all(

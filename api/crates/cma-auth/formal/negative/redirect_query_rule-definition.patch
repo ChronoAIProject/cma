@@ -1,0 +1,7 @@
+--- a/src/redirect_rules_spec.rs
++++ b/src/redirect_rules_spec.rs
+@@ -134,3 +134,3 @@
+ pub open spec fn redirect_query_rule(path: &str, first: Option<&str>, more: bool, allowed: bool) -> bool {
+-    allowed == (!more && (first is None
++    allowed == ((first is None
+         || (first matches Some(key) && redirect_query_key_rule(path, key, true))))
