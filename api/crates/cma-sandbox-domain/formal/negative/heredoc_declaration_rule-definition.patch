@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc_spec.rs
++++ b/src/profiles/heredoc_spec.rs
+@@ -63,3 +63,3 @@
+     if heredoc_marker_rule(line, None) {
+-        result is None
++        result is None || result is Some
+     } else {

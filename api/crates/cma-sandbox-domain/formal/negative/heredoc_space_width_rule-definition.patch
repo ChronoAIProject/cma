@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc_spec.rs
++++ b/src/profiles/heredoc_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn heredoc_space_width_rule(bytes: Seq<u8>, width: usize) -> bool {
+-    width == heredoc_space_prefix(bytes) && width <= bytes.len()
++    width <= bytes.len()
+ }

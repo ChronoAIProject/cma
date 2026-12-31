@@ -51,6 +51,21 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
 }
 
 #[test]
+fn profile_heredoc_whitespace_matches_unicode() {
+    use cma_sandbox_domain::profiles::heredoc::{heredoc_space_end, heredoc_space_width};
+
+    for scalar in (0..=char::MAX as u32).filter_map(char::from_u32) {
+        let mut buffer = [0; 4];
+        let encoded = scalar.encode_utf8(&mut buffer);
+        let expected = if scalar.is_whitespace() { encoded.len() } else { 0 };
+        assert_eq!(heredoc_space_width(encoded.as_bytes()), expected, "{scalar:?}");
+    }
+    for text in ["", "\t\u{0085}\u{200a}END", "\u{3000}\u{1680}", "\u{200b}\tEND"] {
+        assert_eq!(heredoc_space_end(text.as_bytes()), text.len() - text.trim_start().len());
+    }
+}
+
+#[test]
 fn workspace_name_requires_an_ascii_letter_or_digit_first() {
     use cma_sandbox_domain::profiles::validate_workspace_name;
     assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));
