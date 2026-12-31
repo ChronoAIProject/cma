@@ -1,21 +1,21 @@
-use layer2_core::platform::ConcurrencySettings;
-
 use std::sync::Arc;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-pub(crate) async fn acquire(
+use crate::concurrency::{acquire, Limits};
+use crate::rules::semaphore_capacity;
+
+/// Acquire against a capacity previously used to construct a Tokio semaphore.
+// formal: core — Pass the checked capacity and the original settings to Tokio permit acquisition. | semaphore_capacity
+pub async fn acquire_for_capacity<T>(
     semaphore: &Arc<Semaphore>,
     maximum: usize,
-    settings: Option<Limits>,
-    field: fn(&ConcurrencySettings) -> Option<u16>,
+    settings: Option<Limits<T>>,
+    field: fn(&T) -> Option<u16>,
 ) -> Option<OwnedSemaphorePermit> {
-    cma_kit_http::concurrency::acquire(
-        semaphore,
-        u32::try_from(maximum).expect("the concurrency limit fits in a u32"),
-        settings,
-        field,
-    )
-    .await
+    let capacity = semaphore_capacity(maximum).unwrap_or_else(|| {
+        // Preserve the standard conversion's diagnostic on an invalid capacity.
+        u32::try_from(maximum).expect("the concurrency limit fits in a u32")
+    });
+    acquire(semaphore, capacity, settings, field).await
 }
-pub(crate) type Limits = cma_kit_http::concurrency::Limits<ConcurrencySettings>;

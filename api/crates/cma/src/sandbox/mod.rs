@@ -55,7 +55,8 @@ mod workspace_worker;
 
 pub(crate) use agent_skills::OrnnAgentSkillResolver;
 pub(crate) use composition::{
-    SandboxLifecycleComposition, SandboxLifecycleConfig, SandboxLifecycleDependencies,
+    ConcurrencyLimits, SandboxLifecycleComposition, SandboxLifecycleConfig,
+    SandboxLifecycleDependencies,
 };
 #[cfg(test)]
 pub(crate) use credential::tests::issue_access_fixture_key;

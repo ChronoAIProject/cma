@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -431,4 +431,3 @@
+ pub open spec fn semaphore_capacity_rule(capacity: usize, result: Option<u32>) -> bool {
+-    &&& (result is None) <==> (capacity as int >= 4_294_967_296int)
+-    &&& (result is Some ==> result->Some_0 as int == capacity as int)
++    true
+ }

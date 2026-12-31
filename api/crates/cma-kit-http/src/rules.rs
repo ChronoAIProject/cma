@@ -752,3 +752,12 @@ pub fn anonymous_charge<T>(permit: T, wait: Option<u64>) -> Result<T, Refusal> {
         None => Ok(permit),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures semaphore_capacity_rule(capacity, result)))]
+pub fn semaphore_capacity(capacity: usize) -> Option<u32> {
+    if capacity <= u32::MAX as usize {
+        Some(capacity as u32)
+    } else {
+        None
+    }
+}

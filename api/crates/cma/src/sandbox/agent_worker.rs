@@ -88,7 +88,7 @@ pub(crate) struct AgentWorkerDependencies {
 #[derive(Clone)]
 pub(crate) struct AgentWorkerConfig {
     pub(super) runtime_capacity: layer3_adapter::agent_sandbox::RuntimeCapacityConfig,
-    pub(super) concurrency: Option<crate::concurrency::Limits>,
+    pub(super) concurrency: Option<crate::sandbox::ConcurrencyLimits>,
     pub ownership_retry_hints: Option<Arc<dyn super::ownership_retry_hint::OwnershipRetryHints>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     skip_ineligible_reconciliation: bool,

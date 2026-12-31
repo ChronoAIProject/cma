@@ -285,7 +285,7 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
     let held = concurrency::acquire(&semaphore, 2, Some(settings.clone()), |limit| *limit)
         .await
         .unwrap();
-    let waiting = concurrency::acquire(&semaphore, 2, Some(settings), |limit| *limit);
+    let waiting = concurrency::acquire_for_capacity(&semaphore, 2, Some(settings), |limit| *limit);
     tokio::pin!(waiting);
     assert!(futures_util::poll!(&mut waiting).is_pending());
     changes.send((1, Some(3))).unwrap();
@@ -293,6 +293,35 @@ async fn concurrency_limit_changes_without_revoking_a_permit() {
     assert_eq!(semaphore.available_permits(), 0);
     drop((held, second));
     assert_eq!(semaphore.available_permits(), 2);
+}
+
+#[tokio::test]
+async fn semaphore_capacity_adapter_keeps_the_rust_conversion_boundary() {
+    use futures_util::FutureExt as _;
+    use std::panic::AssertUnwindSafe;
+
+    let maximum = u32::MAX as usize;
+    if maximum <= Semaphore::MAX_PERMITS {
+        let semaphore = Arc::new(Semaphore::new(maximum));
+        let permit = concurrency::acquire_for_capacity::<u16>(&semaphore, maximum, None, |_| None)
+            .await
+            .unwrap();
+        assert_eq!(semaphore.available_permits(), maximum - 1);
+        drop(permit);
+        assert_eq!(semaphore.available_permits(), maximum);
+    }
+
+    if let Some(too_large) = maximum.checked_add(1) {
+        let semaphore = Arc::new(Semaphore::new(1));
+        let refused =
+            concurrency::acquire_for_capacity::<u16>(&semaphore, too_large, None, |_| None);
+        let panic = AssertUnwindSafe(refused).catch_unwind().await.unwrap_err();
+        assert_eq!(
+            panic.downcast_ref::<String>().map(String::as_str),
+            Some("the concurrency limit fits in a u32: TryFromIntError(())"),
+        );
+        assert_eq!(semaphore.available_permits(), 1);
+    }
 }
 
 #[tokio::test(start_paused = true)]

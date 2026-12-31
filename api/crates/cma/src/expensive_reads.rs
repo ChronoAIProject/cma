@@ -106,9 +106,12 @@ impl ReadBudget {
     }
 
     async fn preview_permit(&self) -> Option<OwnedSemaphorePermit> {
-        crate::concurrency::acquire(&self.previews, PREVIEWS, self.concurrency.clone(), |s| {
-            s.file_preview_concurrency
-        })
+        cma_kit_http::concurrency::acquire_for_capacity(
+            &self.previews,
+            PREVIEWS,
+            self.concurrency.clone(),
+            |s| s.file_preview_concurrency,
+        )
         .await
     }
 

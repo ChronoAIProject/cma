@@ -817,4 +817,21 @@ pub fn check_anonymous_charge_rule(permit: u64, wait: u64) {
     let literal = anonymous_charge(7u64, Some(3));
     assert(literal == Err(Refusal::Limited(3))); // checks anonymous_charge_rule with check_anonymous_charge_rule in an_acquired_slot_still_requires_a_rate_charge
 }
+
+pub fn check_semaphore_capacity_rule() {
+    let last = semaphore_capacity(u32::MAX as usize);
+    let normal = semaphore_capacity(2);
+    let over_width = (u32::MAX as usize).checked_add(1);
+    let refuses_over_width = match over_width {
+        Some(value) => semaphore_capacity(value).is_none(),
+        None => true,
+    };
+    assert(last == Some(u32::MAX) && normal == Some(2) && refuses_over_width); // checks semaphore_capacity_rule with check_semaphore_capacity_rule in semaphore_capacity_adapter_keeps_the_rust_conversion_boundary
+}
+
+pub fn semaphore_capacity_preserves_supported_values(capacity: usize) {
+    let selected = semaphore_capacity(capacity);
+    assert((selected is None) <==> (capacity as int > u32::MAX as int));
+    assert(selected is Some ==> selected->Some_0 as int == capacity as int);
+}
 }

@@ -4,6 +4,8 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 pub type Limits<T> = watch::Receiver<(u64, T)>;
 
+pub use crate::concurrency_limit::acquire_for_capacity;
+
 /// Changing an override never revokes permits held by work already in progress.
 // formal: blocked — Tokio watch notifications and Semaphore acquisition supply the attempts to the checked effective limit, permit count and current-limit decision. | concurrency_limit_changes_without_revoking_a_permit
 pub async fn acquire<T>(

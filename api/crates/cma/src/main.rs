@@ -22,7 +22,6 @@ mod binding_diagnostics;
 mod bot_setups;
 mod commands;
 mod composition;
-mod concurrency;
 mod config;
 mod connections;
 mod control_admission;

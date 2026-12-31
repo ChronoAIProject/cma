@@ -428,4 +428,9 @@ pub open spec fn anonymous_charge_rule<T>(permit: T, wait: Option<u64>, result: 
     &&& (wait is Some ==> result == Err(Refusal::Limited(wait->Some_0)))
 }
 
+pub open spec fn semaphore_capacity_rule(capacity: usize, result: Option<u32>) -> bool {
+    &&& (result is None) <==> (capacity as int >= 4_294_967_296int)
+    &&& (result is Some ==> result->Some_0 as int == capacity as int)
+}
+
 }

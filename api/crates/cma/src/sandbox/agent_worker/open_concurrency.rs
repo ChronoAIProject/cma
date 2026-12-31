@@ -17,7 +17,7 @@ pub(super) const MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX: usize = 2;
 pub(super) struct OpenConcurrencyGate {
     pod: Arc<Semaphore>,
     pod_limit: usize,
-    settings: Option<crate::concurrency::Limits>,
+    settings: Option<crate::sandbox::ConcurrencyLimits>,
     per_sandbox_limit: usize,
     sandboxes: Mutex<HashMap<SandboxId, Weak<Semaphore>>>,
 }
@@ -44,7 +44,10 @@ impl OpenConcurrencyGate {
         Self::with_limits(usize::from(limit), MAX_CONCURRENT_AGENT_OPENS_PER_SANDBOX)
     }
 
-    pub(super) fn with_settings(mut self, settings: Option<crate::concurrency::Limits>) -> Self {
+    pub(super) fn with_settings(
+        mut self,
+        settings: Option<crate::sandbox::ConcurrencyLimits>,
+    ) -> Self {
         self.settings = settings;
         self
     }
@@ -76,12 +79,14 @@ impl OpenConcurrencyGate {
             .acquire_owned()
             .await
             .expect("per-sandbox open concurrency semaphore never closes");
-        let pod_permit =
-            crate::concurrency::acquire(&self.pod, self.pod_limit, self.settings.clone(), |s| {
-                s.agent_open_concurrency
-            })
-            .await
-            .expect("per-pod open concurrency semaphore never closes");
+        let pod_permit = cma_kit_http::concurrency::acquire_for_capacity(
+            &self.pod,
+            self.pod_limit,
+            self.settings.clone(),
+            |s| s.agent_open_concurrency,
+        )
+        .await
+        .expect("per-pod open concurrency semaphore never closes");
         OpenConcurrencyPermits {
             _pod: pod_permit,
             _sandbox: sandbox_permit,
