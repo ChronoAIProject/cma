@@ -1085,4 +1085,121 @@ pub fn check_management_audit<T>(
     assert(safe.is_none() && failed.is_none());
 }
 
+
+pub fn check_required_observation(observed: Option<u8>, refusal: u16) {
+    use cma_api_rest::identity_custody::required_observation;
+    let selected = required_observation(observed, refusal);
+    assert(observed.is_some() ==> selected == Ok(observed.unwrap())); // checks required_observation_rule with check_required_observation in middleware_caller_admission_requires_the_exact_subject
+    assert(observed.is_none() ==> selected == Err(refusal));
+    let present = required_observation(Some(3u8), 401u16);
+    let absent = required_observation(None::<u8>, 401u16);
+    assert(present == Ok(3u8) && absent == Err(401u16));
+}
+
+pub fn check_middleware_authorization(observed: cma_types::Authorization) {
+    use cma_api_rest::identity_custody::middleware_authorization;
+    let ghost supplied_grants = observed;
+    let supplied = middleware_authorization(Some(observed));
+    assert(supplied == supplied_grants); // checks middleware_authorization_rule with check_middleware_authorization in middleware_caller_admission_requires_the_exact_subject
+    let omitted = middleware_authorization(None);
+    assert(cma_types::authz::granted_set(&omitted) == Set::empty());
+}
+
+pub fn check_optional_caller(caller: u8, refusal: u16) {
+    use cma_api_rest::identity_custody::optional_caller;
+    let authenticated = optional_caller(Ok::<_, u16>(caller));
+    assert(authenticated == Some(caller)); // checks optional_caller_rule with check_optional_caller in middleware_caller_admission_requires_the_exact_subject
+    let unauthenticated = optional_caller(Err::<u8, _>(refusal));
+    assert(unauthenticated.is_none());
+}
+
+pub fn check_optional_resource() {
+    use cma_api_rest::identity_custody::optional_resource;
+    let present = optional_resource(true);
+    assert(present is Required); // checks optional_resource_rule with check_optional_resource in resource_caller_distinguishes_absence_from_invalid_present_context
+    let absent = optional_resource(false);
+    assert(absent is Absent);
+}
+
+pub fn check_request_handoff(permit: u8, drain: u16) {
+    use cma_api_rest::identity_custody::{request_handoff, RequestHandoff};
+    let drain_only = request_handoff(None::<u8>, Some(drain));
+    assert(drain_only == RequestHandoff::Unscoped(Some(drain))); // checks request_handoff_rule with check_request_handoff in request_handoff_requires_a_permit_and_preserves_the_drain
+    let active = request_handoff(Some(permit), Some(drain));
+    let permit_only = request_handoff(Some(permit), None::<u16>);
+    let absent = request_handoff(None::<u8>, None::<u16>);
+    assert(active == RequestHandoff::ScopedWithDrain(permit, drain));
+    assert(permit_only == RequestHandoff::Scoped(permit));
+    assert(absent == RequestHandoff::Unscoped(None));
+}
+
+pub fn check_legacy_command_source(actor: &cma_types::resource_access::ResourceActor) {
+    use cma_api_rest::identity_custody::{legacy_command_source, LegacyCommandSource};
+    use cma_types::resource_access::ResourceActor;
+    let source = legacy_command_source(actor);
+    if let ResourceActor::Api { delegation_id, .. } = actor {
+        assert(delegation_id.is_some() ==> source.is_none()); // checks legacy_command_source_rule with check_legacy_command_source in legacy_command_source_accepts_only_direct_attribution
+        assert(delegation_id.is_none() ==> source == Some(LegacyCommandSource::Api));
+    }
+    assert(actor is Human ==> source == Some(LegacyCommandSource::UserInterface));
+    assert(actor is Trigger || actor is Channel ==> source.is_none());
+}
+
+pub fn check_legacy_command_binding(
+    receipt: cma_api_rest::identity_custody::LegacyCommandReceipt<'_>,
+    event_cursor: u64,
+    turn: u64,
+    operation: u64,
+) {
+    use cma_api_rest::identity_custody::{
+        legacy_command_binding, LegacyCommandBinding, LegacyCommandReceipt,
+    };
+    let other = LegacyCommandReceipt { event_cursor, ..receipt };
+    let planned = legacy_command_binding(receipt, other, Some(turn), Some(operation));
+    assert(event_cursor != receipt.event_cursor ==> planned is WrongReceipt); // checks legacy_command_binding_rule with check_legacy_command_binding in legacy_command_binding_checks_receipt_before_sequences
+    assert(event_cursor == receipt.event_cursor
+        ==> planned == LegacyCommandBinding::Bound(turn, operation));
+    let missing_operation = legacy_command_binding(receipt, receipt, Some(turn), None);
+    let missing_turn = legacy_command_binding(receipt, receipt, None, Some(operation));
+    assert(missing_operation is Unbound && missing_turn is Unbound);
+}
+
+pub fn check_legacy_command_key(key: &str) {
+    use cma_api_rest::identity_custody::{legacy_command_key, LegacyCommandKey};
+    let duplicate = legacy_command_key(2, Some(Ok::<_, ()>(key)));
+    assert(duplicate is Refuse); // checks legacy_command_key_rule with check_legacy_command_key in legacy_key_headers_refuse_duplicates_and_preserve_the_one_decoded_value
+    let valid = legacy_command_key(1, Some(Ok::<_, ()>(key)));
+    assert(valid == LegacyCommandKey::Retain(key));
+    let absent = legacy_command_key::<()>(0, None);
+    assert(absent is Generate);
+    let opaque = legacy_command_key(1, Some(Err(())));
+    assert(opaque is Refuse);
+}
+
+
+pub fn check_request_caller_identity() {
+    use cma_api_rest::identity_custody::same_request_caller;
+    use cma_types::Capability::{ReadEventLog, UseOwnSandboxes};
+    let own = [UseOwnSandboxes];
+    let log = [ReadEventLog];
+    let matching = same_request_caller("subject-a", own.into_iter(), "subject-a", own.into_iter());
+    let wrong_grant = same_request_caller("subject-a", own.into_iter(), "subject-a", log.into_iter());
+    let wrong_subject = same_request_caller("subject-a", own.into_iter(), "subject-b", own.into_iter());
+    assert(!wrong_grant); // checks request_caller_identity_rule with check_request_caller_identity in resource_caller_distinguishes_absence_from_invalid_present_context
+    let extra_grant = same_request_caller(
+        "subject-a", own.into_iter(), "subject-a", [UseOwnSandboxes, ReadEventLog].into_iter(),
+    );
+    assert(matching && !wrong_subject && !extra_grant);
+}
+
+pub fn check_command_inputs(credential: u8, service: u16) {
+    use cma_api_rest::identity_custody::{command_inputs, CommandInputRefusal};
+    let missing_both = command_inputs::<u8, u16>(None, None);
+    assert(missing_both == Err(CommandInputRefusal::MissingCredential)); // checks command_inputs_rule with check_command_inputs in legacy_command_inputs_keep_refusal_priority
+    let missing_service = command_inputs::<u8, u16>(Some(credential), None);
+    let ready = command_inputs(Some(credential), Some(service));
+    assert(missing_service == Err(CommandInputRefusal::MissingService));
+    assert(ready == Ok((credential, service)));
+}
+
 }

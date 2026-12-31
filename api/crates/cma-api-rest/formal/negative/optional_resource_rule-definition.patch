@@ -1,0 +1,7 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn optional_resource_rule(context_present: bool, result: ResourceExtraction) -> bool {
+-    (result is Required) <==> context_present
++    (result is Required) ==> context_present
+ }

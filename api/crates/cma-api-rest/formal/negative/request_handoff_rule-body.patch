@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -64,3 +64,3 @@
+         (Some(permit), None) => RequestHandoff::Scoped(permit),
+-        (None, drain) => RequestHandoff::Unscoped(drain),
++        (None, _) => RequestHandoff::Unscoped(None),
+     }

@@ -1,0 +1,7 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn optional_caller_rule<T, E>(observed: Result<T, E>, result: Option<T>) -> bool {
+-    &&& (result.is_some() <==> observed.is_ok())
++    &&& (result.is_some() ==> observed.is_ok())
+     &&& (result.is_some() ==> observed == Ok(result.unwrap()))

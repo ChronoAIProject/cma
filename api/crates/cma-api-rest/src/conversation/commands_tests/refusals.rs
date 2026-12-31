@@ -366,3 +366,57 @@ async fn platform_exhaustion_is_a_402_problem_with_the_spec_guidance() {
     assert!(wire.contains("platform_budget_exhausted"), "{wire}");
     assert!(wire.contains(reason.guidance()), "{wire}");
 }
+
+#[tokio::test]
+async fn legacy_command_dependency_refusals_precede_source_and_store_access() {
+    use crate::{conversation::commands, AuthenticatedResourceCaller, DelegatedCredential};
+    use layer2_core::resource_access::ResourceActor;
+
+    let f = fixture(false).await;
+    let mut state = f.state.clone();
+    state.commands = None;
+    let mut context = context("owner-a");
+    context.actor = ResourceActor::Api {
+        subject: context.caller.subject.clone(),
+        delegation_id: Some("fixture-delegation".to_owned()),
+    };
+    let no_credential = AuthenticatedResourceCaller {
+        context: context.clone(),
+        credential: None,
+    };
+    let delegated = AuthenticatedResourceCaller {
+        context,
+        credential: Some(DelegatedCredential::new("fixture".to_owned())),
+    };
+    let command = || {
+        commands::submission(
+            AgentId::new(ID),
+            AgentCommand::message("fixture"),
+            &axum::http::HeaderMap::new(),
+        )
+        .unwrap()
+    };
+
+    for (state, resource, expected) in [
+        (&state, None, StatusCode::UNAUTHORIZED),
+        (&state, Some(no_credential), StatusCode::FORBIDDEN),
+        (
+            &state,
+            Some(delegated.clone()),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+        (&f.state, Some(delegated), StatusCode::FORBIDDEN),
+    ] {
+        let lookup = commands::lookup_admitted(state, resource.clone(), command()).await;
+        let admission = commands::admit_and_wait(state, resource, command()).await;
+        assert!(matches!(lookup, Err(response) if response.status() == expected));
+        assert!(matches!(admission, Err(response) if response.status() == expected));
+    }
+    assert!(f
+        .store
+        .command_work_page(&PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+}

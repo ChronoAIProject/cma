@@ -1,0 +1,10 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -79,5 +79,4 @@
+     let complete = turn.is_some() && operation.is_some();
+-    &&& (result is WrongReceipt <==> !same)
+-    &&& (result is Bound <==> same && complete)
+-    &&& (result is Unbound <==> same && !complete)
++    &&& (same ==> (result is Bound <==> complete))
++    &&& (same && !complete ==> result is Unbound)
+     &&& (if let LegacyCommandBinding::Bound(turn_cursor, operation_cursor) = result {

@@ -1,0 +1,8 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -50,4 +50,3 @@
+     &&& (result == Some(LegacyCommandSource::UserInterface) <==> actor is Human)
+-    &&& (result == Some(LegacyCommandSource::Api) <==> direct_api)
+-    &&& (result.is_none() <==> !(actor is Human) && !direct_api)
++    &&& (direct_api ==> result == Some(LegacyCommandSource::Api))
+ }

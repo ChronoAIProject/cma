@@ -1,0 +1,6 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -32,3 +32,2 @@
+     &&& (result is ScopedWithDrain <==> permit.is_some() && drain.is_some())
+-    &&& (if let RequestHandoff::Unscoped(unused) = result { unused == drain } else { true })
+     &&& (if let RequestHandoff::Scoped(held) = result { permit == Some(held) } else { true })

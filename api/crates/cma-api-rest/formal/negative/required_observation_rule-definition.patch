@@ -1,0 +1,7 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (result is Err <==> value.is_none())
++    &&& (value.is_none() ==> result is Err)
+     &&& (result is Ok ==> value == Some(result->Ok_0))

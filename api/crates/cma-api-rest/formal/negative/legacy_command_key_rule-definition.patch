@@ -1,0 +1,9 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -94,4 +94,4 @@
+     &&& (result is Generate <==> count <= 1 && first.is_none())
+-    &&& (result is Retain <==> count <= 1 && readable)
+-    &&& (result is Refuse <==> count > 1 || first.is_some() && !readable)
++    &&& (count <= 1 && readable ==> result is Retain)
++    &&& (result is Refuse ==> count > 1 || first.is_some() && !readable)
+     &&& (if let LegacyCommandKey::Retain(key) = result {

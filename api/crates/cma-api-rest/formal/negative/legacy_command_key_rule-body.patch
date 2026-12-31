@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -152,3 +152,3 @@
+ pub fn legacy_command_key<E>(count: usize, first: Option<Result<&str, E>>) -> LegacyCommandKey<'_> {
+-    if count > 1 {
++    if count > 2 {
+         return LegacyCommandKey::Refuse;

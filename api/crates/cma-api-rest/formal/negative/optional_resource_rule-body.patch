@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -44,3 +44,3 @@
+ pub fn optional_resource(context_present: bool) -> ResourceExtraction {
+-    if context_present {
++    if !context_present {
+         ResourceExtraction::Required

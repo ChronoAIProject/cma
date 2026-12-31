@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -256,3 +256,3 @@
+     let Some(credential) = credential else {
+-        return Err(CommandInputRefusal::MissingCredential);
++        return Err(CommandInputRefusal::MissingService);
+     };

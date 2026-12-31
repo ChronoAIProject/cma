@@ -1,0 +1,10 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -122,5 +122,4 @@
+ ) -> bool {
+-    &&& (result == Err(CommandInputRefusal::MissingCredential) <==> credential.is_none())
+-    &&& (result == Err(CommandInputRefusal::MissingService)
+-        <==> credential.is_some() && service.is_none())
++    &&& (result == Err(CommandInputRefusal::MissingCredential) ==> credential.is_none())
++    &&& (credential.is_some() && service.is_none() ==> result == Err(CommandInputRefusal::MissingService))
+     &&& (result is Ok <==> credential.is_some() && service.is_some())

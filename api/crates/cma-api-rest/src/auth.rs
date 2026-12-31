@@ -8,7 +8,10 @@ use axum::{
 use layer2_core::{Authorization, Caller, SubjectId};
 use zeroize::Zeroize;
 
-use crate::rest::{problem_document, problem_response};
+use crate::{
+    identity_custody::{middleware_authorization, optional_caller, required_observation},
+    rest::{problem_document, problem_response},
+};
 
 /// Additional authentication scope established by trusted middleware.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,17 +39,14 @@ where
 {
     type Rejection = NotAuthenticated;
 
+    // formal: core — Bind the observed subject and exact middleware grants. | Axum Extensions | identity_custody::required_observation, identity_custody::middleware_authorization, cma_types::Caller::new
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let subject = parts
-            .extensions
-            .get::<AuthenticatedSubject>()
-            .cloned()
-            .ok_or(NotAuthenticated)?;
-        let authorization = parts
-            .extensions
-            .get::<Authorization>()
-            .cloned()
-            .unwrap_or_else(Authorization::none);
+        let subject = required_observation(
+            parts.extensions.get::<AuthenticatedSubject>().cloned(),
+            NotAuthenticated,
+        )?;
+        let authorization =
+            middleware_authorization(parts.extensions.get::<Authorization>().cloned());
         Ok(Self(Caller::new(subject.0, authorization)))
     }
 }
@@ -57,15 +57,14 @@ where
 {
     type Rejection = std::convert::Infallible;
 
+    // formal: core — Optional legacy extraction exposes exactly a successful caller. | Axum extractor trait | identity_custody::optional_caller
     async fn from_request_parts(
         parts: &mut Parts,
         state: &S,
     ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(
-            <Self as FromRequestParts<S>>::from_request_parts(parts, state)
-                .await
-                .ok(),
-        )
+        Ok(optional_caller(
+            <Self as FromRequestParts<S>>::from_request_parts(parts, state).await,
+        ))
     }
 }
 
@@ -75,12 +74,12 @@ where
 {
     type Rejection = NotAuthenticated;
 
+    // formal: core — Require the trusted middleware subject and forward its exact value. | Axum Extensions | identity_custody::required_observation
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<AuthenticatedSubject>()
-            .cloned()
-            .ok_or(NotAuthenticated)
+        required_observation(
+            parts.extensions.get::<AuthenticatedSubject>().cloned(),
+            NotAuthenticated,
+        )
     }
 }
 

@@ -1621,3 +1621,296 @@ fn personal_key_route_rules_preserve_port_decisions() {
     assert_eq!(management_audit(true, true, true, true, Some(3)), None);
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
 }
+
+#[tokio::test]
+async fn middleware_caller_admission_requires_the_exact_subject() {
+    use axum::extract::OptionalFromRequestParts;
+    use cma_api_rest::{AuthenticatedCaller, AuthenticatedSubject};
+    use layer2_core::{Authorization, Capability, SubjectId};
+
+    let (mut parts, _) = Request::new(()).into_parts();
+    let supplied = Authorization::new([Capability::UseOwnSandboxes, Capability::ReadEventLog]);
+    parts.extensions.insert(supplied.clone());
+    let error = <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+        .await
+        .unwrap_err();
+    assert_eq!(error.into_response().status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let subject = SubjectId::new("subject-a");
+    parts
+        .extensions
+        .insert(AuthenticatedSubject(subject.clone()));
+    let caller =
+        <AuthenticatedCaller as OptionalFromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(caller.0.subject, subject);
+    assert_eq!(caller.0.authorization, supplied);
+
+    parts.extensions.remove::<Authorization>();
+    let caller = <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+        .await
+        .unwrap();
+    assert_eq!(caller.0.subject, subject);
+    assert_eq!(caller.0.authorization, Authorization::none());
+}
+
+#[tokio::test]
+async fn resource_caller_distinguishes_absence_from_invalid_present_context() {
+    use axum::extract::OptionalFromRequestParts;
+    use cma_api_rest::{AuthenticatedResourceCaller, AuthenticatedSubject, DelegatedCredential};
+    use layer2_core::{
+        resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
+        Authorization, Caller, Capability, SubjectId,
+    };
+
+    let subject = SubjectId::new("subject-a");
+    let authority = Authorization::new([Capability::UseOwnSandboxes, Capability::ReadEventLog]);
+    let (mut parts, _) = Request::new(()).into_parts();
+    parts
+        .extensions
+        .insert(AuthenticatedSubject(subject.clone()));
+    parts.extensions.insert(authority.clone());
+    parts
+        .extensions
+        .insert(DelegatedCredential::new("fixture-delegation".to_owned()));
+
+    assert!(
+        <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+            &mut parts,
+            &()
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        <AuthenticatedResourceCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .is_err()
+    );
+
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(subject.clone(), authority),
+        credential: CredentialContext {
+            issuer: "fixture".to_owned(),
+            subject: subject.clone(),
+            credential_id: "fixture-id".to_owned(),
+        },
+        actor: ResourceActor::Human { subject },
+        memberships: Vec::new(),
+    };
+    parts.extensions.insert(context.clone());
+    let valid = <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+        &mut parts,
+        &(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(valid.context, context);
+    assert_eq!(valid.approval_context().1, Some("fixture-delegation"));
+
+    let mut wrong_authority = context.clone();
+    wrong_authority.caller.authorization = Authorization::new([
+        Capability::UseOwnSandboxes,
+        Capability::ReadRuntimeInventory,
+    ]);
+    let mut wrong_subject = context.clone();
+    let other = SubjectId::new("subject-b");
+    wrong_subject.caller.subject = other.clone();
+    wrong_subject.credential.subject = other.clone();
+    wrong_subject.actor = ResourceActor::Human { subject: other };
+    let mut invalid_principal = context;
+    invalid_principal.credential.issuer.clear();
+    for invalid in [wrong_authority, wrong_subject, invalid_principal] {
+        parts.extensions.insert(invalid);
+        let error =
+            <AuthenticatedResourceCaller as OptionalFromRequestParts<()>>::from_request_parts(
+                &mut parts,
+                &(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.into_response().status(), StatusCode::UNAUTHORIZED);
+    }
+}
+
+#[tokio::test]
+async fn request_handoff_requires_a_permit_and_preserves_the_drain() {
+    use cma_api_rest::request_custody::{drain, hold, retain, scope, scope_with_drain};
+    use std::sync::Arc;
+    use tokio::sync::{watch, Semaphore};
+
+    let permits = Arc::new(Semaphore::new(1));
+    let permit = Arc::new(permits.clone().acquire_owned().await.unwrap());
+    let (drain_source, drain_observer) = watch::channel(false);
+    let expected_permit = permit.clone();
+    let both = scope_with_drain(permit.clone(), drain_observer, async move {
+        hold(async move {
+            assert!(Arc::ptr_eq(&retain().unwrap(), &expected_permit));
+            *drain().unwrap().borrow()
+        })
+    })
+    .await;
+    drain_source.send(true).unwrap();
+    assert!(tokio::spawn(both).await.unwrap());
+
+    let only = scope(permit, async {
+        hold(async { (retain().is_some(), drain().is_some()) })
+    })
+    .await;
+    assert_eq!(tokio::spawn(only).await.unwrap(), (true, false));
+    let neither = hold(async { (retain().is_some(), drain().is_some()) });
+    assert_eq!(tokio::spawn(neither).await.unwrap(), (false, false));
+
+    use cma_api_rest::identity_custody::{request_handoff, RequestHandoff};
+    match request_handoff(None::<()>, Some(19u8)) {
+        RequestHandoff::Unscoped(drain) => assert_eq!(drain, Some(19)),
+        _ => panic!("a drain alone cannot create a request scope"),
+    }
+}
+
+#[test]
+fn legacy_key_headers_refuse_duplicates_and_preserve_the_one_decoded_value() {
+    use cma_api_rest::conversation::commands::submission;
+    use layer2_core::{sandbox::agent_io::AgentCommand, AgentId};
+
+    let submit = |headers: &HeaderMap| {
+        submission(
+            AgentId::new("agt_fixture"),
+            AgentCommand::message("fixture"),
+            headers,
+        )
+    };
+    let mut headers = HeaderMap::new();
+    assert!(submit(&headers)
+        .unwrap()
+        .idempotency_key
+        .starts_with("cmd_"));
+    headers.insert("idempotency-key", HeaderValue::from_static("exact-fixture"));
+    assert_eq!(submit(&headers).unwrap().idempotency_key, "exact-fixture");
+
+    headers.append("idempotency-key", HeaderValue::from_static("exact-fixture"));
+    assert!(
+        matches!(submit(&headers), Err(response) if response.status() == StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    headers.remove("idempotency-key");
+    headers.insert("idempotency-key", HeaderValue::from_bytes(b"\x80").unwrap());
+    assert!(
+        matches!(submit(&headers), Err(response) if response.status() == StatusCode::UNPROCESSABLE_ENTITY)
+    );
+    headers.insert("idempotency-key", HeaderValue::from_static("   "));
+    assert!(
+        matches!(submit(&headers), Err(response) if response.status() == StatusCode::UNPROCESSABLE_ENTITY)
+    );
+}
+
+#[test]
+fn legacy_command_source_accepts_only_direct_attribution() {
+    use cma_api_rest::identity_custody::{legacy_command_source, LegacyCommandSource};
+    use cma_types::{resource_access::ResourceActor, SubjectId};
+
+    let subject = SubjectId::new("subject-a");
+    let human = ResourceActor::Human {
+        subject: subject.clone(),
+    };
+    let direct = ResourceActor::Api {
+        subject: subject.clone(),
+        delegation_id: None,
+    };
+    let delegated = ResourceActor::Api {
+        subject,
+        delegation_id: Some("fixture-grant".to_owned()),
+    };
+    assert!(matches!(
+        legacy_command_source(&human),
+        Some(LegacyCommandSource::UserInterface)
+    ));
+    assert!(matches!(
+        legacy_command_source(&direct),
+        Some(LegacyCommandSource::Api)
+    ));
+    assert!(legacy_command_source(&delegated).is_none());
+}
+
+#[test]
+fn legacy_command_binding_checks_receipt_before_sequences() {
+    use cma_api_rest::identity_custody::{
+        legacy_command_binding, LegacyCommandBinding as Binding, LegacyCommandReceipt as Receipt,
+    };
+
+    let receipt = Receipt {
+        command_id: "cmd_fixture",
+        agent_id: "agt_fixture",
+        response_id: Some("resp_fixture"),
+        admitted_at: "2026-01-01T00:00:00Z",
+        agent_order: 3,
+        event_cursor: 5,
+    };
+    for changed in [
+        Receipt {
+            command_id: "cmd_other",
+            ..receipt
+        },
+        Receipt {
+            agent_id: "agt_other",
+            ..receipt
+        },
+        Receipt {
+            response_id: None,
+            ..receipt
+        },
+        Receipt {
+            admitted_at: "2026-01-01T00:00:01Z",
+            ..receipt
+        },
+        Receipt {
+            agent_order: 4,
+            ..receipt
+        },
+        Receipt {
+            event_cursor: 6,
+            ..receipt
+        },
+    ] {
+        assert_eq!(
+            legacy_command_binding(receipt, changed, Some(8), Some(13)),
+            Binding::WrongReceipt
+        );
+    }
+    assert_eq!(
+        legacy_command_binding(receipt, receipt, Some(8), Some(13)),
+        Binding::Bound(8, 13)
+    );
+    assert_eq!(
+        legacy_command_binding(receipt, receipt, Some(8), None),
+        Binding::Unbound
+    );
+    assert_eq!(
+        legacy_command_binding(receipt, receipt, None, Some(13)),
+        Binding::Unbound
+    );
+}
+
+#[test]
+fn legacy_command_inputs_keep_refusal_priority() {
+    use cma_api_rest::identity_custody::{command_inputs, CommandInputRefusal};
+    assert_eq!(
+        command_inputs::<u8, u16>(None, None),
+        Err(CommandInputRefusal::MissingCredential)
+    );
+    assert_eq!(
+        command_inputs(Some(5u8), None::<u16>),
+        Err(CommandInputRefusal::MissingService)
+    );
+    assert_eq!(command_inputs(Some(5u8), Some(8u16)), Ok((5, 8)));
+}

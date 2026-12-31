@@ -8,7 +8,13 @@ use axum::{
 use layer2_core::{ids::AgentCommandId, sandbox::agent_io::*, AgentId};
 
 use crate::{
-    rest::instance_problem::InstanceProblem, AgentConversationState, AuthenticatedResourceCaller,
+    identity_custody::{
+        command_inputs, legacy_command_binding, legacy_command_key, legacy_command_source,
+        required_observation, CommandInputRefusal, LegacyCommandBinding, LegacyCommandKey,
+        LegacyCommandReceipt, LegacyCommandSource,
+    },
+    rest::instance_problem::InstanceProblem,
+    AgentConversationState, AuthenticatedResourceCaller,
 };
 
 #[path = "commands/errors.rs"]
@@ -30,20 +36,18 @@ pub struct BoundCommand {
     pub resource: AuthenticatedResourceCaller,
 }
 
+// formal: core — Select the exact header or generated key, then validate the selected bytes via the shared ledger. | HeaderMap and UUID generation | identity_custody::legacy_command_key
 pub fn submission(
     agent_id: AgentId,
     command: AgentCommand,
     headers: &HeaderMap,
 ) -> Result<CommandSubmission, Box<Response>> {
-    if headers.get_all("idempotency-key").iter().count() > 1 {
-        return Err(Box::new(errors::invalid_key()));
-    }
-    let key = match headers.get("idempotency-key") {
-        Some(value) => value
-            .to_str()
-            .map_err(|_| Box::new(errors::invalid_key()))?
-            .to_owned(),
-        None => AgentCommandId::generate().to_string(),
+    let count = headers.get_all("idempotency-key").iter().count();
+    let first = headers.get("idempotency-key").map(HeaderValue::to_str);
+    let key = match legacy_command_key(count, first) {
+        LegacyCommandKey::Generate => AgentCommandId::generate().to_string(),
+        LegacyCommandKey::Retain(key) => key.to_owned(),
+        LegacyCommandKey::Refuse => return Err(Box::new(errors::invalid_key())),
     };
     command_key_digest(&key).map_err(|_| Box::new(errors::invalid_key()))?;
     Ok(CommandSubmission {
@@ -55,33 +59,48 @@ pub fn submission(
     })
 }
 
+// formal: core — Render the proved source decision as a legacy response or service input. | identity_custody::legacy_command_source
 fn submission_source(actor: &AgentActor) -> Result<CommandSubmissionSource, Box<Response>> {
-    match actor {
-        AgentActor::Human { .. } => Ok(CommandSubmissionSource::UserInterface),
-        AgentActor::Api {
-            delegation_id: None,
-            ..
-        } => Ok(CommandSubmissionSource::Api),
-        _ => Err(Box::new(InstanceProblem::Forbidden.into_response())),
+    match legacy_command_source(actor) {
+        Some(LegacyCommandSource::UserInterface) => Ok(CommandSubmissionSource::UserInterface),
+        Some(LegacyCommandSource::Api) => Ok(CommandSubmissionSource::Api),
+        None => Err(Box::new(InstanceProblem::Forbidden.into_response())),
     }
 }
 
+// formal: no decision — Borrow all six public receipt fields unchanged.
+fn receipt_identity(receipt: &CommandReceiptView) -> LegacyCommandReceipt<'_> {
+    LegacyCommandReceipt {
+        command_id: receipt.command_id.as_str(),
+        agent_id: receipt.agent_id.as_str(),
+        response_id: receipt.response_id.as_ref().map(|id| id.as_str()),
+        admitted_at: receipt.admitted_at.as_str(),
+        agent_order: receipt.agent_order,
+        event_cursor: receipt.event_cursor,
+    }
+}
+
+// formal: core — Render the selected missing command input with its existing problem. | identity_custody::command_inputs
+fn command_input_failure(refusal: CommandInputRefusal) -> Box<Response> {
+    Box::new(match refusal {
+        CommandInputRefusal::MissingCredential => admission_failure(
+            CommandAdmissionError::Authority(CommandAuthorizationError::Revoked),
+        ),
+        CommandInputRefusal::MissingService => InstanceProblem::Unavailable.into_response(),
+    })
+}
+
+// formal: core — Require the resource and selected command inputs before querying its authorized receipt. | AgentCommandService async port | identity_custody::required_observation, identity_custody::command_inputs, identity_custody::legacy_command_source
 pub async fn lookup_admitted(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
     submission: CommandSubmission,
 ) -> Result<Option<CommandStatusView>, Box<Response>> {
-    let resource =
-        resource.ok_or_else(|| Box::new(crate::auth::NotAuthenticated.into_response()))?;
-    let credential = resource.credential.as_ref().ok_or_else(|| {
-        Box::new(admission_failure(CommandAdmissionError::Authority(
-            CommandAuthorizationError::Revoked,
-        )))
-    })?;
-    let service = state
-        .commands
-        .as_ref()
-        .ok_or_else(|| Box::new(InstanceProblem::Unavailable.into_response()))?;
+    let resource = required_observation(resource, crate::auth::NotAuthenticated)
+        .map_err(|refusal| Box::new(refusal.into_response()))?;
+    let (credential, service) =
+        command_inputs(resource.credential.as_ref(), state.commands.as_ref())
+            .map_err(command_input_failure)?;
     let is_message = matches!(submission.command, AgentCommand::Message { .. });
     service
         .lookup_admitted(
@@ -94,22 +113,18 @@ pub async fn lookup_admitted(
         .map_err(|error| Box::new(errors::admission_failure_for_command(error, is_message)))
 }
 
+// formal: core — Admit with the retained custody, then require the original receipt and both sequences before observing terminal status. | Tokio task and clock, AgentCommandService async port | identity_custody::required_observation, identity_custody::command_inputs, identity_custody::legacy_command_source, identity_custody::legacy_command_binding
 pub async fn admit_and_wait(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
     submission: CommandSubmission,
 ) -> Result<BoundCommand, Box<Response>> {
-    let resource =
-        resource.ok_or_else(|| Box::new(crate::auth::NotAuthenticated.into_response()))?;
-    let credential = resource.credential.as_ref().ok_or_else(|| {
-        Box::new(admission_failure(CommandAdmissionError::Authority(
-            CommandAuthorizationError::Revoked,
-        )))
-    })?;
-    let service = state
-        .commands
-        .clone()
-        .ok_or_else(|| Box::new(InstanceProblem::Unavailable.into_response()))?;
+    let resource = required_observation(resource, crate::auth::NotAuthenticated)
+        .map_err(|refusal| Box::new(refusal.into_response()))?;
+    let (credential, service) =
+        command_inputs(resource.credential.as_ref(), state.commands.as_ref())
+            .map_err(command_input_failure)?;
+    let service = service.clone();
     let source = submission_source(&resource.context.actor)?;
     let command = submission.command.clone();
     let is_message = matches!(command, AgentCommand::Message { .. });
@@ -142,13 +157,17 @@ pub async fn admit_and_wait(
                 )
                 .await
                 .map_err(admission_failure)?;
-            if view.status.receipt != receipt {
-                return Err(InstanceProblem::Unavailable.into_response());
-            }
-            if let (Some(turn), Some(operation)) =
-                (view.status.turn_sequence, view.operation_sequence)
-            {
-                return Ok((turn, operation));
+            match legacy_command_binding(
+                receipt_identity(&receipt),
+                receipt_identity(&view.status.receipt),
+                view.status.turn_sequence,
+                view.operation_sequence,
+            ) {
+                LegacyCommandBinding::WrongReceipt => {
+                    return Err(InstanceProblem::Unavailable.into_response());
+                }
+                LegacyCommandBinding::Bound(turn, operation) => return Ok((turn, operation)),
+                LegacyCommandBinding::Unbound => {}
             }
             if view.status.status.is_terminal() {
                 return Err(errors::unbound_failure(&command, &view.status));

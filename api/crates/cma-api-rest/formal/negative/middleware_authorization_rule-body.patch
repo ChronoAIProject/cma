@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -21,3 +21,3 @@
+     match observed {
+-        Some(authorization) => authorization,
++        Some(_) => Authorization::none(),
+         None => Authorization::none(),

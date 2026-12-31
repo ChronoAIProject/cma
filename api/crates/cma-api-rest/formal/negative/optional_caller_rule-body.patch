@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -30,3 +30,3 @@
+     match observed {
+-        Ok(caller) => Some(caller),
++        Ok(_) => None,
+         Err(_) => None,

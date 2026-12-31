@@ -1,0 +1,10 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -80,6 +80,3 @@
+         ResourceActor::Human { .. } => Some(LegacyCommandSource::UserInterface),
+-        ResourceActor::Api {
+-            delegation_id: None,
+-            ..
+-        } => Some(LegacyCommandSource::Api),
++        ResourceActor::Api { .. } => Some(LegacyCommandSource::Api),
+         _ => None,

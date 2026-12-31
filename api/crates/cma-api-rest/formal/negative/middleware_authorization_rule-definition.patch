@@ -1,0 +1,6 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -14,3 +14,2 @@
+     &&& (observed.is_none() ==> cma_types::authz::granted_set(&result) == Set::empty())
+-    &&& (observed.is_some() ==> observed == Some(result))
+ }

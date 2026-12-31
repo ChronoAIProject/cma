@@ -1,0 +1,7 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -12,3 +12,3 @@
+     match value {
+-        Some(value) => Ok(value),
++        Some(_) => Err(refusal),
+         None => Err(refusal),

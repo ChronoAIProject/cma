@@ -1,0 +1,8 @@
+--- a/src/identity_custody_spec.rs
++++ b/src/identity_custody_spec.rs
+@@ -116,3 +116,4 @@
+ ) -> bool {
+-    result <==> request_subject == context_subject && request_grants == context_grants
++    &&& (result ==> request_subject == context_subject)
++    &&& (request_subject == context_subject && request_grants == context_grants ==> result)
+ }

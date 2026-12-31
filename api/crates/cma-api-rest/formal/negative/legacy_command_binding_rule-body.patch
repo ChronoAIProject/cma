@@ -1,0 +1,6 @@
+--- a/src/identity_custody.rs
++++ b/src/identity_custody.rs
+@@ -128,3 +128,2 @@
+         || original.agent_order != observed.agent_order
+-        || original.event_cursor != observed.event_cursor
+     {

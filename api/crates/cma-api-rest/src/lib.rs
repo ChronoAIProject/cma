@@ -14,6 +14,8 @@ pub mod model_lineage;
 pub mod preference;
 pub use preference::prefer_field_matches;
 mod problem_response;
+#[doc(hidden)]
+pub mod identity_custody;
 mod request_rules;
 #[doc(hidden)]
 pub mod reservation;
