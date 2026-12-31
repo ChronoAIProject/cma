@@ -1,5 +1,6 @@
 use cma_core_store::work_schema::active_receiver::rules::*;
 use cma_sandbox_domain::status::SandboxStatus;
+use cma_core_store::work_claim_authority::rules::StoredValue;
 use vstd::prelude::*;
 
 verus! {
@@ -65,7 +66,7 @@ verus! {
         let plan = delivery_plan(100, 10);
         proof { reveal_strlit("managed"); reveal_strlit("managed_connection"); reveal_strlit("api_key"); }
         assert("api_key"@ != "managed"@ && "api_key"@ != "managed_connection"@) by { assert("api_key"@[0] == 'a' && "managed"@[0] == 'm' && "managed_connection"@[0] == 'm'); }
-        let ghost calm = StoredDelivery { pending: false, source: None, debts: 0, issued_at: Some(901int), expires_at: Some(1_011int), generation_floor: None, grant_floor: None, generation: Some(1int), maintenance_until: None };
-        assert(!delivery_due(plan, calm, 1_000) && delivery_due(plan, StoredDelivery { issued_at: Some(900int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { expires_at: Some(1_010int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { debts: 1, ..calm }, 1_000) && delivery_due(plan, StoredDelivery { grant_floor: Some(1int), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { debts: 1, source: Some("api_key"@), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { pending: true, source: Some("api_key"@), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { pending: true, maintenance_until: Some(1_001int), ..calm }, 1_000)); // checks delivery_rule as active-receiver-delivery with active_receiver_client::a_delivery_needs_a_reason_and_no_running_maintenance in active_receiver::takeover_and_due_delivery_keep_their_exact_documents
+        let ghost calm = StoredDelivery { pending: false, source: StoredValue::Missing, debts: 0, issued_at: Some(901int), expires_at: Some(1_011int), generation_floor: StoredValue::Missing, grant_floor: StoredValue::Null, generation: StoredValue::Integer(1), maintenance_until: StoredValue::Missing };
+        assert(!delivery_due(plan, calm, 1_000) && delivery_due(plan, StoredDelivery { issued_at: Some(900int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { expires_at: Some(1_010int), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { debts: 1, ..calm }, 1_000) && delivery_due(plan, StoredDelivery { grant_floor: StoredValue::Integer(1), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { debts: 1, source: StoredValue::Text("api_key"@), ..calm }, 1_000) && delivery_due(plan, StoredDelivery { pending: true, source: StoredValue::Text("api_key"@), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { pending: true, maintenance_until: StoredValue::Integer(1_001), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { pending: true, maintenance_until: StoredValue::Text("api_key"@), ..calm }, 1_000) && !delivery_due(plan, StoredDelivery { debts: 1, source: StoredValue::Integer(1), ..calm }, 1_000)); // checks delivery_rule as active-receiver-delivery with active_receiver_client::a_delivery_needs_a_reason_and_no_running_maintenance in active_receiver::takeover_and_due_delivery_keep_their_exact_documents
     }
 }

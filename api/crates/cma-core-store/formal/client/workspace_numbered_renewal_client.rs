@@ -1,3 +1,4 @@
+use cma_core_store::work_claim_authority::rules::{same_value, StoredValue};
 use cma_core_store::workspace_numbered_renewal::rules::*;
 use vstd::prelude::*;
 
@@ -20,24 +21,36 @@ verus! {
     pub fn a_bound_operation_has_positive_fences_and_one_admission(row: Ghost<StoredClaim>) {
         let binding = claim_binding();
         let ghost sample = |field: ClaimField| match field {
-            ClaimField::Operation | ClaimField::Claim => StoredField::Object,
-            ClaimField::Status => StoredField::Text("preparing"@),
-            ClaimField::Kind | ClaimField::ClaimedKind => StoredField::Text("create_workspace"@),
-            ClaimField::Phase | ClaimField::ClaimedPhase => StoredField::Text("executing"@),
-            ClaimField::OperationId | ClaimField::ClaimedOperationId | ClaimField::Owner | ClaimField::ClaimedOwner | ClaimField::RecordHolder => StoredField::Text("executing"@),
-            ClaimField::AdmittedFence | ClaimField::ClaimedAdmittedFence => StoredField::Integer(3),
-            ClaimField::OriginatingFence => StoredField::Integer(3),
-            _ => StoredField::Integer(5),
+            ClaimField::Operation | ClaimField::Claim => StoredValue::Object(1),
+            ClaimField::Status => StoredValue::Text("preparing"@),
+            ClaimField::Kind | ClaimField::ClaimedKind => StoredValue::Text("create_workspace"@),
+            ClaimField::Phase | ClaimField::ClaimedPhase => StoredValue::Text("executing"@),
+            ClaimField::OperationId | ClaimField::ClaimedOperationId | ClaimField::Owner | ClaimField::ClaimedOwner | ClaimField::RecordHolder => StoredValue::Text("executing"@),
+            ClaimField::AdmittedFence | ClaimField::ClaimedAdmittedFence => StoredValue::Integer(3),
+            ClaimField::OriginatingFence => StoredValue::Integer(3),
+            _ => StoredValue::Integer(5),
+        };
+        let ghost foreign = |field: ClaimField| match field {
+            ClaimField::Owner => StoredValue::Object(1),
+            ClaimField::ClaimedOwner => StoredValue::Object(2),
+            _ => sample(field),
         };
         proof { reveal_strlit("executing"); }
         assert("executing"@.len() == 9);
-        assert(claim_bound(binding, sample) && (claim_bound(binding, row@) ==> (row@(ClaimField::Fence) matches StoredField::Integer(fence) && fence > 0 && row@(ClaimField::ClaimedFence) == row@(ClaimField::Fence)) && (row@(ClaimField::AdmittedFence) is Missing <==> row@(ClaimField::ClaimedAdmittedFence) is Missing) && !(row@(ClaimField::AdmittedFence) is Null) && !(row@(ClaimField::WorkFence) is Null) && row@(ClaimField::Deadline) is Integer)); // checks claim_binding_rule as numbered-renewal-binding with workspace_numbered_renewal_client::a_bound_operation_has_positive_fences_and_one_admission in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
+        assert(claim_bound(binding, sample) && !claim_bound(binding, foreign) && (claim_bound(binding, row@) ==> (row@(ClaimField::Fence) matches StoredValue::Integer(fence) && fence > 0 && row@(ClaimField::ClaimedFence) == row@(ClaimField::Fence)) && (row@(ClaimField::AdmittedFence) is Missing <==> row@(ClaimField::ClaimedAdmittedFence) is Missing) && !(row@(ClaimField::AdmittedFence) is Null) && !(row@(ClaimField::WorkFence) is Null) && row@(ClaimField::Deadline) is Integer)); // checks claim_binding_rule as numbered-renewal-binding with workspace_numbered_renewal_client::a_bound_operation_has_positive_fences_and_one_admission in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
     }
 
     pub fn a_lease_that_ends_now_is_not_live(row: Ghost<StoredClaim>) {
         let live = live_claim();
-        let ghost same = row@(ClaimField::WorkFence) == row@(ClaimField::RecordFence) && row@(ClaimField::Owner) == row@(ClaimField::RecordHolder);
-        assert(!claim_live(live, row@, 7, 7) && (claim_live(live, row@, 8, 7) <==> same)); // checks live_claim_rule as numbered-renewal-live-plan with workspace_numbered_renewal_client::a_lease_that_ends_now_is_not_live in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
+        let ghost same = same_value(row@(ClaimField::WorkFence), row@(ClaimField::RecordFence)) && same_value(row@(ClaimField::Owner), row@(ClaimField::RecordHolder));
+        let ghost held = |holder: int| |field: ClaimField| match field {
+            ClaimField::WorkFence => StoredValue::Integer(5),
+            ClaimField::RecordFence => StoredValue::WholeNumber(5),
+            ClaimField::Owner => StoredValue::Object(1),
+            ClaimField::RecordHolder => StoredValue::Object(holder),
+            _ => StoredValue::Missing,
+        };
+        assert(!claim_live(live, row@, 7, 7) && claim_live(live, held(1), 8, 7) && !claim_live(live, held(2), 8, 7) && (claim_live(live, row@, 8, 7) <==> same)); // checks live_claim_rule as numbered-renewal-live-plan with workspace_numbered_renewal_client::a_lease_that_ends_now_is_not_live in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
     }
 
     pub fn a_renewal_neither_shrinks_nor_passes_its_term() {

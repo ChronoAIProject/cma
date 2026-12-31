@@ -11,6 +11,6 @@ verus! {
 
     pub fn only_a_missing_or_advancing_long_passes_the_fence() {
         let plan = next_fence_step();
-        assert(plan.step == 1 && fence_accepted(plan, StoredFence::Missing) && fence_accepted(plan, StoredFence::Long(0)) && fence_accepted(plan, StoredFence::Long((i64::MAX - 1) as i64)) && !fence_accepted(plan, StoredFence::Long(i64::MAX)) && !fence_accepted(plan, StoredFence::Other)); // checks fence_step_rule as work-lease-parent-fence with work_lease_parent_client::only_a_missing_or_advancing_long_passes_the_fence in work_lease_parent::parent_renewal_checks_owner_state_and_bson_cas
+        assert(fence_write(plan, StoredFence::Missing) == FenceWrite::Stored(1) && fence_write(plan, StoredFence::Long(0)) == FenceWrite::Stored(1) && fence_write(plan, StoredFence::Long((i64::MAX - 1) as i64)) == FenceWrite::Stored(i64::MAX as int) && fence_write(plan, StoredFence::Long(i64::MAX)) is NoMatch && fence_write(plan, StoredFence::Other) is NoMatch && fence_write(plan, StoredFence::Array { long: true, least: Some(1int) }) is Failed && fence_write(plan, StoredFence::Array { long: false, least: Some(1int) }) is NoMatch); // checks fence_step_rule as work-lease-parent-fence with work_lease_parent_client::only_a_missing_or_advancing_long_passes_the_fence in work_lease_parent::parent_renewal_checks_owner_state_and_bson_cas
     }
 }

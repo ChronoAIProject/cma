@@ -165,23 +165,43 @@ pub open spec fn stop_check_rule(requested: bool, seal_exists: bool, row: StopRo
     })
 }
 
+/// A stored field as a query reads it.
+pub enum QueriedText {
+    /// Missing, null or a value of another type.
+    NoText,
+    One(Seq<char>),
+    /// An array, by the texts in it.
+    Many(Set<Seq<char>>),
+}
+
+/// A query on an array holds when any element holds.
+pub open spec fn query_finds(stored: QueriedText, text: Seq<char>) -> bool {
+    match stored {
+        QueriedText::NoText => false,
+        QueriedText::One(stored) => stored == text,
+        QueriedText::Many(stored) => stored.contains(text),
+    }
+}
+
 /// A stored command of the same Agent. `is_stop` tells the stop under investigation.
 pub struct StoredControl {
-    pub status: Seq<char>,
-    pub kind: Option<Seq<char>>,
+    pub status: QueriedText,
+    pub kind: QueriedText,
     pub is_stop: bool,
 }
 
 pub open spec fn control_is_selected(plan: OtherControls, control: StoredControl) -> bool {
-    &&& (control.status == plan.open@[0]@ || control.status == plan.open@[1]@ || control.status == plan.open@[2]@)
-    &&& control.kind != Some(plan.except_kind@)
+    &&& (query_finds(control.status, plan.open@[0]@) || query_finds(control.status, plan.open@[1]@)
+        || query_finds(control.status, plan.open@[2]@))
+    &&& !query_finds(control.kind, plan.except_kind@)
     &&& !(plan.except_stop && control.is_stop)
 }
 
 pub open spec fn other_controls_rule(stop_requested: bool, plan: OtherControls) -> bool {
     forall |control: StoredControl| #[trigger] control_is_selected(plan, control) <==> {
-        &&& (control.status == "waiting_action"@ || control.status == "in_progress"@ || control.status == "queued"@)
-        &&& (control.kind matches Some(kind) ==> kind != "message"@)
+        &&& (query_finds(control.status, "waiting_action"@) || query_finds(control.status, "in_progress"@)
+            || query_finds(control.status, "queued"@))
+        &&& !query_finds(control.kind, "message"@)
         &&& (control.is_stop ==> !stop_requested)
     }
 }

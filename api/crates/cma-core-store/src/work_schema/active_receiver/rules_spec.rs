@@ -85,17 +85,19 @@ pub open spec fn takeover_rule(plan: TakeoverPlan) -> bool {
     )
 }
 
-/// The stored credential. A field without a readable value is `None`.
+/// The stored credential. MongoDB refuses the whole query when the debts or the grants are no list.
 pub struct StoredDelivery {
     pub pending: bool,
-    pub source: Option<Seq<char>>,
+    pub source: StoredValue,
     pub debts: nat,
+    /// A time that `$convert` can read.
     pub issued_at: Option<int>,
     pub expires_at: Option<int>,
-    pub generation_floor: Option<int>,
-    pub grant_floor: Option<int>,
-    pub generation: Option<int>,
-    pub maintenance_until: Option<int>,
+    pub generation_floor: StoredValue,
+    /// The floor of the last grant.
+    pub grant_floor: StoredValue,
+    pub generation: StoredValue,
+    pub maintenance_until: StoredValue,
 }
 
 pub open spec fn or_else(value: Option<int>, other: int) -> int {
@@ -112,36 +114,36 @@ pub open spec fn reason_holds(reason: DeliveryReason, row: StoredDelivery, now: 
         DeliveryReason::IssuedBefore { age_ms } => or_else(row.issued_at, now) <= now - age_ms,
         DeliveryReason::ExpiresWithin { margin_ms } => or_else(row.expires_at, now) <= now + margin_ms,
         DeliveryReason::GenerationFloor =>
-            or_else(row.generation_floor, or_else(row.grant_floor, 0)) >= or_else(row.generation, 1),
+            at_least(
+                or_default(row.generation_floor, or_default(row.grant_floor, StoredValue::Integer(0))),
+                or_default(row.generation, StoredValue::Integer(1)),
+            ),
     }
 }
 
 pub open spec fn delivery_due(plan: DeliveryPlan, row: StoredDelivery, now: int) -> bool {
-    let source = match row.source {
-        Some(source) => source,
-        None => plan.default_source@,
-    };
-    or_else(row.maintenance_until, 0) <= now && (row.pending || (
-        (source == plan.managed_sources@[0]@ || source == plan.managed_sources@[1]@)
+    let source = or_default(row.source, StoredValue::Text(plan.default_source@));
+    !above(or_default(row.maintenance_until, StoredValue::Integer(0)), now) && (row.pending || (
+        (source == StoredValue::Text(plan.managed_sources@[0]@) || source == StoredValue::Text(plan.managed_sources@[1]@))
         && (reason_holds(plan.reasons@[0], row, now) || reason_holds(plan.reasons@[1], row, now)
             || reason_holds(plan.reasons@[2], row, now) || reason_holds(plan.reasons@[3], row, now))
     ))
 }
 
 pub open spec fn credential_is_managed(row: StoredDelivery) -> bool {
-    row.source matches Some(source) ==> source == "managed"@ || source == "managed_connection"@
+    is_absent(row.source) || row.source == StoredValue::Text("managed"@)
+        || row.source == StoredValue::Text("managed_connection"@)
 }
 
 pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan: DeliveryPlan) -> bool {
     forall |row: StoredDelivery, now: int| #[trigger] delivery_due(plan, row, now) <==> {
-        let floor = if row.generation_floor is Some { row.generation_floor } else { row.grant_floor };
-        &&& (row.maintenance_until matches Some(until) ==> until <= now)
-        &&& (row.maintenance_until is None ==> now >= 0)
+        let floor = if is_absent(row.generation_floor) { row.grant_floor } else { row.generation_floor };
+        &&& (if is_absent(row.maintenance_until) { now >= 0 } else { !above(row.maintenance_until, now) })
         &&& (row.pending || (credential_is_managed(row) && (
             row.debts != 0
             || now - or_else(row.issued_at, now) >= rotation_age_ms
             || or_else(row.expires_at, now) - now <= expiry_margin_ms
-            || or_else(row.generation, 1) <= or_else(floor, 0)
+            || at_least(or_default(floor, StoredValue::Integer(0)), or_default(row.generation, StoredValue::Integer(1)))
         )))
     }
 }

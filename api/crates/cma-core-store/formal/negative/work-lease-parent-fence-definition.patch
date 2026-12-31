@@ -1,7 +1,7 @@
 --- a/src/work_lease_parent/rules_spec.rs
 +++ b/src/work_lease_parent/rules_spec.rs
-@@ -32,3 +32,3 @@
+@@ -63,3 +63,3 @@
  pub open spec fn fence_step_rule(plan: FenceStep) -> bool {
--    &&& forall |stored: StoredFence| #[trigger] fence_accepted(plan, stored) <==>
-+    &&& forall |stored: StoredFence| #[trigger] fence_accepted(plan, stored) ==>
-         (stored is Missing || (stored matches StoredFence::Long(value) && value as int + 1 <= i64::MAX))
+-    forall |stored: StoredFence| #[trigger] fence_write(plan, stored) == match stored {
++    forall |stored: StoredFence| stored is Missing ==> #[trigger] fence_write(plan, stored) == match stored {
+         StoredFence::Missing => FenceWrite::Stored(1),

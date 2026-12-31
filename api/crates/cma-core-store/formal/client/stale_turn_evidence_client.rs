@@ -135,8 +135,8 @@ verus! {
         let without = other_controls_plan(false);
         proof { reveal_strlit("message"); reveal_strlit("interrupt"); }
         assert("message"@.len() == 7 && "interrupt"@.len() == 9);
-        let ghost stop = StoredControl { status: "queued"@, kind: Some("interrupt"@), is_stop: true };
-        assert(!control_is_selected(plan, stop) && control_is_selected(without, stop) && control_is_selected(plan, StoredControl { is_stop: false, ..stop }) && control_is_selected(plan, StoredControl { is_stop: false, kind: None, ..stop }) && !control_is_selected(plan, StoredControl { is_stop: false, kind: Some("message"@), ..stop })); // checks other_controls_rule as stale-evidence-controls with stale_turn_evidence_client::a_message_and_the_stop_itself_are_no_other_control in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
+        let ghost stop = StoredControl { status: QueriedText::One("queued"@), kind: QueriedText::One("interrupt"@), is_stop: true };
+        assert(!control_is_selected(plan, stop) && control_is_selected(without, stop) && control_is_selected(plan, StoredControl { is_stop: false, ..stop }) && control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::NoText, ..stop }) && !control_is_selected(plan, StoredControl { is_stop: false, kind: QueriedText::One("message"@), ..stop }) && control_is_selected(without, StoredControl { status: QueriedText::Many(set!["queued"@]), ..stop }) && !control_is_selected(without, StoredControl { kind: QueriedText::Many(set!["interrupt"@, "message"@]), ..stop })); // checks other_controls_rule as stale-evidence-controls with stale_turn_evidence_client::a_message_and_the_stop_itself_are_no_other_control in stale_turn_evidence::a_stop_and_every_other_control_hold_the_turn
     }
 
     pub fn another_open_control_holds() {

@@ -10,6 +10,72 @@ pub open spec fn acquisition_deadline_rule(until: Option<i64>, result: Acquisiti
     &&& (result matches AcquisitionDeadline::Future(deadline) ==> until == Some(deadline))
 }
 
+/// One stored value as an aggregation expression reads it.
+pub enum StoredValue {
+    Missing,
+    Null,
+    /// An Int32 or an Int64.
+    Integer(int),
+    /// A double or a decimal with a whole value.
+    WholeNumber(int),
+    Text(Seq<char>),
+    /// A document. Two documents have the same number exactly when `$eq` finds them equal.
+    Object(int),
+    /// Every other value, a fraction and an array included, numbered in the same way.
+    Other(int),
+}
+
+pub open spec fn whole_number(value: StoredValue) -> Option<int> {
+    match value {
+        StoredValue::Integer(number) => Some(number),
+        StoredValue::WholeNumber(number) => Some(number),
+        _ => None,
+    }
+}
+
+/// What `$eq` answers. The type of a number does not count.
+pub open spec fn same_value(left: StoredValue, right: StoredValue) -> bool {
+    match (whole_number(left), whole_number(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+/// The order of MongoDB between two values that the model does not decide.
+pub open spec fn sorts_after(left: StoredValue, right: StoredValue) -> bool {
+    arbitrary::<spec_fn(StoredValue, StoredValue) -> bool>()(left, right)
+}
+
+/// What `$gt` answers against a whole number. Missing and null sort below every number, texts and documents above.
+pub open spec fn above(value: StoredValue, bound: int) -> bool {
+    match value {
+        StoredValue::Missing | StoredValue::Null => false,
+        StoredValue::Integer(number) => number > bound,
+        StoredValue::WholeNumber(number) => number > bound,
+        StoredValue::Text(_) | StoredValue::Object(_) => true,
+        StoredValue::Other(_) => sorts_after(value, StoredValue::Integer(bound)),
+    }
+}
+
+/// What `$gte` answers.
+pub open spec fn at_least(left: StoredValue, right: StoredValue) -> bool {
+    match (whole_number(left), whole_number(right)) {
+        (Some(left), Some(right)) => left >= right,
+        (Some(left), None) => !above(right, left),
+        (None, Some(right)) => above(left, right),
+        (None, None) => left == right || sorts_after(left, right),
+    }
+}
+
+pub open spec fn is_absent(value: StoredValue) -> bool {
+    value is Missing || value is Null
+}
+
+/// What `$ifNull` answers. A value of the wrong type stays.
+pub open spec fn or_default(value: StoredValue, default: StoredValue) -> StoredValue {
+    if is_absent(value) { default } else { value }
+}
+
 /// How MongoDB decides the test. `None` is a value that has no time.
 pub open spec fn server_time_passes(test: ServerTimeTest, at: Option<int>, now: int) -> bool {
     (at is Some || !test.refuse_unreadable) && if test.operator@ == "$lte"@ {
