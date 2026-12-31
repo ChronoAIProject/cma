@@ -342,17 +342,42 @@ fn parsed_referrer_origin_uses_actual_url_fields() {
     assert!(valid_parsed_referrer_origin(512, origin));
     assert!(valid_parsed_referrer_origin(
         20,
-        ParsedReferrerOrigin { scheme: "http", path: "", ..origin },
+        ParsedReferrerOrigin {
+            scheme: "http",
+            path: "",
+            ..origin
+        },
     ));
     assert!(!valid_parsed_referrer_origin(513, origin));
     for invalid in [
-        ParsedReferrerOrigin { scheme: "ftp", ..origin },
-        ParsedReferrerOrigin { host: None, ..origin },
-        ParsedReferrerOrigin { username: "visitor", ..origin },
-        ParsedReferrerOrigin { password: Some(""), ..origin },
-        ParsedReferrerOrigin { query: Some(""), ..origin },
-        ParsedReferrerOrigin { fragment: Some(""), ..origin },
-        ParsedReferrerOrigin { path: "/path", ..origin },
+        ParsedReferrerOrigin {
+            scheme: "ftp",
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            host: None,
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            username: "visitor",
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            password: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            query: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            fragment: Some(""),
+            ..origin
+        },
+        ParsedReferrerOrigin {
+            path: "/path",
+            ..origin
+        },
     ] {
         assert!(!valid_parsed_referrer_origin(32, invalid));
     }
@@ -2384,6 +2409,24 @@ fn guild_ticket_waits_for_access_and_goes_on() {
             }
         }
     }
+}
+
+#[test]
+fn guild_ticket_is_given_out_when_nothing_is_open() {
+    use cma_trigger::rules::{guild_ticket_need, GuildTicketNeed};
+    assert_eq!(guild_ticket_need(true, true), GuildTicketNeed::Access);
+    assert_eq!(guild_ticket_need(true, false), GuildTicketNeed::Access);
+    assert_eq!(guild_ticket_need(false, true), GuildTicketNeed::Answer);
+    assert_eq!(guild_ticket_need(false, false), GuildTicketNeed::Nothing);
+}
+
+#[test]
+fn guild_question_is_held_back_while_its_turns_request_is_open() {
+    use cma_trigger::rules::guild_question_held_back;
+    assert!(guild_question_held_back(true, true));
+    assert!(!guild_question_held_back(true, false));
+    assert!(!guild_question_held_back(false, true));
+    assert!(!guild_question_held_back(false, false));
 }
 
 #[test]

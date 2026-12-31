@@ -31,6 +31,8 @@ use std::{
 
 #[path = "runner_intake_tests.rs"]
 mod intake;
+#[path = "question_access_tests.rs"]
+mod question_access_tests;
 #[path = "question_tests.rs"]
 mod question_tests;
 #[path = "waiting_tests.rs"]

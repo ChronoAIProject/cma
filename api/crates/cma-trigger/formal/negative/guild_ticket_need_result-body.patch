@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2620,6 +2620,6 @@
+ pub fn guild_ticket_need(access: bool, question: bool) -> GuildTicketNeed {
+-    if access {
++    if question {
++        GuildTicketNeed::Answer
++    } else if access {
+         GuildTicketNeed::Access
+-    } else if question {
+-        GuildTicketNeed::Answer
+     } else {

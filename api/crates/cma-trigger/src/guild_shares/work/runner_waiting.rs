@@ -42,7 +42,8 @@ const SERVICES_BYTES: usize = 512;
 /// What an Agent is told when its work can wait, below the line that
 /// names its turn.
 const CAN_WAIT: &str = "\nIf you cannot do the task without access that this Agent's owner has to \
-give, ask for it and end this turn. Ask for this task even if you asked for the same access \
+give, request it with agent_key_scope_revision and end this turn. Do not use guild_ask for that: \
+the ticket originator cannot give it. Request it for this task even if you requested the same access \
 before and have no answer yet. CMA keeps the ticket waiting instead of posting a result, and \
 gives you the task again as a new message once the owner has answered. Do not work on the task \
 before that message, even if you are told that the access is ready.";

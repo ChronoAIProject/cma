@@ -289,6 +289,17 @@ async fn a_turn_answers_for_the_requests_it_made_and_a_share_for_its_own_agent()
     assert_eq!(stands[0].standing, GuildAccessStanding::Denied);
     assert!(!stands[0].told);
 
+    // A turn at work has no end yet and answers for what it made so far.
+    let mut working = used.clone();
+    working.settled_at = None;
+    let made = store.asked(&working).await.unwrap();
+    assert_eq!(made.len(), 2);
+    assert!(made.iter().any(|one| one.id == first.id && one.open()));
+    working.admitted_at = "2099-01-01T00:00:00Z".into();
+    assert!(store.asked(&working).await.unwrap().is_empty());
+    working.turn_sequence = None;
+    assert!(store.asked(&working).await.unwrap().is_empty());
+
     // Nothing of another turn's time, another owner's, or another Agent's.
     let mut before = used.clone();
     before.settled_at = Some("2020-01-01T00:00:00Z".into());

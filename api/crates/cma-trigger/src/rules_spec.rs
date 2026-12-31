@@ -936,6 +936,15 @@ pub open spec fn guild_access_step_result(wait: Option<GuildAccessWait>, undecid
     &&& (result is Resume) == (wait is Some && (!undecided || wait->0.ended || wait->0.now >= wait->0.until))
 }
 
+pub open spec fn guild_ticket_need_result(access: bool, question: bool, result: GuildTicketNeed) -> bool {
+    &&& (result is Nothing) == (!access && !question)
+    &&& (result is Access) == access
+}
+
+pub open spec fn guild_question_held_back_result(told: bool, open: bool, result: bool) -> bool {
+    result == (told && open)
+}
+
 pub open spec fn guild_access_told_result(granted: bool, noticed: Option<u64>, turn: Option<u64>, result: bool) -> bool {
     result == (granted && turn is Some && noticed == turn)
 }

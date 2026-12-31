@@ -1286,6 +1286,26 @@ pub fn check_guild_access_step() {
     assert(expired is Resume);
 }
 
+pub fn check_guild_ticket_need() {
+    let both = guild_ticket_need(true, true);
+    assert(both is Access); // checks guild_ticket_need_result with check_guild_ticket_need in guild_ticket_is_given_out_when_nothing_is_open
+    let access = guild_ticket_need(true, false);
+    assert(access is Access);
+    let answer = guild_ticket_need(false, true);
+    assert(answer is Answer);
+    let nothing = guild_ticket_need(false, false);
+    assert(nothing is Nothing);
+}
+
+pub fn check_guild_question_held_back() {
+    let waits = guild_question_held_back(true, true);
+    assert(waits); // checks guild_question_held_back_result with check_guild_question_held_back in guild_question_is_held_back_while_its_turns_request_is_open
+    let answered = guild_question_held_back(true, false);
+    assert(!answered);
+    let untold = guild_question_held_back(false, true);
+    assert(!untold);
+}
+
 pub fn check_guild_access_told() {
     let exact = guild_access_told(true, Some(3), Some(3));
     assert(exact); // checks guild_access_told_result with check_guild_access_told in guild_requests_belong_to_the_turn_that_made_them

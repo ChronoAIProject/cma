@@ -40,6 +40,7 @@ use crate::guild_shares::{
     },
     GuildShareError, GuildShareId,
 };
+use crate::rules::{guild_ticket_need, GuildTicketNeed};
 use std::{future::Future, sync::Arc, time::Duration};
 
 #[path = "runner_ending.rs"]
@@ -433,7 +434,12 @@ impl GuildRunner {
                 }
             },
         };
-        if let Some(ask_id) = task.open_question {
+        // The workspace gives waiting work out again when its wait is over,
+        // so only a question can still be open here.
+        if let (GuildTicketNeed::Answer, Some(ask_id)) = (
+            guild_ticket_need(false, task.open_question.is_some()),
+            task.open_question.clone(),
+        ) {
             return self
                 .decided(
                     &run,

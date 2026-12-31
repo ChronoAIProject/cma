@@ -2604,6 +2604,35 @@ pub fn guild_access_step(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildTicketNeed {
+    /// An answer about access that its Agent is owed.
+    Access,
+    /// An answer to the question that its Agent put on it.
+    Answer,
+    /// Nothing. Its Agent can be given the ticket.
+    Nothing,
+}
+
+// Rule — A ticket is given to its Agent only when no answer about access is owed and no question on it is unanswered, and until then it waits for the access first and for the answer after that.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_need_result(access, question, r)))]
+pub fn guild_ticket_need(access: bool, question: bool) -> GuildTicketNeed {
+    if access {
+        GuildTicketNeed::Access
+    } else if question {
+        GuildTicketNeed::Answer
+    } else {
+        GuildTicketNeed::Nothing
+    }
+}
+
+// Rule — A question is held back exactly when its turn was told that the ticket can wait and has a request for access without an answer.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_question_held_back_result(told, open, r)))]
+pub fn guild_question_held_back(told: bool, open: bool) -> bool {
+    told && open
+}
+
 // Rule — A turn knows how its request came out only when the access is in place and the notice of it went to that very turn.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_access_told_result(granted, noticed, turn, r)))]
 pub fn guild_access_told(granted: bool, noticed: Option<u64>, turn: Option<u64>) -> bool {

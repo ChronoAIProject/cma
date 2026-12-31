@@ -272,17 +272,22 @@ impl MongoSandboxStore {
 #[async_trait::async_trait]
 impl GuildAccessRequests for MongoSandboxStore {
     async fn asked(&self, used: &GuildLaunchUse) -> Result<Vec<GuildAccessAsked>, GuildShareError> {
-        let (Some(turn), Some(settled)) = (used.turn_sequence, used.settled_at.as_deref()) else {
+        let Some(turn) = used.turn_sequence else {
             return Ok(Vec::new());
         };
         // Times are written the same way everywhere, so they sort as text.
         // The mode is not stored for a request that adds access.
+        // A turn at work has no end yet, and made all that came since.
+        let mut created = doc! {"$gte":&used.admitted_at};
+        if let Some(settled) = &used.settled_at {
+            created.insert("$lte", settled);
+        }
         let during = doc! {"record.requester.owner":used.owner.as_str(),
-        "record.created_at":{"$gte":&used.admitted_at,"$lte":settled},
-        "record.scope_mode.type":{"$ne":"replace"}};
-        let times = (used.admitted_at.as_str(), settled);
+        "record.created_at":created, "record.scope_mode.type":{"$ne":"replace"}};
         let mut asked = Vec::new();
         for record in self.access_records(&used.agent_id, during).await? {
+            let settled = used.settled_at.as_deref().unwrap_or(&record.created_at);
+            let times = (used.admitted_at.as_str(), settled);
             if made_by(&record, turn, times).ok_or(GuildShareError::Unavailable)? {
                 asked.push(standing(record, Some(turn)));
             }

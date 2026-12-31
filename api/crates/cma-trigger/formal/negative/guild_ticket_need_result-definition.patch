@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -940,3 +940,3 @@
+     &&& (result is Nothing) == (!access && !question)
+-    &&& (result is Access) == access
++    &&& result is Access ==> access
+ }
