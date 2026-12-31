@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -95,1 +95,1 @@
+-        return ProjectionAdmission::Hold("source_gap");
++        return ProjectionAdmission::Wait;

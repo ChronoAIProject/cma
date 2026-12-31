@@ -151,7 +151,7 @@ impl CaptureStore {
             .transpose()
             .map_err(unavailable)?
         {
-            captures.push(super::super::project::read_capture(&row)?);
+            captures.push(super::super::read_capture(&row)?);
         }
         if captures.len() > 64 {
             return Err(unavailable("minute source bound"));

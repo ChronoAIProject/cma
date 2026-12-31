@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -137,1 +137,1 @@
+-    Some(offset / page_size)
++    Some(0)

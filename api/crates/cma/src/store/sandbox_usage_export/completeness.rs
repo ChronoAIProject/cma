@@ -206,7 +206,7 @@ impl CaptureStore {
             if timeline.len() >= MAX_ITEMS {
                 return Ok(AllocatedBuild::Held("capture_item_bound"));
             }
-            let capture = super::project::read_capture(&row).map_err(Domain)?;
+            let capture = super::read_capture(&row).map_err(Domain)?;
             let source = &capture.source;
             let start = source.started_at.max(scope_start);
             let end = source.ended_at.min(scope_end);

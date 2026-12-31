@@ -4,6 +4,7 @@
 
 mod allocated_evidence;
 pub mod allocated_payload_rules;
+pub mod allocated_project_rules;
 pub mod allocated_projection_rules;
 pub mod allocated_stream_rules;
 mod owner_labels;
@@ -120,6 +121,8 @@ pub use store::usage_reports::{
 
 #[cfg(feature = "reporting")]
 pub mod allocated_payload;
+#[cfg(feature = "reporting")]
+pub mod allocated_project;
 #[cfg(feature = "reporting")]
 pub mod allocated_projection;
 #[cfg(feature = "reporting")]

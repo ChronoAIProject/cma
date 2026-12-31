@@ -1,9 +1,17 @@
-use super::super::sandbox_events::TransactionEventError;
+use super::super::{
+    sandbox_events::TransactionEventError,
+    sandbox_mongo::{
+        commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
+        TRANSACTION_ATTEMPTS,
+    },
+};
 use super::{
     records::{encode, hash, number, Captured, ResourceSnapshot, Stream},
     *,
 };
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
+    allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
     allocated_stream_records::{load_allocated_stream, AllocatedStreamStoreError},
     allocated_stream_rules::allocated_resource_receipt,
@@ -16,6 +24,82 @@ use layer2_core::{
 use mongodb::ClientSession;
 use std::sync::Arc;
 use tokio::{sync::watch, task::JoinHandle};
+
+// The Usage projector uses the same retry budget as the CMA transaction opener.
+const _: () = assert!(allocated_project::PROJECTION_ATTEMPTS == TRANSACTION_ATTEMPTS);
+
+#[async_trait::async_trait]
+impl ProjectionTransaction for CaptureStore {
+    type FenceError = SandboxStoreError;
+
+    // formal: no decision — Borrow the same client used by the capture store.
+    fn client(&self) -> &Client {
+        &self.client
+    }
+
+    // formal: core — Keep the capture store's majority collection options. | cma_kit_mongo::durability::rules::majority_collection_options
+    fn collection(&self, name: &str) -> Collection<Document> {
+        CaptureStore::collection(self, name)
+    }
+
+    // formal: core — Read the actual MongoDB error labels and code through the existing driver readers. | cma_kit_mongo::transactions::rules::failure_label
+    fn retry_flags(&self, error: &mongodb::error::Error) -> (bool, bool) {
+        let transient = is_transient(error);
+        (transient, !transient && is_duplicate_key(error))
+    }
+
+    // formal: core — Open the existing guarded snapshot on the same MongoDB session. | cma_kit_mongo::session::start_snapshot_transaction
+    async fn start(&self, session: &mut ClientSession) -> Result<(), mongodb::error::Error> {
+        start_transaction(session).await
+    }
+
+    // formal: core — MongoDB abort is best effort through the original guarded session. | abort_guarded
+    async fn abort(&self, session: &mut ClientSession) {
+        let _ = session.abort_guarded().await;
+    }
+
+    // formal: core — Forward the guarded session outcome with the original retry or error. | cma_kit_mongo::transactions::rules::commit_step
+    async fn commit(&self, session: &mut ClientSession) -> ProjectCommit<mongodb::error::Error> {
+        match commit_transaction(session).await {
+            CommitOutcome::Committed => ProjectCommit::Committed,
+            CommitOutcome::Retry(_) => ProjectCommit::Retry,
+            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                ProjectCommit::Failed(error)
+            }
+        }
+    }
+
+    // formal: core — Invoke the original completeness fence in the projection's session. | allocated_project_rules::projection_writes
+    async fn fence(
+        &self,
+        session: &mut ClientSession,
+        stream: &Stream,
+    ) -> Result<(), ProjectError<Self::FenceError>> {
+        self.fence_completeness_source(session, stream)
+            .await
+            .map_err(|error| match error {
+                TransactionEventError::Domain(error) => ProjectError::Fence(error),
+                TransactionEventError::Driver(error) => ProjectError::Driver(error),
+            })
+    }
+}
+
+impl CaptureStore {
+    // formal: core — Use the original attempt limit, source key and clock, and preserve CMA's error values. | allocated_project_rules::projection_body_retry
+    pub(crate) async fn project_one(&self, id: &str, now: u64) -> Result<bool, SandboxStoreError> {
+        allocated_project::project_one(self, id, now)
+            .await
+            .map_err(|error| match error {
+                ProjectError::Corrupt => corrupt(),
+                ProjectError::BindingMissing => SandboxStoreError::Unavailable(
+                    "allocated usage binding evidence missing".into(),
+                ),
+                ProjectError::Conflict => SandboxStoreError::Conflict,
+                ProjectError::Driver(error) => unavailable(error),
+                ProjectError::Fence(error) => error,
+            })
+    }
+}
 
 struct ProjectionSource {
     capture: CaptureStore,

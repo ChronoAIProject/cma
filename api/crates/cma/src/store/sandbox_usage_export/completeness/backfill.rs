@@ -138,7 +138,7 @@ impl CaptureStore {
         if minute_end > stream.last_ended_at {
             let terminal=self.collection(CAPTURES).find_one(doc! {"stream_id":&stream.id,"revision":number(stream.last_revision).map_err(Domain)?})
                 .session(&mut *session).await.map_err(Driver)?.ok_or_else(||Domain(corrupt()))?;
-            let capture = super::super::project::read_capture(&terminal).map_err(Domain)?;
+            let capture = super::super::read_capture(&terminal).map_err(Domain)?;
             if !matches!(
                 capture.source.kind,
                 layer2_core::sandbox_usage::UsageEventKind::Terminated

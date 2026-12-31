@@ -1,0 +1,6 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -64,2 +64,1 @@
+-    &&& result.steps@ == seq![ProjectionWrite::Evidence, ProjectionWrite::UsageOutbox,
+-        ProjectionWrite::CaptureCursor, ProjectionWrite::Stream, ProjectionWrite::CompletenessFence]
++    &&& result.steps@.len() == 5

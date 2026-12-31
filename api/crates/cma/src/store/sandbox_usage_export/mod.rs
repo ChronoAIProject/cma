@@ -7,68 +7,32 @@ mod producer;
 pub(crate) use delivery::{DeliveryAttempt, DeliveryOutcome};
 mod inventory;
 mod measured;
-pub(crate) use measured::{retain_binding_bridge, run_repair_command};
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
+pub(crate) use measured::{retain_binding_bridge, run_repair_command};
 mod payload {
-    use super::{
-        corrupt,
-        records::{Captured, Stream},
-        SandboxStoreError,
-    };
-    use cma_usage::{
-        allocated_payload::{self, AllocatedPayloadError},
-        sandbox_usage_evidence::MinuteFact,
-    };
-    use serde_json::Value;
-
-    pub(super) use cma_usage::allocated_payload::{billing_id, Ids};
-
-    // formal: no decision — Retain the existing CMA errors for the two wire-construction failures.
-    fn error(failure: AllocatedPayloadError) -> SandboxStoreError {
-        match failure {
-            AllocatedPayloadError::Corrupt => corrupt(),
-            AllocatedPayloadError::BindingMissing => {
-                SandboxStoreError::Unavailable("allocated usage binding evidence missing".into())
-            }
-        }
-    }
-
-    // formal: core — Pass the current stream, capture and original clock to the Usage wire builder. | allocated_payload_rules::payload_missing_range
-    pub(super) fn opening(
-        stream: &Stream,
-        capture: &Captured,
-        id: &str,
-        now: u64,
-    ) -> Result<Value, SandboxStoreError> {
-        allocated_payload::opening(stream, capture, id, now).map_err(error)
-    }
-
-    // formal: core — Pass the original facts, IDs, part and clock to the Usage wire builder. | allocated_payload_rules::payload_fact_order
-    pub(super) fn usage(
-        stream: &Stream,
-        capture: &Captured,
-        facts: &[MinuteFact],
-        ids: &Ids,
-        part: u64,
-        now: u64,
-    ) -> Result<Value, SandboxStoreError> {
-        allocated_payload::usage(stream, capture, facts, ids, part, now).map_err(error)
-    }
+    pub(super) use cma_usage::allocated_payload::billing_id;
 
     #[cfg(test)]
     pub(super) fn fact_value(
-        capture: &Captured,
-        fact: &MinuteFact,
+        capture: &super::records::Captured,
+        fact: &cma_usage::sandbox_usage_evidence::MinuteFact,
         id: &str,
-    ) -> Result<Value, SandboxStoreError> {
-        allocated_payload::fact_value(capture, fact, id).map_err(error)
+    ) -> Result<serde_json::Value, super::SandboxStoreError> {
+        use cma_usage::allocated_payload::{self, AllocatedPayloadError};
+        allocated_payload::fact_value(capture, fact, id).map_err(|error| match error {
+            AllocatedPayloadError::Corrupt => super::corrupt(),
+            AllocatedPayloadError::BindingMissing => super::SandboxStoreError::Unavailable(
+                "allocated usage binding evidence missing".into(),
+            ),
+        })
     }
 }
-mod project;
 mod records {
     use super::{corrupt, Document, SandboxStoreError};
     use cma_usage::allocated_stream_records;
-    pub(super) use cma_usage::allocated_stream_records::{hash, Captured, ResourceSnapshot, Stream};
+    pub(super) use cma_usage::allocated_stream_records::{
+        hash, Captured, ResourceSnapshot, Stream,
+    };
     use mongodb::bson::Bson;
     use serde::{de::DeserializeOwned, Serialize};
 
@@ -107,10 +71,7 @@ use mongodb::{
     Client, Collection, Database,
 };
 
-pub(crate) const CAPTURES: &str = "sandbox_usage_captures_v1";
-pub(crate) const EVIDENCE: &str = "sandbox_usage_evidence_v1";
-pub(crate) const OUTBOX: &str = "sandbox_usage_outbox_v1";
-pub(crate) const STREAMS: &str = "sandbox_usage_streams_v1";
+pub(crate) use cma_usage::allocated_project::{CAPTURES, EVIDENCE, OUTBOX, STREAMS};
 pub(crate) const INVENTORY: &str = "sandbox_usage_inventory_v1";
 pub(crate) const COLLECTIONS: &[&str] = &[CAPTURES, EVIDENCE, OUTBOX, STREAMS, INVENTORY];
 
@@ -178,6 +139,11 @@ impl MongoSandboxStore {
         };
         Ok(self)
     }
+}
+
+// formal: core — Retain the CMA corruption error for the Usage BSON capture reader. | allocated_project_rules::capture_identity
+fn read_capture(document: &Document) -> Result<records::Captured, SandboxStoreError> {
+    cma_usage::allocated_project::read_capture(document).map_err(|_| corrupt())
 }
 
 fn unavailable(_: impl std::fmt::Display) -> SandboxStoreError {

@@ -1,0 +1,7 @@
+--- a/src/allocated_project_rules.rs
++++ b/src/allocated_project_rules.rs
+@@ -174,2 +174,2 @@
+-            ProjectionWrite::Evidence,
+-            ProjectionWrite::UsageOutbox,
++            ProjectionWrite::UsageOutbox,
++            ProjectionWrite::Evidence,

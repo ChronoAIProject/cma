@@ -1,0 +1,5 @@
+--- a/src/allocated_project_rules_spec.rs
++++ b/src/allocated_project_rules_spec.rs
+@@ -52,1 +52,1 @@
+-        Some(part) => page_size > 0 && part as int * page_size <= offset
++        Some(part) => page_size > 0
