@@ -2,6 +2,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cma_conversation_service::relay_diagnostic_policy::{
+    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
     internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
     DiagnosticSurface, InternalDiagnostic,
 };
@@ -140,7 +141,7 @@ pub(super) struct RelayDiagnostic {
 pub(super) fn peer_live_request_id(headers: &HeaderMap) -> Option<uuid::Uuid> {
     layer1_public::rest::request_id_from_headers(headers)
         .and_then(|value| uuid::Uuid::parse_str(value).ok())
-        .filter(|id| id.get_version_num() == 4)
+        .filter(|id| diagnostic_request_version(id.get_version_num()))
 }
 
 pub(super) fn peer_live_request_hash(request_id: uuid::Uuid) -> String {
@@ -172,9 +173,7 @@ pub(super) fn peer_live_refusal(
     reason: Refusal,
     response: Response,
 ) -> Response {
-    if let Some(diagnostic) =
-        diagnostic.filter(|d| matches!(d.surface, Surface::PeerLive(_) | Surface::PeerControl))
-    {
+    if let Some(diagnostic) = diagnostic.filter(|d| diagnostic_peer_surface(d.surface)) {
         diagnostic.record_status(reason, response.status());
     }
     response
@@ -217,7 +216,9 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
     };
     // A random request UUID can be correlated across the trusted relay hop
     // without exposing client-provided identifiers, resource IDs or payloads.
-    if !uuid::Uuid::parse_str(request_id).is_ok_and(|id| id.get_version_num() == 4) {
+    if !uuid::Uuid::parse_str(request_id)
+        .is_ok_and(|id| diagnostic_request_version(id.get_version_num()))
+    {
         return;
     }
     tracing::debug!(
@@ -232,10 +233,7 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
 
 impl RelayDiagnostic {
     pub(super) fn peer_live_id(&self) -> Option<uuid::Uuid> {
-        match self.surface {
-            Surface::PeerLive(id) => Some(id),
-            _ => None,
-        }
+        diagnostic_live_id(self.surface)
     }
 
     pub(super) fn from_request(request: &Request) -> Option<Self> {
@@ -263,7 +261,7 @@ impl RelayDiagnostic {
     /// The per-process request hashes differ. The authenticated hop is a
     /// shared correlation input. Never record the hop proof itself.
     pub(super) fn correlate_hop(&mut self, proof: &[u8]) {
-        if !matches!(self.surface, Surface::PeerLive(_) | Surface::PeerControl) {
+        if !diagnostic_peer_surface(self.surface) {
             self.hop_hash = Some(format!("{:x}", Sha256::digest(proof)));
         }
     }

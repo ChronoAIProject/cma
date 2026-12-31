@@ -1,4 +1,5 @@
 use cma_conversation_service::relay_diagnostic_policy::{
+    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
     internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
     relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
 };
@@ -83,5 +84,23 @@ fn uses_only_the_internal_methods_and_exact_prefixes() {
             internal_diagnostic_surface(method, path.as_bytes()),
             surface
         );
+    }
+}
+
+#[test]
+fn respects_the_parsed_uuid_version_and_exact_peer_surface() {
+    use DiagnosticSurface::*;
+
+    for version in [0, 1, 3, 5, 7, 8, usize::MAX] {
+        assert!(!diagnostic_request_version(version));
+    }
+    assert!(diagnostic_request_version(4));
+    assert_eq!(diagnostic_live_id(PeerLive(73)), Some(73));
+    assert_eq!(diagnostic_live_id::<u64>(PeerControl), None);
+    assert!(diagnostic_peer_surface(PeerLive(73)));
+    assert!(diagnostic_peer_surface::<u64>(PeerControl));
+    for surface in [Environment, Skills, Settings, FileRead, FileWrite] {
+        assert!(!diagnostic_peer_surface::<u64>(surface));
+        assert_eq!(diagnostic_live_id::<u64>(surface), None);
     }
 }

@@ -101,3 +101,31 @@ pub fn internal_diagnostic_surface(method: &str, path: &[u8]) -> Option<Internal
         None
     }
 }
+
+// RFC 9562, section 5.4, UUID version 4.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const RANDOM_UUID_VERSION: usize = 4;
+
+// Rule — Only the version bits of a parsed random UUID qualify for request correlation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures diagnostic_request_version_rule(version, accepted)))]
+pub fn diagnostic_request_version(version: usize) -> bool {
+    version == RANDOM_UUID_VERSION
+}
+
+// Rule — Keep the exact request identifier carried by the peer-live diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(id => ensures diagnostic_live_id_rule(&surface, &id)))]
+pub fn diagnostic_live_id<T>(surface: DiagnosticSurface<T>) -> Option<T> {
+    match surface {
+        DiagnosticSurface::PeerLive(id) => Some(id),
+        _ => None,
+    }
+}
+
+// Rule — Only the two internal peer surfaces use the peer diagnostic path without a hop hash.
+#[cfg_attr(verus_keep_ghost, verus_spec(peer => ensures diagnostic_peer_surface_rule(&surface, peer)))]
+pub fn diagnostic_peer_surface<T>(surface: DiagnosticSurface<T>) -> bool {
+    matches!(
+        surface,
+        DiagnosticSurface::PeerLive(_) | DiagnosticSurface::PeerControl
+    )
+}

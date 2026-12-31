@@ -53,4 +53,22 @@ pub open spec fn internal_diagnostic_surface_rule(
     }
 }
 
+
+pub open spec fn diagnostic_request_version_rule(version: usize, accepted: bool) -> bool {
+    accepted <==> version == 4
+}
+
+pub open spec fn diagnostic_live_id_rule<T>(
+    surface: &DiagnosticSurface<T>, id: &Option<T>,
+) -> bool {
+    match id {
+        Some(selected) => surface matches DiagnosticSurface::PeerLive(stored) && selected == stored,
+        None => !(surface is PeerLive),
+    }
+}
+
+pub open spec fn diagnostic_peer_surface_rule<T>(surface: &DiagnosticSurface<T>, peer: bool) -> bool {
+    peer <==> surface is PeerLive || surface is PeerControl
+}
+
 }

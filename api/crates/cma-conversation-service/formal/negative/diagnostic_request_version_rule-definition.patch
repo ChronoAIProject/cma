@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn diagnostic_request_version_rule(version: usize, accepted: bool) -> bool {
+-    accepted <==> version == 4
++    accepted ==> version == 4
+ }

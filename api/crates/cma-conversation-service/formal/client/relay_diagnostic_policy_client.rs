@@ -1,4 +1,5 @@
 use cma_conversation_service::relay_diagnostic_policy::{
+    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
     internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
     relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
 };
@@ -48,6 +49,28 @@ pub fn check_internal_diagnostic_surface() {
     let control = internal_diagnostic_surface("POST", b"/internal/agent-manager/v1/control/");
     let ignored = internal_diagnostic_surface("GET", b"/internal/agent-manager/v1/live");
     assert(live == Some(InternalDiagnostic::Live) && control == Some(InternalDiagnostic::Control) && ignored is None); // checks internal_diagnostic_surface_rule with check_internal_diagnostic_surface in relay_diagnostic_policy::uses_only_the_internal_methods_and_exact_prefixes
+}
+
+
+pub fn check_diagnostic_request_version(version: usize) {
+    let random = diagnostic_request_version(4);
+    let ordered = diagnostic_request_version(7);
+    assert(random && !ordered); // checks diagnostic_request_version_rule with check_diagnostic_request_version in relay_diagnostic_policy::respects_the_parsed_uuid_version_and_exact_peer_surface
+    let accepted = diagnostic_request_version(version);
+    assert(accepted <==> version == 4);
+}
+
+pub fn check_diagnostic_live_id(original: u64) {
+    let live = diagnostic_live_id(DiagnosticSurface::PeerLive(original));
+    let control = diagnostic_live_id::<u64>(DiagnosticSurface::PeerControl);
+    assert(live == Some(original) && control is None); // checks diagnostic_live_id_rule with check_diagnostic_live_id in relay_diagnostic_policy::respects_the_parsed_uuid_version_and_exact_peer_surface
+}
+
+pub fn check_diagnostic_peer_surface(original: u64) {
+    let live = diagnostic_peer_surface(DiagnosticSurface::PeerLive(original));
+    let control = diagnostic_peer_surface::<u64>(DiagnosticSurface::PeerControl);
+    let ordinary = diagnostic_peer_surface::<u64>(DiagnosticSurface::FileRead);
+    assert(live && control && !ordinary); // checks diagnostic_peer_surface_rule with check_diagnostic_peer_surface in relay_diagnostic_policy::respects_the_parsed_uuid_version_and_exact_peer_surface
 }
 
 }
