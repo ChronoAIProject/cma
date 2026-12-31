@@ -1,0 +1,6 @@
+--- a/src/prepared_plan_set.rs
++++ b/src/prepared_plan_set.rs
+@@ -68,2 +68,2 @@
+         WarmPoolLane::Agent => plans.agent.as_ref(),
+-        WarmPoolLane::Machine => plans.machine.as_ref(),
++        WarmPoolLane::Machine => plans.agent.as_ref(),

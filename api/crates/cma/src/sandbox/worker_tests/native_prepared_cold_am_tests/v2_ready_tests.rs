@@ -143,7 +143,10 @@ async fn exercise_refill(case: Case) {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         store.clone(),
         pools.clone(),
-        PreparedPlans { agent: Some(plan.clone()), machine: None },
+        PreparedPlans {
+            agent: Some(plan.clone()),
+            machine: None,
+        },
         env.am_a.adapter.clone(),
         "test",
     ));

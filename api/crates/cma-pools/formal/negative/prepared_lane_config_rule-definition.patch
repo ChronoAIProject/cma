@@ -1,0 +1,6 @@
+--- a/src/prepared_plan_set_spec.rs
++++ b/src/prepared_plan_set_spec.rs
+@@ -6,2 +6,2 @@
+-    &&& (result.is_none() <==> count == 0)
++    &&& (result.is_none() ==> count == 0)
+     &&& (result matches Some(config) ==> {

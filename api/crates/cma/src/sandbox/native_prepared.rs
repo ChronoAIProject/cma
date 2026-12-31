@@ -1,9 +1,9 @@
 //! Credential-free native preparation. Persist every returned state before its next effect.
 
-use cma_pools::prepared_plan_set::PreparedPlans as PoolsPreparedPlans;
 use cma_pools::prepared_completion::{
     PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
 };
+use cma_pools::prepared_plan_set::PreparedPlans as PoolsPreparedPlans;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProvider, ModelAccess, WorkspaceLocation};
 use layer2_core::sandbox::WarmSandbox;

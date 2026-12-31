@@ -1,0 +1,6 @@
+--- a/src/prepared_plan_set.rs
++++ b/src/prepared_plan_set.rs
+@@ -35,2 +35,2 @@
+-    if count == 0 {
++    if count <= 1 {
+         return None;

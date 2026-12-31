@@ -168,7 +168,10 @@ async fn cutover_during_health() {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         follower,
         pools.clone(),
-        PreparedPlans { agent: Some(native_plan(next_image)), machine: None },
+        PreparedPlans {
+            agent: Some(native_plan(next_image)),
+            machine: None,
+        },
         env.am_b.adapter.clone(),
         "test",
     ));

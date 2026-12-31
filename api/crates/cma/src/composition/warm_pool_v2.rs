@@ -28,11 +28,11 @@ use crate::{
     },
     shutdown::ShutdownCoordinator,
     store::{
+        native_prepared::NativePreparedPlan,
         warm_pools_v2::{
             layer3_bridge::Layer3WarmPoolBridge, prepared_buffer::MongoPreparedBufferPort,
             MongoWarmPoolV2Store, WarmPoolV2Store,
         },
-        native_prepared::NativePreparedPlan,
         MongoStores,
     },
     warm_pools_v2::{
@@ -353,7 +353,10 @@ fn build_prepared_lane(
     reaches.extend(services.clone());
     let environment_variables = lane
         .machine_environment
-        .map(|(name, value)| EnvironmentVariable { name: name.into(), value: value.into() })
+        .map(|(name, value)| EnvironmentVariable {
+            name: name.into(),
+            value: value.into(),
+        })
         .into_iter()
         .collect();
     NativePreparedPlan::new(
