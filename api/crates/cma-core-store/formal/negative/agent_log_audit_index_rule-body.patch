@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -354,3 +354,3 @@
+     match index {
+-        Some(index) => index.turn == turn && entries >= 0 && index.through == entries as u64,
++        Some(index) => index.turn == turn && entries >= 0 && index.through <= entries as u64,
+         None => false,

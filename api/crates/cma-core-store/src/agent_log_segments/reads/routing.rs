@@ -26,7 +26,7 @@ pub trait RangeReads {
         F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send;
 }
 
-// formal: core — Apply the certified page and tail plans to the original ordered reads. | Async read port and BSON | range::segment_page, rules::page_side, rules::sealed_scan_end, rules::active_scan, rules::active_byte_count_matches, preceding_ordinal, requested_row
+// formal: core — Apply the certified page and tail plans to the original ordered reads. | Async read port and BSON | Take the page from segment_page, each side from page_side and the tail from active_scan, and require the exact byte count. | agent_log_segments::reads::routing::rules::page_side
 pub async fn visit_with_reader<R, F>(
     reader: &mut R,
     head: &Head,
@@ -127,7 +127,7 @@ where
     Ok(())
 }
 
-// formal: core — Advance a validated page coordinate and preserve overflow behavior for invalid direct inputs. | Caller-supplied Head and Seal | scan::rules::next_position
+// formal: core — Advance a validated page coordinate and preserve overflow behavior for invalid direct inputs. | Caller-supplied Head and Seal | Keep the original overflow behavior for a direct caller. | agent_log_segments::reads::scan::rules::next_position
 fn advance(position: i64) -> i64 {
     scan::rules::next_position(position).unwrap_or_else(|| position + 1)
 }

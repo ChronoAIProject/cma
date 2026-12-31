@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -217,3 +217,3 @@
+ pub fn finishes_audit(through: u64, head: u64) -> bool {
+-    through == head
++    through >= head
+ }

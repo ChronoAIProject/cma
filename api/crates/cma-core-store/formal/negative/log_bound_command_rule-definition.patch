@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn log_bound_command_rule(agent: &str, bound_agent: &str, turn: u64, through: u64, bound: bool) -> bool {
+-    bound == (agent@ == bound_agent@ && turn <= through)
++    bound ==> (agent@ == bound_agent@ && turn <= through)
+ }

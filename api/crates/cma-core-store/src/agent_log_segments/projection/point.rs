@@ -24,7 +24,7 @@ pub trait PointReader {
     ) -> impl Future<Output = Result<Option<Document>, TransactionLogError>> + Send;
 }
 
-// formal: core — Issue the original single read with its exact ordered fields. | BSON and async read port | projection::point::filter_fields, projection::point::read_path
+// formal: core — Issue the original single read with its exact ordered fields. | BSON and async read port | Encode the ordered fields of filter_fields and follow the selected path. | agent_log_segments::projection::point::rules::read_path
 pub async fn read_point<R: PointReader>(
     reader: &mut R,
     lookup: PointLookup<'_>,
@@ -50,7 +50,7 @@ pub(super) struct MongoPoint<'a, P> {
 impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
     type Budget = PreviewBudget<P>;
 
-    // formal: core — Charge and decode one document using the caller's budget and session. | MongoDB driver | preview_budget::PreviewBudget::document
+    // formal: no decision — Read one document through the caller's preview budget and session.
     async fn budgeted(
         &mut self,
         budget: &mut Self::Budget,
@@ -61,7 +61,7 @@ impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
             .await
     }
 
-    // formal: core — Measure the original point query on the caller session. | MongoDB driver | stale_turns::proof_budget::find_with_proof_budget
+    // formal: no decision — Measure the original point query on the caller session.
     async fn measured_point(
         &mut self,
         filter: Document,

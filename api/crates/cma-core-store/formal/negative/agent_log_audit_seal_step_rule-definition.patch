@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -75,3 +75,3 @@
+         SealStep::Tail => extra is None && next == active,
+-        SealStep::Read => extra is None && next != active,
++        SealStep::Read => next != active,
+     }

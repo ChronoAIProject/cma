@@ -16,7 +16,7 @@ use rules::{
     source_probe_charge, source_range_plan, SourceIndexPlan, SourceProbeCharge, SourceRangePlan,
 };
 
-// formal: core — Refuse any pending index before data reads. | Async catalog driver | Inspect within the caller budget, then classify the observed pending count. | rules::source_index_ready
+// formal: core — Refuse any pending index before data reads. | Async catalog driver | Inspect within the caller budget, then classify the observed pending count. | agent_log_segments::source_keys::rules::source_index_ready
 pub async fn require_index<P: ReadPort>(
     database: &Database,
     budget: Option<&mut PreviewBudget<P>>,
@@ -37,7 +37,7 @@ pub async fn require_index<P: ReadPort>(
     Ok(())
 }
 
-// formal: core — Retain the acquire/release publication of successful index inspection. | Async catalog driver and atomic flag | Observe the cache and publish only after successful qualification. | rules::source_index_plan
+// formal: core — Retain the acquire/release publication of successful index inspection. | Async catalog driver and atomic flag | Observe the cache and publish only after successful qualification. | agent_log_segments::source_keys::rules::source_index_plan
 pub async fn require_index_cached<P: ReadPort>(
     database: &Database,
     cache: &AtomicBool,
@@ -52,7 +52,7 @@ pub async fn require_index_cached<P: ReadPort>(
     Ok(())
 }
 
-// formal: core — Preserve cache qualification, error precedence and exact source-row absence. | Async MongoDB driver and atomic flag | Use the original session and budget for each probe and execute its selected route. | rules::source_index_plan, rules::source_index_refresh, rules::source_probe_charge, rules::source_range_plan, rules::source_outside
+// formal: core — Preserve cache qualification, error precedence and exact source-row absence. | Async MongoDB driver and atomic flag | Follow the index plan, charge each probe on the original session and refuse any row found by source_outside. | agent_log_segments::source_keys::rules::source_range_plan
 pub async fn prove<P: ReadPort>(
     database: &Database,
     cache: Option<&AtomicBool>,
@@ -104,7 +104,7 @@ pub async fn prove<P: ReadPort>(
     source_outside(found_outside).map_err(|_| SandboxStoreError::SequenceConflict.into())
 }
 
-// formal: core — Charge the precise probe observation only when a budget exists. | BSON serialization | Apply the selected document or empty charge. | rules::source_probe_charge
+// formal: core — Charge the precise probe observation only when a budget exists. | BSON serialization | Apply the selected document or empty charge. | agent_log_segments::source_keys::rules::source_probe_charge
 fn charge_probe<P: ReadPort>(
     budget: Option<&mut PreviewBudget<P>>,
     row: Option<&Document>,

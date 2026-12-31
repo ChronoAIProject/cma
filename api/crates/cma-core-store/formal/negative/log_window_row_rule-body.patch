@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -72,3 +72,3 @@
+     match window {
+-        Window::Page { after, limit } => sequence > after && rows < limit as u64,
++        Window::Page { after, limit } => sequence > after && rows <= limit as u64,
+         Window::Range {

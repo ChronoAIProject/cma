@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -226,3 +226,3 @@
+             },
+-        ) => !source_completed && class == observed_class && detail == observed_detail,
++        ) => class == observed_class && detail == observed_detail,
+         _ => false,

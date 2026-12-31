@@ -19,7 +19,7 @@ pub struct PrefetchedHead {
     pub segments_empty: bool,
 }
 
-// formal: core — Validate captured metadata, lineage and original neighboring boundaries in order. | MongoDB driver, session and BSON | head::audit_plan, head::head_decision, head::seal_plan, head::creation_plan
+// formal: core — Validate captured metadata, lineage and original neighboring boundaries in order. | MongoDB driver, session and BSON | Follow audit_plan, head_decision, seal_plan and creation_plan in this order. | agent_log_segments::reads::metadata::head::head_decision
 #[allow(clippy::too_many_arguments)]
 pub async fn read_head_inner<P: ReadPort>(
     db: &Database,
@@ -173,7 +173,7 @@ pub async fn read_head_inner<P: ReadPort>(
     Ok(head)
 }
 
-// formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | reads::metadata::creation::creation_matches
+// formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | Compare the exact position, Agent, Workspace and Worktree. | agent_log_segments::reads::metadata::creation::creation_matches
 fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
     let entry = read_entry(row)?;
     let location = match &entry.kind {
@@ -200,7 +200,7 @@ fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) ->
 
 /// Until creation belongs to an immutable seal, even a page that does not
 /// deliver that row must bind its lineage to the captured Agent.
-// formal: core — Preserve the original bounded creation-row read on this session. | MongoDB driver and async observation | creation::lookup_coordinates, creation::creation_matches
+// formal: core — Preserve the original bounded creation-row read on this session. | MongoDB driver and async observation | Address the first row and validate its lineage. | agent_log_segments::reads::metadata::creation::lookup_coordinates
 pub async fn validate_unsealed_creation<P: ReadPort>(
     db: &Database,
     agent: &layer2_core::sandbox::Agent,
@@ -226,7 +226,7 @@ pub trait CreationReader {
     fn complete(&mut self);
 }
 
-// formal: core — Read the original creation row and account for its encoded bytes only after lineage validation. | BSON and async read | creation::lookup_coordinates, creation::creation_matches
+// formal: core — Read the original creation row and account for its encoded bytes only after lineage validation. | BSON and async read | Validate with creation_matches before the bytes are observed. | agent_log_segments::reads::metadata::creation::lookup_coordinates
 pub async fn validate_unsealed_creation_with<R: CreationReader>(
     reader: &mut R,
     agent: &layer2_core::sandbox::Agent,
@@ -251,7 +251,7 @@ struct MongoCreationReader<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
-    // formal: core — Apply the existing point path using the original session, snapshot and bound. | MongoDB driver | projection::point::rules::read_path
+    // formal: no decision — Forward the original filter, session, snapshot and bound to the point read.
     async fn read(&mut self, filter: Document) -> Result<Option<Document>> {
         use crate::agent_log_segments::projection::point::rules::{read_path, ReadPath};
         match read_path(self.budget.as_deref_mut(), self.snapshot) {
@@ -280,7 +280,7 @@ impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
     }
 }
 
-// formal: core — Measure the exact creation document before validating its lineage. | BSON serializer | reads::metadata::creation::creation_matches
+// formal: core — Measure the exact creation document before validating its lineage. | BSON serializer | Return the encoded size only for the matching creation row. | agent_log_segments::reads::metadata::creation::creation_matches
 pub fn validate_unsealed_creation_row(
     agent: &layer2_core::sandbox::Agent,
     row: &Document,
@@ -292,7 +292,7 @@ pub fn validate_unsealed_creation_row(
     Ok(bytes)
 }
 
-// formal: core — Read the exact seal point and qualify the decoded address. | MongoDB driver and BSON | reads::metadata::seals::seal_matches
+// formal: core — Read the exact seal point and qualify the decoded address. | MongoDB driver and BSON | Address the exact ordinal and require its row. | agent_log_segments::reads::metadata::seals::seal_matches
 pub async fn seal_at_from<P: ReadPort>(
     db: &Database,
     head: &Head,
@@ -316,7 +316,7 @@ pub async fn seal_at_from<P: ReadPort>(
     validate_seal_metadata_row(head, ordinal, row)
 }
 
-// formal: core — Preserve the BSON seal validator before matching its exact point address. | BSON and seal digest | reads::metadata::seals::seal_matches
+// formal: core — Preserve the BSON seal validator before matching its exact point address. | BSON and seal digest | Validate the stored seal, then compare its scope and ordinal. | agent_log_segments::reads::metadata::seals::seal_matches
 pub fn validate_seal_metadata_row(head: &Head, ordinal: i64, row: Document) -> Result<Seal> {
     let seal = Seal::read(row)?;
     if !seals::seal_matches(
@@ -336,7 +336,7 @@ pub fn validate_seal_metadata_row(head: &Head, ordinal: i64, row: Document) -> R
     Ok(seal)
 }
 
-// formal: core — Check the requested sequence and bind the containing seal and original neighbors. | MongoDB driver, BSON and digest | reads::metadata::seals::containing_neighbors
+// formal: core — Check the requested sequence and bind the containing seal and original neighbors. | MongoDB driver, BSON and digest | Supply the original handles, session and budget to the containing read. | agent_log_segments::reads::metadata::seals::containing_neighbors
 pub async fn containing_from<P: ReadPort>(
     db: &Database,
     head: &Head,
@@ -364,7 +364,7 @@ pub trait SealReader {
     fn at(&mut self, head: &Head, ordinal: i64) -> impl Future<Output = Result<Seal>> + Send;
 }
 
-// formal: core — Apply the exact range and ordered seal links to one captured Head. | BSON and async seal reads | reads::metadata::seals::containing_neighbors
+// formal: core — Apply the exact range and ordered seal links to one captured Head. | BSON and async seal reads | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
 pub async fn containing_with<R: SealReader>(reader: &mut R, head: &Head, seq: i64) -> Result<Seal> {
     let seal = Seal::read(reader.candidate(
         doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"start_seq":{"$lte":seq}},
@@ -407,7 +407,7 @@ struct MongoSeals<'a, P> {
 }
 
 impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
-    // formal: core — Read the selected candidate with the original session and concern. | MongoDB driver | reads::metadata::one
+    // formal: core — Read the selected candidate with the original session and concern. | MongoDB driver | Supply the original filter and order to the planned point read. | agent_log_segments::reads::metadata::point::rules::metadata_point
     async fn candidate(&mut self, filter: Document, sort: Document) -> Result<Option<Document>> {
         let seals = majority_collection(self.db, SEGMENTS);
         one(
@@ -436,7 +436,7 @@ impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
     }
 }
 
-// formal: core — Preserve the original filter, options, budget and session in the planned point read. | MongoDB driver | metadata::point::rules::metadata_point
+// formal: core — Preserve the original filter, options, budget and session in the planned point read. | MongoDB driver | Follow the planned path for this budget and snapshot. | agent_log_segments::reads::metadata::point::rules::metadata_point
 async fn one<P: ReadPort>(
     source: &mongodb::Collection<Document>,
     filter: Document,

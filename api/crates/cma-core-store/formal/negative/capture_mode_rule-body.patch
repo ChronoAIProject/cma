@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn permits_session(mode: CaptureMode) -> bool {
+-    matches!(mode, CaptureMode::Snapshot | CaptureMode::PrivacyExport)
++    matches!(mode, CaptureMode::Snapshot | CaptureMode::Transaction)
+ }

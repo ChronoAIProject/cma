@@ -26,7 +26,7 @@ pub struct ActiveTail {
     pub leaves: Binary,
 }
 
-// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | collect_active_tail, reads::scan::rules::next_position, rules::preview_count
+// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | Ask for one row above the limit and certify the returned tail. | agent_log_segments::capture_tail::rules::preview_count
 #[allow(clippy::too_many_arguments)]
 pub async fn scan<P: ReadPort>(
     database: &Database,
@@ -91,7 +91,7 @@ pub trait CaptureTailRows {
     fn complete(&mut self) -> Result<(), TransactionLogError>;
 }
 
-// formal: core — Validate each original active row, charge exact bytes and resolve the latest point before completing the scan. | Raw BSON, SHA-256 and async cursor | prepared_tail_row, charge_segment_row, active_tail_complete, reads::scan::rules::next_position, rules::latest_after_scan
+// formal: core — Validate each original active row, charge exact bytes and resolve the latest point before completing the scan. | Raw BSON, SHA-256 and async cursor | Check each row with prepared_tail_row, charge its bytes and select the latest point with latest_after_scan. | agent_log_reader_rules::active_tail_complete
 pub async fn collect_active_tail<R: CaptureTailRows>(
     reader: &mut R,
     agent: &Agent,
@@ -150,7 +150,7 @@ pub async fn collect_active_tail<R: CaptureTailRows>(
     })
 }
 
-// formal: core — Advance within validated bounds and preserve overflow for invalid direct input. | Caller-supplied Head and entry limit | reads::scan::rules::next_position
+// formal: core — Advance within validated bounds and preserve overflow for invalid direct input. | Caller-supplied Head and entry limit | Keep the original overflow behavior for a direct caller. | agent_log_segments::reads::scan::rules::next_position
 fn next_position(position: i64) -> i64 {
     super::reads::scan::rules::next_position(position).unwrap_or_else(|| position + 1)
 }
@@ -167,7 +167,7 @@ struct MongoCaptureTail<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
-    // formal: core — Advance the original selected cursor or preview on the caller's session. | MongoDB driver and preview budget | collect_active_tail
+    // formal: no decision — Advance the original selected cursor or preview on the caller's session.
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         if let Some(budget) = self.budget.as_deref_mut() {
             return self.preview_rows.next(self.session, budget).await;
@@ -180,7 +180,7 @@ impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
             .map_err(TransactionLogError::Driver)
     }
 
-    // formal: core — Read the original latest point on the same session, snapshot and preview budget. | MongoDB driver | latest_with_reader
+    // formal: core — Read the original latest point on the same session, snapshot and preview budget. | MongoDB driver | Supply the same handles, snapshot and budget to the latest-row check. | agent_log_segments::capture_tail::rules::latest_anchor
     async fn latest(
         &mut self,
         agent: &Agent,
@@ -200,7 +200,7 @@ impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
         .await
     }
 
-    // formal: core — Check the shared preview budget before completing the original scan observation. | Clock and read observation | PreviewBudget::check
+    // formal: no decision — Apply the original preview budget check, then complete the original scan observation.
     fn complete(&mut self) -> Result<(), TransactionLogError> {
         if let Some(budget) = self.budget.as_deref() {
             budget.check()?;
@@ -212,7 +212,7 @@ impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
     }
 }
 
-// formal: core — Verify the original latest point using the same snapshot and preview reader. | MongoDB driver | latest_with_reader
+// formal: core — Verify the original latest point using the same snapshot and preview reader. | MongoDB driver | Supply the original handles, position and leaves to the latest-row check. | agent_log_segments::capture_tail::rules::latest_anchor
 #[allow(clippy::too_many_arguments)]
 pub async fn latest<P: ReadPort>(
     database: &Database,
@@ -256,7 +256,7 @@ pub trait LatestReads {
     fn complete(&mut self);
 }
 
-// formal: core — Verify the exact latest row against its original active or sealed leaf. | Raw BSON, SHA-256 and async read port | rules::latest_anchor, rules::latest_identity, bounded_read_bytes, reads::scan::rules::leaf_offset, crate::rules::check_leaf_bytes
+// formal: core — Verify the exact latest row against its original active or sealed leaf. | Raw BSON, SHA-256 and async read port | Select the active or sealed leaf with latest_anchor and compare the exact row bytes with it. | agent_log_segments::capture_tail::rules::latest_identity
 pub async fn latest_with_reader<R: LatestReads>(
     reader: &mut R,
     agent: &str,
@@ -302,7 +302,7 @@ struct MongoLatest<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> LatestReads for MongoLatest<'_, P> {
-    // formal: core — Read the exact containing Seal with the original session and budget. | MongoDB driver | reads::metadata::containing_from
+    // formal: core — Read the exact containing Seal with the original session and budget. | MongoDB driver | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
     async fn containing_seal(
         &mut self,
         head: &Head,
@@ -319,7 +319,7 @@ impl<P: ReadPort> LatestReads for MongoLatest<'_, P> {
         .await
     }
 
-    // formal: core — Return the original BSON point and measure its size before validation. | MongoDB driver | latest_with_reader
+    // formal: core — Return the original BSON point and measure its size before validation. | MongoDB driver | Read the exact Agent and position and report an absent row as corrupt. | agent_log_storage::publication_read_plan::captured_point
     async fn point(
         &mut self,
         agent: &str,
@@ -350,7 +350,7 @@ impl<P: ReadPort> LatestReads for MongoLatest<'_, P> {
         Ok(raw)
     }
 
-    // formal: core — Complete the original point observation where it was opened. | Read observation | latest_with_reader
+    // formal: no decision — Complete the original point observation where it was opened.
     fn complete(&mut self) {
         if let Some(read) = self.read.as_mut() {
             read.complete();

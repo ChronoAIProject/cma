@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_proof/rules.rs
++++ b/src/agent_log_storage/legacy_proof/rules.rs
+@@ -262,3 +262,3 @@
+             ProofResult::Proved => Some(ScanNote::Avoided),
+-            ProofResult::Unproved => Some(ScanNote::Fallback),
++            ProofResult::Unproved => None,
+             ProofResult::Corrupt | ProofResult::Refused => None,

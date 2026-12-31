@@ -41,7 +41,7 @@ impl ActiveProof {
         &self.leaves
     }
 
-    // formal: core — Construct the certificate for the original head and leaves. | BSON and checksum | Check the signed revision before computing the checksum and validating the result. | active_proof::rules::active_certificate_revision_rule
+    // formal: core — Construct the certificate for the original head and leaves. | BSON and checksum | Check the signed revision before computing the checksum and validating the result. | agent_log_segments::active_proof::rules::signed_agent_revision
     pub fn new(
         head: &Head,
         agent_revision: u64,
@@ -61,7 +61,7 @@ impl ActiveProof {
         Ok(value)
     }
 
-    // formal: core — Check the exact head, leaves, revision and checksum. | BSON and checksum | Validate the head and stored header before comparing the original digest. | active_proof::rules::certificate_header_matches
+    // formal: core — Check the exact head, leaves, revision and checksum. | BSON and checksum | Validate the head and stored header before comparing the original digest. | agent_log_segments::active_proof::rules::certificate_header_is_valid
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.head.validate()?;
         if !rules::certificate_header_is_valid(
@@ -86,7 +86,7 @@ impl ActiveProof {
         Ok(())
     }
 
-    // formal: core — Retain the predecessor leaves on in-place append and bind each new leaf to its original row. | BSON and checksum | Validate the prior certificate, assemble the exact successor leaves and validate the successor certificate. | active_proof::successor::active_certificate_successor_rule
+    // formal: core — Retain the predecessor leaves on in-place append and bind each new leaf to its original row. | BSON and checksum | Validate the prior certificate, assemble the exact successor leaves and validate the successor certificate. | agent_log_segments::active_proof::successor::successor_leaves
     pub fn successor(
         before: &Head,
         current_revision: u64,
@@ -128,7 +128,7 @@ impl ActiveProof {
         Ok((filter, replacement))
     }
 
-    // formal: core — Persist the validated replacement and classify its acknowledgement. | MongoDB driver | Pass the same filter and replacement on the caller session and observe the original match count and upsert presence. | agent_log_reader_rules::active_proof_acknowledgement
+    // formal: core — Persist the validated replacement and classify its acknowledgement. | MongoDB driver | Pass the same filter and replacement on the caller session and observe the original match count and upsert presence. | agent_log_reader_rules::active_proof_write_confirmed
     pub async fn persist(
         &self,
         database: &Database,
@@ -145,7 +145,7 @@ impl ActiveProof {
     }
 }
 
-// formal: core — Bind the encoded head, signed Agent revision and leaves to the checksum input. | BSON and SHA-256 | Stream the proved frame with the original counted head and leaf fields. | active_proof::frame::active_certificate_frame_rule
+// formal: core — Bind the encoded head, signed Agent revision and leaves to the checksum input. | BSON and SHA-256 | Stream the proved frame with the original counted head and leaf fields. | agent_log_segments::active_proof::frame::checksum_frame
 fn checksum(
     head: &Head,
     agent_revision: i64,
@@ -161,7 +161,7 @@ fn checksum(
     Ok(digest::binary(hash.finalize().to_vec()))
 }
 
-// formal: core — Bind canonical BSON and exact certificate identity to the existing readback rule. | BSON | Check the signed revision, canonical document and certificate before projecting original Head fields and returning the classified leaves. | active_proof::readback::active_certificate_head_readback_rule, agent_log_reader_rules::active_proof_position
+// formal: core — Bind canonical BSON and exact certificate identity to the existing readback rule. | BSON | Check the signed revision, canonical document and certificate, compare both Heads, then classify the position with active_proof_state. | agent_log_segments::active_proof::readback::compare_heads
 pub fn decode_optional(
     row: Option<Document>,
     head: &Head,
@@ -176,11 +176,8 @@ pub fn decode_optional(
         return Err(corrupt().into());
     }
     proof.validate()?;
-    let (same_scope, same_head) = readback::compare_heads(
-        &proof.id,
-        head_readback(&proof.head),
-        head_readback(head),
-    );
+    let (same_scope, same_head) =
+        readback::compare_heads(&proof.id, head_readback(&proof.head), head_readback(head));
     match active_proof_state(
         (proof.head.revision, proof.agent_revision),
         (head.revision, agent_revision),
@@ -193,7 +190,17 @@ pub fn decode_optional(
     }
 }
 
-// formal: core — Project the stored Head into its readback view. | BSON | Carry the exact coordinates and project the original predecessor tag and bytes into the Head comparison. | active_proof::readback::active_certificate_head_readback_rule
+// formal: core — Confirm all original Head fields, including predecessor type and bytes. | BSON Binary | Project both Heads and keep only the full comparison result. | agent_log_segments::active_proof::readback::compare_heads
+pub(super) fn same_head(expected: &Head, observed: &Head) -> bool {
+    let (_, exact) = readback::compare_heads(
+        &expected.agent_id,
+        head_readback(expected),
+        head_readback(observed),
+    );
+    exact
+}
+
+// formal: no decision — Project every original Head field, with the predecessor tag and bytes, into the view that compare_heads reads.
 fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
     use mongodb::bson::spec::BinarySubtype;
     use readback::Predecessor;
@@ -232,6 +239,10 @@ fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
 
 pub mod frame;
 pub mod prepare;
+pub mod prepare_command;
 pub mod readback;
 pub mod rules;
+pub mod stored;
+#[doc(hidden)]
+pub mod stored_rules;
 pub mod successor;

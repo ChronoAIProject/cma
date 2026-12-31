@@ -88,7 +88,7 @@ pub fn identity(head: &Head, kind: &str, key: &str) -> String {
     )
 }
 
-// formal: core — Read an evidence row at the requested head. | BSON decode and stored identity formatting | Check the exact seek fields and decoded header, then validate the retained content. | agent_log_segments::evidence::header::writer_evidence_record_header_rule
+// formal: core — Read an evidence row at the requested head. | BSON decode and stored identity formatting | Check the exact seek fields and decoded header, then validate the retained content. | agent_log_segments::evidence::header::record_allowed
 pub fn read_evidence(
     head: &Head,
     kind: &str,
@@ -134,7 +134,7 @@ pub fn read_evidence(
     Ok(evidence.record)
 }
 
-// formal: open — Match the retained domain record and check consistency of its stored seek fields. | The output and turn validators still need a joined rule. Legacy positions and kind/key comparisons use verified rules.
+// formal: open — Match the retained domain record and check consistency of its stored seek fields. | layer2_core output and turn validators | The output and turn validators still need a joined rule. Legacy positions and kind and key comparisons use verified rules. | agent_log_segments::evidence::record::position_allowed
 fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStoreError> {
     use record::{position_allowed, LegacyPosition};
 
@@ -216,7 +216,7 @@ fn validate_record(evidence: &Evidence, through: u64) -> Result<(), SandboxStore
 
 /// Planning is shared with bootstrap/rebuild; only the later gated publication
 /// transaction may persist these rows for an activated Agent.
-// formal: core — Write the legacy evidence row. | Retained BSON record and Serde | Use the original payload and the verified kind and key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
+// formal: core — Write the legacy evidence row. | Retained BSON record and Serde | Use the original payload and the verified kind and key coordinates. | agent_log_segments::evidence::key::project
 pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, SandboxStoreError> {
     use AgentLogEvidenceChange as Change;
     let (source, record) = match change {
@@ -289,7 +289,7 @@ pub fn plan(head: &Head, change: AgentLogEvidenceChange) -> Result<Document, San
     bson::serialize_to_document(&evidence).map_err(|_| corrupt())
 }
 
-// formal: core — Format the original numeric coordinate or carry the original text. | Rust formatter | Render only the selected key coordinates. | agent_log_segments::evidence::key::writer_evidence_key_projection_rule
+// formal: core — Format the original numeric coordinate or carry the original text. | Rust formatter | Render only the selected key coordinates. | agent_log_segments::evidence::key::project
 fn rendered_key(source: KeySource<String>) -> (&'static str, String) {
     let (kind, key) = key::project(source);
     let key = match key {

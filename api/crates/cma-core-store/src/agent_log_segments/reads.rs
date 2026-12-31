@@ -22,6 +22,7 @@ type Result<T> = std::result::Result<T, TransactionLogError>;
 
 const AGENT_LOG: &str = "agent_log";
 
+pub mod certified;
 pub mod metadata;
 pub mod range;
 pub mod routing;
@@ -48,7 +49,7 @@ pub struct PrefetchedTail {
     pub source_keys_proved: bool,
 }
 
-// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | routing::visit_with_reader
+// formal: core — Read the certified page with the original storage and prefetch values. | MongoDB driver | Supply the original handles and prefetched rows to the certified page plan. | agent_log_segments::reads::range::segment_page
 #[allow(clippy::too_many_arguments)]
 pub async fn visit_range_from<P: ReadPort, F>(
     db: &Database,
@@ -99,7 +100,7 @@ struct MongoRangeReads<'a, P> {
 }
 
 impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
-    // formal: core — Prove the original source keys on the caller's snapshot. | MongoDB driver | source_keys::prove
+    // formal: core — Prove the original source keys on the caller's snapshot. | MongoDB driver | Qualify the index and prove that no source row lies outside the captured range. | agent_log_segments::source_keys::rules::source_index_plan
     async fn prove_source_keys(&mut self) -> Result<()> {
         source_keys::prove::<P>(
             self.db,
@@ -113,7 +114,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
         .await
     }
 
-    // formal: core — Read the original seal containing the selected position. | MongoDB driver | metadata::containing_from
+    // formal: core — Read the original seal containing the selected position. | MongoDB driver | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
     async fn containing_seal(&mut self, position: i64) -> Result<Seal> {
         containing_from::<P>(
             self.db,
@@ -126,7 +127,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
         .await
     }
 
-    // formal: core — Check the prefetched or stored predecessor against the same captured head. | BSON and MongoDB driver | metadata::validate_seal_metadata_row, metadata::seal_at_from, crate::rules::segment_link
+    // formal: core — Check the prefetched or stored predecessor against the same captured head. | BSON and MongoDB driver | Validate the predecessor's own row, then require that it ends where the active segment starts. | rules::segment_link
     async fn check_predecessor(&mut self, ordinal: i64) -> Result<()> {
         let previous = match self.previous_seal.take() {
             Some(row) => validate_seal_metadata_row(self.head, ordinal, row.ok_or_else(corrupt)?)?,
@@ -146,7 +147,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
         Ok(())
     }
 
-    // formal: core — Reuse only a successful validation of the original tail witness. | raw BSON | verify_tail_witness
+    // formal: core — Reuse only a successful validation of the original tail witness. | raw BSON | Treat a missing or refused witness as absent, so the row is read again. | agent_log_segments::reads::source::check_source_row
     fn prefetched_tail_matches(&self, proof: &Binary) -> bool {
         self.witness
             .as_ref()
@@ -154,7 +155,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
             .is_some_and(|raw| verify_tail_witness(self.head, proof, raw).is_ok())
     }
 
-    // formal: core — Forward the selected range and proof on the original caller session. | MongoDB driver | scan_rows
+    // formal: core — Forward the selected range and proof on the original caller session. | MongoDB driver | Pass the selected range and its proof unchanged. | agent_log_reader_rules::permits_segment_scan
     async fn scan<F>(
         &mut self,
         range: RangeInclusive<i64>,
@@ -177,7 +178,7 @@ impl<P: ReadPort> routing::RangeReads for MongoRangeReads<'_, P> {
     }
 }
 
-// formal: core — Check the exact original tail leaf at the stored offset. | BSON and SHA-256 | source::check_source_row, agent_log_reader_rules::charge_segment_row, scan::rules::leaf_offset
+// formal: core — Check the exact original tail leaf at the stored offset. | BSON and SHA-256 | Check the owner, last position and size before comparing the leaf at its offset. | agent_log_segments::reads::source::check_source_row
 pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
     let entry = read_entry(&Document::try_from(raw).map_err(|_| corrupt())?)?;
     validate_source_row(head, &entry, head.last_seq, head.last_seq)?;
@@ -186,7 +187,7 @@ pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -
     scan::check_original_leaf(head, head.last_seq, raw, leaves, head.active_start_seq)
 }
 
-// formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | reads::source::check_source_row
+// formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | Report a wrong position as a sequence conflict and a wrong creation row as corrupt. | agent_log_segments::reads::source::check_source_row
 pub fn validate_source_row(
     head: &Head,
     entry: &AgentLogEntry,
@@ -200,7 +201,7 @@ pub fn validate_source_row(
     }
 }
 
-// formal: core — Supply the exact decoded source and the event fields used for custody. | layer2_core AgentLogEntry | reads::source::check_source_row, reads::source::turn_witness
+// formal: no decision — Project the decoded owner, position and event into the view that the source-row rules read.
 fn source_observation(entry: &AgentLogEntry) -> source::DecodedSource<'_> {
     let event = match &entry.kind {
         AgentLogKind::Created { .. } => source::SourceEvent::Created,
@@ -216,7 +217,7 @@ fn source_observation(entry: &AgentLogEntry) -> source::DecodedSource<'_> {
     }
 }
 
-// formal: core — Bind the original bounded cursor and observation to the exact source-row scan. | MongoDB driver | agent_log_reader_rules::permits_segment_scan, scan::consume_rows
+// formal: core — Bind the original bounded cursor and observation to the exact source-row scan. | MongoDB driver | Refuse a range above the segment limit before the query, then check every returned row. | agent_log_reader_rules::permits_segment_scan
 async fn scan_rows<P: ReadPort, F>(
     db: &Database,
     head: &Head,
@@ -270,7 +271,7 @@ impl<P: ReadPort> scan::SegmentRows for MongoSegmentRows<'_, P> {
 }
 /// Verify just the durable turn's original start in the caller's snapshot.
 /// No projection output, observation lease, or execution store is opened.
-// formal: core — Keep the certified Head and exact original turn-start witness on this snapshot. | MongoDB driver and layer2_core Agent | retained_turn_in_range, reads::source::turn_witness
+// formal: core — Keep the certified Head and exact original turn-start witness on this snapshot. | MongoDB driver and layer2_core Agent | Refuse a quarantined Agent and a Turn outside the log, then require the original start row. | agent_log_reader_rules::retained_turn_in_range
 pub async fn retained_turn<P: ReadPort>(
     db: &Database,
     aggregate: &Document,
@@ -328,7 +329,7 @@ pub async fn retained_turn<P: ReadPort>(
     ))
 }
 
-// formal: core — Qualify the optional original decoded witness for this Agent and turn. | layer2_core AgentLogEntry | reads::source::turn_witness
+// formal: core — Qualify the optional original decoded witness for this Agent and turn. | layer2_core AgentLogEntry | Accept only the start row of this Agent and Turn. | agent_log_segments::reads::source::turn_witness
 pub fn validate_turn_witness(agent: &str, turn: u64, entry: Option<&AgentLogEntry>) -> bool {
     source::turn_witness(agent, turn, entry.map(source_observation))
 }

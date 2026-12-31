@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn log_audit_position_rule(sequence: u64, row: Option<u64>) -> bool {
+-    row == if sequence == 0 { None } else { Some(sequence) }
++    row == if sequence <= 1 { None } else { Some(sequence) }
+ }

@@ -2,6 +2,7 @@
 
 use super::rules::{suggestion_parent_fence, ParentFencePredicate, ParentFenceRefusal};
 use crate::CoreStore;
+use futures_util::future::BoxFuture;
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession, Collection,
@@ -57,11 +58,11 @@ impl CoreStore {
         &self,
         input: ParentFenceInput<'a>,
         session: &mut ClientSession,
-        write: impl AsyncFnOnce(
+        write: impl for<'s> FnOnce(
             Collection<Document>,
-            &mut ClientSession,
-            ParentFenceWrite<'a>,
-        ) -> Result<bool, E>,
+            &'s mut ClientSession,
+            ParentFenceWrite<'s>,
+        ) -> BoxFuture<'s, Result<bool, E>>,
     ) -> Result<bool, E> {
         let fence = parent_fence_write(input)?;
         write(self.sandboxes(), session, fence).await

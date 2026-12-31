@@ -1,6 +1,5 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
-pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
 use super::agent_log_integrity::{
     prepare_append, trusted_summary, AppendCapacity, SemanticCheckpoint, TransactionLogError,
 };
@@ -8,7 +7,7 @@ pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
 use super::agent_log_reads::{read_window, snapshot_session, Window};
-use super::agent_log_segment_reads::transcript_page;
+use super::agent_log_segment_reads::{transcript_page, AnswerReader};
 use super::agent_log_segments::capture::CaptureMode;
 use super::agents::read_agent;
 use super::sandbox_mongo::{
@@ -18,6 +17,8 @@ use super::sandbox_mongo::{
 };
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+pub(super) use cma_core_store::agent_log_codec::{log_document, log_id, read_entry};
+use cma_core_store::agent_log_segments::answer;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
@@ -449,7 +450,7 @@ impl AgentLogStore for MongoSandboxStore {
         sequence: u64,
     ) -> Result<Option<layer2_core::sandbox::store::AgentLogFinalAnswer>, SandboxStoreError> {
         let mut session = snapshot_session(self).await?;
-        super::agent_log_segment_reads::answer::read(self, expected, sequence, &mut session).await
+        answer::read(&AnswerReader(self), expected, sequence, &mut session).await
     }
 
     async fn agent_log_page_projection(

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules_spec.rs
++++ b/src/agent_log_reads/rules_spec.rs
+@@ -64,3 +64,3 @@
+     } else {
+-        &&& (charged is Some) == (used + size <= budget)
++        &&& (charged is Some) ==> (used + size <= budget)
+         &&& charged matches Some(total) ==> total == used + size

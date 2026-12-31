@@ -2,7 +2,7 @@
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::store) enum ScanCaller {
+pub enum ScanCaller {
     WorkerPublication(MajorOpKind),
     CapacitySettlement(MajorOpKind),
     RuntimeReconciliation,

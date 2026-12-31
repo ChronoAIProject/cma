@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture/rules.rs
++++ b/src/agent_log_segments/capture/rules.rs
+@@ -87,3 +87,3 @@
+ pub fn database_matches(captured: &str, current: &str) -> bool {
+-    current == captured
++    current == current
+ }

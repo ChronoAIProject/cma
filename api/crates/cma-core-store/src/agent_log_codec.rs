@@ -30,7 +30,7 @@ pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError
     })
 }
 
-// formal: core — Write the planned turn coordinates and apply the cursor after BSON encoding. | BSON and layer2_core AgentLogEntry | turn::turn_write, turn::turn_digits, cma_kit_mongo::integer::signed_value
+// formal: core — Write the planned turn coordinates and apply the cursor after BSON encoding. | BSON and layer2_core AgentLogEntry | Encode turn_digits and the signed cursor after the original document. | agent_log_codec::turn::turn_write
 pub fn turn_log_document(
     entry: &AgentLogEntry,
     active_turn: &mut Option<u64>,
@@ -55,7 +55,7 @@ pub fn turn_log_document(
     Ok(row)
 }
 
-// formal: core — Decode the original BSON envelope and validate the indexed identity and optional turn coordinates. | BSON and layer2_core AgentLogEntry | key::header_matches, turn::indexed_turn_read
+// formal: core — Decode the original BSON envelope and validate the indexed identity and optional turn coordinates. | BSON and layer2_core AgentLogEntry | Check the stored identity, then the optional coordinates with indexed_turn_read. | agent_log_codec::key::header_matches
 pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
     let entry = read_historical_entry(document)?.map_or_else(
         || read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt),
@@ -92,7 +92,7 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
     Ok(entry)
 }
 
-// formal: core — Project the original event variant and its turn coordinate where present. | layer2_core AgentLogKind | turn::turn_write, turn::indexed_turn_read
+// formal: no decision — Project the original event variant and its turn coordinate into the view that the turn rules read.
 fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
     match kind {
         AgentLogKind::TurnStarted { turn_sequence, .. } => turn::TurnEvent::Started(*turn_sequence),
@@ -152,7 +152,7 @@ enum StoredAction {
 }
 
 impl StoredAction {
-    // formal: core — Project every recognized BSON action to its corresponding step. | BSON Serde action enum | historical::historical_preparation_step
+    // formal: core — Project every recognized BSON action to its corresponding step. | BSON Serde action enum | Accept only the initial steps of the recorded action. | agent_log_codec::historical::historical_preparation_step
     fn is_initial_preparation(&self) -> bool {
         use historical::HistoricalStep;
 
@@ -179,7 +179,7 @@ impl StoredAction {
     }
 }
 
-// formal: core — Decode the original historical event and retain its payload and optional preparation failure. | BSON and layer2_core AgentLogEntry | historical::retained_event_tag, historical::historical_preparation_step
+// formal: core — Decode the original historical event and retain its payload and optional preparation failure. | BSON and layer2_core AgentLogEntry | Classify the stored tag, and its preparation action with historical_preparation_step, before decoding. | agent_log_codec::historical::retained_event_tag
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let tag = document
         .get_document("record")

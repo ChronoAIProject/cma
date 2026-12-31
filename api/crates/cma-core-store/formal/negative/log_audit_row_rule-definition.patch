@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -128,3 +128,3 @@
+ pub open spec fn log_audit_row_rule(owner: &str, agent: &str, sequence: u64, expected: u64, audited: bool) -> bool {
+-    audited == (owner@ == agent@ && sequence == expected)
++    audited == (sequence == expected)
+ }

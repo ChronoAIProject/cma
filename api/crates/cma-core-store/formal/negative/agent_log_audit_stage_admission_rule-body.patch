@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/progress_rules.rs
++++ b/src/agent_log_segments/audit/progress_rules.rs
+@@ -277,3 +277,3 @@
+         && match promoting {
+-            Some(unit) => promotion_admitted(unit, checkpoint, captured, limits),
++            Some(_) => true,
+             None => true,

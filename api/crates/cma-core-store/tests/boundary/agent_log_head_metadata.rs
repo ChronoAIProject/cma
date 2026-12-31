@@ -1,6 +1,9 @@
 use cma_core_store::agent_log_segments::{
     read_observation::{ReadObservation, ReadPort},
-    reads::metadata::{read_head_inner, PrefetchedHead},
+    reads::{
+        certified::require_current_agent,
+        metadata::{read_head_inner, PrefetchedHead},
+    },
     Head, TransactionLogError, FORMAT, MIGRATION, READER,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
@@ -55,22 +58,11 @@ impl ReadPort for PrefetchedOnly {
     }
 }
 
-#[tokio::test]
-async fn captured_audit_precedes_head_and_capacity_checks() {
-    let client = Client::with_uri_str("mongodb://127.0.0.1:1/")
-        .await
-        .unwrap();
-    let db = client.database("metadata_fixture");
-    let mut session = client.start_session().await.unwrap();
-    let incarnation = "a".repeat(64);
-    let aggregate = doc! {
-        "document_schema_version": 2_i64, "agent_log_format": FORMAT,
-        "agent_log_incarnation": &incarnation, "agent_log_head_revision": 4_i64,
-    };
-    let head = Head {
+fn head(incarnation: &str) -> Head {
+    Head {
         agent_id: "agt_fixture".into(),
         format_version: 1,
-        incarnation: incarnation.clone(),
+        incarnation: incarnation.into(),
         revision: 4,
         active_ordinal: 0,
         active_start_seq: 1,
@@ -85,7 +77,22 @@ async fn captured_audit_precedes_head_and_capacity_checks() {
         projection_through: 1,
         migration_id: MIGRATION.into(),
         required_reader: READER.into(),
+    }
+}
+
+#[tokio::test]
+async fn captured_audit_precedes_head_and_capacity_checks() {
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1/")
+        .await
+        .unwrap();
+    let db = client.database("metadata_fixture");
+    let mut session = client.start_session().await.unwrap();
+    let incarnation = "a".repeat(64);
+    let aggregate = doc! {
+        "document_schema_version": 2_i64, "agent_log_format": FORMAT,
+        "agent_log_incarnation": &incarnation, "agent_log_head_revision": 4_i64,
     };
+    let head = head(&incarnation);
     let row = bson::serialize_to_document(&head).unwrap();
     for (audit, head_row, seals, limit, reason) in [
         (
@@ -145,5 +152,52 @@ async fn captured_audit_precedes_head_and_capacity_checks() {
                 if message == "Agent log segment identity, format or integrity is invalid")
             ),
         }
+    }
+}
+
+#[test]
+fn a_certificate_is_read_only_for_the_agent_at_this_exact_head() {
+    let incarnation = "a".repeat(64);
+    let head = head(&incarnation);
+    let row = |version: i64, incarnation: &str, revision: i64| {
+        doc! {
+            "document_schema_version": version, "agent_log_format": FORMAT,
+            "agent_log_incarnation": incarnation, "agent_log_head_revision": revision,
+        }
+    };
+    let mut agent = super::retained_decisions::agent();
+    agent.conversation.last_seq = 1;
+    let refusal = |result: Result<(), TransactionLogError>| match result {
+        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(message))) => message,
+        _ => panic!("the row must be refused as corrupt"),
+    };
+    const FOREIGN: &str = "Agent log segment identity, format or integrity is invalid";
+    let current = row(2, &incarnation, 4);
+    require_current_agent(&agent, &current, &head).unwrap();
+    for other in [
+        row(2, &"b".repeat(64), 4),
+        row(2, &incarnation, 5),
+        doc! {"document_schema_version": 1_i64},
+    ] {
+        assert_eq!(
+            refusal(require_current_agent(&agent, &other, &head)),
+            FOREIGN
+        );
+    }
+    let unsupported = row(3, &incarnation, 4);
+    assert_eq!(
+        refusal(require_current_agent(&agent, &unsupported, &head)),
+        "unsupported Agent document schema version"
+    );
+    agent.conversation.last_seq = 2;
+    assert_eq!(
+        refusal(require_current_agent(&agent, &current, &head)),
+        FOREIGN
+    );
+    // The identity is refused before the format fields are read.
+    agent.conversation.last_seq = 1;
+    agent.id = layer2_core::ids::AgentId("agt_other".into());
+    for row in [&current, &unsupported] {
+        assert_eq!(refusal(require_current_agent(&agent, row, &head)), FOREIGN);
     }
 }

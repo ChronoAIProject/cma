@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules_spec.rs
++++ b/src/agent_log_segments/answer_rules_spec.rs
+@@ -25,3 +25,3 @@
+     &&& (result is Corrupt) <==> (last_answer == Some(requested) && end is None)
+-    &&& (result matches AnswerPoints::Read(points) ==> points@[0] == turn && end == Some(points@[1]))
++    &&& (result matches AnswerPoints::Read(points) ==> end == Some(points@[1]))
+ }

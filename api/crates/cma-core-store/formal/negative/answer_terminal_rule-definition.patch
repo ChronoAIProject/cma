@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/answer_rules_spec.rs
++++ b/src/agent_log_segments/answer_rules_spec.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    accepted <==> (completed_at matches Some(at) && observed matches Some((sequence, time))
++    accepted ==> (completed_at matches Some(at) && observed matches Some((sequence, time))
+         && turn == sequence && at@ == time@)

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -144,3 +144,3 @@
+     } else if through > 32 {
+-        Some(through - 31)
++        Some(through - 32)
+     } else {
