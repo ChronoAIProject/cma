@@ -26,7 +26,7 @@ use cma_runtime_wire::{
     runtime::RuntimeHandle,
     wire::v4::RuntimeIdentity,
 };
-use cma_sandbox_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment};
+use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     ownership::PROTOCOL_VERSION,

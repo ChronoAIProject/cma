@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -80,1 +80,1 @@
--            && next.generation >= saved.unwrap().generation)
-+            && next.generation + 1 >= saved.unwrap().generation)

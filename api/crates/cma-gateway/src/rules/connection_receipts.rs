@@ -1,7 +1,6 @@
 //! Match connection receipts and validate their observed URL fields.
 use super::audit::field_matches;
 use super::provider_keys::key_name_field;
-use super::provider_readback::channel_credentials_match;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -143,12 +142,11 @@ pub struct ChannelAdvance<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_advance_rule(update, result)))]
 pub fn channel_advance_allowed(update: ChannelAdvance<'_>) -> bool {
     update.observed_version > update.old_version
-        && channel_credentials_match(
-            update.expected_agent_hash,
-            update.expected_key_id,
-            update.observed_agent_hash,
-            update.observed_key_id,
-        )
+        && field_matches(update.expected_agent_hash, Some(update.observed_agent_hash))
+        && match update.expected_key_id {
+            Some(key) => key == update.observed_key_id,
+            None => update.observed_key_id.is_empty(),
+        }
         && match update.expected_route {
             Some(route) => {
                 update.observed_routes.len() == 1 && update.observed_routes[0].as_str() == route

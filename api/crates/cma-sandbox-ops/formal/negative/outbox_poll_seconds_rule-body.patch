@@ -1,5 +1,0 @@
---- a/src/outbox_rules.rs
-+++ b/src/outbox_rules.rs
-@@ -81,1 +81,1 @@
--        10
-+        1

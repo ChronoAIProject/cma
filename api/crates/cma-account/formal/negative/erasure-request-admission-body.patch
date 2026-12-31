@@ -1,7 +1,0 @@
---- a/src/erasure.rs
-+++ b/src/erasure.rs
-@@ -507,3 +507,3 @@
- ) -> ErasureRequestAdmission {
--    if !owner {
-+    if !owner && acknowledged {
-         ErasureRequestAdmission::RequiresOwnerSession

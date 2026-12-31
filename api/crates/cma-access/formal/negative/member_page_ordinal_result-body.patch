@@ -1,5 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -450,1 +450,1 @@
--    if matches!(expected, Some(next) if next == observed) {
-+    if matches!(expected, Some(next) if next == observed) || expected.is_none() {

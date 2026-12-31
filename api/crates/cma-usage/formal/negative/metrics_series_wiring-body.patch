@@ -1,5 +1,5 @@
 --- a/src/sandbox_metrics/query.rs
 +++ b/src/sandbox_metrics/query.rs
-@@ -298,1 +298,1 @@
--    report_validation::series_limit(query.group_by, query.top, id, admin)
-+    report_validation::series_limit(GroupBy::Sandbox, query.top, id, admin)
+@@ -302,1 +302,1 @@
+-        query.group_by,
++        GroupBy::Sandbox,

@@ -1,7 +1,0 @@
---- a/src/receiver_maintenance.rs
-+++ b/src/receiver_maintenance.rs
-@@ -208,3 +208,3 @@
-         Ok(complete) => ReceiverHandoffAction::ReturnStatus(complete),
--        Err(error) if cancelled => ReceiverHandoffAction::RecheckCancelled(error),
-+        Err(error) if cancelled => ReceiverHandoffAction::ReturnError(error),
-         Err(error) => ReceiverHandoffAction::ReturnError(error),

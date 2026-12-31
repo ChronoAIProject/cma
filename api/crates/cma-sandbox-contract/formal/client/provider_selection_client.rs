@@ -1,25 +1,24 @@
-use cma_sandbox_contract::provider_selection::AgentProvider;
+use cma_sandbox_contract::provider_selection::{AgentProvider, reserved_skill_values};
+use vstd::prelude::*;
 
 verus! {
 
-pub fn check_provider_connections(provider: AgentProvider) {
-    let routes = provider.connection_services();
-    assert(routes.managed@ == "chrono-llm-public"@);
-    assert(routes.legacy_managed@ == "chrono-llm"@); // checks provider_connections with check_provider_connections in boundary::values::provider_values_pin_admission_keys_in_order
-    assert(routes.subscription@ == "cma:codex-subscription"@);
+pub fn check_connection_routes() {
+    let routes = AgentProvider::Codex.connection_services();
+    let ghost exact = routes.managed == "chrono-llm-public"
+        && routes.legacy_managed == "chrono-llm"
+        && routes.subscription == "cma:codex-subscription";
+    assert(exact); // checks provider_connection_service_rule with provider_selection_client::check_connection_routes in provider_connection_routes::provider_retains_the_three_original_connection_routes
 }
 
-pub fn check_provider_environment(provider: AgentProvider) {
-    let keys = provider.reserved_environment_names();
-    assert(keys.len() == 2);
-    assert(keys[0]@ == "CODEX_HOME"@); // checks provider_environment with check_provider_environment in boundary::values::provider_values_pin_admission_keys_in_order
-    assert(keys[1]@ == "CMA_MODEL_PROXY_PLACEHOLDER"@);
+pub fn check_environment() {
+    let environment = AgentProvider::Codex.reserved_environment_names();
+    assert(environment@ == seq!["CODEX_HOME", "CMA_MODEL_PROXY_PLACEHOLDER"]); // checks provider_environment_rule with provider_selection_client::check_environment in provider_connection_routes::provider_retains_the_ordered_environment_names
 }
 
-pub fn check_provider_skills() {
-    let ids = AgentProvider::reserved_skill_array();
-    assert(ids[0]@ == "nyxid"@); // checks provider_skills with check_provider_skills in boundary::values::provider_values_pin_admission_keys_in_order
-    assert(ids[1]@ == "ornn-agent-manual-cli"@);
+pub fn check_skill_ids() {
+    let skills = reserved_skill_values();
+    assert(skills[0] == "nyxid" && skills[1] == "ornn-agent-manual-cli"); // checks provider_skill_ids_rule with provider_selection_client::check_skill_ids in provider_connection_routes::provider_retains_the_ordered_skill_ids
 }
 
 }

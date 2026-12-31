@@ -7,26 +7,26 @@ const READ_BUDGET: Duration = Duration::from_secs(2);
 pub(super) async fn erasing(
     store: &MongoAccountDeletionStore,
     subject: &SubjectId,
-) -> Result<bool, AccountStandingError> {
+) -> Result<bool, AccountDeletionError> {
     let until = Instant::now() + READ_BUDGET;
     timeout_at(until, read(store, subject, until))
         .await
-        .map_err(|_| AccountStandingError::Unavailable)?
+        .map_err(|_| AccountDeletionError::Unavailable)?
 }
 
-fn remaining(until: Instant) -> Result<Duration, AccountStandingError> {
+fn remaining(until: Instant) -> Result<Duration, AccountDeletionError> {
     // Zero maxTimeMS would disable the server-side limit.
     let budget = until.saturating_duration_since(Instant::now());
     (budget >= Duration::from_millis(1))
         .then_some(budget)
-        .ok_or(AccountStandingError::Unavailable)
+        .ok_or(AccountDeletionError::Unavailable)
 }
 
 async fn read(
     store: &MongoAccountDeletionStore,
     subject: &SubjectId,
     until: Instant,
-) -> Result<bool, AccountStandingError> {
+) -> Result<bool, AccountDeletionError> {
     // Each invocation starts without operationTime: Mongo does not permit
     // afterClusterTime on the first, linearizable read.
     let mut session = store
@@ -35,9 +35,9 @@ async fn read(
         .start_session()
         .causal_consistency(true)
         .await
-        .map_err(snapshot_driver)?;
+        .map_err(driver)?;
     if session.operation_time().is_some() {
-        return Err(AccountStandingError::Unavailable);
+        return Err(AccountDeletionError::Unavailable);
     }
     // Acceptance updates this unique subject fence in the receipt transaction.
     // Its primary read is the barrier; the history predicate is not unique and
@@ -52,9 +52,9 @@ async fn read(
         .projection(doc! {"_id":1})
         .session(&mut session)
         .await
-        .map_err(snapshot_driver)?;
+        .map_err(driver)?;
     if session.operation_time().is_none() {
-        return Err(AccountStandingError::Unavailable);
+        return Err(AccountDeletionError::Unavailable);
     }
     // The causal session carries the barrier's operationTime as afterClusterTime,
     // so a majority status read cannot precede an already acknowledged receipt.
@@ -68,7 +68,7 @@ async fn read(
         .session(&mut session)
         .await
         .map(|row| row.is_some())
-        .map_err(snapshot_driver)
+        .map_err(driver)
 }
 
 #[cfg(test)]
@@ -79,11 +79,7 @@ async fn standing_reads_share_one_deadline_and_never_dispatch_unbounded_commands
     tokio::time::advance(Duration::from_millis(1_100)).await;
     assert_eq!(remaining(until).unwrap(), Duration::from_millis(900));
     tokio::time::advance(Duration::from_micros(899_001)).await;
-    assert_eq!(remaining(until), Err(AccountStandingError::Unavailable));
+    assert_eq!(remaining(until), Err(AccountDeletionError::Unavailable));
     tokio::time::advance(Duration::from_secs(1)).await;
-    assert_eq!(remaining(until), Err(AccountStandingError::Unavailable));
-}
-
-pub(super) fn snapshot_driver(error: mongodb::error::Error) -> AccountStandingError {
-    AccountStandingError::Store(format!("account deletion persistence: {error}"))
+    assert_eq!(remaining(until), Err(AccountDeletionError::Unavailable));
 }

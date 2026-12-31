@@ -1,7 +1,4 @@
 use super::*;
-use cma_sandbox_ops::credential_material_rules::{
-    mint_result_matches, rejected_mint_refusal, RejectedMintRefusal,
-};
 
 impl ManagedSandboxCredentials {
     pub(super) async fn reconcile_mint_result(
@@ -31,14 +28,11 @@ impl ManagedSandboxCredentials {
             .map_err(custody_error)?;
         match stored {
             Some(stored)
-                if mint_result_matches(
-                    stored.owner.as_str(),
-                    material.owner.as_str(),
-                    stored.source == material.source,
-                    stored.authority == material.authority,
-                    stored.github_route == material.github_route,
-                    stored.value.expose() == material.value.expose(),
-                ) =>
+                if stored.owner == material.owner
+                    && stored.source == material.source
+                    && stored.authority == material.authority
+                    && stored.github_route == material.github_route
+                    && stored.value.expose() == material.value.expose() =>
             {
                 return Ok(stored);
             }
@@ -80,18 +74,16 @@ impl ManagedSandboxCredentials {
                 Err(error) => error,
             };
             let retry = match error {
-                KeyIssuerError::Unavailable(_) => true,
-                KeyIssuerError::Refused(status) => match rejected_mint_refusal(status) {
-                    RejectedMintRefusal::Retry => true,
-                    RejectedMintRefusal::Inspect => {
-                        match self.issuer.owner_has_active_key(id, token).await {
-                            Ok(false) => return Ok(()),
-                            Ok(true) => true,
-                            Err(_) => false,
-                        }
+                KeyIssuerError::Unavailable(_) | KeyIssuerError::Refused(408 | 429 | 500..=599) => {
+                    true
+                }
+                KeyIssuerError::Refused(404 | 409) => {
+                    match self.issuer.owner_has_active_key(id, token).await {
+                        Ok(false) => return Ok(()),
+                        Ok(true) => true,
+                        Err(_) => false,
                     }
-                    RejectedMintRefusal::Stop => false,
-                },
+                }
                 _ => false,
             };
             if !retry_available || !retry {

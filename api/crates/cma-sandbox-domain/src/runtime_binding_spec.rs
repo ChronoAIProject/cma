@@ -1,6 +1,8 @@
-use crate::binding::validation::binding_digest_byte;
-
 verus! {
+
+pub open spec fn binding_digest_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
 
 pub open spec fn runtime_environment_rule(
     retained: &RuntimeBinding,

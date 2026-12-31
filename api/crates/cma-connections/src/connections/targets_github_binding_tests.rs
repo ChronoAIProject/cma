@@ -1,40 +1,81 @@
-use cma_types::ServiceId;
+use layer2_core::{
+    sandbox::{
+        RuntimeBinding, SandboxCredentialAuthority, SandboxCredentialSource,
+        SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+    },
+    ServiceId, SubjectId,
+};
 
 use super::*;
 
+fn eligible_binding(
+    credential: &SandboxCredentialState,
+    active: bool,
+    rotation_scheduled: bool,
+) -> GitHubBindingFacts {
+    project_binding(
+        credential,
+        BindingSandbox {
+            runtime_matches: true,
+            operation_in_flight: false,
+            valid: true,
+        },
+        active,
+        rotation_scheduled,
+    )
+}
+
 #[test]
 fn binding_requires_delivery_for_the_current_scope_generation() {
-    let mut observed = RepositoryBindingObservations {
-        runtime_generation: Some(1),
-        scope_runtime_matches: Some(true),
-        operation_in_flight: false,
-        sandbox_valid: true,
-        managed: true,
-        credential_valid: true,
-        delivered: true,
-        pending: false,
-        current_generation: Some(2),
-        generation_floor: 0,
-        key_generation: 2,
-        rotation_needed: false,
+    let services = vec![ServiceId::new(GITHUB_SERVICE)];
+    let time = "2026-01-01T00:00:00Z";
+    let authority = SandboxCredentialAuthority {
+        generation: 2,
+        provider_key_id: "key".into(),
+        provider_state_version: 1,
+        issued_at: time.into(),
+        expires_at: "2026-01-02T00:00:00Z".into(),
+        grant_fingerprint: "a".repeat(64),
     };
-    let unselected = binding(Some(1), SandboxStatus::Active, &observed, None);
+    let mut credential = SandboxCredentialState {
+        source: SandboxCredentialSource::Managed,
+        reaches: services.clone(),
+        service_grants: Vec::new(),
+        service_scope: None,
+        key_generation: 2,
+        delivered: true,
+        current: Some(authority.clone()),
+        pending: None,
+        revoke_debt: Vec::new(),
+        sign_in: SandboxSignInState::NotRequired,
+    };
+    let unselected = eligible_binding(&credential, true, false);
     assert!(matches!(unselected.state, GitHubBindingState::Unselected));
     assert_eq!(
         serde_json::to_value(unselected).unwrap(),
         serde_json::json!({"state": "unselected"})
     );
-
-    let selection = ConnectionBindingSelection {
-        service: ServiceId::new(GITHUB_SERVICE),
-        connection_id: "exact-choice".into(),
-        in_scope: true,
+    credential.service_scope = Some(SandboxServiceScopeRevision {
         revision: 1,
-    };
-    observed.generation_floor = 3;
-    observed.key_generation = 3;
-    observed.rotation_needed = true;
-    let applying = binding(Some(1), SandboxStatus::Active, &observed, Some(&selection));
+        services,
+        connection: Some(ServiceConnectionSelection {
+            service: ServiceId::new(GITHUB_SERVICE),
+            connection_id: "exact-choice".into(),
+        }),
+        authorized_by: SubjectId::new("owner"),
+        authorized_at: time.into(),
+        credential_generation_floor: 3,
+        runtime: RuntimeBinding {
+            runtime_id: "runtime".into(),
+            runtime_version: "1".into(),
+            provision_generation: Some(1),
+            boot_id: None,
+            bound_at: time.into(),
+        },
+        runtime_services: credential.reaches.clone(),
+    });
+    credential.key_generation = 3;
+    let applying = eligible_binding(&credential, true, true);
     assert!(matches!(applying.state, GitHubBindingState::Applying));
     assert_eq!(
         applying.pending_connection_id.as_deref(),
@@ -50,16 +91,17 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         })
     );
 
-    observed.key_generation = 4;
-    observed.pending = true;
+    credential.key_generation = 4;
+    credential.pending = Some(SandboxCredentialAuthority {
+        generation: 4,
+        ..authority
+    });
     assert!(matches!(
-        binding(Some(1), SandboxStatus::Active, &observed, Some(&selection)).state,
+        eligible_binding(&credential, true, true).state,
         GitHubBindingState::Applying
     ));
-    observed.pending = false;
-    observed.rotation_needed = false;
-    observed.current_generation = Some(4);
-    let applied = binding(Some(1), SandboxStatus::Active, &observed, Some(&selection));
+    credential.current = credential.pending.take();
+    let applied = eligible_binding(&credential, true, false);
     assert!(matches!(applied.state, GitHubBindingState::Applied));
     assert_eq!(
         applied.applied_connection_id.as_deref(),
@@ -78,71 +120,43 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         })
     );
 
-    let other_service = ConnectionBindingSelection {
-        service: ServiceId::new("another-service"),
-        connection_id: selection.connection_id.clone(),
-        ..selection
-    };
-    assert_eq!(
-        serde_json::to_value(binding(
-            Some(1),
-            SandboxStatus::Active,
-            &observed,
-            Some(&other_service)
-        ))
-        .unwrap(),
-        serde_json::json!({"state": "unselected"})
-    );
-
-    for refused in [
-        RepositoryBindingObservations {
-            runtime_generation: Some(2),
-            ..observed
+    for sandbox in [
+        BindingSandbox {
+            runtime_matches: false,
+            operation_in_flight: false,
+            valid: true,
         },
-        RepositoryBindingObservations {
-            scope_runtime_matches: Some(false),
-            ..observed
-        },
-        RepositoryBindingObservations {
+        BindingSandbox {
+            runtime_matches: true,
             operation_in_flight: true,
-            ..observed
+            valid: true,
         },
-        RepositoryBindingObservations {
-            sandbox_valid: false,
-            ..observed
-        },
-        RepositoryBindingObservations {
-            managed: false,
-            ..observed
-        },
-        RepositoryBindingObservations {
-            credential_valid: false,
-            ..observed
-        },
-        RepositoryBindingObservations {
-            key_generation: 5,
-            ..observed
-        },
-        RepositoryBindingObservations {
-            delivered: false,
-            ..observed
+        BindingSandbox {
+            runtime_matches: true,
+            operation_in_flight: false,
+            valid: false,
         },
     ] {
         assert_eq!(
-            serde_json::to_value(binding(
-                Some(1),
-                SandboxStatus::Active,
-                &refused,
-                Some(&selection)
-            ))
-            .unwrap(),
+            serde_json::to_value(project_binding(&credential, sandbox, true, false)).unwrap(),
             serde_json::json!({"state": "unknown"})
         );
     }
-    let unknown = binding(Some(1), SandboxStatus::Paused, &observed, Some(&selection));
+
+    let unknown = eligible_binding(&credential, false, false);
     assert!(matches!(unknown.state, GitHubBindingState::Unknown));
     assert_eq!(
         serde_json::to_value(unknown).unwrap(),
         serde_json::json!({"state": "unknown"})
     );
+    credential.key_generation = 5;
+    assert!(matches!(
+        eligible_binding(&credential, true, false).state,
+        GitHubBindingState::Unknown
+    ));
+    credential.delivered = false;
+    assert!(matches!(
+        eligible_binding(&credential, true, false).state,
+        GitHubBindingState::Unknown
+    ));
 }

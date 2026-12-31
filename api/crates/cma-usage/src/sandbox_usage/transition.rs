@@ -241,7 +241,7 @@ pub fn plan_observation(
     {
         return Ok(None);
     }
-    let kind = select_event(previous, input.name, input.status, &allocation);
+    let kind = select_event(previous, input.status, &allocation, unchanged);
     let quantity = previous_allocation.usage(ended_at - previous.last_observed_at)?;
     let revision = previous
         .revision
@@ -292,12 +292,12 @@ pub fn retirement_allocation(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::select_event_rule(previous, name, status, allocation, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::select_event_rule(previous, status, allocation, unchanged, result)))]
 pub fn select_event(
     previous: &SandboxUsage,
-    name: &str,
     status: &str,
     allocation: &Allocation,
+    unchanged: bool,
 ) -> UsageEventKind {
     if status == "retired" {
         UsageEventKind::Terminated
@@ -315,7 +315,7 @@ pub fn select_event(
         }
     } else if !equivalent_allocation(&previous.allocation, allocation) {
         UsageEventKind::ResourcesChanged
-    } else if previous.name.as_str() == name && previous.status.as_str() == status {
+    } else if unchanged {
         UsageEventKind::Checkpoint
     } else {
         UsageEventKind::StateChanged

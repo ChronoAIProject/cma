@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -237,3 +237,3 @@
-         None => observed is Applied || observed is Replayed,
--        Some(Confirmed::StaleFence) => observed is StaleFence,
-+        Some(Confirmed::StaleFence) => observed is StaleFence || observed is Superseded,
-         Some(Confirmed::Superseded) => observed is Superseded,

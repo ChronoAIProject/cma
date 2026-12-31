@@ -52,7 +52,7 @@ pub(super) fn sandbox_control(
     stores: &MongoStores,
     access: Arc<ResourceAccessService>,
     auth: Arc<AuthState>,
-    connections: Arc<dyn layer2_core::sandbox::SandboxCredentialPrerequisite>,
+    connections: Arc<cma_connections::ConnectionPrerequisite>,
 ) -> (
     crate::commands::SandboxControlScheduler,
     Arc<layer2_core::sandbox::control::SandboxControlService>,

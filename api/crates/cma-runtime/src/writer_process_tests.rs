@@ -374,39 +374,3 @@ fn namespace_absence_attributes_a_reparented_child_of_a_sibling_session() {
         Ok(())
     );
 }
-
-#[test]
-fn late_unrelated_task_requires_relay_evidence_until_it_exits() {
-    let mut table = BTreeMap::from([
-        (1, live_record(1, 0, 1, 1)),
-        (42, live_record(42, 1, 42, 101)),
-    ]);
-    let snapshot = BTreeSet::from([(42, 100)]);
-    for state in ['S', 'T', 't'] {
-        table.get_mut(&42).unwrap().state = state;
-        let result = verify_absence_since(&table, 1, &[], &snapshot, |pid| Err(pid.to_string()));
-        assert_eq!(result, Err("42".into()));
-    }
-    for state in ['Z', 'X'] {
-        table.get_mut(&42).unwrap().state = state;
-        verify_absence_since(&table, 1, &[], &snapshot, |_| panic!("terminal task")).unwrap();
-    }
-}
-
-#[test]
-fn session_origin_checks_group_identity_and_child_start_boundary() {
-    let mut table = BTreeMap::from([
-        (1, live_record(1, 0, 1, 1)),
-        (5, live_record(5, 1, 5, 100)),
-        (6, live_record(6, 1, 5, 100)),
-    ]);
-    let verify = |table: &BTreeMap<i32, ProcessRecord>| {
-        verify_absence_since(table, 1, &[(5, 100)], &BTreeSet::new(), never_relay)
-    };
-    verify(&table).unwrap();
-    table.get_mut(&6).unwrap().started = 99;
-    assert!(verify(&table).is_err());
-    table.get_mut(&6).unwrap().started = 100;
-    table.get_mut(&5).unwrap().group = 4;
-    assert!(verify(&table).is_err());
-}

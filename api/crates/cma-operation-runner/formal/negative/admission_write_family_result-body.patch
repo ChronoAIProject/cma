@@ -1,7 +1,0 @@
---- a/src/work_telemetry.rs
-+++ b/src/work_telemetry.rs
-@@ -418,3 +418,3 @@
-         AdmissionWriteEvent::AvailableCommandsSet => "runtime_commands",
--        AdmissionWriteEvent::Usage if active_turn.is_none() => "idle_usage",
-+        AdmissionWriteEvent::Usage => "idle_usage",
-         AdmissionWriteEvent::RefreshContextDelivery => "managed_context",

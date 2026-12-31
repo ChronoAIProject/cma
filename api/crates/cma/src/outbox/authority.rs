@@ -2,7 +2,6 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use cma_sandbox_ops::outbox_authority_rules::{channel_grant_authority, channel_requalify};
 use layer2_core::bots::{Bot, BotError};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::Document;
@@ -195,12 +194,8 @@ impl ChannelDebtAuthority for StoredChannelAuthority {
                 } else {
                     ConnectionCustody::Exclusive
                 },
-                requalified: channel_requalify(
-                    after_version_conflict,
-                    target.version,
-                    route.current.version,
-                )
-                .then_some(route.current),
+                requalified: (after_version_conflict && route.current.version > target.version)
+                    .then_some(route.current),
             });
         }
         let bot = authority.ok_or(Permanent(AttemptError::InvalidPayload))?;
@@ -222,12 +217,10 @@ impl ChannelDebtAuthority for StoredChannelAuthority {
 
 /// One debt is delivered under one owner grant, so every route must share it.
 fn same_authority(left: &Bot, right: &Bot) -> bool {
-    channel_grant_authority(
-        left.resource_owner() == right.resource_owner(),
-        left.credential_subject() == right.credential_subject(),
-        left.authorization_grant_id() == right.authorization_grant_id(),
-        left.credential_incarnation() == right.credential_incarnation(),
-    )
+    left.resource_owner() == right.resource_owner()
+        && left.credential_subject() == right.credential_subject()
+        && left.authorization_grant_id() == right.authorization_grant_id()
+        && left.credential_incarnation() == right.credential_incarnation()
 }
 
 fn store_failure(error: WriterError) -> UnbindFailure {

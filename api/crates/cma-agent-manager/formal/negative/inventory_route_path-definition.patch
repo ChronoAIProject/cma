@@ -1,5 +1,0 @@
---- a/src/inventory_spec.rs
-+++ b/src/inventory_spec.rs
-@@ -9,1 +9,1 @@
--        None => !read || !list,
-+        None => !read || !list || method@ == "HEAD"@,

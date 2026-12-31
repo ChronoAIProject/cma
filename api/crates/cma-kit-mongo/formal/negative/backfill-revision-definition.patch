@@ -1,5 +1,0 @@
---- a/src/checkpoints_spec.rs
-+++ b/src/checkpoints_spec.rs
-@@ -9,1 +9,1 @@
--    &&& (action is Reuse) == reusable
-+    &&& (action is Reuse) ==> reusable

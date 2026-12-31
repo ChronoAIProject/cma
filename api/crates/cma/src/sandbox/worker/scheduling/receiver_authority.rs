@@ -2,18 +2,10 @@ use std::future::{poll_fn, Future};
 use std::sync::Arc;
 use std::task::Poll;
 
-use cma_operation_runner::receiver::{
-    receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
-    receiver_scope_identity_matches, receiver_send_action, renewed_receiver_deadline,
-    worker_claim_matches, worker_receiver_authorizes, worker_receiver_token,
-    worker_unbound_create_authorizes, ReceiverClaimPurpose, ReceiverIdentity, ReceiverRenewal,
-    ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, WorkerReceiverAuthority,
-};
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
-use layer3_adapter::owner_protocol::SandboxOwnerToken;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
 use tokio::time::{sleep_until, Instant};
@@ -36,63 +28,38 @@ pub(in crate::sandbox) use provider_replay::{
 };
 use provider_replay::{read_provider_replay, ProviderReplay};
 
-// formal: core — Project the wire token, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {
     match authority {
         SandboxOperationAuthority::Receiver(receiver) => {
             let owner = &receiver.acknowledgement.owner;
-            let retained = match &claim.quiescence_target {
-                QuiescenceTarget::RetainedRuntime {
-                    runtime_id,
-                    boot_id,
-                    home_identity,
-                } => Some(RetainedReceiver {
-                    generation: claim.runtime_generation,
-                    identity: ReceiverIdentity {
-                        runtime: runtime_id,
-                        boot: boot_id,
-                        home: home_identity,
-                    },
-                }),
-                _ => None,
-            };
-            let Some(token) = worker_receiver_token(
-                &claim.lease.owner_member,
-                claim.owner_epoch,
-                claim.sandbox_id.as_str(),
-                WorkerReceiverAuthority {
-                    token: SandboxOwnerToken {
-                        protocol: owner.protocol,
-                        member: &owner.instance_id,
-                        epoch: owner.epoch,
-                        sandbox: &owner.runtime.sandbox_id,
-                        generation: owner.runtime.generation,
-                        boot: &owner.runtime.boot_id,
-                        home: &owner.runtime.home_identity,
-                    },
-                    handle: receiver.handle.as_str(),
-                },
-            ) else {
-                return false;
-            };
-            worker_receiver_authorizes(
-                claim.lease.op_kind,
-                retained,
-                token,
-                receiver
-                    .valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
+            claim.owner_epoch > 0
+                && owner.validate().is_ok()
+                && !receiver.handle.0.is_empty()
+                && owner.epoch == claim.owner_epoch
+                && owner.instance_id == claim.lease.owner_member
+                && owner.runtime.sandbox_id == claim.sandbox_id.as_str()
+                && Instant::now() < receiver.valid_until
+                && (claim.lease.op_kind != MajorOpKind::PauseSandbox
+                    || matches!(
+                        &claim.quiescence_target,
+                        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity }
+                            if receiver.handle.as_str() == runtime_id
+                                && owner.runtime.generation == claim.runtime_generation
+                                && &owner.runtime.boot_id == boot_id
+                                && &owner.runtime.home_identity == home_identity
+                    ))
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
-            worker_unbound_create_authorizes(
-                claim.lease.op_kind,
-                &claim.quiescence_target,
-                valid_until
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
+            claim.lease.op_kind == MajorOpKind::ProvisionSandbox
+                && matches!(
+                    claim.quiescence_target,
+                    QuiescenceTarget::Allocation {
+                        claim: None,
+                        controller: None,
+                        ..
+                    }
+                )
+                && Instant::now() < *valid_until
         }
     }
 }
@@ -125,27 +92,19 @@ impl ReceiverScope {
         self.placement_deadline().is_some()
     }
 
-    // formal: core — Compare the resource and target and sample placement after matching the claim. | receiver::worker_claim_matches
     fn accepts_claim(&self, claim: &OperationContext) -> bool {
-        worker_claim_matches(
-            self.claim.receiver_claim(),
-            claim.receiver_claim(),
-            ReceiverClaimPurpose::ProviderPlacement,
-        ) && self.accepts_placement()
+        let mut expected = self.claim.clone();
+        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
+        expected == *claim && self.accepts_placement()
     }
 
-    // formal: core — Check the observed scope, read the operation and confirm that placement still holds. | receiver::receiver_scope_identity_matches
     async fn read_matching_operation(
         &self,
         claim: &OperationContext,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         if !self.accepts_placement()
-            || !receiver_scope_identity_matches(
-                self.candidate.id.as_str(),
-                &self.claim.lease.owner_member,
-                claim.sandbox_id.as_str(),
-                &claim.lease.owner_member,
-            )
+            || claim.sandbox_id != self.candidate.id
+            || claim.lease.owner_member != self.claim.lease.owner_member
         {
             return Ok(None);
         }
@@ -157,19 +116,18 @@ impl ReceiverScope {
             return Ok(None);
         };
         Ok(
-            (committed.renews_receiver_operation(claim) && self.accepts_placement())
+            (acquire::renews_operation(&committed, claim) && self.accepts_placement())
                 .then_some(committed),
         )
     }
 
-    // formal: core — Verify a changed owner’s binding before reading placement and confirming custody. | receiver::receiver_epoch_requires_binding
     async fn confirm_committed_receiver(
         &self,
         committed: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<ConfirmedSandboxReceiver>, SandboxStoreError> {
-        if receiver_epoch_requires_binding(self.claim.owner_epoch, committed.owner_epoch)
+        if committed.owner_epoch != self.claim.owner_epoch
             && !self
                 .store
                 .bound_receiver_matches(committed, handle, identity)
@@ -183,12 +141,9 @@ impl ReceiverScope {
         let Some(scope) = view.work_scope().filter(|scope| self.holds_shard(scope)) else {
             return Ok(None);
         };
-        if !receiver_scope_identity_matches(
-            self.candidate.id.as_str(),
-            scope.member_instance_id,
-            committed.sandbox_id.as_str(),
-            &committed.lease.owner_member,
-        ) {
+        if committed.sandbox_id != self.candidate.id
+            || committed.lease.owner_member != scope.member_instance_id
+        {
             return Ok(None);
         }
         let Some(authority) = self.custody.confirm_operation(&scope, committed).await? else {
@@ -208,18 +163,16 @@ impl ReceiverScope {
         Ok(self.accepts_placement().then_some(receiver))
     }
 
-    // formal: core — Compare the resource and target, then perform the admitted read and custody confirmation. | receiver::worker_claim_matches
     async fn confirm_receiver(
         &self,
         claim: &OperationContext,
         handle: &RuntimeHandle,
         identity: &RuntimeIdentity,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
-        if !worker_claim_matches(
-            self.claim.receiver_claim(),
-            claim.receiver_claim(),
-            ReceiverClaimPurpose::ConfirmReceiver,
-        ) {
+        let mut expected = self.claim.clone();
+        expected.lease.lease_until_ms = claim.lease.lease_until_ms;
+        expected.owner_epoch = claim.owner_epoch;
+        if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
             return Ok(None);
         }
         let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
@@ -248,7 +201,7 @@ impl ReceiverScope {
         Ok(Some((receiver, committed)))
     }
 
-    // formal: core — Execute the selected refresh at most once and confirm the retained receiver. | receiver::receiver_renewal_plan
+    // formal: blocked — Refresh a live placement and drive pinned renewal via the async custody port. | receiver_renewal::renewal_deadline
     async fn renew_receiver(
         &self,
         committed: &OperationContext,
@@ -266,19 +219,14 @@ impl ReceiverScope {
             // before and after the exchange. Read separately only when a retry
             // needs to establish that the grant was extended.
             let current = retry.as_ref().unwrap_or(committed);
-            let observed = self
+            match self
                 .custody
                 .renew_operation_receiver(&scope, current, receiver, previous)
-                .await;
-            match receiver_renewal_plan(observed, retry.is_some()) {
-                ReceiverRenewal::Validate(until) => {
+                .await
+            {
+                Ok(Some(until)) => {
                     let now = Instant::now();
-                    let live = renewed_receiver_deadline(
-                        previous.saturating_duration_since(now).as_nanos(),
-                        until.saturating_duration_since(now).as_nanos(),
-                        until,
-                    );
-                    if live.is_some() && self.accepts_placement() {
+                    if now < previous && now < until && self.accepts_placement() {
                         return Some(until);
                     }
                     return self.renewal_ended(
@@ -287,7 +235,7 @@ impl ReceiverScope {
                         None,
                     );
                 }
-                ReceiverRenewal::Refresh => {
+                Ok(None) if retry.is_none() => {
                     self.refresh_renewal_grant(current).await;
                     let refreshed = match self.read_matching_operation(committed).await {
                         Ok(Some(next)) => next,
@@ -306,26 +254,17 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    let before = committed.lease.lease_until_ms;
-                    let after = refreshed.lease.lease_until_ms;
-                    if !receiver_renewal_progress(before, after, 0) {
-                        let extension = self.placement_deadline().map_or(0, |until| {
-                            until.saturating_duration_since(placement_until).as_nanos()
-                        });
-                        if !receiver_renewal_progress(before, after, extension) {
-                            return self.renewal_ended(
-                                receiver,
-                                "grant was not proved again",
-                                None,
-                            );
-                        }
+                    if refreshed.lease.lease_until_ms <= committed.lease.lease_until_ms
+                        && self.placement_deadline() <= Some(placement_until)
+                    {
+                        return self.renewal_ended(receiver, "grant was not proved again", None);
                     }
                     retry = Some(refreshed);
                 }
-                ReceiverRenewal::Missing => {
+                Ok(None) => {
                     return self.renewal_ended(receiver, "grant was not proved again", None);
                 }
-                ReceiverRenewal::Unavailable(error) => {
+                Err(error) => {
                     return self.renewal_ended(receiver, "custody was unavailable", Some(error));
                 }
             }
@@ -413,7 +352,6 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     .await)
 }
 
-// formal: core — Read each effectful observation only when the previous step permits it. | receiver::receiver_send_action
 async fn send_while_authorized<F, R, Fut>(
     receiver: &ConfirmedSandboxReceiver,
     handle: &RuntimeHandle,
@@ -427,19 +365,7 @@ where
     R: FnMut(Instant) -> Fut,
     Fut: Future<Output = Option<Instant>>,
 {
-    if receiver_send_action(ReceiverSendObservation::Handle {
-        pinned: receiver.handle.as_str(),
-        requested: handle.as_str(),
-    }) != ReceiverSendAction::ReadPlacement
-        || receiver_send_action(ReceiverSendObservation::Placement {
-            assigned: accepts_placement(),
-        }) != ReceiverSendAction::ReadLease
-        || receiver_send_action(ReceiverSendObservation::Lease {
-            remaining: receiver
-                .valid_until
-                .saturating_duration_since(Instant::now())
-                .as_nanos(),
-        }) != ReceiverSendAction::Dispatch
+    if receiver.handle != *handle || !accepts_placement() || Instant::now() >= receiver.valid_until
     {
         return None;
     }

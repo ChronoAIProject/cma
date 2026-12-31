@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -437,1 +437,1 @@
--    start == saved && session == pid && group == pid && state != 'Z' && state != 'X'
-+    start >= saved && session == pid && group == pid && state != 'Z' && state != 'X'

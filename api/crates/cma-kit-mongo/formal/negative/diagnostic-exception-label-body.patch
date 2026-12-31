@@ -1,5 +1,0 @@
---- a/src/diagnostics/rules.rs
-+++ b/src/diagnostics/rules.rs
-@@ -167,1 +167,1 @@
--        return "command";
-+        return "other";

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -421,3 +421,3 @@
- ) -> ((Confirmed<()>, Option<W>), bool) {
--    if matches!(confirmation, Confirmed::Applied(())) {
-+    if matches!(confirmation, Confirmed::Applied(()) | Confirmed::Replayed(())) {
-         ((confirmation, Some(witness)), true)

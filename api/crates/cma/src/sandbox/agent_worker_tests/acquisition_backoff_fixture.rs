@@ -169,8 +169,6 @@ struct MemoryAttempt<'a> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for MemoryAttempt<'_> {
-    type Error = SandboxStoreError;
-
     async fn mark_fencing_rollback(
         &self,
         _: &OperationContext,

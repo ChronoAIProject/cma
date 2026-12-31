@@ -8,15 +8,13 @@ impl ManagedSandboxCredentials {
         operation: &OperationContext,
         now: SystemTime,
     ) -> Result<CredentialMaterial, CredentialError> {
-        if !issuance_operation_allowed(
-            operation.sandbox_id.as_str(),
-            sandbox.id.as_str(),
-            matches!(
+        if operation.sandbox_id != sandbox.id
+            || !matches!(
                 operation.lease.op_kind,
                 MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-            ),
-            operation.lease.phase == OpExecPhase::Executing,
-        ) || sandbox.validate().is_err()
+            )
+            || operation.lease.phase != OpExecPhase::Executing
+            || sandbox.validate().is_err()
         {
             return Err(CredentialError::Security(
                 "credential issuance does not match the admitted create".into(),
@@ -31,11 +29,7 @@ impl ManagedSandboxCredentials {
                 .ok_or(CredentialError::Uncertain)?;
             return owned_material(material, sandbox);
         }
-        if !issuance_generation_allowed(
-            sandbox.credential.pending.is_some(),
-            sandbox.credential.next_generation(),
-            1,
-        ) {
+        if sandbox.credential.pending.is_some() || sandbox.credential.next_generation() != Some(1) {
             return Err(CredentialError::Uncertain);
         }
         self.issue_with_grant(

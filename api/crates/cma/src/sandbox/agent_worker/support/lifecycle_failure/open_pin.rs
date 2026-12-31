@@ -1,16 +1,10 @@
 use super::*;
 use crate::store::agent_ownership::FenceError;
-use crate::store::agent_worker_transaction::startup_transaction::{self, WriteError};
+use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome, WriteError};
 use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
-use cma_operation_runner::fenced_timeout::{
-    startup_fence_allows_effect, startup_open_pin_fields, startup_owner_write_confirmation,
-    startup_store_context_matches, startup_store_owner_matches, startup_write_completion,
-    startup_write_witness, StartupOpenPinFields, StartupOwnerWrite, StartupWriteCompletion,
-};
-use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 
@@ -22,7 +16,6 @@ pub(super) fn fields() -> Document {
 type OpenPin = (Confirmed<()>, Option<Document>);
 
 impl ScopedTimeout<'_> {
-    // formal: blocked — Await the guarded write, then apply startup_write_completion to the Store outcome. | fenced_timeout::driver::startup_open_pin_only_reads_back_an_unknown_write_with_a_witness
     pub(super) async fn pin_open(
         &self,
         context: &OperationContext,
@@ -48,19 +41,17 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_completion(attempt) {
-            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
-            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
-            StartupWriteCompletion::DriverError(error) => {
-                Err(startup_transaction::driver_error(error))
-            }
-            StartupWriteCompletion::Readback(witness) => {
+        match attempt {
+            Outcome::Settled((confirmed, _)) => Ok(confirmed),
+            Outcome::Deadline => Err(startup_transaction::deadline_error()),
+            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
+            Outcome::Unknown((_, Some(witness)), _) => {
                 self.reconcile_update(context, witness).await
             }
+            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
         }
     }
 
-    // formal: blocked — Read and fence the Store owner, then pass the successful write and fresh authority sample or the typed refusal to startup_owner_write_confirmation. | fenced_timeout::driver::startup_owner_write_requires_current_authority
     pub(super) async fn check_typed(
         &self,
         ctx: &OperationContext,
@@ -68,14 +59,10 @@ impl ScopedTimeout<'_> {
     ) -> Result<Confirmed<()>, WriteError> {
         let claim = self.claim;
         if !(self.scope_is_current)()
-            || !startup_store_context_matches(
-                ctx.resource_id(),
-                &ctx.lease.observe(),
-                ctx.owner_epoch,
-                claim.agent.id.as_str(),
-                &claim.lease.observe(),
-                claim.receiver_epoch,
-            )
+            || ctx.resource_id() != claim.agent.id.as_str()
+            || ctx.lease.op_fence != claim.lease.op_fence
+            || ctx.lease.op_id != claim.lease.op_id
+            || Some(ctx.owner_epoch) != claim.receiver_epoch
         {
             return Ok(Confirmed::Superseded);
         }
@@ -93,37 +80,27 @@ impl ScopedTimeout<'_> {
         }
         let Some(authority) = execution_authority().filter(|authority| {
             authority.is_current()
-                && startup_store_owner_matches(
-                    OwnerIdentity {
-                        agent_id: authority.token.agent_id.as_str(),
-                        instance_id: &authority.token.instance_id,
-                        epoch: authority.token.epoch,
-                        protocol: authority.token.protocol,
-                    },
-                    claim.agent.id.as_str(),
-                    &claim.lease.observe(),
-                    claim.receiver_epoch,
-                )
+                && authority.token.agent_id == claim.agent.id
+                && authority.token.instance_id == claim.lease.owner_member
+                && Some(authority.token.epoch) == claim.receiver_epoch
         }) else {
             return Ok(Confirmed::Superseded);
         };
-        let observed = match self
+        match self
             .writes
             .ownership
             .fence_transaction_typed(&authority.token, session)
             .await
         {
-            Ok(()) => StartupOwnerWrite::Written {
-                authority_current: authority.is_current(),
-            },
-            Err(FenceError::Domain(SandboxStoreError::Conflict)) => StartupOwnerWrite::Conflict,
-            Err(FenceError::Domain(error)) => StartupOwnerWrite::Failed(WriteError::Store(error)),
-            Err(FenceError::Driver(error)) => StartupOwnerWrite::Failed(WriteError::Driver(error)),
-        };
-        startup_owner_write_confirmation(observed)
+            Ok(()) if authority.is_current() => Ok(Confirmed::Applied(())),
+            Ok(()) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
+                Ok(Confirmed::Superseded)
+            }
+            Err(FenceError::Domain(error)) => Err(error.into()),
+            Err(FenceError::Driver(error)) => Err(error.into()),
+        }
     }
 
-    // formal: blocked — Await the Store snapshot and guarded write around startup_open_pin_fields and startup_write_witness. The adapter uses BSON driver equality for pin and skill values. | fenced_timeout::driver::startup_open_pin_requires_both_stored_identity_fields
     async fn stage_open(
         &self,
         context: &OperationContext,
@@ -133,7 +110,7 @@ impl ScopedTimeout<'_> {
         session: &mut ClientSession,
     ) -> Result<(OpenPin, bool), WriteError> {
         let checked = self.check_typed(context, session).await?;
-        if !startup_fence_allows_effect(checked) {
+        if checked != Confirmed::Applied(()) {
             return Ok(((checked, None), false));
         }
         let encode_error =
@@ -151,27 +128,21 @@ impl ScopedTimeout<'_> {
         else {
             return Ok(((Confirmed::Superseded, None), false));
         };
-        match startup_open_pin_fields(
+        match (
             row.get("startup_open_payload"),
             row.get("startup_open_provenance"),
-            row.get(RESOLVED_SKILLS),
         ) {
-            StartupOpenPinFields::Initial => {
+            (None, None) if !row.contains_key(RESOLVED_SKILLS) => {
                 predicate.insert("startup_open_payload", doc! {"$exists": false});
                 predicate.insert("startup_open_provenance", doc! {"$exists": false});
             }
-            StartupOpenPinFields::Pinned {
-                payload: existing_payload,
-                provenance: existing_provenance,
-            } if existing_payload == &encoded_payload && existing_provenance == &provenance =>
+            (Some(existing_payload), Some(existing_provenance))
+                if existing_payload == &encoded_payload && existing_provenance == &provenance =>
             {
                 predicate.insert("startup_open_payload", existing_payload);
                 predicate.insert("startup_open_provenance", existing_provenance);
             }
-            StartupOpenPinFields::Pinned {
-                provenance: existing_provenance,
-                ..
-            } if existing_provenance == &provenance => {
+            (Some(_), Some(existing_provenance)) if existing_provenance == &provenance => {
                 return Err(SandboxStoreError::Conflict.into());
             }
             _ => {
@@ -208,6 +179,8 @@ impl ScopedTimeout<'_> {
             doc! {"$set": pin},
         )
         .await?;
-        Ok(startup_write_witness(confirmed_transition(transition), witness))
+        let confirmed = crate::sandbox::worker::fenced_timeout::confirmed_transition(transition);
+        let commit = confirmed == Confirmed::Applied(());
+        Ok(((confirmed, commit.then_some(witness)), commit))
     }
 }

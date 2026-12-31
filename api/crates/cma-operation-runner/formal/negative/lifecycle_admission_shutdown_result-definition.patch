@@ -1,7 +1,0 @@
---- a/src/configuration_spec.rs
-+++ b/src/configuration_spec.rs
-@@ -26,3 +26,3 @@
-     &&& (action is NoLifecycle <==> lifecycle is None)
--    &&& (lifecycle matches Some(registered) ==> action == LifecycleAdmissionShutdown::Close(registered))
-+    &&& (lifecycle is Some ==> action is Close)
- }

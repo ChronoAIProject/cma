@@ -1,7 +1,0 @@
---- a/src/receiver_maintenance.rs
-+++ b/src/receiver_maintenance.rs
-@@ -118,3 +118,3 @@
- pub fn maintenance_failure_needs_expiry(error: &OwnershipError) -> bool {
--    matches!(error, OwnershipError::Unavailable(_))
-+    matches!(error, OwnershipError::Stale)
- }

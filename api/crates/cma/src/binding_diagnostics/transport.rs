@@ -4,9 +4,7 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use cma_gateway::binding_diagnostics::{
-    peer_relay_url, peer_request_header, read_peer_response, PeerObservationResponse,
-};
+use futures_util::StreamExt;
 use layer2_core::{agent_ownership::Member, binding_diagnostics::BindingHoldSample};
 use std::{sync::Arc, time::Duration};
 
@@ -27,7 +25,18 @@ pub(super) async fn read(
     principal: &str,
 ) -> Result<BindingHoldSample, ()> {
     let _slot = service.peer_slots.acquire().await.map_err(|_| ())?;
-    let url = peer_relay_url(&member.relay_address, PATH).map_err(|_| ())?;
+    let mut url = url::Url::parse(&member.relay_address).map_err(|_| ())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err(());
+    }
+    url.set_path(PATH);
     let (proof, signed) =
         service
             .authentication
@@ -39,9 +48,33 @@ pub(super) async fn read(
         .send()
         .await
         .map_err(|_| ())?;
-    let PeerObservationResponse { bytes, signature } = read_peer_response(response, PROOF_HEADER)
-        .await
-        .map_err(|_| ())?;
+    if response.status() != StatusCode::OK
+        || response.headers().get_all(PROOF_HEADER).iter().count() != 1
+        || response
+            .content_length()
+            .is_some_and(|length| length > MAX_BODY as u64)
+    {
+        return Err(());
+    }
+    let signature = response
+        .headers()
+        .get(PROOF_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or(())?
+        .to_owned();
+    let mut stream = response.bytes_stream();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| ())?;
+        if bytes
+            .len()
+            .checked_add(chunk.len())
+            .is_none_or(|length| length > MAX_BODY)
+        {
+            return Err(());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     service
         .authentication
         .verify_response(&proof, &bytes, &signature)?;
@@ -71,17 +104,23 @@ async fn serve_inner(
     service: &BindingDiagnostics,
     request: Request,
 ) -> Result<Response, StatusCode> {
-    let header = peer_request_header(
-        (service.ready)(),
-        request.method(),
-        request.uri(),
-        request.headers(),
-        PROOF_HEADER,
-    )
-    .map_err(|_| StatusCode::FORBIDDEN)?;
+    if !(service.ready)()
+        || request.method() != axum::http::Method::GET
+        || request.uri().query().is_some()
+        || request.headers().get_all(PROOF_HEADER).iter().count() != 1
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let proof = service
         .authentication
-        .verify_request(header, &service.instance)
+        .verify_request(
+            request
+                .headers()
+                .get(PROOF_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .ok_or(StatusCode::FORBIDDEN)?,
+            &service.instance,
+        )
         .map_err(|_| StatusCode::FORBIDDEN)?;
     let _slot = service
         .slots

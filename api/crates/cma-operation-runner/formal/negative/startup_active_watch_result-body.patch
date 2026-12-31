@@ -1,7 +1,0 @@
---- a/src/fenced_timeout.rs
-+++ b/src/fenced_timeout.rs
-@@ -285,3 +285,3 @@
-     match rollback {
--        Some(installed) => installed,
-+        Some(_) => executing,
-         None => executing,

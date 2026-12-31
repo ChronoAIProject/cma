@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -285,3 +285,3 @@
-     &&& (action is ActivateThenNotify ==> result == Ok(Confirmed::Applied(())))
--    &&& (action is Activate ==> result == Ok(Confirmed::Replayed(())))
-+    &&& (action is Activate ==> result == Ok(Confirmed::Replayed(())) || result == Ok(Confirmed::Applied(())))
-     &&& (action is StaleFence ==> result == Ok(Confirmed::StaleFence))

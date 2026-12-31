@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -238,4 +238,3 @@
-     &&& ((result == Some(StartupDeadlineGuard::BeforeDeadline)) <==> timing is Executing)
--    &&& ((result == Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: START_AGENT_ROLLBACK_HEADROOM_MS }))
--        <==> timing is ExecutionExpired)
-+    &&& ((result matches Some(StartupDeadlineGuard::AtOrAfter { .. })) <==> timing is ExecutionExpired)
-     &&& (result is None <==> timing is RollingBack)

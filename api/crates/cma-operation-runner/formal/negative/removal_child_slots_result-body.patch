@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -187,3 +187,3 @@
-     }
--    Some(slots)
-+    Some(Vec::new())
- }

@@ -1,7 +1,4 @@
 use super::*;
-use cma_sandbox_ops::outbox_metrics::OutboxInventory;
-use layer2_core::{CompensationDebtKind, OutboxStatus};
-use std::time::Duration;
 
 #[test]
 fn d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold() {
@@ -48,7 +45,7 @@ fn d4_outbox_metrics_emit_bounded_labels_and_300_second_threshold() {
             .lines()
             .filter(|row| row.starts_with("cma_outbox_unsettled_total{"))
             .count(),
-        4 * 3
+        KINDS.len() * UNSETTLED.len()
     );
 
     metrics::with_local_recorder(&recorder, || publish(&rows, 310_001, 315_001));

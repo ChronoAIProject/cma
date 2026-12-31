@@ -730,24 +730,20 @@ async fn v4_workspace_remove_kills_children_before_rename() {
         live_processes,
     };
     let mut pending = trash::PendingRemoval::new(request.clone(), owned.clone()).unwrap();
-    pending
-        .confirm(&stopped, receipt(stopped.clone(), 0))
-        .unwrap();
-    assert!(pending.confirm(&live, receipt(live.clone(), 1)).is_err());
+    pending.confirm(receipt(stopped.clone(), 0)).unwrap();
+    assert!(pending.confirm(receipt(live.clone(), 1)).is_err());
     assert!(pending
-        .confirm(&live, receipt(AgentSlot::new("other-lineage"), 0))
+        .confirm(receipt(AgentSlot::new("other-lineage"), 0))
         .is_err());
     assert!(pending.publish(&home).is_err());
     assert!(child.try_wait().unwrap().is_none());
     assert!(home.join("notes/setup.log").is_file());
     let mut pending = trash::PendingRemoval::new(request.clone(), owned).unwrap();
-    pending
-        .confirm(&stopped, receipt(stopped.clone(), 0))
-        .unwrap();
+    pending.confirm(receipt(stopped, 0)).unwrap();
     child.kill().await.unwrap();
     child.wait().await.unwrap();
     assert!(child.try_wait().unwrap().is_some());
-    pending.confirm(&live, receipt(live.clone(), 0)).unwrap();
+    pending.confirm(receipt(live, 0)).unwrap();
     let removed = pending.publish(&home).unwrap();
     assert_eq!(removed.rt_op_id, request.rt_op_id);
     assert_eq!(removed.workspace_id, request.workspace_id);
@@ -883,46 +879,4 @@ impl Drop for RecoveryFixture {
         }
         std::fs::remove_dir_all(&self.root).unwrap();
     }
-}
-
-#[test]
-fn isolated_discard_requires_both_intents_and_the_exact_inode() {
-    use crate::workspace_removal_intent::legacy_discard_isolated;
-    use serde_json::json;
-    use sha2::{Digest, Sha256};
-
-    let home = root("isolated-discard-authority");
-    let operation = "a".repeat(64);
-    let directory = home.join(".cma/staging").join(&operation);
-    std::fs::create_dir_all(&directory).unwrap();
-    let intent = json!({"rt_op_id":operation,"request_sha256":"b".repeat(64)});
-    let mut record = json!({"intent":intent,"checkout":{"state":"Isolated","identity":[7,9]}});
-    let write = |name: &str, value: &serde_json::Value| {
-        std::fs::write(directory.join(name), serde_json::to_vec(value).unwrap()).unwrap();
-    };
-    let matches = |id, fingerprint: &[u8], digest: &str| {
-        legacy_discard_isolated(&home, &operation, id, fingerprint, digest).unwrap()
-    };
-    let admitted = &[0xbb; 32];
-    write("intent.json", &intent);
-    write("discarded.json", &record);
-    assert!(matches((7, 9), admitted, "legacy"));
-    assert!(!matches((7, 8), admitted, "legacy"));
-    assert!(!matches((7, 9), &[0xbb; 31], "legacy"));
-    record["intent"]["request_sha256"] = json!("c".repeat(64));
-    write("discarded.json", &record);
-    assert!(!matches((7, 9), admitted, "legacy"));
-    record["intent"] = intent.clone();
-    record["source_name"] = json!("notes");
-    write("discarded.json", &record);
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(format!(".cma/staging/{operation}/checkout/notes").as_bytes())
-    );
-    assert!(matches((7, 9), admitted, &digest));
-    assert!(!matches((7, 9), admitted, "legacy"));
-    record["checkout"]["state"] = json!("Pending");
-    write("discarded.json", &record);
-    assert!(!matches((7, 9), admitted, &digest));
-    std::fs::remove_dir_all(home).unwrap();
 }

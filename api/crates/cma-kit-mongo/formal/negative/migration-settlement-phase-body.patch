@@ -1,5 +1,0 @@
---- a/src/migrations/completion_rules.rs
-+++ b/src/migrations/completion_rules.rs
-@@ -16,1 +16,1 @@
--        "pending"
-+        "draining"

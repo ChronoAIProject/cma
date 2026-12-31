@@ -1,5 +1,0 @@
---- a/src/startup_gate_decision_spec.rs
-+++ b/src/startup_gate_decision_spec.rs
-@@ -4,1 +4,1 @@
--    present == (exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == key@)
-+    present ==> (exists|i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == key@)

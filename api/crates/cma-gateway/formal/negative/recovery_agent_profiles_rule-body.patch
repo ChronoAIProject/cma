@@ -1,7 +1,0 @@
---- a/src/rules/binding_fence_rules.rs
-+++ b/src/rules/binding_fence_rules.rs
-@@ -319,3 +319,3 @@
-     if prior.len() != observed.len() {
--        return false;
-+        return true;
-     }

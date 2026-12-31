@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/revive_rules_spec.rs
-+++ b/src/fenced_timeout/revive_rules_spec.rs
-@@ -57,3 +57,3 @@
- ) -> bool {
--    &&& (result is Some ==> permit is Some && placement == Some(true))
-+    &&& (result is Some ==> permit is Some && placement is Some)
-     &&& (permit is Some && placement == Some(true) ==> result is Some)

@@ -306,9 +306,3 @@ fn explicit_settlement_evidence_wins_over_the_failure_category() {
         Failure::Deadline
     );
 }
-
-#[test]
-fn default_port_exposes_the_closed_revoke_fault_kind() {
-    use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
-    assert_ne!(RevokeQualificationFault::Stale, RevokeQualificationFault::Invalid);
-}

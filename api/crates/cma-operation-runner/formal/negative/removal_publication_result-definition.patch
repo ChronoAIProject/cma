@@ -1,6 +1,0 @@
---- a/src/removal_spec.rs
-+++ b/src/removal_spec.rs
-@@ -38,3 +38,2 @@
-         || (*observed matches Ok(reply) && removal_receipt_result(request, &reply, false)))
--    &&& (*result matches RemovalPublication::TryOffline(error) ==> *observed == Err(RemovalSendFailure::Unavailable(error)))
- }

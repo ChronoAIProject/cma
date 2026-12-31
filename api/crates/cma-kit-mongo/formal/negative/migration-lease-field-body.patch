@@ -1,5 +1,0 @@
---- a/src/migrations/rules.rs
-+++ b/src/migrations/rules.rs
-@@ -207,1 +207,1 @@
--        || field == "acquired_at"
-+        || field == "completed"

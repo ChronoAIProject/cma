@@ -1,8 +1,45 @@
-//! Whole-service supervision checks.
-use super::fault::{arm, arm_named, Fault};
+//! Opt-in whole-service faults. This module is absent from normal CMA binaries.
 use super::*;
-use std::{sync::Arc, time::Duration};
-use tokio::{sync::watch, time::Instant};
+use std::{collections::HashMap, future::Future, sync::OnceLock, task::Poll};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Fault {
+    Panic,
+    Exit,
+    Stall,
+    ExitThenStartupStall,
+}
+
+fn activities() -> &'static Mutex<HashMap<&'static str, Activity>> {
+    static ACTIVITIES: OnceLock<Mutex<HashMap<&'static str, Activity>>> = OnceLock::new();
+    ACTIVITIES.get_or_init(Mutex::default)
+}
+
+pub(super) async fn inject(activity: Activity, future: impl Future<Output = ()>) {
+    let name = activity.snapshot().worker;
+    activities().lock().unwrap().insert(name, activity.clone());
+    tokio::pin!(future);
+    let mut stalled = false;
+    std::future::poll_fn(|cx| {
+        let fault = activity.0.lock().unwrap().fault.take();
+        match fault {
+            Some(Fault::Panic) => panic!("injected scheduling panic: {name}"),
+            Some(Fault::Exit) => return Poll::Ready(()),
+            Some(Fault::ExitThenStartupStall) => {
+                activity.0.lock().unwrap().fault = Some(Fault::Stall);
+                return Poll::Ready(());
+            }
+            Some(Fault::Stall) => stalled = true,
+            None => {}
+        }
+        if stalled {
+            Poll::Pending
+        } else {
+            future.as_mut().poll(cx)
+        }
+    })
+    .await
+}
 
 struct Probe {
     client: reqwest::Client,
@@ -176,7 +213,8 @@ async fn exercise(probe: &Probe, worker: &'static str, fault: Fault) -> serde_js
         Some(reason),
     );
     let started = Instant::now();
-    arm_named(worker, fault);
+    let activity = activities().lock().unwrap().get(worker).unwrap().clone();
+    activity.0.lock().unwrap().fault = Some(fault);
     let mut unavailable_at = None;
     let mut recovery_seen = false;
     let mut samples = Vec::new();
@@ -363,7 +401,7 @@ pub(crate) async fn startup_recovery_with_owned_completion(
     .expect("the original scheduler must reach readiness");
 
     let fault_at = Instant::now();
-    arm(&activity, Fault::ExitThenStartupStall);
+    activity.0.lock().unwrap().fault = Some(Fault::ExitThenStartupStall);
     let mut saw_startup_stall = false;
     let mut detected_at = None;
     let resumed_at = tokio::time::timeout(Duration::from_secs(15), async {

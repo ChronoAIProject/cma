@@ -1,10 +1,4 @@
 //! Bounded, durable observations of existing Agent Manager backfills.
-use cma_kit_mongo::{
-    checkpoints::{
-        checkpoint_action, checkpoint_complete, checkpoint_counts_valid, CheckpointAction,
-    },
-    snapshot_read::{Snapshot, SnapshotReadError},
-};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
     ClientSession, Collection, Database,
@@ -19,8 +13,10 @@ use super::{
 };
 
 mod cli;
+mod snapshot;
 mod sources;
 pub(crate) use cli::{command, is_command};
+use snapshot::Snapshot;
 use sources::Cohort;
 
 const COLLECTION: &str = "online_backfill_progress";
@@ -29,16 +25,6 @@ const IO: std::time::Duration = std::time::Duration::from_secs(5);
 const UNAVAILABLE: &str = "backfill progress is unavailable";
 const INVALID: &str = "backfill progress record is invalid";
 type Result<T> = std::result::Result<T, &'static str>;
-
-fn snapshot_error(error: SnapshotReadError) -> &'static str {
-    match error {
-        SnapshotReadError::Expired => {
-            "backfill snapshot expired. Start a new run to observe a fresh snapshot"
-        }
-        SnapshotReadError::Unavailable => UNAVAILABLE,
-        SnapshotReadError::InvalidReply => INVALID,
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Observation {
@@ -62,16 +48,18 @@ struct Counts {
 
 impl Counts {
     fn valid(&self) -> bool {
-        checkpoint_counts_valid(
-            &[
-                self.changed,
-                self.retained,
-                self.skipped,
-                self.pending,
-                self.errors,
-            ],
-            self.scanned,
-        )
+        [
+            self.changed,
+            self.retained,
+            self.skipped,
+            self.pending,
+            self.errors,
+        ]
+        .into_iter()
+        .try_fold(0_i64, |total, count| match count {
+            0.. => total.checked_add(count),
+            _ => None,
+        }) == Some(self.scanned)
     }
 
     fn observe(&mut self, observation: Observation) -> Result<()> {
@@ -154,13 +142,11 @@ fn decode(document: Document) -> Result<Scan> {
         || (scan.finished_at.is_some() && scan.cursor.is_some())
         || (scan.routing_initialized.is_some() && scan.finished_at.is_none())
         || (scan.completion_proved
-            && !checkpoint_complete(
-                scan.finished_at.is_some(),
-                scan.counts.pending,
-                scan.counts.errors,
-                scan.unobserved,
-                scan.routing_initialized,
-            ))
+            && (scan.finished_at.is_none()
+                || scan.counts.pending != 0
+                || scan.counts.errors != 0
+                || scan.unobserved != 0
+                || scan.routing_initialized == Some(false)))
     {
         return Err(INVALID);
     }
@@ -279,10 +265,11 @@ async fn advance(
             .ok_or("backfill run does not exist")?,
     )?;
     scan.scope(cohort)?;
-    match checkpoint_action(scan.revision, expected_revision, scan.finished_at.is_some()) {
-        CheckpointAction::Reuse => return Ok(scan),
-        CheckpointAction::Conflict => return Err("backfill checkpoint revision does not match"),
-        CheckpointAction::Advance => (),
+    if scan.revision > expected_revision || scan.finished_at.is_some() {
+        return Ok(scan);
+    }
+    if scan.revision != expected_revision {
+        return Err("backfill checkpoint revision does not match");
     }
     // A stable ID bound still permits insertion or deletion behind the cursor.
     // Pin both the membership and the migration evidence to the same cut.
@@ -294,8 +281,7 @@ async fn advance(
             scan.cursor.as_ref(),
             PAGE_SIZE,
         )
-        .await
-        .map_err(snapshot_error)?;
+        .await?;
     for source_row in &page {
         let observation = match source_row.get_str("_id") {
             Ok(id) if !id.is_empty() => cohort.observe(&snapshot, source_row).await?,
@@ -308,13 +294,10 @@ async fn advance(
         scan.finished_at = Some(DateTime::now());
         scan.unobserved = (cohort.selected_count() - scan.counts.scanned).max(0);
         scan.routing_initialized = cohort.routing_initialized(&snapshot).await?;
-        scan.completion_proved = checkpoint_complete(
-            true,
-            scan.counts.pending,
-            scan.counts.errors,
-            scan.unobserved,
-            scan.routing_initialized,
-        );
+        scan.completion_proved = scan.counts.pending == 0
+            && scan.counts.errors == 0
+            && scan.unobserved == 0
+            && scan.routing_initialized != Some(false);
     } else {
         let last_id = page.last().and_then(|row| row.get("_id")).ok_or(INVALID)?;
         scan.cursor = Some(doc! {"_id": last_id});

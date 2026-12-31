@@ -30,6 +30,21 @@ fn runtime_environment_uses_exact_handle_version_and_generation() {
     assert_eq!(legacy.provision_generation, None);
     assert_eq!(legacy.boot_id, None);
     assert_eq!(serde_json::to_value(legacy).unwrap(), wire);
+
+    let complete = json!({
+        "boot_id":"a0".repeat(16),
+        "runtime_id":"runtime",
+        "runtime_version":"image",
+        "provision_generation":8,
+        "bound_at":"old time",
+    });
+    let retained: RuntimeBinding = serde_json::from_value(complete.clone()).unwrap();
+    assert!(retained.valid_boot_id());
+    assert_eq!(serde_json::to_value(retained).unwrap(), complete);
+
+    let mut unknown = wire;
+    unknown["unrecognized_field"] = json!("value");
+    assert!(serde_json::from_value::<RuntimeBinding>(unknown).is_err());
 }
 
 #[test]

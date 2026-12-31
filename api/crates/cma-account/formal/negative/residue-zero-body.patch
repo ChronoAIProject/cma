@@ -1,7 +1,0 @@
---- a/src/erasure.rs
-+++ b/src/erasure.rs
-@@ -560,3 +560,3 @@
-     }
--    empty_key_time.is_some()
-+    true
- }

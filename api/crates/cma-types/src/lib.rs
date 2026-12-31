@@ -6,7 +6,6 @@ pub mod activity_detail;
 pub mod admission;
 pub mod authz;
 pub mod clock;
-mod connection_handoff;
 pub mod directory;
 pub mod error;
 pub mod ids;
@@ -27,7 +26,6 @@ pub use activity_coverage::{ActivityPage, ActivityRetention};
 pub use activity_detail::{ActivityDetail, DetailKey};
 pub use authz::{Authorization, Caller, Capability};
 pub use clock::{rfc3339_at, seconds_from_rfc3339};
-pub use connection_handoff::BrokerHandoffState;
 pub use directory::{DirectoryQuery, PublicIdentity, RegisteredUser};
 pub use error::CoreError;
 pub use ids::{

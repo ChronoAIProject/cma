@@ -13,7 +13,9 @@ use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
+use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};

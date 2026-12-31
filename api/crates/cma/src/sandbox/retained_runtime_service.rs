@@ -1,11 +1,6 @@
 //! Resolve scoped retained authority through the published runtime catalog.
 use std::sync::Arc;
 
-use cma_sandbox_ops::retained_control_rules::{
-    retained_grant_capacity, retained_grant_owner, retained_grant_proposal, retained_policy_open,
-    retained_predecessor_allowed, retained_redemption_refusal, RetainedProposal,
-};
-
 use layer1_public::rest::{
     retained_runtime_transition::{
         RetainedRuntimeAbort, RetainedRuntimeGrantRequest, RetainedRuntimeGrantView,
@@ -80,10 +75,7 @@ impl RetainedRuntimeService {
         &self,
         sandbox: &Sandbox,
     ) -> Result<layer3_adapter::RetainedStartupPolicyPredecessor, CanaryRefusal> {
-        if !retained_predecessor_allowed(
-            sandbox.status == SandboxStatus::Paused,
-            sandbox.revive_eligibility().is_ok(),
-        ) {
+        if sandbox.status != SandboxStatus::Paused || sandbox.revive_eligibility().is_err() {
             return Err(CanaryRefusal::Conflict);
         }
         let binding = sandbox
@@ -120,21 +112,13 @@ impl RetainedRuntimeService {
             .await
             .map_err(refusal)?
             .filter(|sandbox| {
-                retained_grant_owner(
-                    sandbox.owner.as_str(),
-                    sandbox.revision,
-                    proposal.owner.as_str(),
-                    proposal.sandbox_revision,
-                )
+                sandbox.owner == proposal.owner && sandbox.revision == proposal.sandbox_revision
             })
             .ok_or(CanaryRefusal::Conflict)?;
-        if !retained_grant_capacity(
-            sandbox.profile.content.cpu_millis,
-            sandbox.profile.content.memory_mib,
-            release.capacity.cpu_millis,
-            release.capacity.memory_mib,
-            sandbox.supports_retained_runtime_update(),
-        ) {
+        if sandbox.profile.content.cpu_millis != release.capacity.cpu_millis
+            || sandbox.profile.content.memory_mib != release.capacity.memory_mib
+            || !sandbox.supports_retained_runtime_update()
+        {
             return Err(CanaryRefusal::Conflict);
         }
         let predecessor = self.observe_predecessor(&sandbox).await?;
@@ -170,12 +154,7 @@ impl RetainedRuntimeService {
             .await
             .map_err(refusal)?
             .filter(|sandbox| {
-                retained_grant_owner(
-                    sandbox.owner.as_str(),
-                    sandbox.revision,
-                    owner.as_str(),
-                    grant.request.expected_revision,
-                )
+                sandbox.owner == *owner && sandbox.revision == grant.request.expected_revision
             })
             .ok_or(CanaryRefusal::Conflict)?;
         if self.observe_predecessor(&sandbox).await? != grant.request.predecessor {
@@ -218,13 +197,9 @@ impl RetainedRuntimeService {
             .store
             .redeem_retained_runtime_grant(&self.database, request, current)
             .await
-            .map_err(|error| {
-                let error = refusal(error);
-                retained_redemption_refusal(
-                    matches!(error, CanaryRefusal::Conflict),
-                    preflight_error,
-                    error,
-                )
+            .map_err(|error| match refusal(error) {
+                CanaryRefusal::Conflict => preflight_error.unwrap_or(CanaryRefusal::Conflict),
+                error => error,
             })?;
         Ok(RetainedRuntimeReceipt {
             operation_id: receipt.operation_id,
@@ -239,7 +214,7 @@ impl RetainedRuntimeTransitions for RetainedRuntimeService {
         &self,
         request: CanaryPolicyRequest,
     ) -> Result<CanaryPolicyView, CanaryRefusal> {
-        if !retained_policy_open(request.open, self.scope.enabled()) {
+        if request.open && !self.scope.enabled() {
             return Err(CanaryRefusal::Closed);
         }
         let revision = CanaryPolicy::configure_retained(
@@ -360,22 +335,11 @@ fn same_proposal(
     plan: &RetainedRuntimeTransitionRequest,
     proposal: &RetainedRuntimeProposal,
 ) -> bool {
-    retained_grant_proposal(
-        RetainedProposal {
-            sandbox: plan.sandbox_id.as_str(),
-            owner: plan.owner.as_str(),
-            sandbox_revision: plan.expected_revision,
-            policy_revision: plan.policy_revision,
-            journal_recovery: plan.journal_recovery,
-        },
-        RetainedProposal {
-            sandbox: proposal.sandbox_id.as_str(),
-            owner: proposal.owner.as_str(),
-            sandbox_revision: proposal.sandbox_revision,
-            policy_revision: proposal.policy_revision,
-            journal_recovery: proposal.journal_recovery,
-        },
-    )
+    plan.sandbox_id == proposal.sandbox_id
+        && plan.owner == proposal.owner
+        && plan.expected_revision == proposal.sandbox_revision
+        && plan.policy_revision == proposal.policy_revision
+        && plan.journal_recovery == proposal.journal_recovery
 }
 
 fn plan_digest(

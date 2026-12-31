@@ -1,8 +1,0 @@
---- a/src/contained_drain.rs
-+++ b/src/contained_drain.rs
-@@ -26,3 +26,4 @@
-     match receipt {
--        Ok(Ok(())) | Err(true) => Ok(()),
-+        Ok(Ok(())) => Ok(()),
-+        Err(true) => Err("Agent Manager supervisor terminated unexpectedly"),
-         Ok(Err(())) if confirmed_expiry => Ok(()),

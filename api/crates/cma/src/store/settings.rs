@@ -1,6 +1,5 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
-use cma_platform::settings_storage::concurrency::SettingsConcurrency;
 #[cfg(test)]
 use cma_platform::settings_storage::SettingChanges;
 use cma_platform::settings_storage::SettingsDoc;
@@ -46,7 +45,7 @@ pub struct MongoPlatformSettingsStore {
     initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
-    concurrency: SettingsConcurrency,
+    concurrency: watch::Sender<(u64, ConcurrencySettings)>,
 }
 
 impl MongoPlatformSettingsStore {
@@ -96,7 +95,7 @@ impl MongoPlatformSettingsStore {
             initial_settings,
             client: database.client().clone(),
             settings: majority_collection(database, SETTINGS),
-            concurrency: SettingsConcurrency::default(),
+            concurrency: watch::Sender::new((0, ConcurrencySettings::default())),
         }
     }
 
@@ -105,7 +104,14 @@ impl MongoPlatformSettingsStore {
     }
 
     fn observe(&self, stored: &StoredPlatformSettings) {
-        self.concurrency.observe(stored);
+        self.concurrency.send_if_modified(|snapshot| {
+            if stored.revision <= snapshot.0 {
+                return false;
+            }
+            let changed = snapshot.1 != stored.settings.concurrency;
+            *snapshot = (stored.revision, stored.settings.concurrency);
+            changed
+        });
     }
 
     pub(crate) fn refresh_concurrency(

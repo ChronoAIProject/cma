@@ -1,7 +1,0 @@
---- a/src/contained_drain.rs
-+++ b/src/contained_drain.rs
-@@ -44,3 +44,3 @@
-     if custody.is_err() {
--        return Err("Agent Manager lease operation drain was not confirmed");
-+        return Err("Agent Manager receiver drain was not confirmed");
-     }

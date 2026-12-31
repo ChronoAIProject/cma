@@ -148,9 +148,20 @@ impl MongoSandboxStore {
             .await?;
         crate::store::admission_checks::require_fresh(&self.budget_settings, session).await?;
         for binding in [&source, &destination] {
-            self.bindings
-                .fence_parent(&binding.binding_id, binding.revision, session)
-                .await?;
+            let result = self
+                .bindings
+                .records
+                .update_one(
+                    doc! {"_id": &binding.binding_id, "revision": integer(binding.revision)?,
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION},
+                    doc! {"$inc": {"admission_fence":1_i64}},
+                )
+                .session(&mut *session)
+                .await
+                .map_err(driver)?;
+            if result.matched_count != 1 {
+                return Err(BindingError::Conflict);
+            }
         }
         let at = layer2_core::now_rfc3339();
         let successor =
@@ -204,7 +215,7 @@ impl MongoSandboxStore {
             .map_err(driver)?
             .ok_or(BindingError::NotFound)?;
         let binding = binding_record(&row)?;
-        let resets = cma_gateway::binding_documents::read_reset_state(&binding, &row)?;
+        let resets = reset::read_state_for(&binding, &row)?;
         Ok((binding, resets))
     }
 

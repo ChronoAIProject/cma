@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -169,3 +169,4 @@
-     &&& result.0.0 == confirmation
--    &&& (result.1 <==> confirmation is Applied)
-+    &&& (confirmation is Applied ==> result.1)
-+    &&& (result.1 ==> confirmation is Applied || confirmation is Replayed)
-     &&& (result.0.1 is Some <==> result.1)

@@ -1,9 +1,6 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::lifecycle_diagnostics::Operation;
-use cma_sandbox_ops::workspace_worker::execution_rules::{
-    scoped_workspace_claim_matches, scoped_workspace_member_matches,
-};
 use layer2_core::agent_ownership::ScopedCandidate;
 
 impl WorkspaceWorker {
@@ -65,16 +62,14 @@ impl WorkspaceWorker {
         let Some(workspace) = self.await_claim(claim).await? else {
             return Ok(false);
         };
-        if !scoped_workspace_claim_matches(
-            (candidate.id.id.as_str(), candidate.sandbox_id.as_str()),
-            (workspace.id.as_str(), workspace.sandbox_id.as_str()),
-            workspace
+        if workspace.id != candidate.id.id
+            || workspace.sandbox_id != candidate.sandbox_id
+            || workspace
                 .work
                 .lease
                 .as_ref()
-                .map(|lease| lease.holder.as_str()),
-            scope.member_instance_id,
-        ) {
+                .is_none_or(|lease| lease.holder != scope.member_instance_id)
+        {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace claim changed identity or holder".into(),
             ));
@@ -87,10 +82,8 @@ impl WorkspaceWorker {
                 .snapshot(tokio::time::Instant::now())
                 .is_some_and(|view| {
                     view.work_scope().is_some_and(|current| {
-                        scoped_workspace_member_matches(
-                            scope.member_instance_id,
-                            current.member_instance_id,
-                        ) && current.accepts(candidate)
+                        current.member_instance_id == scope.member_instance_id
+                            && current.accepts(candidate)
                     })
                 })
         };

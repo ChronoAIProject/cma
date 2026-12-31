@@ -127,7 +127,7 @@ async fn rejected_request_never_updates_local_standing() {
 struct FailingRequestStore {
     inner: Arc<MemoryAccountDeletionStore>,
     commit_before_error: bool,
-    error: ReceiptStoreError,
+    error: AccountDeletionError,
 }
 
 #[async_trait::async_trait]
@@ -137,7 +137,7 @@ impl AccountDeletionStore for FailingRequestStore {
         subject: &SubjectId,
         key: &str,
         at: &str,
-    ) -> Result<AccountDeletion, ReceiptStoreError> {
+    ) -> Result<AccountDeletion, AccountDeletionError> {
         if self.commit_before_error {
             self.inner.request(subject, key, at).await?;
         }
@@ -148,28 +148,28 @@ impl AccountDeletionStore for FailingRequestStore {
         &self,
         subject: &SubjectId,
         key: &str,
-    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.inner.replay(subject, key).await
     }
 
     async fn active(
         &self,
         subject: &SubjectId,
-    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.inner.active(subject).await
     }
 
     async fn latest(
         &self,
         subject: &SubjectId,
-    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.inner.latest(subject).await
     }
 
     async fn get(
         &self,
         id: &AccountDeletionId,
-    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.inner.get(id).await
     }
 
@@ -178,7 +178,7 @@ impl AccountDeletionStore for FailingRequestStore {
         holder: &str,
         now: &str,
         lease: Duration,
-    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
         self.inner.claim_due(holder, now, lease).await
     }
 
@@ -186,7 +186,7 @@ impl AccountDeletionStore for FailingRequestStore {
         &self,
         intended: &AccountDeletion,
         checkpoint: Option<&ErasureCheckpoint>,
-    ) -> Result<bool, ReceiptStoreError> {
+    ) -> Result<bool, AccountDeletionError> {
         self.inner.committed(intended, checkpoint).await
     }
 
@@ -197,7 +197,7 @@ impl AccountDeletionStore for FailingRequestStore {
         expected_revision: u64,
         expected_lease_token: Option<&str>,
         checkpoint: Option<ErasureCheckpoint>,
-    ) -> Result<(), ReceiptStoreError> {
+    ) -> Result<(), AccountDeletionError> {
         self.inner
             .commit(
                 deletion,
@@ -211,8 +211,7 @@ impl AccountDeletionStore for FailingRequestStore {
 }
 
 async fn assert_failed_request_standing(
-    error: ReceiptStoreError,
-    expected: AccountDeletionError,
+    error: AccountDeletionError,
     committed: bool,
     expected_erasing: bool,
 ) {
@@ -221,14 +220,14 @@ async fn assert_failed_request_standing(
     let store = Arc::new(FailingRequestStore {
         inner: inner.clone(),
         commit_before_error: committed,
-        error,
+        error: error.clone(),
     });
     let service = AccountDeletionService::new(store, standing.clone(), true);
     assert_eq!(
         service
             .request(&owner(), Some(&authority()), "first", true)
             .await,
-        Err(expected)
+        Err(error)
     );
     assert_eq!(
         standing.erasing(&owner().subject).await.unwrap(),
@@ -243,24 +242,12 @@ async fn assert_failed_request_standing(
 
 #[tokio::test]
 async fn unknown_committed_request_blocks_locally_without_claiming_success() {
-    assert_failed_request_standing(
-        ReceiptStoreError::RecoveryRequired,
-        AccountDeletionError::RecoveryRequired,
-        true,
-        true,
-    )
-    .await;
+    assert_failed_request_standing(AccountDeletionError::RecoveryRequired, true, true).await;
 }
 
 #[tokio::test]
 async fn unknown_uncommitted_request_conservatively_blocks_locally() {
-    assert_failed_request_standing(
-        ReceiptStoreError::RecoveryRequired,
-        AccountDeletionError::RecoveryRequired,
-        false,
-        true,
-    )
-    .await;
+    assert_failed_request_standing(AccountDeletionError::RecoveryRequired, false, true).await;
 }
 
 async fn assert_unknown_commit_reconciles_through_the_original_key(committed: bool) {
@@ -270,7 +257,7 @@ async fn assert_unknown_commit_reconciles_through_the_original_key(committed: bo
         Arc::new(FailingRequestStore {
             inner: inner.clone(),
             commit_before_error: committed,
-            error: ReceiptStoreError::RecoveryRequired,
+            error: AccountDeletionError::RecoveryRequired,
         }),
         standing.clone(),
         true,
@@ -364,7 +351,6 @@ async fn unknown_aborted_request_retries_the_original_key_into_one_durable_delet
 #[tokio::test]
 async fn definite_store_failure_does_not_update_local_standing() {
     assert_failed_request_standing(
-        ReceiptStoreError::Store("request failed before commit".into()),
         AccountDeletionError::Store("request failed before commit".into()),
         false,
         false,

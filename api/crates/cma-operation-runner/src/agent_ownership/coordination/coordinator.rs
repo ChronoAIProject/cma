@@ -26,7 +26,7 @@ use crate::agent_ownership::{
     Slot,
 };
 use futures_util::{stream, StreamExt, TryStreamExt};
-use cma_sandbox_adapter::owner_protocol::ReceiverPauseLookup;
+use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
@@ -83,7 +83,9 @@ pub struct OwnershipCoordinator {
     capacity: usize,
     cleanup_slots: tokio::sync::Semaphore,
     owned: std::sync::Mutex<BTreeMap<AgentId, Slot<Authority, LeaseWrite>>>,
-    qualification_renewal: std::sync::OnceLock<Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>>,
+    qualification_renewal: std::sync::OnceLock<
+        Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>,
+    >,
     acquisition: RwLock<()>,
     agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
     acquired_wake: std::sync::OnceLock<AcquiredWake>,
@@ -553,8 +555,8 @@ fn require_same_token(
 
 // formal: blocked — Tokio Instant applies the verified store lifetime and observes the local cutoff. | ownership_deadline_rejects_zero_overflow_and_elapsed_local_time
 fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, OwnershipError> {
-    let remaining = crate::ownership::renewal_lifetime_ms(now_ms, expires_ms)
-        .ok_or(OwnershipError::Stale)?;
+    let remaining =
+        crate::ownership::renewal_lifetime_ms(now_ms, expires_ms).ok_or(OwnershipError::Stale)?;
     let until = started
         .checked_add(Duration::from_millis(remaining))
         .ok_or(OwnershipError::Stale)?;

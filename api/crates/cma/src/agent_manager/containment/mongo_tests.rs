@@ -5,7 +5,6 @@ mod takeover;
 
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, fixture};
-use layer2_core::agent_ownership::RetirementIntent;
 use layer3_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure, ReceiverSettlementWatch,
     TransportAuthority,
@@ -98,7 +97,11 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
                 .await
                 .unwrap()
                 .unwrap();
-            manager.elapse_retirement(&old, RetirementIntent::Inactive);
+            manager
+                .containment_times
+                .lock()
+                .unwrap()
+                .seed_elapsed(&old.token, RetirementIntent::Inactive);
             Some(row)
         } else {
             None

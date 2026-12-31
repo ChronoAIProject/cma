@@ -1,11 +1,6 @@
 //! Revision-fenced redaction of references held by other accounts.
 use super::Error;
 use crate::store::{durability::majority_collection, resource_access::records};
-use cma_account::erasure::{plan_reference_redaction, reference_redaction_outcome, RedactionPlan};
-use cma_account::reference_policy::{
-    plan_document_redaction_write, plan_document_reference, DocumentRedactionWrite,
-    DocumentReference, DocumentReferenceEdit,
-};
 use layer2_core::{
     document_artifacts::{DocumentError, DocumentStore},
     resource_access::{AgentShareAudience, ResourceShare},
@@ -21,7 +16,15 @@ mod gates;
 #[path = "share_policy.rs"]
 mod share_policy;
 
-pub(super) use cma_account::erasure::Redaction;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Redaction {
+    Unchanged,
+    Deleted,
+    Updated,
+    Conflict,
+    Waiting,
+    DrainRequired,
+}
 
 #[cfg(test)]
 pub(super) async fn redact(
@@ -50,22 +53,17 @@ pub(super) async fn redact_with_agents(
     now: &str,
 ) -> Result<Redaction, Error> {
     let identity = super::identity_refs::redact(db, collection, row, subjects).await?;
-    let fresh = match plan_reference_redaction(identity) {
-        RedactionPlan::ReturnIdentityOutcome => return Ok(identity),
-        RedactionPlan::ReloadUpdatedRow => {
-            let id = row
-                .get("_id")
-                .ok_or(Error::InvalidRecord(collection_name(collection)))?;
-            let Some(updated) = majority_collection::<Document>(db, collection)
-                .find_one(doc! {"_id": id})
-                .await?
-            else {
-                return Ok(identity);
-            };
-            Some(updated)
-        }
-        RedactionPlan::UseOriginalRow => None,
+    if matches!(identity, Redaction::Conflict | Redaction::Waiting) {
+        return Ok(identity);
+    }
+    let fresh = if identity == Redaction::Updated {
+        majority_collection::<Document>(db, collection).find_one(doc! {"_id":row.get("_id").cloned().ok_or(Error::InvalidRecord(collection_name(collection)))?}).await?
+    } else {
+        None
     };
+    if identity == Redaction::Updated && fresh.is_none() {
+        return Ok(identity);
+    }
     let outcome = redact_content(
         db,
         collection,
@@ -75,7 +73,11 @@ pub(super) async fn redact_with_agents(
         now,
     )
     .await?;
-    Ok(reference_redaction_outcome(identity, outcome))
+    Ok(if outcome == Redaction::Unchanged {
+        identity
+    } else {
+        outcome
+    })
 }
 fn collection_name(collection: &str) -> &'static str {
     super::catalog::ERASURE
@@ -191,59 +193,44 @@ async fn document(
     row: &Document,
     subjects: &BTreeSet<String>,
 ) -> Result<Redaction, Error> {
-    let deleted = crate::composition::document_persistence::deletion::decode_audit(row)
+    let deleted = crate::document_artifacts::deletion::decode_audit(row)
         .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?;
     let (tombstone, mut record) = match deleted {
         Some((tombstone, audit)) => (Some(tombstone), audit),
         None => (
             None,
-            crate::composition::document_persistence::decode_record(row)
+            crate::document_artifacts::decode_record(row)
                 .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?,
         ),
     };
-    record.shares.retain(|share| {
-        plan_document_reference(DocumentReference::Share, subjects.contains(&share.subject))
-            == DocumentReferenceEdit::Keep
-    });
-    record.comments.retain(|comment| {
-        plan_document_reference(
-            DocumentReference::Comment,
-            subjects.contains(&comment.author_subject),
-        ) == DocumentReferenceEdit::Keep
-    });
+    let expected = record.metadata.revision;
+    record.shares.retain(|s| !subjects.contains(&s.subject));
+    record
+        .comments
+        .retain(|c| !subjects.contains(&c.author_subject));
     for receipt in record.receipts.values_mut() {
-        if let Some(comment) = receipt.outcome.comment.as_mut() {
-            let redact = plan_document_reference(
-                DocumentReference::ReceiptComment,
-                subjects.contains(&comment.author_subject),
-            ) == DocumentReferenceEdit::ClearTextAndReplaceAuthor;
-            (comment.author_subject, comment.body) = cma_account::erasure::redact_comment_receipt(
-                std::mem::take(&mut comment.author_subject),
-                std::mem::take(&mut comment.body),
-                redact,
-                layer2_core::DELETED_ACCOUNT_SUBJECT,
-            );
+        if let Some(comment) = receipt
+            .outcome
+            .comment
+            .as_mut()
+            .filter(|c| subjects.contains(&c.author_subject))
+        {
+            comment.author_subject = layer2_core::DELETED_ACCOUNT_SUBJECT.into();
+            comment.body.clear();
         }
     }
-    let expected = match plan_document_redaction_write(tombstone, record.metadata.revision) {
-        DocumentRedactionWrite::ReplaceAudit(tombstone) => {
-            let replacement =
-                crate::composition::document_persistence::deletion::encode(&tombstone, &record)
-                    .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?;
-            let result = majority_collection::<Document>(db, "cma_document_artifacts")
-                .replace_one(doc! {"_id": &row["_id"], "document_schema_version": &row["document_schema_version"], "deletion": &row["deletion"], "audit": &row["audit"]}, replacement)
-                .await?;
-            return Ok(outcome(result.matched_count == 1));
-        }
-        DocumentRedactionWrite::CompareAndReplaceLive { expected, next } => {
-            record.metadata.revision = next;
-            expected
-        }
-        DocumentRedactionWrite::RevisionExhausted => {
-            return Err(Error::InvalidRecord("cma_document_artifacts"))
-        }
-    };
-    let store = crate::composition::document_persistence::document_store(db.clone());
+    if let Some(tombstone) = tombstone {
+        let replacement = crate::document_artifacts::deletion::encode(&tombstone, &record)
+            .map_err(|_| Error::InvalidRecord("cma_document_artifacts"))?;
+        let result = majority_collection::<Document>(db, "cma_document_artifacts")
+            .replace_one(doc! {"_id": &row["_id"], "document_schema_version": &row["document_schema_version"], "deletion": &row["deletion"], "audit": &row["audit"]}, replacement)
+            .await?;
+        return Ok(outcome(result.matched_count == 1));
+    }
+    record.metadata.revision = expected
+        .checked_add(1)
+        .ok_or(Error::InvalidRecord("cma_document_artifacts"))?;
+    let store = crate::document_artifacts::document_store(db.clone());
     match store.compare_exchange(expected, &record).await {
         Ok(changed) => Ok(outcome(changed)),
         Err(DocumentError::Unavailable) => {

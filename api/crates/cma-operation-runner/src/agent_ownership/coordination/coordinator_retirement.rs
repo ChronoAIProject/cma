@@ -13,7 +13,7 @@ use crate::ownership::{
     retirement_completion, retirement_entry, successor_observation, RetirementEntry,
     RetirementSlotAction, SuccessorObservation,
 };
-use cma_sandbox_adapter::owner_protocol::ReceiverPauseLookup;
+use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
 
 const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/revive_rules.rs
-+++ b/src/fenced_timeout/revive_rules.rs
-@@ -140,4 +140,4 @@
-     match placement {
--        Some(true) => permit,
--        Some(false) | None => None,
-+        Some(_) => permit,
-+        None => None,
-     }

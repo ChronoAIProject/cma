@@ -1,5 +1,0 @@
---- a/src/capacity_scheduler_rules.rs
-+++ b/src/capacity_scheduler_rules.rs
-@@ -62,1 +62,1 @@
--    matches!(recorded, Some(true))
-+    matches!(recorded, Some(true) | None)

@@ -1,7 +1,0 @@
---- a/src/manager_renewal_spec.rs
-+++ b/src/manager_renewal_spec.rs
-@@ -50,3 +50,3 @@
- pub open spec fn receiver_housekeeping_result(open: bool, draining: bool, result: bool) -> bool {
--    result <==> (!open || draining)
-+    result <== (!open || draining)
- }

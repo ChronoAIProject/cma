@@ -626,7 +626,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async provider observation and fallback follow runtime_observation_handle on the actual requested and returned handles; the recording adapter checks the port calls | review_boundary::exact_observation_never_falls_back_to_fleet_listing
+// formal: blocked — Async provider observation and fallback calls follow runtime_observation_handle with the actual requested and returned handles | exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,

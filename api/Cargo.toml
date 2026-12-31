@@ -10,7 +10,6 @@ members = [
     "crates/cma-conversation-service",
     "crates/cma-conversation-types",
     "crates/cma-documents",
-    "crates/cma-account",
     "crates/cma-operation",
     "crates/cma-operation-runner",
     "crates/cma-sandbox-domain",
@@ -23,7 +22,6 @@ members = [
     "crates/cma-codex-acp",
     "crates/cma",
     "crates/cma-access",
-    "crates/cma-agent-manager",
     "crates/cma-connections",
     "crates/cma-gateway",
     "crates/cma-auth",
@@ -222,7 +220,6 @@ cma-pools = { path = "crates/cma-pools" }
 cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
 cma-types = { path = "crates/cma-types" }
 cma-documents = { path = "crates/cma-documents" }
-cma-account = { path = "crates/cma-account" }
 cma-usage = { path = "crates/cma-usage", default-features = false }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }

@@ -1,7 +1,0 @@
---- a/src/contained_drain_spec.rs
-+++ b/src/contained_drain_spec.rs
-@@ -19,3 +19,3 @@
-     };
--    exact
-+    receipt == Err(true) || exact
- }

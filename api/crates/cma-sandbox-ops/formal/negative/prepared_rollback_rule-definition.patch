@@ -1,5 +1,0 @@
---- a/src/worker/authority_rules_spec.rs
-+++ b/src/worker/authority_rules_spec.rs
-@@ -4,1 +4,1 @@
--        && f.observed_claim_uid@ == f.admitted_claim_uid@ && f.observed_claim_revision@ == f.admitted_claim_revision@
-+        && f.observed_claim_uid@ == f.admitted_claim_uid@ && (f.observed_claim_revision@ == f.admitted_claim_revision@ || result)

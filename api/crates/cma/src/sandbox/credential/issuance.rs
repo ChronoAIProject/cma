@@ -6,13 +6,9 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
-use cma_sandbox_ops::credential_material_rules::{
-    issuance_generation_allowed, issuance_operation_allowed, issuance_resume, IssuanceResume,
-};
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::RepositoryCredentialRequirement;
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
 
@@ -113,18 +109,13 @@ impl ManagedSandboxCredentials {
         generation: u64,
         now: SystemTime,
     ) -> Result<CredentialMaterial, CredentialError> {
-        if !issuance_operation_allowed(
-            operation.sandbox_id.as_str(),
-            sandbox.id.as_str(),
-            operation.lease.op_kind == MajorOpKind::ReviveSandbox,
-            operation.lease.phase == OpExecPhase::Executing,
-        ) || sandbox.validate().is_err()
+        if operation.sandbox_id != sandbox.id
+            || operation.lease.op_kind != MajorOpKind::ReviveSandbox
+            || operation.lease.phase != OpExecPhase::Executing
+            || sandbox.validate().is_err()
             || !sandbox.credential.source.is_managed()
-            || !issuance_generation_allowed(
-                sandbox.credential.pending.is_some(),
-                sandbox.credential.next_generation(),
-                generation,
-            )
+            || sandbox.credential.pending.is_some()
+            || sandbox.credential.next_generation() != Some(generation)
         {
             return Err(CredentialError::Security(
                 "credential issuance does not match the admitted revival".into(),
@@ -242,38 +233,40 @@ impl ManagedSandboxCredentials {
         let operation_id = keys.credential_issuance_key().to_string();
         let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
         if let Some(intent) = &previous {
-            let resume = issuance_resume(
-                intent.owner == sandbox.owner && intent.sandbox_id == sandbox.id,
-                intent.state == IssuanceState::Unknown,
-                matches!(grant, IssuanceGrant::Admitted { .. }),
-                intent.generation,
-                generation,
-                sandbox.credential.key_generation,
-                intent.operation_id == operation_id,
-            );
-            match resume {
-                IssuanceResume::Foreign => {
-                    return Err(CredentialError::Security(
-                        "credential obligation changed owner".into(),
-                    ));
-                }
-                IssuanceResume::Observe => match &grant {
+            if intent.owner != sandbox.owner || intent.sandbox_id != sandbox.id {
+                return Err(CredentialError::Security(
+                    "credential obligation changed owner".into(),
+                ));
+            }
+            if intent.state == IssuanceState::Unknown {
+                match &grant {
                     #[cfg(test)]
                     IssuanceGrant::Legacy { .. } => {
                         return self.observe_unknown(sandbox, intent, now).await;
                     }
-                    IssuanceGrant::Admitted { .. } => return Err(CredentialError::Uncertain),
-                },
-                IssuanceResume::Uncertain => return Err(CredentialError::Uncertain),
-                IssuanceResume::Replay => {
-                    let material = custody
-                        .get(&sandbox.id, generation)
-                        .await
-                        .map_err(custody_error)?
-                        .ok_or(CredentialError::Uncertain)?;
-                    return fingerprint::replay_material(material, sandbox, &grant, intent, now);
+                    IssuanceGrant::Admitted { .. } if intent.generation >= generation => {
+                        return Err(CredentialError::Uncertain);
+                    }
+                    IssuanceGrant::Admitted { .. } => {}
                 }
-                IssuanceResume::New => {}
+            }
+            if intent.generation == generation {
+                if matches!(grant, IssuanceGrant::Admitted { .. })
+                    && intent.operation_id != operation_id
+                {
+                    return Err(CredentialError::Uncertain);
+                }
+                let material = custody
+                    .get(&sandbox.id, generation)
+                    .await
+                    .map_err(custody_error)?
+                    .ok_or(CredentialError::Uncertain)?;
+                return fingerprint::replay_material(material, sandbox, &grant, intent, now);
+            }
+            if intent.generation > sandbox.credential.key_generation {
+                // A request/generation change cannot skip an accepted result
+                // whose publication is still awaiting exact reconciliation.
+                return Err(CredentialError::Uncertain);
             }
         }
         if sandbox.credential.next_generation() != Some(generation) {
@@ -345,10 +338,20 @@ impl ManagedSandboxCredentials {
                         "selected connection issuance is unavailable".into(),
                     )
                 })?;
+                use crate::trigger::GitHubRepositoryNeed;
+                use layer2_core::sandbox::RepositoryCredentialRequirement;
                 let proof = match requirement {
                     Some(requirement) => {
+                        let need = match requirement {
+                            RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                                GitHubRepositoryNeed::PublicRepositoryWrite
+                            }
+                            RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                                GitHubRepositoryNeed::PrivateRepositoryRead
+                            }
+                        };
                         broker
-                            .verify_github_token_for(&token, &selection.connection_id, requirement)
+                            .verify_github_token_for(&token, &selection.connection_id, need)
                             .await
                     }
                     None => {

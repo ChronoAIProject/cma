@@ -2,16 +2,14 @@
 use std::time::{Duration, SystemTime};
 
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
-use cma_sandbox_ops::agent_worker::{
-    restart_request::{restart_rollback_request, rollback_target_matches, runtime_identity},
-    restart_rules::{restart_cutoff_ms, restart_remaining_ms},
-};
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
-    store::{AgentRestartSource, SandboxStoreError},
+    store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
     Agent,
 };
-use layer3_adapter::AdapterError;
+use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPayload};
+use layer3_adapter::wire::FencedRequest;
+use layer3_adapter::{AdapterError, AgentSlot};
 
 use super::{restart::confirmed_control_lease, support::AgentContext, AgentWorker};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
@@ -20,6 +18,15 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 
 const DEADLINE_SKEW_TOLERANCE_MS: i64 = 2_000;
+
+pub(super) fn runtime_identity(value: &AgentRuntimeLineage) -> RuntimeIdentity {
+    RuntimeIdentity {
+        sandbox_id: value.sandbox_id.to_string(),
+        generation: value.generation,
+        home_identity: value.home_identity.clone(),
+        boot_id: value.boot_id.clone(),
+    }
+}
 
 impl AgentWorker {
     pub(super) async fn reserve_and_run_restart_rollback(
@@ -35,8 +42,9 @@ impl AgentWorker {
             .await?;
         if outcome == TransitionOutcome::Superseded && cause == RollbackCause::Deadline {
             let server_now = store.sandbox_phases("restarting").server_time_ms().await?;
-            let cutoff_ms =
-                restart_cutoff_ms(lease.deadline_at_ms, RESTART_AGENT_ROLLBACK_HEADROOM_MS);
+            let cutoff_ms = lease
+                .deadline_at_ms
+                .saturating_sub(RESTART_AGENT_ROLLBACK_HEADROOM_MS);
             let wait_ms = cutoff_ms.saturating_sub(server_now);
             if wait_ms > 0 && wait_ms <= DEADLINE_SKEW_TOLERANCE_MS {
                 tokio::time::sleep(Duration::from_millis(wait_ms as u64 + 1)).await;
@@ -92,7 +100,20 @@ impl AgentWorker {
             }
         };
         let pin = runtime_identity(source.runtime());
-        if !rollback_target_matches(&context.sandbox, context.worktree.revision, source, &pin) {
+        if context.sandbox.runtime.as_ref().is_none_or(|binding| {
+            binding.boot_id.as_deref() != Some(pin.boot_id.as_str())
+                || binding.provision_generation != Some(pin.generation)
+        }) || context.worktree.revision != source.worktree_revision
+            || context
+                .sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .and_then(|home| home.attachment())
+                .and_then(|home| home.identity().ok())
+                .as_ref()
+                != Some(&pin.home_identity)
+        {
             return Ok(Outcome::Superseded);
         }
         if needs_reservation {
@@ -106,14 +127,33 @@ impl AgentWorker {
                 TransitionOutcome::Superseded => return Ok(Outcome::Superseded),
             }
         }
-        let request = restart_rollback_request(agent, lease, pin)?;
+        let authority_fence = lease
+            .op_fence
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let request = FencedRequest::new_v4(
+            authority_fence,
+            StopAgentPayload {
+                rt_op_id: lease
+                    .effect_keys(agent.id.as_str())
+                    .supervisor_operation_key("restart_rollback_stop")
+                    .to_string(),
+                slot: AgentSlot::new(agent.id.as_str()),
+            },
+            MutationProvenance {
+                originating_fence: lease.originating_fence(),
+                runtime: pin,
+                workspace_id: Some(agent.workspace_id.to_string()),
+            },
+        );
         let now_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .ok()
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(SandboxStoreError::Conflict)?;
         let current = confirmed_control_lease(tracked.as_deref(), lease)?;
-        let remaining = restart_remaining_ms(current.lease_until_ms, now_ms);
+        let remaining =
+            u64::try_from(current.lease_until_ms.saturating_sub(now_ms)).unwrap_or_default();
         if remaining == 0 {
             return Ok(Outcome::AwaitingQuiescence);
         }

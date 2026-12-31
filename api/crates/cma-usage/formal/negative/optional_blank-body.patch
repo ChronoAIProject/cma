@@ -1,0 +1,7 @@
+--- a/src/report_validation.rs
++++ b/src/report_validation.rs
+@@ -423,3 +423,3 @@
+     match value {
+-        Some(value) => blank_text(value),
++        Some(value) => !blank_text(value),
+         None => false,

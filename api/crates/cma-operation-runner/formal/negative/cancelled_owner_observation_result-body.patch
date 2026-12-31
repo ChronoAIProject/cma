@@ -1,5 +1,0 @@
---- a/src/retirement/cooperative_handoff.rs
-+++ b/src/retirement/cooperative_handoff.rs
-@@ -97,1 +97,1 @@
--        Err(error) => (false, Some(error)),
-+        Err(error) => (true, Some(error)),

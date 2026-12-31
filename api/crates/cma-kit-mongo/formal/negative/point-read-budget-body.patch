@@ -1,5 +1,0 @@
---- a/src/point_read.rs
-+++ b/src/point_read.rs
-@@ -61,1 +61,1 @@
--    if used <= limit && added <= limit - used {
-+    if used <= limit && added < limit - used {

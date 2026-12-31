@@ -8,7 +8,6 @@ pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;
-pub mod nyxid;
 pub mod launch_store_due;
 pub mod launch_store_indexes;
 mod policy;

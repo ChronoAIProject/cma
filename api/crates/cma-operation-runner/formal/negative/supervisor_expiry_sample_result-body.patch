@@ -1,7 +1,0 @@
---- a/src/contained_drain.rs
-+++ b/src/contained_drain.rs
-@@ -15,3 +15,3 @@
- ) -> bool {
--    allow_expiry && matches!(receipt, Ok(Err(())))
-+    allow_expiry || matches!(receipt, Ok(Err(())))
- }

@@ -1,7 +1,0 @@
---- a/src/configuration.rs
-+++ b/src/configuration.rs
-@@ -79,3 +79,3 @@
-     match lifecycle {
--        Some(lifecycle) => LifecycleAdmissionShutdown::Close(lifecycle),
-+        Some(_) => LifecycleAdmissionShutdown::NoLifecycle,
-         None => LifecycleAdmissionShutdown::NoLifecycle,

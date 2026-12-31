@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/image_recovery.rs
-+++ b/src/fenced_timeout/image_recovery.rs
-@@ -30,3 +30,3 @@
-         Err(PhaseBError::RetainedRuntimeUnverified) => {
--            Err(ImageRecoveryFailure::RetainedRuntimeUnverified)
-+            Err(ImageRecoveryFailure::ProviderFinalityMissing)
-         }

@@ -8,9 +8,9 @@ use cma_operation_runner::agent_ownership::{
     records,
     store::{self, effects},
 };
-use layer2_core::agent_ownership::{
-    Member, Membership, OwnershipError, OwnershipLease, OwnershipStore,
-};
+#[cfg(test)]
+use layer2_core::agent_ownership::OwnershipStore;
+use layer2_core::agent_ownership::{Member, Membership, OwnershipError, OwnershipLease};
 use layer2_core::sandbox::{
     store::{SandboxCheckpointMutation, SandboxLifecycleMutation, SandboxStoreError},
     Agent, AgentLogKind,
@@ -27,8 +27,8 @@ use futures_util::TryStreamExt;
 
 #[cfg(test)]
 mod binding_diagnostics {
-    use super::program_port::MAX_HOLDS;
     use super::super::work_schema::require;
+    use super::program_port::MAX_HOLDS;
     use super::*;
     use cma_operation_runner::agent_ownership::store::member_view::observed_owners;
     use layer2_core::binding_diagnostics::{MAX_HOLDS_PER_REPORTER, MAX_REPORTERS};
@@ -40,9 +40,9 @@ mod binding_diagnostics {
 }
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
+pub(in crate::store) use effects::WORK_EPOCH;
 #[cfg(feature = "qualification-hooks")]
 pub(crate) use qualification::prepare_qualification_renewal;
-pub(in crate::store) use effects::WORK_EPOCH;
 pub(crate) use store::active_member;
 pub(in crate::store) use store::MEMBERS;
 pub(super) use store::OWNERS;

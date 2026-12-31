@@ -1,5 +1,4 @@
 use super::*;
-use cma_sandbox_ops::workspace_worker::execution::pin_workspace_execution;
 
 impl WorkspaceWorker {
     #[cfg(test)]
@@ -108,9 +107,11 @@ impl WorkspaceWorker {
         &self,
         mut workspace: Workspace,
     ) -> Result<Workspace, SandboxStoreError> {
-        if let Some(expected) =
-            pin_workspace_execution(&mut workspace, &self.config.holder, self.config.execution)?
-        {
+        if workspace.work.execution.is_none() {
+            claimed_fence(&workspace, &self.config.holder)?;
+            let expected = workspace.revision;
+            workspace.work.execution = Some(self.config.execution);
+            workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             let result = self
                 .dependencies
                 .store

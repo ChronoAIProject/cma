@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -247,3 +247,3 @@
-     &&& (result.1 <==> scope_current)
--    &&& (result.1 ==> result.0 == Confirmed::Applied(previous))
-+    &&& (result.1 ==> result.0 is Applied)
-     &&& (!result.1 ==> result.0 is Superseded)

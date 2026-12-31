@@ -1,22 +1,17 @@
 verus! {
 
-pub open spec fn provider_connections(provider: AgentProvider, result: ModelConnectionServices) -> bool {
-    &&& provider is Codex
-    &&& result.managed@ == "chrono-llm-public"@
-    &&& result.legacy_managed@ == "chrono-llm"@
-    &&& result.subscription@ == "cma:codex-subscription"@
+pub open spec fn provider_connection_service_rule(service: ModelConnectionServices) -> bool {
+    &&& service.managed == "chrono-llm-public"
+    &&& service.legacy_managed == "chrono-llm"
+    &&& service.subscription == "cma:codex-subscription"
 }
 
-pub open spec fn provider_environment(provider: AgentProvider, names: &[&str]) -> bool {
-    &&& provider is Codex
-    &&& names.len() == 2
-    &&& names[0]@ == "CODEX_HOME"@
-    &&& names[1]@ == "CMA_MODEL_PROXY_PLACEHOLDER"@
+pub open spec fn provider_environment_rule(names: Seq<&str>) -> bool {
+    names == seq!["CODEX_HOME", "CMA_MODEL_PROXY_PLACEHOLDER"]
 }
 
-pub open spec fn provider_skills(ids: [&str; 2]) -> bool {
-    &&& ids[0]@ == "nyxid"@
-    &&& ids[1]@ == "ornn-agent-manual-cli"@
+pub open spec fn provider_skill_ids_rule(names: [&str; 2]) -> bool {
+    names[0] == "nyxid" && names[1] == "ornn-agent-manual-cli"
 }
 
 }

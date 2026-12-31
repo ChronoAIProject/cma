@@ -1,7 +1,0 @@
---- a/src/drain_episode_spec.rs
-+++ b/src/drain_episode_spec.rs
-@@ -7,3 +7,3 @@
- pub open spec fn drain_completion_label_result<T, E>(result: &Result<T, E>, label: &str) -> bool {
--    (label@ == "complete"@ && result is Ok) || (label@ == "incomplete"@ && result is Err)
-+    (label@ == "complete"@ && result is Ok) || result is Err
- }

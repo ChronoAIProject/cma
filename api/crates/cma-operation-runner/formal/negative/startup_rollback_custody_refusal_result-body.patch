@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -557,3 +557,3 @@
-     match observed {
--        Confirmed::StaleFence => Some(Confirmed::StaleFence),
-+        Confirmed::StaleFence => Some(Confirmed::Superseded),
-         Confirmed::Superseded => Some(Confirmed::Superseded),

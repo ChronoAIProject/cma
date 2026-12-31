@@ -1,5 +1,0 @@
---- a/src/explain_plan/rules.rs
-+++ b/src/explain_plan/rules.rs
-@@ -21,1 +21,1 @@
--    if field_allowed(indexes, stage) {
-+    if field_allowed(branches, stage) {

@@ -281,7 +281,13 @@ pub(crate) enum WriteDisposition {
     Superseded,
 }
 
-pub(crate) use cma_sandbox_ops::outbox_metrics::OutboxInventory;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OutboxInventory {
+    pub kind: CompensationDebtKind,
+    pub status: OutboxStatus,
+    pub count: u64,
+    pub oldest_created_at_ms: i64,
+}
 
 impl SettlementGate {
     pub fn is_closed(&self) -> bool {

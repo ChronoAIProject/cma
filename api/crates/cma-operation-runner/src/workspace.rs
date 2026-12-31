@@ -2,9 +2,6 @@
 
 pub mod attempt;
 pub mod parent;
-pub mod publication;
-pub mod renewal;
-pub mod target;
 
 use cma_operation::outcome::{self, Evidence};
 pub use cma_operation::outcome::{
@@ -102,7 +99,6 @@ pub fn classify_initialization(expected: Initialization<'_>, reply: Reply<'_>) -
 }
 
 mod rules;
-use rules::{matches_source, same_attempt, valid_commands};
-pub(crate) use rules::valid_hex;
+use rules::{matches_source, same_attempt, valid_commands, valid_hex};
 
 pub mod runtime;

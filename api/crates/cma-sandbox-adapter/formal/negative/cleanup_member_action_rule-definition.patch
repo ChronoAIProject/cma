@@ -1,5 +1,0 @@
---- a/src/native_ownership/cleanup_member_spec.rs
-+++ b/src/native_ownership/cleanup_member_spec.rs
-@@ -42,1 +42,1 @@
--        CleanupMemberAction::AlreadyTerminating => original && terminating,
-+        CleanupMemberAction::AlreadyTerminating => terminating,

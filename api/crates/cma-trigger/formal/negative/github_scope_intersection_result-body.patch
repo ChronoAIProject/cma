@@ -1,7 +1,0 @@
---- a/src/nyxid/github/rules.rs
-+++ b/src/nyxid/github/rules.rs
-@@ -123,3 +123,3 @@
-     }
--    false
-+    true
- }

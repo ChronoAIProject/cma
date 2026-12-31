@@ -11,7 +11,31 @@ use super::{
 
 pub use cma_types::resource_access::MAX_ACTIVE_RESOURCE_SHARES;
 
-pub use cma_sandbox_domain::share_change::ShareChange;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ShareChange {
+    Create {
+        target_org_id: SubjectId,
+        mode: ShareMode,
+    },
+    CreateLink {
+        audience: super::AgentShareAudience,
+        mode: ShareMode,
+        token_sha256: String,
+    },
+    RedeemLink {
+        share_id: String,
+        token_sha256: String,
+        subject: SubjectId,
+    },
+    SetMode {
+        share_id: String,
+        mode: ShareMode,
+    },
+    Revoke {
+        share_id: String,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct ShareMutation {

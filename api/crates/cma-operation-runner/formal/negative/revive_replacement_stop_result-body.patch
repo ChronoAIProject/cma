@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/revive_rules.rs
-+++ b/src/fenced_timeout/revive_rules.rs
-@@ -132,3 +132,3 @@
-         Ok(()) => ReviveReplacementStop::Verified,
--        Err(_) => ReviveReplacementStop::ReserveSuspend,
-+        Err(_) => ReviveReplacementStop::Verified,
-     }

@@ -1,5 +1,0 @@
---- a/src/access_config_decision_spec.rs
-+++ b/src/access_config_decision_spec.rs
-@@ -16,1 +16,1 @@
--    valid == (raw@ == serialized@ && raw.len() <= 2048 && clean_origin(parts)
-+    valid ==> (raw@ == serialized@ && raw.len() <= 2048 && clean_origin(parts)

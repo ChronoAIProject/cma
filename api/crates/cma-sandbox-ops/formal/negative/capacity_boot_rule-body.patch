@@ -1,5 +1,0 @@
---- a/src/agent_worker/capacity_rules.rs
-+++ b/src/agent_worker/capacity_rules.rs
-@@ -39,1 +39,1 @@
--    Some((boot?, generation?))
-+    Some((boot?, generation.unwrap_or(1)))

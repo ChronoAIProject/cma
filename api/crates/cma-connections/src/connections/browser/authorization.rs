@@ -3,7 +3,7 @@ use axum::{
     http::HeaderMap,
     Form,
 };
-use cma_types::Capability;
+use layer2_core::Capability;
 use std::collections::BTreeSet;
 
 use cma_auth::auth::service_authorization::{self, KeyReader, OwnerLink, RecoveryError};
@@ -254,7 +254,7 @@ async fn review(
             headers,
             caller,
             required.clone(),
-            credential.expose(),
+            credential.value(),
             &return_to,
             confirm.as_deref(),
         )

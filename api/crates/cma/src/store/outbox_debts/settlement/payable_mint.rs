@@ -1,7 +1,6 @@
 //! Whether one referenced credential debt pays a retirement's exact Mint.
 
 use super::*;
-use cma_sandbox_ops::outbox_settlement_rules::migrated_mint_payable;
 
 impl OutboxDebtStore {
     /// Whether this referenced credential debt pays the retirement's exact
@@ -66,8 +65,8 @@ fn names_mint(row: &Document, mint: &CredentialTarget) -> Result<bool, WriterErr
             Ok(DebtPayload::MigratedCredential {
                 mint: Some(stored),
                 key_ids,
-                unobserved,
-            }) => migrated_mint_payable(&stored == mint, key_ids.len(), unobserved),
+                unobserved: false,
+            }) => key_ids.is_empty() && &stored == mint,
             _ => false,
         },
     )

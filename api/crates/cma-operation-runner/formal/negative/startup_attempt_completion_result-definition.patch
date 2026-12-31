@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -285,3 +285,4 @@
-     &&& (stopped is None ==> result == StartupAttemptCompletion::Finish(outcome))
--    &&& (stopped matches Some(recorded) ==> result == StartupAttemptCompletion::Stopped(recorded))
-+    &&& (stopped matches Some(recorded) ==> result == StartupAttemptCompletion::Stopped(recorded)
-+        || result == StartupAttemptCompletion::Finish(outcome))
- }

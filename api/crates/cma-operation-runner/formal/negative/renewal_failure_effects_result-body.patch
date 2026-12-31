@@ -1,7 +1,0 @@
---- a/src/manager_renewal.rs
-+++ b/src/manager_renewal.rs
-@@ -45,3 +45,3 @@
-     };
--    (kind, !during_drain)
-+    (kind, during_drain)
- }

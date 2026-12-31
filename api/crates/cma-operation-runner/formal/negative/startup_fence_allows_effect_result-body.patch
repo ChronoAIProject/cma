@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -566,3 +566,3 @@
- pub fn startup_fence_allows_effect(observed: Confirmed<()>) -> bool {
--    matches!(observed, Confirmed::Applied(()))
-+    matches!(observed, Confirmed::Applied(()) | Confirmed::Replayed(()))
- }

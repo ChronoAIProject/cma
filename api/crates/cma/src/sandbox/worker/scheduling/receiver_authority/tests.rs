@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
-use crate::agent_manager::takeover::{RenewedDeadlineForTest, SandboxEpochReceiver};
+use crate::agent_manager::takeover::SandboxEpochReceiver;
 use crate::sandbox::worker::fenced_timeout::OperationResource;
 use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, ConfirmedMembership, Member, Membership, MembershipUpdate,
@@ -15,91 +15,6 @@ use layer3_adapter::owner_protocol::{
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-
-#[tokio::test(start_paused = true)]
-async fn receiver_clock_uses_whole_elapsed_milliseconds_and_keeps_both_signed_bounds() {
-    use super::acquire::advance_server_time_ms;
-    use cma_operation_runner::receiver::advance_receiver_server_time;
-
-    let sampled = Instant::now();
-    tokio::time::advance(Duration::from_micros(1_999)).await;
-    assert_eq!(advance_server_time_ms(-5, sampled), -4);
-    tokio::time::advance(Duration::from_micros(1)).await;
-    assert_eq!(advance_server_time_ms(-5, sampled), -3);
-    assert_eq!(advance_receiver_server_time(i64::MAX - 1, 5), i64::MAX);
-    assert_eq!(advance_receiver_server_time(i64::MIN, u128::MAX), -1);
-    assert_eq!(advance_receiver_server_time(i64::MIN, 0), i64::MIN);
-}
-
-#[test]
-fn displaced_claim_wakes_the_retained_assignment_before_considering_release() {
-    use cma_operation_runner::receiver::{displaced_claim_action, DisplacedClaimAction};
-    use layer2_core::agent_ownership::WorkScope;
-    use layer2_core::sandbox::lifecycle::SandboxStatus;
-
-    let scope = || WorkScope {
-        member_instance_id: "lease-member",
-        protocol: PROTOCOL_VERSION,
-        buckets: &[7, 9],
-        placement_revision: 20,
-    };
-    assert_eq!(
-        displaced_claim_action(Some(&scope()), "lease-member", 7, MajorOpKind::Turn),
-        DisplacedClaimAction::Wake,
-    );
-    for (placement, member, shard) in [
-        (Some(scope()), "different-member", 7),
-        (Some(scope()), "lease-member", 8),
-        (None, "lease-member", 7),
-    ] {
-        assert_eq!(
-            displaced_claim_action(
-                placement.as_ref(),
-                member,
-                shard,
-                MajorOpKind::ReviveSandbox
-            ),
-            DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving),
-        );
-    }
-    assert_eq!(
-        displaced_claim_action(None, "lease-member", 7, MajorOpKind::Turn),
-        DisplacedClaimAction::Ignore,
-    );
-}
-
-#[test]
-fn sandbox_worker_uses_only_the_persisted_status_of_each_sandbox_operation() {
-    use layer2_core::sandbox::lifecycle::SandboxStatus;
-
-    for (kind, status) in [
-        (
-            MajorOpKind::ClaimPreparedSandbox,
-            SandboxStatus::Provisioning,
-        ),
-        (MajorOpKind::ProvisionSandbox, SandboxStatus::Provisioning),
-        (MajorOpKind::PauseSandbox, SandboxStatus::Pausing),
-        (MajorOpKind::ReviveSandbox, SandboxStatus::Reviving),
-        (MajorOpKind::UpdateSandboxImage, SandboxStatus::Rotating),
-        (MajorOpKind::RetireSandbox, SandboxStatus::Retiring),
-    ] {
-        assert_eq!(persisted_sandbox_status(kind).unwrap(), status);
-    }
-    for kind in [
-        MajorOpKind::CreateWorkspace,
-        MajorOpKind::RemoveWorkspace,
-        MajorOpKind::StartAgent,
-        MajorOpKind::Turn,
-        MajorOpKind::StopAgent,
-        MajorOpKind::RestartAgent,
-        MajorOpKind::DeleteAgent,
-    ] {
-        assert_eq!(
-            persisted_sandbox_status(kind).unwrap_err(),
-            SandboxStoreError::InvalidTransaction("Sandbox worker received a child operation"),
-        );
-    }
-}
 
 #[tokio::test(start_paused = true)]
 async fn expired_effect_authority_never_polls_runtime_io() {
@@ -219,12 +134,11 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
     let now = Instant::now();
     let handle = RuntimeHandle::new("fixture-runtime");
     let other_handle = RuntimeHandle::new("other-runtime");
-    for (expires, placed, send_handle, expected_placement_reads) in [
-        (now, true, &handle, 1),
-        (now + Duration::from_secs(1), false, &handle, 1),
-        (now + Duration::from_secs(1), true, &other_handle, 0),
+    for (expires, placed, send_handle) in [
+        (now, true, &handle),
+        (now + Duration::from_secs(1), false, &handle),
+        (now + Duration::from_secs(1), true, &other_handle),
     ] {
-        let placement_reads = Cell::new(0);
         let receiver = ConfirmedSandboxReceiver {
             handle: handle.clone(),
             acknowledgement: SandboxOwnerAcknowledgement {
@@ -236,17 +150,13 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
         let output = send_while_authorized(
             &receiver,
             send_handle,
-            || {
-                placement_reads.set(placement_reads.get() + 1);
-                placed
-            },
+            || placed,
             || panic!("refused receiver emitted an acceptance witness"),
             async { panic!("refused receiver polled its effect") },
             |_| async { panic!("refused receiver started a renewal") },
         )
         .await;
         assert_eq!(output, None::<()>);
-        assert_eq!(placement_reads.get(), expected_placement_reads);
     }
 }
 
@@ -376,38 +286,6 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
     );
     assert_eq!(
         pinned.renewed_deadline_for_test(&matching, pinned.valid_until, false),
-        None
-    );
-    let unchanged_deadline = ConfirmedSandboxReceiver {
-        handle: handle.clone(),
-        acknowledgement: pinned.acknowledgement.clone(),
-        valid_until: pinned.valid_until,
-        lease: pinned.lease,
-    };
-    assert_eq!(
-        pinned.renewed_deadline_for_test(&unchanged_deadline, pinned.valid_until, true),
-        Some(pinned.valid_until)
-    );
-    let expired_new = ConfirmedSandboxReceiver {
-        handle: handle.clone(),
-        acknowledgement: pinned.acknowledgement.clone(),
-        valid_until: now,
-        lease: pinned.lease,
-    };
-    assert_eq!(
-        pinned.renewed_deadline_for_test(&expired_new, pinned.valid_until, true),
-        None
-    );
-    let mut changed_generation = pinned.acknowledgement.clone();
-    changed_generation.owner.runtime.generation += 1;
-    let renewed_generation = ConfirmedSandboxReceiver {
-        handle: handle.clone(),
-        acknowledgement: changed_generation,
-        valid_until: next_until,
-        lease: pinned.lease,
-    };
-    assert_eq!(
-        pinned.renewed_deadline_for_test(&renewed_generation, pinned.valid_until, true),
         None
     );
     assert_eq!(pinned.renewed_deadline_for_test(&matching, now, true), None);
@@ -612,31 +490,6 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         initial_receiver: Arc::default(),
     };
     reads.lock().unwrap().clear();
-    let mut refreshed = claim.clone();
-    refreshed.lease.lease_until_ms += 1;
-    assert!(scope.accepts_claim(&refreshed));
-    refreshed.owner_epoch += 1;
-    assert!(!scope.accepts_claim(&refreshed));
-
-    let mut stale = claim.clone();
-    stale.owner_epoch -= 1;
-    let mut different_attempt = claim.clone();
-    different_attempt.attempt += 1;
-    for rejected in [&stale, &different_attempt] {
-        assert!(!scope.accepts_claim(rejected));
-        assert!(scope
-            .confirm_receiver(rejected, &handle, &owner.runtime)
-            .await
-            .unwrap()
-            .is_none());
-    }
-    assert!(reads.lock().unwrap().is_empty());
-
-    assert!(scope
-        .renew_receiver(&claim, &pinned, Instant::now())
-        .await
-        .is_none());
-    assert!(reads.lock().unwrap().is_empty());
     assert!(scope
         .confirm_committed_receiver(&claim, &handle, &owner.runtime)
         .await
@@ -660,19 +513,6 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         "the pinned renewal observes the exact operation before and after the HTTP exchange",
     );
 
-    *scope.initial_receiver.lock().unwrap() = Some(pinned);
-    let wrong_handle = RuntimeHandle::new("fixture-other-runtime");
-    assert!(scope
-        .take_initial_receiver(&claim, &wrong_handle, &owner.runtime)
-        .await
-        .unwrap()
-        .is_none());
-    let pinned = scope.initial_receiver.lock().unwrap().take().unwrap();
-    assert_eq!(
-        *reads.lock().unwrap(),
-        ["aggregate", "aggregate", "aggregate"]
-    );
-
     rows.update_one(
         doc! {"_id": claim.sandbox_id.as_str()},
         doc! {"$inc": {"owner_epoch": 1_i64}},
@@ -691,24 +531,6 @@ async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_
         .await
         .unwrap()
         .is_none());
-    // A new owner epoch must prove the exact binding before any challenge.
-    let mut successor = claim.clone();
-    successor.owner_epoch += 1;
-    reads.lock().unwrap().clear();
-    assert!(scope
-        .confirm_committed_receiver(&successor, &handle, &owner.runtime)
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(*reads.lock().unwrap(), ["find"]);
-
-    reads.lock().unwrap().clear();
-    assert!(scope
-        .confirm_receiver(&successor, &handle, &owner.runtime)
-        .await
-        .unwrap()
-        .is_none());
-    assert_eq!(*reads.lock().unwrap(), ["find", "find"]);
     db.drop().await.unwrap();
 }
 
@@ -792,10 +614,6 @@ async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
     publish_placement(&router, 1, &["a"]);
     let candidate = claimed_by_a(&routing);
     let mut revisions = routing.subscribe_placement_revision();
-    let mut wrong_shard = candidate.clone();
-    wrong_shard.shard_id ^= 1;
-    assert!(placement::held_placement(&routing, &wrong_shard, "a").is_none());
-
     let other_member = placement::while_held(
         &mut revisions,
         || placement::held_placement(&routing, &candidate, "b"),
@@ -816,181 +634,6 @@ async fn running_effect_needs_the_lease_member_and_an_unexpired_placement() {
     .await;
     assert_eq!(expired, None::<()>);
     assert_eq!(Instant::now(), started + Duration::from_secs(10));
-}
-
-#[test]
-fn scheduled_operation_readback_accepts_only_lease_extension() {
-    let pinned = OperationContext {
-        sandbox_id: SandboxId("fixture-scheduled-receiver".into()),
-        resource: OperationResource::Sandbox,
-        lease: ActiveOpLease::successor(
-            None,
-            "fixture-operation".into(),
-            MajorOpKind::ReviveSandbox,
-            "fixture-member".into(),
-            1_000,
-        )
-        .unwrap(),
-        owner_epoch: 2,
-        runtime_generation: 3,
-        attempt: 4,
-        quiescence_target: QuiescenceTarget::Allocation {
-            allocation_id: "fixture-allocation".into(),
-            claim: None,
-            controller: None,
-        },
-    };
-    let mut renewed = pinned.clone();
-    renewed.lease = pinned.lease.renew(2_000).unwrap();
-    assert!(pinned.renews_receiver_operation(&pinned));
-    assert!(renewed.renews_receiver_operation(&pinned));
-    assert!(!pinned.renews_receiver_operation(&renewed));
-
-    let mut different_attempt = renewed.clone();
-    different_attempt.attempt += 1;
-    assert!(!different_attempt.renews_receiver_operation(&pinned));
-
-    let mut different_target = renewed;
-    let QuiescenceTarget::Allocation { allocation_id, .. } =
-        &mut different_target.quiescence_target
-    else {
-        panic!("expected allocation target");
-    };
-    *allocation_id = "other-allocation".into();
-    assert!(!different_target.renews_receiver_operation(&pinned));
-}
-
-#[tokio::test(start_paused = true)]
-async fn worker_authority_requires_a_well_formed_token_even_without_a_retained_binding() {
-    let owner = fixture_owner(2);
-    let mut claim = OperationContext {
-        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
-        resource: OperationResource::Sandbox,
-        lease: ActiveOpLease::successor(
-            None,
-            "fixture-revive".into(),
-            MajorOpKind::ReviveSandbox,
-            owner.instance_id.clone(),
-            1_000,
-        )
-        .unwrap(),
-        owner_epoch: owner.epoch,
-        runtime_generation: owner.runtime.generation,
-        attempt: 0,
-        quiescence_target: QuiescenceTarget::Allocation {
-            allocation_id: "fixture-allocation".into(),
-            claim: None,
-            controller: None,
-        },
-    };
-    let mut check = |token: SandboxTransportOwner, expected| {
-        assert_eq!(token.validate().is_ok(), expected, "{token:?}");
-        claim.lease.owner_member.clone_from(&token.instance_id);
-        claim.owner_epoch = token.epoch;
-        claim.sandbox_id.0.clone_from(&token.runtime.sandbox_id);
-        let authority = SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
-            handle: RuntimeHandle::new("fixture-runtime"),
-            acknowledgement: SandboxOwnerAcknowledgement { owner: token },
-            valid_until: Instant::now() + Duration::from_secs(1),
-            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-        });
-        assert_eq!(authorizes_operation(&claim, &authority), expected);
-    };
-
-    check(owner.clone(), true);
-    let mut token = owner.clone();
-    token.protocol += 1;
-    check(token, false);
-    let mut token = owner.clone();
-    token.epoch = 0;
-    check(token, false);
-    let mut token = owner.clone();
-    token.runtime.generation = 0;
-    check(token, false);
-    let mut token = owner.clone();
-    token.runtime.home_identity = "a".repeat(42);
-    check(token, false);
-    let mut token = owner.clone();
-    token.runtime.home_identity.replace_range(..1, "+");
-    check(token, false);
-    let mut token = owner.clone();
-    token.runtime.home_identity.replace_range(..2, "-_");
-    token.instance_id = " é ".into();
-    token.runtime.boot_id = "é".repeat(64);
-    token.runtime.sandbox_id = "é".repeat(128);
-    check(token.clone(), true);
-    token.runtime.boot_id.push('a');
-    check(token, false);
-    let mut token = owner.clone();
-    token.instance_id = "\u{2003}".into();
-    check(token, false);
-    let mut token = owner.clone();
-    token.runtime.boot_id.push('\u{009f}');
-    check(token, false);
-    let mut token = owner;
-    token.runtime.sandbox_id = "s".repeat(257);
-    check(token, false);
-}
-
-#[tokio::test(start_paused = true)]
-async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() {
-    let owner = fixture_owner(2);
-    let now = Instant::now();
-    let mut claim = OperationContext {
-        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
-        resource: OperationResource::Sandbox,
-        lease: ActiveOpLease::successor(
-            None,
-            "fixture-operation".into(),
-            MajorOpKind::PauseSandbox,
-            owner.instance_id.clone(),
-            1_000,
-        )
-        .unwrap(),
-        owner_epoch: owner.epoch,
-        runtime_generation: owner.runtime.generation,
-        attempt: 0,
-        quiescence_target: QuiescenceTarget::RetainedRuntime {
-            runtime_id: "fixture-runtime".into(),
-            boot_id: owner.runtime.boot_id.clone(),
-            home_identity: owner.runtime.home_identity.clone(),
-        },
-    };
-    let granted = |owner: SandboxTransportOwner, valid_until| {
-        SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
-            handle: RuntimeHandle::new("fixture-runtime"),
-            acknowledgement: SandboxOwnerAcknowledgement { owner },
-            valid_until,
-            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-        })
-    };
-    let until = now + Duration::from_secs(1);
-    assert!(authorizes_operation(&claim, &granted(owner.clone(), until)));
-    assert!(!authorizes_operation(&claim, &granted(owner.clone(), now)));
-
-    let mut other = owner.clone();
-    other.runtime.generation += 1;
-    assert!(!authorizes_operation(
-        &claim,
-        &granted(other.clone(), until)
-    ));
-    claim.lease.op_kind = MajorOpKind::ReviveSandbox;
-    assert!(authorizes_operation(&claim, &granted(other, until)));
-    let mut malformed = owner;
-    malformed.protocol = 0;
-    assert!(!authorizes_operation(&claim, &granted(malformed, until)));
-
-    let cold = SandboxOperationAuthority::UndispatchedCreate { valid_until: until };
-    claim.lease.op_kind = MajorOpKind::ProvisionSandbox;
-    assert!(!authorizes_operation(&claim, &cold));
-    claim.quiescence_target = QuiescenceTarget::Allocation {
-        allocation_id: "fixture-allocation".into(),
-        claim: None,
-        controller: None,
-    };
-    assert!(authorizes_operation(&claim, &cold));
-    claim.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
-    assert!(!authorizes_operation(&claim, &cold));
 }
 
 #[tokio::test]

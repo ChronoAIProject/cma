@@ -1,10 +1,6 @@
 //! Account erasure authority and its append-only audit, independent of Sandboxes.
-use cma_account::deletion::AccountDeletionError;
 use futures_util::TryStreamExt;
-use layer2_core::{
-    account_deletion::{AccountDeletionError as AccountStandingError, *},
-    StoreError, SubjectId,
-};
+use layer2_core::{account_deletion::*, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Document},
     options::Hint,
@@ -12,6 +8,7 @@ use mongodb::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
+mod completion_proof;
 mod events;
 mod indexes;
 mod records;
@@ -31,7 +28,7 @@ pub(crate) const EVENTS: &str = "account_deletion_events";
 pub(crate) const PROGRESS: &str = "account_erasure_progress";
 /// The identity-free drain evidence each completed receipt commits.
 pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
-pub(super) use cma_account::receipts::{completion_sha256, COMPLETION_SHA256};
+pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
 pub(super) use records::read_record;
 use records::{key_hash, record_document};
@@ -69,14 +66,14 @@ impl MongoAccountDeletionStore {
         })?;
         Ok(store)
     }
-    pub(crate) async fn active_hashes(&self) -> Result<BTreeSet<String>, AccountStandingError> {
+    pub(crate) async fn active_hashes(&self) -> Result<BTreeSet<String>, AccountDeletionError> {
         let mut hashes = BTreeSet::new();
         if self
             .database
             .list_collection_names()
             .filter(doc! {"name":RECORDS})
             .await
-            .map_err(standing::snapshot_driver)?
+            .map_err(driver)?
             .is_empty()
         {
             return Ok(hashes);
@@ -95,8 +92,8 @@ impl MongoAccountDeletionStore {
                 .hint(Hint::Name(hint.into()))
                 .projection(doc! {"_id":0,"subject_hash":1,"active_subject_hash":1})
                 .await
-                .map_err(standing::snapshot_driver)?;
-            while let Some(row) = cursor.try_next().await.map_err(standing::snapshot_driver)? {
+                .map_err(driver)?;
+            while let Some(row) = cursor.try_next().await.map_err(driver)? {
                 match records::active_hash(&row) {
                     Ok(hash) => {
                         hashes.insert(hash.into());
@@ -112,7 +109,7 @@ impl MongoAccountDeletionStore {
         }
         Ok(hashes)
     }
-    pub(crate) async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountStandingError> {
+    pub(crate) async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         standing::erasing(self, subject).await
     }
 }
@@ -258,10 +255,10 @@ async fn backoff(attempt: usize, jitter: u64) {
 
 #[async_trait::async_trait]
 impl crate::auth::account_standing::SnapshotSource for MongoAccountDeletionStore {
-    async fn active_hashes(&self) -> Result<BTreeSet<String>, AccountStandingError> {
+    async fn active_hashes(&self) -> Result<BTreeSet<String>, AccountDeletionError> {
         MongoAccountDeletionStore::active_hashes(self).await
     }
-    async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountStandingError> {
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         MongoAccountDeletionStore::erasing(self, subject).await
     }
 }

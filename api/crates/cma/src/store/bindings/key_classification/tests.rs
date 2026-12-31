@@ -1,6 +1,5 @@
 use super::*;
 use crate::store::bindings::mongo_tests::{binding, fixture, NOW};
-use cma_gateway::binding_store::{require_history_barrier, CurrentOrBarrier};
 use layer2_core::sandbox::binding::{BindingState, BindingWork};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
@@ -49,19 +48,17 @@ async fn rotation_between_unique_barrier_and_history_keeps_all_retired_hashes() 
         .await
         .unwrap();
     observed.lock().unwrap().clear();
-    let missing = reader
+    let mut missing = reader
         .start_session()
         .causal_consistency(true)
         .await
         .unwrap();
     assert!(matches!(
-        require_history_barrier(&missing),
+        history(&lookup, &original.key_sha256, &mut missing).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
     assert!(observed.lock().unwrap().is_empty());
-    let key_reader = lookup.binding_key_reader();
-    let CurrentOrBarrier::History(barrier) = key_reader
-        .current_or_barrier(&original.key_sha256)
+    let CurrentOrBarrier::History(mut barrier) = current_or_barrier(&lookup, &original.key_sha256)
         .await
         .unwrap()
     else {
@@ -86,7 +83,9 @@ async fn rotation_between_unique_barrier_and_history_keeps_all_retired_hashes() 
         .save_binding(Some(second.revision), retired)
         .await
         .unwrap();
-    assert!(barrier.read().await.unwrap());
+    assert!(history(&lookup, &original.key_sha256, &mut barrier)
+        .await
+        .unwrap());
     {
         let commands = observed.lock().unwrap();
         assert_eq!(commands.len(), 2);
@@ -117,11 +116,8 @@ async fn rotation_between_unique_barrier_and_history_keeps_all_retired_hashes() 
         }
     }
     for digest in [&original.key_sha256, &first.key_sha256, &second.key_sha256] {
-        assert!(lookup.classify_worker_key_hash(digest).await.unwrap());
+        assert!(contains(&lookup, digest).await.unwrap());
     }
-    assert!(!lookup
-        .classify_worker_key_hash(&"d".repeat(64))
-        .await
-        .unwrap());
+    assert!(!contains(&lookup, &"d".repeat(64)).await.unwrap());
     writer.database(&database).drop().await.unwrap();
 }

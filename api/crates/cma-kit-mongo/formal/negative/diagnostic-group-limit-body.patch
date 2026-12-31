@@ -1,5 +1,0 @@
---- a/src/diagnostics/rules.rs
-+++ b/src/diagnostics/rules.rs
-@@ -54,1 +54,1 @@
--    groups >= MAX_GROUPS
-+    groups > MAX_GROUPS

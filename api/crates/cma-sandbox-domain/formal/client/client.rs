@@ -1,19 +1,11 @@
 mod agent_creation_title_client;
 mod agent_preference_record_client;
-mod agent_profile_equality_client;
 mod connection_scope_client;
-mod profile_snapshot_client;
 mod runtime_binding_client;
-mod sandbox_profile_equality_client;
-mod workspace_profile_equality_client;
-
-use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
+use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 
-mod first_message_shape_client;
-
 include!("access_audit_client.rs");
-include!("access_services_client.rs");
 include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
@@ -25,19 +17,6 @@ include!("ownership_client.rs");
 include!("placement_client.rs");
 
 verus! {
-
-pub fn check_sandbox_credential_prerequisite_code(refusal: SandboxCredentialRefusal) {
-    let setup = SandboxCredentialRefusal::SetupRequired.code();
-    assert(setup@ == "sandbox_credential_setup_required"@); // checks sandbox_credential_prerequisite_code with check_sandbox_credential_prerequisite_code in sandbox_credential_prerequisite_codes
-    let connections = SandboxCredentialRefusal::ConnectionsRequired.code();
-    assert(connections@ == "connections_required"@);
-    let unavailable = SandboxCredentialRefusal::Unavailable.code();
-    assert(unavailable@ == "connection_unavailable"@);
-    let code = refusal.code();
-    assert((refusal is SetupRequired) == (code@ == "sandbox_credential_setup_required"@));
-    assert((refusal is ConnectionsRequired) == (code@ == "connections_required"@));
-    assert((refusal is Unavailable) == (code@ == "connection_unavailable"@));
-}
 
 pub fn check_sandbox_status_tag() {
     let tag = SandboxStatus::Reviving.as_str();
@@ -228,5 +207,3 @@ pub fn check_destructive_admission() {
 }
 
 include!("pause_client.rs");
-
-mod home_restore_custody_client;

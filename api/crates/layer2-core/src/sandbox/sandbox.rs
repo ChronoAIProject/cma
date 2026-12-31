@@ -1,3 +1,4 @@
+pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -8,8 +9,6 @@ use super::{
     SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
     SandboxStatus, SandboxWorkState,
 };
-
-pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

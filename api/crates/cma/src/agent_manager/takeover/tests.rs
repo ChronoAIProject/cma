@@ -854,8 +854,8 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
         .confirm_renewable_workspace_receiver(&scope, &parent)
         .await
         .unwrap()
-        .expect("the Create operation's acknowledged receiver")
-        .receiver;
+        .expect("the Create operation's acknowledged receiver");
+    let confirmed = confirmed.receiver();
     // The profile Workspace presents the owner `bootstrap` confirmed.
     assert_eq!(confirmed.handle.as_str(), "prepared-runtime");
     assert_eq!(confirmed.acknowledgement.owner.epoch, ctx.owner_epoch);
@@ -864,7 +864,7 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
         ctx.lease.owner_member
     );
     assert_eq!(
-        (confirmed.handle, confirmed.acknowledgement),
+        (confirmed.handle.clone(), confirmed.acknowledgement.clone()),
         port.acknowledged.lock().unwrap().take().unwrap()
     );
     assert_eq!(
@@ -919,8 +919,8 @@ async fn provisioning_workspace_refreshes_before_opted_in_receiver_challenge() {
             .confirm_renewable_workspace_receiver(&scope, &parent)
             .await
             .unwrap()
-            .expect("the observed grant covers the selected receiver offer")
-            .receiver;
+            .expect("the observed grant covers the selected receiver offer");
+        let confirmed = confirmed.receiver();
         assert_eq!(confirmed.lease, expected);
         assert_eq!(
             confirmed.valid_until,
@@ -1011,7 +1011,7 @@ async fn provisioning_workspace_startup_receiver_refuses_completion_at_the_acqui
         let confirmed = confirmation.await.unwrap();
         assert_eq!(started.elapsed(), Duration::from_millis(elapsed_ms));
         assert_eq!(
-            confirmed.map(|grant| grant.receiver.lease),
+            confirmed.map(|grant| grant.receiver().lease),
             accepted.then_some(SandboxReceiverLease::Startup),
         );
         assert_eq!(

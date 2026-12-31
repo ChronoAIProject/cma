@@ -1,5 +1,0 @@
---- a/src/startup_gate_decision.rs
-+++ b/src/startup_gate_decision.rs
-@@ -132,1 +132,1 @@
--    already_bundled
-+    false

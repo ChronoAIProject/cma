@@ -4,7 +4,9 @@ use super::{
     super::{transport::QualificationRevoke, MaintenancePolicy},
     Authority, OwnershipCoordinator, OwnershipToken,
 };
-use crate::agent_ownership::coordination::qualification::{agent_digest, ReceiverRevokeQualification};
+use crate::agent_ownership::coordination::qualification::{
+    agent_digest, ReceiverRevokeQualification,
+};
 use crate::agent_ownership::local_custody_rules::{
     cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
     digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
@@ -192,8 +194,8 @@ mod tests {
     use super::*;
     use crate::agent_ownership::coordination::test_support::MemoryOwnershipStore;
     use cma_types::AgentId;
-    use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-    use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
+    use layer3_adapter::owner_protocol::RevokeQualificationFault;
+    use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 
     struct Receiver(&'static str);
 
@@ -203,7 +205,7 @@ mod tests {
             self.0.to_owned()
         }
 
-        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
             Ok(())
         }
     }

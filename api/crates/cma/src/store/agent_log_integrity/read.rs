@@ -1,7 +1,6 @@
 //! Read-only integrity proof for public log readers and complete assessments.
 use super::*;
-use cma_core_store::agent_log_reader_rules::creation_lineage;
-use cma_core_store::agent_log_storage::agent_log_document;
+use mongodb::options::ReadConcern;
 
 /// Complete assessment inside the caller's transaction. Retain the shared
 /// quarantine/metadata/tail proof and creation lineage without audit side effects.
@@ -11,7 +10,9 @@ pub(in crate::store) async fn scan_complete_log_with_session(
     agent: &Agent,
     session: &mut mongodb::ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    let row = agent_log_document(&store.agents, agent.id.as_str(), false)
+    let row = store
+        .agents
+        .find_one(doc! { "_id": agent.id.as_str() })
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?
@@ -33,13 +34,10 @@ pub(in crate::store) async fn scan_complete_log_with_session(
                 worktree_id,
             } = &entry.kind
             {
-                if !creation_lineage(
-                    entry.seq,
-                    workspace_id.as_str(),
-                    worktree_id.as_str(),
-                    agent.workspace_id.as_str(),
-                    agent.creation_worktree_id().as_str(),
-                ) {
+                if entry.seq != 1
+                    || workspace_id != &agent.workspace_id
+                    || worktree_id != agent.creation_worktree_id()
+                {
                     return Err(SandboxStoreError::Corrupt(
                         "Agent creation log lineage does not match".into(),
                     ));
@@ -82,7 +80,10 @@ pub(in crate::store) async fn read_proven_agent(
     agent_id: &AgentId,
     session: &mut mongodb::ClientSession,
 ) -> Result<Option<(Agent, bool)>, SandboxStoreError> {
-    let row = agent_log_document(&store.agents, agent_id.as_str(), true)
+    let row = store
+        .agents
+        .find_one(doc! { "_id": agent_id.as_str() })
+        .read_concern(ReadConcern::snapshot())
         .session(&mut *session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;

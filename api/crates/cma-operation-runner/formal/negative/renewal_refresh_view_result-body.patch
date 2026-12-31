@@ -1,7 +1,0 @@
---- a/src/manager_renewal.rs
-+++ b/src/manager_renewal.rs
-@@ -72,3 +72,3 @@
- pub fn renewal_refresh_view(confirmed: bool) -> MembershipRefresh<OwnershipError> {
--    if confirmed {
-+    if !confirmed {
-         MembershipRefresh::Confirmed

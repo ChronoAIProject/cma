@@ -1,5 +1,0 @@
---- a/src/funding_wire_rules.rs
-+++ b/src/funding_wire_rules.rs
-@@ -138,1 +138,1 @@
--    !has_cursor || events >= 10_000
-+    !has_cursor || events >= 9_999

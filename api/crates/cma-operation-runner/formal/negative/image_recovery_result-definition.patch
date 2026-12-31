@@ -1,6 +1,0 @@
---- a/src/fenced_timeout/image_recovery_spec.rs
-+++ b/src/fenced_timeout/image_recovery_spec.rs
-@@ -16,3 +16,2 @@
-     &&& ((*result matches Ok(Some(_))) <==> (*observed matches Ok(Some(_))))
--    &&& (*result matches Ok(Some(evidence)) ==> *observed == Ok(Some(evidence)))
- }

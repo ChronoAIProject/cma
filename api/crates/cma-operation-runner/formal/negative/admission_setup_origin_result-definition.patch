@@ -1,7 +1,0 @@
---- a/src/work_telemetry_spec.rs
-+++ b/src/work_telemetry_spec.rs
-@@ -67,3 +67,3 @@
-     result <==> (
--        active_turn == Some(sequence)
-+        (active_turn == Some(sequence) || active_turn == Some(7) && sequence == 8 && result)
-         && origin@.len() >= 8

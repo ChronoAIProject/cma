@@ -2,17 +2,17 @@
 
 use crate::{
     agent_ownership::{
-        qualification_owner_digest, OwnershipError, OwnershipLease, OwnershipToken,
-        RenewalWindow, Settlement,
+        qualification_owner_digest, OwnershipError, OwnershipLease, OwnershipToken, RenewalWindow,
+        Settlement,
     },
     AgentId, OperationClaim,
 };
 use sha2::{Digest, Sha256};
 
+pub(crate) use cma_operation_runner::agent_ownership::qualification::agent_digest;
 pub use cma_operation_runner::agent_ownership::qualification::{
     ReceiverRevokeQualification, RenewalAttempt, RenewalHook, RevokeQualificationFault,
 };
-pub(crate) use cma_operation_runner::agent_ownership::qualification::agent_digest;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlOperation {

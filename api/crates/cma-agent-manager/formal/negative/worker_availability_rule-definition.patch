@@ -1,5 +1,0 @@
---- a/src/health_spec.rs
-+++ b/src/health_spec.rs
-@@ -4,1 +4,1 @@
--    available == (!required || state@ == "running"@)
-+    available ==> (!required || state@ == "running"@)

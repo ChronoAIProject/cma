@@ -291,7 +291,12 @@ fn owned_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,
 ) -> Result<CredentialMaterial, CredentialError> {
-    if material.belongs_to(sandbox) {
+    if material.owner == sandbox.owner
+        && material.sandbox_id == sandbox.id
+        && material.source == sandbox.credential.source
+        && material.matches_source()
+        && material.matches_connection(sandbox)
+    {
         Ok(material)
     } else {
         Err(CredentialError::Security(

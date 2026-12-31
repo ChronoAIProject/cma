@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -27,3 +27,3 @@
-     matches!(status, SandboxStatus::Paused | SandboxStatus::Retired)
--        && parent_owner == workspace_owner
-+        && parent_owner != workspace_owner
- }

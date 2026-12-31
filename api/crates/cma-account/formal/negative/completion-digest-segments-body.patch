@@ -1,7 +1,0 @@
---- a/src/erasure.rs
-+++ b/src/erasure.rs
-@@ -478,3 +478,3 @@
-         "\0",
--        committed_at,
-+        id,
-         "\0",

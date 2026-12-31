@@ -15,7 +15,7 @@ use cma_runtime_wire::{
     runtime::RuntimeHandle,
     wire::v4::RuntimeIdentity,
 };
-use cma_sandbox_adapter::{
+use layer3_adapter::{
     agent_sandbox::{NativePoolClaim, NativePoolClaimRequest},
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeScope,
 };

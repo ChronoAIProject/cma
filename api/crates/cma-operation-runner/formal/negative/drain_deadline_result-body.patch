@@ -1,7 +1,0 @@
---- a/src/drain_episode.rs
-+++ b/src/drain_episode.rs
-@@ -27,3 +27,3 @@
- pub fn drain_deadline(process_span_ns: i128) -> DrainDeadline {
--    if process_span_ns <= DRAIN_EPISODE_CAP_NS as i128 {
-+    if process_span_ns <= 0 {
-         DrainDeadline::Process

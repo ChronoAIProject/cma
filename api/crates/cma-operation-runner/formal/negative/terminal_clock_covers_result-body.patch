@@ -1,7 +1,0 @@
---- a/src/work_telemetry.rs
-+++ b/src/work_telemetry.rs
-@@ -370,3 +370,3 @@
-     observed_bits < POSITIVE_INFINITY_BITS
--        && (observed_bits <= committed_bits && committed_bits <= POSITIVE_INFINITY_BITS
-+        && (observed_bits <= committed_bits && committed_bits < NEGATIVE_ZERO_BITS
-             || observed_bits == 0 && committed_bits == NEGATIVE_ZERO_BITS)

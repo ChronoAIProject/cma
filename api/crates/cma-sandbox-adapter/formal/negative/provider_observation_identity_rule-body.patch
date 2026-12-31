@@ -1,6 +1,0 @@
---- a/src/hosted/provider_identity_evidence.rs
-+++ b/src/hosted/provider_identity_evidence.rs
-@@ -25,3 +25,2 @@
-         && observed.fingerprint == expected.fingerprint
--        && observed.contract == expected.contract
- }

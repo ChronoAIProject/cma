@@ -1,7 +1,0 @@
---- a/src/nyxid/github/repository_rules.rs
-+++ b/src/nyxid/github/repository_rules.rs
-@@ -39,3 +39,3 @@
- ) -> bool {
--    name_matches && !disabled && (!public_write || (!private && !archived && push))
-+    name_matches && !disabled && (!public_write || (!archived && push))
- }

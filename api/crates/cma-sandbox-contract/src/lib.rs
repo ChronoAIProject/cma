@@ -28,7 +28,6 @@ pub mod file_receiver_retry;
 pub mod file_receiver_retry_rules;
 pub mod home_finality;
 pub mod home_snapshot_job;
-pub mod native_pool;
 pub mod ingress_budget;
 pub mod owner_protocol;
 pub mod provider_selection;

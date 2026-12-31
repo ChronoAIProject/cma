@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -3125,3 +3125,3 @@
-                     }
--                    return None;
-+                    return selected;
-                 }

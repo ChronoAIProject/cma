@@ -5,11 +5,7 @@ pub open spec fn lowercase_hex(byte: u8) -> bool {
 }
 
 pub open spec fn bearer_token_byte(byte: u8) -> bool {
-    32 < byte < 127
-}
-
-pub open spec fn bearer_token_byte_rule(byte: u8, result: bool) -> bool {
-    result <==> bearer_token_byte(byte)
+    !(byte <= 32 || byte == 127)
 }
 
 pub open spec fn malformed_bearer(error: StoreError) -> bool {

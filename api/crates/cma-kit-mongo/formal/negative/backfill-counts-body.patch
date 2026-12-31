@@ -1,5 +1,0 @@
---- a/src/checkpoints.rs
-+++ b/src/checkpoints.rs
-@@ -65,1 +65,1 @@
--    remaining == 0
-+    remaining <= 0

@@ -37,7 +37,8 @@ mod recovery;
 mod authority;
 #[path = "reconciliation_binding_holds.rs"]
 mod binding_holds;
-use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
+#[path = "reconciliation_diagnostics.rs"]
+mod diagnostics;
 #[path = "reconciliation_direct_update.rs"]
 mod direct_update;
 #[path = "reconciliation_loss_observation.rs"]
@@ -249,12 +250,7 @@ impl SandboxReconciler {
     }
 
     pub(crate) fn with_runtime_policy(self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
-        self.binding_holds.install_policy(Arc::new(move || {
-            crate::runtime_policy::enabled(
-                policy.as_ref(),
-                cma_runtime_policy::RuntimeSwitchKey::SandboxBindingHoldMetrics,
-            )
-        }));
+        self.binding_holds.install_policy(policy);
         self
     }
 

@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -266,1 +266,1 @@
--            old.generation <= next.generation
-+            old.generation != next.generation

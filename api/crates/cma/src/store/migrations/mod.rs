@@ -27,6 +27,7 @@ pub(in crate::store) mod guild_runs;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
+mod index_plan;
 mod index_toolkit;
 pub(in crate::store) mod legacy_answer_proofs;
 mod lifecycle_history;
@@ -199,7 +200,7 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             .map_err(|_| "role encoding");
     }
     let identity = if let Some((checksum, image)) = proof {
-        if !cma_kit_mongo::migrations::checksum_matches(checksum, &step.checksum()) {
+        if checksum != step.checksum() {
             return Err("manifest checksum mismatch");
         }
         Some(ledger::Identity::new(
@@ -214,7 +215,8 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     )?;
     let client = migration_client(&database).await?;
     let database = client.database(&database);
-    let authority = cma_kit_mongo::isolation::read_connection_authority(&database)
+    let authority = database
+        .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
         .await
         .map_err(|_| "database authority unavailable")?;
     authority::verify_for(&authority, database.name(), mode, apply, step)?;

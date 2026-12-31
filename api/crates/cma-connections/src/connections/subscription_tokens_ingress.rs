@@ -1,5 +1,5 @@
 use super::{CacheDecodeError, SecretValue, SubscriptionError, SubscriptionTokens};
-use cma_sandbox_adapter::ingress_budget::{
+use layer3_adapter::ingress_budget::{
     sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy,
     ReservationBundle, SharedOwned,
 };

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -270,3 +270,3 @@
- ) -> bool {
--    effect_key == open_key && valid_hex(request_pin, false) && !detail.is_empty()
-+    effect_key == open_key && valid_hex(request_pin, false)
- }

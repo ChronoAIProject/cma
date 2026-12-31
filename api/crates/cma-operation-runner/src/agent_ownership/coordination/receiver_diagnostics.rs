@@ -8,7 +8,7 @@ use crate::agent_ownership::{
     maintenance_rules::error_reason,
 };
 use cma_types::AgentId;
-use cma_sandbox_adapter::owner_protocol::{
+use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverSettlementFailure,
 };
 use sha2::{Digest, Sha256};
@@ -176,7 +176,7 @@ impl Authority {
         &self,
         receiver: &str,
         after_local_drain: bool,
-        cleanup: cma_sandbox_adapter::owner_protocol::ReceiverCleanup,
+        cleanup: layer3_adapter::owner_protocol::ReceiverCleanup,
     ) {
         let Some((outcome, message)) = cleanup_record(cleanup) else {
             return;
@@ -295,7 +295,7 @@ mod tests {
     use crate::agent_ownership::coordination::{
         test_support::MemoryOwnershipStore, MaintenancePolicy,
     };
-    use cma_sandbox_adapter::owner_protocol::OwnershipPhase;
+    use layer3_adapter::owner_protocol::OwnershipPhase;
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -314,7 +314,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn handoff_and_settlement_failures_carry_only_digests_and_names() {
-        use cma_sandbox_adapter::owner_protocol::TransportAuthority;
+        use layer3_adapter::owner_protocol::TransportAuthority;
         // Keep another thread's unobserved first event from disabling this one.
         let _other = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let owner = Authority::with_store_policy(

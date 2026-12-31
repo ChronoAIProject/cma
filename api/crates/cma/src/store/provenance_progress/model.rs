@@ -1,4 +1,3 @@
-use cma_kit_mongo::checkpoints::checkpoint_counts_valid;
 use mongodb::bson::{doc, DateTime, Document};
 use serde::{Deserialize, Serialize};
 
@@ -33,10 +32,9 @@ pub(super) struct Counts {
 }
 impl Counts {
     pub fn valid(&self) -> bool {
-        checkpoint_counts_valid(
-            &[self.recorded, self.retained, self.skipped, self.errors],
-            self.scanned,
-        )
+        let values = [self.recorded, self.retained, self.skipped, self.errors];
+        values.iter().all(|n| *n >= 0)
+            && values.iter().try_fold(0_i64, |sum, n| sum.checked_add(*n)) == Some(self.scanned)
     }
     pub fn observe(&mut self, outcome: &str) -> Result<()> {
         self.scanned = self.scanned.checked_add(1).ok_or_else(corrupt)?;

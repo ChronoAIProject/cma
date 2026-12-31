@@ -1,7 +1,0 @@
---- a/src/containment_spec.rs
-+++ b/src/containment_spec.rs
-@@ -6,3 +6,3 @@
-     &&& (result is Keep <==> !eligible)
--    &&& (result is ReleaseDisplacedThenCooperate <==> eligible && intent is Cooperative)
-+    &&& (result is ReleaseDisplacedThenCooperate ==> eligible && intent is Cooperative)
- }

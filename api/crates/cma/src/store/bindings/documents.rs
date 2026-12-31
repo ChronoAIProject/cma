@@ -1,5 +1,7 @@
 //! Decode the shared schema and apply the retained binding document codecs.
-use super::{BindingConversation, ProviderBinding, SandboxStoreError, DOCUMENT_SCHEMA_VERSION};
+use super::{
+    reset, BindingConversation, ProviderBinding, SandboxStoreError, DOCUMENT_SCHEMA_VERSION,
+};
 use crate::store::sandbox_mongo::read_record;
 pub(super) use cma_core_store::binding_version::integer;
 use mongodb::bson::Document;
@@ -10,7 +12,7 @@ pub(super) fn binding_document(value: &ProviderBinding) -> Result<Document, Sand
 
 pub(super) fn read_binding(doc: Document) -> Result<ProviderBinding, SandboxStoreError> {
     let value = binding_record(&doc)?;
-    cma_gateway::binding_documents::read_reset_state(&value, &doc)?;
+    reset::read_state_for(&value, &doc)?;
     Ok(value)
 }
 

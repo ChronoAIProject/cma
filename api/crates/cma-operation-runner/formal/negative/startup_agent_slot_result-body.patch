@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -394,3 +394,3 @@
-             slot: slot.as_str(),
--            authority_fence: *authority_fence,
-+            authority_fence: 0,
-         }),

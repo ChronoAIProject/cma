@@ -1,22 +1,20 @@
+use super::*;
 use crate::sandbox::worker::SandboxWorker;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::Agent;
 use layer2_core::{AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, AgentReopenOutcome, CredentialPlan, ReopenAgent, Reopened,
-    RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RestoreAndReopenBatchResponse,
-    RetainedDirectoryTombstone, RuntimeIdentity,
+    RestoreAndReopenBatchReceipt, RestoreAndReopenBatchRequest, RetainedDirectoryTombstone,
+    RuntimeIdentity,
 };
 use layer3_adapter::{
-    AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
-    ConversationId, ConversationUpdate, ResourceReading, Result, RuntimeCredential, RuntimeHandle,
-    RuntimeStatus, SandboxAdapter, SandboxSpec,
+    AdapterCapabilities, AgentOpenRequest, AgentSlot, ConversationChannel, ConversationId,
+    ConversationUpdate, ResourceReading, RuntimeCredential, RuntimeStatus, SandboxSpec,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use crate::sandbox::worker::lifecycle::reopen_owned::{
-    ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
-};
+use crate::sandbox::worker::lifecycle::reopen_owned::{ReopenAttempt, ReopenAuthority};
 
 pub(in crate::sandbox) struct ReplayRuntime {
     runtime: RuntimeIdentity,

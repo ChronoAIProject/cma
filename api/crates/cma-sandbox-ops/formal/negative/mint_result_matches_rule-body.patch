@@ -1,5 +1,0 @@
---- a/src/credential_material_rules.rs
-+++ b/src/credential_material_rules.rs
-@@ -213,1 +213,1 @@
--    observed_owner == owner && source && authority && route && material
-+    observed_owner == owner && source && authority && route

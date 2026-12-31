@@ -234,8 +234,6 @@ mod timeout_proof_tests {
 
     #[async_trait::async_trait]
     impl TimeoutPersistence for ConfirmedRollback {
-        type Error = SandboxStoreError;
-
         async fn mark_fencing_rollback(
             &self,
             _: &OperationContext,

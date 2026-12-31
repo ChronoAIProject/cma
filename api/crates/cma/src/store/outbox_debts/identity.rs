@@ -1,6 +1,5 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
-use cma_sandbox_ops::outbox_settlement_rules::debt_origin_lineage;
 use layer2_core::{
     sandbox_shard_id, AgentId, CompensationDebtKind, DerivedOpKey, DeterministicKeyTree, SandboxId,
     SubjectId, WorkspaceId,
@@ -90,12 +89,10 @@ impl Origin {
         ] {
             nonempty(value)?;
         }
-        if !debt_origin_lineage(
-            matches!(self.resource, DebtResource::Sandbox(_)),
-            !matches!(&self.resource, DebtResource::Sandbox(id) if id != &self.sandbox_id),
-            self.op_fence,
-            self.write_fence,
-        ) {
+        if matches!(&self.resource, DebtResource::Sandbox(id) if id != &self.sandbox_id)
+            || self.op_fence == 0
+            || self.write_fence < self.op_fence
+        {
             return Err(WriterError::Invalid("origin lineage"));
         }
         signed(self.write_fence)?;

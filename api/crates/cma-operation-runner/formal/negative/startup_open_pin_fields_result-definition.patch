@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -178,3 +178,3 @@
-     match result {
--        StartupOpenPinFields::Initial => payload is None && provenance is None && resolved_skills is None,
-+        StartupOpenPinFields::Initial => payload is None && provenance is None,
-         StartupOpenPinFields::Pinned { payload: stored_payload, provenance: stored_provenance } =>

@@ -11,7 +11,7 @@ pub(super) fn provider_refusal_cases() -> Vec<(&'static str, &'static str, Optio
             "-c",
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../cma-sandbox-adapter/src/codex/recovery_refusal_fixture.py"
+                "/../layer3-adapter/src/codex/recovery_refusal_fixture.py"
             )),
         ])
         .stdin(Stdio::piped())
@@ -27,12 +27,12 @@ pub(super) fn provider_refusal_cases() -> Vec<(&'static str, &'static str, Optio
             concat!(
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../cma-sandbox-adapter/src/codex/recovery_io.py"
+                    "/../layer3-adapter/src/codex/recovery_io.py"
                 )),
                 "\n",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../cma-sandbox-adapter/src/codex/recovery.py"
+                    "/../layer3-adapter/src/codex/recovery.py"
                 )),
             )
             .as_bytes(),

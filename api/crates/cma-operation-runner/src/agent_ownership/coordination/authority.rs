@@ -5,14 +5,14 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use crate::agent_ownership::validity::{validity_is_receiver_cancelled, validity_is_unpublished};
 use crate::agent_ownership::{
     cleanup_pacing::CleanupAuthority, heartbeat_retry::TransientEpisode, receiver_binding, Validity,
 };
-use crate::agent_ownership::validity::{validity_is_receiver_cancelled, validity_is_unpublished};
 use crate::ownership::{
-    complete_local_work, lease_span_is_live, local_renewal, local_work_admission, local_work_release,
-    prompt_admitted, retry_evidence_action, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
-    LocalWorkAdmission, RetryEvidenceAction, SampledDeadline,
+    complete_local_work, lease_span_is_live, local_renewal, local_work_admission,
+    local_work_release, prompt_admitted, retry_evidence_action, AuthoritySignal,
+    AuthoritySignalAction, LocalRenewal, LocalWorkAdmission, RetryEvidenceAction, SampledDeadline,
 };
 use crate::receiver_maintenance::cooperative_handoff_blocked;
 use tokio::sync::watch;
@@ -49,7 +49,7 @@ pub(super) use crate::agent_ownership::maintenance_rules::ReceiverCancellation;
 /// fences. A revoked/expired authority can never be revived by a late renewal.
 pub struct Authority {
     pub(super) retry_evidence:
-        std::sync::OnceLock<Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>>,
+        std::sync::OnceLock<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>>,
     pub token: OwnershipToken,
     pub(super) placement_target: std::sync::OnceLock<super::AgentPlacementTarget>,
     pub(super) policy: super::MaintenancePolicy,
@@ -57,7 +57,7 @@ pub struct Authority {
     pub(super) sandbox_sha256: std::sync::OnceLock<String>,
     pub(super) retiring: AtomicBool,
     pub(super) receiver_failure:
-        std::sync::OnceLock<cma_sandbox_adapter::owner_protocol::OwnershipFailure>,
+        std::sync::OnceLock<layer3_adapter::owner_protocol::OwnershipFailure>,
     pub(super) receiver_failure_recording: std::sync::OnceLock<watch::Receiver<bool>>,
     pub(super) cleanup: tokio::sync::Mutex<CleanupState>,
     pub(super) renewal: std::sync::Mutex<Option<Arc<super::lease_operation::LeaseWrite>>>,
@@ -306,7 +306,7 @@ impl Authority {
     }
 
     // formal: no decision — Read the first recorded failure of a receiver, when there is one.
-    pub fn receiver_failure(&self) -> Option<cma_sandbox_adapter::owner_protocol::OwnershipFailure> {
+    pub fn receiver_failure(&self) -> Option<layer3_adapter::owner_protocol::OwnershipFailure> {
         self.receiver_failure.get().copied()
     }
 
@@ -315,7 +315,7 @@ impl Authority {
     // formal: core — Read the retained evidence and count under the registry lock and apply the exact evidence plan. | ownership::retry_evidence_action
     pub fn observe_retry_evidence(
         &self,
-    ) -> Option<Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
+    ) -> Option<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
         let receivers = self.receivers.lock().unwrap();
         match retry_evidence_action(self.retry_evidence.get(), receivers.len()) {
             RetryEvidenceAction::Reuse(evidence) => Some(evidence.clone()),
@@ -380,7 +380,7 @@ impl Authority {
         tokio::select! {
             biased;
             _ = self.revoked() => Err(OwnershipError::Stale),
-            result = EXECUTION_AUTHORITY.scope(self.clone(), cma_sandbox_adapter::owner_protocol::scope(bound, operation)) => {
+            result = EXECUTION_AUTHORITY.scope(self.clone(), layer3_adapter::owner_protocol::scope(bound, operation)) => {
                 complete_local_work(self.established_deadline(), result)
             }
         }
@@ -425,11 +425,12 @@ pub(super) struct ActiveWork<'a>(&'a watch::Sender<usize>);
 impl Drop for ActiveWork<'_> {
     // formal: blocked — The compiler inventory cannot follow the Tokio watch callback that applies ownership::local_work_release to the locked count. | agent_ownership::coordination::authority::tests::revocation_refuses_new_work_and_join_waits_for_every_guard
     fn drop(&mut self) {
-        self.0.send_modify(|count| match local_work_release(*count) {
-            Some(next) => *count = next,
-            // Preserve the native arithmetic overflow behavior for this build.
-            None => *count -= 1,
-        });
+        self.0
+            .send_modify(|count| match local_work_release(*count) {
+                Some(next) => *count = next,
+                // Preserve the native arithmetic overflow behavior for this build.
+                None => *count -= 1,
+            });
     }
 }
 

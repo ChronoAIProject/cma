@@ -4,7 +4,6 @@ use crate::store::sandbox_mongo::{
     commit_transaction, record_bson, start_transaction, CommitOutcome,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_gateway::binding_documents::{read_reset_state, RESET_STATE_FIELD};
 use layer2_core::sandbox::binding::{
     reset_binding_eligibility, reset_eligibility, BindingError, ConversationHead,
     ConversationResetReceipt, ConversationResetRequest, ConversationResetState,
@@ -12,8 +11,23 @@ use layer2_core::sandbox::binding::{
 use layer2_core::sandbox::binding::{store::conversation_storage_key_for, ConversationResetFormat};
 use mongodb::ClientSession;
 
+const FIELD: &str = "conversation_resets_v1";
 pub(super) fn read_state(row: &Document) -> Result<ConversationResetState, SandboxStoreError> {
-    read_reset_state(&binding_record(row)?, row)
+    read_state_for(&binding_record(row)?, row)
+}
+
+pub(super) fn read_state_for(
+    binding: &ProviderBinding,
+    row: &Document,
+) -> Result<ConversationResetState, SandboxStoreError> {
+    let state: Option<ConversationResetState> = row
+        .get(FIELD)
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+        .transpose()
+        .map_err(|_| SandboxStoreError::Corrupt("invalid conversation reset state".into()))?;
+    ConversationResetState::validate_format(binding, state.as_ref())
+        .map_err(SandboxStoreError::Corrupt)?;
+    Ok(state.unwrap_or_default())
 }
 
 impl MongoSandboxStore {
@@ -257,10 +271,7 @@ impl MongoSandboxStore {
             .map_err(BindingError::Corrupt)?;
         let mut set = binding_document(&next)?;
         set.remove("_id");
-        set.insert(
-            RESET_STATE_FIELD,
-            record_bson(resets).map_err(BindingError::Corrupt)?,
-        );
+        set.insert(FIELD, record_bson(resets).map_err(BindingError::Corrupt)?);
         if mongodb::bson::serialize_to_vec(&set)
             .map_err(|error| BindingError::Corrupt(error.to_string()))?
             .len()

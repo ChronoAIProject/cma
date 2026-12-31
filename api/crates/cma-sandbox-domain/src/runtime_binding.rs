@@ -49,6 +49,7 @@ impl<'de> Deserialize<'de> for RuntimeBinding {
 
 impl RuntimeBinding {
     /// Existing runtime environment identity, independent of boot ID or binding timestamp.
+    // Rule — Match the exact handle, version and provisioning generation of a retained environment.
     #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures runtime_environment_rule(self, current, matches)))]
     pub fn same_environment(&self, current: &Self) -> bool {
         self.runtime_id == current.runtime_id
@@ -56,6 +57,7 @@ impl RuntimeBinding {
             && self.provision_generation == current.provision_generation
     }
 
+    // Rule — Allow a historical missing boot ID and otherwise require a generation and 32 lowercase hexadecimal bytes.
     #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures runtime_boot_id_shape_rule(self, valid)))]
     pub fn valid_boot_id(&self) -> bool {
         let Some(boot) = &self.boot_id else {
@@ -69,7 +71,7 @@ impl RuntimeBinding {
     }
 }
 
-/// Compare the complete retained runtime binding.
+// Rule — Compare the complete retained binding including boot and bind time.
 #[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures exact_runtime_binding_rule(left, right, equal)))]
 pub fn same_runtime_binding(left: &RuntimeBinding, right: &RuntimeBinding) -> bool {
     let same_boot = match (&left.boot_id, &right.boot_id) {
@@ -84,7 +86,7 @@ pub fn same_runtime_binding(left: &RuntimeBinding, right: &RuntimeBinding) -> bo
         && left.bound_at.as_str() == right.bound_at.as_str()
 }
 
-/// Preserve runtime boot and generation custody across an ordinary save.
+// Rule — Keep generation high water monotone, preserve known custody on the same runtime, and enforce the minimum for a new handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures runtime_generation_successor_rule(current, next, stored_high_water, next_high_water, allowed)))]
 pub fn runtime_generation_successor_allowed(
     current: Option<&RuntimeBinding>,

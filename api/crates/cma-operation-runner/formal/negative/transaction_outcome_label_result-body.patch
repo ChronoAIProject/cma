@@ -1,7 +1,0 @@
---- a/src/work_telemetry.rs
-+++ b/src/work_telemetry.rs
-@@ -153,3 +153,3 @@
-     match outcome {
--        None => "cancelled",
-+        None => "committed",
-         Some(TransactionOutcome::Committed) => "committed",

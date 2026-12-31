@@ -1,5 +1,0 @@
---- a/src/checkpoints.rs
-+++ b/src/checkpoints.rs
-@@ -21,1 +21,1 @@
--    if finished || revision > expected {
-+    if revision > expected {

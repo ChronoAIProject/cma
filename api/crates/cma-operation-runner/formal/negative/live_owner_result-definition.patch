@@ -2,4 +2,4 @@
 +++ b/src/agent_ownership/effect_owner_rules_spec.rs
 @@ -30,1 +30,1 @@
 -    live <==> (expires_at_ms matches Some(expires_at_ms) && expires_at_ms > now_ms)
-+    expires_at_ms matches Some(expires_at_ms) ==> (live <==> expires_at_ms > now_ms)
++    live ==> (expires_at_ms matches Some(expires_at_ms) && expires_at_ms > now_ms)

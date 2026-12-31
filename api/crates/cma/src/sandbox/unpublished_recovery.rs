@@ -3,11 +3,9 @@ use layer2_core::{diagnostic_context::DiagnosticContext, SandboxId};
 use layer3_adapter::recovery_diagnostics::{with_refusal_diagnostics, Observation, Reason, Stage};
 use std::sync::Arc;
 
-pub(crate) use cma_sandbox_ops::unpublished_recovery_source::verify_source;
-use cma_sandbox_ops::{
-    unpublished_recovery_rules::{empty_recovery_evidence, legacy_recovery_aged},
-    unpublished_recovery_source::verify_source_after,
-};
+#[path = "unpublished_recovery_source.rs"]
+mod source;
+pub(crate) use source::verify_source;
 
 use layer2_core::sandbox::{
     SandboxRecoveryConversationProof, SandboxStoreError, SandboxUnpublishedRecoveryProof,
@@ -80,7 +78,7 @@ impl UnpublishedRuntimeRecovery {
                 .as_secs();
             let failed_at = layer2_core::seconds_from_rfc3339(&snapshot.sandbox.updated_at)
                 .ok_or_else(refused)?;
-            if !legacy_recovery_aged(now, failed_at) {
+            if now.saturating_sub(failed_at) < 60 {
                 return Err(refused());
             }
         }
@@ -130,10 +128,7 @@ impl UnpublishedRuntimeRecovery {
                     }
                 };
             if let Some(evidence) = evidence {
-                if !empty_recovery_evidence(
-                    evidence.runtime_process_absent,
-                    evidence.histories.len(),
-                ) {
+                if !evidence.runtime_process_absent || !evidence.histories.is_empty() {
                     return Err(refused());
                 }
                 let proof = SandboxUnpublishedRecoveryProof {
@@ -200,11 +195,12 @@ impl UnpublishedRuntimeRecovery {
                 ),
                 RuntimeRecoveryInspectionError::Adapter(error) => store_failure(error),
             })?;
-        verify_source_after(
+        source::verify_source_at(
             self.adapter.as_ref(),
             &snapshot.sandbox,
             &source,
             &self.deployment,
+            Stage::NativeAfter,
         )
         .await
         .map_err(store_failure)?;

@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -451,4 +451,4 @@
-     match observed {
--        StartupOwnerWrite::Written { authority_current: true } => Ok(Confirmed::Applied(())),
--        StartupOwnerWrite::Written { authority_current: false } | StartupOwnerWrite::Conflict => {
-+        StartupOwnerWrite::Written { .. } => Ok(Confirmed::Applied(())),
-+        StartupOwnerWrite::Conflict => {
-             Ok(Confirmed::Superseded)

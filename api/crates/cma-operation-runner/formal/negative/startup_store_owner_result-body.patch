@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -412,3 +412,3 @@
- ) -> bool {
--    startup_receiver_owner_matches(owner, agent, claim_epoch) && owner.instance_id == claim.owner
-+    startup_receiver_owner_matches(owner, agent, claim_epoch)
- }

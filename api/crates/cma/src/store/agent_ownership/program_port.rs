@@ -9,8 +9,7 @@ use crate::store::{
         GuardedSession, GuardedTerminal as _,
     },
 };
-use crate::telemetry::work::lifecycle::{record_cas, CasWorker};
-use cma_operation_runner::work_telemetry::cas_acquisition_outcome;
+use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
 use cma_operation_runner::agent_ownership::{
     acquisition_ops::AcquisitionCasOutcome,
     failure_record,
@@ -306,7 +305,7 @@ impl OwnershipSession for GuardedSession {
     }
 
     fn record_acquisition(outcome: AcquisitionCasOutcome) {
-        record_cas(CasWorker::Ownership, cas_acquisition_outcome(outcome));
+        record_cas(CasWorker::Ownership, acquisition_metric(outcome));
     }
 
     fn record_fence_refusal(refusal: FenceRefusal) {
@@ -315,6 +314,17 @@ impl OwnershipSession for GuardedSession {
             FenceRefusal::AgentOwner => InterruptBindReject::AgentOwner,
         }
         .record();
+    }
+}
+
+// formal: no decision — Name the same acquisition outcome in the metric of this program.
+fn acquisition_metric(outcome: AcquisitionCasOutcome) -> CasOutcome {
+    match outcome {
+        AcquisitionCasOutcome::Applied => CasOutcome::Applied,
+        AcquisitionCasOutcome::StaleFence => CasOutcome::StaleFence,
+        AcquisitionCasOutcome::WriteConflict => CasOutcome::WriteConflict,
+        AcquisitionCasOutcome::Unknown => CasOutcome::Unknown,
+        AcquisitionCasOutcome::Other => CasOutcome::Other,
     }
 }
 

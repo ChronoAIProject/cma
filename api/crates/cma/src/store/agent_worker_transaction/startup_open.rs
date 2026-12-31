@@ -2,9 +2,6 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, QuiescenceProof, RollbackConfirmation,
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use cma_operation_runner::fenced_timeout::{
-    startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
-};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill, TypedFailure};
 use layer3_adapter::wire::v4::OpenAgentCompletePayload;
@@ -73,18 +70,21 @@ pub(crate) struct StartupWorktreeRefusal {
 }
 
 impl StartupWorktreeRefusal {
-    // formal: core — Check the StartAgent rollback scope before deriving its original Open key, then validate the stored evidence. | fenced_timeout::driver::startup_worktree_rollback_evidence
     pub(crate) fn matches(&self, context: &OperationContext) -> bool {
-        if !startup_worktree_rollback_scope(context.lease.op_kind, context.lease.phase) {
-            return false;
-        }
-        let open_key = context.keys().supervisor_operation_key("open_agent_complete");
-        startup_worktree_rollback_evidence(
-            open_key.as_str(),
-            &self.effect_key,
-            &self.request_sha256,
-            &self.detail,
-        )
+        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+        context.lease.op_kind == MajorOpKind::StartAgent
+            && context.lease.phase == OpExecPhase::FencingRollback
+            && self.effect_key
+                == context
+                    .keys()
+                    .supervisor_operation_key("open_agent_complete")
+                    .as_str()
+            && self.request_sha256.len() == 64
+            && self
+                .request_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            && !self.detail.is_empty()
     }
 
     pub(crate) fn failure(&self) -> TypedFailure {

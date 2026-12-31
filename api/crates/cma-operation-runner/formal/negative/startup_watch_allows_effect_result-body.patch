@@ -1,7 +1,0 @@
---- a/src/fenced_timeout.rs
-+++ b/src/fenced_timeout.rs
-@@ -293,3 +293,3 @@
- pub fn startup_watch_allows_effect<S>(stopped: Option<S>, live: bool) -> bool {
--    stopped.is_none() && live
-+    stopped.is_some() && live
- }

@@ -6,7 +6,6 @@ use crate::store::sandbox_mongo::{
     commit_transaction, read_record, record_bson, start_transaction, CommitOutcome,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_gateway::binding_store::{preparation_matches_binding, preparation_parent_documents};
 use layer2_core::sandbox::binding::{
     BindingPreparationIntent, BindingPreparationReceipt, ProvidedCredential,
 };
@@ -130,7 +129,11 @@ impl MongoBindingCredentials {
             .transpose()
             .map_err(unavailable)?
             .ok_or_else(conflict)?;
-        if !preparation_matches_binding(&binding, intent) {
+        if binding.owner != intent.owner
+            || binding.manager != intent.manager
+            || binding.generation != intent.generation
+            || binding.revision != intent.binding_revision
+        {
             return Err(conflict());
         }
         self.fence(&binding, session).await?;
@@ -177,14 +180,22 @@ impl MongoBindingCredentials {
                 Bson::Int64(DOCUMENT_SCHEMA_VERSION),
             ),
         ] {
-            let (filter, update) =
-                preparation_parent_documents(id, revision, version).map_err(unavailable)?;
             let changed = collection
-                .update_one(filter, update)
+                .update_one(
+                    doc! {
+                        "_id":id, "revision":integer(revision).map_err(unavailable)?,
+                        "document_schema_version":version,
+                        "channel_reuse_cleanup_execution":{"$exists":false},
+                        "owned_workspace_cleanup_admission_v1":{"$exists":false},
+                    },
+                    doc! {"$inc":{"binding_preparation_fence":1_i64}},
+                )
                 .session(&mut *session)
                 .await
                 .map_err(unavailable)?;
-            require_single_binding_match(changed.matched_count).map_err(|_| conflict())?;
+            if changed.matched_count != 1 {
+                return Err(conflict());
+            }
         }
         self.require_terminal_children(&binding, &sandbox_row, session)
             .await?;

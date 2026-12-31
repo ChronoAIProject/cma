@@ -21,6 +21,7 @@ use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
+use serde::{de::DeserializeOwned, Serialize};
 use std::sync::Arc;
 
 use super::super::sandbox_mongo::{

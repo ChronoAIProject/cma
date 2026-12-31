@@ -13,24 +13,25 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use cma_sandbox_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
-use cma_types::{
-    resource_access::CredentialSource, rfc3339_at, BrokerHandoffState, Caller, ServiceId, SubjectId,
+use layer1_public::{
+    rest::{SubscriptionKeyStore, SubscriptionSignIn},
+    DelegatedCredential,
 };
 use layer2_core::{
+    resource_access::CredentialSource,
     sandbox::SubscriptionDecision,
-    trigger_domain::{ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState},
+    trigger_domain::{
+        BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
+    },
+    Caller, ServiceId, SubjectId,
 };
+use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
-use cma_auth::{
-    auth::{service_authorization, AuthState},
-    SecretValue,
-};
+use cma_auth::auth::{service_authorization, AuthState};
 
 use super::{
-    subscription_sign_in::{SubscriptionKeyStore, SubscriptionSignIn},
     targets::{ConnectionTarget, ConnectionTargets},
     CodexSubscriptions,
 };
@@ -295,7 +296,7 @@ impl BrowserConnections {
                     .map(|row| row.state == ServiceRequirementState::Satisfied)
                     .collect::<Vec<_>>(),
             ),
-            checked_at: rfc3339_at(SystemTime::now()),
+            checked_at: layer2_core::now_rfc3339(),
             services: rows,
             active_state,
             service_authorization_recovery: None,
@@ -373,7 +374,7 @@ impl BrowserConnections {
             }
             HandoffPlan::Manual { url, seconds } => (
                 url,
-                rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
+                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
                 None,
             ),
         };
@@ -398,7 +399,7 @@ pub struct ConsentCaller {
     pub credential_source: CredentialSource,
     pub session_owner: Option<SubjectId>,
     /// The browser's own sign-in. The owner review reads live grants with it.
-    pub credential: Option<SecretValue>,
+    pub credential: Option<DelegatedCredential>,
 }
 
 // formal: no decision — Mount the existing handlers on their paths and install the supplied state and auth.

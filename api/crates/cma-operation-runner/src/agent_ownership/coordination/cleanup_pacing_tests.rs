@@ -2,7 +2,7 @@ use super::*;
 use crate::agent_ownership::coordination::{
     test_support::MemoryOwnershipStore, Member, OwnershipStore, PROTOCOL_VERSION,
 };
-use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -36,7 +36,7 @@ impl ReceiverRevocation for Receiver {
     fn identity(&self) -> String {
         self.id.into()
     }
-    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         if self.blocked.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
@@ -44,7 +44,7 @@ impl ReceiverRevocation for Receiver {
         if self.ack.load(Ordering::Relaxed) {
             Ok(())
         } else {
-            Err(cma_sandbox_adapter::AdapterError::Unavailable(
+            Err(layer3_adapter::AdapterError::Unavailable(
                 "synthetic receiver refusal".into(),
             ))
         }

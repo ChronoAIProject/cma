@@ -1,6 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -880,3 +880,2 @@
-     completed
--        && member_epoch.get() == operation_epoch.get()
-         && match stored {

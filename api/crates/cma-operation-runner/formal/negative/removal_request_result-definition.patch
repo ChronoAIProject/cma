@@ -1,7 +1,0 @@
---- a/src/removal_spec.rs
-+++ b/src/removal_spec.rs
-@@ -7,3 +7,3 @@
- ) -> bool {
--    allowed <==> (status, kind) == (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace)
-+    status is Removing ==> (allowed <==> kind is RemoveWorkspace)
- }

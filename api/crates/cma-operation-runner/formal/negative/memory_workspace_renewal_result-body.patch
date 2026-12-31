@@ -1,5 +1,0 @@
---- a/src/workspace/renewal.rs
-+++ b/src/workspace/renewal.rs
-@@ -39,1 +39,1 @@
--        (None, None) => MemoryWorkspaceRenewal::Ordinary,
-+        (None, None) => MemoryWorkspaceRenewal::Refused,

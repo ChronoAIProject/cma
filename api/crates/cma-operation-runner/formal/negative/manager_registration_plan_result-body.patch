@@ -1,7 +1,0 @@
---- a/src/configuration.rs
-+++ b/src/configuration.rs
-@@ -23,3 +23,3 @@
-         contains_failures,
--        enable_legacy_receiver_containment: receiver_only && !contains_failures,
-+        enable_legacy_receiver_containment: receiver_only,
-     }

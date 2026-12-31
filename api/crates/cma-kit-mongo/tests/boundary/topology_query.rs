@@ -138,19 +138,8 @@ async fn topology_query_preserves_command_and_result() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
-pub(super) async fn start_peer(
+async fn start_peer(
     replies: impl IntoIterator<Item = Document>,
-) -> (
-    SocketAddr,
-    mpsc::UnboundedReceiver<Document>,
-    tokio::task::JoinHandle<()>,
-) {
-    start_peer_with_hello(replies, Document::new()).await
-}
-
-pub(super) async fn start_peer_with_hello(
-    replies: impl IntoIterator<Item = Document>,
-    hello_fields: Document,
 ) -> (
     SocketAddr,
     mpsc::UnboundedReceiver<Document>,
@@ -166,7 +155,7 @@ pub(super) async fn start_peer_with_hello(
             tokio::select! {
                 accepted = listener.accept() => {
                     let (socket, _) = accepted.unwrap();
-                    connections.spawn(serve(socket, observed.clone(), replies.clone(), hello_fields.clone()));
+                    connections.spawn(serve(socket, observed.clone(), replies.clone()));
                 }
                 Some(result) = connections.join_next() => result.unwrap().unwrap(),
             }
@@ -239,7 +228,6 @@ async fn serve(
     mut socket: TcpStream,
     observed: mpsc::UnboundedSender<Document>,
     replies: Arc<Mutex<VecDeque<Document>>>,
-    hello_fields: Document,
 ) -> io::Result<()> {
     const OP_MSG: i32 = 2013;
     loop {
@@ -255,36 +243,19 @@ async fn serve(
         let mut body = vec![0; length as usize - header.len()];
         socket.read_exact(&mut body).await?;
         assert_eq!(body[4], 0, "expected a BSON document section");
-        let mut sections = &body[5..];
-        let mut command = Document::from_reader(&mut sections).unwrap();
-        while !sections.is_empty() {
-            assert_eq!(sections[0], 1, "expected a document sequence");
-            let length = i32::from_le_bytes(sections[1..5].try_into().unwrap()) as usize;
-            let (section, remaining) = sections[5..].split_at(length - 4);
-            let identifier = section.iter().position(|byte| *byte == 0).unwrap();
-            let key = std::str::from_utf8(&section[..identifier]).unwrap();
-            let mut documents = &section[identifier + 1..];
-            let mut sequence = Vec::new();
-            while !documents.is_empty() {
-                sequence.push(Document::from_reader(&mut documents).unwrap());
-            }
-            command.insert(key, sequence);
-            sections = remaining;
-        }
+        let command = Document::from_reader(&body[5..]).unwrap();
         let reply = if command.get_str("$db").ok() == Some("admin")
             && command
                 .keys()
                 .next()
                 .is_some_and(|name| name == "hello" || name.eq_ignore_ascii_case("ismaster"))
         {
-            let mut handshake = doc! {
+            doc! {
                 "ok": 1, "isWritablePrimary": true, "ismaster": true,
                 "minWireVersion": 0, "maxWireVersion": 25,
                 "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
                 "maxWriteBatchSize": 100_000,
-            };
-            handshake.extend(hello_fields.clone());
-            handshake
+            }
         } else {
             observed.send(command).unwrap();
             replies

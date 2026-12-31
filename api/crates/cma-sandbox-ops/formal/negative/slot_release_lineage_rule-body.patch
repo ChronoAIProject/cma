@@ -1,5 +1,0 @@
---- a/src/outbox_settlement_rules.rs
-+++ b/src/outbox_settlement_rules.rs
-@@ -73,1 +73,1 @@
--            released < admitted
-+            released <= admitted

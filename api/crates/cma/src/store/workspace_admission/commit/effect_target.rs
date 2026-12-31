@@ -2,13 +2,6 @@
 
 use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
-use cma_operation_runner::{
-    fenced_timeout::rollback_phase,
-    workspace::{
-        publication::{workspace_effect_operation, workspace_parent_identity_matches},
-        target::workspace_runtime_pin,
-    },
-};
 use layer2_core::sandbox::Agent;
 
 pub(in crate::store) fn effect_runtime_target(
@@ -19,12 +12,15 @@ pub(in crate::store) fn effect_runtime_target(
         .runtime
         .as_ref()
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let observed = workspace_runtime_pin(
-        runtime.provision_generation,
-        parent.lifecycle.runtime_generation_high_water,
-        runtime.boot_id.as_deref(),
-    )
-    .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = runtime
+        .provision_generation
+        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let boot = runtime
+        .boot_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::SandboxNotReady)?;
     let retained_home = parent
         .lifecycle
         .home
@@ -36,8 +32,8 @@ pub(in crate::store) fn effect_runtime_target(
     Ok(doc! {
         "operation": &lease.op_id,
         "runtime": &runtime.runtime_id,
-        "generation": signed(observed.generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
-        "boot": observed.boot,
+        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": boot,
         "home": retained_home,
     })
 }
@@ -68,17 +64,18 @@ pub(in crate::store) async fn pin_effect_target_outcome(
     use layer2_core::sandbox::store::WorkAuthority;
 
     WorkAuthority::current()?;
-    if !workspace_parent_identity_matches(
-        claimed.sandbox_id.as_str(),
-        claimed.owner.as_str(),
-        parent.id.as_str(),
-        parent.owner.as_str(),
-    ) {
+    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
         return Err(SandboxStoreError::Conflict);
     }
-    let kind = workspace_effect_operation(claimed.status, lease.op_kind)
-        .ok_or(SandboxStoreError::Conflict)?;
-    let status = claimed.status.name();
+    let (status, kind) = match (claimed.status, lease.op_kind) {
+        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
+            ("preparing", "create_workspace")
+        }
+        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
+            ("removing", "remove_workspace")
+        }
+        _ => return Err(SandboxStoreError::Conflict),
+    };
     let target = effect_runtime_target(lease, parent)?;
     let custody = crate::store::work_claim_authority::workspace_claim(claimed)?;
     let phase = mongodb::bson::serialize_to_bson(&lease.phase)
@@ -94,7 +91,8 @@ pub(in crate::store) async fn pin_effect_target_outcome(
         },
         parent.id.as_str(),
     )?;
-    let target_condition = if !rollback_phase(lease.phase) {
+    let target_condition = if lease.phase == layer2_core::sandbox::lifecycle::OpExecPhase::Executing
+    {
         doc! {"$or": [
             {
                 "workspace_effect_target": {"$exists": false},

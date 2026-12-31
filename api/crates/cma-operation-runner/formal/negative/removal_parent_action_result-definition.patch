@@ -1,9 +1,0 @@
---- a/src/removal_spec.rs
-+++ b/src/removal_spec.rs
-@@ -25,6 +25,3 @@
-     &&& (result is RetryPaused <==> !refusal && status is Paused && pause_retry)
--    &&& (result is RetryPausing <==> !refusal && status is Pausing && pause_retry)
-     &&& (result is AdvanceChildren <==> !refusal && status is Active)
--    &&& (result is WaitForChildren <==> !refusal && !(status is Active)
--        && !(pause_retry && (status is Paused || status is Pausing)))
- }

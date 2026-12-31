@@ -1,5 +1,0 @@
---- a/src/credential_material_rules.rs
-+++ b/src/credential_material_rules.rs
-@@ -200,1 +200,1 @@
--    !pending && next == Some(requested)
-+    next == Some(requested)

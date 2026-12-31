@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -168,4 +168,4 @@
- ) -> bool {
--    &&& (result == Ok(Confirmed::Applied(())) <==>
--        observed == (StartupOwnerWrite::Written { authority_current: true }))
-+    &&& (result == Ok(Confirmed::Applied(())) ==>
-+        observed is Written)
-     &&& (result == Ok(Confirmed::Superseded) <==>

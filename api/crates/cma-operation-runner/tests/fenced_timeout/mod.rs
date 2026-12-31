@@ -1,166 +1,6 @@
 use cma_operation_runner::fenced_timeout::*;
 
 mod driver;
-mod image_recovery;
-mod prepared_create;
-mod retained_pause;
-mod retained_revive;
-mod startup_open_ready;
-
-#[test]
-fn agent_reply_must_name_the_exact_pinned_fence() {
-    use cma_runtime_wire::fenced::FencedReceipt;
-
-    let target = QuiescenceTarget::AgentSlot {
-        runtime_id: "runtime".into(),
-        boot_id: "boot".into(),
-        slot: "agent".into(),
-        authority_fence: 9,
-    };
-    for (fence, expected) in [(8, None), (9, Some("agent")), (10, None), (u64::MAX, None)] {
-        let reply = FencedReceipt::<_, ()>::new(fence, ());
-        assert_eq!(agent_reply_slot(&target, reply.reply_evidence()), expected);
-    }
-    let other = QuiescenceTarget::RetainedRuntime {
-        runtime_id: "runtime".into(),
-        boot_id: "boot".into(),
-        home_identity: "home".into(),
-    };
-    let reply = FencedReceipt::<_, ()>::new(9, ());
-    assert_eq!(agent_reply_slot(&other, reply.reply_evidence()), None);
-}
-
-#[test]
-fn purge_reply_must_acknowledge_the_dispatched_fence() {
-    use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
-
-    let request = FencedRequest::<_, (), ()>::new(9, "purge");
-    for (fence, matches) in [(8, false), (9, true), (10, false), (u64::MAX, false)] {
-        let reply = FencedReceipt::<_, ()>::new(fence, "receipt");
-        assert_eq!(
-            reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence()),
-            matches,
-        );
-    }
-}
-
-#[test]
-fn startup_notice_reply_requires_the_dispatched_open_key_and_fence() {
-    use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
-    use cma_runtime_wire::wire::v4::{
-        OpenAgentSignInNotice, ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt,
-    };
-    use cma_runtime_wire::AgentSlot;
-
-    let request = FencedRequest::<_, (), ()>::new(
-        9,
-        ReadOpenAgentNoticePayload {
-            rt_op_id: "open".into(),
-            slot: AgentSlot::new("agent"),
-        },
-    );
-    for (fence, key, valid) in [
-        (8, "open", false),
-        (9, "open", true),
-        (10, "open", false),
-        (9, "foreign", false),
-    ] {
-        let reply = FencedReceipt::<_, ()>::new(
-            fence,
-            ReadOpenAgentNoticeReceipt {
-                rt_op_id: key.into(),
-                notice: None,
-            },
-        );
-        assert_eq!(
-            startup_notice_reply_matches(request.request_identity(), reply.reply_evidence()),
-            valid
-        );
-    }
-    let exact = FencedReceipt::<_, ()>::new(
-        9,
-        ReadOpenAgentNoticeReceipt {
-            rt_op_id: "open".into(),
-            notice: Some(OpenAgentSignInNotice {
-                url: "https://login.example.test/device".into(),
-                code: None,
-                message: None,
-            }),
-        },
-    );
-    assert!(startup_notice_reply_matches(
-        request.request_identity(),
-        exact.reply_evidence()
-    ));
-}
-
-#[test]
-fn startup_custody_plan_distinguishes_new_and_resumed_rollback() {
-    use cma_sandbox_domain::lease::OpExecPhase;
-
-    assert_eq!(
-        startup_custody_plan(OpExecPhase::Executing),
-        StartupCustodyPlan {
-            read: StartupCustodyRead::Recovery,
-            reject_missing_lineage: true,
-            refresh_watch_on_rollback: true,
-        },
-    );
-    assert_eq!(
-        startup_custody_plan(OpExecPhase::FencingRollback),
-        StartupCustodyPlan {
-            read: StartupCustodyRead::ConfirmedRollback,
-            reject_missing_lineage: false,
-            refresh_watch_on_rollback: false,
-        },
-    );
-}
-
-#[test]
-fn startup_custody_only_rejects_missing_execution_lineage() {
-    use cma_sandbox_domain::lease::OpExecPhase;
-
-    let lease = String::from("original startup lease");
-    for (phase, missing) in [
-        (OpExecPhase::Executing, StartupCustodyDisposition::CheckMissingLineage),
-        (OpExecPhase::FencingRollback, StartupCustodyDisposition::StaleFence),
-    ] {
-        assert_eq!(
-            startup_custody_disposition(phase, Some(&lease)),
-            StartupCustodyDisposition::Track(&lease),
-        );
-        assert_eq!(startup_custody_disposition(phase, None::<&String>), missing);
-    }
-    assert_eq!(startup_lineage_rejection_outcome(false), Outcome::StaleFence);
-    assert_eq!(startup_lineage_rejection_outcome(true), Outcome::Published);
-}
-
-#[test]
-fn startup_rollback_requires_a_successfully_tracked_watch() {
-    let watch = String::from("original rollback watch");
-    assert_eq!(startup_rollback_watch(Some(Ok::<_, &str>(watch.clone()))), Ok(watch));
-    assert_eq!(startup_rollback_watch::<String, &str>(None), Err(Outcome::StaleFence));
-    assert_eq!(
-        startup_rollback_watch(Some(Err::<String, _>("watch registration refused"))),
-        Err(Outcome::StaleFence),
-    );
-}
-
-#[test]
-fn startup_watch_uses_rollback_and_respects_stop() {
-    let executing = String::from("executing watch");
-    let rollback = String::from("rollback watch");
-    assert!(std::ptr::eq(startup_active_watch(&executing, None), &executing));
-    assert!(std::ptr::eq(
-        startup_active_watch(&executing, Some(&rollback)),
-        &rollback,
-    ));
-    assert!(startup_watch_allows_effect(None::<Outcome>, true));
-    assert!(!startup_watch_allows_effect(None::<Outcome>, false));
-    for live in [true, false] {
-        assert!(!startup_watch_allows_effect(Some(Outcome::StaleFence), live));
-    }
-}
 
 #[test]
 fn start_agent_deadline_reserves_inline_rollback() {
@@ -267,16 +107,6 @@ fn retry_time_stays_on_the_original_wall_clock() {
     assert_eq!(retry_timestamp(50, 0, 15, 60), 35);
     assert_eq!(retry_timestamp(i64::MAX - 1, 10, 3, i64::MAX), i64::MAX - 3);
     assert_eq!(retry_timestamp(i64::MIN + 1, 0, 10, i64::MAX), i64::MIN);
-}
-
-#[test]
-fn wall_time_caps_the_span_before_advancing() {
-    assert_eq!(advance_wall_time_ms(i64::MIN, 0), i64::MIN);
-    assert_eq!(advance_wall_time_ms(-75, 76), 1);
-    assert_eq!(advance_wall_time_ms(51, 20), 71);
-    assert_eq!(advance_wall_time_ms(i64::MIN, u128::MAX), -1);
-    assert_eq!(advance_wall_time_ms(i64::MIN, i64::MAX as u128), -1);
-    assert_eq!(advance_wall_time_ms(i64::MAX - 1, 2), i64::MAX);
 }
 
 #[test]
@@ -603,3 +433,6 @@ fn operation_context_preserves_identity_custody_and_target_encoding() {
     assert_eq!(agent.rollback_resource(), RollbackResource::Agent);
     assert!(!agent.renews_receiver_operation(&child));
 }
+
+mod retained_pause;
+mod retained_revive;

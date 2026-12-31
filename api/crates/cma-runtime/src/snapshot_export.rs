@@ -5,10 +5,9 @@ use crate::failure::Result;
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
 use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotExportConversation, HomeSnapshotExportReceipt, RuntimeSnapshotExportInput,
-    SnapshotExportInputError, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+    HomeSnapshotExportConversation, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
-use layer3_adapter::decode_snapshot_export_input;
+use layer3_adapter::{HomeSnapshotExportReceipt, HomeSnapshotExportRequest};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -24,9 +23,11 @@ pub(crate) async fn run(arguments: &[std::ffi::OsString]) -> Result<()> {
     }
     let request_path = PathBuf::from(&arguments[0]);
     let output = PathBuf::from(&arguments[1]);
-    let record = io::read_projected(&request_path)?
+    let request: HomeSnapshotExportRequest = io::read_projected(&request_path)?
         .ok_or_else(|| invalid("snapshot export request is missing"))?;
-    let request = decode_request(&record)?;
+    request
+        .validate()
+        .map_err(|_| invalid("snapshot export request is invalid"))?;
     let config = source_config(&request)?;
     let source = ReadOnlySource::open(config, &output)?;
     let receipt = tokio::task::spawn_blocking(move || export(&source, &request, &output))
@@ -40,26 +41,20 @@ pub(crate) async fn run(arguments: &[std::ffi::OsString]) -> Result<()> {
     Ok(())
 }
 
-// formal: blocked — Map provider decoding and validation failures to the existing snapshot export errors. | Serde and native Home authority | The provider codec validates the request before returning the neutral projection. | snapshot_export::tests::export_uses_one_fixed_tree_and_the_admitted_conversation
-fn decode_request(record: &[u8]) -> Result<RuntimeSnapshotExportInput> {
-    decode_snapshot_export_input(record).map_err(|error| match error {
-        SnapshotExportInputError::MalformedRecord => invalid("export record is malformed"),
-        SnapshotExportInputError::InvalidRequest => invalid("snapshot export request is invalid"),
-        SnapshotExportInputError::InvalidHomeIdentity => {
-            invalid("snapshot home identity is invalid")
-        }
-        SnapshotExportInputError::UnencodableRecord => invalid("export record cannot be encoded"),
-    })
-}
-
-fn source_config(request: &RuntimeSnapshotExportInput) -> Result<RuntimeConfig> {
-    let sandbox_id = &request.sandbox_id;
+fn source_config(request: &HomeSnapshotExportRequest) -> Result<RuntimeConfig> {
+    let sandbox_id = &request.snapshot.home.request.sandbox_id;
     crate::paths::safe_component(sandbox_id, "snapshot sandbox id")?;
     Ok(RuntimeConfig {
         bind: "127.0.0.1:0".parse().expect("literal loopback address"),
         sandbox_id: sandbox_id.clone(),
         generation: request.runtime_generation,
-        home_identity: Some(request.home_identity.clone()),
+        home_identity: Some(
+            request
+                .snapshot
+                .home
+                .identity()
+                .map_err(|_| invalid("snapshot home identity is invalid"))?,
+        ),
         home: PathBuf::from("/home/cma"),
         state_root: PathBuf::from("/var/lib/cma-runtime").join(sandbox_id),
         // Hosted persistent homes place TMPDIR on the same disk as home and
@@ -101,10 +96,18 @@ impl ReadOnlySource {
         Ok(Self { config })
     }
 
-    fn verify(&self, request: &RuntimeSnapshotExportInput) -> Result<()> {
-        if self.config.sandbox_id != request.sandbox_id
+    fn verify(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
+        if self.config.sandbox_id != request.snapshot.home.request.sandbox_id
             || self.config.generation != request.runtime_generation
-            || self.config.home_identity.as_deref() != Some(request.home_identity.as_str())
+            || self.config.home_identity.as_deref()
+                != Some(
+                    request
+                        .snapshot
+                        .home
+                        .identity()
+                        .map_err(|_| invalid("snapshot home identity is invalid"))?
+                        .as_str(),
+                )
         {
             return Err(invalid("snapshot export source does not match its request"));
         }
@@ -119,11 +122,14 @@ impl ReadOnlySource {
 
 fn export(
     source: &ReadOnlySource,
-    request: &RuntimeSnapshotExportInput,
+    request: &HomeSnapshotExportRequest,
     output: &Path,
 ) -> Result<HomeSnapshotExportReceipt> {
+    request
+        .validate()
+        .map_err(|_| invalid("snapshot export request is invalid"))?;
     source.verify(request)?;
-    io::publish_export_request(&output.join("export-request.json"), &request.request_record)?;
+    io::publish(&output.join("export-request.json"), request)?;
     let receipt_path = output.join("export.json");
     if let Some(receipt) = io::read::<HomeSnapshotExportReceipt>(&receipt_path)? {
         receipt
@@ -150,9 +156,11 @@ fn export(
     let archive = crate::checkpoint_archive::seal(&source.config.home, output, &exclusions)?;
     source.verify(request)?;
     let receipt = HomeSnapshotExportReceipt {
-        request_sha256: request.request_sha256.clone(),
+        request_sha256: request
+            .computed_sha256()
+            .map_err(|_| invalid("snapshot export request is invalid"))?,
         checkpoint: CheckpointReceipt {
-            epoch: request.snapshot_epoch,
+            epoch: request.snapshot.epoch,
             object_reference: archive.reference,
             sha256: archive.sha256,
             writers: WriterState::Resumed,

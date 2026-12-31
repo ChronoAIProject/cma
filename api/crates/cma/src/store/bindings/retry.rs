@@ -7,9 +7,10 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::CoreError;
 
+mod error;
 mod transaction;
-pub(in crate::store) use cma_gateway::binding_store::BindingTransactionError;
-use cma_gateway::binding_store::{binding_recovery_conflict as conflict, RecoveryParents};
+pub(in crate::store) use error::BindingTransactionError;
+use transaction::RecoveryParents;
 
 impl MongoBindingCredentials {
     pub(super) async fn retry_recovered(
@@ -73,6 +74,9 @@ fn known_abort(error: &mongodb::error::Error) -> bool {
     is_transient(error) && !error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT)
 }
 
+fn conflict() -> CoreError {
+    CoreError::InvalidState("binding recovery authority changed or is busy".into())
+}
 fn unavailable(_: impl std::fmt::Display) -> CoreError {
     CoreError::RuntimeUnavailable("binding recovery admission unavailable".into())
 }

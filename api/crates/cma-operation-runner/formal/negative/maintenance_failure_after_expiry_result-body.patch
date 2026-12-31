@@ -1,7 +1,0 @@
---- a/src/receiver_maintenance.rs
-+++ b/src/receiver_maintenance.rs
-@@ -125,3 +125,3 @@
-     if expired && matches!(error, OwnershipError::Unavailable(_)) {
--        OwnershipError::Stale
-+        error
-     } else {

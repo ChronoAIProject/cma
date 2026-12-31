@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -144,3 +144,3 @@
-         StartupOpenOrigin::NotExecuting => lease.phase is FencingRollback,
--        StartupOpenOrigin::Corrupt => lease.phase is Executing && (lease.origin == 0 || lease.fence < lease.origin),
-+        StartupOpenOrigin::Corrupt => lease.phase is Executing && (lease.origin == 0 || lease.fence <= lease.origin),
-         StartupOpenOrigin::Use(origin) => lease.phase is Executing && 0 < origin <= lease.fence && origin == lease.origin,

@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -59,3 +59,3 @@
-         SandboxStatus::Retired => RemovalParentAction::Conflict,
--        SandboxStatus::Paused if may_retry_pause => RemovalParentAction::RetryPaused,
-+        SandboxStatus::Paused if may_retry_pause => RemovalParentAction::AdvanceChildren,
-         SandboxStatus::Pausing if may_retry_pause => RemovalParentAction::RetryPausing,

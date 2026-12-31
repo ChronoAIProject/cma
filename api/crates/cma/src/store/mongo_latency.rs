@@ -10,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cma_kit_mongo::diagnostics::{record_pool_latency, PoolLatencySample as Sample};
 use mongodb::{
     event::{cmap::CmapEvent, EventHandler},
     options::ClientOptions,
@@ -24,6 +23,7 @@ const LABELS: [&str; 4] = [
     "connection_in_use",
 ];
 const MAX_TRACKED_CONNECTIONS: usize = 4096;
+const LIMITS_US: [u64; 6] = [1_000, 5_000, 25_000, 100_000, 250_000, 1_000_000];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PoolConnection {
@@ -40,6 +40,15 @@ impl PoolConnection {
             id,
         }
     }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Sample {
+    count: u64,
+    failures: u64,
+    total_us: u64,
+    max_us: u64,
+    buckets: [u64; 7],
 }
 
 struct Window {
@@ -67,7 +76,14 @@ impl Window {
     }
 
     fn record(&mut self, index: usize, duration: Duration, failed: bool) {
-        record_pool_latency(&mut self.samples[index], duration.as_micros(), failed);
+        let elapsed = u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
+        let sample = &mut self.samples[index];
+        sample.count = sample.count.saturating_add(1);
+        sample.failures = sample.failures.saturating_add(u64::from(failed));
+        sample.total_us = sample.total_us.saturating_add(elapsed);
+        sample.max_us = sample.max_us.max(elapsed);
+        let bucket = LIMITS_US.partition_point(|limit| elapsed > *limit);
+        sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
     }
 }
 
@@ -79,18 +95,23 @@ impl Observer {
         let now = Instant::now();
         let (pool_state, overflowed, tracked, completed) = {
             let mut window = self.0.lock().unwrap_or_else(|error| error.into_inner());
-            let (pool_state, track) = cma_kit_mongo::diagnostics::checkout_admission(
-                window.tracking_incomplete,
-                window.checked_out.len(),
-                MAX_TRACKED_CONNECTIONS,
-                window
-                    .server_in_use
-                    .get(&connection.server)
-                    .copied()
-                    .unwrap_or(0),
-                self.2,
-            );
-            let overflowed = if track {
+            let pool_state = if window.tracking_incomplete
+                || window.checked_out.len() >= MAX_TRACKED_CONNECTIONS
+            {
+                "unknown"
+            } else if window
+                .server_in_use
+                .get(&connection.server)
+                .copied()
+                .unwrap_or(0)
+                + 1
+                >= self.2 as usize
+            {
+                "at_limit"
+            } else {
+                "below_limit"
+            };
+            let overflowed = if window.checked_out.len() < MAX_TRACKED_CONNECTIONS {
                 if window.checked_out.insert(connection, now).is_none() {
                     *window.server_in_use.entry(connection.server).or_default() += 1;
                 }
@@ -282,7 +303,13 @@ fn record_event(observer: &Observer, event: CmapEvent) {
     }
 }
 
-pub(super) use cma_kit_mongo::diagnostics::connection_key;
+// Driver IDs are only unique within a server's pool. Keep a bounded, ephemeral
+// fingerprint for pairing; neither the address nor the fingerprint is logged.
+pub(super) fn connection_key(address: &mongodb::options::ServerAddress, id: u32) -> u64 {
+    let mut hash = DefaultHasher::new();
+    (address, id).hash(&mut hash);
+    hash.finish()
+}
 
 #[cfg(test)]
 #[path = "mongo_latency_tests.rs"]

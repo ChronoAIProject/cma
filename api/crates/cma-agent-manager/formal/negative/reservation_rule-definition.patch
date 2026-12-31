@@ -1,5 +1,0 @@
---- a/src/background_reservation_spec.rs
-+++ b/src/background_reservation_spec.rs
-@@ -11,1 +11,1 @@
--        None => !fits,
-+        None => true,

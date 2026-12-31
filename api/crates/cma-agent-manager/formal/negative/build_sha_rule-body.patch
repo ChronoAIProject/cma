@@ -1,5 +1,0 @@
---- a/src/build_stamp_decision.rs
-+++ b/src/build_stamp_decision.rs
-@@ -40,1 +40,1 @@
--    nonzero
-+    !nonzero

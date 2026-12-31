@@ -1,15 +1,10 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
-use cma_operation_runner::fenced_timeout::{
-    startup_agent_slot, startup_deadline_guard, startup_purge_custody, startup_purge_reservation,
-    startup_readback_confirmation, StartupDeadlineGuard,
-    StartupAgentSlot, StartupLeaseTiming as StartupTiming, StartupPurgeCustody, StartupPurgeReservation,
-};
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{
-    confirmed_transition, Confirmed, ExecError, OperationContext, QuiescenceAuthority,
-    QuiescenceEvidence,
-    QuiescenceProof, RollbackCause, TimeoutPersistence,
+    Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
+    QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutPersistence,
+    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::startup_open::{
@@ -19,8 +14,6 @@ use crate::store::startup_open::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
-use cma_operation_runner::fenced_timeout::reply_acknowledges_request_fence;
-use cma_operation_runner::receiver::{startup_purge_fence_is_newer, startup_retained_checkout_pin};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -97,7 +90,7 @@ pub(in crate::sandbox) trait AgentStartupPersistence: Send + Sync {
 
 #[async_trait::async_trait]
 pub(in crate::sandbox) trait StartupAttemptPersistence:
-    TimeoutPersistence<Error = SandboxStoreError>
+    TimeoutPersistence
 {
     async fn read_worktree_refusal(
         &self,
@@ -257,23 +250,29 @@ pub(in crate::sandbox) struct StartupOpenMaterial {
     pub(in crate::sandbox) payload: Option<OpenAgentCompletePayload>,
 }
 
-// formal: blocked — Encode startup_deadline_guard against MongoDB server time with the driver document macros. | fenced_timeout::driver::startup_deadline_guard_preserves_the_three_timing_modes
-fn startup_clock_filter(timing: StartupTiming) -> Document {
-    let now = doc! {"$toLong": "$$NOW"};
-    let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
-    match startup_deadline_guard(timing) {
-        Some(StartupDeadlineGuard::BeforeDeadline) => {
-            clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]});
+#[derive(Clone, Copy)]
+pub(in crate::sandbox) enum StartupTiming {
+    Executing,
+    ExecutionExpired,
+    RollingBack,
+}
+
+impl StartupTiming {
+    pub(in crate::sandbox) fn clock_filter(self) -> Document {
+        let now = doc! {"$toLong": "$$NOW"};
+        let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
+        match self {
+            Self::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
+            Self::ExecutionExpired => clock.push(doc! {
+                "$gte": [
+                    &now,
+                    {"$subtract": ["$op_lease.deadline_at_ms", START_AGENT_ROLLBACK_HEADROOM_MS]}
+                ]
+            }),
+            Self::RollingBack => {}
         }
-        Some(StartupDeadlineGuard::AtOrAfter { headroom_ms }) => clock.push(doc! {
-            "$gte": [
-                &now,
-                {"$subtract": ["$op_lease.deadline_at_ms", headroom_ms]}
-            ]
-        }),
-        None => {}
+        doc! {"$expr": {"$and": clock}}
     }
-    doc! {"$expr": {"$and": clock}}
 }
 
 pub(in crate::sandbox) fn startup_origin_predicate(
@@ -323,18 +322,23 @@ fn unconfirmed_startup_write() -> SandboxStoreError {
     SandboxStoreError::Unavailable("Agent startup write outcome is unconfirmed".into())
 }
 
-// formal: core — Classify the exact snapshot commit and sampled scope before mapping an unconfirmed read to the Store error. | fenced_timeout::driver::startup_readback_confirmation
 pub(in crate::sandbox) fn confirm_startup_readback<T>(
     commit: CommitResolution<mongodb::error::Error>,
     scope_is_current: bool,
     value: T,
 ) -> Result<Confirmed<T>, SandboxStoreError> {
-    // An unsuccessful readback leaves the original write outcome uncertain.
-    startup_readback_confirmation(commit, scope_is_current, value).ok_or_else(unconfirmed_startup_write)
+    match commit {
+        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(value)),
+        CommitResolution::Committed => Ok(Confirmed::Superseded),
+        // A failed readback cannot prove that the original write aborted,
+        // even when the readback itself is safe to retry.
+        CommitResolution::Retry(_) | CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
+            Err(unconfirmed_startup_write())
+        }
+    }
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Read the reserved Purge and apply startup_purge_fence_is_newer and the provenance rule. After the guarded send, apply startup_retained_checkout_pin to the parsed legacy adapter refusal.
     pub(super) async fn purge(
         &self,
         worker: &AgentWorker,
@@ -342,18 +346,25 @@ impl AgentOperationClaim {
         rollback: &OperationContext,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Confirmed<StartupRollbackProof>>, ExecError> {
-        let StartupAgentSlot { slot, authority_fence, .. } =
-            startup_agent_slot(&rollback.quiescence_target).ok_or(ExecError::MismatchedProof)?;
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } = &rollback.quiescence_target
+        else {
+            return Err(ExecError::MismatchedProof);
+        };
         if !scope_is_current() {
             return Ok(Some(Confirmed::Superseded));
         }
-        let reserved = persistence.reserve_purge(rollback).await?;
-        let plan = match startup_purge_reservation(reserved, scope_is_current()) {
-            StartupPurgeReservation::Wait => return Ok(None),
-            StartupPurgeReservation::Use(plan) => plan,
-            StartupPurgeReservation::Superseded => return Ok(Some(Confirmed::Superseded)),
+        let plan = persistence.reserve_purge(rollback).await?;
+        if !scope_is_current() {
+            return Ok(Some(Confirmed::Superseded));
+        }
+        let Some(plan) = plan else {
+            return Ok(None);
         };
-        if !startup_purge_fence_is_newer(authority_fence, plan.authority_fence)
+        if plan.authority_fence <= *authority_fence
             || !self.matches_provenance(&plan.provenance, plan.authority_fence)
         {
             return Err(ExecError::MismatchedProof);
@@ -381,16 +392,11 @@ impl AgentOperationClaim {
             .store
             .startup_recovery_custody(&startup)
             .await?;
-        let mut decision = startup_purge_custody(&custody, None);
-        loop {
-            match decision {
-                StartupPurgeCustody::StaleFence => return Ok(Some(Confirmed::StaleFence)),
-                StartupPurgeCustody::Superseded => return Ok(Some(Confirmed::Superseded)),
-                StartupPurgeCustody::Send => break,
-                StartupPurgeCustody::ReadScope => {
-                    decision = startup_purge_custody(&custody, Some(scope_is_current()));
-                }
-            }
+        if custody.is_none() {
+            return Ok(Some(Confirmed::StaleFence));
+        }
+        if !scope_is_current() {
+            return Ok(Some(Confirmed::Superseded));
         }
         let reply = match worker
             .dependencies
@@ -409,12 +415,10 @@ impl AgentOperationClaim {
                 let effect_key = rollback
                     .keys()
                     .supervisor_operation_key("open_agent_complete");
-                let request_sha256 = startup_retained_checkout_pin(
-                    effect_key.as_str(),
-                    observed,
-                    plan.open_payload_sha256,
-                )
-                .ok_or(ExecError::MismatchedProof)?;
+                let request_sha256 = plan.open_payload_sha256.ok_or(ExecError::MismatchedProof)?;
+                if observed.0 != effect_key.as_str() || observed.1.is_empty() {
+                    return Err(ExecError::MismatchedProof);
+                }
                 return Ok(Some(Confirmed::Applied(StartupRollbackProof::Worktree(
                     StartupWorktreeRefusal {
                         effect_key: effect_key.to_string(),
@@ -426,21 +430,30 @@ impl AgentOperationClaim {
             }
             Err(error) => return Ok(purge_refusal(error)),
         };
-        Self::verify_purge_reply(rollback, &request, reply)
+        Self::verify_purge_reply(rollback, plan.authority_fence, reply)
             .map(StartupRollbackProof::Purged)
             .map(Confirmed::Applied)
             .map(Some)
     }
 
-    // formal: core — Confirm the exact dispatched reply fence and pass the actual reply key and slot to the quiescence rule. | fenced_timeout::reply_acknowledges_request_fence
     pub(in crate::sandbox) fn verify_purge_reply(
         rollback: &OperationContext,
-        request: &PurgeAgentSlotRequest,
+        dispatched_fence: u64,
         reply: PurgeAgentSlotResponse,
     ) -> Result<QuiescenceProof, ExecError> {
-        let StartupAgentSlot { runtime_id, boot_id, .. } =
-            startup_agent_slot(&rollback.quiescence_target).ok_or(ExecError::MismatchedProof)?;
-        if !reply_acknowledges_request_fence(request.request_identity(), reply.reply_evidence()) {
+        let QuiescenceTarget::AgentSlot {
+            runtime_id,
+            boot_id,
+            slot,
+            ..
+        } = &rollback.quiescence_target
+        else {
+            return Err(ExecError::MismatchedProof);
+        };
+        if reply.authority_fence != dispatched_fence
+            || reply.receipt.rt_op_id != rollback.quiescence_key().as_str()
+            || reply.receipt.slot.as_str() != slot
+        {
             return Err(ExecError::MismatchedProof);
         }
         QuiescenceProof::confirm(
@@ -452,9 +465,9 @@ impl AgentOperationClaim {
                     owner_member: rollback.lease.owner_member.clone(),
                     owner_epoch: rollback.owner_epoch,
                 },
-                runtime_id: runtime_id.to_owned(),
-                boot_id: boot_id.to_owned(),
-                slot: reply.receipt.slot.0,
+                runtime_id: runtime_id.clone(),
+                boot_id: boot_id.clone(),
+                slot: slot.clone(),
                 authority_fence: reply.authority_fence,
                 surviving_processes: 0,
             },

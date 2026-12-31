@@ -46,7 +46,7 @@ pub use renewal_batch::resolve_batch_commit;
 pub use startup::active_member;
 
 pub const MEMBERS: &str = "cma_agent_manager_members";
-pub const OWNERS: &str = "cma_agent_manager_owners";
+pub use crate::owner_observation::OWNERS;
 
 /// The ownership rows of one database. `S` is the program's guarded session.
 pub struct MongoAgentOwnership<S> {

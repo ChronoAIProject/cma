@@ -1,5 +1,3 @@
-use cma_operation_runner::receiver::startup_lease_is_successor;
-use cma_sandbox_ops::agent_worker::direct_open_rules::direct_open_hydration;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
 use layer3_adapter::{AdapterError, RuntimeOptions};
@@ -16,7 +14,6 @@ impl AgentOperationClaim {
     /// and Mongo authority proof without `pods.exec` (Layer 4 verifies exact
     /// runtime provenance on the fenced v4 `open_agent_complete` RPC) and retry
     /// once before falling back to `inspect_claimed_runtime`.
-    // formal: blocked — Use startup_lease_is_successor before Open and direct_open_hydration on the unavailable reply before awaiting hydration.
     pub(super) async fn try_direct_open(
         &self,
         worker: &AgentWorker,
@@ -41,16 +38,13 @@ impl AgentOperationClaim {
         else {
             return Ok(None);
         };
-        let takeover = startup_lease_is_successor(&self.context.lease.observe());
+        let takeover = self.context.lease.op_fence > self.context.lease.originating_fence();
         let adapter = worker.dependencies.adapter.as_ref();
         let started = tokio::time::Instant::now();
         let attempt = async {
             let reply = open_agent_once(adapter, &runtime, request, options.clone()).await;
-            let unavailable_message = match &reply {
-                Err(AdapterError::Unavailable(message)) => Some(message.as_bytes()),
-                _ => None,
-            };
-            if !direct_open_hydration(unavailable_message) {
+            if !matches!(&reply, Err(AdapterError::Unavailable(msg)) if msg.starts_with("unknown runtime "))
+            {
                 return reply;
             }
             let Some(binding) = startup.sandbox.runtime.as_ref() else {

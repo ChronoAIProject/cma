@@ -81,15 +81,14 @@ impl WorkspaceReceiverCustody for ParentCustody {
         Ok(Some(receiver))
     }
 
-    /// This fixture renews every time: these tests are about the owner that a
-    /// send presents, and a slow machine must not end the send first.
+    /// This fixture never renews: a send that reaches its renewal point ends.
     async fn renew_workspace_receiver(
         &self,
         _: &WorkScope<'_>,
         _: &RenewableSandboxReceiver,
         _: tokio::time::Instant,
     ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
-        Ok(Some(tokio::time::Instant::now() + Duration::from_secs(1)))
+        Ok(None)
     }
 }
 

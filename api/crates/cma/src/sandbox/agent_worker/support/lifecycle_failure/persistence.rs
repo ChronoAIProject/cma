@@ -1,28 +1,21 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
-use cma_operation_runner::fenced_timeout::{
-    startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase,
-    startup_open_origin, startup_read_completion, startup_retained_rollback,
-    startup_retry_admission, startup_retry_attempt, startup_retry_within_deadline, startup_rollback_admission,
-    startup_rollback_custody_refusal,
-    startup_rollback_failure_evidence, startup_rollback_lease_in_scope, startup_snapshot_action,
-    startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupReadCompletion,
-    StartupRetryAdmission, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupSnapshotAction,
-    StartupWriteCompletion,
-};
 use mongodb::bson::serialize_to_bson;
 
 use super::*;
-use crate::store::agent_worker_transaction::startup_transaction;
+use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome};
 
 impl ScopedTimeout<'_> {
     pub(super) fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
-        let phase = startup_lease_phase(timing);
+        let phase = match timing {
+            StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
+            StartupTiming::RollingBack => OpExecPhase::FencingRollback,
+        };
         let phase = serialize_to_bson(&phase)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut predicate = self.identity_filter()?;
         predicate.insert("op_lease.phase", phase);
-        predicate.extend(startup_clock_filter(timing));
+        predicate.extend(timing.clock_filter());
         Ok(predicate)
     }
 
@@ -83,13 +76,11 @@ impl ScopedTimeout<'_> {
                 .ok_or_else(unconfirmed_startup_write)
         }
         .await;
-        match startup_snapshot_action(result) {
-            StartupSnapshotAction::ConfirmReplay => self.confirm_observation(&mut session, ()).await,
-            StartupSnapshotAction::Abort(observation) => {
-                session.abort_guarded().await.map_err(write_unavailable)?;
-                observation
-            }
+        if matches!(&result, Ok(Confirmed::Replayed(()))) {
+            return self.confirm_observation(&mut session, ()).await;
         }
+        session.abort_guarded().await.map_err(write_unavailable)?;
+        result
     }
 
     pub(super) async fn confirm_observation<T>(
@@ -173,18 +164,20 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
-    // formal: core — Qualify the actual lease through startup_open_origin before cloning the pinned payload. | fenced_timeout::driver::startup_open_origin
     async fn open_material(&self) -> Result<Option<StartupOpenMaterial>, SandboxStoreError> {
-        match startup_open_origin(&self.claim.lease.observe()) {
-            StartupOpenOrigin::NotExecuting => Ok(None),
-            StartupOpenOrigin::Corrupt => Err(SandboxStoreError::Corrupt(
-                "Invalid originating Agent fence".into(),
-            )),
-            StartupOpenOrigin::Use(originating_fence) => Ok(Some(StartupOpenMaterial {
-                originating_fence,
-                payload: self.claim.startup_open_payload.clone(),
-            })),
+        if self.claim.lease.phase != OpExecPhase::Executing {
+            return Ok(None);
         }
+        let originating_fence = self.claim.lease.originating_fence();
+        if originating_fence == 0 || originating_fence > self.claim.lease.op_fence {
+            return Err(SandboxStoreError::Corrupt(
+                "Invalid originating Agent fence".into(),
+            ));
+        }
+        Ok(Some(StartupOpenMaterial {
+            originating_fence,
+            payload: self.claim.startup_open_payload.clone(),
+        }))
     }
 
     async fn pin_open_payload(
@@ -198,7 +191,6 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
-    // formal: blocked — Decode the guarded Store snapshot, then apply startup_read_completion and startup_rollback_lease_in_scope at the original scope samples. | fenced_timeout::driver::startup_rollback_lease_requires_settlement_and_current_scope
     async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
@@ -212,8 +204,7 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             |&(persistence, context), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
-                    let checked = persistence.check_typed(context, session).await?;
-                    if !startup_fence_allows_effect(checked) {
+                    if persistence.check_typed(context, session).await? != Confirmed::Applied(()) {
                         return Ok((None, false));
                     }
                     let Some(row) = persistence
@@ -232,19 +223,16 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
                     let lease: ActiveOpLease =
                         mongodb::bson::deserialize_from_document(lease.clone())
                             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-                    let lease = startup_rollback_lease_in_scope(lease, (persistence.scope_is_current)());
-                    let commit = lease.is_some();
-                    Ok((lease, commit))
+                    let commit = (persistence.scope_is_current)();
+                    Ok((commit.then_some(lease), commit))
                 })
             },
         )
         .await?;
-        match startup_read_completion(attempt) {
-            StartupReadCompletion::Settled(lease) => Ok(lease.and_then(|lease| {
-                startup_rollback_lease_in_scope(lease, (self.scope_is_current)())
-            })),
-            StartupReadCompletion::Deadline => Err(startup_transaction::deadline_error()),
-            StartupReadCompletion::DriverError(error) => {
+        match attempt {
+            Outcome::Settled(lease) => Ok(lease.filter(|_| (self.scope_is_current)())),
+            Outcome::Deadline => Err(startup_transaction::deadline_error()),
+            Outcome::Exhausted(error) | Outcome::Unknown(_, error) => {
                 Err(startup_transaction::driver_error(error))
             }
         }
@@ -274,9 +262,6 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for ScopedTimeout<'_> {
-    type Error = SandboxStoreError;
-
-    // formal: blocked — Apply startup_rollback_custody_refusal, startup_retained_rollback and startup_rollback_admission around the guarded Store read, write and scope samples. | fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,
@@ -294,9 +279,10 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             |&(persistence, context, cause), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
-                    let checked = persistence.check_typed(context, session).await?;
-                    if let Some(refusal) = startup_rollback_custody_refusal(checked) {
-                        return Ok(((refusal, None), false));
+                    match persistence.check_typed(context, session).await? {
+                        Confirmed::StaleFence => return Ok(((Confirmed::StaleFence, None), false)),
+                        Confirmed::Superseded => return Ok(((Confirmed::Superseded, None), false)),
+                        Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
                     }
                     if let Some(row) = persistence
                         .writes
@@ -311,48 +297,41 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         let previous: RollbackCause =
                             mongodb::bson::deserialize_from_bson(previous)
                                 .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-                        let (outcome, commit) =
-                            startup_retained_rollback(previous, (persistence.scope_is_current)());
+                        let commit = (persistence.scope_is_current)();
+                        let outcome = if commit {
+                            Confirmed::Applied(previous)
+                        } else {
+                            Confirmed::Superseded
+                        };
                         return Ok(((outcome, None), commit));
                     }
-                    let (cause, timing, retain_failure_evidence) = match startup_rollback_admission(cause) {
-                        StartupRollbackAdmission::Superseded => {
-                            return Ok(((Confirmed::Superseded, None), false));
-                        }
-                        StartupRollbackAdmission::Conflict => {
+                    let Some(cause) = cause else {
+                        return Ok(((Confirmed::Superseded, None), false));
+                    };
+                    let timing = match cause {
+                        RollbackCause::Deadline => StartupTiming::ExecutionExpired,
+                        RollbackCause::EffectRefused => StartupTiming::Executing,
+                        RollbackCause::CreateCredentialExpiry => {
                             return Err(SandboxStoreError::Conflict.into())
-                        }
-                        StartupRollbackAdmission::Write { cause, timing, retain_failure_evidence } => {
-                            (cause, timing, retain_failure_evidence)
                         }
                     };
                     let encoded = serialize_to_bson(&cause)
                         .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
                     let mut marker =
                         doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded};
-                    if retain_failure_evidence {
-                        let worktree = persistence.worktree_refusal.get();
-                        let skill = if worktree.is_none() {
-                            persistence.startup_skill_failure.get()
-                        } else {
-                            None
-                        };
-                        match startup_rollback_failure_evidence(worktree, skill) {
-                            StartupRollbackFailureEvidence::Worktree(refusal) => {
-                                marker.insert(
-                                    WORKTREE_REFUSAL,
-                                    serialize_to_bson(refusal)
-                                        .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
-                                );
-                            }
-                            StartupRollbackFailureEvidence::Skill(failure) => {
-                                marker.insert(
-                                    SKILL_FAILURE,
-                                    serialize_to_bson(failure)
-                                        .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
-                                );
-                            }
-                            StartupRollbackFailureEvidence::None => {}
+                    if cause == RollbackCause::EffectRefused {
+                        if let Some(refusal) = persistence.worktree_refusal.get() {
+                            marker.insert(
+                                WORKTREE_REFUSAL,
+                                serialize_to_bson(refusal)
+                                    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
+                            );
+                        } else if let Some(failure) = persistence.startup_skill_failure.get() {
+                            marker.insert(
+                                SKILL_FAILURE,
+                                serialize_to_bson(failure)
+                                    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
+                            );
                         }
                     }
                     if !(persistence.scope_is_current)() {
@@ -368,27 +347,36 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {"$set": &marker},
                     )
                     .await?;
-                    let ((confirmed, witness), commit) =
-                        startup_write_witness(confirmed_transition(transition), (cause, marker));
-                    Ok(((startup_confirm_rollback_cause(confirmed, cause), witness), commit))
+                    let confirmed =
+                        crate::sandbox::worker::fenced_timeout::confirmed_transition(transition);
+                    let commit = confirmed == Confirmed::Applied(());
+                    let mapped = match confirmed {
+                        Confirmed::Applied(()) => Confirmed::Applied(cause),
+                        Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+                        Confirmed::StaleFence => Confirmed::StaleFence,
+                        Confirmed::Superseded => Confirmed::Superseded,
+                    };
+                    Ok(((mapped, commit.then_some((cause, marker))), commit))
                 })
             },
         )
         .await?;
-        match startup_write_completion(attempt) {
-            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
-            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
-            StartupWriteCompletion::DriverError(error) => {
-                Err(startup_transaction::driver_error(error))
+        match attempt {
+            Outcome::Settled((confirmed, _)) => Ok(confirmed),
+            Outcome::Deadline => Err(startup_transaction::deadline_error()),
+            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
+            Outcome::Unknown((_, Some((cause, marker))), _) => {
+                Ok(match self.reconcile_update(context, marker).await? {
+                    Confirmed::Applied(()) => Confirmed::Applied(cause),
+                    Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+                    Confirmed::StaleFence => Confirmed::StaleFence,
+                    Confirmed::Superseded => Confirmed::Superseded,
+                })
             }
-            StartupWriteCompletion::Readback((cause, marker)) => {
-                let confirmed = self.reconcile_update(context, marker).await?;
-                Ok(startup_confirm_rollback_cause(confirmed, cause))
-            }
+            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
         }
     }
 
-    // formal: blocked — Apply startup_retry_admission and startup_retry_attempt before the guarded Store write, then startup_write_completion to its result. | fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
     async fn schedule_retry(
         &self,
         context: &OperationContext,
@@ -397,18 +385,22 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let ready_at_ms = match startup_retry_admission(
-            self.startup_hold.get().copied(), ready_at_ms,
-        ) {
-            StartupRetryAdmission::Hold(retry_not_before_ms) => {
-                return self.writes.custody.schedule_startup_hold(
-                    self.claim, context, retry_not_before_ms, self.scope_is_current,
-                ).await;
-            }
-            StartupRetryAdmission::Schedule(ready_at_ms) => ready_at_ms,
-        };
-        if !startup_retry_within_deadline(ready_at_ms, context.lease.deadline_at_ms) {
-            return Err(SandboxStoreError::InvalidTransaction("Agent retry exceeds deadline"));
+        if let Some(retry_not_before_ms) = self.startup_hold.get() {
+            return self
+                .writes
+                .custody
+                .schedule_startup_hold(
+                    self.claim,
+                    context,
+                    *retry_not_before_ms,
+                    self.scope_is_current,
+                )
+                .await;
+        }
+        if ready_at_ms > context.lease.deadline_at_ms {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "Agent retry exceeds deadline",
+            ));
         }
         let ready_at = mongodb::bson::DateTime::from_millis(ready_at_ms)
             .try_to_rfc3339_string()
@@ -423,12 +415,11 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 Box::pin(async move {
                     let session = transaction.release();
                     let checked = persistence.check_typed(context, session).await?;
-                    if !startup_fence_allows_effect(checked) {
+                    if checked != Confirmed::Applied(()) {
                         return Ok(((checked, None), false));
                     }
                     let mut filter = persistence.filter(StartupTiming::Executing)?;
-                    let attempt = startup_retry_attempt(context.attempt);
-                    filter.insert("record.work.attempts", attempt.current);
+                    filter.insert("record.work.attempts", i64::from(context.attempt));
                     if !(persistence.scope_is_current)() {
                         return Ok(((Confirmed::Superseded, None), false));
                     }
@@ -444,19 +435,20 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {
                             "$set": {"work_ready_at": ready_at, "record.work.ready_at": ready_at},
                             "$min": {"op_lease.lease_until_ms": ready_at_ms},
-                            "$inc": {"record.work.attempts": attempt.increment},
+                            "$inc": {"record.work.attempts": 1_i64},
                         },
                     )
                     .await?;
-                    let confirmed = confirmed_transition(transition);
-                    let commit = startup_fence_allows_effect(confirmed);
+                    let confirmed =
+                        crate::sandbox::worker::fenced_timeout::confirmed_transition(transition);
+                    let commit = confirmed == Confirmed::Applied(());
                     let witness = commit.then(|| {
                         doc! {
                             "op_lease.phase": "executing",
                             "op_lease.lease_until_ms": {"$lte": ready_at_ms},
                             "work_ready_at": ready_at,
                             "record.work.ready_at": ready_at,
-                            "record.work.attempts": attempt.next,
+                            "record.work.attempts": i64::from(context.attempt) + 1,
                         }
                     });
                     Ok(((confirmed, witness), commit))
@@ -464,15 +456,14 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_write_completion(attempt) {
-            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
-            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
-            StartupWriteCompletion::DriverError(error) => {
-                Err(startup_transaction::driver_error(error))
-            }
-            StartupWriteCompletion::Readback(witness) => {
+        match attempt {
+            Outcome::Settled((confirmed, _)) => Ok(confirmed),
+            Outcome::Deadline => Err(startup_transaction::deadline_error()),
+            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
+            Outcome::Unknown((_, Some(witness)), _) => {
                 self.reconcile_update(context, witness).await
             }
+            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
         }
     }
 }

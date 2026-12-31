@@ -1,7 +1,0 @@
---- a/src/receiver_maintenance_spec.rs
-+++ b/src/receiver_maintenance_spec.rs
-@@ -76,3 +76,3 @@
-     &&& (*result matches ReceiverHandoffAction::RecheckCancelled(error) ==> *observed == Err(error))
--    &&& (*result matches ReceiverHandoffAction::ReturnError(error) ==> *observed == Err(error))
-+    &&& (*result is ReturnError ==> *observed is Err)
- }

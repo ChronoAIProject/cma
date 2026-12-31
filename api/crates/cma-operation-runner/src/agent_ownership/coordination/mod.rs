@@ -37,7 +37,7 @@ pub mod qualification;
 use crate::agent_ownership::remaining_ns;
 use crate::ownership::{live_owner_lifetime, select_serving_member};
 pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
-pub use cma_sandbox_adapter::owner_protocol::OwnershipFailure;
+pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
 impl lease_operation::LeaseStore for dyn OwnershipStore {
     // formal: no decision — Ask the store for its members.
@@ -322,9 +322,12 @@ pub trait OwnershipStore: Send + Sync {
     async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
         let membership = self.membership().await?;
         membership.require_compatible()?;
-        let member_until = select_serving_member(&membership, &token.instance_id)
+        let member_until =
+            select_serving_member(&membership, &token.instance_id).ok_or(OwnershipError::Stale)?;
+        let lease = self
+            .owner(&token.agent_id)
+            .await?
             .ok_or(OwnershipError::Stale)?;
-        let lease = self.owner(&token.agent_id).await?.ok_or(OwnershipError::Stale)?;
         live_owner_lifetime(
             token.identity(),
             lease.token.identity(),

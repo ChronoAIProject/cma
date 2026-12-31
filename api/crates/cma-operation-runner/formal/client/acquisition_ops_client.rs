@@ -2,12 +2,6 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, owner_write_matched, renewed_owner_row, AcquisitionCasObservation,
     AcquisitionCasOutcome,
 };
-use cma_operation_runner::work_telemetry::{
-    admission_outcome_label, admission_setup_origin_matches, admission_setup_writer,
-    admission_write_family, cas_acquisition_outcome, terminal_clock_covers,
-    transaction_external_call_count, transaction_outcome_label, AdmissionOutcome,
-    AdmissionWriteEvent, TransactionOutcome,
-};
 
 verus! {
 
@@ -36,109 +30,6 @@ pub fn check_acquisition_cas() {
     let other = classify_acquisition_cas(AcquisitionCasObservation::Other);
     assert(other_statement is Other && uncertain is Unknown && applied is Applied
         && miss is StaleFence && other is Other);
-}
-
-pub fn check_cas_acquisition_outcome(outcome: AcquisitionCasOutcome) {
-    let uncertain = cas_acquisition_outcome(AcquisitionCasOutcome::Unknown);
-    assert(uncertain is Unknown); // checks cas_acquisition_outcome_result with check_cas_acquisition_outcome in work_telemetry::conditional_write_metrics_preserve_worker_and_driver_result
-    assert(!(uncertain is WriteConflict));
-    let conflict = cas_acquisition_outcome(AcquisitionCasOutcome::WriteConflict);
-    assert(conflict is WriteConflict);
-    let result = cas_acquisition_outcome(outcome);
-    assert(result is StaleFence <==> outcome is StaleFence);
-    assert(result is Applied <==> outcome is Applied);
-}
-
-pub fn check_transaction_outcome_label(outcome: Option<TransactionOutcome>) {
-    proof {
-        reveal_strlit("cancelled");
-        reveal_strlit("committed");
-        reveal_strlit("reconciled");
-    }
-    let dropped = transaction_outcome_label(None);
-    assert(dropped@ == "cancelled"@); // checks transaction_outcome_label_result with check_transaction_outcome_label in work_telemetry::transaction_metrics_keep_every_outcome_and_count
-    assert(dropped@ != "committed"@);
-    let readback = transaction_outcome_label(Some(TransactionOutcome::ConfirmedByReadback));
-    assert(readback@ == "reconciled"@);
-    let actual = transaction_outcome_label(outcome);
-    assert(actual@ == "committed"@ <==> outcome matches Some(TransactionOutcome::Committed));
-}
-
-pub fn check_transaction_external_call_count(count: u64) {
-    let saturated = transaction_external_call_count(u64::MAX);
-    assert(saturated == u64::MAX); // checks transaction_external_call_count_result with check_transaction_external_call_count in work_telemetry::transaction_metrics_keep_every_outcome_and_count
-    let next = transaction_external_call_count(8);
-    assert(next == 9);
-    let actual = transaction_external_call_count(count);
-    assert(count < u64::MAX ==> actual as int == count as int + 1);
-}
-
-pub fn check_admission_outcome_label(code: &'static str) {
-    proof {
-        reveal_strlit("unconfirmed");
-        reveal_strlit("confirmed");
-        reveal_strlit("existing");
-    }
-    let unavailable = admission_outcome_label(AdmissionOutcome::Unconfirmed);
-    assert(unavailable@ == "unconfirmed"@); // checks admission_outcome_label_result with check_admission_outcome_label in work_telemetry::admission_metrics_use_the_last_exact_outcome
-    let existing = admission_outcome_label(AdmissionOutcome::Existing);
-    assert(existing@ == "existing"@ && existing@ != "confirmed"@);
-    let rejected = admission_outcome_label(AdmissionOutcome::Rejected(code));
-    assert(rejected@ == code@);
-}
-
-pub fn check_terminal_clock_covers(observed_bits: u64, committed_bits: u64) {
-    let nan = terminal_clock_covers(0, 0x7ff8_0000_0000_0000);
-    assert(!nan); // checks terminal_clock_covers_result with check_terminal_clock_covers in work_telemetry::terminal_metrics_count_only_ordered_observation_delays
-    let negative_zero = terminal_clock_covers(0, 0x8000_0000_0000_0000);
-    assert(negative_zero);
-    let equal = terminal_clock_covers(0x3ff0_0000_0000_0000, 0x3ff0_0000_0000_0000);
-    assert(equal);
-    let earlier = terminal_clock_covers(0x3ff0_0000_0000_0000, 0x3fef_ffff_ffff_ffff);
-    assert(!earlier);
-    let covered = terminal_clock_covers(observed_bits, committed_bits);
-    assert(covered && committed_bits != 0x8000_0000_0000_0000 ==> observed_bits <= committed_bits);
-}
-
-pub fn check_admission_write_family(
-    from: cma_sandbox_domain::status::AgentStatus,
-    to: cma_sandbox_domain::status::AgentStatus,
-    turn: Option<u64>,
-) {
-    use cma_sandbox_domain::status::AgentStatus;
-    proof {
-        reveal_strlit("idle_usage");
-        reveal_strlit("publish_ready");
-    }
-    let in_turn = admission_write_family(AdmissionWriteEvent::Usage, Some(0));
-    assert(in_turn is None); // checks admission_write_family_result with check_admission_write_family in work_telemetry::admission_write_events_require_the_actual_turn_and_status
-    let idle = admission_write_family(AdmissionWriteEvent::Usage, None);
-    assert(idle matches Some(label) && label@ == "idle_usage"@);
-    let resumed = admission_write_family(AdmissionWriteEvent::StatusChanged { from: AgentStatus::Restarting, to: AgentStatus::Ready }, turn);
-    assert(resumed matches Some(label) && label@ == "publish_ready"@);
-    let actual = admission_write_family(AdmissionWriteEvent::StatusChanged { from, to }, turn);
-    assert(actual is Some <==> (from is Starting || from is Restarting) && to is Ready);
-}
-
-pub fn check_admission_setup_writer(writer: &str) {
-    proof { reveal_strlit("onboarding_setup"); reveal_strlit("onboarding"); }
-    let rejected = admission_setup_writer("onboarding");
-    assert(!rejected); // checks admission_setup_writer_result with check_admission_setup_writer in work_telemetry::admission_writer_trace_keeps_exact_origin_and_log_order
-    let accepted = admission_setup_writer("onboarding_setup");
-    assert(accepted);
-    let actual = admission_setup_writer(writer);
-    assert(writer@ == "onboarding_setup"@ ==> actual);
-}
-
-pub fn check_admission_setup_origin_matches(active_turn: Option<u64>, sequence: u64, origin: &[u8]) {
-    let prefix: &[u8; 8] = b"command:";
-    assert(prefix@.take(8) =~= (b"command:")@);
-    let foreign = admission_setup_origin_matches(Some(7), 8, prefix);
-    assert(!foreign); // checks admission_setup_origin_result with check_admission_setup_origin_matches in work_telemetry::admission_writer_trace_keeps_exact_origin_and_log_order
-    let exact = admission_setup_origin_matches(Some(7), 7, prefix);
-    assert(exact);
-    let actual = admission_setup_origin_matches(active_turn, sequence, origin);
-    assert(actual ==> origin@.take(8) == (b"command:")@);
 }
 
 }

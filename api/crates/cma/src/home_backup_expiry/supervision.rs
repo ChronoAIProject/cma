@@ -105,9 +105,9 @@ mod tests {
             uuid::Uuid::from_u128(1),
         )
         .unwrap();
-        let activity = crate::worker_supervision::Activity::new("home_backup_expiry", false);
+        let workers = crate::worker_supervision::Workers::new();
         let (shutdown, signal) = tokio::sync::watch::channel(false);
-        let task = spawn_supervised(worker, signal, activity);
+        let task = spawn_supervised(worker, signal, workers.get("home_backup_expiry"));
         tokio::time::sleep(Duration::from_millis(5)).await;
         shutdown.send(true).unwrap();
         tokio::time::timeout(Duration::from_secs(1), task)

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -197,3 +197,3 @@
-         StartupReadCompletion::DriverError(error) =>
--            (attempt matches StartupTransactionOutcome::Unknown(_, saved) && error == saved)
-+            (attempt matches StartupTransactionOutcome::Unknown(_, _))
-                 || (attempt matches StartupTransactionOutcome::Exhausted(saved) && error == saved),

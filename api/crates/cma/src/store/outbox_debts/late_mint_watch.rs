@@ -13,7 +13,6 @@ use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
 use super::*;
-use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 mod codec;
 pub(super) use codec::settled_with_watch_fields;
@@ -305,7 +304,7 @@ impl OutboxDebtStore {
         targets: &[LateMintWatchTargetState],
         now_ms: i64,
     ) -> Result<WriteDisposition, WriterError> {
-        if !outbox_claim_live(now_ms, claim.lease_until_ms) {
+        if claim.lease_until_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
         }
         let encoded = encode_targets(targets)?;
@@ -329,7 +328,7 @@ impl OutboxDebtStore {
         outcome: LateMintWatchOutcome,
         now_ms: i64,
     ) -> Result<WriteDisposition, WriterError> {
-        if !outbox_claim_live(now_ms, claim.lease_until_ms) {
+        if claim.lease_until_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
         }
         let mut filter = claim_guard_filter(claim)?;

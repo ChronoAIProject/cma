@@ -1,7 +1,0 @@
---- a/src/receiver_maintenance_spec.rs
-+++ b/src/receiver_maintenance_spec.rs
-@@ -59,3 +59,3 @@
- ) -> bool {
--    result <==> *error is Stale && (phase@ == "ownership_maintenance"@ || phase@ == "membership_view"@)
-+    if phase@ == "membership_view"@ { result ==> *error is Stale } else { result <==> *error is Stale && phase@ == "ownership_maintenance"@ }
- }

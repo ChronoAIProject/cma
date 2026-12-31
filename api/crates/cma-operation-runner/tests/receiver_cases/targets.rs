@@ -6,7 +6,7 @@ use cma_operation_runner::{
         ReceiverParentRecord, ReceiverTarget, ReceiverTargetHome, ReceiverTargetParent,
     },
 };
-use cma_sandbox_adapter::{
+use layer3_adapter::{
     agent_sandbox::NativePoolClaim, HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy,
     HomeVolumeReceipt, HomeVolumeRequest,
 };

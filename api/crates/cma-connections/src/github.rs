@@ -1,18 +1,11 @@
 //! Observed repository access supplied by the connection provider.
 
-use cma_types::SubjectId;
+use layer1_public::rest::repository_connection_facts::{GitHubAssessment, GitHubInventoryFacts};
+use layer2_core::SubjectId;
 use serde_json::value::RawValue;
 
-pub use cma_sandbox_domain::RepositoryCredentialRequirement as GitHubRepositoryNeed;
-
 pub use crate::rules::RepositoryScopeStatus;
-
-mod facts;
-pub use facts::{
-    GitHubAccountFact, GitHubAssessment, GitHubBindingFacts, GitHubBindingState,
-    GitHubConnectionFact, GitHubConnectionSource, GitHubConnectionState, GitHubInventoryFacts,
-    GitHubInventoryStatus, GitHubResourceCheckStatus, GitHubScopeStatus,
-};
+pub use layer1_public::rest::GitHubRepositoryNeed;
 
 pub const GITHUB_SERVICE: &str = "api-github";
 

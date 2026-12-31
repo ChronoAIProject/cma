@@ -1,5 +1,0 @@
---- a/src/feature_validation_spec.rs
-+++ b/src/feature_validation_spec.rs
-@@ -17,1 +17,1 @@
--            ==> !pair_at(entry, index),
-+            ==> (!pair_at(entry, index) || index == 1),

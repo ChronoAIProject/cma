@@ -2,8 +2,6 @@
 use super::super::projection;
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-pub(super) use cma_core_store::agent_log_storage::require_complete_audit_batch as require_complete_batch;
-use cma_core_store::agent_log_storage::write_audit_evidence;
 use futures_util::TryStreamExt;
 use std::collections::BTreeMap;
 
@@ -89,7 +87,10 @@ pub(super) async fn write(
                     doc! {"q":{"_id":id},"u":row.clone(),"upsert":true,"multi":false}
                 })
                 .collect();
-            let reply = write_audit_evidence(database, updates, &mut session)
+            let reply = database
+                .run_command(doc! {"update":EVIDENCE,
+                "updates":updates,"ordered":true})
+                .session(&mut session)
                 .await
                 .map_err(unavailable)?;
             require_complete_batch(&reply, batch.rows.len())?;
@@ -103,6 +104,28 @@ pub(super) async fn write(
     }
     commit(&mut session).await?;
     *progress = next;
+    Ok(())
+}
+
+pub(super) fn require_complete_batch(
+    reply: &Document,
+    expected: usize,
+) -> Result<(), SandboxStoreError> {
+    let complete = match reply.get("n") {
+        Some(bson::Bson::Int32(n)) => i64::from(*n),
+        Some(bson::Bson::Int64(n)) => *n,
+        _ => -1,
+    } == expected as i64;
+    let no_errors = match reply.get("writeErrors") {
+        None => true,
+        Some(bson::Bson::Array(errors)) => errors.is_empty(),
+        _ => false,
+    };
+    if !complete || !no_errors || reply.contains_key("writeConcernError") {
+        return Err(SandboxStoreError::Unavailable(
+            "Audit evidence batch was not fully acknowledged; resume the same audit ID".into(),
+        ));
+    }
     Ok(())
 }
 

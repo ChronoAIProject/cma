@@ -3,7 +3,7 @@
 use cma_types::AgentId;
 use sha2::{Digest, Sha256};
 
-pub use cma_sandbox_contract::owner_protocol::RevokeQualificationFault;
+pub use layer3_adapter::owner_protocol::RevokeQualificationFault;
 
 pub trait ReceiverRevokeQualification: Send + Sync {
     fn consume(&self) -> Option<RevokeQualificationFault>;
@@ -19,7 +19,10 @@ pub fn agent_digest(agent: &AgentId) -> [u8; 32] {
 
 /// Instrument only an already captured local renewal invocation.
 pub trait RenewalHook: Send + Sync {
-    fn selected(&self, authority: &std::sync::Arc<crate::agent_ownership::coordination::Authority>) -> bool;
+    fn selected(
+        &self,
+        authority: &std::sync::Arc<crate::agent_ownership::coordination::Authority>,
+    ) -> bool;
 
     fn take_renewal(
         &self,
@@ -28,8 +31,10 @@ pub trait RenewalHook: Send + Sync {
     ) -> Option<RenewalAttempt>;
 }
 
-pub(crate) type RenewalResult =
-    Result<crate::agent_ownership::coordination::OwnershipLease, crate::agent_ownership::coordination::OwnershipError>;
+pub(crate) type RenewalResult = Result<
+    crate::agent_ownership::coordination::OwnershipLease,
+    crate::agent_ownership::coordination::OwnershipError,
+>;
 
 pub struct RenewalAttempt {
     pub(crate) write: std::pin::Pin<Box<dyn std::future::Future<Output = RenewalResult> + Send>>,

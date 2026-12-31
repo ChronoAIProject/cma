@@ -37,8 +37,7 @@ impl InMemorySandboxStore {
         let Some(kind) = memory_claim_kind(
             expected.is_none_or(|expected| expected == current),
             ParentSnapshot {
-                parent_owner: parent.owner.as_str(),
-                workspace_owner: current.owner.as_str(),
+                owner_matches: parent.owner == current.owner,
                 create_owns_workspace: false,
                 archive_pending: parent.retirement_archive_pending(),
                 capturing: parent.lifecycle.checkpoint_capture.is_some(),
@@ -90,6 +89,7 @@ impl InMemorySandboxStore {
                 previous_revision: current.revision,
                 work_fence: current.work.next_fence,
                 holder: holder.to_owned(),
+                blank_holder: holder.trim().is_empty(),
                 now,
                 requested_expiry: lease_expires_at,
                 numbered_expiry,
@@ -255,7 +255,7 @@ fn parent_authority(parent: &Sandbox) -> PublicationParent<'_> {
 }
 
 // formal: no decision — Borrow the exact runtime and home identity of the target.
-pub(super) fn target_authority(target: &WorkspaceEffectTarget) -> PublicationTarget<'_> {
+fn target_authority(target: &WorkspaceEffectTarget) -> PublicationTarget<'_> {
     PublicationTarget {
         runtime: &target.runtime,
         generation: target.generation,

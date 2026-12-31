@@ -1,7 +1,0 @@
---- a/src/configuration.rs
-+++ b/src/configuration.rs
-@@ -57,3 +57,3 @@
- pub fn manager_confirmation_is_current(after_confirmation_ns: u128) -> bool {
--    after_confirmation_ns == 0
-+    after_confirmation_ns <= 1
- }

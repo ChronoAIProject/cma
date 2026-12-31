@@ -2,13 +2,6 @@
 
 use std::sync::Arc;
 
-use cma_sandbox_ops::{
-    outbox_home::{cleanup_extension, confirm_home_absence, HomeAbsenceError},
-    outbox_home_rules::{
-        confirmed_home_allocation, migrated_home_reservation, migrated_home_runtime,
-    },
-};
-
 use layer3_adapter::{
     agent_sandbox::{NativePoolCleanup, NativePoolControl, NativePoolHomeOrigin, NativePoolMember},
     AdapterError, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeScope, HomeVolumeStore,
@@ -234,23 +227,19 @@ fn verify_migrated_target(
             .and_then(|payload| payload.split_once(':'))
             .filter(|(name, uid)| !name.is_empty() && !uid.is_empty() && !uid.contains(':'))
             .ok_or(mismatch)?;
-        if !migrated_home_runtime(
-            recorded_identity,
-            member.map(|m| (m.name.as_str(), m.uid.as_str())),
-            binding.get("provision_generation").map(recorded_generation),
-            generation,
-        ) {
+        if member.map(|m| (m.name.as_str(), m.uid.as_str())) != Some(recorded_identity)
+            || binding
+                .get("provision_generation")
+                .is_some_and(|value| recorded_generation(value) != Some(generation))
+        {
             return Err(mismatch);
         }
     }
     if let Ok(reservation) = recorded.get_document("legacy_runtime_provision") {
         let operation = reservation.get_str("operation_id").map_err(|_| mismatch)?;
-        if !migrated_home_reservation(
-            operation,
-            recovered.reservation_operation.as_deref(),
-            reservation.get("generation").and_then(recorded_generation),
-            generation,
-        ) {
+        if recovered.reservation_operation.as_deref() != Some(operation)
+            || reservation.get("generation").and_then(recorded_generation) != Some(generation)
+        {
             return Err(mismatch);
         }
     }
@@ -378,17 +367,21 @@ async fn clean_and_confirm(
     attachment: Option<&HomeVolumeAttachment>,
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), HomeReleaseFailure> {
-    // The provider owns the real Claim, Sandbox, Pod and PVC absence check.
-    confirm_home_absence(
-        current,
-        pools.cleanup_permanent_home(durable),
-        attachment.map(|attachment| storage.confirm_allocation_absent(attachment)),
-    )
-    .await
-    .map_err(|error| match error {
-        HomeAbsenceError::CustodyLost => HomeReleaseFailure::CustodyLost,
-        HomeAbsenceError::Provider(error) => provider_failure(error),
-    })
+    require_current(current)?;
+    // The provider re-observes the exact Claim, Sandbox and all owned Pods
+    // before checking controller-owned PVC finality, including PVC 404.
+    pools
+        .cleanup_permanent_home(durable)
+        .await
+        .map_err(provider_failure)?;
+    require_current(current)?;
+    if let Some(attachment) = attachment {
+        storage
+            .confirm_allocation_absent(attachment)
+            .await
+            .map_err(provider_failure)?;
+    }
+    require_current(current)
 }
 
 fn confirmed(
@@ -405,12 +398,9 @@ fn confirmed(
         .native_authority
         .as_ref()
         .ok_or_else(proof_unavailable)?;
-    if !confirmed_home_allocation(
-        &target.allocation_id,
-        &target.allocation_uid,
-        origin.claim.sandbox_name.as_deref(),
-        &origin.sandbox_uid,
-    ) {
+    if origin.claim.sandbox_name.as_ref() != Some(&target.allocation_id)
+        || origin.sandbox_uid != target.allocation_uid
+    {
         return Err(AUTHORITY_MISMATCH);
     }
     Ok((
@@ -432,7 +422,27 @@ fn require_extension(
     observed: &NativePoolCleanup,
 ) -> Result<(), HomeReleaseFailure> {
     observed.validate().map_err(provider_failure)?;
-    if !cleanup_extension(prior, observed) {
+    let replaced_claim = prior.claim.as_ref().is_some_and(|prior| {
+        observed.claim.as_ref().is_none_or(|observed| {
+            prior.name != observed.name
+                || prior.uid != observed.uid
+                || prior
+                    .sandbox_name
+                    .as_ref()
+                    .is_some_and(|name| observed.sandbox_name.as_ref() != Some(name))
+        })
+    });
+    let lost_member = prior.members.iter().any(|prior| {
+        !observed.members.iter().any(|observed| {
+            prior.name == observed.name
+                && prior.uid == observed.uid
+                && prior
+                    .pvc_uid
+                    .as_ref()
+                    .is_none_or(|uid| observed.pvc_uid.as_ref() == Some(uid))
+        })
+    });
+    if observed.request != prior.request || replaced_claim || lost_member {
         return Err(AUTHORITY_MISMATCH);
     }
     Ok(())

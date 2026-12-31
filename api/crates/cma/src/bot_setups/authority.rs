@@ -1,7 +1,6 @@
 //! Injectable authority ports shared by setup, delegated calls and continuations.
 use super::*;
 use crate::sandbox::SandboxCredentialCustody;
-pub(super) use cma_gateway::bot_setup::ContextStore;
 use layer2_core::{
     sandbox::{agent_io::AgentCommandStore, binding::BindingStore},
     ActivityStore,
@@ -10,6 +9,24 @@ use serde_json::Value;
 
 pub(super) trait EventStore: BindingStore + AgentCommandStore {}
 impl<T: BindingStore + AgentCommandStore> EventStore for T {}
+
+#[async_trait::async_trait]
+pub(super) trait ContextStore: Send + Sync {
+    async fn retain(
+        &self,
+        binding: &str,
+        conversation: &str,
+        event: &str,
+        expires_at: i64,
+        context: &Value,
+    ) -> Result<(), BotError>;
+    async fn get(
+        &self,
+        binding: &str,
+        conversation: &str,
+        event: &str,
+    ) -> Result<Option<Value>, BotError>;
+}
 
 #[async_trait::async_trait]
 impl ContextStore for crate::store::bot_setup_contexts::MongoBotSetupContextStore {
@@ -47,7 +64,7 @@ pub(crate) struct SetupAuthority {
 
 impl SetupAuthority {
     pub(super) async fn json(&self, request: reqwest::RequestBuilder) -> Result<Value, BotError> {
-        cma_gateway::bot_setup::request_json(request).await
+        request_json(request).await
     }
     pub(super) async fn link_identity(
         &self,

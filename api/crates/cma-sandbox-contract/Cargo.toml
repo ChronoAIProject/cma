@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-qualification-hooks = []
-
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
@@ -35,21 +32,6 @@ draft = false
 check = "exports"
 text = "Describe controller allocation, verified home observations, retention, and removal outcomes."
 items = [
-    "native_pool",
-    "native_pool::CleanupRequest",
-    "native_pool::CleanupRequest::Error",
-    "native_pool::CleanupRequest::rejected",
-    "native_pool::CleanupRequest::validate_request",
-    "native_pool::NativePoolCleanup",
-    "native_pool::NativePoolCleanup::claim",
-    "native_pool::NativePoolCleanup::members",
-    "native_pool::NativePoolCleanup::request",
-    "native_pool::NativePoolCleanup::validate",
-    "native_pool::NativePoolMember",
-    "native_pool::NativePoolMember::name",
-    "native_pool::NativePoolMember::new",
-    "native_pool::NativePoolMember::pvc_uid",
-    "native_pool::NativePoolMember::uid",
     "agent_sandbox",
     "agent_sandbox::model_pod_binding",
     "agent_sandbox::model_pod_binding::PodBinding",
@@ -128,7 +110,6 @@ items = [
     "provider_selection::AgentProvider::Codex",
     "provider_selection::AgentProvider::connection_services",
     "provider_selection::AgentProvider::reserved_environment_names",
-    "provider_selection::AgentProvider::reserved_skill_array",
     "provider_selection::AgentProvider::reserved_skill_ids",
     "provider_selection::reserved_skill_values",
     "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
@@ -265,31 +246,6 @@ items = [
     "owner_protocol::ReceiverRevocationSource::ConfirmationDropped",
     "owner_protocol::ReceiverRevocationSource::Failure",
     "owner_protocol::ReceiverRevocationSource::Failure::0",
-    "owner_protocol::RevokeQualificationFault",
-    "owner_protocol::RevokeQualificationFault::Invalid",
-    "owner_protocol::RevokeQualificationFault::Stale",
-    "owner_protocol::TransportAuthority",
-    "owner_protocol::TransportAuthority::Deadline",
-    "owner_protocol::TransportAuthority::Error",
-    "owner_protocol::TransportAuthority::Receiver",
-    "owner_protocol::TransportAuthority::begin_receiver_confirmation",
-    "owner_protocol::TransportAuthority::check",
-    "owner_protocol::TransportAuthority::check_for_phase",
-    "owner_protocol::TransportAuthority::is_current",
-    "owner_protocol::TransportAuthority::observe_settlement_failure",
-    "owner_protocol::TransportAuthority::owner",
-    "owner_protocol::TransportAuthority::qualification_revoke_fault",
-    "owner_protocol::TransportAuthority::receiver_confirmed",
-    "owner_protocol::TransportAuthority::receiver_observed",
-    "owner_protocol::TransportAuthority::record_failure",
-    "owner_protocol::TransportAuthority::record_failure_and_revoke",
-    "owner_protocol::TransportAuthority::register_receiver",
-    "owner_protocol::TransportAuthority::renew_for_challenge",
-    "owner_protocol::TransportAuthority::renew_for_challenge_until",
-    "owner_protocol::TransportAuthority::retry_evidence",
-    "owner_protocol::TransportAuthority::revoke",
-    "owner_protocol::TransportAuthority::revoke_from",
-    "owner_protocol::TransportAuthority::revoked",
     "owner_protocol::admit_owned_receiver",
     "owner_protocol::admitted_receiver",
     "owner_protocol::capture_receiver",
@@ -342,11 +298,6 @@ items = [
     "released_runtime::ReleasedLaneRevisions",
     "released_runtime::ReleasedLaneRevisions::agent",
     "released_runtime::ReleasedLaneRevisions::machine",
-    "released_runtime::ReleasedRuntime",
-    "released_runtime::ReleasedRuntime::agent",
-    "released_runtime::ReleasedRuntime::lane_revisions",
-    "released_runtime::ReleasedRuntime::machine",
-    "released_runtime::ReleasedRuntime::revision",
     "released_runtime::StaleReleasedRuntime",
     "runtime",
     "runtime::RuntimeInspection",
@@ -610,11 +561,6 @@ text = "Use cma-runtime-wire as the sole workspace dependency. Keep the identifi
 check = "callers"
 text = "layer3-adapter owns direct use and re-exports the existing adapter paths."
 crates = ["cma-platform", "cma-usage", "layer3-adapter"]
-
-[[package.metadata.cma.use_when]]
-check = "callers"
-text = "The operation runner evaluates receiver handshakes from the recorded confirmation custody."
-crates = ["cma-operation-runner"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

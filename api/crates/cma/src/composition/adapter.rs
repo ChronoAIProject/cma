@@ -106,8 +106,8 @@ pub(super) async fn production_adapter(
 
     let mut owner_controls = Vec::new();
     let mut verification: Vec<ProviderVerification> = Vec::new();
-    let subscriptions =
-        crate::connections::runtime_subscriptions(store.clone(), standing, subscriptions);
+    let subscriptions = cma_connections::RuntimeSubscriptions::new(store.clone(), subscriptions)
+        .with_account_standing(standing);
 
     let mut routing_options = mongodb::options::ClientOptions::parse(&config.mongodb_uri)
         .await

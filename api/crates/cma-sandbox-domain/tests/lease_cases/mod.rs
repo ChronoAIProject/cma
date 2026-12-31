@@ -464,3 +464,29 @@ fn removal_id_parts_preserve_canonical_suffix_and_tag() {
     assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
     assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
 }
+
+#[test]
+fn admission_compares_the_exact_first_write_lease() {
+    use MajorOpKind::{PauseSandbox, RetireSandbox};
+
+    let first = admit(None, "pause", "member", 0, PauseSandbox).unwrap();
+    assert!(first.is_admission_successor(None, PauseSandbox));
+    assert!(!first.is_admission_successor(None, RetireSandbox));
+    assert!(!first.is_admission_successor(Some(&first), PauseSandbox));
+    let mut changed = first.clone();
+    changed.deadline_at_ms += 1;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    changed = first.clone();
+    changed.lease_until_ms = 4_999;
+    changed.deadline_at_ms = 29_999;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    changed = first.clone();
+    changed.phase = OpExecPhase::FencingRollback;
+    assert!(!changed.is_admission_successor(None, PauseSandbox));
+    let second = admit(Some(&first), "second", "member", 5_000, PauseSandbox).unwrap();
+    assert!(second.is_admission_successor(Some(&first), PauseSandbox));
+    let mut explicit_origin = to_value(&second).unwrap();
+    explicit_origin["admitted_fence"] = json!(second.op_fence);
+    let explicit_origin: ActiveOpLease = from_value(explicit_origin).unwrap();
+    assert!(!explicit_origin.is_admission_successor(Some(&first), PauseSandbox));
+}

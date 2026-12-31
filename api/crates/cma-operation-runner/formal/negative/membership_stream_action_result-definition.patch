@@ -1,7 +1,0 @@
---- a/src/manager_renewal_spec.rs
-+++ b/src/manager_renewal_spec.rs
-@@ -13,3 +13,3 @@
-     &&& (result is RetryAfterMs <==> retry)
--    &&& (result matches MembershipStreamAction::RetryAfterMs(delay) ==> delay == 1_000)
-+    &&& (result matches MembershipStreamAction::RetryAfterMs(delay) ==> delay <= 1_000)
- }

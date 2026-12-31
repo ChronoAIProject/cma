@@ -1,7 +1,0 @@
---- a/src/work_telemetry_spec.rs
-+++ b/src/work_telemetry_spec.rs
-@@ -13,3 +13,3 @@
- pub open spec fn transaction_outcome_label_result(outcome: Option<TransactionOutcome>, result: &str) -> bool {
--    &&& (result@ == "cancelled"@ <==> outcome is None)
-+    &&& (result@ == "cancelled"@ ==> outcome is None)
-     &&& (result@ == "committed"@ <==> outcome matches Some(TransactionOutcome::Committed))

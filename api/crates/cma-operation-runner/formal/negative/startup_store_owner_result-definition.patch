@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -162,3 +162,4 @@
- ) -> bool {
--    result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
-+    &&& ((owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch) ==> result)
-+    &&& (result ==> owner.agent_id@ == agent@ && claim_epoch == Some(owner.epoch))
- }

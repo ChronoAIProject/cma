@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -122,1 +122,1 @@
--        result <==> pairs.len() == input && pairs.len() == pending
-+        result <==> pairs.len() == input && pairs.len() <= pending

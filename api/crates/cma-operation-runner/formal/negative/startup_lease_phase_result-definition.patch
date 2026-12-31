@@ -1,9 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -218,4 +218,4 @@
- pub open spec fn startup_lease_phase_result(timing: StartupLeaseTiming, result: OpExecPhase) -> bool {
--    (result is FencingRollback <==> timing is RollingBack)
--        && (result is Executing <==> !(timing is RollingBack))
-+    (timing is RollingBack ==> result is FencingRollback)
-+        && (timing is Executing ==> result is Executing)
- }

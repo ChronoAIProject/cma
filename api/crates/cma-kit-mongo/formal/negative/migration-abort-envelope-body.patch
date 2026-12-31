@@ -1,5 +1,0 @@
---- a/src/migrations/rules.rs
-+++ b/src/migrations/rules.rs
-@@ -192,1 +192,1 @@
--    fields == 8
-+    fields >= 8

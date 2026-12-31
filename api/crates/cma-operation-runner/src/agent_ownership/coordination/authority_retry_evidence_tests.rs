@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_adapter::owner_protocol::{
+use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipPhase, ReceiverRevocation, TransportAuthority,
 };
 
@@ -21,7 +21,7 @@ impl ReceiverRevocation for Receiver {
     fn identity(&self) -> String {
         "receiver".into()
     }
-    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
         Ok(())
     }
 }

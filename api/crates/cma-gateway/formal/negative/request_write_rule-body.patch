@@ -1,9 +1,0 @@
---- a/src/rules/request_activity.rs
-+++ b/src/rules/request_activity.rs
-@@ -98,5 +98,5 @@
-         || method == "PUT"
-         || method == "PATCH"
-         || method == "DELETE";
--    Some(RequestWrite { sink, details })
-+    Some(RequestWrite { sink: None, details })
- }

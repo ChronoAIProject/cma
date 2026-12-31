@@ -1,5 +1,0 @@
---- a/src/outbox_finality_rules.rs
-+++ b/src/outbox_finality_rules.rs
-@@ -110,1 +110,1 @@
--    sandbox && owner && key
-+    sandbox && owner

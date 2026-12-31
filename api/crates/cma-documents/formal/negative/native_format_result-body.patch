@@ -1,9 +1,0 @@
---- a/src/media_rules.rs
-+++ b/src/media_rules.rs
-@@ -40,5 +40,5 @@
-     } else if extension == "xlsx" {
-         Some(NativeFormat::Spreadsheet)
--    } else if extension == "csv" {
-+    } else if extension == "cvs" {
-         Some(NativeFormat::Csv)
-     } else if extension == "zip" {

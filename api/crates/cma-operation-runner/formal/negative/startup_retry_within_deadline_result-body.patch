@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -469,4 +469,4 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retry_within_deadline_result(ready_at_ms, deadline_ms, result)))]
- pub fn startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) -> bool {
--    ready_at_ms <= deadline_ms
-+    ready_at_ms < deadline_ms
- }

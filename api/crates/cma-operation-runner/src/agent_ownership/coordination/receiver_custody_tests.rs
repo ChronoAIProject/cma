@@ -14,11 +14,11 @@ impl ReceiverRevocation for MissingReceiver {
         "same-runtime-instance".into()
     }
 
-    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
         Err(AdapterError::Unavailable("fixture has no ACK".into()))
     }
 
-    async fn settle(&self) -> cma_sandbox_adapter::Result<ReceiverCleanup> {
+    async fn settle(&self) -> layer3_adapter::Result<ReceiverCleanup> {
         self.cleanup_calls.fetch_add(1, Ordering::SeqCst);
         Ok(ReceiverCleanup::NoReceiver)
     }
@@ -49,7 +49,7 @@ async fn a_full_receiver_registry_keeps_existing_registration_custody() {
             self.identity.clone()
         }
 
-        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
             self.revoked.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -129,7 +129,7 @@ impl ReceiverRevocation for Named {
         format!("receiver-{}", self.0)
     }
 
-    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
         Ok(())
     }
 }
@@ -284,7 +284,7 @@ impl ReceiverRevocation for StoppedReceiver {
         "stopped-runtime-instance".into()
     }
 
-    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn revoke(&self) -> layer3_adapter::Result<()> {
         self.live_calls.fetch_add(1, Ordering::SeqCst);
         Err(AdapterError::Unavailable("fixture has stopped".into()))
     }
@@ -304,7 +304,7 @@ impl ReceiverPauseLookup for Pauses {
     async fn committed_pause_generation(
         &self,
         _sandbox_id: &str,
-        _runtime: &cma_sandbox_adapter::RuntimeHandle,
+        _runtime: &layer3_adapter::RuntimeHandle,
     ) -> Result<Option<u64>, ReceiverSettlementFailure> {
         Ok(None)
     }
@@ -312,10 +312,10 @@ impl ReceiverPauseLookup for Pauses {
     async fn committed_receiver_replacement(
         &self,
         _sandbox_id: &str,
-        _runtime: &cma_sandbox_adapter::RuntimeHandle,
+        _runtime: &layer3_adapter::RuntimeHandle,
         _predecessor_generation: u64,
     ) -> Result<
-        Option<cma_sandbox_adapter::owner_protocol::ReceiverReplacement>,
+        Option<layer3_adapter::owner_protocol::ReceiverReplacement>,
         ReceiverSettlementFailure,
     > {
         Ok(None)
@@ -371,7 +371,10 @@ async fn the_transport_wait_ends_with_the_authority() {
 #[tokio::test]
 async fn a_negative_receiver_proof_requires_the_local_drain_path() {
     for (policy, early_settle_calls) in [
-        (crate::agent_ownership::coordination::MaintenancePolicy::Legacy, 0),
+        (
+            crate::agent_ownership::coordination::MaintenancePolicy::Legacy,
+            0,
+        ),
         (
             crate::agent_ownership::coordination::MaintenancePolicy::ContainFailures,
             1,
@@ -449,7 +452,7 @@ async fn settle_transports_revokes_remaining_healthy_receivers_after_earlier_fai
             self.id.into()
         }
 
-        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        async fn revoke(&self) -> layer3_adapter::Result<()> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.acknowledge.load(Ordering::Acquire) {
                 Ok(())

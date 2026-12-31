@@ -4,7 +4,7 @@ use cma_runtime_wire::{
     owner_protocol::{SandboxOwnerAcknowledgement, SandboxReceiverLease},
     runtime::RuntimeHandle,
 };
-use cma_sandbox_adapter::hosted::with_acknowledged_sandbox_owner;
+use layer3_adapter::hosted::with_acknowledged_sandbox_owner;
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
 

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -399,3 +399,3 @@
-     context == agent
--        && observed.fence == claim.fence
-+        && observed.fence >= claim.fence
-         && observed.id == claim.id

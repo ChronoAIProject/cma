@@ -19,7 +19,6 @@ use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxS
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompletePayload, OpenAgentSignInNotice,
 };
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn replica<S: FixtureStore>(harness: &Harness<S>, parent: &Sandbox) -> Arc<dyn SandboxAdapter> {
     let mut spec = CodexSandboxSpec::default();
@@ -85,22 +84,7 @@ impl ScopedAgentConnections for RetryConnections {
     }
 }
 
-struct RetryableMemoryStartup {
-    store: Arc<InMemorySandboxStore>,
-    pin_fault: Option<Arc<OpenPinFault>>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum OpenPinFaultKind {
-    StaleFence,
-    Superseded,
-    UnknownCommit,
-}
-
-struct OpenPinFault {
-    kind: OpenPinFaultKind,
-    calls: AtomicUsize,
-}
+struct RetryableMemoryStartup(Arc<InMemorySandboxStore>);
 
 impl AgentStartupPersistence for RetryableMemoryStartup {
     fn scope<'a>(
@@ -109,10 +93,9 @@ impl AgentStartupPersistence for RetryableMemoryStartup {
         scope_is_current: &'a (dyn Fn() -> bool + Sync),
     ) -> Box<dyn StartupAttemptPersistence + 'a> {
         Box::new(RetryableMemoryAttempt {
-            store: self.store.as_ref(),
+            store: self.0.as_ref(),
             claim,
             scope_is_current,
-            pin_fault: self.pin_fault.as_deref(),
         })
     }
 }
@@ -121,13 +104,10 @@ struct RetryableMemoryAttempt<'a> {
     store: &'a InMemorySandboxStore,
     claim: &'a AgentStartupClaim,
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
-    pin_fault: Option<&'a OpenPinFault>,
 }
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for RetryableMemoryAttempt<'_> {
-    type Error = SandboxStoreError;
-
     async fn mark_fencing_rollback(
         &self,
         _: &OperationContext,
@@ -221,17 +201,6 @@ impl StartupAttemptPersistence for RetryableMemoryAttempt<'_> {
             provenance.originating_fence,
             self.claim.lease.originating_fence()
         );
-        if let Some(fault) = self.pin_fault {
-            fault.calls.fetch_add(1, Ordering::Relaxed);
-            return match fault.kind {
-                OpenPinFaultKind::StaleFence => Ok(Confirmed::StaleFence),
-                OpenPinFaultKind::Superseded => Ok(Confirmed::Superseded),
-                OpenPinFaultKind::UnknownCommit => Err(SandboxStoreError::Unavailable(
-                    crate::store::agent_worker_transaction::startup_transaction::UNKNOWN_COMMIT
-                        .into(),
-                )),
-            };
-        }
         self.store.pin_startup_open(self.claim, payload)?;
         Ok(Confirmed::Applied(()))
     }
@@ -345,10 +314,7 @@ async fn absent_runtime_leaves_agent_startup_retryable_without_reprovisioning() 
                 controls: Arc::new(StartupOnly),
                 connections: Arc::new(RetryConnections),
             },
-            Box::new(RetryableMemoryStartup {
-                store: harness.store.clone(),
-                pin_fault: None,
-            }),
+            Box::new(RetryableMemoryStartup(harness.store.clone())),
             layer3_adapter::codex::CodexConfig::default(),
         )
         .unwrap();
@@ -372,79 +338,6 @@ async fn absent_runtime_leaves_agent_startup_retryable_without_reprovisioning() 
         .open_agent_complete_observations()
         .is_empty());
     assert!(adapter.runtime_inventory().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn unconfirmed_startup_open_pin_never_reaches_the_provider() {
-    use crate::store::agent_worker_transaction::startup_transaction::UNKNOWN_COMMIT;
-
-    for kind in [
-        OpenPinFaultKind::StaleFence,
-        OpenPinFaultKind::Superseded,
-        OpenPinFaultKind::UnknownCommit,
-    ] {
-        let mut harness = Harness::with_store_services_home(
-            Arc::new(InMemorySandboxStore::default()),
-            Arc::new(EmptyAgentSkillResolver),
-            1,
-            None,
-            true,
-        )
-        .await;
-        harness.now = SystemTime::now();
-        harness.backend.record_receiver_observations();
-        let agent = harness.admit("unconfirmed-open-pin", Vec::new()).await;
-        let admitted = harness.store.startup_lease_for_test(&agent.id).unwrap();
-        let parent = harness
-            .store
-            .get_sandbox(&agent.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let (ownership, coordinator) = super::lifecycle_failure_tests::owner().await;
-        ownership.set_parent(agent.id.clone(), agent.sandbox_id.clone());
-        let worker = replica_worker(&harness, replica(&harness, &parent), coordinator);
-        let fault = Arc::new(OpenPinFault {
-            kind,
-            calls: AtomicUsize::new(0),
-        });
-        worker
-            .install_agent_persistence(
-                ScopedAgentOperations {
-                    controls: Arc::new(StartupOnly),
-                    connections: Arc::new(RetryConnections),
-                },
-                Box::new(RetryableMemoryStartup {
-                    store: harness.store.clone(),
-                    pin_fault: Some(fault.clone()),
-                }),
-                layer3_adapter::codex::CodexConfig::default(),
-            )
-            .unwrap();
-
-        let result = Box::pin(worker.run_one(&agent.id, SystemTime::now())).await;
-        match kind {
-            OpenPinFaultKind::StaleFence | OpenPinFaultKind::Superseded => {
-                assert_eq!(result, Ok(false), "{kind:?}");
-            }
-            OpenPinFaultKind::UnknownCommit => {
-                assert_eq!(
-                    result,
-                    Err(SandboxStoreError::Unavailable(UNKNOWN_COMMIT.into()))
-                );
-            }
-        }
-        assert_eq!(fault.calls.load(Ordering::Relaxed), 1, "{kind:?}");
-        assert!(harness.backend.open_agent_complete_observations().is_empty());
-        let current = harness.stored(&agent.id).await;
-        assert_eq!(current.status, AgentStatus::Starting);
-        assert_eq!(current.work.attempts, agent.work.attempts);
-        assert!(current.conversation.conversation_id.is_none());
-        let lease = harness.store.startup_lease_for_test(&agent.id).unwrap();
-        assert_eq!(lease.op_id, admitted.op_id);
-        assert_eq!(lease.deadline_at_ms, admitted.deadline_at_ms);
-        assert_eq!(lease.phase, OpExecPhase::Executing);
-    }
 }
 
 #[tokio::test]

@@ -1,6 +1,3 @@
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
 #[derive(Default)]
 pub struct CommittedReceiverStop {
     pub paused_generation: Option<u64>,
@@ -13,7 +10,6 @@ pub enum ReceiverReplacement {
     ImageUpdate(crate::wire::v4::RuntimeIdentity),
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverConfirmationCustody {
     NeverSent,
@@ -32,12 +28,9 @@ pub enum ReceiverCleanup {
     NoReceiver,
 }
 
-use crate::receiver_settlement::ReceiverSettlementFailure;
 use cma_runtime_wire::owner_protocol::TransportOwner;
 
-mod authority;
 mod failure;
-pub use authority::{RevokeQualificationFault, TransportAuthority};
 pub use failure::{
     ownership_settlement_class, OwnershipFailure, OwnershipFailureReason, OwnershipPhase,
     ReceiverRevocationSource,

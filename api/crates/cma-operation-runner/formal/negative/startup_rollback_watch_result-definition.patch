@@ -1,7 +1,0 @@
---- a/src/fenced_timeout_spec.rs
-+++ b/src/fenced_timeout_spec.rs
-@@ -104,3 +104,3 @@
-         Ok(watch) => observed == Some(Ok(watch)),
--        Err(outcome) => outcome is StaleFence && (observed is None || observed matches Some(Err(_))),
-+        Err(outcome) => (outcome is StaleFence || outcome is Superseded) && (observed is None || observed matches Some(Err(_))),
-     }

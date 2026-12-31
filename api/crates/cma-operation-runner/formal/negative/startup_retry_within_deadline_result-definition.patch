@@ -1,8 +1,0 @@
---- a/src/fenced_timeout/driver_spec.rs
-+++ b/src/fenced_timeout/driver_spec.rs
-@@ -192,4 +192,4 @@
-     ready_at_ms: i64, deadline_ms: i64, result: bool,
- ) -> bool {
--    result <==> ready_at_ms <= deadline_ms
-+    ready_at_ms != deadline_ms ==> (result <==> ready_at_ms < deadline_ms)
- }

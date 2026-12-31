@@ -2903,11 +2903,6 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
-mod quota_cli;
-pub use quota_cli::{
-    quota_cli_collection, quota_cli_database, quota_cli_plan, quota_cli_requested, QuotaCliAction,
-    QuotaCliPlan,
-};
 mod storage_effects;
 pub use storage_effects::{
     bucket_page, bucket_reply, fenced_delete_status, jitter_millis, legacy_attempts,

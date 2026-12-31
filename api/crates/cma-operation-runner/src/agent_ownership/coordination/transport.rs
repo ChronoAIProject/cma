@@ -16,12 +16,12 @@ use crate::ownership::{
     same_owner, MissingReceiverAction, ReceiverHandshake, ReceiverHandshakeAction,
     ReceiverRegistration,
 };
-use cma_sandbox_adapter::owner_protocol::{
+use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
     ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
     ReceiverSettlementFailure, ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
-use cma_sandbox_adapter::AdapterError;
+use layer3_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
 
 use super::receiver_diagnostics::emit;
@@ -39,15 +39,13 @@ pub(super) struct RegisteredReceiver {
 
 pub(super) struct QualificationRevoke {
     pub receiver: String,
-    pub fault: std::sync::Weak<dyn crate::agent_ownership::coordination::qualification::ReceiverRevokeQualification>,
+    pub fault: std::sync::Weak<
+        dyn crate::agent_ownership::coordination::qualification::ReceiverRevokeQualification,
+    >,
 }
 
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
-    type Error = cma_sandbox_adapter::AdapterError;
-    type Receiver = dyn ReceiverRevocation;
-    type Deadline = tokio::time::Instant;
-
     // formal: core — Read the armed fault under its lock and consume it for its own receiver. | Weak and Mutex | A dropped fault cannot be consumed. | agent_ownership::transport_rules::fault_names_receiver
     fn qualification_revoke_fault(
         &self,
@@ -64,14 +62,14 @@ impl TransportAuthority for Authority {
     // formal: no decision — Clone the retained retry evidence if there is one.
     fn retry_evidence(
         &self,
-    ) -> Option<std::sync::Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
+    ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
         self.retry_evidence.get().cloned()
     }
     // formal: core — Read the authority, the registered confirmation and the count under the registry lock and register the receiver. | Mutex | One lock covers the check and the change. | agent_ownership::settlement_rules::receiver_registration
     fn register_receiver(
         &self,
         receiver: Arc<dyn ReceiverRevocation>,
-    ) -> cma_sandbox_adapter::Result<()> {
+    ) -> layer3_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
         let current = self.is_current();
         let identity = receiver.identity();
@@ -112,7 +110,7 @@ impl TransportAuthority for Authority {
         }
     }
     // formal: blocked — The registry lookup is only sampled under current authority and the custody write precedes the return. | receiver_handshake_only_confirms_a_current_registered_identity
-    fn begin_receiver_confirmation(&self, identity: &str) -> cma_sandbox_adapter::Result<()> {
+    fn begin_receiver_confirmation(&self, identity: &str) -> layer3_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
         let current = self.is_current();
         let receiver = if current {
@@ -150,17 +148,17 @@ impl TransportAuthority for Authority {
     }
 
     // formal: blocked — Await the check for a renewal in the boxed future of the transport trait. | receiver_check_cancellation_preserves_healthy_owners_and_unacknowledged_lease
-    async fn check(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn check(&self) -> layer3_adapter::Result<()> {
         self.check_for_phase(OwnershipPhase::Renew).await
     }
 
     // formal: blocked — Await check_owner in the boxed future of the transport trait. | diagnostic_switch_never_changes_store_failure_fencing_or_owner_custody
-    async fn check_for_phase(&self, phase: OwnershipPhase) -> cma_sandbox_adapter::Result<()> {
+    async fn check_for_phase(&self, phase: OwnershipPhase) -> layer3_adapter::Result<()> {
         self.check_owner(phase).await
     }
 
     // formal: blocked — Await a renewal for one store window in the boxed future of the transport trait. | renewal_deadline_is_retained_before_receiver_cancellation
-    async fn renew_for_challenge(&self) -> cma_sandbox_adapter::Result<()> {
+    async fn renew_for_challenge(&self) -> layer3_adapter::Result<()> {
         self.renew_for_challenge_until(
             tokio::time::Instant::now() + Duration::from_millis(super::STORE_DEADLINE_MS),
         )
@@ -171,7 +169,7 @@ impl TransportAuthority for Authority {
     async fn renew_for_challenge_until(
         &self,
         until: tokio::time::Instant,
-    ) -> cma_sandbox_adapter::Result<()> {
+    ) -> layer3_adapter::Result<()> {
         self.renew_challenged_until(until).await
     }
 
@@ -211,7 +209,7 @@ impl TransportAuthority for Authority {
 
 impl Authority {
     // formal: core — Check the current owner in the store, then observe the authority again. | store port | The store window bounds the call. | agent_ownership::transport_rules::owner_check_end
-    async fn check_owner(&self, phase: OwnershipPhase) -> cma_sandbox_adapter::Result<()> {
+    async fn check_owner(&self, phase: OwnershipPhase) -> layer3_adapter::Result<()> {
         if !Authority::is_current(self) {
             return Err(stale());
         }
@@ -324,7 +322,7 @@ impl Authority {
     async fn renew_challenged_until(
         &self,
         until: tokio::time::Instant,
-    ) -> cma_sandbox_adapter::Result<()> {
+    ) -> layer3_adapter::Result<()> {
         let owner = self.established_deadline();
         let now = tokio::time::Instant::now();
         let caller_ns = remaining_ns(until, now);

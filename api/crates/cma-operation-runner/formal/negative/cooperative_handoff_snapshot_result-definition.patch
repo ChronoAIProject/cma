@@ -1,5 +1,0 @@
---- a/src/retirement/cooperative_handoff_spec.rs
-+++ b/src/retirement/cooperative_handoff_spec.rs
-@@ -18,1 +18,1 @@
--    &&& (result is Some ==> result->Some_0 == observed->Ok_0->Ok_0)
-+    &&& (result is Some ==> result->Some_0 == observed->Ok_0->Ok_0 || result->Some_0 is None)

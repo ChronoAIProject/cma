@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -341,3 +341,3 @@
- ) -> StartupSnapshotAction<E> {
--    if matches!(&observation, Ok(Confirmed::Replayed(_))) {
-+    if matches!(&observation, Ok(Confirmed::Replayed(_) | Confirmed::Applied(_))) {
-         StartupSnapshotAction::ConfirmReplay

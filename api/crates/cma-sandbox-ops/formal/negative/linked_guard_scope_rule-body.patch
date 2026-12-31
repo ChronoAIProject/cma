@@ -1,5 +1,0 @@
---- a/src/outbox_debt_rules.rs
-+++ b/src/outbox_debt_rules.rs
-@@ -100,1 +100,1 @@
--    resource && owner && sandbox && origin < successor
-+    resource && owner && sandbox && origin <= successor

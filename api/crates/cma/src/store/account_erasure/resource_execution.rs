@@ -54,22 +54,11 @@ pub(super) async fn erase(
             })
         })
         .ok_or(Error::InvalidRecord(collection))?;
-    let sandboxes: Vec<_> = context
-        .sets
-        .get(&InventorySet::Sandboxes)
-        .into_iter()
-        .flatten()
-        .map(String::as_str)
-        .collect();
-    let organization_sandboxes: Vec<_> = context
-        .organization_sandboxes
-        .iter()
-        .map(String::as_str)
-        .collect();
+    let empty = BTreeSet::new();
     let scope = Scope {
         subject: &context.subject,
-        sandboxes: &sandboxes,
-        organization_sandboxes: &organization_sandboxes,
+        sandboxes: context.sets.get(&InventorySet::Sandboxes).unwrap_or(&empty),
+        organization_sandboxes: &context.organization_sandboxes,
     };
     let id = row
         .get_str("_id")

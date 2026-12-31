@@ -121,8 +121,7 @@ impl BotService {
         result
     }
 
-    /// Persist a provider removal outcome through the existing effect fence.
-    pub async fn record_removal(
+    async fn record_removal(
         &self,
         bot: &mut Bot,
         holder: &str,
@@ -147,5 +146,34 @@ impl BotService {
             bot.work.as_mut().ok_or(BotError::Conflict)?.pending_removal = previous;
         }
         result
+    }
+}
+
+impl BotWorker {
+    pub(super) async fn finish_removal(
+        &self,
+        bot: &mut Bot,
+        outcome: BotRemovalOutcome,
+    ) -> Result<(), BotError> {
+        let target = match outcome {
+            BotRemovalOutcome::Complete => None,
+            BotRemovalOutcome::Pending(target) => Some(target),
+        };
+        let pending = target.is_some();
+        self.service
+            .record_removal(bot, &self.holder, target)
+            .await?;
+        if pending {
+            return Err(BotError::Unavailable);
+        }
+        Ok(())
+    }
+
+    pub(super) async fn effect(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
+        self.service.reserve_effect(bot, &self.holder, step).await
+    }
+
+    pub(super) async fn settled(&self, bot: &mut Bot) -> Result<(), BotError> {
+        self.service.settle_effect(bot, &self.holder).await
     }
 }

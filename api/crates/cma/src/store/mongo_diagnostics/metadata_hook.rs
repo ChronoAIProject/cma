@@ -1,6 +1,5 @@
 //! Consume only driver span metadata; never install the eager BSON command observer.
 use super::{metadata, Diagnostics, DriverFailure};
-use cma_kit_mongo::diagnostics::{connection_id, connection_key, connection_port};
 use mongodb::{options::ClientOptions, otel::OpentelemetryOptions};
 use opentelemetry::{
     trace::{Span, SpanBuilder, SpanContext, Status, Tracer, TracerProvider},
@@ -8,6 +7,8 @@ use opentelemetry::{
 };
 use std::{
     borrow::Cow,
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
     time::{Instant, SystemTime},
 };
 
@@ -94,17 +95,22 @@ fn number(attributes: &[KeyValue], key: &str) -> Option<i64> {
     })
 }
 fn connection(attributes: &[KeyValue]) -> Option<u64> {
-    let id = connection_id(number(attributes, "db.mongodb.driver_connection_id")?)?;
+    let id = u32::try_from(number(attributes, "db.mongodb.driver_connection_id")?).ok()?;
     let host = text(attributes, "server.address")?;
+    let mut hash = DefaultHasher::new();
     match text(attributes, "network.transport")? {
         "tcp" => {
-            let port = connection_port(number(attributes, "server.port")?)?;
-            Some(connection_key(&(host, port), id))
+            host.hash(&mut hash);
+            u16::try_from(number(attributes, "server.port")?)
+                .ok()?
+                .hash(&mut hash);
         }
         #[cfg(unix)]
-        "unix" => Some(connection_key(std::path::Path::new(host), id)),
-        _ => None,
+        "unix" => std::path::Path::new(host).hash(&mut hash),
+        _ => return None,
     }
+    id.hash(&mut hash);
+    Some(hash.finish())
 }
 struct MetadataSpan {
     diagnostics: Option<Diagnostics>,
@@ -168,8 +174,19 @@ impl Span for MetadataSpan {
                 self.failure.code = i32::try_from(*code).ok();
             }
             ("exception.type", Value::String(kind)) => {
-                self.failure.kind =
-                    Some(cma_kit_mongo::diagnostics::exception_label(kind.as_str()));
+                self.failure.kind = Some(match kind.as_str() {
+                    "Command" => "command",
+                    "Io" => "io",
+                    "ConnectionPoolCleared" => "pool_cleared",
+                    "ServerSelection" => "server_selection",
+                    "DnsResolve" => "dns",
+                    "InvalidResponse" => "invalid_response",
+                    "Write" => "write",
+                    "Authentication" => "authentication",
+                    "Transaction" => "transaction",
+                    "Bson" | "BsonDeserialization" | "BsonSerialization" => "bson",
+                    _ => "other",
+                });
             }
             _ => {}
         }

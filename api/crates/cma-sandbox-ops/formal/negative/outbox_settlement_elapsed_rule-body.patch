@@ -1,5 +1,0 @@
---- a/src/outbox_rules.rs
-+++ b/src/outbox_rules.rs
-@@ -73,1 +73,1 @@
--        None
-+        Some(0)

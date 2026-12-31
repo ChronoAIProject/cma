@@ -1,71 +1,4 @@
-use cma_runtime_wire::fenced::{reply_view, request_view};
-
 verus! {
-
-pub open spec fn agent_reply_slot_result<T>(
-    target: &QuiescenceTarget, reply: &ReplyEvidence<'_, T>, result: Option<&str>,
-) -> bool {
-    let observed = reply_view(reply).0;
-    let permitted = target matches QuiescenceTarget::AgentSlot { authority_fence, .. }
-        && observed == *authority_fence;
-    &&& (result is Some <==> permitted)
-    &&& (result matches Some(borrowed) ==>
-        target matches QuiescenceTarget::AgentSlot { slot, .. } && borrowed@ == slot@)
-}
-
-pub open spec fn startup_open_route_result(
-    access: ModelAccess, phase: OpExecPhase, route: StartupOpenRoute,
-) -> bool {
-    &&& (access is OwnCredentials <==> route is InspectWithNotice)
-    &&& (access is ChronoaiManaged && phase is Executing ==> route is TryDirect)
-    &&& (access is ChronoaiManaged && phase is FencingRollback ==> route is Inspect)
-}
-
-pub open spec fn startup_open_ready_result(
-    target: &QuiescenceTarget, expected_key: &str, expected: &PreparedAgentResources,
-    reply: &OpenAgentCompleteReplyEvidence<'_>, request_digest: &str, generation: u64,
-    result: &Option<AgentStartupReady>,
-) -> bool {
-    let received = reply.receipt.resources;
-    let authorized = target matches QuiescenceTarget::AgentSlot { slot, authority_fence, .. }
-        && *authority_fence == reply.authority_fence && slot@ == received.agent_id.0@;
-    let requested = (expected_key@, expected.agent_id.0@, expected.worktree_path@,
-        expected.branch@, expected.base_commit@, expected.home@);
-    let observed = (reply.receipt.rt_op_id@, received.agent_id.0@, received.worktree_path@,
-        received.branch@, received.base_commit@, received.home@);
-    let accepted = authorized && requested == observed
-        && crate::receiver::open_conversation_id_result(reply.receipt.conversation_id, true);
-    &&& (result is Some <==> accepted)
-    &&& (result matches Some(ready) ==> {
-        &&& (ready.agent_id.0@, ready.authority_fence) == (received.agent_id.0@, reply.authority_fence)
-        &&& (ready.effect_key@, ready.open_request_sha256@, ready.runtime_generation)
-            == (reply.receipt.rt_op_id@, request_digest@, generation)
-        &&& ready.conversation_id@ == reply.receipt.conversation_id@
-        &&& (ready.worktree_path@, ready.worktree_branch@, ready.worktree_base_commit@)
-            == (received.worktree_path@, received.branch@, received.base_commit@)
-    })
-}
-
-pub open spec fn reply_acknowledges_request_fence_result<Req, Rep>(
-    request: &RequestIdentity<'_, Req>, reply: &ReplyEvidence<'_, Rep>, accepted: bool,
-) -> bool {
-    let sent = request_view(request).0;
-    let received = reply_view(reply).0;
-    &&& (received == sent ==> accepted)
-    &&& (accepted ==> received == sent)
-}
-
-pub open spec fn startup_notice_reply_result(
-    request: &RequestIdentity<'_, ReadOpenAgentNoticePayload>,
-    reply: &ReplyEvidence<'_, ReadOpenAgentNoticeReceipt>, result: bool,
-) -> bool {
-    let (expected_fence, expected) = request_view(request);
-    let (received_fence, received) = reply_view(reply);
-    let same_fence = received_fence == expected_fence;
-    let same_effect = received.rt_op_id@ == expected.rt_op_id@;
-    &&& (same_fence && same_effect ==> result)
-    &&& (result ==> same_fence && same_effect)
-}
 
 pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64, result: i64) -> bool {
     &&& (kind is StartAgent ==> result as int == bounded_timestamp(hard_deadline_ms as int - 3_000))
@@ -74,45 +7,6 @@ pub open spec fn effect_deadline_result(kind: MajorOpKind, hard_deadline_ms: i64
 
 pub open spec fn rollback_phase_result(phase: OpExecPhase, result: bool) -> bool {
     result <==> phase is FencingRollback
-}
-
-pub open spec fn startup_custody_plan_result(phase: OpExecPhase, plan: StartupCustodyPlan) -> bool {
-    &&& (plan.read is ConfirmedRollback <==> phase is FencingRollback)
-    &&& (plan.reject_missing_lineage <==> phase is Executing)
-    &&& (plan.refresh_watch_on_rollback <==> phase is Executing)
-}
-
-pub open spec fn startup_custody_disposition_result<L>(
-    phase: OpExecPhase, observed: Option<L>, result: StartupCustodyDisposition<L>,
-) -> bool {
-    match result {
-        StartupCustodyDisposition::Track(lease) => observed == Some(lease),
-        StartupCustodyDisposition::CheckMissingLineage => observed is None && phase is Executing,
-        StartupCustodyDisposition::StaleFence => observed is None && phase is FencingRollback,
-    }
-}
-
-pub open spec fn startup_lineage_rejection_outcome_result(rejected: bool, result: Outcome) -> bool {
-    &&& (result is Published <==> rejected)
-    &&& (result is StaleFence <==> !rejected)
-}
-
-pub open spec fn startup_rollback_watch_result<W, E>(
-    observed: Option<Result<W, E>>, result: Result<W, Outcome>,
-) -> bool {
-    match result {
-        Ok(watch) => observed == Some(Ok(watch)),
-        Err(outcome) => outcome is StaleFence && (observed is None || observed matches Some(Err(_))),
-    }
-}
-
-pub open spec fn startup_active_watch_result<W>(executing: W, rollback: Option<W>, result: W) -> bool {
-    &&& (rollback is None ==> result == executing)
-    &&& (rollback is Some ==> rollback == Some(result))
-}
-
-pub open spec fn startup_watch_allows_effect_result<S>(stopped: Option<S>, live: bool, result: bool) -> bool {
-    result <==> (stopped is None && live)
 }
 
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
@@ -157,11 +51,6 @@ pub open spec fn bounded_timestamp(value: int) -> int {
 
 pub open spec fn saturated_timestamp_result(value: i128, result: i64) -> bool {
     result as int == bounded_timestamp(value as int)
-}
-
-pub open spec fn wall_time_advance_result(now_ms: i64, span_ms: u128, result: i64) -> bool {
-    let span = if span_ms as int > i64::MAX as int { i64::MAX as int } else { span_ms as int };
-    result as int == bounded_timestamp(now_ms as int + span)
 }
 
 pub open spec fn retry_timestamp_result(

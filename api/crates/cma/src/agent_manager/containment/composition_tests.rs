@@ -19,11 +19,9 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
             // and the owned periodic supervisor are exercised separately below.
             manager.coordinator.activate().await.unwrap();
             let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
-            let (_, healthy_agent) =
-                fixture(manager.mongo_store.as_ref().unwrap(), "healthy").await;
             let healthy = manager
                 .coordinator
-                .acquire(&healthy_agent.id)
+                .acquire(&AgentId("healthy".into()))
                 .await
                 .unwrap()
                 .unwrap();
@@ -79,8 +77,6 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owner() {
     let (client, name, manager, healthy_id) = configured(false, false).await;
-    let (_, inactive) = fixture(manager.mongo_store.as_ref().unwrap(), "retired-agent").await;
-    let inactive = inactive.id;
     manager.activate().await.unwrap();
     let supervisor = manager.supervisor.lock().await.as_ref().unwrap().id();
     let healthy = manager
@@ -89,6 +85,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .await
         .unwrap()
         .unwrap();
+    let inactive = AgentId("retired-agent".into());
     let old = manager
         .coordinator
         .acquire(&inactive)
@@ -96,15 +93,8 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .unwrap()
         .unwrap();
     let receiver = ClassifiedReceiver::install(&old, Some(ReceiverSettlementFailure::Unavailable));
-    let removed = client
-        .database(&name)
-        .collection::<Document>("agents")
-        .delete_one(doc! {"_id": inactive.as_str()})
-        .await
-        .unwrap();
-    assert_eq!(removed.deleted_count, 1);
-    manager.elapse_retirement(
-        &old,
+    manager.containment_times.lock().unwrap().seed_elapsed(
+        &old.token,
         layer2_core::agent_ownership::RetirementIntent::Inactive,
     );
 
@@ -173,11 +163,9 @@ async fn terminal_receiver_results_leave_combined_dispatch_and_healthy_peer_serv
             let (client, name, manager, id) = configured(true, receiver_only).await;
             manager.coordinator.activate().await.unwrap();
             let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
-            let (_, healthy_agent) =
-                fixture(manager.mongo_store.as_ref().unwrap(), "healthy").await;
             let healthy = manager
                 .coordinator
-                .acquire(&healthy_agent.id)
+                .acquire(&AgentId("healthy".into()))
                 .await
                 .unwrap()
                 .unwrap();
@@ -277,8 +265,8 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         assert!(next.is_current() && next.token.epoch > old.token.epoch);
         manager.maintain_receivers(vec![]).await.unwrap();
         assert_eq!(
-            manager.containment_times.lock().unwrap().timed_owner(&id),
-            Some(&next.token)
+            manager.containment_times.lock().unwrap().entries[&id].token,
+            next.token
         );
         assert_eq!(
             manager
@@ -329,8 +317,8 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         .await
         .is_ok());
         assert_eq!(
-            manager.containment_times.lock().unwrap().timed_owner(&id),
-            Some(&next.token)
+            manager.containment_times.lock().unwrap().entries[&id].token,
+            next.token
         );
         assert!(Arc::ptr_eq(
             &manager.coordinator.local(&id).await.unwrap(),

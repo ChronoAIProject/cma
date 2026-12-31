@@ -1,7 +1,0 @@
---- a/src/retirement.rs
-+++ b/src/retirement.rs
-@@ -47,3 +47,3 @@
- pub fn inactive_retirement_may_read(retiring: Option<bool>) -> bool {
--    matches!(retiring, Some(false))
-+    !matches!(retiring, Some(true))
- }

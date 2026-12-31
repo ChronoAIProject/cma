@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -652,3 +652,3 @@
-     let increment = 1;
--    StartupRetryAttempt { current, increment, next: current + increment }
-+    StartupRetryAttempt { current, increment, next: current }
- }

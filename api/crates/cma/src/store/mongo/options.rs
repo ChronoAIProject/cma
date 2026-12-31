@@ -9,7 +9,12 @@ pub(super) async fn connection_options(
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|error| StoreError::Unavailable(format!("connect to MongoDB: {error}")))?;
-    cma_kit_mongo::client_options::configure_application_pool(&mut options);
+    if options.max_pool_size.is_none() {
+        options.max_pool_size = Some(64);
+    }
+    if options.min_pool_size.is_none() {
+        options.min_pool_size = Some(options.max_pool_size.unwrap_or(64).min(24));
+    }
     super::super::transaction_barrier::bind(&mut options, database);
     // Preserve explicit URI pool options; raise the unspecified application
     // pool default from the driver's 10 to 64 for concurrent traffic.

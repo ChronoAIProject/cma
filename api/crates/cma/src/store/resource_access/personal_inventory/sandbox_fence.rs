@@ -2,17 +2,11 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use cma_access::{
-    store_inventory::{
-        inventory_fence_count_allowed, sandbox_fence_bounds, sandbox_fence_shares_allowed,
-    },
-    store_snapshot::active_shares_allowed,
-};
 use layer2_core::resource_access::{
     PersonalSandboxFence, PersonalSandboxFenceRoot, ResourceAccessStoreError, ResourcePolicyRecord,
-    ResourceSelector, ResourceShare, ResourceTarget,
+    ResourceSelector, ResourceShare, ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
 };
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{store::MAX_PAGE_SIZE, Sandbox};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
 
@@ -31,7 +25,7 @@ pub(in crate::store::resource_access) async fn fence(
     if sandboxes.is_empty() {
         return Ok(Vec::new());
     }
-    if !inventory_fence_count_allowed(sandboxes.len())
+    if sandboxes.len() > usize::from(MAX_PAGE_SIZE) + 1
         || sandboxes
             .windows(2)
             .any(|pair| pair[0].id.as_str() >= pair[1].id.as_str())
@@ -58,8 +52,7 @@ async fn read_once(
         .iter()
         .map(|sandbox| sandbox.id.as_str())
         .collect();
-    let (_, share_limit, batch_size) =
-        sandbox_fence_bounds(ids.len()).ok_or(ResourceAccessStoreError::Capacity)?;
+    let share_limit = ids.len() * (MAX_ACTIVE_RESOURCE_SHARES + 1);
     let mut session = store.client.start_session().snapshot(true).await?;
 
     // Project only the authoritative scalar fields checked by the release fence
@@ -105,7 +98,7 @@ async fn read_once(
             "revoked": false,
             "selector_kind": "sandbox",
         } },
-        doc! { "$limit": share_limit },
+        doc! { "$limit": share_limit as i64 + 1 },
     ];
     share_branch.extend(frame("share"));
     pipeline.push(doc! { "$unionWith": {
@@ -116,7 +109,7 @@ async fn read_once(
     let sandbox_collection = collection(&store.sandboxes, true);
     let mut cursor = sandbox_collection
         .aggregate(pipeline)
-        .batch_size(batch_size)
+        .batch_size((ids.len() * (3 + MAX_ACTIVE_RESOURCE_SHARES + 1) + 64) as u32)
         .max_time(timeout)
         .session(&mut session)
         .await?;
@@ -149,7 +142,7 @@ async fn read_once(
             }
             "share" => {
                 total_shares += 1;
-                if !sandbox_fence_shares_allowed(ids.len(), total_shares) {
+                if total_shares > share_limit {
                     return Err(ResourceAccessStoreError::Capacity);
                 }
                 let parent = document
@@ -165,7 +158,7 @@ async fn read_once(
                 }
                 let entry = shares_by_sandbox.entry(parent).or_default();
                 entry.push(share);
-                if !active_shares_allowed(entry.len()) {
+                if entry.len() > MAX_ACTIVE_RESOURCE_SHARES {
                     return Err(ResourceAccessStoreError::Capacity);
                 }
             }

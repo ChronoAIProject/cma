@@ -1,7 +1,0 @@
---- a/src/legacy_drain_spec.rs
-+++ b/src/legacy_drain_spec.rs
-@@ -5,3 +5,3 @@
-     &&& result <= 5_000_000_000
--    &&& (result as int == remaining_ns as int || result == 5_000_000_000)
-+    &&& (result <= 5_000_000_000)
- }

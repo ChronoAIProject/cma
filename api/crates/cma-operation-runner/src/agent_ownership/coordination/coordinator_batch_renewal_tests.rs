@@ -550,7 +550,7 @@ async fn cancelling_batch_maintenance_drops_the_call_and_releases_the_lane() {
 
 #[tokio::test(start_paused = true)]
 async fn fresh_challenge_renews_after_an_unjoined_success_and_live_batches() {
-    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
+    use layer3_adapter::owner_protocol::TransportAuthority;
 
     let fixture =
         Fixture::with_batch_policy(1, true, true, MaintenancePolicy::ContainFailures).await;
@@ -603,7 +603,7 @@ async fn fresh_challenge_renews_after_an_unjoined_success_and_live_batches() {
 
 #[tokio::test(start_paused = true)]
 async fn overlapping_challenges_share_the_unfinished_renewal() {
-    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
+    use layer3_adapter::owner_protocol::TransportAuthority;
 
     let fixture = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
     let owner = &fixture.owners[0];
@@ -628,7 +628,7 @@ async fn overlapping_challenges_share_the_unfinished_renewal() {
 
 #[tokio::test(start_paused = true)]
 async fn dropping_a_challenge_preserves_the_ordinary_stores_admitted_write() {
-    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
+    use layer3_adapter::owner_protocol::TransportAuthority;
 
     let fixture = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
     let owner = &fixture.owners[0];

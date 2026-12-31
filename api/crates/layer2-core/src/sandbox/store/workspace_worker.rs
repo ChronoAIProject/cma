@@ -1,8 +1,4 @@
 use async_trait::async_trait;
-use cma_operation_runner::workspace::{
-    publication::{workspace_effect_parent_gate, workspace_parent_identity_matches},
-    target::workspace_runtime_pin,
-};
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::{WorkspaceId, WorktreeId};
@@ -71,27 +67,28 @@ impl WorkspaceEffectTarget {
         workspace: &Workspace,
         parent: &Sandbox,
     ) -> Result<Self, SandboxStoreError> {
-        if !workspace_parent_identity_matches(
-            workspace.sandbox_id.as_str(),
-            workspace.owner.as_str(),
-            parent.id.as_str(),
-            parent.owner.as_str(),
-        ) || !workspace_effect_parent_gate(
-            parent.credential.delivered,
-            parent.lifecycle.checkpoint_capture.is_some(),
-            parent.retirement_archive_pending(),
-        ) || (parent.status != SandboxStatus::Active
+        if workspace.sandbox_id != parent.id
+            || workspace.owner != parent.owner
+            || !parent.credential.delivered
+            || parent.lifecycle.checkpoint_capture.is_some()
+            || parent.retirement_archive_pending()
+            || (parent.status != SandboxStatus::Active
                 && !workspace.profile_bootstrap_is_ready(parent))
         {
             return Err(SandboxStoreError::Conflict);
         }
         let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
-        let observed = workspace_runtime_pin(
-            runtime.provision_generation,
-            parent.lifecycle.runtime_generation_high_water,
-            runtime.boot_id.as_deref(),
-        )
-        .ok_or(SandboxStoreError::Conflict)?;
+        let generation = runtime
+            .provision_generation
+            .filter(|generation| {
+                *generation > 0 && *generation == parent.lifecycle.runtime_generation_high_water
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let boot = runtime
+            .boot_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(SandboxStoreError::Conflict)?;
         let home = parent
             .lifecycle
             .home
@@ -102,8 +99,8 @@ impl WorkspaceEffectTarget {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         Ok(Self {
             runtime: runtime.runtime_id.clone(),
-            generation: observed.generation,
-            boot: observed.boot.to_owned(),
+            generation,
+            boot: boot.clone(),
             home,
         })
     }

@@ -1,7 +1,0 @@
---- a/src/fenced_timeout/driver.rs
-+++ b/src/fenced_timeout/driver.rs
-@@ -329,3 +329,3 @@
-         StartupReadyAction::ActivateThenNotify => Ok(Confirmed::Applied(())),
--        StartupReadyAction::Activate => Ok(Confirmed::Replayed(())),
-+        StartupReadyAction::Activate => Ok(Confirmed::Applied(())),
-         StartupReadyAction::StaleFence => Ok(Confirmed::StaleFence),

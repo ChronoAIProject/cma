@@ -274,45 +274,11 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
-#[path = "ownership/configuration.rs"]
-mod configuration;
-
-#[path = "drain_episode_boundary.rs"]
-mod drain_episode;
 mod outcome_cases;
 mod receiver_cases;
 mod fenced_timeout;
 
 mod ownership;
-mod legacy_drain;
-mod contained_drain;
-mod containment;
-mod manager_renewal;
-mod shard_lifecycle;
-mod receiver_containment;
-
-#[path = "ownership/cleanup_pacing.rs"]
-mod cleanup_pacing;
-
-#[path = "ownership/local_validity.rs"]
-mod local_validity;
-
-#[path = "ownership/lease_operation.rs"]
-mod lease_operation;
-
-#[path = "ownership/receiver_binding.rs"]
-mod receiver_binding;
-
-#[path = "ownership/coordinator_reconciliation.rs"]
-mod coordinator_reconciliation;
-
-#[path = "ownership/lifecycle_transition.rs"]
-mod lifecycle_transition;
-#[path = "ownership/record_cases.rs"]
-mod record_cases;
-
-#[path = "ownership/inactive_retirement.rs"]
-mod retirement;
 
 mod receiver_maintenance;
 mod removal_receipt;
@@ -320,30 +286,40 @@ mod workspace_parent;
 mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;
-#[path = "boundary/work_telemetry.rs"]
-mod work_telemetry;
-mod retry_schedule;
 
 #[path = "boundary/agent_create_end.rs"]
 mod agent_create_end;
 
 #[path = "ownership/workspace_attempt.rs"]
 mod workspace_attempt;
+#[path = "boundary/receiver_renewal.rs"]
+mod receiver_renewal;
 
-#[path = "ownership/workspace_publication.rs"]
-mod workspace_publication;
-
+mod shard_lifecycle;
+mod receiver_containment;
+#[path = "ownership/cleanup_pacing.rs"]
+mod cleanup_pacing;
+#[path = "ownership/local_validity.rs"]
+mod local_validity;
+#[path = "ownership/lease_operation.rs"]
+mod lease_operation;
+#[path = "ownership/receiver_binding.rs"]
+mod receiver_binding;
+#[path = "ownership/coordinator_reconciliation.rs"]
+mod coordinator_reconciliation;
+#[path = "ownership/lifecycle_transition.rs"]
+mod lifecycle_transition;
+#[path = "ownership/record_cases.rs"]
+mod record_cases;
+mod retry_schedule;
 #[path = "ownership/acquisition_rules.rs"]
 mod acquisition_rules;
-
 #[path = "ownership/store_renewal_rules.rs"]
 mod store_renewal_rules;
-
 #[path = "ownership/store_forwards.rs"]
 mod store_forwards;
 #[path = "ownership/store_defaults.rs"]
 mod store_defaults;
-
 #[path = "ownership/coordinator_rules.rs"]
 mod coordinator_rules;
 #[path = "ownership/transport_rules.rs"]
@@ -366,60 +342,35 @@ mod local_custody_rules;
 mod maintenance_rules;
 #[path = "ownership/member_view_rules.rs"]
 mod member_view_rules;
-
 #[path = "ownership/member_store_rules.rs"]
 mod member_store_rules;
-
 #[path = "ownership/member_turns.rs"]
 mod member_turns;
-
 #[path = "ownership/member_session_rules.rs"]
 mod member_session_rules;
-
 #[path = "ownership/challenge_renewal.rs"]
 mod challenge_renewal;
-
 #[path = "ownership/failure_record.rs"]
 mod failure_record;
-
 #[path = "ownership/owner_observation.rs"]
 mod owner_observation;
-
 #[path = "ownership/membership_lifecycle.rs"]
 mod membership_lifecycle;
-
 #[path = "ownership/acquisition_ops.rs"]
 mod acquisition_ops;
-
-#[path = "ownership/workspace_renewal.rs"]
-mod workspace_renewal;
-
-#[path = "ownership/workspace_target.rs"]
-mod workspace_target;
-
 #[path = "ownership/batch_commit.rs"]
 mod batch_commit;
-
 #[path = "ownership/incarnation.rs"]
 mod incarnation;
-
 #[path = "ownership/renewal_settlement.rs"]
 mod renewal_settlement;
-
 #[path = "ownership/batch_observation.rs"]
 mod batch_observation;
-
 #[path = "ownership/batch_write.rs"]
 mod batch_write;
-
 #[path = "ownership/heartbeat_receipt.rs"]
 mod heartbeat_receipt;
-
 #[path = "ownership/membership_watch.rs"]
 mod membership_watch;
-
 #[path = "ownership/member_write_diagnostics.rs"]
 mod member_write_diagnostics;
-
-#[path = "boundary/receiver_renewal.rs"]
-mod receiver_renewal;

@@ -1,7 +1,0 @@
---- a/src/configuration_spec.rs
-+++ b/src/configuration_spec.rs
-@@ -19,3 +19,3 @@
- pub open spec fn manager_confirmation_result(after_confirmation_ns: u128, result: bool) -> bool {
--    result <==> !(after_confirmation_ns > 0)
-+    (after_confirmation_ns == 0 ==> result) && (after_confirmation_ns > 1 ==> !result)
- }

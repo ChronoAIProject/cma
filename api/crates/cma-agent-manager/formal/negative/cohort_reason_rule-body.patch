@@ -1,5 +1,0 @@
---- a/src/observation_decision.rs
-+++ b/src/observation_decision.rs
-@@ -84,1 +84,1 @@
--    if recorded == label {
-+    if recorded != label {

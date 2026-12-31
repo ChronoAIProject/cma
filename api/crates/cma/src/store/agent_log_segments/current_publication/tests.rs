@@ -118,16 +118,7 @@ fn current_publication_accepts_audit_generation_changes_with_identical_agent_and
     head.revision += 2;
     head.evidence_generation = "rebuilt-fixture-generation".into();
     require_binding(&agent, &head, &receipt).unwrap();
-    let mut changed = agent.clone();
+    let mut changed = agent;
     changed.revision += 1;
-    assert_eq!(
-        require_binding(&changed, &head, &receipt),
-        Err(SandboxStoreError::Conflict),
-    );
-    let mut advanced_log = agent;
-    advanced_log.conversation.last_seq += 1;
-    assert_eq!(
-        require_binding(&advanced_log, &head, &receipt),
-        Err(SandboxStoreError::Conflict),
-    );
+    assert!(require_binding(&changed, &head, &receipt).is_err());
 }

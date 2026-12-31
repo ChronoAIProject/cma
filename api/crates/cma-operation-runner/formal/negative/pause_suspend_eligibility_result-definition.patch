@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -185,3 +185,3 @@
+     match home {
+-        Err(error) => result == Err(PauseSuspendError::Home(error)),
++        Err(_) => result is Err,
+         Ok(()) => if generation == Some(claimed) {

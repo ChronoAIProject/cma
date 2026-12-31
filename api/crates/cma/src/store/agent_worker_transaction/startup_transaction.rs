@@ -12,13 +12,17 @@ use crate::store::{
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use cma_operation_runner::fenced_timeout::StartupTransactionOutcome;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
-pub(crate) type Outcome<T> = StartupTransactionOutcome<T, mongodb::error::Error>;
+pub(crate) enum Outcome<T> {
+    Settled(T),
+    Unknown(T, mongodb::error::Error),
+    Exhausted(mongodb::error::Error),
+    Deadline,
+}
 
 enum Attempt<T> {
     Settled(T),
@@ -224,9 +228,10 @@ fn deadline_outcome<T>(last_abort: Option<mongodb::error::Error>) -> Outcome<T> 
     last_abort.map_or(Outcome::Deadline, Outcome::Exhausted)
 }
 
-pub(crate) use cma_sandbox_ops::lifecycle_failure::startup_codes::{
-    DEADLINE, TRANSIENT_ABORT, UNKNOWN_COMMIT, WRITE_CONFLICT,
-};
+pub(crate) const WRITE_CONFLICT: &str = "Agent startup MongoDB WriteConflict (112)";
+pub(crate) const TRANSIENT_ABORT: &str = "Agent startup MongoDB TransientTransactionError";
+pub(crate) const UNKNOWN_COMMIT: &str = "Agent startup MongoDB commit outcome unknown";
+pub(crate) const DEADLINE: &str = "Agent startup transaction timed out";
 
 pub(crate) fn driver_error(error: mongodb::error::Error) -> SandboxStoreError {
     use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;

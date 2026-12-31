@@ -1,15 +1,6 @@
 use std::time::Duration;
 
-use cma_operation_runner::fenced_timeout::{
-    require_startup_open_material, require_startup_open_pin, startup_agent_slot,
-    startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
-    startup_open_route, StartupAgentSlot, StartupNoticeAction, StartupOpenMaterialRefusal,
-    StartupOpenPinRefusal, StartupOpenRoute,
-};
-use cma_operation_runner::receiver::{
-    startup_conversation_generation, startup_inspection_needs_confirmation,
-    startup_open_request_matches, startup_provenance_matches, StartupOpenIdentity, StartupProvenance,
-};
+use layer2_core::operation_keys::DeterministicKeyTree;
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
 use layer3_adapter::wire::v4::{
     MutationProvenance, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
@@ -19,8 +10,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker,
-    OpExecPhase, PhaseBError, SandboxStoreError, VerifiedAgentOpen,
+    ActiveOpLease, AgentId, AgentOpenError, AgentOperationClaim, AgentStartupReady, AgentWorker,
+    Confirmed, OpExecPhase, PhaseBError, QuiescenceTarget, SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
 use crate::sandbox::agent_worker::{
@@ -74,7 +65,6 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Use startup_conversation_generation and startup_open_request_matches before pinning the request. Apply require_startup_open_pin before dispatch and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -82,13 +72,18 @@ impl AgentOperationClaim {
         persistence: &dyn StartupAttemptPersistence,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<VerifiedAgentOpen, AgentOpenError> {
-        let StartupAgentSlot { slot, authority_fence, boot_id, .. } =
-            startup_agent_slot(&self.context.quiescence_target).ok_or(PhaseBError::Fatal)?;
-        let material = require_startup_open_material(persistence.open_material().await)
-            .map_err(|refusal| match refusal {
-                StartupOpenMaterialRefusal::StaleFence => AgentOpenError::StaleFence,
-                StartupOpenMaterialRefusal::Store(error) => error.into(),
-            })?;
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            boot_id,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal.into());
+        };
+        let Some(material) = persistence.open_material().await? else {
+            return Err(AgentOpenError::StaleFence);
+        };
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
@@ -105,11 +100,11 @@ impl AgentOperationClaim {
                 sandbox_id: self.context.sandbox_id.to_string(),
                 generation: self.context.runtime_generation,
                 home_identity: self.home_identity.clone(),
-                boot_id: boot_id.to_owned(),
+                boot_id: boot_id.clone(),
             },
             workspace_id: Some(self.workspace_id.to_string()),
         };
-        if !self.matches_provenance(&provenance, authority_fence) {
+        if !self.matches_provenance(&provenance, *authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
         let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
@@ -127,9 +122,13 @@ impl AgentOperationClaim {
             return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
         }
         let mut timing = StartupTiming::new(&startup.agent);
-        let conversation_generation =
-            startup_conversation_generation(startup.agent.conversation.runtime_generation)
-                .ok_or(PhaseBError::Fatal)?;
+        let conversation_generation = startup
+            .agent
+            .conversation
+            .runtime_generation
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or(PhaseBError::Fatal)?;
         let options = crate::sandbox::runtime_mapping::runtime_options(
             &startup.agent,
             &startup.sandbox,
@@ -194,36 +193,22 @@ impl AgentOperationClaim {
                 (payload, Some(resolved))
             }
         };
-        if !startup_open_request_matches(
-            StartupOpenIdentity {
-                key: key.as_str(),
-                agent_slot: slot,
-                workspace: &self.worktree.workspace,
-                worktree: &self.worktree.name,
-                base_commit: &expected.base_commit,
-            },
-            StartupOpenIdentity {
-                key: &payload.rt_op_id,
-                agent_slot: payload.resources.agent_id.as_str(),
-                workspace: &payload.resources.worktree.workspace,
-                worktree: &payload.resources.worktree.name,
-                base_commit: &payload.resources.base,
-            },
-        ) {
+        if payload.rt_op_id != key.as_str()
+            || payload.resources.agent_id.as_str() != slot
+            || payload.resources.worktree != self.worktree
+            || payload.resources.base != expected.base_commit
+        {
             return Err(PhaseBError::Fatal.into());
         }
-        let written = persistence
+        match persistence
             .pin_open_payload(
                 &self.context,
                 &payload,
                 &provenance,
                 resolved_skills.as_deref(),
             )
-            .await;
-        require_startup_open_pin(written).map_err(|refusal| match refusal {
-            StartupOpenPinRefusal::StaleFence => AgentOpenError::StaleFence,
-            StartupOpenPinRefusal::Superseded => AgentOpenError::Superseded,
-            StartupOpenPinRefusal::Store(error) => match error {
+            .await
+            .map_err(|error| match error {
                 SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
                     AgentOpenError::Skill(StartupSkillFailure::Invalid)
                 }
@@ -231,25 +216,27 @@ impl AgentOperationClaim {
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.
                 error => AgentOpenError::Write(error),
-            },
-        })?;
+            })? {
+            Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+            Confirmed::StaleFence => return Err(AgentOpenError::StaleFence),
+            Confirmed::Superseded => return Err(AgentOpenError::Superseded),
+        }
         timing.completed("open_intent");
         let open_request_sha256 =
             layer2_core::profiles::content_digest(&payload).map_err(|_| PhaseBError::Fatal)?;
-        let request = OpenAgentCompleteRequest::new_v4(authority_fence, payload, provenance);
+        let request = OpenAgentCompleteRequest::new_v4(*authority_fence, payload, provenance);
         let open_permits = worker.acquire_open_permits(&self.context.sandbox_id).await;
         if !scope_is_current() {
             return Err(AgentOpenError::Superseded);
         }
         let adapter = worker.dependencies.adapter.as_ref();
-        let route = startup_open_route(
-            startup.sandbox.profile.content.model_access,
-            self.context.lease.phase,
-        );
-        let direct_reply = if matches!(route, StartupOpenRoute::TryDirect) {
+        let own_credentials = startup.sandbox.profile.content.model_access
+            == layer2_core::profiles::ModelAccess::OwnCredentials;
+        let direct_reply = if !own_credentials && self.context.lease.phase == OpExecPhase::Executing
+        {
             self.try_direct_open(
                 worker,
-                (startup, boot_id),
+                (startup, boot_id.as_str()),
                 (&request, options.clone()),
                 &mut timing,
                 scope_is_current,
@@ -272,9 +259,9 @@ impl AgentOperationClaim {
                 return Err(AgentOpenError::Superseded);
             }
             let opening = open_agent_once(adapter, &runtime, &request, options);
-            if matches!(route, StartupOpenRoute::InspectWithNotice) {
+            if own_credentials {
                 let notice = ReadOpenAgentNoticeRequest::new_v4(
-                    authority_fence,
+                    *authority_fence,
                     ReadOpenAgentNoticePayload {
                         rt_op_id: request.request.rt_op_id.clone(),
                         slot: request.request.resources.agent_id.clone(),
@@ -294,10 +281,9 @@ impl AgentOperationClaim {
                             Err(AdapterError::Unavailable(_)) => continue,
                             Err(error) => return error.into(),
                         };
-                        if !startup_notice_reply_matches(
-                            notice.request_identity(),
-                            reply.reply_evidence(),
-                        ) {
+                        if reply.authority_fence != *authority_fence
+                            || reply.receipt.rt_op_id != notice.request.rt_op_id
+                        {
                             return AgentOpenError::Effect(PhaseBError::Fatal);
                         }
                         let Some(challenge) = reply.receipt.notice else {
@@ -307,17 +293,11 @@ impl AgentOperationClaim {
                             .publish_open_notice(&self.context, challenge)
                             .await
                         {
-                            Ok(confirmed) => match startup_notice_action(confirmed) {
-                                StartupNoticeAction::WaitForOpen => {
-                                    return std::future::pending().await;
-                                }
-                                StartupNoticeAction::Superseded => {
-                                    return AgentOpenError::Superseded
-                                }
-                                StartupNoticeAction::StaleFence => {
-                                    return AgentOpenError::StaleFence
-                                }
-                            },
+                            Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
+                                return std::future::pending().await;
+                            }
+                            Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
+                            Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
                             Err(
                                 SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
                             ) => {}
@@ -378,7 +358,6 @@ impl AgentOperationClaim {
         worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
-    // formal: blocked — Await runtime inspection before applying startup_inspection_needs_confirmation to the observed lease and awaiting Store confirmation.
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
@@ -405,7 +384,7 @@ impl AgentOperationClaim {
         let (runtime, _) = inspected?;
         // A fresh StartAgent claim (op_fence == originating_fence) cannot have
         // consumed an inspection park; only a retry claim can carry one.
-        if startup_inspection_needs_confirmation(lease.observe()) {
+        if lease.phase == OpExecPhase::Executing && lease.op_fence > lease.originating_fence() {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await
@@ -430,7 +409,6 @@ impl AgentOperationClaim {
             home: options.home_directory,
         })
     }
-    // formal: core — Pass the original Open response and request facts to startup_open_ready_from_response. | fenced_timeout::startup_open_ready
     pub(in crate::sandbox) fn verify_open_reply(
         &self,
         reply: OpenAgentCompleteResponse,
@@ -438,40 +416,64 @@ impl AgentOperationClaim {
         conversation_generation: u64,
         open_request_sha256: &str,
     ) -> Result<VerifiedAgentOpen, PhaseBError> {
+        let QuiescenceTarget::AgentSlot {
+            slot,
+            authority_fence,
+            ..
+        } = &self.context.quiescence_target
+        else {
+            return Err(PhaseBError::Fatal);
+        };
         let key = self
             .context
             .keys()
             .supervisor_operation_key("open_agent_complete");
-        startup_open_ready_from_response(
-            &self.context.quiescence_target,
-            key.as_str(),
-            expected,
-            &reply,
-            open_request_sha256,
-            conversation_generation,
-        )
-        .map(VerifiedAgentOpen)
-        .ok_or(PhaseBError::Fatal)
+        let resources = &reply.receipt.resources;
+        let conversation_id: &str = reply.receipt.conversation_id.0.as_ref();
+        if reply.authority_fence != *authority_fence
+            || reply.receipt.rt_op_id != key.as_str()
+            || resources.agent_id.as_str() != slot
+            || resources != expected
+            || conversation_id.is_empty()
+            || conversation_id.len() > 512
+            || conversation_id.trim() != conversation_id
+            || conversation_id.chars().any(char::is_control)
+        {
+            return Err(PhaseBError::Fatal);
+        }
+        Ok(VerifiedAgentOpen(AgentStartupReady {
+            agent_id: AgentId(slot.clone()),
+            effect_key: reply.receipt.rt_op_id,
+            open_request_sha256: open_request_sha256.to_owned(),
+            authority_fence: reply.authority_fence,
+            runtime_generation: conversation_generation,
+            conversation_id: conversation_id.to_string(),
+            worktree_path: reply.receipt.resources.worktree_path,
+            worktree_branch: reply.receipt.resources.branch,
+            worktree_base_commit: reply.receipt.resources.base_commit,
+        }))
     }
-    // formal: core — Borrow the request's runtime, Workspace and origin and the claim's exact receiver context for startup_provenance_matches. | receiver::startup_provenance_matches
     pub(in crate::sandbox) fn matches_provenance(
         &self,
         provenance: &MutationProvenance,
         authority: u64,
     ) -> bool {
-        startup_provenance_matches(
-            self.context.receiver_claim(),
-            self.workspace_id.as_str(),
-            &self.home_identity,
-            StartupProvenance {
-                sandbox: &provenance.runtime.sandbox_id,
-                generation: provenance.runtime.generation,
-                boot: &provenance.runtime.boot_id,
-                home: &provenance.runtime.home_identity,
-                workspace: provenance.workspace_id.as_deref(),
-                origin: provenance.originating_fence,
-            },
-            authority,
-        )
+        let QuiescenceTarget::AgentSlot { boot_id, .. } = &self.context.quiescence_target else {
+            return false;
+        };
+        provenance.runtime.sandbox_id == self.context.sandbox_id.as_str()
+            && provenance.runtime.generation == self.context.runtime_generation
+            && provenance.runtime.boot_id == *boot_id
+            && provenance.workspace_id.as_deref() == Some(self.workspace_id.as_str())
+            && !self.home_identity.is_empty()
+            && provenance.runtime.home_identity == self.home_identity
+            && provenance.originating_fence > 0
+            && provenance.originating_fence <= authority
+            && self.context.keys()
+                == DeterministicKeyTree::new(
+                    self.context.resource_id(),
+                    self.context.lease.op_id.as_str(),
+                    provenance.originating_fence,
+                )
     }
 }

@@ -1,6 +1,6 @@
 //! Durable authority for the startup input reserved by manual Agent Create.
 use layer2_core::{
-    resource_access::{ResourceAccessStoreError, ResourceOwner},
+    resource_access::{ResourceAccessStoreError, ResourceActor, ResourceOwner},
     sandbox::{
         agent_io::{
             command_key_digest, AdmissionReceipt, AgentCommand, AgentCommandEnvelope,
@@ -34,19 +34,20 @@ pub(super) async fn is_current(
     let Some(operation) = envelope.startup_command_operation() else {
         return Ok(false);
     };
-    use cma_access::startup_authority::{manual_startup_authority, StartupEnvelope};
-    let evidence = StartupEnvelope {
-        owner: &envelope.owner,
-        actor: &envelope.actor,
-        api_source: envelope.source.kind == AgentSourceKind::Api,
-        message: matches!(&envelope.command, AgentCommand::Message { .. }),
-        source_reference: &envelope.source.reference,
-        correlation: &envelope.correlation_id,
-        continuation: envelope.continuation.is_some(),
-        grant_revision: envelope.authorization.grant_revision,
-        replay_principal: envelope.authorization.replay_principal.as_deref(),
+    let ResourceOwner::Person { subject: owner } = &envelope.owner else {
+        return Ok(false);
     };
-    if !manual_startup_authority(&evidence, operation) {
+    if envelope.source.kind != AgentSourceKind::Api
+        || envelope.source.reference != operation
+        || envelope.correlation_id != operation
+        || envelope.continuation.is_some()
+        || envelope.authorization.grant_revision.is_some()
+        || envelope.authorization.replay_principal.is_some()
+        || !matches!(&envelope.command, AgentCommand::Message { .. })
+        || !matches!(&envelope.actor,
+            ResourceActor::Human { subject } | ResourceActor::Api { subject, delegation_id: None }
+            if subject == owner)
+    {
         return Ok(false);
     }
     for _ in 0..TRANSACTION_ATTEMPTS {

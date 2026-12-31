@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -485,1 +485,1 @@
--    regular && size <= 64
-+    regular && size <= 65
