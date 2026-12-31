@@ -53,6 +53,10 @@ def parser():
             action.add_argument("--docs", action="store_true", help="render the charter with rustdoc")
     explain = commands.add_parser("explain", help="describe a refusal and how to resolve it")
     explain.add_argument("code", nargs="?", help="omit the code to render the refusal table")
+    action = commands.add_parser("baseline", help="diagnose one crate on its exact source snapshot")
+    action.add_argument("--base", required=True, help="the commit checked out at HEAD")
+    action.add_argument("--crate", required=True)
+    action.add_argument("--json", action="store_true", help="emit machine-readable phase results")
     commands.add_parser("self-test", help="run the skill fixture and command examples")
     return cli
 
@@ -89,7 +93,8 @@ def emit(result, as_json):
 
 
 def compatibility(checkout, argv):
-    if argv and argv[0] in {"setup", "plan", "scaffold", "charter", "who-may-use", "check", "explain", "self-test"}:
+    if argv and argv[0] in {"setup", "plan", "scaffold", "charter", "who-may-use", "check",
+                            "baseline", "explain", "self-test"}:
         return main(checkout.skill, argv)
     if "--plan" in argv:
         return main(checkout.skill, ["plan", *(arg for arg in argv if arg != "--plan")])
@@ -138,6 +143,20 @@ def main(skill, argv=None):
                 result["status"] = {0: "passed", 1: "failed", 3: "review-required"}[code]
                 emit(result, args.json)
                 return code
+            case "baseline":
+                with checkout.activated(), redirect_stdout(sys.stderr):
+                    result = pipeline.module("baseline", "crate baseline").run(checkout, args)
+                if args.json:
+                    print(json.dumps(result, sort_keys=True, ensure_ascii=True, indent=2))
+                else:
+                    print(f"{result['crate']} at {result['source']}: {result['status']}")
+                    for phase in ("inventory", "proofs", "controls"):
+                        print(f"{phase}: {result[phase]['status']}")
+                    for refusal in result["refusals"]:
+                        print(f"[{refusal['code']}] {refusal['detail']}", file=sys.stderr)
+                if first := next(iter(result["refusals"]), None):
+                    print(f"First baseline refusal [{first['code']}] {first['detail']}", file=sys.stderr)
+                return int(result["status"] != "passed")
             case "charter" | "who-may-use":
                 if getattr(args, "docs", False):
                     _, package = contributor.package(checkout, args.crate)
