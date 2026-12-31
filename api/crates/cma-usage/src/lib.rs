@@ -70,6 +70,7 @@ pub mod completeness_prefix;
 pub mod completeness_publication_rules;
 pub mod measured_completeness_rules;
 pub mod measured_freeze_rules;
+pub mod measured_prepare_rules;
 pub mod measured_replay_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;

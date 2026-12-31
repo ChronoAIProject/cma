@@ -3734,3 +3734,15 @@ items = [
     "measured_replay::MeasuredReplayReadError::Corrupt",
     "measured_replay::MeasuredReplayReadError::Driver::0",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the closed source minute and bounded replay window for measured preparation."
+items = [
+    "measured_prepare_rules",
+    "measured_prepare_rules::measured_prepare_boundary",
+    "measured_prepare_rules::measured_prepare_minute",
+    "measured_prepare_rules::MeasuredPrepareMinute",
+    "measured_prepare_rules::MeasuredPrepareMinute::minute",
+    "measured_prepare_rules::MeasuredPrepareMinute::replay",
+]

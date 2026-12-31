@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::{sandbox_metric_bindings, usage_reports};
+use cma_usage::measured_prepare_rules::measured_prepare_minute;
 use cma_usage::measured_replay::{
     read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
     PreviousMeasuredEvidence,
@@ -82,26 +83,22 @@ impl MeasuredInput {
 }
 
 impl CaptureStore {
+    // formal: core — Read the selected original stream minute after Usage applies the close delay and replay bounds. | cma_usage::measured_prepare_rules::measured_prepare_minute
     pub(crate) async fn prepare_measured(
         &self,
         lease: &MeasuredLease,
     ) -> Result<Option<MeasuredInput>, SandboxStoreError> {
         let stream = &lease.stream;
-        let cutoff = lease.now.saturating_sub(120) / 60 * 60;
-        let floor = stream
-            .capture_start
-            .max(lease.now.saturating_sub(30 * 86400) / 60 * 60);
-        let replay = (stream.replay_turn || stream.next_minute >= cutoff)
-            && stream.replay_minute.max(floor) < stream.next_minute;
-        let minute = if replay {
-            stream.replay_minute.max(floor)
-        } else {
-            stream.next_minute
-        };
-        if minute >= cutoff || (replay && minute >= stream.next_minute) {
+        let Some(selected) = measured_prepare_minute(
+            lease.now,
+            stream.capture_start,
+            stream.next_minute,
+            stream.replay_minute,
+            stream.replay_turn,
+        ) else {
             return Ok(None);
-        }
-        self.read_measured_input(stream, minute, replay)
+        };
+        self.read_measured_input(stream, selected.minute, selected.replay)
             .await
             .map(Some)
     }
