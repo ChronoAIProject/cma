@@ -1,5 +1,5 @@
 use cma_sandbox_domain::sandbox::workspace_admission::{
-    workspace_admission_route, WorkspaceAdmissionKind,
+    workspace_admission_route, WorkspaceAdmissionKind, WorkspaceAdmissionRoute,
 };
 use cma_sandbox_domain::sandbox_origin::SandboxOrigin;
 use cma_sandbox_domain::{OpExecPhase, status::SandboxStatus};
@@ -27,8 +27,11 @@ pub fn check_workspace_admission_route() {
         WorkspaceAdmissionKind::Trigger, SandboxStatus::Active,
         true, &origin, false, None,
     );
-    assert(blocked is Profile && !blocked->Profile_0); // checks workspace_admission_route_rule with workspace_admission_client::check_workspace_admission_route in workspace_bootstrap::workspace_admission_keeps_original_routes
-    assert(lifecycle is Lifecycle && lifecycle->Lifecycle_0@ == "launch"@);
+    assert(match blocked { WorkspaceAdmissionRoute::Profile(allowed) => !allowed, _ => false }); // checks workspace_admission_route_rule with workspace_admission_client::check_workspace_admission_route in workspace_bootstrap::workspace_admission_keeps_original_routes
+    assert(match lifecycle {
+        WorkspaceAdmissionRoute::Lifecycle(operation) => operation@ == "launch"@,
+        _ => false,
+    });
     assert(ordinary is Ordinary);
 }
 
