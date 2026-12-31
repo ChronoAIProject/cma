@@ -18,17 +18,17 @@ use crate::{
     RuntimeCapability, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 
-use super::super::*;
+use super::*;
 
-pub(super) const NOW: &str = "2026-09-05T00:00:00Z";
-pub(super) const LATER: &str = "2026-09-05T00:00:01Z";
-pub(super) const LATEST: &str = "2026-09-05T00:00:02Z";
-pub(super) const ACTIVE_TURN: u64 = 7;
-pub(super) const APPROVAL_ID: &str = "approval-one";
-pub(super) const APPROVAL_LOCATOR: &str = "opaque/runtime/locator";
-pub(super) const WORKER: &str = "worker-one";
+pub const NOW: &str = "2026-09-05T00:00:00Z";
+pub const LATER: &str = "2026-09-05T00:00:01Z";
+pub const LATEST: &str = "2026-09-05T00:00:02Z";
+pub const ACTIVE_TURN: u64 = 7;
+pub const APPROVAL_ID: &str = "approval-one";
+pub const APPROVAL_LOCATOR: &str = "opaque/runtime/locator";
+pub const WORKER: &str = "worker-one";
 
-pub(super) const ALL_AGENT_STATUSES: [AgentStatus; 8] = [
+pub const ALL_AGENT_STATUSES: [AgentStatus; 8] = [
     AgentStatus::Starting,
     AgentStatus::Ready,
     AgentStatus::Working,
@@ -39,25 +39,25 @@ pub(super) const ALL_AGENT_STATUSES: [AgentStatus; 8] = [
     AgentStatus::Failed,
 ];
 
-pub(super) fn owner() -> Caller {
+pub fn owner() -> Caller {
     Caller::new(
         SubjectId::new("owner"),
         Authorization::new([Capability::UseOwnSandboxes]),
     )
 }
 
-pub(super) fn unauthorized_owner() -> Caller {
+pub fn unauthorized_owner() -> Caller {
     Caller::new(SubjectId::new("owner"), Authorization::none())
 }
 
-pub(super) fn other_owner() -> Caller {
+pub fn other_owner() -> Caller {
     Caller::new(
         SubjectId::new("other"),
         Authorization::new([Capability::UseOwnSandboxes]),
     )
 }
 
-pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Agent {
+pub fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Agent {
     Agent {
         id: AgentId("agt_operations".into()),
         worktree_id: WorktreeId("wkt_operations".into()),
@@ -113,7 +113,7 @@ pub(super) fn test_agent(status: AgentStatus, first_message: Option<&str>) -> Ag
     }
 }
 
-pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox {
+pub async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox {
     let mut sandbox = crate::sandbox::lifecycle_test_support::sandbox();
     sandbox.id = SandboxId("sbx_operations".into());
     sandbox.lifecycle.home = Some(Box::new(
@@ -128,7 +128,7 @@ pub(super) async fn seed_active_parent(store: &InMemorySandboxStore) -> Sandbox 
     sandbox
 }
 
-pub(super) fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
+pub fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
     use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     let mut lease = ActiveOpLease::successor(
         None,
@@ -142,15 +142,15 @@ pub(super) fn authorize_first_message_work(agent: &mut Agent, fence: u64) {
     agent.hydrate_operation_lease(Some(lease));
 }
 
-pub(super) fn work_authority(fence: u64) -> AgentWorkAuthority {
+pub fn work_authority(fence: u64) -> AgentWorkAuthority {
     AgentWorkAuthority::new(WORKER.into(), fence).unwrap()
 }
 
-pub(super) fn operation_record(intent: AgentOperationIntent) -> AgentOperationRecord {
+pub fn operation_record(intent: AgentOperationIntent) -> AgentOperationRecord {
     AgentOperationRecord::new(1, 3, ACTIVE_TURN, intent, NOW.into()).unwrap()
 }
 
-pub(super) fn full_capabilities() -> RuntimeCapabilities {
+pub fn full_capabilities() -> RuntimeCapabilities {
     RuntimeCapabilities::new([
         RuntimeCapability::Conversation,
         RuntimeCapability::Steer,
@@ -158,14 +158,14 @@ pub(super) fn full_capabilities() -> RuntimeCapabilities {
     ])
 }
 
-pub(super) fn prompt_text(content: &[ContentBlock]) -> &str {
+pub fn prompt_text(content: &[ContentBlock]) -> &str {
     match content {
         [ContentBlock::Text(text)] => &text.text,
         _ => panic!("expected one text block"),
     }
 }
 
-pub(super) fn recording_sender(
+pub fn recording_sender(
     result: Result<(), AdapterError>,
 ) -> (ConversationInputSender, Arc<Mutex<Vec<ConversationInput>>>) {
     let inputs = Arc::new(Mutex::new(Vec::new()));
@@ -178,7 +178,7 @@ pub(super) fn recording_sender(
     (sender, inputs)
 }
 
-pub(super) fn fence_checking_sender(
+pub fn fence_checking_sender(
     store: Arc<InMemorySandboxStore>,
     id: AgentId,
     fence_seen: Arc<AtomicBool>,
@@ -209,7 +209,7 @@ pub(super) fn fence_checking_sender(
     })
 }
 
-pub(super) fn completing_sender(
+pub fn completing_sender(
     store: Arc<InMemorySandboxStore>,
     id: AgentId,
     cancelled: bool,
@@ -239,7 +239,7 @@ pub(super) fn completing_sender(
     })
 }
 
-pub(super) async fn seed_waiting_approval(store: &InMemorySandboxStore) -> Agent {
+pub async fn seed_waiting_approval(store: &InMemorySandboxStore) -> Agent {
     seed_active_parent(store).await;
     let working = test_agent(AgentStatus::Working, None);
     store.create_agent(working.clone()).await.unwrap();
@@ -278,7 +278,7 @@ pub(super) async fn seed_waiting_approval(store: &InMemorySandboxStore) -> Agent
     waiting
 }
 
-pub(super) struct TestRuntimeRegistry {
+pub struct TestRuntimeRegistry {
     capabilities: RuntimeCapabilities,
     sender: ConversationInputSender,
     resolutions: AtomicUsize,
@@ -286,7 +286,7 @@ pub(super) struct TestRuntimeRegistry {
 }
 
 impl TestRuntimeRegistry {
-    pub(super) fn new(
+    pub fn new(
         capabilities: RuntimeCapabilities,
         sender: ConversationInputSender,
     ) -> Arc<Self> {
@@ -298,7 +298,7 @@ impl TestRuntimeRegistry {
         })
     }
 
-    pub(super) fn fail_on_resolution(self: Arc<Self>, resolution: usize) -> Arc<Self> {
+    pub fn fail_on_resolution(self: Arc<Self>, resolution: usize) -> Arc<Self> {
         Arc::new(Self {
             capabilities: self.capabilities.clone(),
             sender: self.sender.clone(),
@@ -307,7 +307,7 @@ impl TestRuntimeRegistry {
         })
     }
 
-    pub(super) fn resolutions(&self) -> usize {
+    pub fn resolutions(&self) -> usize {
         self.resolutions.load(Ordering::SeqCst)
     }
 }
@@ -344,13 +344,13 @@ impl AgentRuntimeRegistry for TestRuntimeRegistry {
 }
 
 #[derive(Default)]
-pub(super) struct RejectingConversationStore {
-    pub(super) inner: InMemorySandboxStore,
-    pub(super) hold_commit_reply: Option<tokio::sync::Notify>,
-    pub(super) parent_reads: AtomicUsize,
-    pub(super) reject_commits: AtomicBool,
-    pub(super) conflict_commits: AtomicBool,
-    pub(super) commit_attempts: AtomicUsize,
+pub struct RejectingConversationStore {
+    pub inner: InMemorySandboxStore,
+    pub hold_commit_reply: Option<tokio::sync::Notify>,
+    pub parent_reads: AtomicUsize,
+    pub reject_commits: AtomicBool,
+    pub conflict_commits: AtomicBool,
+    pub commit_attempts: AtomicUsize,
 }
 
 #[async_trait]
@@ -456,5 +456,5 @@ impl SandboxLifecycleExecutionStore for RejectingConversationStore {
     }
 }
 
-#[path = "fixtures_conversation_store.rs"]
+#[path = "agent_operation_test_support_store.rs"]
 mod conversation_store;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::profiles::{PermissionLevel, ThinkingEffort};
+use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
 
 mod interrupted;
 
@@ -14,7 +14,7 @@ fn desired() -> AgentSettings {
 
 #[tokio::test]
 async fn pending_settings_reconnect_requires_the_exact_owner_value_and_runtime_acknowledgement() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
     let leases = Arc::new(MemoryOwnershipStore::default());

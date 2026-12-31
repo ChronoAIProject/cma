@@ -445,6 +445,9 @@ pub use {error::SandboxModelError, execution::ProvisioningExecution};
 pub use {pending_approvals::PendingAgentApprovals, provision::*};
 #[cfg(test)]
 mod agent_model_tests;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod agent_operation_test_support;
 #[cfg(test)]
 mod agent_operation_tests;
 #[cfg(test)]
@@ -469,7 +472,7 @@ mod lifecycle_eligibility_tests;
 mod lifecycle_execution_tests;
 #[cfg(test)]
 mod lifecycle_service_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod lifecycle_test_support;
 #[cfg(test)]
 mod lifecycle_tests;

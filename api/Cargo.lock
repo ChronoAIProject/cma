@@ -687,6 +687,7 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "layer2-core",
+ "layer3-adapter",
  "metrics",
  "reqwest",
  "ring",

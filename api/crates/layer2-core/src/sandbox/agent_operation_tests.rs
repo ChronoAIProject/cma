@@ -6,17 +6,14 @@ mod command_evidence_tests;
 mod command_tests;
 mod command_work_tests;
 mod first_message_tests;
-mod fixtures;
 mod ledger_tests;
 mod linear_input_tests;
 mod live_skill_tests;
 mod managed_context_tests;
 mod model_credit_admission_tests;
 mod observation_tests;
-mod preferences_tests;
 mod queued_message_tests;
 mod retired_prompt_tests;
-mod settings_tests;
 mod skill_contention_tests;
 mod skill_upgrade_tests;
 
@@ -29,6 +26,7 @@ use crate::sandbox::store::{AgentConversationStore, AgentLogStore, AgentStore};
 use crate::{RuntimeCapabilities, RuntimeCapability};
 
 use super::*;
+use super::agent_operation_test_support as fixtures;
 use fixtures::*;
 
 mod approval_delivery_cases;

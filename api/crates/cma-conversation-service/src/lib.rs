@@ -7,6 +7,8 @@ mod agent_managed_context;
 mod agent_operation_dispatch;
 mod agent_operation_queue;
 mod agent_operation_service;
+#[cfg(test)]
+mod agent_operation_tests;
 mod agent_operation_settlement;
 mod agent_preferences;
 mod agent_settings;

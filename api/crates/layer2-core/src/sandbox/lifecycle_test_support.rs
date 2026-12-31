@@ -1,10 +1,12 @@
-use layer3_adapter::{
-    CheckpointReceipt, ConversationSnapshot, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-    WriterState,
-};
+#[cfg(test)]
+use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
+use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 
-use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId};
+#[cfg(test)]
+use crate::ids::AgentId;
+use crate::ids::{SandboxId, SandboxProfileId, SubjectId};
 use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot};
 
 use super::*;
@@ -80,8 +82,10 @@ pub(super) fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg(test)]
 pub(crate) use super::command_test_support::retained_agent as agent;
 
+#[cfg(test)]
 pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry {
     AgentLogEntry {
         agent_id: AgentId(agent_id.into()),
@@ -93,6 +97,7 @@ pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry 
     }
 }
 
+#[cfg(test)]
 pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
     let archive = format!("conversation-{epoch}").into_bytes();
     let archive_sha256 = format!("{:x}", Sha256::digest(&archive));

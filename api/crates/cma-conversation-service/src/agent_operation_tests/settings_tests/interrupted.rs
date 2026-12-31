@@ -39,7 +39,7 @@ impl AgentRuntimeRegistry for Registry {
         Ok(())
     }
 
-    async fn fence(&self, _: &crate::AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+    async fn fence(&self, _: &layer2_core::AgentId, _: u64) -> Result<(), AgentRuntimeError> {
         Ok(())
     }
 }
