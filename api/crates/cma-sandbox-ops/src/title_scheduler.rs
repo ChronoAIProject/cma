@@ -53,7 +53,7 @@ impl AgentTitleScheduler {
         }
     }
 
-    // formal: blocked — The Tokio ticker, shutdown watch and join effects execute the proved title discovery, queue and start rules. | title_scheduler::tests::shutdown_drains_only_started_titles_and_cancels_blocked_children
+    // formal: blocked — The Tokio ticker, shutdown watch and join effects execute the proved title discovery, queue and start rules. | title_schedule::scheduler::scheduler_serializes_discovery_and_drains_only_started_titles
     pub fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut work = ScheduledTitles::new(self.worker, self.concurrency, self.start_interval);
@@ -118,7 +118,7 @@ struct ScheduledTitles {
 }
 
 impl ScheduledTitles {
-    // formal: blocked — Sample the Tokio monotonic clock and initialize the empty cursor and task collections. | title_scheduler::tests::historical_backfill_admits_at_most_one_title_per_ten_seconds
+    // formal: blocked — Sample the Tokio monotonic clock and initialize the empty cursor and task collections. | title_schedule::scheduler::scheduler_keeps_page_order_cursor_and_dispatch_interval
     fn new(
         worker: Arc<dyn TitleScheduleWork>,
         concurrency: usize,
@@ -138,7 +138,7 @@ impl ScheduledTitles {
         }
     }
 
-    // formal: blocked — The JoinSet and store futures spawn the query selected by title_discovery_allowed. | title_scheduler::tests::slow_discovery_is_single_flight_and_shutdown_cancels_owned_tasks
+    // formal: blocked — The JoinSet and store futures spawn the query selected by title_discovery_allowed. | title_schedule::scheduler::scheduler_serializes_discovery_and_drains_only_started_titles
     fn poll(&mut self) {
         if !title_discovery_allowed(
             self.querying,
@@ -161,7 +161,7 @@ impl ScheduledTitles {
         self.querying = true;
     }
 
-    // formal: blocked — lifecycle_task_capacity gates the Tokio clock observation before title_start_allowed checks the start cutoff. The JoinSet and set insertion supply local work custody. | title_scheduler::tests::saturated_slots_do_not_sample_the_clock_until_completion
+    // formal: blocked — lifecycle_task_capacity gates the Tokio clock observation before title_start_allowed checks the start cutoff. The JoinSet and set insertion supply local work custody. | title_schedule::scheduler::scheduler_keeps_page_order_cursor_and_dispatch_interval
     fn fill_slots(&mut self, now: impl Fn() -> Instant) {
         while lifecycle_task_capacity(self.in_flight.len(), self.concurrency) {
             if !title_start_allowed(
@@ -191,7 +191,7 @@ impl ScheduledTitles {
         }
     }
 
-    // formal: blocked — JoinSet supplies completion and title_queue_indices selects exact positions from the original page and current in-flight Agents. | title_scheduler::tests::page_selection_preserves_prefix_order_duplicates_and_raw_cursor
+    // formal: blocked — JoinSet supplies completion and title_queue_indices selects exact positions from the original page and current in-flight Agents. | title_schedule::scheduler::scheduler_keeps_page_order_cursor_and_dispatch_interval
     fn completed(&mut self, result: Result<(Id, TaskResult), JoinError>) {
         let id = match &result {
             Ok((id, _)) => *id,
@@ -223,7 +223,7 @@ impl ScheduledTitles {
 }
 
 /// A bounded, content-free class for the deferral log (#2266).
-// formal: blocked — Project only the Layer 2 error tag past the opaque store and budget payloads. title_failure_label proves the stable redacted label. | title_scheduler::tests::all_title_refusals_emit_their_stable_redacted_deferral_labels
+// formal: blocked — Project only the Layer 2 error tag past the opaque store and budget payloads. title_failure_label proves the stable redacted label. | title_schedule::scheduler::scheduler_logs_the_exact_redacted_refusal_reason
 fn failure_reason(error: AgentTitleServiceError) -> &'static str {
     let failure = match error {
         AgentTitleServiceError::InvalidHolder => TitleFailure::InvalidHolder,
