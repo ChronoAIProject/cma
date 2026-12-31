@@ -25,7 +25,7 @@ impl Bridge {
         rpc_result(method, frame)
     }
 
-    // formal: blocked — Preserve the structured reply to distinguish refusal from a lost RPC.
+    // formal: blocked — Preserve the structured reply to distinguish refusal from a lost RPC. | Serde JSON and Tokio ACP transport | Allocate request storage, serialize the borrowed parameters and await the original structured frame. | hosted::acp::tests::settings_tests::rejected_model_has_no_configuration_effect_and_keeps_writer_usable
     pub(in crate::hosted) async fn call_prepared_frame(
         &self,
         method: &str,
