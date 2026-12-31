@@ -47,7 +47,7 @@ pub(super) struct CacheRead {
     expect(dead_code, reason = "native cache opener unavailable on this target")
 )]
 impl CacheRead {
-    // formal: core — owned_payload | foreign_root_is_rejected_before_storage_admission
+    // formal: core — Refuse foreign domains before admitting the bounded cache backing. | rules::owned_payload
     pub(super) fn admit(
         input: &SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
@@ -67,7 +67,7 @@ impl CacheRead {
 
     /// Validate the opened object, then read that same descriptor. No path is
     /// reopened and no metadata length is used as an allocation bound.
-    // formal: core — native_opened_cache | non_regular_opened_object_is_rejected
+    // formal: core — Apply the regular-file gate before rewinding and reading the same descriptor. | rules::native_opened_cache
     pub(super) fn read_file(
         self,
         file: &mut File,
@@ -79,7 +79,7 @@ impl CacheRead {
         self.read(file)
     }
 
-    // formal: core — native_cache_read_step, native_cache_length_fits, native_utf8_result | one_byte_reads_and_interrupted_calls_preserve_the_cache
+    // formal: core — Use the exact read step and retain only the original bounded UTF-8 cache. | rules::native_cache_read_step
     fn read(
         mut self,
         reader: &mut impl Read,
@@ -122,7 +122,7 @@ impl CacheRead {
     }
 }
 
-// formal: core — retained_read_bytes | exact_limit_preserves_original_bytes_and_owner
+// formal: core — Reserve the bounded cache plus its detection byte and shared owner. | rules::retained_read_bytes
 fn read_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     crate::connections::ingress_plan(
         "native original cache read",

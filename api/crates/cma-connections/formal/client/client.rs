@@ -2054,9 +2054,9 @@ pub fn check_native_cache_read_step() {
     let failed = native_cache_read_step(1, Err(false), preserve_read_overflow);
     let overflow = native_cache_read_step(usize::MAX, Ok(1), preserve_read_overflow);
     assert(eof is Finish && interrupted is Retry);
-    assert(advanced is Advance && advanced->Advance_0 == 3); // checks native_cache_read_step_rule with check_native_cache_read_step in connections::native_codex::ingress_cache::tests::one_byte_reads_and_interrupted_calls_preserve_the_cache
-    assert(failed is Refuse && failed->Refuse_0 is Unavailable);
-    assert(overflow is Advance && overflow->Advance_0 == 7);
+    assert(match advanced { NativeCacheReadStep::Advance(next) => next == 3, _ => false }); // checks native_cache_read_step_rule with check_native_cache_read_step in connections::native_codex::ingress_cache::tests::one_byte_reads_and_interrupted_calls_preserve_the_cache
+    assert(match failed { NativeCacheReadStep::Refuse(error) => error is Unavailable, _ => false });
+    assert(match overflow { NativeCacheReadStep::Advance(next) => next == 7, _ => false });
 }
 
 pub fn check_native_utf8_result() {

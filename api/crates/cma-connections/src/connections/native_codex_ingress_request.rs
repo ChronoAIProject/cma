@@ -21,7 +21,7 @@ use crate::rules::{
     expect(dead_code, reason = "native refresh request qualification pending")
 )]
 impl NativeRefreshRequest {
-    // formal: core — native_request_bytes | all_messages_match_exact_legacy_bytes_at_id_boundaries
+    // formal: core — Compute the exact request bound before admitting and encoding the original request. | rules::native_request_bytes
     pub(super) fn encode_owned(
         self,
         source: &IngressWorkScope,
@@ -39,7 +39,7 @@ impl NativeRefreshRequest {
         })
     }
 
-    // formal: core — native_request_wire | all_messages_match_exact_legacy_bytes_at_id_boundaries
+    // formal: core — Serialize the selected wire variant with its exact fields. | rules::native_request_wire
     fn write(self, writer: &mut BoundedWriter<'_>, version: &str) -> serde_json::Result<()> {
         #[cfg(test)]
         tests::SERIALIZER_ENTRIES.with(|entries| entries.set(entries.get() + 1));
@@ -126,7 +126,7 @@ struct RequestBuffer {
 }
 
 impl RequestBuffer {
-    // formal: core — owned_payload | foreign_roots_refuse_request_admission
+    // formal: core — Refuse foreign domains before admitting the bounded request backing. | rules::owned_payload
     fn admit(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
@@ -144,7 +144,7 @@ impl RequestBuffer {
         })
     }
 
-    // formal: core — native_request_suffix | exact_capacity_and_one_byte_short_include_newline
+    // formal: core — Append the exact terminator only after serializer success. | rules::native_request_suffix
     fn encode(
         self,
         request: NativeRefreshRequest,
@@ -159,7 +159,7 @@ impl RequestBuffer {
         })
     }
 
-    // formal: core — request_output_bytes | invalid_utf8_test_writer_returns_static_failure
+    // formal: core — Return the original UTF-8 bytes with their exact output allowance after encoding. | rules::request_output_bytes
     fn finish(
         mut self,
         write: impl FnOnce(&mut BoundedWriter<'_>) -> Result<(), NativeFrameError>,

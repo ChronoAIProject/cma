@@ -63,7 +63,7 @@ impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
     expect(dead_code, reason = "native protocol worker qualification pending")
 )]
 impl NativeFrameRead {
-    // formal: core — owned_payload | foreign_scope_is_rejected_before_buffer_construction
+    // formal: core — Refuse foreign domains before admitting the original frame backing. | rules::owned_payload
     pub(super) fn admit(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
@@ -142,7 +142,7 @@ impl NativeFrameRead {
     }
 }
 
-// formal: core — retained_read_bytes | exact_limit_preserves_bytes_and_custody
+// formal: core — Reserve the bounded frame plus its detection byte and shared owner. | rules::retained_read_bytes
 fn frame_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     crate::connections::ingress_plan(
         "native original frame bytes",

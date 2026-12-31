@@ -1,10 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2295,4 +2295,4 @@
+@@ -2295,3 +2295,3 @@
          Ok(text) => Ok(text),
 -        Err(bytes) => Err((bytes, SubscriptionError::Unavailable)),
--    }
--}
 +        Err(bytes) => Err((bytes, SubscriptionError::InvalidAccount)),
-+    }
-+}
+     }

@@ -15,7 +15,7 @@ pub(super) enum NativeResponseView<'a> {
     not(test),
     expect(dead_code, reason = "native response owner qualification pending")
 )]
-// formal: core — native_reply, native_login_notification | matching_missing_result_errors_before_notification
+// formal: core — Select the exact reply before inspecting a borrowed login notification. | rules::native_reply
 pub(super) fn inspect_response(
     frame: &Value,
     expected_id: u64,
