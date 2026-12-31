@@ -2636,6 +2636,8 @@ items = [
     "credential::SandboxCredentialState::selected_repository_connection",
     "credential::SandboxCredentialState::service_access_generation_floor",
     "credential::service_access_floor",
+    "credential::credential_generation_successor",
+    "credential::append_revocation_debt",
     "credential::service_reaches",
     "credential::service_reaches::compare_service_bytes",
     "credential::service_reaches::sort_service_names",

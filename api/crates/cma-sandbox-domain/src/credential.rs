@@ -11,8 +11,11 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("credential_state_exports_spec.rs");
 
+mod revocation_debt;
+pub use revocation_debt::append_revocation_debt;
+
 mod service_access_floor;
-pub use service_access_floor::service_access_floor;
+pub use service_access_floor::{credential_generation_successor, service_access_floor};
 
 pub mod service_reaches;
 
@@ -345,22 +348,13 @@ impl SandboxCredentialState {
             })
     }
 
-    // formal: open — Prove the checked single successor, including overflow.
+    // formal: core — Pass the original reserved generation to the checked successor. | credential::service_access_floor::credential_generation_successor
     pub fn next_generation(&self) -> Option<u64> {
-        self.key_generation.checked_add(1)
+        credential_generation_successor(self.key_generation)
     }
 
-    // formal: open — Prove deduplication and exact append with no effect on existing debt.
+    // formal: core — Forward the original debt and requested key and timestamp. | credential::revocation_debt::append_revocation_debt
     pub fn queue_revoke(&mut self, provider_key_id: String, queued_at: String) {
-        if !self
-            .revoke_debt
-            .iter()
-            .any(|debt| debt.provider_key_id == provider_key_id)
-        {
-            self.revoke_debt.push(SandboxRevokeDebt {
-                provider_key_id,
-                queued_at,
-            });
-        }
+        append_revocation_debt(&mut self.revoke_debt, provider_key_id, queued_at);
     }
 }
