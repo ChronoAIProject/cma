@@ -369,7 +369,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                     )
                     .await?;
                     let ((confirmed, witness), commit) =
-                        startup_write_witness(Confirmed::from(transition), (cause, marker));
+                        startup_write_witness(confirmed_transition(transition), (cause, marker));
                     Ok(((startup_confirm_rollback_cause(confirmed, cause), witness), commit))
                 })
             },
@@ -448,7 +448,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         },
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
+                    let confirmed = confirmed_transition(transition);
                     let commit = startup_fence_allows_effect(confirmed);
                     let witness = commit.then(|| {
                         doc! {
