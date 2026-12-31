@@ -729,7 +729,10 @@ pub open spec fn worker_effect_binding_revision_result(
     &&& (result is Unchanged) == !added
     &&& (result is Exhausted) == (added && revision == u64::MAX)
     &&& (result is Added) == (added && revision < u64::MAX)
-    &&& result is Added ==> result->0 as int == revision as int + 1
+    &&& match result {
+        AgentBindingRevision::Added(next) => next as int == revision as int + 1,
+        _ => true,
+    }
 }
 
 pub open spec fn worker_retained_agent_recovery_result(

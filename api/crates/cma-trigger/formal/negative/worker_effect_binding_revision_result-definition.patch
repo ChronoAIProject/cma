@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -731,3 +731,3 @@
-     &&& (result is Added) == (added && revision < u64::MAX)
--    &&& result is Added ==> result->0 as int == revision as int + 1
-+    &&& result is Added ==> result->0 as int >= revision as int
- }
+@@ -732,3 +732,3 @@
+     &&& match result {
+-        AgentBindingRevision::Added(next) => next as int == revision as int + 1,
++        AgentBindingRevision::Added(next) => next as int >= revision as int,
+         _ => true,
