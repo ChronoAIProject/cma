@@ -374,3 +374,8 @@ pub fn unix_millis(now: SystemTime) -> ExecutionResult<u64> {
         .map_err(|_| ExecutionError::Unavailable)?;
     rules::persisted_unix_millis(duration.as_millis()).ok_or(ExecutionError::Unavailable)
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for ExecutionError { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for ExecutionError {}
