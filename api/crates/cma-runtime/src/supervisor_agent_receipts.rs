@@ -2,7 +2,8 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_source::trash::OwnedPath;
 use cma_runtime::slot_receipt_rules::{
-    initial_slot_adoption, owned_slot_path, pending_slot_receipt, slot_branch_base,
+    initial_slot_adoption, owned_slot_path, pending_slot_receipt, slot_branch_base, slot_branch_delete,
+    slot_branch_workspace, SlotBranchWorkspace,
     slot_home_directory, slot_initial_home_uses_stage, slot_lineage_matches, slot_observed_inode,
     slot_prior_home, slot_publication_writer, slot_receipt_file, slot_receipt_owner,
     slot_receipt_size, slot_registration_link_offset, slot_registration_lock_matches,
@@ -601,6 +602,7 @@ pub(in crate::supervisor) fn worktree_stage(home: &Path, operation: &str) -> Res
     Ok(home.join(".cma/staging").join(operation).join("worktree"))
 }
 
+// formal: core — Verify the original Workspace and retained base and marker before the checked Git deletion. | slot_branch_delete
 pub(in crate::supervisor) async fn remove_slot_branch(
     config: &RuntimeConfig,
     binding: &SlotBinding,
@@ -609,16 +611,20 @@ pub(in crate::supervisor) async fn remove_slot_branch(
     let Some(resources) = &binding.resources else {
         return Ok(());
     };
-    if inspect_live(
+    let workspace = match inspect_live(
         &config.home,
         &binding.workspace,
         &binding.worktree.workspace,
-    )? != Presence::Original
-    {
+    )? {
+        Presence::Absent => SlotBranchWorkspace::Absent,
+        Presence::Original => SlotBranchWorkspace::Original,
+        Presence::Successor => SlotBranchWorkspace::Successor,
+    };
+    if !slot_branch_workspace(workspace) {
         return Ok(());
     }
-    let branch =
-        crate::worktree::slot_branch(&binding.worktree.name, binding.worktree_operation()?);
+    let operation = binding.worktree_operation()?;
+    let branch = crate::worktree::slot_branch(&binding.worktree.name, operation);
     let reference = format!("refs/heads/{branch}");
     let git = crate::git::GitRunner::new(config.allow_local_git);
     let repository = config.home.join(&binding.worktree.workspace);
@@ -630,22 +636,14 @@ pub(in crate::supervisor) async fn remove_slot_branch(
         )
         .await?;
     let commit = observed.stdout.trim();
-    if slot_branch_base(commit.as_bytes(), resources.base_commit.as_bytes())
-        && super::Supervisor::matches_slot_branch(
-            &git,
-            &repository,
-            &reference,
-            binding.worktree_operation()?,
-            commit,
-        )
-        .await?
-    {
-        git.checked(
-            &repository,
-            ["update-ref", "--no-deref", "-d", &reference, commit],
-            "remove isolated slot branch",
-        )
-        .await?;
+    if !slot_branch_base(commit.as_bytes(), resources.base_commit.as_bytes()) {
+        return Ok(());
+    }
+    let marker =
+        super::Supervisor::matches_slot_branch(&git, &repository, &reference, operation, commit)
+            .await?;
+    if let Some(args) = slot_branch_delete(&reference, commit, marker) {
+        git.checked(&repository, args, "remove isolated slot branch").await?;
     }
     Ok(())
 }

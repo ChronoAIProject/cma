@@ -183,6 +183,12 @@ items = [
     "slot_receipt_rules::slot_registration_lock_matches",
     "slot_receipt_rules::slot_registration_name",
     "slot_receipt_rules::slot_reverse_link_matches",
+    "slot_receipt_rules::SlotBranchWorkspace",
+    "slot_receipt_rules::SlotBranchWorkspace::Absent",
+    "slot_receipt_rules::SlotBranchWorkspace::Original",
+    "slot_receipt_rules::SlotBranchWorkspace::Successor",
+    "slot_receipt_rules::slot_branch_delete",
+    "slot_receipt_rules::slot_branch_workspace",
 ]
 
 [[package.metadata.cma.does]]

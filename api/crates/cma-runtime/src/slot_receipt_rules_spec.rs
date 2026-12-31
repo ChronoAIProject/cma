@@ -114,4 +114,19 @@ verus! {
     pub open spec fn slot_publication_writer_rule<W>(previous: Option<W>, writer: Option<W>, result: Option<W>) -> bool {
         (writer.is_some() ==> result == writer) && (writer.is_none() ==> result == previous)
     }
+    pub open spec fn slot_branch_workspace_rule(observed: SlotBranchWorkspace, result: bool) -> bool {
+        result <==> observed == SlotBranchWorkspace::Original
+    }
+
+    pub open spec fn slot_branch_delete_rule(reference: &str, commit: &str, marker: bool, result: Option<[&str; 5]>) -> bool {
+        &&& (result.is_some() <==> marker)
+        &&& (marker ==> {
+            let args = result.unwrap()@;
+            &&& args[0]@ == "update-ref"@
+            &&& args[1]@ == "--no-deref"@
+            &&& args[2]@ == "-d"@
+            &&& args[3] == reference
+            &&& args[4] == commit
+        })
+    }
 }

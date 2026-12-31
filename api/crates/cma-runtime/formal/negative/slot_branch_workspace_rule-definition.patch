@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -117,3 +117,3 @@
+     pub open spec fn slot_branch_workspace_rule(observed: SlotBranchWorkspace, result: bool) -> bool {
+-        result <==> observed == SlotBranchWorkspace::Original
++        result ==> observed == SlotBranchWorkspace::Original
+     }

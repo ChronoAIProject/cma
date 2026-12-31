@@ -154,4 +154,16 @@ verus! {
         let retained = slot_publication_writer(Some(7u8), None);
         assert(replacement == Some(3u8) && retained == Some(7u8)); // checks slot_publication_writer_rule with slot_receipt_rules_client::check_slot_publication_writer in slot_receipt_rules::slot_home_publication_contract
     }
+    pub fn check_slot_branch_workspace() {
+        let original = slot_branch_workspace(SlotBranchWorkspace::Original);
+        let successor = slot_branch_workspace(SlotBranchWorkspace::Successor);
+        let absent = slot_branch_workspace(SlotBranchWorkspace::Absent);
+        assert(original && !successor && !absent); // checks slot_branch_workspace_rule with slot_receipt_rules_client::check_slot_branch_workspace in slot_receipt_rules::slot_branch_deletion_keeps_the_original_workspace_and_expected_ref_value
+    }
+
+    pub fn check_slot_branch_delete(reference: &str, commit: &str) {
+        let yes = slot_branch_delete(reference, commit, true);
+        let no = slot_branch_delete("refs/heads/slot", "old", false);
+        assert(yes.is_some() && yes.unwrap()@[3] == reference && yes.unwrap()@[4] == commit && no.is_none()); // checks slot_branch_delete_rule with slot_receipt_rules_client::check_slot_branch_delete in slot_receipt_rules::slot_branch_deletion_keeps_the_original_workspace_and_expected_ref_value
+    }
 }

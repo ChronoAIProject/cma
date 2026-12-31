@@ -252,3 +252,27 @@ pub fn slot_publication_writer<W>(previous: Option<W>, writer: Option<W>) -> Opt
         None => previous,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotBranchWorkspace {
+    Absent,
+    Original,
+    Successor,
+}
+
+/// Only the original Workspace can still own the retained slot branch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_branch_workspace_rule(observed, result)))]
+pub fn slot_branch_workspace(observed: SlotBranchWorkspace) -> bool {
+    matches!(observed, SlotBranchWorkspace::Original)
+}
+
+/// Delete the supplied ref without dereferencing it and only at its observed commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_branch_delete_rule(reference, commit, marker, result)))]
+pub fn slot_branch_delete<'a>(reference: &'a str, commit: &'a str, marker: bool) -> Option<[&'a str; 5]> {
+    if marker {
+        Some(["update-ref", "--no-deref", "-d", reference, commit])
+    } else {
+        None
+    }
+}

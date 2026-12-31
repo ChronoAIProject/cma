@@ -151,3 +151,17 @@ fn slot_lineage_contract() {
     assert!(!slot_lineage_field_matches(Flag(true), Number(1)));
     assert!(!slot_lineage_field_matches(Present, Absent));
 }
+
+#[test]
+fn slot_branch_deletion_keeps_the_original_workspace_and_expected_ref_value() {
+    use cma_runtime::slot_receipt_rules::{slot_branch_delete, slot_branch_workspace, SlotBranchWorkspace};
+
+    assert!(slot_branch_workspace(SlotBranchWorkspace::Original));
+    assert!(!slot_branch_workspace(SlotBranchWorkspace::Successor));
+    assert!(!slot_branch_workspace(SlotBranchWorkspace::Absent));
+    assert_eq!(slot_branch_delete("refs/heads/slot", "retained", false), None);
+    assert_eq!(
+        slot_branch_delete("refs/heads/slot", "retained", true),
+        Some(["update-ref", "--no-deref", "-d", "refs/heads/slot", "retained"])
+    );
+}

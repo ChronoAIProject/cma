@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -266,3 +266,3 @@
+ pub fn slot_branch_workspace(observed: SlotBranchWorkspace) -> bool {
+-    matches!(observed, SlotBranchWorkspace::Original)
++    matches!(observed, SlotBranchWorkspace::Successor)
+ }
