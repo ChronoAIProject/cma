@@ -344,3 +344,8 @@ pub fn failure_tag(value: FailurePolicy) -> &'static str {
     let deny = matches!(value, FailurePolicy::DenyNewWhenStale);
     rules::failure_wire_name(deny as isize)
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for Scope { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for Scope { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

@@ -126,3 +126,12 @@ pub fn permits_resolution(state: DebtState<'_>) -> bool {
         }
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for GuardResolution { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for GuardResolution { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for RetireLink { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for RetireLink { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

@@ -75,3 +75,8 @@ pub fn reserved_skill_values() -> [&'static str; 2] {
 #[cfg(test)]
 #[path = "agent_provider_tests.rs"]
 mod tests;
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl serde::Serialize for AgentProvider { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de> serde::Deserialize<'de> for AgentProvider { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

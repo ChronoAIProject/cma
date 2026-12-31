@@ -253,3 +253,8 @@ pub fn oauth_exchange_expiry(remaining_ns: u128, wall_start: u64, expires_in: u6
         wall_start.checked_add(expires_in)
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for ProducerTokenError { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for ProducerTokenError {}

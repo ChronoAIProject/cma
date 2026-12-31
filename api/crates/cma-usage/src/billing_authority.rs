@@ -105,3 +105,8 @@ mod tests {
         assert!(ACTIVATION_BLOCKERS.contains(&"mutation_epoch_fencing_unavailable"));
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl std::fmt::Display for AuthorityError { fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl std::error::Error for AuthorityError {}

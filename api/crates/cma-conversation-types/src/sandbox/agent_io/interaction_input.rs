@@ -107,3 +107,8 @@ pub fn first_input_event_index<Context>(input: &AgentInput<Context>) -> Option<u
     }
     None
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<Context: serde::Serialize> serde::Serialize for AgentInput<Context> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, Context: serde::Deserialize<'de>> serde::Deserialize<'de> for AgentInput<Context> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

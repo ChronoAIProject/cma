@@ -25,3 +25,8 @@ impl<I> ProfileRef<I> {
 pub type AgentProfileRef = ProfileRef<AgentProfileId>;
 pub type WorkspaceProfileRef = ProfileRef<WorkspaceProfileId>;
 pub type SandboxProfileRef = ProfileRef<SandboxProfileId>;
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<I: serde::Serialize> serde::Serialize for ProfileRef<I> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, I: serde::Deserialize<'de>> serde::Deserialize<'de> for ProfileRef<I> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }

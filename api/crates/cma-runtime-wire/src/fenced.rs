@@ -138,3 +138,12 @@ impl<'a, T> ReplyEvidence<'a, T> {
         (self.fence, self.payload)
     }
 }
+// Proof build only: empty stand-ins for derives that the product build has.
+#[cfg(verus_keep_ghost)]
+impl<T: serde::Serialize, P: serde::Serialize, A: serde::Serialize> serde::Serialize for FencedRequest<T, P, A> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, T: serde::Deserialize<'de>, P: serde::Deserialize<'de>, A: serde::Deserialize<'de>> serde::Deserialize<'de> for FencedRequest<T, P, A> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<T: serde::Serialize, S: serde::Serialize> serde::Serialize for FencedReceipt<T, S> { fn serialize<ProofS: serde::Serializer>(&self, _: ProofS) -> Result<ProofS::Ok, ProofS::Error> { loop {} } }
+#[cfg(verus_keep_ghost)]
+impl<'de, T: serde::Deserialize<'de>, S: serde::Deserialize<'de>> serde::Deserialize<'de> for FencedReceipt<T, S> { fn deserialize<ProofD: serde::Deserializer<'de>>(_: ProofD) -> Result<Self, ProofD::Error> { loop {} } }
