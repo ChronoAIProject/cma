@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/historical_spec.rs
++++ b/src/agent_log_codec/historical_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn historical_preparation_step_rule(step: HistoricalStep, result: bool) -> bool {
+-    result == set![
++    result ==> set![
+         HistoricalStep::WaitForWorkspace,

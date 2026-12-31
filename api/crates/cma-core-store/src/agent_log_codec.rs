@@ -10,7 +10,9 @@ use cma_kit_mongo::{read_record, record_bson, signed};
 
 use crate::DOCUMENT_SCHEMA_VERSION;
 
+pub mod historical;
 pub mod key;
+pub mod turn;
 
 // formal: core — Render the exact Agent log key from the original Agent ID and sequence. | layer2_core AgentId | Pass the original text ID and sequence to the proved key encoder. | agent_log_codec::key::agent_log_key
 pub fn log_id(id: &AgentId, seq: u64) -> String {
@@ -28,42 +30,32 @@ pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError
     })
 }
 
-// formal: open — Extend the stored turn coordinates. | The turn projection and successor decisions need rules.
+// formal: core — Write the planned turn coordinates and apply the cursor after BSON encoding. | BSON and layer2_core AgentLogEntry | turn::turn_write, turn::turn_digits, cma_kit_mongo::integer::signed_value
 pub fn turn_log_document(
     entry: &AgentLogEntry,
     active_turn: &mut Option<u64>,
 ) -> Result<Document, SandboxStoreError> {
     let mut row = log_document(entry)?;
-    if let AgentLogKind::TurnStarted { turn_sequence, .. } = entry.kind {
-        if turn_sequence != entry.seq {
-            return Err(SandboxStoreError::SequenceConflict);
+    match turn::turn_write(*active_turn, entry.seq, turn_event(&entry.kind)) {
+        turn::TurnWrite::Conflict => return Err(SandboxStoreError::SequenceConflict),
+        turn::TurnWrite::Legacy => {}
+        turn::TurnWrite::Indexed {
+            turn,
+            ordinal,
+            next,
+        } => {
+            row.insert("turn_id", turn::turn_digits(turn));
+            row.insert(
+                "seq_no",
+                signed(ordinal, "turn log sequence").map_err(SandboxStoreError::Corrupt)?,
+            );
+            *active_turn = next;
         }
-        *active_turn = Some(turn_sequence);
-    }
-    if let Some(turn) = *active_turn {
-        let ordinal = entry
-            .seq
-            .checked_sub(turn)
-            .and_then(|offset| offset.checked_add(1))
-            .ok_or(SandboxStoreError::SequenceConflict)?;
-        row.insert("turn_id", turn.to_string());
-        row.insert(
-            "seq_no",
-            signed(ordinal, "turn log sequence").map_err(SandboxStoreError::Corrupt)?,
-        );
-    }
-    match &entry.kind {
-        AgentLogKind::TurnCompleted { .. }
-        | AgentLogKind::TurnFailed { .. }
-        | AgentLogKind::TurnInterrupted { .. }
-        | AgentLogKind::Stopped { .. }
-        | AgentLogKind::Deleted => *active_turn = None,
-        _ => {}
     }
     Ok(row)
 }
 
-// formal: open — Read the original BSON envelope and turn coordinates. | Indexed identity and exact ordinal checks need rules.
+// formal: core — Decode the original BSON envelope and validate the indexed identity and optional turn coordinates. | BSON and layer2_core AgentLogEntry | key::header_matches, turn::indexed_turn_read
 pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
     let entry = read_historical_entry(document)?.map_or_else(
         || read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt),
@@ -88,33 +80,30 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
         _ => return Err(SandboxStoreError::SequenceConflict),
     };
     if let Some(ordinal) = ordinal {
-        let turn = document.get_str("turn_id").ok().and_then(|value| {
-            let turn = value.parse::<u64>().ok()?;
-            (turn > 0 && turn.to_string() == value).then_some(turn)
-        });
-        if ordinal < 1
-            || turn.and_then(|turn| turn.checked_add(ordinal as u64 - 1)) != Some(entry.seq)
-        {
+        if !turn::indexed_turn_read(
+            seq,
+            ordinal,
+            document.get_str("turn_id").ok(),
+            turn_event(&entry.kind),
+        ) {
             return Err(SandboxStoreError::SequenceConflict);
-        }
-        match entry.kind {
-            AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                if ordinal != 1 || Some(turn_sequence) != turn {
-                    return Err(SandboxStoreError::SequenceConflict);
-                }
-            }
-            _ if ordinal == 1 => return Err(SandboxStoreError::SequenceConflict),
-            AgentLogKind::TurnCompleted { turn_sequence }
-            | AgentLogKind::TurnFailed { turn_sequence, .. }
-            | AgentLogKind::TurnInterrupted { turn_sequence }
-                if Some(turn_sequence) != turn =>
-            {
-                return Err(SandboxStoreError::SequenceConflict);
-            }
-            _ => {}
         }
     }
     Ok(entry)
+}
+
+// formal: core — Project the original event variant and its turn coordinate where present. | layer2_core AgentLogKind | turn::turn_write, turn::indexed_turn_read
+fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
+    match kind {
+        AgentLogKind::TurnStarted { turn_sequence, .. } => turn::TurnEvent::Started(*turn_sequence),
+        AgentLogKind::TurnCompleted { turn_sequence }
+        | AgentLogKind::TurnFailed { turn_sequence, .. }
+        | AgentLogKind::TurnInterrupted { turn_sequence } => {
+            turn::TurnEvent::Finished(*turn_sequence)
+        }
+        AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => turn::TurnEvent::StoppedOrDeleted,
+        _ => turn::TurnEvent::Other,
+    }
 }
 
 #[derive(Deserialize)]
@@ -163,27 +152,40 @@ enum StoredAction {
 }
 
 impl StoredAction {
-    // formal: open — Recognize the initial preparation steps. | The exact historical tags need a rule.
+    // formal: core — Project every recognized BSON action to its corresponding step. | BSON Serde action enum | historical::historical_preparation_step
     fn is_initial_preparation(&self) -> bool {
-        matches!(
-            self,
-            Self::WaitForWorkspace
-                | Self::AddWorktree
-                | Self::MaterializeHome
-                | Self::InstallSkill
-                | Self::OpenConversation
-                | Self::PublishReady
-        )
+        use historical::HistoricalStep;
+
+        historical::historical_preparation_step(match self {
+            Self::WaitForWorkspace => HistoricalStep::WaitForWorkspace,
+            Self::AddWorktree => HistoricalStep::AddWorktree,
+            Self::MaterializeHome => HistoricalStep::MaterializeHome,
+            Self::InstallSkill => HistoricalStep::InstallSkill,
+            Self::OpenConversation => HistoricalStep::OpenConversation,
+            Self::PublishReady => HistoricalStep::PublishReady,
+            Self::PublishConnection => HistoricalStep::PublishConnection,
+            Self::DispatchFirstMessage => HistoricalStep::DispatchFirstMessage,
+            Self::FenceInteraction => HistoricalStep::FenceInteraction,
+            Self::CloseProcess => HistoricalStep::CloseProcess,
+            Self::PublishStopped => HistoricalStep::PublishStopped,
+            Self::EnsureProcessClosed => HistoricalStep::EnsureProcessClosed,
+            Self::RemoveHome => HistoricalStep::RemoveHome,
+            Self::RemoveWorktree => HistoricalStep::RemoveWorktree,
+            Self::PublishDeleted => HistoricalStep::PublishDeleted,
+            Self::RestartConversation => HistoricalStep::RestartConversation,
+            Self::RestartTeardown => HistoricalStep::RestartTeardown,
+            Self::None => HistoricalStep::None,
+        })
     }
 }
 
-// formal: open — Retain the original historical event and stage. | The historical event and failure projections need rules.
+// formal: core — Decode the original historical event and retain its payload and optional preparation failure. | BSON and layer2_core AgentLogEntry | historical::retained_event_tag, historical::historical_preparation_step
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let tag = document
         .get_document("record")
         .and_then(|record| record.get_document("kind"))
         .and_then(|kind| kind.get_str("type"));
-    if !matches!(tag, Ok("work_step_completed" | "work_step_failed")) {
+    if !historical::retained_event_tag(tag.ok()) {
         return Ok(None);
     }
     let stored: StoredAgentLogEntry =
