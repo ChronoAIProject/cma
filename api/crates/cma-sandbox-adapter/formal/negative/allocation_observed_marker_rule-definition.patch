@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy_spec.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result <==> match actual { Some(actual) => actual@ == expected@, None => false }
++    result <==> match actual { Some(_) => true, None => false }
+ }

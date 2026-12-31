@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy_spec.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    result <==> actual_name@ == name@ && match actual_namespace {
++    result <==> match actual_namespace {
+         Some(actual) => actual@ == namespace@,

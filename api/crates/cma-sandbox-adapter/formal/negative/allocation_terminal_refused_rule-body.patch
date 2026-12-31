@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy.rs
+@@ -48,3 +48,3 @@
+ pub fn allocation_terminal_refused(disposition: CreateDisposition) -> bool {
+-    matches!(disposition, CreateDisposition::Refused)
++    !matches!(disposition, CreateDisposition::Refused)
+ }

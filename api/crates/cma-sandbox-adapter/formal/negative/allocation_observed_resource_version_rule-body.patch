@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy.rs
+@@ -31,3 +31,3 @@
+     match value {
+-        Some(version) if !version.is_empty() && version != "0" => Some(version),
++        Some(version) if !version.is_empty() => Some(version),
+         _ => None,

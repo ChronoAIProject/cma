@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use cma_sandbox_adapter::CreateDisposition;
 use kube::api::ApiResource;
 use serde_json::{json, Value};
 use tokio::{

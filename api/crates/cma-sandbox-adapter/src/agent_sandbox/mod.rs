@@ -1,5 +1,7 @@
 //! Native Sandbox observations.
 
+pub mod allocation_dispatch;
+pub mod allocation_dispatch_policy;
 pub mod capacity;
 pub mod capacity_config_rules;
 pub mod capacity_model;

@@ -970,3 +970,6 @@ mod hosted_capacity_proof;
 
 #[path = "boundary/hosted_provider_history.rs"]
 mod hosted_provider_history;
+
+#[path = "boundary/native_allocation_dispatch.rs"]
+mod native_allocation_dispatch;

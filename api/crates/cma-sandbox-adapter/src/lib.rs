@@ -24,6 +24,7 @@ pub use agent_sandbox::pool::{
     claim_inventory as native_claim_inventory, claim_inventory_policy,
 };
 mod agent_sandbox;
+pub use agent_sandbox::{allocation_dispatch as native_allocation_dispatch, allocation_dispatch_policy};
 mod hosted;
 pub mod hosted_identity_policy;
 mod codex;

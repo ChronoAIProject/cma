@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy_spec.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy_spec.rs
+@@ -20,3 +20,3 @@
+     result == match value {
+-        Some(uid) if uid@.len() > 0 => Some(uid),
++        Some(uid) => Some(uid),
+         _ => None,

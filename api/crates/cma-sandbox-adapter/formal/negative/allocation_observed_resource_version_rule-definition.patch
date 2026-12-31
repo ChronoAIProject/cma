@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy_spec.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy_spec.rs
+@@ -29,3 +29,3 @@
+     result == match value {
+-        Some(version) if version@.len() > 0 && version@ != "0"@ => Some(version),
++        Some(version) if version@.len() > 0 => Some(version),
+         _ => None,

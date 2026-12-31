@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy.rs
+@@ -39,3 +39,3 @@
+     match expected {
+-        Some(expected) => expected == actual,
++        Some(_) => true,
+         None => true,

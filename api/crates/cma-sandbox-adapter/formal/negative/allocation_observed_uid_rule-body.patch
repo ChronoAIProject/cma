@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/allocation_dispatch_policy.rs
++++ b/src/agent_sandbox/allocation_dispatch_policy.rs
+@@ -23,3 +23,3 @@
+     match value {
+-        Some(uid) if !uid.is_empty() => Some(uid),
++        Some(uid) => Some(uid),
+         _ => None,
