@@ -10,7 +10,7 @@ use mongodb::{
 pub mod rules;
 use rules::{
     retirement_page_checkpoint, retirement_page_key, retirement_page_mode, retirement_query,
-    RetirementPageKey, RetirementPageMode, RetirementTerm,
+    retirement_term_test, RetirementPageKey, RetirementPageMode, RetirementTerm, RetirementTest,
 };
 
 #[derive(serde::Deserialize)]
@@ -29,39 +29,22 @@ pub struct RetirementPage {
     pub next: Option<ScopedCursor<SandboxId>>,
 }
 
-// formal: no decision — Write the terms in the words of MongoDB. The two comparisons with the lease share one `$expr`.
+// formal: core — Write each term as its proved test of one stored field. | BSON query | The comparisons with the lease share one `$expr`. | sealed_retirement_discovery::rules::retirement_term_test
 fn add_retirement_terms(filter: &mut Document, terms: &[RetirementTerm]) {
     let mut same = Vec::new();
-    let lease = |field: &str| {
-        doc! { "$eq": [
-            format!("$operator_retirement_admission.{field}"),
-            format!("$op_lease.{field}"),
-        ] }
-    };
     for term in terms {
-        match term {
-            RetirementTerm::Status(name) => filter.insert("status", *name),
-            RetirementTerm::LeaseKind(name) => filter.insert("op_lease.op_kind", *name),
-            RetirementTerm::SealHasReceipt => {
-                filter.insert("retirement_seal.receipt", doc! { "$type": "object" })
+        match retirement_term_test(*term) {
+            RetirementTest::Is(field, value) => filter.insert(field, value),
+            RetirementTest::HasType(field, name) => filter.insert(field, doc! { "$type": name }),
+            RetirementTest::IsInteger(field) => {
+                filter.insert(field, doc! { "$type": ["int", "long"] })
             }
-            RetirementTerm::SealMissing => {
-                filter.insert("retirement_seal", doc! { "$exists": false })
-            }
-            RetirementTerm::OperatorIdIsText => filter.insert(
-                "operator_retirement_admission.op_id",
-                doc! { "$type": "string" },
-            ),
-            RetirementTerm::OperatorFenceIsInteger => filter.insert(
-                "operator_retirement_admission.op_fence",
-                doc! { "$type": ["int", "long"] },
-            ),
-            RetirementTerm::OperatorIdIsLeaseId => {
-                same.push(lease("op_id"));
-                None
-            }
-            RetirementTerm::OperatorFenceIsLeaseFence => {
-                same.push(lease("op_fence"));
+            RetirementTest::Absent(field) => filter.insert(field, doc! { "$exists": false }),
+            RetirementTest::SameInLease(field) => {
+                same.push(doc! { "$eq": [
+                    format!("$operator_retirement_admission.{field}"),
+                    format!("$op_lease.{field}"),
+                ] });
                 None
             }
         };

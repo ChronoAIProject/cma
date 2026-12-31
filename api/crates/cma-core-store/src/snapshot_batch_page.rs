@@ -27,8 +27,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    children_are_read, inventory_has_next, inventory_window, page_envelope, union_batch_size,
-    uses_bson_size_fallback, PageEnvelope,
+    children_are_read, inventory_has_next, inventory_window, joined_value, page_envelope,
+    page_slot, union_batch_size, uses_bson_size_fallback, JoinedField, PageEnvelope,
 };
 
 pub struct BatchPageCollections<'a> {
@@ -307,7 +307,7 @@ where
     ))
 }
 
-// formal: no decision — Assemble decoded records in request order using the original parent map and per-collection identifier sort.
+// formal: core — Give each requested ID its own result, in request order. | HashMap lookup and slice sort | Sort the children of each collection by their ID. | snapshot_batch_page::rules::page_slot
 fn assemble_results(
     ids: &[SandboxId],
     sandboxes: HashMap<SandboxId, Sandbox>,
@@ -317,19 +317,25 @@ fn assemble_results(
 ) -> Vec<Option<SandboxDetailRecord>> {
     let mut results = Vec::with_capacity(ids.len());
     for id in ids {
-        let Some(sandbox) = sandboxes.get(id).cloned() else {
+        let slot = page_slot(
+            sandboxes.get(id),
+            workspaces.get(id).map(Vec::as_slice),
+            worktrees.get(id).map(Vec::as_slice),
+            agents.get(id).map(Vec::as_slice),
+        );
+        let Some(slot) = slot else {
             results.push(None);
             continue;
         };
-        let mut row_workspaces = workspaces.get(id).cloned().unwrap_or_default();
+        let mut row_workspaces = Vec::from(slot.workspaces);
         row_workspaces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-        let mut row_worktrees = worktrees.get(id).cloned().unwrap_or_default();
+        let mut row_worktrees = Vec::from(slot.worktrees);
         row_worktrees.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
-        let mut row_agents = agents.get(id).cloned().unwrap_or_default();
+        let mut row_agents = Vec::from(slot.agents);
         row_agents.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
         results.push(Some(SandboxDetailRecord::Projected(
             SandboxHierarchyRecord {
-                sandbox,
+                sandbox: slot.sandbox.clone(),
                 workspaces: row_workspaces,
                 worktrees: row_worktrees,
                 agents: row_agents,
@@ -513,22 +519,28 @@ fn read_worktree_lineage(document: &Document) -> Result<SandboxWorktreeLineage, 
     Ok(worktree)
 }
 
-// formal: no decision — Convert the original BSON array and invoke the caller decoder on each document.
+// formal: core — Decode every document of one joined list, stopping at the first refusal. | BSON values | The caller supplies the decoder. | snapshot_batch_page::rules::joined_value
 fn decode_docs<T>(
     row: &mut Document,
     field: &str,
     parse: impl Fn(&Document) -> Result<T, SandboxStoreError>,
 ) -> Result<Vec<T>, SandboxStoreError> {
-    let Some(Bson::Array(entries)) = row.remove(field) else {
-        return Err(corrupt_row());
+    let list = match row.remove(field) {
+        Some(Bson::Array(entries)) => JoinedField::Found(entries),
+        Some(_) => JoinedField::OtherType,
+        None => JoinedField::Missing,
     };
-    entries
-        .into_iter()
-        .map(|entry| match entry {
-            Bson::Document(doc) => parse(&doc),
-            _ => Err(corrupt_row()),
-        })
-        .collect()
+    let entries = joined_value(list).ok_or_else(corrupt_row)?;
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let document = match entry {
+            Bson::Document(document) => JoinedField::Found(document),
+            _ => JoinedField::OtherType,
+        };
+        let document = joined_value(document).ok_or_else(corrupt_row)?;
+        rows.push(parse(&document)?);
+    }
+    Ok(rows)
 }
 
 // formal: core — Fall back only on the existing MongoDB command codes. | MongoDB driver error | Pass the code from a command reply to the original case table. | snapshot_batch_page::rules::uses_bson_size_fallback

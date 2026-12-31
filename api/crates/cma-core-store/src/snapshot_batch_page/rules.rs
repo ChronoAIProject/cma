@@ -81,3 +81,59 @@ pub fn uses_bson_size_fallback(command_code: Option<i32>) -> bool {
 pub fn children_are_read(parents: usize) -> bool {
     parents > 0
 }
+
+/// A field of a joined row, or one entry of its list.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JoinedField<T> {
+    Missing,
+    OtherType,
+    Found(T),
+}
+
+/// A missing or wrongly typed field is refused. It never counts as an empty list.
+#[cfg_attr(verus_keep_ghost, verus_spec(value => ensures joined_value_rule(field, value)))]
+pub fn joined_value<T>(field: JoinedField<T>) -> Option<T> {
+    match field {
+        JoinedField::Found(value) => Some(value),
+        JoinedField::Missing | JoinedField::OtherType => None,
+    }
+}
+
+/// One stored Sandbox with the children that were read for it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct PageSlot<'a, S, W, T, A> {
+    pub sandbox: &'a S,
+    pub workspaces: &'a [W],
+    pub worktrees: &'a [T],
+    pub agents: &'a [A],
+}
+
+/// Without its Sandbox a requested ID has no result, whatever children were found. A Sandbox without children has empty lists.
+#[cfg_attr(verus_keep_ghost, verus_spec(slot => ensures page_slot_rule(sandbox, workspaces, worktrees, agents, slot)))]
+pub fn page_slot<'a, S, W, T, A>(
+    sandbox: Option<&'a S>,
+    workspaces: Option<&'a [W]>,
+    worktrees: Option<&'a [T]>,
+    agents: Option<&'a [A]>,
+) -> Option<PageSlot<'a, S, W, T, A>> {
+    match sandbox {
+        None => None,
+        Some(sandbox) => Some(PageSlot {
+            sandbox,
+            workspaces: match workspaces {
+                Some(rows) => rows,
+                None => &[],
+            },
+            worktrees: match worktrees {
+                Some(rows) => rows,
+                None => &[],
+            },
+            agents: match agents {
+                Some(rows) => rows,
+                None => &[],
+            },
+        }),
+    }
+}

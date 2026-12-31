@@ -33,4 +33,32 @@ pub open spec fn bson_size_fallback_rule(command_code: Option<i32>, result: bool
 pub open spec fn children_read_rule(parents: usize, read: bool) -> bool {
     !read <==> parents == 0
 }
+
+pub open spec fn joined_value_rule<T>(field: JoinedField<T>, value: Option<T>) -> bool {
+    match field {
+        JoinedField::Found(found) => value == Some(found),
+        JoinedField::Missing => value is None,
+        JoinedField::OtherType => value is None,
+    }
+}
+
+/// The rows that were read. No answer means that the Sandbox has none.
+pub open spec fn rows_read<R>(rows: Option<&[R]>) -> Seq<R> {
+    match rows {
+        Some(rows) => rows@,
+        None => Seq::empty(),
+    }
+}
+
+pub open spec fn page_slot_rule<S, W, T, A>(
+    sandbox: Option<&S>, workspaces: Option<&[W]>, worktrees: Option<&[T]>, agents: Option<&[A]>, slot: Option<PageSlot<'_, S, W, T, A>>,
+) -> bool {
+    &&& (slot is None <==> sandbox is None)
+    &&& (slot matches Some(slot) ==> {
+        &&& sandbox == Some(slot.sandbox)
+        &&& slot.workspaces@ =~= rows_read(workspaces)
+        &&& slot.worktrees@ =~= rows_read(worktrees)
+        &&& slot.agents@ =~= rows_read(agents)
+    })
+}
 }

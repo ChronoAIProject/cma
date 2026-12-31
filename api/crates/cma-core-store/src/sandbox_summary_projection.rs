@@ -267,6 +267,7 @@ fn read_projected_sandbox(
     let record = document.get_document("record").map_err(|_| corrupt())?;
     let projected: ProjectedSandboxRecord =
         mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt())?;
+    let unset = SandboxLifecycleMetadata::default();
     let mut sandbox = Sandbox {
         id: projected.id,
         owner: projected.owner,
@@ -317,7 +318,7 @@ fn read_projected_sandbox(
             checkpoint_capture: projected.lifecycle.checkpoint_capture,
             background_checkpoint: projected.lifecycle.background_checkpoint,
             runtime_update: projected.lifecycle.runtime_update,
-            ..SandboxLifecycleMetadata::default()
+            ..unset
         },
         last_activity_at: projected.last_activity_at,
         created_at: projected.created_at,
@@ -370,23 +371,14 @@ fn read_projected_sandbox(
                 document.get_str("work_ready_at").ok(),
             ],
         )
-        || !summary_nullable_matches(
-            summary_mirror(document.get("runtime_version")),
-            runtime_version,
-        )
+        || !mirror_agrees(document.get("runtime_version"), runtime_version)
         || !projection_revision_matches(sandbox.revision, document.get_i64("revision").ok())
-        || !summary_nullable_matches(
-            summary_mirror(document.get("retired_at")),
-            sandbox.retired_at.as_deref(),
-        )
+        || !mirror_agrees(document.get("retired_at"), sandbox.retired_at.as_deref())
         || !summary_pending_matches(
             document.get_bool("work_pending").ok(),
             lease_expiry.is_some(),
         )
-        || !summary_nullable_matches(
-            summary_mirror(document.get("work_lease_expires_at")),
-            lease_expiry,
-        )
+        || !mirror_agrees(document.get("work_lease_expires_at"), lease_expiry)
     {
         return Err(corrupt());
     }
@@ -398,11 +390,12 @@ fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid projected Sandbox summary row".into())
 }
 
-// formal: no decision — Project BSON null, string and unsupported-or-missing fields for the mirror rule.
-fn summary_mirror(raw: Option<&Bson>) -> SummaryMirror<'_> {
-    match raw {
+// formal: core — Compare a stored text or null with the decoded value. | BSON value | A missing field and every other type never agree. | sandbox_summary_projection::rules::summary_nullable_matches
+fn mirror_agrees(raw: Option<&Bson>, expected: Option<&str>) -> bool {
+    let stored = match raw {
         Some(Bson::Null) => SummaryMirror::Null,
         Some(Bson::String(value)) => SummaryMirror::Text(value),
         _ => SummaryMirror::Unusable,
-    }
+    };
+    summary_nullable_matches(stored, expected)
 }

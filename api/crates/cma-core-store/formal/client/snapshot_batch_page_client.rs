@@ -38,4 +38,17 @@ verus! {
         let one = children_are_read(1);
         assert(!none && one); // checks children_read_rule as snapshot-batch-page-children with snapshot_batch_page_client::only_a_stored_parent_has_children_to_read in snapshot_batch_page::joined_hierarchy_page_keeps_bounds_and_fallback
     }
+
+    pub fn a_missing_joined_list_is_no_empty_list(rows: u64) {
+        let found = joined_value(JoinedField::Found(rows));
+        let missing = joined_value(JoinedField::<u64>::Missing);
+        let other = joined_value(JoinedField::<u64>::OtherType);
+        assert(found == Some(rows) && missing is None && other is None); // checks joined_value_rule as snapshot-batch-page-joined with snapshot_batch_page_client::a_missing_joined_list_is_no_empty_list in snapshot_batch_page::a_page_refuses_odd_lists_and_keeps_absent_parents
+    }
+
+    pub fn children_without_their_sandbox_give_no_result(sandbox: &u8, workspaces: &[u16], agents: &[u32]) {
+        let orphans = page_slot::<u8, u16, u64, u32>(None, Some(workspaces), None, Some(agents));
+        let parent = page_slot::<u8, u16, u64, u32>(Some(sandbox), Some(workspaces), None, Some(agents));
+        assert(orphans is None && (parent matches Some(slot) && slot.sandbox == sandbox && slot.workspaces@ == workspaces@ && slot.worktrees@.len() == 0 && slot.agents@ == agents@)); // checks page_slot_rule as snapshot-batch-page-slot with snapshot_batch_page_client::children_without_their_sandbox_give_no_result in snapshot_batch_page::a_page_refuses_odd_lists_and_keeps_absent_parents
+    }
 }

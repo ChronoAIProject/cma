@@ -1,7 +1,8 @@
 use cma_core_store::{
     snapshot_batch_page::rules::{
-        children_are_read, inventory_has_next, inventory_window, page_envelope, union_batch_size,
-        uses_bson_size_fallback, InventoryPageWindow, PageEnvelope,
+        children_are_read, inventory_has_next, inventory_window, joined_value, page_envelope,
+        page_slot, union_batch_size, uses_bson_size_fallback, InventoryPageWindow, JoinedField,
+        PageEnvelope,
     },
     snapshot_batched_children::rules::ChildEnvelope,
 };
@@ -38,4 +39,20 @@ fn joined_hierarchy_page_keeps_bounds_and_fallback() {
     for code in [4568, 10334, 17419] {
         assert!(uses_bson_size_fallback(Some(code)));
     }
+}
+
+#[test]
+fn a_page_refuses_odd_lists_and_keeps_absent_parents() {
+    assert_eq!(joined_value(JoinedField::Found(7)), Some(7));
+    assert_eq!(joined_value(JoinedField::<u8>::Missing), None);
+    assert_eq!(joined_value(JoinedField::<u8>::OtherType), None);
+
+    let (workspaces, agents) = ([1_u16, 2], [9_u32]);
+    let orphans = page_slot::<u8, _, u64, _>(None, Some(&workspaces), None, Some(&agents));
+    assert!(orphans.is_none());
+    let slot = page_slot::<_, _, u64, _>(Some(&3_u8), Some(&workspaces), None, Some(&agents));
+    let slot = slot.unwrap();
+    assert_eq!((*slot.sandbox, slot.workspaces), (3, &workspaces[..]));
+    assert!(slot.worktrees.is_empty());
+    assert_eq!(slot.agents, agents);
 }

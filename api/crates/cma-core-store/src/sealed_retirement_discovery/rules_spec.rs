@@ -77,4 +77,23 @@ pub open spec fn retirement_query_rule(query: RetirementQuery) -> bool {
     &&& query.unsealed_type@ == "missing"@
 }
 
+/// The stored field that each term reads and what it asks of it.
+pub open spec fn retirement_term_rule(term: RetirementTerm, test: RetirementTest) -> bool {
+    match test {
+        RetirementTest::Is(field, value) => {
+            ||| term == RetirementTerm::Status(value) && field@ == "status"@
+            ||| term == RetirementTerm::LeaseKind(value) && field@ == "op_lease.op_kind"@
+        },
+        RetirementTest::HasType(field, name) => {
+            ||| term is SealHasReceipt && field@ == "retirement_seal.receipt"@ && name@ == "object"@
+            ||| term is OperatorIdIsText && field@ == "operator_retirement_admission.op_id"@ && name@ == "string"@
+        },
+        RetirementTest::IsInteger(field) => term is OperatorFenceIsInteger && field@ == "operator_retirement_admission.op_fence"@,
+        RetirementTest::Absent(field) => term is SealMissing && field@ == "retirement_seal"@,
+        RetirementTest::SameInLease(field) => {
+            ||| term is OperatorIdIsLeaseId && field@ == "op_id"@
+            ||| term is OperatorFenceIsLeaseFence && field@ == "op_fence"@
+        },
+    }
+}
 }

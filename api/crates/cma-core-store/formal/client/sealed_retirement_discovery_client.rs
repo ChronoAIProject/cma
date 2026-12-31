@@ -41,4 +41,13 @@ verus! {
         assert("retire_sandbox"@[0] == 'r' && "start_sandbox"@[0] == 's');
         assert(retirement_selected(query, admitted) && retirement_selected(query, sealed) && query.unsealed_type@ == "missing"@ && !retirement_selected(query, open_seal) && !retirement_selected(query, active) && !retirement_selected(query, started) && !retirement_selected(query, other_id) && !retirement_selected(query, older_fence) && !retirement_selected(query, no_admission)); // checks retirement_query_rule as sealed-retirement-query with sealed_retirement_discovery_client::only_a_sealed_or_exactly_admitted_retirement_is_due in sealed_retirement_discovery::due_query_and_projection_keep_the_original_documents
     }
+
+    pub fn a_seal_counts_by_its_receipt_and_an_admission_by_its_lease() {
+        proof { reveal_strlit("op_id"); reveal_strlit("op_fence"); }
+        let sealed = retirement_term_test(RetirementTerm::SealHasReceipt);
+        let missing = retirement_term_test(RetirementTerm::SealMissing);
+        let fence = retirement_term_test(RetirementTerm::OperatorFenceIsLeaseFence);
+        assert("op_id"@.len() != "op_fence"@.len());
+        assert((sealed matches RetirementTest::HasType(field, name) && field@ == "retirement_seal.receipt"@ && name@ == "object"@) && (missing matches RetirementTest::Absent(field) && field@ == "retirement_seal"@) && (fence matches RetirementTest::SameInLease(field) && field@ != "op_id"@)); // checks retirement_term_rule as sealed-retirement-term with sealed_retirement_discovery_client::a_seal_counts_by_its_receipt_and_an_admission_by_its_lease in sealed_retirement_discovery::due_query_and_projection_keep_the_original_documents
+    }
 }

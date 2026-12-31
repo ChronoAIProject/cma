@@ -100,3 +100,37 @@ pub fn retirement_query() -> RetirementQuery {
     }
     query
 }
+
+/// The test of one stored field that a term stands for.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementTest {
+    /// The field, then the text that it must hold.
+    Is(&'static str, &'static str),
+    /// The field, then the name of its BSON type.
+    HasType(&'static str, &'static str),
+    IsInteger(&'static str),
+    Absent(&'static str),
+    /// The admission of the operator and the lease hold the same value under this name.
+    SameInLease(&'static str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(test => ensures retirement_term_rule(term, test)))]
+pub fn retirement_term_test(term: RetirementTerm) -> RetirementTest {
+    match term {
+        RetirementTerm::Status(name) => RetirementTest::Is("status", name),
+        RetirementTerm::LeaseKind(name) => RetirementTest::Is("op_lease.op_kind", name),
+        RetirementTerm::SealHasReceipt => {
+            RetirementTest::HasType("retirement_seal.receipt", "object")
+        }
+        RetirementTerm::SealMissing => RetirementTest::Absent("retirement_seal"),
+        RetirementTerm::OperatorIdIsText => {
+            RetirementTest::HasType("operator_retirement_admission.op_id", "string")
+        }
+        RetirementTerm::OperatorFenceIsInteger => {
+            RetirementTest::IsInteger("operator_retirement_admission.op_fence")
+        }
+        RetirementTerm::OperatorIdIsLeaseId => RetirementTest::SameInLease("op_id"),
+        RetirementTerm::OperatorFenceIsLeaseFence => RetirementTest::SameInLease("op_fence"),
+    }
+}

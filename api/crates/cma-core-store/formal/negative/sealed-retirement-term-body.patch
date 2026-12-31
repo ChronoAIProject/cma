@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules.rs
++++ b/src/sealed_retirement_discovery/rules.rs
+@@ -133,3 +133,3 @@
+         RetirementTerm::OperatorIdIsLeaseId => RetirementTest::SameInLease("op_id"),
+-        RetirementTerm::OperatorFenceIsLeaseFence => RetirementTest::SameInLease("op_fence"),
++        RetirementTerm::OperatorFenceIsLeaseFence => RetirementTest::SameInLease("op_id"),
+     }
