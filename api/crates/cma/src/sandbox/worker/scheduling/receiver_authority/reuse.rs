@@ -1,10 +1,11 @@
-use std::time::Duration;
-
 use cma_operation_runner::receiver::{
-    cached_receiver_has_headroom, cached_receiver_matches, receiver_placement_renewal,
-    receiver_window_live, CachedReceiver, ReceiverIdentity, ReceiverPlacementRenewal,
+    cached_receiver_has_headroom, cached_receiver_matches, receiver_window_live, CachedReceiver,
+    ReceiverIdentity, ReceiverPlacementRenewal,
 };
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+use cma_sandbox_ops::worker::receiver_placement::{
+    self, renewal_placement, RENEWAL_GRANT_MIN_REMAINING,
+};
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
@@ -14,9 +15,6 @@ use super::{
 };
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use layer2_core::sandbox::store::SandboxStoreError;
-
-const RENEWAL_GRANT_MIN_REMAINING: Duration =
-    Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
 // formal: core — Supply the original Sandbox phase's server clock. | resolve_receiver_server_clock
 pub(super) async fn resolve_server_clock(
@@ -31,33 +29,18 @@ pub(super) async fn resolve_server_clock(
 }
 
 impl ReceiverScope {
-    // formal: core — Sample the live placement and normalize the remaining duration. | receiver::receiver_placement_renewal
-    fn renewal_placement(&self) -> ReceiverPlacementRenewal<Instant> {
-        let placement = self.placement_deadline().map(|until| {
-            (
-                until,
-                until.saturating_duration_since(Instant::now()).as_nanos(),
-            )
-        });
-        receiver_placement_renewal(placement, RENEWAL_GRANT_MIN_REMAINING.as_nanos())
-    }
-
-    // formal: core — Guard the previous deadline, then execute the placement renewal plan. | receiver::receiver_placement_renewal
+    // formal: core — Pass the original placement observation and refresh future through the renewal driver. | receiver_placement::ensure_renewal_placement
     pub(super) async fn ensure_renewal_placement(&self, previous: Instant) -> Option<Instant> {
-        if Instant::now() >= previous {
-            return None;
-        }
-        match self.renewal_placement() {
-            ReceiverPlacementRenewal::Missing => None,
-            ReceiverPlacementRenewal::Keep(until) => Some(until),
-            ReceiverPlacementRenewal::Refresh => {
+        receiver_placement::ensure_renewal_placement(
+            previous,
+            || self.placement_deadline(),
+            async {
                 self.routing
                     .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                    .await;
-                self.placement_deadline()
-                    .filter(|_| Instant::now() < previous)
-            }
-        }
+                    .await
+            },
+        )
+        .await
     }
 
     // formal: core — Refresh durable custody and execute any placement refresh it still needs. | receiver::receiver_placement_renewal
@@ -66,7 +49,10 @@ impl ReceiverScope {
             let phases = self.store.sandbox_phases(status.as_str());
             let _ = phases.renew_owned_operation_lease(committed).await;
         }
-        if matches!(self.renewal_placement(), ReceiverPlacementRenewal::Refresh) {
+        if matches!(
+            renewal_placement(self.placement_deadline()),
+            ReceiverPlacementRenewal::Refresh
+        ) {
             self.routing
                 .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
                 .await;

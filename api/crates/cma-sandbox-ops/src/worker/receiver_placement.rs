@@ -2,14 +2,63 @@
 
 use std::future::{poll_fn, Future};
 use std::task::Poll;
+use std::time::Duration;
 
-use cma_operation_runner::{receiver::receiver_window_live, routing::running_placement_holds};
+use cma_operation_runner::{
+    receiver::{receiver_placement_renewal, receiver_window_live, ReceiverPlacementRenewal},
+    routing::running_placement_holds,
+};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::SandboxId;
 use tokio::sync::watch;
 use tokio::time::{sleep_until, Instant};
 
 use super::receiver_placement_rules::placement_loss_reason;
+
+pub const RENEWAL_GRANT_MIN_REMAINING: Duration =
+    Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
+
+// formal: core — Sample the time after reading a present placement and pass its original expiry into the renewal rule. | receiver_placement_renewal
+pub fn renewal_placement(placement: Option<Instant>) -> ReceiverPlacementRenewal<Instant> {
+    receiver_placement_renewal(
+        placement.map(|until| {
+            (
+                until,
+                until.saturating_duration_since(Instant::now()).as_nanos(),
+            )
+        }),
+        RENEWAL_GRANT_MIN_REMAINING.as_nanos(),
+    )
+}
+
+// formal: blocked — The old deadline must be live before reading placement and still live after any refresh. | Tokio Instant and placement refresh future | receiver_window_live, receiver_placement_renewal | receiver_placement::receiver_renewal_checks_both_expiry_edges
+pub async fn ensure_renewal_placement(
+    previous: Instant,
+    placement: impl Fn() -> Option<Instant>,
+    refresh: impl Future<Output = bool>,
+) -> Option<Instant> {
+    if !receiver_window_live(
+        previous
+            .saturating_duration_since(Instant::now())
+            .as_nanos(),
+    ) {
+        return None;
+    }
+    match renewal_placement(placement()) {
+        ReceiverPlacementRenewal::Missing => None,
+        ReceiverPlacementRenewal::Keep(until) => Some(until),
+        ReceiverPlacementRenewal::Refresh => {
+            refresh.await;
+            placement().filter(|_| {
+                receiver_window_live(
+                    previous
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos(),
+                )
+            })
+        }
+    }
+}
 
 // formal: core — Compare the assigned member with both the recorded and canonical shard. | cma_operation_runner::routing::running_placement_holds
 pub fn assigns_shard(

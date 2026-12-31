@@ -17,6 +17,63 @@ fn placement_loss_reason_rule() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_renewal_checks_both_expiry_edges() {
+    use cma_sandbox_ops::worker::receiver_placement::{
+        ensure_renewal_placement, RENEWAL_GRANT_MIN_REMAINING,
+    };
+    use std::{cell::Cell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let started = Instant::now();
+    let expired = ensure_renewal_placement(started, || panic!("expired read"), async {
+        panic!("expired refresh")
+    })
+    .await;
+    assert_eq!(expired, None);
+
+    let original = started + Duration::from_secs(3);
+    let exact_margin = started + RENEWAL_GRANT_MIN_REMAINING;
+    let kept = ensure_renewal_placement(original, || Some(exact_margin), async {
+        panic!("exact margin triggered refresh")
+    })
+    .await;
+    assert_eq!(kept, Some(exact_margin));
+
+    let absent =
+        ensure_renewal_placement(original, || None, async { panic!("absent refreshed") }).await;
+    assert_eq!(absent, None);
+
+    for (during_refresh, remains_live) in [
+        (Duration::from_secs(2), true),
+        (Duration::from_secs(3), false),
+    ] {
+        let started = Instant::now();
+        let previous = started + Duration::from_secs(3);
+        let fresh = previous + RENEWAL_GRANT_MIN_REMAINING;
+        let reads = Cell::new(0);
+        let refreshed = Cell::new(false);
+        let result = ensure_renewal_placement(
+            previous,
+            || {
+                reads.set(reads.get() + 1);
+                Some(if refreshed.get() { fresh } else { started })
+            },
+            async {
+                assert_eq!(reads.get(), 1);
+                advance(during_refresh).await;
+                refreshed.set(true);
+                false
+            },
+        )
+        .await;
+        assert_eq!(Instant::now(), started + during_refresh);
+        assert_eq!(reads.get(), 2);
+        assert!(refreshed.get());
+        assert_eq!(result, remains_live.then_some(fresh));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn exact_expiry_refuses_before_the_effect_is_polled() {
     use cma_sandbox_ops::worker::receiver_placement::while_placed;
     use std::cell::Cell;
