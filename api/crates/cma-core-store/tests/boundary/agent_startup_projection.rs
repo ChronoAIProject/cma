@@ -62,7 +62,7 @@ use mongodb::{
 };
 use std::{
     future::{Future, IntoFuture},
-    sync::{atomic::AtomicBool, Arc, Mutex},
+    sync::{atomic::AtomicBool, Mutex},
 };
 
 const AT: &str = "2026-09-05T00:00:09Z";
@@ -881,7 +881,7 @@ fn trigger_binding(queued_at: &str) -> TriggerFirstMessageBinding {
         "sandbox_id": "sbx_lifecycle", "origin_key": "origin",
         "payload_sha256": "a".repeat(64), "queued_at": queued_at,
         "receipt": serialize_to_bson(&command().receipt).unwrap(),
-        "key_sha256": "b".repeat(64),
+        "key_sha256": "b".repeat(64), "queue_deadline": "2026-09-05T01:00:00Z",
     })
     .unwrap()
 }

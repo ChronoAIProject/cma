@@ -19,6 +19,7 @@ use cma_core_store::{
         },
         transaction_scope::TransactionScope,
     },
+    sandbox_storage::agent_records::agent_document,
     startup_open::{startup_open_provenance, RESOLVED_SKILLS},
 };
 use layer2_core::{
@@ -280,11 +281,22 @@ fn sign_in(code: &str) -> AgentLogKind {
     }
 }
 
+/// The stored row of an Agent whose log has no segments.
+fn legacy_row(agent: &Agent) -> Document {
+    let mut row = agent_document(agent).unwrap();
+    // The fixture reads the Agent by the end of its log.
+    row.insert("last", agent.conversation.last_seq as i64);
+    row
+}
+
 /// Read the notice back from a legacy log that holds this row at the end.
 async fn recorded(row: AgentLogEntry, expected: &str) -> (bool, Vec<Document>) {
     let stored = log_document(&row).unwrap();
+    let mut agent = claim().agent;
+    agent.conversation.last_seq = 4;
+    let stored_agent = legacy_row(&agent);
     let (client, commands) = server(move |name, command| match name {
-        "find" if matches!(command.get_str("find"), Ok("agents")) => found([doc! {"last": 4_i64}]),
+        "find" if matches!(command.get_str("find"), Ok("agents")) => found([stored_agent.clone()]),
         "find" => found([stored.clone()]),
         _ => accepted(),
     })
@@ -292,8 +304,6 @@ async fn recorded(row: AgentLogEntry, expected: &str) -> (bool, Vec<Document>) {
     let store = UnansweredStore::on(client.clone(), true);
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let mut agent = claim().agent;
-    agent.conversation.last_seq = 4;
     let witness = doc! {"notice_sha256": expected, "log_head": 4_i64};
     let matches = notice_log_matches(&store, &mut scope, &agent, &witness, expected)
         .await
@@ -368,8 +378,9 @@ async fn a_readback_continues_only_at_its_own_notice() {
         kind: sign_in("own"),
     })
     .unwrap();
+    let stored_agent = legacy_row(&persisted);
     let (client, _) = server(move |name, command| match name {
-        "find" if matches!(command.get_str("find"), Ok("agents")) => found([doc! {"last": 4_i64}]),
+        "find" if matches!(command.get_str("find"), Ok("agents")) => found([stored_agent.clone()]),
         "find" => found([stored.clone()]),
         _ => accepted(),
     })

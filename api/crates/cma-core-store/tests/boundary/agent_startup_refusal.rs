@@ -222,6 +222,7 @@ fn a_receiver_is_bound_only_by_its_own_evidence() {
 #[test]
 fn a_failed_startup_shows_what_ended_it() {
     let (mut claim, context) = operation();
+    claim.agent.conversation.runtime_generation = None;
     let queued = FirstMessageRecord::new(&claim.agent.creation_key, "Inspect", AT).unwrap();
     claim.agent.conversation.first_message = Some(queued.clone());
     let purge = purged(&context);
@@ -259,10 +260,15 @@ fn a_failed_startup_shows_what_ended_it() {
 
 #[test]
 fn a_refused_checkout_belongs_to_an_open_without_other_effects() {
-    let (claim, context) = operation();
+    let (mut claim, context) = operation();
+    claim.agent.conversation.runtime_generation = None;
     let proof = refused(&context, false);
     let marker = serialize_to_bson(&refusal(&context, false)).unwrap();
     let own = doc! {"open_payload_sha256": "a".repeat(64), WORKTREE_REFUSAL: marker};
+    let (mut agent, mut worktree) = (claim.agent.clone(), claim.worktree.clone());
+    failed(&claim, &context, &proof, RollbackCause::EffectRefused)
+        .project_reason(&mut agent, &mut worktree, &own)
+        .unwrap();
     type Change = fn(&mut AgentStartupClaim, &mut Document);
     let changes: [(&str, Change); 8] = [
         ("another refusal", |_, open| {
