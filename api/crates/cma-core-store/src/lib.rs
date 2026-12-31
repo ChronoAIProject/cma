@@ -97,6 +97,7 @@ pub mod workspace_publication_save;
 pub mod workspace_removal_admission;
 pub mod workspace_removal_child_finality;
 pub mod workspace_removal_children;
+pub mod workspace_removal_preparation;
 pub mod workspace_worker_store;
 pub mod workspaces;
 pub mod worktrees;
