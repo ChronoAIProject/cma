@@ -1,13 +1,13 @@
 //! A startup writes its Agent and its log only over the row that it claimed.
 use super::{
     agent_startup_projection::starting,
-    history_log::HistoryLog,
+    history_log::{damaged_row, quarantined, HistoryLog},
     mongo_peer::{found, Peer},
     startup_ready::{claim, ready, sent_row},
     title_history::title,
 };
 use cma_core_store::{
-    agent_log_codec::log_document,
+    agent_log_codec::{log_document, read_entry},
     agent_log_segments::{
         publication::request_digest, startup_failure::lineage::startup_write_filter,
         transaction_scope::TransactionScope, writer_plan::AppendCapacity, TransactionLogError,
@@ -42,7 +42,10 @@ async fn missing(missed: Option<usize>) -> Peer {
             let matched = i32::from(missed != Some(own));
             return Some(doc! {"ok": 1, "n": matched, "nModified": matched});
         }
-        command.get_str("find").ok()?;
+        command
+            .get_str("find")
+            .ok()
+            .filter(|rows| *rows != "agents")?;
         found(command, vec![])
     })
     .await
@@ -149,6 +152,18 @@ async fn a_lost_row_supersedes_a_startup() {
         assert_eq!(sent.len(), missed + 1);
         assert_eq!(log.scans().len(), missed);
     }
+}
+
+#[tokio::test]
+async fn damage_in_the_log_ends_a_startup_and_is_only_reported() {
+    let claim = claim();
+    let peer = missing(None).await;
+    let log = HistoryLog::damaged(&peer, &claim.agent);
+    let (written, sent) = publish(&peer, &log, &sent_row(&claim)).await;
+    let refusal = read_entry(&damaged_row()).unwrap_err().to_string();
+    assert!(matches!(written, Err(GuardedWriteError::Invalid(text)) if text == refusal));
+    assert_eq!((log.scans().len(), steps(&sent).len()), (1, 1));
+    assert!(!quarantined(&sent));
 }
 
 #[tokio::test]

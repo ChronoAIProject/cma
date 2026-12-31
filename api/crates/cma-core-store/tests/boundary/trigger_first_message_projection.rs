@@ -3,7 +3,7 @@ use super::{
     admission_records::Rows,
     agent_first_command::finds,
     agent_reuse_history::{log, statement, LAST},
-    history_log::HistoryLog,
+    history_log::{damage, quarantined, HistoryLog},
     mongo_peer::Peer,
     trigger_first_messages::{changed, without, Bound, Store, StoredRows},
 };
@@ -19,7 +19,7 @@ use cma_core_store::{
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, CommandFailureCode},
     store::SandboxStoreError,
-    Agent, FirstMessageDelivery,
+    Agent, AgentLogEntry, FirstMessageDelivery,
 };
 use mongodb::bson::{deserialize_from_bson, doc, Document};
 
@@ -58,6 +58,16 @@ struct Closed {
 
 /// Close the message of this command on these rows. The writer's fence is a read of `fence`.
 async fn close(agent: &Agent, command: &AdmittedAgentCommand, rows: StoredRows, n: i32) -> Closed {
+    close_over(Ok(log(agent, None)), agent, command, rows, n).await
+}
+
+async fn close_over(
+    log: Result<Vec<AgentLogEntry>, TransactionLogError>,
+    agent: &Agent,
+    command: &AdmittedAgentCommand,
+    rows: StoredRows,
+    n: i32,
+) -> Closed {
     let rows = Rows(rows);
     let peer = Peer::start(move |command| {
         if command.contains_key("update") {
@@ -67,7 +77,7 @@ async fn close(agent: &Agent, command: &AdmittedAgentCommand, rows: StoredRows, 
         }
     })
     .await;
-    let store = HistoryLog::new(&peer, Ok(log(agent, None)));
+    let store = HistoryLog::new(&peer, log);
     let binding = Store::new(&peer);
     let work = ClosingWork {
         store: store.logs(),
@@ -148,6 +158,16 @@ async fn a_command_that_never_ran_closes_its_message() {
         assert_eq!(moved.answer, Err("conflict"));
         assert!(moved.sent.last().unwrap().contains_key("update"));
     }
+}
+
+#[tokio::test]
+async fn damage_in_the_log_is_written_to_its_agent() {
+    let bound = ended(Bound::onboarding());
+    let (agent, command) = (&bound.agent, &bound.command);
+    let closed = close_over(Err(damage()), agent, command, bound.rows(), 1).await;
+    assert_eq!((closed.answer, closed.scans.len()), (Err("corrupt"), 1));
+    assert!(quarantined(&closed.sent));
+    assert!(!closed.sent.iter().any(|sent| sent.contains_key("insert")));
 }
 
 #[tokio::test]

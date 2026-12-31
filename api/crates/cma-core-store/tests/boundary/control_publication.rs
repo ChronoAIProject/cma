@@ -1,6 +1,6 @@
 //! A control closes the budget of its turn, then writes its Agent before its log, with real Agents, entries and checkpoints.
 use super::{
-    history_log::HistoryLog,
+    history_log::{quarantined, HistoryLog},
     mongo_peer::{found, Peer},
     publication_history::{stopping, stored},
 };
@@ -26,7 +26,8 @@ use cma_core_store::{
 };
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    store::AgentControlStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
+    store::{AgentControlStoreError, SandboxStoreError},
+    Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind,
 };
 use mongodb::{
     bson::{doc, spec::BinarySubtype, Binary, Bson, Document},
@@ -108,7 +109,7 @@ async fn peer(control: &Control, own: Option<(&'static str, Document)>) -> Peer 
         if let Some((_, answer)) = own.as_ref().filter(|(own, _)| *own == step) {
             return Some(answer.clone());
         }
-        if name != "find" {
+        if name != "find" || rows.as_str() == Some("agents") {
             return None;
         }
         let filter = command.get_document("filter").unwrap();
@@ -116,6 +117,22 @@ async fn peer(control: &Control, own: Option<(&'static str, Document)>) -> Peer 
         found(command, point.then(|| tail.clone()).into_iter().collect())
     })
     .await
+}
+
+#[tokio::test]
+async fn damage_in_an_unproved_log_is_only_reported() {
+    let control = control();
+    let peer = peer(&control, None).await;
+    let log = HistoryLog::damaged(&peer, &control.current);
+    let (recorded, sent) = publish(&control, &unproved(), &peer, &log).await;
+    assert!(matches!(
+        recorded,
+        Err(PublicationError::Log(TransactionLogError::Domain(
+            SandboxStoreError::Corrupt(_)
+        )))
+    ));
+    assert_eq!(log.scans().len(), 1);
+    assert!(!quarantined(&sent));
 }
 
 /// The budget of one turn, as a row of the caller's transaction.

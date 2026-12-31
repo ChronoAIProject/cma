@@ -2,7 +2,8 @@
 use super::{
     agent_log_events::every_event,
     agent_log_legacy_proof::proved,
-    history_log::HistoryLog,
+    agent_reuse_history::legacy_row,
+    history_log::{damage, quarantined, HistoryLog},
     mongo_peer::{found, Peer},
 };
 use cma_core_store::{
@@ -215,6 +216,9 @@ impl Case {
             if !answers {
                 return Some(doc! {"ok": 0, "code": 8000, "errmsg": "refused"});
             }
+            if command.get_str("find") != Ok("agent_log") {
+                return None;
+            }
             let point = command.get_document("filter").unwrap().contains_key("_id");
             found(command, if point { vec![head.clone()] } else { vec![] })
         })
@@ -246,9 +250,9 @@ struct Attempt {
 impl Attempt {
     async fn read(&mut self) -> Result<Arc<History>, TransactionLogError> {
         let case = &mut self.case;
-        let last = case.head.clone();
+        let whole = vec![stopping().1.remove(0), case.head.clone()];
         self.store
-            .answer(std::mem::replace(&mut case.log, Ok(vec![last])));
+            .answer(std::mem::replace(&mut case.log, Ok(whole)));
         let work = PublishedWork {
             current: &case.agent,
             row: &case.row,
@@ -989,16 +993,16 @@ async fn a_failed_read_keeps_its_error_and_nothing_to_reuse() {
 
     let mut refused = Case::repeated();
     refused.audited = false;
-    refused.log = Err(TransactionLogError::Domain(
-        SandboxStoreError::AgentLogCapacityExceeded,
-    ));
+    refused.log = Err(damage());
     let mut attempt = refused.start().await;
+    attempt.peer.agent(legacy_row(&attempt.case.agent));
     let error = attempt.read().await.err().unwrap();
     assert!(matches!(
         error,
-        TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded)
+        TransactionLogError::Domain(SandboxStoreError::Corrupt(_))
     ));
-    attempt.reads();
+    assert_eq!(attempt.store.scans().len(), 1);
+    assert!(quarantined(&attempt.peer.sent()));
     attempt.read().await.unwrap();
     assert_eq!(
         attempt.reads(),

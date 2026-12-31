@@ -1,6 +1,7 @@
 //! The history of a retried Stop, with a real Agent, a real kept summary and the log rows of a peer.
 use super::{
-    history_log::HistoryLog,
+    agent_reuse_history::legacy_row,
+    history_log::{damage, quarantined, HistoryLog},
     mongo_peer::{found, Peer},
 };
 use cma_core_store::{
@@ -120,8 +121,8 @@ impl Case {
         }
     }
 
-    /// Return the history, the scans and the number of single log reads.
-    async fn run(self, agent: &Agent) -> (History, Scans, usize) {
+    /// Return the history, the scans and the other commands. Only a scan that fails has its Agent.
+    async fn run(self, agent: &Agent) -> (History, Scans, Vec<Document>) {
         let (stored, later, answers) = (
             log_document(&self.stored).unwrap(),
             self.later,
@@ -130,6 +131,9 @@ impl Case {
         let peer = Peer::start(move |command| {
             if !answers {
                 return Some(doc! {"ok": 0, "code": 8000, "errmsg": "refused"});
+            }
+            if command.get_str("find") != Ok("agent_log") {
+                return None;
             }
             let filter = command.get_document("filter").unwrap();
             let row = match (filter.contains_key("_id"), later) {
@@ -140,6 +144,9 @@ impl Case {
             found(command, row)
         })
         .await;
+        if self.log.is_err() {
+            peer.agent(legacy_row(agent));
+        }
         let store = HistoryLog::new(&peer, self.log);
         let audits = RetryAudits::default();
         if self.audited {
@@ -157,13 +164,14 @@ impl Case {
             audits: &audits,
         };
         let history = legacy_history(store.logs(), retry, &mut session).await;
-        (history, store.scans(), peer.sent().len())
+        (history, store.scans(), peer.sent())
     }
 }
 
-fn publication() -> Scans {
+/// The one scan of a publication, with the number of rows that it read.
+fn publication(rows: u64) -> Scans {
     let caller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
-    vec![(caller, "agt_fixture".into(), 1, "transaction")]
+    vec![(caller, "agt_fixture".into(), rows, "transaction")]
 }
 
 fn refusal(history: History) -> &'static str {
@@ -221,7 +229,7 @@ async fn a_recent_audit_saves_the_complete_scan() {
     assert_eq!(proved.entry_count, 1);
     assert_eq!(proved.semantic().map(|semantic| semantic.valid), Some(true));
     assert!(audited_at.is_none() && scans.is_empty());
-    assert_eq!(reads, 2, "the last entry and any later one");
+    assert_eq!(reads.len(), 2, "the last entry and any later one");
 
     let mut other = created(&agent);
     other.appended_at = "2026-12-31T00:00:01Z".into();
@@ -273,8 +281,8 @@ async fn an_unproved_summary_leads_to_the_complete_scan() {
         change(&mut case);
         let (history, scans, reads) = case.run(&agent).await;
         let (proved, audited_at) = history.unwrap();
-        assert_eq!(scans, publication(), "{name}");
-        assert_eq!(reads, points, "{name}");
+        assert_eq!(scans, publication(1), "{name}");
+        assert_eq!(reads.len(), points, "{name}");
         assert_eq!(proved.entry_count, 1, "{name}");
         assert_eq!(proved.semantic().map(|semantic| semantic.valid), Some(true));
         assert!(audited_at.is_some(), "{name}");
@@ -320,13 +328,9 @@ async fn a_scan_proves_only_the_observed_entries_of_this_agent() {
             "corrupt",
         ),
         (
-            "a refused scan",
-            scanned(|case| {
-                case.log = Err(TransactionLogError::Domain(
-                    SandboxStoreError::AgentLogCapacityExceeded,
-                ));
-            }),
-            "refused",
+            "a damaged log",
+            scanned(|case| case.log = Err(damage())),
+            "corrupt",
         ),
         (
             "no answer",
@@ -337,9 +341,13 @@ async fn a_scan_proves_only_the_observed_entries_of_this_agent() {
             "driver",
         ),
     ] {
-        let (history, scans, _) = case.run(&agent).await;
-        assert_eq!(refusal(history), expected, "{name}");
-        assert_eq!(scans, publication(), "{name}");
+        let rows = case.log.as_ref().map_or(1, |log| log.len() as u64);
+        let (history, scans, sent) = case.run(&agent).await;
+        let answer = refusal(history);
+        assert_eq!(answer, expected, "{name}");
+        let read = if answer == "driver" { 0 } else { rows };
+        assert_eq!(scans, publication(read), "{name}");
+        assert_eq!(quarantined(&sent), name == "a damaged log", "{name}");
     }
 }
 

@@ -2,7 +2,7 @@
 use super::{
     admission_records::{collections, Rows},
     control_lineage::parents,
-    history_log::HistoryLog,
+    history_log::{damage, quarantined, HistoryLog},
     mongo_peer::Peer,
     recorded_publication, retained_decisions,
 };
@@ -60,6 +60,12 @@ struct Seen {
     answer: Result<bool, SandboxStoreError>,
     reads: Vec<String>,
     scans: Vec<(ScanCaller, String, u64, &'static str)>,
+    quarantined: bool,
+}
+
+/// The entries before the publication.
+fn earlier() -> Vec<AgentLogEntry> {
+    (1..=4).map(|seq| entry(seq, "earlier")).collect()
 }
 
 fn agent_row(agent: &Agent) -> Document {
@@ -89,7 +95,7 @@ fn case() -> Case {
         ("sandbox_events", event_document(&event).unwrap()),
     ]);
     let logs = vec![entry(5, "five"), entry(6, "six")];
-    let log = [vec![entry(4, "four")], logs.clone()].concat();
+    let log = [earlier(), logs.clone()].concat();
     let receipt = PublicationReceipt {
         segmented: None,
         agent,
@@ -148,7 +154,10 @@ impl Case {
             caller: ScanCaller::UnknownCommitProof,
         };
         let answer = confirm_publication(&rows, &self.receipt, TIME).await;
-        let commands = peer.sent();
+        let sent = peer.sent();
+        let quarantined = quarantined(&sent);
+        let finds = |command: &Document| command.contains_key("find");
+        let commands: Vec<_> = sent.into_iter().filter(finds).collect();
         for command in &commands {
             let concern = command.get_document("readConcern").unwrap();
             assert_eq!(concern.get_str("level").unwrap(), "snapshot");
@@ -159,17 +168,19 @@ impl Case {
             answer,
             reads: reads.into_iter().map(str::to_owned).collect(),
             scans: log.scans(),
+            quarantined,
         }
     }
 }
 
 fn whole_scan() -> Vec<(ScanCaller, String, u64, &'static str)> {
-    vec![(
-        ScanCaller::UnknownCommitProof,
-        "agt_fixture".into(),
-        6,
-        "snapshot",
-    )]
+    scan_of(6)
+}
+
+/// One scan of the published Agent that read this number of rows.
+fn scan_of(rows: u64) -> Vec<(ScanCaller, String, u64, &'static str)> {
+    let caller = ScanCaller::UnknownCommitProof;
+    vec![(caller, "agt_fixture".into(), rows, "snapshot")]
 }
 
 #[tokio::test]
@@ -273,39 +284,40 @@ async fn a_receipt_ends_at_its_agent() {
 
 #[tokio::test]
 async fn every_published_entry_is_found_in_the_log() {
-    let [four, five, six] = [entry(4, "four"), entry(5, "five"), entry(6, "six")];
-    let conflict = || Err(SandboxStoreError::SequenceConflict);
-    for (log, answer) in [
-        (vec![five.clone(), six.clone()], Ok(true)),
-        (vec![four.clone(), five.clone()], Ok(false)),
-        (vec![four.clone()], Ok(false)),
-        (vec![], Ok(false)),
-        (
-            vec![four.clone(), entry(5, "other"), six.clone()],
-            conflict(),
-        ),
-        (vec![four.clone(), six.clone()], conflict()),
-        (vec![four, five, six, entry(7, "seven")], conflict()),
+    let [five, six] = [entry(5, "five"), entry(6, "six")];
+    let after = |later: &[&AgentLogEntry]| {
+        let later = later.iter().map(|entry| (*entry).clone());
+        earlier().into_iter().chain(later).collect::<Vec<_>>()
+    };
+    // Another entry in the place of a published one is no damage. A log that is short, long or
+    // without one of its positions is.
+    for (log, rows, whole, damaged) in [
+        (after(&[&five, &six]), 6, true, false),
+        (after(&[&entry(5, "other"), &six]), 5, false, false),
+        (after(&[&five]), 5, false, true),
+        (after(&[&six]), 5, false, true),
+        (after(&[&five, &six, &entry(7, "seven")]), 7, false, true),
+        (vec![], 0, false, true),
     ] {
-        let case = case().logged(log);
-        let seen = case.confirm().await;
-        assert_eq!((seen.answer, seen.scans), (answer, whole_scan()));
+        let seen = case().logged(log).confirm().await;
+        let refused = || SandboxStoreError::SequenceConflict;
+        assert_eq!(seen.answer, whole.then_some(true).ok_or_else(refused));
+        assert_eq!((seen.scans, seen.quarantined), (scan_of(rows), damaged));
         // The event is read only after the whole log was confirmed.
-        let event = seen.reads.contains(&"sandbox_events".to_owned());
-        assert_eq!(event, seen.reads.len() == 4);
+        assert_eq!(seen.reads.contains(&"sandbox_events".to_owned()), whole);
     }
-    let damaged = SandboxStoreError::Corrupt("the log".into());
-    for (error, expected) in [
-        (TransactionLogError::Domain(damaged.clone()), damaged),
-        (
-            TransactionLogError::Driver(Error::custom("lost")),
-            SandboxStoreError::Unavailable(Error::custom("lost").to_string()),
-        ),
-    ] {
-        let mut case = case();
-        case.log = Err(error);
-        assert_eq!(case.confirm().await.answer, Err(expected));
-    }
+    let mut damaged = case();
+    damaged.log = Err(damage());
+    let seen = damaged.confirm().await;
+    assert!(matches!(seen.answer, Err(SandboxStoreError::Corrupt(_))));
+    assert_eq!((seen.scans, seen.quarantined), (scan_of(1), true));
+    let mut silent = case();
+    silent.log = Err(TransactionLogError::Driver(Error::custom("lost")));
+    let seen = silent.confirm().await;
+    assert!(
+        matches!(seen.answer, Err(SandboxStoreError::Unavailable(text)) if text.contains("lost"))
+    );
+    assert_eq!((seen.scans, seen.quarantined), (scan_of(0), false));
     let same = <u8 as PartialEq>::eq;
     use PublishedStep::{Changed, Earlier, Published};
     for (first, seq, expected, step) in [

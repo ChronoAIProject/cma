@@ -22,6 +22,7 @@ pub type Scan = (String, bool);
 /// The answer to the complete scans of a log, and the scans that have asked for it.
 #[derive(Default)]
 struct Script {
+    agent: Vec<Document>,
     log: Option<Document>,
     scans: Vec<Scan>,
 }
@@ -99,6 +100,11 @@ impl Peer {
         self.script.lock().unwrap().log = found(&command, rows);
     }
 
+    /// Hold this Agent for the scans of a test that stores none itself.
+    pub fn agent(&self, row: Document) {
+        self.script.lock().unwrap().agent = vec![row];
+    }
+
     /// Refuse every complete scan of a log with this text.
     pub fn refuse_log(&self, text: &str) {
         let refused = doc! {"ok": 0, "code": 8000, "errmsg": text};
@@ -171,8 +177,9 @@ fn reply(
     if let Some(log) = script.answer(&command, &mut observed) {
         return log;
     }
-    let absent = script.log.is_some() && command.get_str("find") == Ok("agents");
-    let reply = answer(&command).or_else(|| absent.then(|| found(&command, vec![]))?);
+    let scanned = script.log.is_some() && command.get_str("find") == Ok("agents");
+    let agent = || scanned.then(|| found(&command, script.agent.clone()))?;
+    let reply = answer(&command).or_else(agent);
     observed.push(command);
     reply.unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32, "nModified": 1_i32})
 }

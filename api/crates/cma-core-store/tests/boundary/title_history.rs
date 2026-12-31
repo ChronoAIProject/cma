@@ -1,8 +1,13 @@
 //! An Agent that changed after its startup claim, with the real claim and log entries of a legacy log.
 use super::{
-    agent_log_events::every_event, history_log::HistoryLog, mongo_peer::Peer, startup_open_codec,
+    agent_log_events::every_event,
+    agent_reuse_history::legacy_row,
+    history_log::{damage, damaged_row, HistoryLog},
+    mongo_peer::Peer,
+    startup_open_codec,
 };
 use cma_core_store::{
+    agent_log_codec::read_entry,
     agent_log_segments::TransactionLogError,
     agent_log_storage::scan_telemetry::ScanCaller,
     agent_worker_transaction::title_history::{logged_title, matches, rules::*, TitleHistoryError},
@@ -12,8 +17,8 @@ use layer2_core::{
     ids::AgentId,
     profiles::SkillRef,
     sandbox::{
-        store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, AgentLogKind, AgentStatus, ResolvedAgentSkill,
+        store::AgentStartupClaim, Agent, AgentLogEntry, AgentLogKind, AgentStatus,
+        ResolvedAgentSkill,
     },
 };
 use mongodb::bson::{doc, serialize_to_bson, Document};
@@ -83,10 +88,14 @@ async fn compare(
     // The log of an Agent starts with its first entry. The claim has read these two before.
     let first = [1, 2].map(|seq| title(seq, "Older", "generated", EARLIER));
     let log = log.map(|log| first.into_iter().chain(log).collect());
+    peer.agent(legacy_row(agent));
     let store = HistoryLog::new(&peer, log);
     let mut session = peer.client.start_session().await.unwrap();
     let answer = matches(store.logs(), row, agent, claim, valid, &mut session).await;
-    assert!(peer.sent().is_empty(), "only the scan reads a legacy log");
+    assert!(
+        peer.sent().is_empty(),
+        "only the scan reads a legacy log, and damage is only reported"
+    );
     (answer, store.scans())
 }
 
@@ -295,17 +304,10 @@ async fn a_new_skill_pin_needs_its_own_stored_payload() {
 async fn a_failed_read_keeps_its_kind_and_text() {
     let claim = claim();
     let agent = titled(&claim);
-    let refusal = || SandboxStoreError::Corrupt("damaged entry".into());
-    let (answer, _) = compare(
-        &legacy(),
-        &agent,
-        &claim,
-        Err(TransactionLogError::Domain(refusal())),
-    )
-    .await;
-    assert!(
-        matches!(answer, Err(TitleHistoryError::Invalid(text)) if text == refusal().to_string())
-    );
+    let refusal = read_entry(&damaged_row()).unwrap_err().to_string();
+    let (answer, scans) = compare(&legacy(), &agent, &claim, Err(damage())).await;
+    assert!(matches!(answer, Err(TitleHistoryError::Invalid(text)) if text == refusal));
+    assert_eq!(scans.len(), 1);
     let driver = mongodb::error::Error::custom("no answer");
     let (answer, _) = compare(
         &legacy(),

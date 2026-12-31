@@ -4,7 +4,7 @@ use super::{
     agent_admission::{first_message, request},
     agent_log_legacy_proof::agent_at,
     agent_output_generation::{complete, peer},
-    history_log::HistoryLog,
+    history_log::{damage, quarantined, HistoryLog},
     mongo_peer::{found, Peer},
 };
 use cma_core_store::{
@@ -18,7 +18,7 @@ use cma_core_store::{
         digest,
         publication::{request_digest, result_digest},
         transaction_scope::TransactionScope,
-        TransactionLogError, HEADS, PROJECTIONS,
+        HEADS, PROJECTIONS,
     },
     agent_log_storage::{parse_integrity, scan_telemetry::ScanCaller, INTEGRITY_FIELD},
     sandbox_storage::agent_records::agent_replacement_fields,
@@ -83,7 +83,7 @@ pub(super) fn segmented(agent: &Agent, has_input: bool) -> Vec<(&'static str, Do
     rows
 }
 
-fn legacy_row(agent: &Agent) -> Document {
+pub(super) fn legacy_row(agent: &Agent) -> Document {
     doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()}
 }
 
@@ -131,18 +131,21 @@ async fn an_owner_message_anywhere_in_the_log_is_input() {
         assert_eq!(store.scans(), [scan]);
     }
 
+    let empty = agent_at(0);
+    let peer = legacy_peer(&empty, one()).await;
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let store = HistoryLog::new(&peer, Ok(vec![]));
-    let read = History::read(&store, &agent, &legacy_row(&agent), &mut scope).await;
+    let read = History::read(&store, &empty, &legacy_row(&empty), &mut scope).await;
     assert!(matches!(
         read.err(),
         Some(ApplyError::Domain(SandboxStoreError::NotFound))
     ));
-    let damage = TransactionLogError::Domain(SandboxStoreError::Corrupt("damaged".into()));
-    store.answer(Err(damage));
-    let read = History::read(&store, &agent, &legacy_row(&agent), &mut scope).await;
+    assert!(!quarantined(&peer.sent()));
+    store.answer(Err(damage()));
+    let read = History::read(&store, &empty, &legacy_row(&empty), &mut scope).await;
     assert_eq!(read.err().map(refusal), Some("corrupt"));
+    assert!(quarantined(&peer.sent()));
 
     assert!(!owner_wrote(&[]) && !owner_wrote(&[false, false]));
     assert!(owner_wrote(&[true, false]) && owner_wrote(&[false, true]));
