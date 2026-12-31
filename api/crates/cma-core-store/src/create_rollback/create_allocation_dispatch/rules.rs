@@ -567,3 +567,71 @@ pub fn fenced_post_runtime<'a, T>(
         None
     }
 }
+
+/// Rule — A cleanup claim must name the exact object UID from the stored POST.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures cleanup_claim_uid_rule(object_uid, cleanup_uid, matches)))]
+pub fn cleanup_claim_uid_matches(object_uid: &str, cleanup_uid: Option<&str>) -> bool {
+    matches!(cleanup_uid, Some(uid) if uid == object_uid)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CheckpointPost<'a> {
+    pub post: ProviderPostIdentity<'a>,
+    pub object: Option<(&'a str, &'a str)>,
+    pub refused: bool,
+}
+
+/// Borrow the retained cleanup only for the same stored POST, object and refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(cleanup => ensures retained_checkpoint_cleanup_rule(expected, observed, cleanup)))]
+pub fn retained_checkpoint_cleanup<'a, C>(
+    expected: &CheckpointPost<'_>,
+    observed: Option<(CheckpointPost<'_>, &'a Option<C>)>,
+) -> Option<&'a Option<C>> {
+    let (record, cleanup) = observed?;
+    if !provider_post_identity_matches(&expected.post, Some(record.post))
+        || expected.refused != record.refused
+    {
+        return None;
+    }
+    match (expected.object, record.object) {
+        (None, None) => Some(cleanup),
+        (Some((uid, version)), Some((observed_uid, observed_version)))
+            if uid == observed_uid && version == observed_version =>
+        {
+            Some(cleanup)
+        }
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimCleanupUpdate<'a, P, O, C> {
+    pub post_path: &'static str,
+    pub post: &'a P,
+    pub object_path: &'static str,
+    pub object: &'a O,
+    pub cleanup_path: &'static str,
+    pub previous: &'a Option<C>,
+    pub replacement_field: &'static str,
+    pub replacement: &'a C,
+}
+
+/// Rule — Replace cleanup only under the same Claim POST, object and previous cleanup receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(update => ensures claim_cleanup_update_rule(post, object, previous, replacement, &update)))]
+pub fn claim_cleanup_update<'a, P, O, C>(
+    post: &'a P,
+    object: &'a O,
+    previous: &'a Option<C>,
+    replacement: &'a C,
+) -> ClaimCleanupUpdate<'a, P, O, C> {
+    ClaimCleanupUpdate {
+        post_path: "$op_create_provider_posts.claim.post",
+        post,
+        object_path: "$op_create_provider_posts.claim.object",
+        object,
+        cleanup_path: "$op_create_provider_posts.claim.claim_cleanup",
+        previous,
+        replacement_field: "op_create_provider_posts.claim.claim_cleanup",
+        replacement,
+    }
+}
