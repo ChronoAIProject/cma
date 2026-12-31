@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -87,3 +87,3 @@
+                 },
+-                None => if history_len == request.sequence && history_len < 8 {
++                None => if history_len == request.sequence && history_len <= 8 {
+                     Command::New

@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -88,3 +88,3 @@
+ pub fn binding(mode: Mode, coordinator: bool, store: bool) -> Binding {
+-    if !matches!(mode, Mode::Control) && !coordinator {
++    if !matches!(mode, Mode::Control) && coordinator {
+         Binding::MissingCoordinator

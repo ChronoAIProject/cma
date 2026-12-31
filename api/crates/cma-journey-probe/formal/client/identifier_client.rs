@@ -1,4 +1,4 @@
-use crate::config::identifier;
+use cma_journey_probe::config::identifier;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 

@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -101,3 +101,3 @@
+         let socket = "--qualification-control-socket"@;
+-        if args.len() == 4 && args@[0]@ == plan && args@[2]@ == socket {
++        if args.len() >= 4 && args@[0]@ == plan && args@[2]@ == socket {
+             StartupArgs::Paths(args@[1], args@[3])

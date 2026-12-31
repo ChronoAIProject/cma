@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -57,3 +57,3 @@
+         } else if request.action == Action::InspectRevoke {
+-            revoking && has_owner && has_case && !has_receiver
++            has_owner && has_case && !has_receiver
+         } else {

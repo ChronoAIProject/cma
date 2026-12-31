@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn binding_rule(mode: Mode, coordinator: bool, store: bool) -> Binding {
+-        if mode != Mode::Control && !coordinator {
++        if mode != Mode::Control && coordinator {
+             Binding::MissingCoordinator

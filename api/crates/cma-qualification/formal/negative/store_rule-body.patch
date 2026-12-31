@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -76,3 +76,3 @@
+ pub fn needs_store(mode: Mode) -> bool {
+-    matches!(mode, Mode::Renewal)
++    matches!(mode, Mode::Handoff)
+ }

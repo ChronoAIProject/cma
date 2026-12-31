@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -263,3 +263,3 @@
+         if args[i] == "--qualification-plan" || args[i] == "--qualification-control-socket" {
+-            if args.len() != 4 {
++            if args.len() != 4 || args[0] != "--qualification-control-socket" {
+                 return StartupArgs::Usage;

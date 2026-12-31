@@ -1,0 +1,45 @@
+function	kind	status	decision	reason	category	link
+admission::control_preflight	deciding	statement	Refuse a mismatched owner before checking lifetime.	Contract: control_rule	proof	control_rule
+admission::next_attempt	deciding	statement	Permit one more attempt only while armed, before expiry and below twelve.	Contract: attempt_rule	proof	attempt_rule
+admission::pool_preflight	deciding	statement	Check reach, optional hold and selector in the existing refusal order.	Contract: pool_rule	proof	pool_rule
+admission::same_digest	deciding	statement	Compare all 32 original digest bytes.	Contract: digest_rule	proof	digest_rule
+admission::slot	deciding	statement	Report duplicate before an exhausted 32-entry registry.	Contract: slot_rule	proof	slot_rule
+admission::valid_lifetime	deciding	statement	Accept positive lifetimes through thirty seconds.	Contract: lifetime_rule	proof	lifetime_rule
+evidence_rules::Source::schema_source	deciding	statement	Use the original receipt source label for the source variant.	Contract: source_rule	proof	source_rule
+evidence_rules::authority	deciding	statement	Require a positive interoperable epoch and the same bounds on present optional stamps.	Contract: authority_rule	proof	authority_rule
+evidence_rules::known_row	deciding	statement	Accept exactly the listed evidence rows.	Contract: row_rule	proof	row_rule
+evidence_rules::receipt_size	deciding	statement	Accept receipt sizes through 8192 bytes.	Contract: size_rule	proof	size_rule
+evidence_rules::valid_source	deciding	statement	Pair operator evidence with its scope and fault identity and hook evidence with neither.	Contract: source_pair_rule	proof	source_pair_rule
+pool_rules::WarmPoolResumeCause::as_str	deciding	statement	Return the existing hold outcome label for each variant.	Contract: cause_rule	proof	cause_rule
+pool_rules::add_alias	deciding	statement	Reject duplicate or excess aliases and refuse explicit empty member aliases.	Contract: alias_rule	proof	alias_rule
+pool_rules::contains_alias	deciding	statement	Look for the exact alias in the complete retained alias list.	Contract: contains_rule	proof	contains_rule
+pool_rules::held_time	deciding	statement	Report the positive elapsed interval or zero for reversed timestamps.	Contract: held_time_rule	proof	held_time_rule
+pool_rules::offered	deciding	statement	Select an offer only when one of its selectors equals the armed key or a retained alias.	Contract: offered_rule	proof	offered_rule
+pool_rules::release_cause	deciding	statement	Permit release only while a positive hold interval remains.	Contract: release_rule	proof	release_rule
+pool_rules::release_time	deciding	statement	Return the hold deadline and saturate at the clock type limit.	Contract: release_time_rule	proof	release_time_rule
+protocol::RevokeCase::index	deciding	statement	Select slot zero for stale and one for invalid.	Contract: index_rule	proof	index_rule
+protocol::binding	deciding	statement	Refuse a missing coordinator before a wrong store binding.	Contract: binding_rule	proof	binding_rule
+protocol::command	deciding	statement	Refuse mismatched inputs before replay, then require the next unused sequence.	Contract: command_rule	proof	command_rule
+protocol::frame_fits	deciding	statement	Allow frames of at most 2048 bytes.	Contract: frame_rule	proof	frame_rule
+protocol::needs_store	deciding	statement	Require a store only for an ownership renewal.	Contract: store_rule	proof	store_rule
+protocol::private_file	deciding	statement	Require the current owner and no permission bits for group or others.	Contract: private_rule	proof	private_rule
+protocol::request_fits	deciding	statement	Require a nonempty frame within the existing limit.	Contract: request_rule	proof	request_rule
+protocol::revoke_selectors	deciding	statement	Require a distinct second Agent only for receiver revocation.	Contract: selector_rule	proof	selector_rule
+protocol::same_command	deciding	statement	Replay only the exact sequence, plan, action, optional subjects and case.	Contract: replay_rule	proof	replay_rule
+protocol::same_optional_digest	deciding	statement	Compare every byte of two present digests and preserve absence.	Contract: optional_digest_rule	proof	optional_digest_rule
+protocol::selection	deciding	statement	Retain the exact compatible observation and owner requirement for each mode.	Contract: selection_rule	proof	selection_rule
+protocol::startup_args	deciding	statement	Recognize the original qualification flags and preserve named path order.	Contract: startup_rule	proof	startup_rule
+protocol::valid_arguments	deciding	statement	Require the original digest and case combinations for each action and mode.	Contract: arguments_rule	proof	arguments_rule
+scalars::artifact_path	deciding	statement	Keep the bounded relative artifact path and exclude empty, dot and parent components.	Contract: path_rule	proof	path_rule
+scalars::decimal_timestamp	deciding	statement	Accept the original nonpadded bounded decimal grammar.	Contract: decimal_rule	proof	decimal_rule
+scalars::identifier	deciding	statement	Accept the bounded evidence identifier alphabet and initial alphanumeric byte.	Contract: identifier_rule	proof	identifier_rule
+scalars::lower_hex	deciding	statement	Require every byte to be lowercase hexadecimal and the length to match.	Contract: hex_rule	proof	hex_rule
+scalars::plan_build	deciding	statement	Require version one and the complete matching forty-byte lowercase build pin.	Contract: build_rule	proof	build_rule
+scalars::safe_positive	deciding	statement	Accept positive integers through the JSON interoperable limit.	Contract: safe_integer_rule	proof	safe_integer_rule
+scalars::timestamp_value	deciding	statement	Bound nanoseconds to thirty decimal digits.	Contract: timestamp_rule	proof	timestamp_rule
+time_rules::bounds	deciding	statement	Return the exact uncertainty interval with a zero lower bound on underflow.	Contract: bounds_rule	proof	bounds_rule
+time_rules::fault_window	deciding	statement	Require the entire ordered fault interval to lie inside the observation window.	Contract: fault_rule	proof	fault_rule
+time_rules::order	deciding	statement	Use same-clock monotonic values when both are present, else compare wall-clock bounds.	Contract: order_rule	proof	order_rule
+time_rules::valid_stamp	deciding	statement	Require the earliest possible timestamp to be strictly positive.	Contract: valid_stamp_rule	proof	valid_stamp_rule
+time_rules::valid_window	deciding	statement	Require expiration strictly after opening.	Contract: valid_window_rule	proof	valid_window_rule
+time_rules::within_window	deciding	statement	Distinguish expiration, impossible placement and overlap in the original order.	Contract: observation_rule	proof	observation_rule

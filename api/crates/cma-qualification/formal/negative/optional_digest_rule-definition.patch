@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -64,3 +64,3 @@
+     pub open spec fn optional_digest_rule(left: Option<[u8; 32]>, right: Option<[u8; 32]>) -> bool {
+-        left.is_some() == right.is_some()
++        left.is_none() || right.is_some()
+             && (left.is_none() || left.unwrap()@ =~= right.unwrap()@)

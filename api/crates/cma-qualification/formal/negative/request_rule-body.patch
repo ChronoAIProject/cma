@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -71,3 +71,3 @@
+ pub fn request_fits(length: usize) -> bool {
+-    length != 0 && frame_fits(length)
++    frame_fits(length)
+ }

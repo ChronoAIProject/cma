@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -117,3 +117,3 @@
+         | (Mode::Handoff, Some(Selection::Handoff), Some(_)) => Ok(observation),
+-        (mode, None, None) if !matches!(mode, Mode::Handoff) => Ok(None),
++        (mode, None, None) if matches!(mode, Mode::Handoff) => Ok(None),
+         _ => Err(()),

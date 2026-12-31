@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -126,3 +126,3 @@
+         match self {
+-            Self::Stale => 0,
++            Self::Stale => 1,
+             Self::Invalid => 1,

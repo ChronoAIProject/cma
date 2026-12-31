@@ -68,12 +68,12 @@ pub enum WarmPoolArmError {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == lifetime_rule(ns)))]
-pub(crate) fn valid_lifetime(ns: u128) -> bool {
+pub fn valid_lifetime(ns: u128) -> bool {
     ns > 0 && ns <= CONTROL_LIFETIME_NS as u128
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == digest_rule(left, right)))]
-pub(crate) fn same_digest(left: [u8; 32], right: [u8; 32]) -> bool {
+pub fn same_digest(left: [u8; 32], right: [u8; 32]) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= 32,
@@ -91,7 +91,7 @@ pub(crate) fn same_digest(left: [u8; 32], right: [u8; 32]) -> bool {
 
 /// Check ownership before time, before the registry is locked or pruned.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == control_rule(agent, owner, ns)))]
-pub(crate) fn control_preflight(
+pub fn control_preflight(
     agent: [u8; 32],
     owner: Option<[u8; 32]>,
     ns: u128,
@@ -116,7 +116,7 @@ pub enum Slot {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == slot_rule(duplicate, count)))]
-pub(crate) fn slot(duplicate: bool, count: usize) -> Slot {
+pub fn slot(duplicate: bool, count: usize) -> Slot {
     if duplicate {
         Slot::Duplicate
     } else if count >= MAX_ARMS {
@@ -128,7 +128,7 @@ pub(crate) fn slot(duplicate: bool, count: usize) -> Slot {
 
 /// The optional hold defaults to thirty seconds. Preserve sub-millisecond durations.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == pool_rule(reach_ns, hold_ns, selector_bytes)))]
-pub(crate) fn pool_preflight(
+pub fn pool_preflight(
     reach_ns: u128,
     hold_ns: Option<u128>,
     selector_bytes: usize,
@@ -149,7 +149,7 @@ pub(crate) fn pool_preflight(
 
 /// A revoke fault consumes one attempt only while the arm still has time left.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == attempt_rule(disarmed, attempts, remaining_ns)))]
-pub(crate) fn next_attempt(disarmed: bool, attempts: u8, remaining_ns: u128) -> Option<u8> {
+pub fn next_attempt(disarmed: bool, attempts: u8, remaining_ns: u128) -> Option<u8> {
     if disarmed || attempts >= MAX_ATTEMPTS || remaining_ns == 0 {
         None
     } else {

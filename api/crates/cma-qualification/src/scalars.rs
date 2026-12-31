@@ -7,17 +7,17 @@ use vstd::prelude::*;
 include!("scalars_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == safe_integer_rule(number)))]
-pub(crate) fn safe_positive(number: u64) -> bool {
+pub fn safe_positive(number: u64) -> bool {
     (1..=9_007_199_254_740_991).contains(&number)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == timestamp_rule(value)))]
-pub(crate) fn timestamp_value(value: u128) -> bool {
+pub fn timestamp_value(value: u128) -> bool {
     value < 1_000_000_000_000_000_000_000_000_000_000
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == decimal_rule(bytes@)))]
-pub(crate) fn decimal_timestamp(bytes: &[u8]) -> bool {
+pub fn decimal_timestamp(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 30 || (bytes.len() > 1 && bytes[0] == b'0') {
         return false;
     }
@@ -38,7 +38,7 @@ pub(crate) fn decimal_timestamp(bytes: &[u8]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == hex_rule(bytes@, length)))]
-pub(crate) fn lower_hex(bytes: &[u8], length: usize) -> bool {
+pub fn lower_hex(bytes: &[u8], length: usize) -> bool {
     if bytes.len() != length {
         return false;
     }
@@ -60,7 +60,7 @@ pub(crate) fn lower_hex(bytes: &[u8], length: usize) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == build_rule(version, declared@, running@)))]
-pub(crate) fn plan_build(version: u16, declared: &[u8], running: &[u8]) -> bool {
+pub fn plan_build(version: u16, declared: &[u8], running: &[u8]) -> bool {
     if version != 1 || !lower_hex(running, 40) || declared.len() != running.len() {
         return false;
     }
@@ -81,7 +81,7 @@ pub(crate) fn plan_build(version: u16, declared: &[u8], running: &[u8]) -> bool 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == identifier_rule(bytes@)))]
-pub(crate) fn identifier(bytes: &[u8]) -> bool {
+pub fn identifier(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 128 || !bytes[0].is_ascii_alphanumeric() {
         return false;
     }
@@ -102,7 +102,7 @@ pub(crate) fn identifier(bytes: &[u8]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == path_rule(bytes@)))]
-pub(crate) fn artifact_path(bytes: &[u8]) -> bool {
+pub fn artifact_path(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > 256 {
         return false;
     }

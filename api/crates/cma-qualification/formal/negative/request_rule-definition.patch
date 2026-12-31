@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn request_rule(length: usize) -> bool {
+-        1 <= length <= 2048
++        0 <= length <= 2048
+     }

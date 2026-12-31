@@ -1,0 +1,8 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -285,3 +285,3 @@
+     }
+-    expected_uid == uid && mode & 0o077 == 0
+-}
++    expected_uid == uid && mode & 0o007 == 0
++}

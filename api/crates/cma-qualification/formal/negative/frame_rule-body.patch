@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -66,3 +66,3 @@
+ pub fn frame_fits(length: usize) -> bool {
+-    length <= MAX_FRAME
++    length < MAX_FRAME
+ }

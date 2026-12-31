@@ -130,8 +130,7 @@ pub fn secret(path: &Path) -> Result<HeaderValue, Reason> {
     Ok(value)
 }
 
-mod identifier;
-pub use identifier::identifier;
+pub use cma_journey_probe::config::identifier;
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, &'static str> {

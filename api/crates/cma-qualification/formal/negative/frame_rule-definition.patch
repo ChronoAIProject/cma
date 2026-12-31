@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn frame_rule(length: usize) -> bool {
+-        length < 2049
++        length < 2048
+     }

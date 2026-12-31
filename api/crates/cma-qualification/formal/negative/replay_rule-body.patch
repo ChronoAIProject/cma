@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -205,3 +205,3 @@
+         && same_digest(request.plan_digest, previous.plan_digest)
+-        && same_action
++        && !same_action
+         && same_optional_digest(request.owner_digest, previous.owner_digest)

@@ -44,6 +44,10 @@ mod pool_rules;
 mod protocol;
 mod scalars;
 mod time_rules;
+
+#[cfg(verus_keep_ghost)]
+include!("proof_exports_spec.rs");
+
 #[cfg(test)]
 use admission::MAX_ARMS;
 use admission::{control_preflight, slot, Slot};

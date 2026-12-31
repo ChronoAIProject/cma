@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -114,3 +114,3 @@
+     pub open spec fn private_rule(expected_uid: u32, uid: u32, mode: u32) -> bool {
+-        uid == expected_uid && mode % 64 == 0
++        uid == expected_uid && mode % 8 == 0
+     }

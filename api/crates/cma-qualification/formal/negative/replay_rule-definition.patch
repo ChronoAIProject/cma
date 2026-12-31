@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -71,3 +71,3 @@
+             && (request.plan_digest@ =~= previous.plan_digest@)
+-            && request.action == previous.action
++
+             && optional_digest_rule(request.owner_digest, previous.owner_digest)

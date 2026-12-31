@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -25,3 +25,3 @@
+         if mode == Mode::ReceiverRevoke {
+-            invalid.is_some() && !(invalid.unwrap()@ =~= agent@)
++            invalid.is_some()
+         } else {

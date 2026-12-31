@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -159,3 +159,3 @@
+         (Some(a), Some(b)) => same_digest(a, b),
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

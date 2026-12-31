@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -145,3 +145,3 @@
+         }
+-        (_, Action::InspectRevoke) => false,
++        (_, Action::InspectRevoke) => true,
+         (_, Action::Arm) => request.receiver_digest.is_none() && request.revoke_case.is_none(),

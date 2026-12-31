@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -100,3 +100,3 @@
+     match (mode, invalid) {
+-        (Mode::ReceiverRevoke, Some(second)) => !same_digest(agent, second),
++        (Mode::ReceiverRevoke, Some(second)) => same_digest(agent, second),
+         (Mode::ReceiverRevoke, None) => false,

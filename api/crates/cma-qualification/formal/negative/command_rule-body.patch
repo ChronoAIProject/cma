@@ -1,0 +1,7 @@
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -238,3 +238,3 @@
+     }
+-    if request.sequence as usize != history_len || request.sequence > 7 {
++    if request.sequence as usize != history_len || request.sequence > 8 {
+         return Command::Sequence;

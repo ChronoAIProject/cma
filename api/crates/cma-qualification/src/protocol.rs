@@ -164,17 +164,49 @@ pub fn same_optional_digest(left: Option<[u8; 32]>, right: Option<[u8; 32]>) -> 
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_rule(request, previous)))]
 pub fn same_command(request: &Request, previous: &Request) -> bool {
+    let same_action = matches!(
+        (request.action, previous.action),
+        (Action::InspectRevoke, Action::InspectRevoke)
+            | (Action::Arm, Action::Arm)
+            | (Action::Wait, Action::Wait)
+            | (Action::Observe, Action::Observe)
+            | (Action::CancelOwner, Action::CancelOwner)
+            | (Action::Release, Action::Release)
+    );
+    let same_case = matches!(
+        (request.revoke_case, previous.revoke_case),
+        (None, None)
+            | (Some(RevokeCase::Stale), Some(RevokeCase::Stale))
+            | (Some(RevokeCase::Invalid), Some(RevokeCase::Invalid))
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(same_action <==> request.action == previous.action) by {
+            match request.action {
+                Action::InspectRevoke => {},
+                Action::Arm => {},
+                Action::Wait => {},
+                Action::Observe => {},
+                Action::CancelOwner => {},
+                Action::Release => {},
+            }
+        }
+        assert(same_case <==> request.revoke_case == previous.revoke_case) by {
+            match (request.revoke_case, previous.revoke_case) {
+                (Some(left), Some(right)) => {
+                    assert(left == right <==> ((left is Stale && right is Stale)
+                        || (left is Invalid && right is Invalid)));
+                },
+                _ => {},
+            }
+        }
+    }
     request.sequence == previous.sequence
         && same_digest(request.plan_digest, previous.plan_digest)
-        && request.action == previous.action
+        && same_action
         && same_optional_digest(request.owner_digest, previous.owner_digest)
         && same_optional_digest(request.receiver_digest, previous.receiver_digest)
-        && matches!(
-            (request.revoke_case, previous.revoke_case),
-            (None, None)
-                | (Some(RevokeCase::Stale), Some(RevokeCase::Stale))
-                | (Some(RevokeCase::Invalid), Some(RevokeCase::Invalid))
-        )
+        && same_case
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -247,5 +279,9 @@ pub fn startup_args<'a>(args: &[&'a str]) -> StartupArgs<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == private_rule(expected_uid, uid, mode)))]
 pub fn private_file(expected_uid: u32, uid: u32, mode: u32) -> bool {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(((mode & 0o077u32) == 0) == (mode % 64u32 == 0)) by(bit_vector);
+    }
     expected_uid == uid && mode & 0o077 == 0
 }

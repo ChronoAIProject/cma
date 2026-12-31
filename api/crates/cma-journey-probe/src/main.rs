@@ -1,5 +1,3 @@
-#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
-
 mod alv2;
 mod config;
 mod fixture;

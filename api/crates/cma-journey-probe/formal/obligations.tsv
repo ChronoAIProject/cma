@@ -1,0 +1,2 @@
+function	kind	status	decision	reason	category	link
+config::identifier::identifier	deciding	statement	Accept 1–128 ASCII identifier bytes and refuse one or two dots.	Contract: journey_identifier_rule	proof	journey_identifier_rule

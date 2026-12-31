@@ -1,0 +1,7 @@
+--- a/src/protocol_spec.rs
++++ b/src/protocol_spec.rs
+@@ -46,3 +46,3 @@
+     pub open spec fn index_rule(case: RevokeCase) -> usize {
+-        if case == RevokeCase::Invalid { 1 } else { 0 }
++        if case == RevokeCase::Invalid { 0 } else { 1 }
+     }

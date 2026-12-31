@@ -68,7 +68,7 @@ verus! {
 
     pub open spec fn replay_rule(request: &Request, previous: &Request) -> bool {
         request.sequence == previous.sequence
-            && request.plan_digest@ =~= previous.plan_digest@
+            && (request.plan_digest@ =~= previous.plan_digest@)
             && request.action == previous.action
             && optional_digest_rule(request.owner_digest, previous.owner_digest)
             && optional_digest_rule(request.receiver_digest, previous.receiver_digest)
