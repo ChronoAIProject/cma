@@ -13,7 +13,6 @@ use mongodb::{bson::doc, options::ReadConcern};
 
 use crate::store::sandbox_mongo::{
     commit_transaction, signed, start_transaction, CommitOutcome, MongoSandboxStore,
-    DOCUMENT_SCHEMA_VERSION,
 };
 use crate::store::workspace_admission::{
     commit::live_workspace_operation_claim, lock_sandbox, ApplyError,

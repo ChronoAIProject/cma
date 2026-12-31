@@ -50,7 +50,7 @@ pub(super) fn uncertain() -> Document {
 }
 
 impl Script {
-    /// Prepare the next answer to a read of this collection.
+    /// Prepare the next answer to a read or an aggregate of this collection.
     pub(super) fn find(&mut self, collection: &'static str, answer: Document) {
         self.finds.entry(collection).or_default().push_back(answer);
     }
@@ -59,7 +59,7 @@ impl Script {
         let collection = command.get_str(name).unwrap_or_default();
         let done = || doc! {"ok": 1};
         let mut reply = match name {
-            "find" => self
+            "find" | "aggregate" if !collection.is_empty() => self
                 .finds
                 .get_mut(collection)
                 .and_then(VecDeque::pop_front)

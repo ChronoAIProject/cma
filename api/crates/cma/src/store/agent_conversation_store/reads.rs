@@ -12,7 +12,7 @@ pub(in crate::store) async fn pending_approvals_snapshot(
     use crate::store::agent_log_integrity::scan_collection;
     use crate::store::agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity};
     let head = PreparedIntegrity
-        .read_head(store, id, session)
+        .read_head(&store.logs(), id, session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     let head = &head;

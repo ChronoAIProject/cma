@@ -106,6 +106,12 @@ impl LentStore {
         session
     }
 
+    /// End what the case left open. A dropped session is aborted later, inside another case.
+    async fn ended(mut session: ClientSession, server: &Server) {
+        let _ = session.abort_transaction().await;
+        take(server);
+    }
+
     pub(super) fn effect(&self, effect: &'static str) {
         self.effects.lock().unwrap().push(effect);
     }
@@ -343,13 +349,23 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         let read = trusted_summary(played.logs(), &agent, row, caller, &mut session, false).await;
         assert_eq!(kind(read), expected, "{case}");
         assert_eq!(steps(&server), sent, "{case}");
+        LentStore::ended(session, &server).await;
     }
     // An unanswered tail is a refusal of the driver, not damage.
-    let mut session = played.transaction(&server).await;
+    let mut unanswered = played.transaction(&server).await;
     server.lock().unwrap().find("agent_log", refused());
     let unread = row(4, Some(integrity(&agent, 4, false)));
-    let read = trusted_summary(played.logs(), &agent, &unread, Other, &mut session, false).await;
+    let read = trusted_summary(
+        played.logs(),
+        &agent,
+        &unread,
+        Other,
+        &mut unanswered,
+        false,
+    )
+    .await;
     assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
+    LentStore::ended(unanswered, &server).await;
 
     // One caller proves its whole log in one batch, every other one takes the default.
     for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {
@@ -361,6 +377,7 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         let sent = take(&server);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].get_i32("batchSize").ok(), batch, "{caller:?}");
+        LentStore::ended(session, &server).await;
     }
 
     let older = row(4, Some(integrity(&agent, 3, true)));

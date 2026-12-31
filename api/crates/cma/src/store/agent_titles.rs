@@ -191,7 +191,7 @@ impl TitleReadPort for TitleSource<'_> {
         agent: &AgentId,
         session: &mut ClientSession,
     ) -> Result<Option<(Agent, bool)>, SandboxStoreError> {
-        read_proven_agent(self.0, agent, session).await
+        read_proven_agent(self.0.logs(), agent, session).await
     }
 
     async fn scan_complete(

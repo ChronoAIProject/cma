@@ -10,7 +10,7 @@ async fn captured_head_seals_and_source_rows_keep_one_snapshot_during_changes() 
     let (agent, entries) = segmented(&store, 3).await;
     let mut session = client.start_session().snapshot(true).await.unwrap();
     let captured = PreparedIntegrity
-        .read_head(&store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await
         .unwrap()
         .unwrap();

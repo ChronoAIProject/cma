@@ -54,7 +54,10 @@ pub(in crate::store) async fn visit_page(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return if through == 0 {
             Ok(())
         } else {
@@ -164,7 +167,10 @@ pub(in crate::store) async fn point(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return Ok(None);
     };
     point_at(store, id, seq, &head, &mut session).await
@@ -237,7 +243,7 @@ pub(in crate::store) async fn seek_turn(
             .ok_or(SandboxStoreError::InvalidPage)?
     };
     let head = PreparedIntegrity
-        .read_head(store, &agent.id, &mut session)
+        .read_head(&store.logs(), &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if selected.seq != sequence
@@ -267,7 +273,10 @@ pub(in crate::store) async fn command_points(
         .await
         .map_err(unavailable)?;
     let id = &binding.agent_id;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store.logs(), id, &mut session)
+        .await?
+    else {
         return Ok((None, None));
     };
     command_points_at(store, binding, &head, &mut session).await

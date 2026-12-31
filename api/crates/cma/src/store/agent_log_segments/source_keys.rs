@@ -1,16 +1,16 @@
 //! Qualify source-key reads with CMA's existing index inspection and accounting.
-use super::{capture::PreviewBudget, Head};
+#[cfg(test)]
+use super::Head;
+#[cfg(test)]
+use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::{
-    agent_log_integrity::TransactionLogError,
     migrations::agent_log_source_keys,
     mongo_read_telemetry::Read,
-    sandbox_mongo::MongoSandboxStore,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
-use cma_core_store::agent_log_segments::{
-    read_observation::{ReadObservation, ReadPort},
-    source_keys,
-};
+use cma_core_store::agent_log_segments::read_observation::{ReadObservation, ReadPort};
+#[cfg(test)]
+use cma_core_store::agent_log_segments::source_keys;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::{
     bson::{Document, RawDocumentBuf},
@@ -71,21 +71,7 @@ impl ReadPort for CmaReadPort {
     }
 }
 
-pub(in crate::store) async fn require_index(
-    database: &Database,
-    budget: Option<&mut PreviewBudget>,
-) -> Result<(), TransactionLogError> {
-    source_keys::require_index(database, budget).await
-}
-
-pub(in crate::store) async fn require_index_cached(
-    store: &MongoSandboxStore,
-    budget: Option<&mut PreviewBudget>,
-) -> Result<(), TransactionLogError> {
-    let database = store.client.database(&store.agent_log.namespace().db);
-    source_keys::require_index_cached(&database, &store.source_keys_index_verified, budget).await
-}
-
+#[cfg(test)]
 pub(super) async fn prove(
     database: &Database,
     head: &Head,

@@ -2,7 +2,7 @@ use super::*;
 use crate::store::agent_log_segments::{
     active_proof::ActiveProof,
     digest,
-    writer_plan::{EncodedBatch, RolloverPermission, SourceFormat},
+    writer_plan::{self, EncodedBatch, RolloverPermission, SourceFormat},
     Head, MIGRATION, READER,
 };
 use layer2_core::{

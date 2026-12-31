@@ -66,7 +66,7 @@ impl AgentReadQueryStore for MongoSandboxStore {
             .await
             .map_err(unavailable)?;
         let head = CapturedIntegrity(agent)
-            .read_head(self, &agent.id, &mut session)
+            .read_head(&self.logs(), &agent.id, &mut session)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
         let start = verify_command_at(self, binding, &head, &mut session).await?;

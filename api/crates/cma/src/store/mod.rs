@@ -57,16 +57,13 @@ mod agent_log_integrity {
     #[cfg(test)]
     use mongodb::bson::RawDocumentBuf;
 
+    #[cfg(test)]
     pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
 
-    #[cfg(test)]
-    pub(super) use cma_core_store::{
-        agent_log_segments::DELETE_RESERVE_BYTES, agent_log_storage::parse_semantic,
-    };
     pub(super) use cma_core_store::{
         agent_log_segments::{
             writer_plan::{ensure_append_batch_size, AppendCapacity},
-            TransactionLogError, NORMAL_AGENT_LOG_BYTES, STOP_RESERVE_BYTES,
+            TransactionLogError, NORMAL_AGENT_LOG_BYTES,
         },
         agent_log_storage::{
             legacy_append::{
@@ -79,6 +76,11 @@ mod agent_log_integrity {
             summary::LogSummary,
             INTEGRITY_FIELD, QUARANTINE_FIELD,
         },
+    };
+    #[cfg(test)]
+    pub(super) use cma_core_store::{
+        agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES},
+        agent_log_storage::parse_semantic,
     };
     pub(super) use layer2_core::sandbox::{
         store::NORMAL_AGENT_LOG_ENTRIES, AgentLogCheckpoint as SemanticCheckpoint,
@@ -432,8 +434,11 @@ pub(crate) mod transaction_terminal {
         box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
         session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
         AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
-        QuarantinedSession, TerminalSession,
+        QuarantinedSession,
     };
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     pub(crate) use cma_core_store::transaction_terminal::guarded::{

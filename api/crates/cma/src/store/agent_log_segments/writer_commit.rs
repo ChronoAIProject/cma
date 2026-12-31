@@ -1,5 +1,4 @@
 //! Bind the shared publication to the application's write batch.
-use super::transaction_scope::TransactionIdentity;
 use crate::store::{
     agent_log_integrity::TransactionLogError,
     native_retirement_action::bulk_batch::{
@@ -26,7 +25,6 @@ pub(in crate::store) use shared::{
     persist, prepare, publish_captured, publish_existing, publish_prepared, AggregateUpdate,
     PublicationInput, Recorded,
 };
-pub(in crate::store) type PreparedPublication = shared::PreparedPublication<TransactionIdentity>;
 
 /// Queue on the caller's own retirement batch.
 // formal: no decision — Bind the original batch and its queue functions.

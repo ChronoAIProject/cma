@@ -25,14 +25,6 @@ pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
     carry_fields, finish_published_text, read, reopened_stream, Publication, FIELD, LEASE_FIELD,
 };
 
-pub(in crate::store) fn install(
-    publication: Publication<'_>,
-    row: &Document,
-    fields: &mut Document,
-) -> Result<(), SandboxStoreError> {
-    publication.install(row, fields, publication::checkpoint_lease_record)
-}
-
 pub(super) async fn load(
     store: &MongoSandboxStore,
     id: &AgentId,

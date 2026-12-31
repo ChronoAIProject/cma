@@ -79,8 +79,8 @@ pub(in crate::store) mod audit {
 }
 pub(in crate::store) mod capture {
     //! Name the captured sources of the application's transactions.
-    use super::{source_keys::CmaReadPort, transaction_scope::TransactionIdentity};
-    use cma_core_store::agent_log_segments::{capture as source, preview_budget};
+    use super::transaction_scope::TransactionIdentity;
+    use cma_core_store::agent_log_segments::capture as source;
 
     pub(in crate::store) use source::{
         capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
@@ -88,8 +88,6 @@ pub(in crate::store) mod capture {
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
-    pub(in crate::store) type PreviewBudget = preview_budget::PreviewBudget<CmaReadPort>;
-    pub(in crate::store) type PreviewSource = source::PreviewSource<TransactionIdentity>;
 }
 #[cfg(test)]
 mod codec_tests;
@@ -99,7 +97,7 @@ mod collections {
     use cma_core_store::agent_log_segments::collection_lookup;
     use mongodb::{bson::Document, Collection};
 
-    // formal: core — Forward the name, cached handles and original Agent database. | MongoDB driver | collection_lookup::collection
+    // formal: blocked — Give the shared lookup the callback that opens the Agent database of this store. | MongoDB driver | The shared lookup selects the handle and calls back only for a name without one. | store::agent_log_segments::mongo_tests::retention::retired_sandbox_retains_segmented_and_damaged_history_without_mutation
     pub(super) fn collection(store: &MongoSandboxStore, name: &str) -> Collection<Document> {
         collection_lookup::collection(&store.segment_logs, name, || {
             store.client.database(&store.agents.namespace().db)
@@ -229,8 +227,8 @@ pub(in crate::store) mod writer_reconcile {
 pub(in crate::store) use cma_core_store::agent_log_segments::RECOVERY_WORK;
 pub(in crate::store) use cma_core_store::agent_log_segments::{
     audit_command, incarnation, incarnation_fields, publication, read_format,
-    require_agent_version, valid_digest, validate_identity, Head, Seal, SegmentCollections, AUDITS,
-    COLLECTIONS, EVIDENCE, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
+    require_agent_version, valid_digest, Head, Seal, SegmentCollections, AUDITS, COLLECTIONS,
+    EVIDENCE, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
 };
 #[cfg(test)]
 pub(in crate::store) use cma_core_store::agent_log_segments::{FORMAT, MAX_ENTRIES, MAX_SEQUENCE};
