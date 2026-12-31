@@ -223,7 +223,7 @@ impl MongoAllocationDispatch {
         Ok((authority, doc! {"$set": {plan.target: outcome}}))
     }
 
-    // formal: open — The Wire scope validator remains open. allocation_identity_matches requires the exact admitted allocation before calling it.
+    // formal: core — Require the admitted allocation before validating the provider scope. | Wire validation error | Compare the original five allocation fields and pass the original scope to the Wire validator. | create_rollback::create_allocation_dispatch::rules::allocation_identity_matches
     fn validate_post(&self, post: &AllocationPost) -> Result<()> {
         let dispatch = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
         if !allocation_identity_matches(
