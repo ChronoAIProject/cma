@@ -221,11 +221,11 @@ pub fn check_fresh_encoding(digest: Option<&str>) {
     let actual = fresh_intent_encoding(digest);
     let actual_literal = fresh_intent_encoding(Some("original"));
     let historical = fresh_intent_encoding(None);
-    let ghost correct = (match (digest, actual) {
+    let ghost correct = (match (digest, &actual) {
         (Some(text), Some(sealed)) => sealed.version == 1 && sealed.digest == text,
         (None, None) => true,
         _ => false,
-    }) && (match actual_literal {
+    }) && (match &actual_literal {
         Some(sealed) => sealed.version == 1 && sealed.digest == "original",
         None => false,
     }) && historical.is_none();
@@ -235,7 +235,7 @@ pub fn check_fresh_encoding(digest: Option<&str>) {
 pub fn check_fresh_descriptor(store: String, home: Option<&str>, path: (u8, u8, u8), generation: u64) {
     let ghost original_store = store;
     let actual = fresh_descriptor::<u8, u8>(store, "sandbox", home, path, generation);
-    let ghost correct = match (home, actual) {
+    let ghost correct = match (home, &actual) {
         (None, None) => true,
         (Some(bound), Some(descriptor)) => {
             &&& descriptor.store == original_store && descriptor.sandbox == "sandbox" && descriptor.home == bound
