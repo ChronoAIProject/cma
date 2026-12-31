@@ -14,6 +14,9 @@ use layer2_core::{
     WorkspaceId, WorktreeId,
 };
 
+#[path = "execution_hint_tests.rs"]
+mod hints;
+
 const NOW: &str = "2026-09-06T00:00:00Z";
 const DEADLINE: &str = "2026-09-06T00:05:00Z";
 

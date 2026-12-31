@@ -1,9 +1,6 @@
 //! Exercise the retained prompt permission rule compiled into the adapter.
 
-#[path = "../../src/prompt_permission.rs"]
-mod prompt_permission;
-
-use prompt_permission::{
+use layer3_adapter::prompt_permission::{
     attach_permission, permission_step, prompt_attempt, AttachPermission, PermissionStep,
     PermissionWrite,
 };
