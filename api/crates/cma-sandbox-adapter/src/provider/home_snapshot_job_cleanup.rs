@@ -12,7 +12,7 @@ use super::{
         ExportReleaseAction,
     },
     home_inventory_policy::{durable_home_cursor, durable_home_volume_identity},
-    home_snapshot_job_spec::LABEL,
+    home_snapshot_job_manifest::LABEL,
 };
 
 #[derive(Debug)]
