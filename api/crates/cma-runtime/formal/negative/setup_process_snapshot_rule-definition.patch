@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -285,3 +285,3 @@
+             Ok(processes) => result == (processes, None),
+-            Err(error) => result == (empty, Some(error)),
++            Err(_) => result.0 == empty && result.1.is_some(),
+         }

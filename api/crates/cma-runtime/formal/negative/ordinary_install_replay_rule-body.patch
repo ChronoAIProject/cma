@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -390,3 +390,3 @@
+     };
+-    crate::admission::install_dispatch(crate::admission::InstallEvent::Replay(phase, same))
++    crate::admission::install_dispatch(crate::admission::InstallEvent::Replay(phase, true))
+ }

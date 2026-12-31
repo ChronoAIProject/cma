@@ -1,3 +1,4 @@
+use cma_runtime_wire::byte_sink::{append_u32, append_u64, field_u32, ByteSink};
 use cma_runtime_wire::runtime::CommandReceipt;
 use cma_runtime_wire::wire::v4::CommandPlan;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,10 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install_state::{self, InstallRecord, RecoveryState};
 use cma_runtime::admission::{install_dispatch, InstallAction, InstallEvent};
+use cma_runtime::install_replay_plan::{
+    install_begin, install_execution, install_hash_header, ordinary_install_replay,
+    InstallBegin, InstallExecution, InstallHashField,
+};
 
 /// Execution identity stored in the durable installation record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +31,7 @@ pub(crate) struct InstallIntent {
 }
 
 impl InstallIntent {
+    // formal: core — Copy the supplied plan fields and attach their checked digest. | install_replay_plan::install_hash_header
     pub(crate) fn from_plan(operation_id: impl Into<String>, plan: CommandPlan) -> Self {
         let mut intent = Self {
             operation_id: operation_id.into(),
@@ -52,30 +58,33 @@ impl InstallIntent {
         )
     }
 
+    // formal: core — Stream the checked installation header and every original framed command to sha2. | install_replay_plan::install_hash_header
     fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.install.request.v2\0");
-        digest.update(self.timeout_seconds.to_be_bytes());
-        digest.update(self.total_timeout_seconds.to_be_bytes());
-        digest.update(self.output_limit_bytes.to_be_bytes());
-        digest.update(
-            u32::try_from(self.commands.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
-        for command in &self.commands {
-            digest.update(
-                u32::try_from(command.len())
-                    .unwrap_or(u32::MAX)
-                    .to_be_bytes(),
-            );
-            digest.update(command.as_bytes());
+        for field in install_hash_header(
+            self.timeout_seconds,
+            self.total_timeout_seconds,
+            self.output_limit_bytes,
+            self.commands.len(),
+        ) {
+            match field {
+                InstallHashField::Domain(bytes) => digest.append(bytes),
+                InstallHashField::Long(value) => append_u64(&mut digest, value),
+                InstallHashField::Short(value) => append_u32(&mut digest, value),
+            }
         }
-        crate::command::hex(&digest.finalize())
+        for command in &self.commands {
+            field_u32(&mut digest, command);
+        }
+        cma_runtime_wire::byte_sink::digest_hex(&digest.finalize().into())
     }
 
+    // formal: core — Compare the retained digest and exact digest of the observed command plan. | install_replay_plan::install_request_digest_matches
     pub(crate) fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        cma_runtime::install_replay_plan::install_request_digest_matches(
+            self.request_sha256.as_bytes(),
+            self.computed_sha256().as_bytes(),
+        )
     }
 }
 
@@ -98,10 +107,12 @@ pub(crate) struct InheritedInstallProof {
     pub(crate) installation_inherited: bool,
 }
 
+// formal: core — Forward the Runtime configuration to the checked journal recovery. | install_state_rules::install_recovery
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     install_state::recover(config)
 }
 
+// formal: core — Bind the supplied bootstrap plan to its operation before ordinary installation admission. | install_replay_plan::install_operation_id_allowed
 pub(crate) async fn run_bootstrap(
     config: &RuntimeConfig,
     operation: &str,
@@ -111,6 +122,7 @@ pub(crate) async fn run_bootstrap(
     run(config, &request).await
 }
 
+// formal: core — Validate the exact installation request before starting the detached worker. | install_replay_plan::install_operation_id_allowed
 pub(crate) async fn run(
     config: &RuntimeConfig,
     request: &InstallIntent,
@@ -128,16 +140,11 @@ pub(crate) async fn run(
         })?
 }
 
+// formal: core — Claim before execution, persist the checked terminal disposition, then return the original result. | install_replay_plan::install_execution
 async fn run_owned(config: &RuntimeConfig, request: &InstallIntent) -> Result<InstallCompletion> {
-    let retained = install_state::load(config)?;
-    let event = match &retained {
-        Some(_) => InstallEvent::Existing,
-        None => InstallEvent::Absent,
-    };
-    match (install_dispatch(event), retained) {
-        (InstallAction::Replay, Some(record)) => return replay(request, record),
-        (InstallAction::TryCreate, None) => {}
-        _ => unreachable!("admission must agree with the existing record"),
+    match install_begin(install_state::load(config)?) {
+        InstallBegin::Replay(record) => return replay(request, record),
+        InstallBegin::Claim => {}
     }
     let started = InstallRecord::started(config, request);
     let admitted = install_state::write_initial(config, &started)?;
@@ -165,38 +172,29 @@ async fn run_owned(config: &RuntimeConfig, request: &InstallIntent) -> Result<In
             request_sha256: request.request_sha256.clone(),
             commands,
         });
-    let action = install_dispatch(InstallEvent::Execution(
-        outcome
-            .as_ref()
-            .map(|_| ())
-            .map_err(|error| error.retryable),
-    ));
-    let terminal = match (action, &outcome) {
-        (InstallAction::WriteCompleted, Ok(receipt)) => {
-            InstallRecord::completed(config, request, receipt.clone())
-        }
-        (InstallAction::WriteIndeterminate, Err(_)) => {
-            InstallRecord::indeterminate(config, request)
-        }
-        (InstallAction::WriteFailed, Err(error)) => InstallRecord::failed(config, request, error),
-        _ => unreachable!("execution selects its terminal record"),
+    let terminal = match install_execution(outcome.as_ref().map_err(|error| (error, error.retryable))) {
+        InstallExecution::Completed(receipt) => InstallRecord::completed(config, request, receipt.clone()),
+        InstallExecution::Indeterminate => InstallRecord::indeterminate(config, request),
+        InstallExecution::Failed(error) => InstallRecord::failed(config, request, error),
     };
     install_state::replace(config, &terminal)?;
     outcome
 }
 
+// formal: core — Check the retained execution identity and apply the exact replay phase outcome. | install_replay_plan::ordinary_install_replay
 fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompletion> {
-    let action = install_dispatch(InstallEvent::Replay(
+    let action = ordinary_install_replay(
         record.phase(),
-        record.install_request() == Some(request),
-    ));
+        record.install_request().map(install_state::request_view),
+        install_state::request_view(request),
+    );
     match (action, record) {
-        (InstallAction::ModeConflict | InstallAction::Mismatch, _) => Err(RuntimeError::rejected(
-            if action == InstallAction::ModeConflict {
-                "install_mode_conflict"
-            } else {
-                "install_replay_mismatch"
-            },
+        (InstallAction::ModeConflict, _) => Err(RuntimeError::rejected(
+            "install_mode_conflict",
+            "ordinary installation does not match the admitted installation mode or request",
+        )),
+        (InstallAction::Mismatch, _) => Err(RuntimeError::rejected(
+            "install_replay_mismatch",
             "ordinary installation does not match the admitted installation mode or request",
         )),
         (InstallAction::InProgress, _) => Err(RuntimeError::unavailable(
@@ -228,6 +226,10 @@ mod workspace_setup {
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
+    use cma_runtime::install_replay_plan::{
+        detached_setup_join, setup_checkout_scope, setup_finish, setup_namespace_inputs,
+        setup_registry_admits, setup_snapshot_needed, setup_worker_finality, SetupFinish, SetupResult,
+    };
     use cma_runtime_wire::runtime::CommandReceipt;
     use cma_runtime_wire::wire::v4::CommandPlan;
     use tokio::sync::watch;
@@ -247,6 +249,7 @@ mod workspace_setup {
     type Setups = HashMap<PathBuf, Setup>;
     static SETUPS: LazyLock<Mutex<Setups>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+    // formal: no decision — Acquire the setup registry lock and attach the fixed poisoning refusal.
     fn setups() -> Result<MutexGuard<'static, Setups>> {
         SETUPS.lock().map_err(|_| command_join_error())
     }
@@ -254,6 +257,7 @@ mod workspace_setup {
     struct CancelSetup(watch::Sender<bool>);
 
     impl Drop for CancelSetup {
+        // formal: no decision — Signal cancellation for the stored setup handle.
         fn drop(&mut self) {
             self.0.send_replace(true);
         }
@@ -276,6 +280,7 @@ mod workspace_setup {
         .await
     }
 
+    // formal: core — Apply checked setup finality and retain the exact cancellation and process observation. | install_replay_plan::setup_finish
     pub(crate) async fn run_workspace_setup_with_writers(
         config: &RuntimeConfig,
         operation: &str,
@@ -295,10 +300,10 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
-        let preexisting = (!plan.commands.is_empty()).then(live_processes);
+        let preexisting = setup_snapshot_needed(plan.commands.len()).then(live_processes);
         {
             let mut active = setups()?;
-            if active.contains_key(cwd) {
+            if !setup_registry_admits(active.get(cwd)) {
                 return Err(command_join_error());
             }
             active.insert(
@@ -320,10 +325,9 @@ mod workspace_setup {
             });
             let result =
                 run_shell_commands_until(&commands, &worker_dir, &env, limits, cancellation).await;
-            let session_join = match &result {
-                Err(error) if error.retryable => Err(error.clone()),
-                _ => Ok(()),
-            };
+            let session_join = setup_worker_finality(
+                result.as_ref().map(|_| ()).map_err(|error| (error, error.retryable)),
+            ).map_err(Clone::clone);
             settle.send_replace(Some(session_join));
             result
         });
@@ -331,18 +335,19 @@ mod workspace_setup {
         // Dropping the caller during execution still signals cancellation.
         drop(caller);
 
-        if result.as_ref().is_err_and(|error| !error.retryable) {
-            // A4 will call the explicit join before discarding this checkout.
-            return result;
-        }
-        let finality = match (&result, &preexisting) {
-            (Ok(_), Some(preexisting)) if cfg!(target_os = "linux") => {
-                verify_siblings(siblings, preexisting).await
-            }
-            _ => Ok(()),
+        let outcome = match &result {
+            Ok(_) => SetupResult::Completed,
+            Err(error) if error.retryable => SetupResult::RetryableFailure,
+            Err(_) => SetupResult::TerminalFailure,
         };
-        // A refused proof keeps the record so that the join reuses its snapshot.
-        finality?;
+        match setup_finish(outcome, cfg!(target_os = "linux"), preexisting.as_ref()) {
+            SetupFinish::WaitForExplicitJoin => return result,
+            SetupFinish::CheckSiblingProcesses(preexisting) => {
+                // Keep the setup record when finality is refused.
+                verify_siblings(siblings, preexisting).await?;
+            }
+            SetupFinish::RemoveActive => {}
+        }
         setups()?.remove(cwd);
         result
     }
@@ -357,6 +362,7 @@ mod workspace_setup {
             .await
     }
 
+    // formal: core — Join live setup evidence or apply the checked detached namespace admission. | install_replay_plan::detached_setup_join
     pub(crate) async fn join_workspace_setup_with_writers(
         config: &RuntimeConfig,
         operation: &str,
@@ -383,31 +389,29 @@ mod workspace_setup {
         }
         // A restarted runtime can prove absence only inside the PID namespace
         // it owns, using sibling identities established by its supervisor.
-        if std::process::id() == 1 {
+        if detached_setup_join(std::process::id()) {
             return verify_siblings(siblings, &BTreeSet::new()).await;
         }
         Err(command_join_error())
     }
 
+    // formal: core — Project the actual setup path and enforce the exact staged checkout scope. | install_replay_plan::setup_checkout_scope
     fn validate_setup_directory(config: &RuntimeConfig, operation: &str, cwd: &Path) -> Result<()> {
         let checkout = config
             .home
             .join(".cma/staging")
             .join(operation)
             .join("checkout");
-        let name = cwd.file_name().and_then(|name| name.to_str());
-        if operation.len() != 64
-            || !operation
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || cwd.parent() != Some(checkout.as_path())
-            || name.is_none_or(|name| crate::paths::safe_component(name, "workspace name").is_err())
-        {
+        let name = cwd.file_name().and_then(|name| name.to_str()).map(str::as_bytes);
+        let parent = cwd.parent().map(crate::paths::path_parts);
+        let checkout = crate::paths::path_parts(&checkout);
+        if !setup_checkout_scope(operation.as_bytes(), parent.as_deref(), &checkout, name) {
             return Err(invalid_setup_path());
         }
         Ok(())
     }
 
+    // formal: no decision — Construct the fixed setup path refusal.
     fn invalid_setup_path() -> RuntimeError {
         RuntimeError::rejected(
             "workspace_setup_path_invalid",
@@ -417,19 +421,22 @@ mod workspace_setup {
 
     /// Runs after the durable setup marker, so it cannot fail. A process it
     /// could not record is not exempt from the later proof.
+    // formal: core — Retain the observed process identities or log a failed snapshot without exemptions. | install_replay_plan::setup_process_snapshot
     fn live_processes() -> BTreeSet<(i32, u64)> {
         #[cfg(target_os = "linux")]
         {
-            match crate::writer_process::process_table() {
-                Ok(table) => table
-                    .into_iter()
-                    .map(|(pid, process)| (pid, process.started))
-                    .collect(),
-                Err(error) => {
-                    tracing::warn!(%error, "could not record processes before workspace setup");
-                    BTreeSet::new()
-                }
+            use cma_runtime::install_replay_plan::setup_process_snapshot;
+            let (table, error) = setup_process_snapshot(
+                crate::writer_process::process_table(),
+                Default::default(),
+            );
+            if let Some(error) = error {
+                tracing::warn!(%error, "could not record processes before workspace setup");
             }
+            table
+                .into_iter()
+                .map(|(pid, process)| (pid, process.started))
+                .collect()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -437,12 +444,15 @@ mod workspace_setup {
         }
     }
 
+    // formal: core — Supply the original sibling and baseline evidence only on the supported namespace. | install_replay_plan::setup_namespace_inputs
     async fn verify_siblings(
         siblings: impl Future<Output = Vec<(i32, u64)>>,
         preexisting: &BTreeSet<(i32, u64)>,
     ) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
+            let (siblings, preexisting) = setup_namespace_inputs(true, siblings, preexisting)
+                .ok_or_else(command_join_error)?;
             let siblings = siblings.await;
             crate::writer_process::verify_slot_namespace_absence(&siblings, preexisting)
                 .await
@@ -453,9 +463,9 @@ mod workspace_setup {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            drop(siblings);
-            let _ = preexisting;
-            Err(command_join_error())
+            setup_namespace_inputs(false, siblings, preexisting)
+                .map(|_| ())
+                .ok_or_else(command_join_error)
         }
     }
 }
@@ -469,3 +479,20 @@ pub(crate) use workspace_setup::{
 #[cfg(test)]
 #[path = "install_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn installation_digest_preserves_the_original_v2_byte_frame() {
+    let plan = CommandPlan {
+        commands: vec!["echo café".into(), "printf \"ready\"".into()],
+        timeout_seconds: 5,
+        total_timeout_seconds: 13,
+        output_limit_bytes: 2048,
+    };
+    let intent = InstallIntent::from_plan("installation-v2", plan.clone());
+    assert_eq!(intent.request_sha256, "a9454a5b757d48e0dfb908f38bb89279478bda5a1cf41cf30138478136a59eef");
+    assert_eq!(
+        InstallIntent::from_plan("a-different-operation", plan).request_sha256,
+        intent.request_sha256,
+    );
+}

@@ -52,6 +52,46 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check installation execution, request identity and Workspace setup custody."
+items = [
+    "install_replay_plan",
+    "install_replay_plan::install_operation_id_allowed",
+    "install_replay_plan::install_request_digest_matches",
+    "install_replay_plan::InstallBegin",
+    "install_replay_plan::InstallBegin::Claim",
+    "install_replay_plan::InstallBegin::Replay",
+    "install_replay_plan::InstallExecution",
+    "install_replay_plan::InstallExecution::Completed",
+    "install_replay_plan::InstallExecution::Failed",
+    "install_replay_plan::InstallExecution::Indeterminate",
+    "install_replay_plan::InstallHashField",
+    "install_replay_plan::InstallHashField::Domain",
+    "install_replay_plan::InstallHashField::Long",
+    "install_replay_plan::InstallHashField::Short",
+    "install_replay_plan::SetupFinish",
+    "install_replay_plan::SetupFinish::CheckSiblingProcesses",
+    "install_replay_plan::SetupFinish::RemoveActive",
+    "install_replay_plan::SetupFinish::WaitForExplicitJoin",
+    "install_replay_plan::SetupResult",
+    "install_replay_plan::SetupResult::Completed",
+    "install_replay_plan::SetupResult::RetryableFailure",
+    "install_replay_plan::SetupResult::TerminalFailure",
+    "install_replay_plan::detached_setup_join",
+    "install_replay_plan::install_begin",
+    "install_replay_plan::install_execution",
+    "install_replay_plan::install_hash_header",
+    "install_replay_plan::ordinary_install_replay",
+    "install_replay_plan::setup_checkout_scope",
+    "install_replay_plan::setup_finish",
+    "install_replay_plan::setup_namespace_inputs",
+    "install_replay_plan::setup_process_snapshot",
+    "install_replay_plan::setup_registry_admits",
+    "install_replay_plan::setup_snapshot_needed",
+    "install_replay_plan::setup_worker_finality",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate retained Workspace requests, terminal records and removal evidence."
 items = [
     "retained_trash_source",

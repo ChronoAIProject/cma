@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -290,3 +290,3 @@
+     pub open spec fn setup_namespace_inputs_rule<S, P>(supported: bool, siblings: S, baseline: P, result: Option<(S, P)>) -> bool {
+-        &&& (result == Some((siblings, baseline)) <==> supported)
++        &&& (result.is_some() <==> supported)
+         &&& (result.is_none() <==> !supported)

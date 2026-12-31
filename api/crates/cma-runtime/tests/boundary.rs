@@ -1918,3 +1918,6 @@ mod retained_trash_source;
 
 #[path = "boundary/workspace_journal_rules.rs"]
 mod workspace_journal_rules;
+
+#[path = "boundary/install_replay_plan.rs"]
+mod install_replay_plan;

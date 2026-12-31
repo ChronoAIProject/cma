@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -262,3 +262,3 @@
+     pub open spec fn setup_snapshot_needed_rule(commands: usize, result: bool) -> bool {
+-        result <==> commands > 0
++        result ==> commands > 0
+     }

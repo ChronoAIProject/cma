@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -474,3 +474,3 @@
+ pub fn setup_snapshot_needed(commands: usize) -> bool {
+-    commands != 0
++    commands > 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -258,3 +258,3 @@
+     pub open spec fn detached_setup_join_rule(pid: u32, result: bool) -> bool {
+-        result <==> pid == 1
++        result ==> pid == 1
+     }

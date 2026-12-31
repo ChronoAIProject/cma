@@ -34,3 +34,5 @@ pub mod slot_receipt_rules;
 
 pub mod retained_trash_source;
 pub mod workspace_journal_rules;
+
+pub mod install_replay_plan;

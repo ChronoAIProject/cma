@@ -1,0 +1,8 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -490,4 +490,4 @@
+         InstallHashField::Domain(b"chrono.install.request.v2\0"),
++        InstallHashField::Long(total),
+         InstallHashField::Long(timeout),
+-        InstallHashField::Long(total),
+         InstallHashField::Short(output),

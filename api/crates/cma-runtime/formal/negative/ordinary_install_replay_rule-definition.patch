@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -206,3 +206,3 @@
+         &&& (result == InstallAction::ModeConflict <==> phase == InstallPhase::Inherited)
+-        &&& (result == InstallAction::Mismatch <==> phase != InstallPhase::Inherited && !same)
++        &&& (result == InstallAction::Mismatch ==> phase != InstallPhase::Inherited && !same)
+         &&& (result == InstallAction::InProgress <==> phase == InstallPhase::Started && same)

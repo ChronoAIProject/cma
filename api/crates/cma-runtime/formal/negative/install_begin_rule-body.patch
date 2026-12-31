@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -374,3 +374,3 @@
+     match retained {
+-        Some(record) => InstallBegin::Replay(record),
++        Some(record) => InstallBegin::Claim,
+         None => InstallBegin::Claim,

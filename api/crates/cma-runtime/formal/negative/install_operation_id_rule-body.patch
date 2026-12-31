@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -314,3 +314,3 @@
+     }
+-    nonblank && !control
++    nonblank && control
+ }

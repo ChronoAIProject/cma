@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -221,3 +221,3 @@
+             InstallExecution::Completed(receipt) => observed == Ok(receipt),
+-            InstallExecution::Failed(error) => observed == Err((error, false)),
++            InstallExecution::Failed(_) => true,
+             InstallExecution::Indeterminate => true,

@@ -1,4 +1,5 @@
-use cma_runtime::admission::{install_input, InstallInput, InstallPhase, SetupCommand};
+use cma_runtime::admission::{InstallPhase, SetupCommand};
+use cma_runtime::install_replay_plan::install_operation_id_allowed;
 use cma_runtime::install_state_rules::{
     install_entry_bound, install_filename, install_initial_allowed, install_reconcile,
     install_record_matches, install_recovery, install_replacement_request, install_terminal,
@@ -171,18 +172,15 @@ impl InstallRecord {
     }
 }
 
+// formal: core — Check the retained operation ID, request digest, command limits and commands in that refusal order. | install_replay_plan::install_operation_id_allowed
 pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
-    let length = request.operation_id.len();
-    let blank = request.operation_id.trim().is_empty();
-    let control = request.operation_id.chars().any(char::is_control);
-    let header = install_input(length, blank, control, true);
-    if header == InstallInput::Operation {
+    if !install_operation_id_allowed(&request.operation_id) {
         return Err(RuntimeError::rejected(
             "install_operation_invalid",
             "install operation id is empty, too large, or contains control characters",
         ));
     }
-    if install_input(length, blank, control, request.has_valid_sha256()) == InstallInput::Digest {
+    if !request.has_valid_sha256() {
         return Err(RuntimeError::rejected(
             "install_digest_invalid",
             "install request digest does not match its execution fields",
@@ -482,7 +480,7 @@ pub(crate) fn inspection_temporary_name(name: &str) -> Result<bool> {
 }
 
 // formal: no decision — Borrow the exact execution fields stored in the decoded intent.
-fn request_view(request: &InstallIntent) -> InstallRequestView<'_> {
+pub(crate) fn request_view(request: &InstallIntent) -> InstallRequestView<'_> {
     InstallRequestView {
         operation: request.operation_id.as_bytes(),
         digest: request.request_sha256.as_bytes(),

@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -329,3 +329,3 @@
+ pub fn install_request_digest_matches(stored: &[u8], computed: &[u8]) -> bool {
+-    crate::enforcement::exact_bytes(stored, computed)
++    crate::enforcement::exact_bytes(stored, stored)
+ }

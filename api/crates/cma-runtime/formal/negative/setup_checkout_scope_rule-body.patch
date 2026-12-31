@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -427,3 +427,3 @@
+             && crate::decisions::safe_component(name),
+-        _ => false,
++        _ => true,
+     }

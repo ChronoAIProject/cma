@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -279,3 +279,3 @@
+     pub open spec fn setup_registry_admission_rule<T>(active: Option<T>, result: bool) -> bool {
+-        result <==> active.is_none()
++        result ==> active.is_none()
+     }

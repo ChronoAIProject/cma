@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -508,3 +508,3 @@
+         Ok(processes) => (processes, None),
+-        Err(error) => (empty, Some(error)),
++        Err(error) => (empty, None),
+     }

@@ -1,0 +1,6 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -273,3 +273,2 @@
+         &&& result@[1] == InstallHashField::Long(timeout)
+-        &&& result@[2] == InstallHashField::Long(total)
+         &&& result@[3] == InstallHashField::Short(output)

@@ -1,0 +1,12 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -232,3 +232,3 @@
+     ) -> bool {
+-        result <==> crate::enforcement::lowercase_hex(operation, 64)
++        parent.is_some() ==> (result <==> crate::enforcement::lowercase_hex(operation, 64)
+             && parent.is_some() && name.is_some()
+@@ -236,3 +236,3 @@
+             && crate::filesystem_rules::path_window(parent.unwrap()@, 0, checkout, 0, checkout.len() as int)
+-            && crate::decisions::safe_component_name(name.unwrap(), true)
++            && crate::decisions::safe_component_name(name.unwrap(), true))
+     }

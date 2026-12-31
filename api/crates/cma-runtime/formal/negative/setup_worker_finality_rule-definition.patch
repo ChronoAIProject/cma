@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -252,3 +252,3 @@
+         match observed {
+-            Err((error, true)) => result == Err(error),
++            Err((_, true)) => result.is_err(),
+             _ => result == Ok(()),

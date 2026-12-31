@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -500,3 +500,3 @@
+ pub fn setup_registry_admits<T>(active: Option<T>) -> bool {
+-    active.is_none()
++    active.is_some()
+ }

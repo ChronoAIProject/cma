@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -468,3 +468,3 @@
+ pub fn detached_setup_join(pid: u32) -> bool {
+-    pid == 1
++    pid <= 1
+ }
