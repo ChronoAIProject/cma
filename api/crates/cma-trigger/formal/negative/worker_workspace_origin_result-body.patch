@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2561,3 +2561,3 @@
+         WorkspaceOriginView::Profile(Some(reference)) => {
+-            reused && worker_profile_reference_matches(profile, reference)
++            reused && profile.0 == reference.0
+         }

@@ -5,17 +5,15 @@ use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin};
 use layer2_core::trigger_domain::Launch;
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, worker_new_resource,
-    worker_resolve_workspace, worker_resource_origin, worker_wait_workspace_action,
-    worker_wait_workspace_target, LaunchProfilePin, LaunchResourceIdentity, ResolveWorkspaceAction,
-    WaitWorkspaceAction, WaitWorkspaceTarget, WorkerResourceOrigin,
+    frozen_resource_pin_matches, launch_resource_identity_matches, worker_agent_readback,
+    worker_new_resource, worker_resolve_workspace, worker_wait_workspace_action,
+    worker_wait_workspace_target, worker_workspace_origin, LaunchProfilePin, LaunchResourceIdentity,
+    ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget, WorkspaceOriginView,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::effects::{worker_effect_kind, EffectOutcome};
-use super::support::{
-    domain_error, missing_resource, resource_assignment, valid_origin_id, validate_workspace_id,
-};
+use super::support::{domain_error, missing_resource, resource_assignment, validate_workspace_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -187,6 +185,7 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Read the selected Workspace, settle lookup refusal, then check the returned record before serving it. | rules::worker_agent_readback
     async fn read_workspace(
         &self,
         launch: &Launch,
@@ -195,13 +194,9 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<Option<Workspace>, LaunchWorkerError> {
-        let workspace = match self.resources.workspace(id).await {
-            Ok(Some(workspace)) => workspace,
-            Ok(None) => {
-                self.settle_resource_failure(launch.clone(), missing_resource("workspace"), now)
-                    .await?;
-                return Ok(None);
-            }
+        let observed = self.resources.workspace(id).await;
+        let workspace = match worker_agent_readback(observed, missing_resource("workspace")) {
+            Ok(workspace) => workspace,
             Err(failure) => {
                 self.settle_resource_failure(launch.clone(), failure, now)
                     .await?;
@@ -234,26 +229,18 @@ fn valid_workspace(
 ) -> bool {
     let profile = &context.profiles.workspace;
     let origin = match &workspace.origin {
-        WorkspaceOrigin::Manual => WorkerResourceOrigin::Manual,
-        WorkspaceOrigin::SandboxProfile { index } => WorkerResourceOrigin::Profile {
-            matches: reused
-                && context
-                    .profiles
-                    .sandbox
-                    .content
-                    .workspace_profiles
-                    .get(usize::from(*index))
-                    .is_some_and(|reference| {
-                        reference.id == profile.profile_id && reference.revision == profile.revision
-                    }),
-        },
-        WorkspaceOrigin::Trigger { launch_id } => WorkerResourceOrigin::Trigger {
-            launch: launch_id,
-            valid: reused && valid_origin_id(launch_id),
-        },
-        WorkspaceOrigin::Lifecycle { operation_id } => WorkerResourceOrigin::Lifecycle {
-            valid: reused && valid_origin_id(operation_id),
-        },
+        WorkspaceOrigin::Manual => WorkspaceOriginView::Manual,
+        WorkspaceOrigin::SandboxProfile { index } => WorkspaceOriginView::Profile(
+            context
+                .profiles
+                .sandbox
+                .content
+                .workspace_profiles
+                .get(usize::from(*index))
+                .map(|reference| (reference.id.as_str(), reference.revision)),
+        ),
+        WorkspaceOrigin::Trigger { launch_id } => WorkspaceOriginView::Trigger(launch_id),
+        WorkspaceOrigin::Lifecycle { operation_id } => WorkspaceOriginView::Lifecycle(operation_id),
     };
     launch_resource_identity_matches(
         LaunchResourceIdentity {
@@ -280,7 +267,12 @@ fn valid_workspace(
             digest: &workspace.profile.digest,
         },
         workspace.profile.content == profile.content,
-    ) && worker_resource_origin(origin, reused, launch.id.as_str())
+    ) && worker_workspace_origin(
+        origin,
+        reused,
+        launch.id.as_str(),
+        (profile.profile_id.as_str(), profile.revision),
+    )
 }
 
 // formal: no decision — Construct the fixed invalid-Workspace refusal.

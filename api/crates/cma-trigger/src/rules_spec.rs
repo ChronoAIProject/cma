@@ -842,6 +842,25 @@ pub open spec fn worker_wait_workspace_action_result(
     &&& (action is Fail) == (terminal && !reused)
 }
 
+pub open spec fn worker_workspace_origin_result(
+    origin: WorkspaceOriginView, reused: bool, launch: &str, profile: (&str, u32), allowed: bool,
+) -> bool {
+    if reused {
+        match origin {
+            WorkspaceOriginView::Manual => allowed,
+            WorkspaceOriginView::Profile(reference) => allowed == (reference is Some
+                && (reference->0).0@ == profile.0@ && (reference->0).1 == profile.1),
+            WorkspaceOriginView::Trigger(value) | WorkspaceOriginView::Lifecycle(value) =>
+                worker_origin_text_result(value, allowed),
+        }
+    } else {
+        allowed == match origin {
+            WorkspaceOriginView::Trigger(value) => value@ == launch@,
+            _ => false,
+        }
+    }
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

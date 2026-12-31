@@ -2492,6 +2492,80 @@ fn workspace_wait_replaces_only_terminal_reused_resources() {
 }
 
 #[test]
+fn workspace_origin_requires_the_original_launch_or_nested_profile() {
+    use WorkspaceOriginView::{Lifecycle, Manual, Profile, Trigger};
+    let profile = ("nested", 4);
+    assert!(worker_workspace_origin(Manual, true, "launch", profile));
+    assert!(!worker_workspace_origin(Manual, false, "launch", profile));
+    assert!(worker_workspace_origin(
+        Profile(Some(profile)),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Profile(Some(("nested", 3))),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Profile(Some(("other", 4))),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Profile(None),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Profile(Some(profile)),
+        false,
+        "launch",
+        profile
+    ));
+    assert!(worker_workspace_origin(
+        Trigger("previous"),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Trigger("previous"),
+        false,
+        "launch",
+        profile
+    ));
+    assert!(worker_workspace_origin(
+        Trigger("launch"),
+        false,
+        "launch",
+        profile
+    ));
+    assert!(worker_workspace_origin(
+        Lifecycle("resize"),
+        true,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Lifecycle("resize"),
+        false,
+        "launch",
+        profile
+    ));
+    assert!(!worker_workspace_origin(
+        Lifecycle("\n"),
+        true,
+        "launch",
+        profile
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

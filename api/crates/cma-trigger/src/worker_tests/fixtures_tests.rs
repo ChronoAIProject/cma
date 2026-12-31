@@ -51,6 +51,7 @@ pub(super) fn stamp(minute: u64) -> String {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
+    ReadWorkspace(WorkspaceId),
     ReadAgent(AgentId),
     ReadAdmittedAgent(LaunchId),
     ReadLaunch(LaunchId, SubjectId),
@@ -306,6 +307,7 @@ pub(super) struct FakeDriver {
     checkpoint_once: Mutex<Option<layer2_core::trigger_domain::LaunchEffectKind>>,
     agent_failure_once: Mutex<Option<LaunchResourceError>>,
     sandbox_failure_once: Mutex<Option<LaunchResourceError>>,
+    workspace_failure_once: Mutex<Option<LaunchResourceError>>,
     publisher_recheck: Mutex<Option<PublisherRecheck>>,
     recording: Option<WorkerCalls>,
 }
@@ -337,6 +339,7 @@ impl FakeDriver {
             checkpoint_once: Mutex::new(None),
             agent_failure_once: Mutex::new(None),
             sandbox_failure_once: Mutex::new(None),
+            workspace_failure_once: Mutex::new(None),
             publisher_recheck: Mutex::new(None),
             recording: None,
         });
@@ -350,6 +353,10 @@ impl FakeDriver {
 
     pub(super) fn fail_next_sandbox_read(&self, failure: LaunchResourceError) {
         *self.sandbox_failure_once.lock().unwrap() = Some(failure);
+    }
+
+    pub(super) fn fail_next_workspace_read(&self, failure: LaunchResourceError) {
+        *self.workspace_failure_once.lock().unwrap() = Some(failure);
     }
 
     pub(super) fn reject_agent_creation_and_recheck_publisher(
@@ -670,6 +677,15 @@ impl LaunchResourceDriver for FakeDriver {
     }
 
     async fn workspace(&self, id: &WorkspaceId) -> Result<Option<Workspace>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::ReadWorkspace(id.clone()));
+        }
+        if let Some(failure) = self.workspace_failure_once.lock().unwrap().take() {
+            return Err(failure);
+        }
         Ok(self.workspaces.lock().unwrap().get(id).cloned())
     }
 

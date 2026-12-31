@@ -2537,6 +2537,36 @@ pub fn worker_wait_workspace_action(status: WorkspaceStatus, reused: bool) -> Wa
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceOriginView<'a> {
+    Manual,
+    Profile(Option<(&'a str, u32)>),
+    Trigger(&'a str),
+    Lifecycle(&'a str),
+}
+
+// Rule — Created Workspaces name the current Launch. Reused Workspaces keep an eligible origin or the exact Sandbox profile reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_workspace_origin_result(origin, reused, launch, profile, allowed)))]
+pub fn worker_workspace_origin(
+    origin: WorkspaceOriginView<'_>,
+    reused: bool,
+    launch: &str,
+    profile: (&str, u32),
+) -> bool {
+    match origin {
+        WorkspaceOriginView::Trigger(source) if !reused => source == launch,
+        WorkspaceOriginView::Trigger(source) | WorkspaceOriginView::Lifecycle(source) => {
+            reused && worker_origin_text_allowed(source)
+        }
+        WorkspaceOriginView::Manual => reused,
+        WorkspaceOriginView::Profile(Some(reference)) => {
+            reused && worker_profile_reference_matches(profile, reference)
+        }
+        WorkspaceOriginView::Profile(None) => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,
     KeepApplied,

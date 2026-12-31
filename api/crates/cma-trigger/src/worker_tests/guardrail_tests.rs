@@ -18,6 +18,68 @@ use super::fixtures_tests::{
 use crate::worker::LaunchResourceError;
 
 #[tokio::test]
+async fn workspace_worker_settles_the_selected_read_refusal_before_dispatch() {
+    for (observation, expected) in [
+        ("missing", "launch_resource_missing"),
+        ("driver refusal", "workspace_read_refused"),
+        ("wrong profile index", "launch_workspace_invalid"),
+    ] {
+        let sandbox_id = SandboxId("sbx_workspace_parent".into());
+        let workspace_id = WorkspaceId("wks_selected".into());
+        let mut harness = Harness::new(
+            LaunchAuthorityClass::Visitor,
+            reused_resolution(sandbox_id.clone(), Some(workspace_id.clone()), None),
+            Vec::new(),
+            true,
+        );
+        let calls = harness.record_worker_calls();
+        let owner = harness.launch().owner;
+        harness.driver.put_sandbox(sandbox_resource(
+            &harness.inputs.profiles,
+            owner.clone(),
+            sandbox_id.clone(),
+            SandboxStatus::Active,
+            SandboxOrigin::Manual,
+        ));
+        harness.run(1).await;
+        harness.run(2).await;
+        assert_eq!(harness.launch().state, LaunchState::WorkspacePending);
+        calls.lock().unwrap().clear();
+        match observation {
+            "missing" => {}
+            "driver refusal" => harness
+                .driver
+                .fail_next_workspace_read(LaunchResourceError::terminal(
+                    "workspace_read_refused",
+                    "The selected Workspace read was refused",
+                )),
+            "wrong profile index" => harness.driver.put_workspace(workspace_resource(
+                &harness.inputs.profiles,
+                owner,
+                sandbox_id,
+                workspace_id.clone(),
+                WorkspaceStatus::Ready,
+                WorkspaceOrigin::SandboxProfile { index: 1 },
+            )),
+            _ => unreachable!("unexpected observation {observation}"),
+        }
+
+        harness.run(3).await;
+
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [
+                WorkerCall::ReadWorkspace(workspace_id),
+                WorkerCall::RecordFailure(expected.into()),
+            ],
+            "{observation}",
+        );
+        assert_terminal_code(&harness, expected);
+        assert!(harness.driver.calls().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn due_sweep_continues_after_one_launch_returns_a_store_error() {
     let inputs = frozen_inputs(
         TriggerId("trg_sweep".into()),

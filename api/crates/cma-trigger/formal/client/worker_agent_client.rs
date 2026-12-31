@@ -16,7 +16,8 @@ use cma_trigger::rules::{
     RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WorkerEffectKind,
     WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
-    ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
+    worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
+    WorkspaceOriginView,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -223,6 +224,23 @@ pub fn check_worker_wait_workspace_action(status: WorkspaceStatus, reused: bool)
     assert(failed is Fail);
     assert((action is Ready) == (status is Ready));
     assert((action is Defer) == (status is Preparing));
+}
+
+pub fn check_worker_workspace_origin(expected: (&str, u32), observed: (&str, u32)) {
+    proof {
+        reveal_strlit("previous");
+        reveal_strlit("launch");
+    }
+    let wrong_revision = worker_workspace_origin(WorkspaceOriginView::Profile(Some(("nested", 3))), true, "launch", ("nested", 4));
+    let retained = worker_workspace_origin(WorkspaceOriginView::Profile(Some(observed)), true, "launch", expected);
+    assert(!wrong_revision && (retained ==> observed.1 == expected.1)); // checks worker_workspace_origin_result with check_worker_workspace_origin in workspace_origin_requires_the_original_launch_or_nested_profile
+    let reference = worker_workspace_origin(WorkspaceOriginView::Profile(Some(("nested", 4))), true, "launch", ("nested", 4));
+    assert(reference);
+    let crossed = worker_workspace_origin(WorkspaceOriginView::Trigger("previous"), false, "launch", expected);
+    assert(!crossed);
+    let created = worker_workspace_origin(WorkspaceOriginView::Trigger("launch"), false, "launch", expected);
+    assert(created);
+    assert(retained ==> observed.0@ == expected.0@);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

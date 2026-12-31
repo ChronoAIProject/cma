@@ -461,6 +461,7 @@ async fn erased_publisher_recovers_the_admitted_agent_before_provider_dispatch()
         );
         let agent_id = AgentId(format!("agt_{}", launch.id));
         let sandbox_id = launch.resolution.sandbox.id().unwrap().clone();
+        let workspace_id = launch.resolution.workspace.id().unwrap().clone();
         let admission = WorkerCall::ReadAdmittedAgent(launch.id.clone());
 
         if publisher_deleted {
@@ -495,6 +496,7 @@ async fn erased_publisher_recovers_the_admitted_agent_before_provider_dispatch()
                 [
                     WorkerCall::ReadAdmittedAgent(launch.id),
                     WorkerCall::ReadSandbox(sandbox_id),
+                    WorkerCall::ReadWorkspace(workspace_id),
                     admission,
                     WorkerCall::Commit(kind, LaunchEffectState::Applied),
                     WorkerCall::ReadAgent(agent_id.clone()),
@@ -506,6 +508,7 @@ async fn erased_publisher_recovers_the_admitted_agent_before_provider_dispatch()
                 [
                     WorkerCall::ReadAdmittedAgent(launch.id),
                     WorkerCall::ReadSandbox(sandbox_id),
+                    WorkerCall::ReadWorkspace(workspace_id),
                     admission,
                     WorkerCall::Commit(kind, LaunchEffectState::RecoveryRequired),
                     WorkerCall::RecordFailure("trigger_retired".into()),
