@@ -27,7 +27,7 @@ impl<T> SharedCustody<T> {
 }
 
 impl<T> Clone for SharedCustody<T> {
-    // formal: no decision — Clone the original strong owner for the same payload and custody.
+    // formal: blocked — Retain a strong owner for the same allocated payload. | Standard library Arc reference counting | Clone the original slot; same_custody_address checks allocation identity and release_slot transfers each original strong owner once on drop. | ingress_custody::shared_custody_tracks_allocation_identity_and_keeps_the_original_payload
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
