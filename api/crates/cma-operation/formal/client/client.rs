@@ -38,3 +38,5 @@ pub fn check_select() {
 }
 
 include!("outcome_client.rs");
+
+include!("attempt_client.rs");

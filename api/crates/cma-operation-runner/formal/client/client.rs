@@ -373,6 +373,7 @@ pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimReque
 }
 
 include!("workspace_client.rs");
+include!("workspace_attempt_client.rs");
 
 include!("removal_client.rs");
 

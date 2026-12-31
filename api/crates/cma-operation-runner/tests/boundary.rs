@@ -283,3 +283,6 @@ mod writer;
 
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
+
+#[path = "ownership/workspace_attempt.rs"]
+mod workspace_attempt;
