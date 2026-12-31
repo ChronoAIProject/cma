@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use super::agent_access::AgentAccessStatus;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct AgentAccessRequest {
@@ -52,35 +55,58 @@ pub struct GithubConnectionApproval {
     pub credential_generation: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AgentAccessError {
-    #[error("account deletion is in progress")]
+    #[cfg_attr(not(verus_keep_ghost), error("account deletion is in progress"))]
     AccountDeletionInProgress,
-    #[error("this access request is not available to the caller")]
-    NotFound,
-    #[error("the caller cannot manage this Agent's service access")]
-    Forbidden,
-    #[error("use a direct owner access token or owner sign-in; runtime and delegated credentials cannot manage service access")]
-    OwnerAuthorityRequired,
-    #[error("connect the requested services and authorize their backing resources in the identity provider, then retry with an owner access token")]
-    ServiceConnectionRequired,
-    #[error("the access request is invalid")]
-    Invalid,
-    #[error("this access request has already changed")]
-    Conflict,
-    #[error("GitHub access changed before approval. Review the current Sandbox and choose a connection again.")]
-    StaleGithubApproval,
-    #[error("the service is no longer listed for access requests")]
-    CatalogUnlisted,
-    #[error("the service listing changed before access was approved")]
-    CatalogChanged,
-    #[error(
-        "Remove the conflicting personal service before granting access to the official service."
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("this access request is not available to the caller")
     )]
+    NotFound,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the caller cannot manage this Agent's service access")
+    )]
+    Forbidden,
+    #[cfg_attr(not(verus_keep_ghost), error("use a direct owner access token or owner sign-in; runtime and delegated credentials cannot manage service access"))]
+    OwnerAuthorityRequired,
+    #[cfg_attr(not(verus_keep_ghost), error("connect the requested services and authorize their backing resources in the identity provider, then retry with an owner access token"))]
+    ServiceConnectionRequired,
+    #[cfg_attr(not(verus_keep_ghost), error("the access request is invalid"))]
+    Invalid,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("this access request has already changed")
+    )]
+    Conflict,
+    #[cfg_attr(not(verus_keep_ghost), error("GitHub access changed before approval. Review the current Sandbox and choose a connection again."))]
+    StaleGithubApproval,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the service is no longer listed for access requests")
+    )]
+    CatalogUnlisted,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the service listing changed before access was approved")
+    )]
+    CatalogChanged,
+    #[cfg_attr(not(verus_keep_ghost), error(
+        "Remove the conflicting personal service before granting access to the official service."
+    ))]
     CatalogSlugCollision,
-    #[error("the requestable service catalog is temporarily unavailable")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the requestable service catalog is temporarily unavailable")
+    )]
     CatalogUnavailable,
-    #[error("service access is temporarily unavailable")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("service access is temporarily unavailable")
+    )]
     Unavailable,
 }
 
