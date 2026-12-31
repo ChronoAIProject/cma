@@ -220,3 +220,130 @@ pub fn provider_receipt_authority(dispatch: ColdDispatch<'_>) -> ProviderReceipt
         ],
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AllocationIdentity<'a> {
+    pub sandbox_id: &'a str,
+    pub allocation_id: &'a str,
+    pub operation_id: &'a str,
+    pub originating_fence: u64,
+    pub runtime_generation: u64,
+}
+
+/// Rule — A POST belongs to the admitted allocation only when every identity field agrees.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures allocation_identity_match_rule(expected, actual, matches)))]
+pub fn allocation_identity_matches(
+    expected: &AllocationIdentity<'_>,
+    actual: &AllocationIdentity<'_>,
+) -> bool {
+    expected.sandbox_id == actual.sandbox_id
+        && expected.allocation_id == actual.allocation_id
+        && expected.operation_id == actual.operation_id
+        && expected.originating_fence == actual.originating_fence
+        && expected.runtime_generation == actual.runtime_generation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderPostIdentity<'a> {
+    pub allocation: AllocationIdentity<'a>,
+    pub scope: &'a str,
+    pub namespace: &'a str,
+    pub is_claim: bool,
+    pub name: &'a str,
+    pub request_digest: &'a str,
+}
+
+/// An absent record needs no match. A present POST must carry the whole original request.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures provider_post_identity_rule(original, observed, matches)))]
+pub fn provider_post_identity_matches(
+    original: &ProviderPostIdentity<'_>,
+    observed: Option<ProviderPostIdentity<'_>>,
+) -> bool {
+    let Some(observed) = observed else {
+        return true;
+    };
+    allocation_identity_matches(&original.allocation, &observed.allocation)
+        && original.scope == observed.scope
+        && original.namespace == observed.namespace
+        && original.is_claim == observed.is_claim
+        && original.name == observed.name
+        && original.request_digest == observed.request_digest
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderPostRead<'a> {
+    pub claim: bool,
+    pub post_root: &'static str,
+    pub entry: &'static str,
+    pub projection: &'static str,
+    pub include_field: i32,
+    pub runtime: Option<ProviderRuntimeGuard<'a>>,
+    pub max_seconds: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderRuntimeGuard<'a> {
+    pub path: &'static str,
+    pub expected: Option<&'a str>,
+}
+
+/// Read only the requested POST and preserve the optional check of the original runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures provider_post_read_rule(claim, expected_runtime, &read)))]
+pub fn provider_post_read(
+    claim: bool,
+    expected_runtime: Option<Option<&str>>,
+) -> ProviderPostRead<'_> {
+    let (entry, projection) = if claim {
+        ("claim", "op_create_provider_posts.claim")
+    } else {
+        ("sandbox", "op_create_provider_posts.sandbox")
+    };
+    let runtime = match expected_runtime {
+        None => None,
+        Some(expected) => Some(ProviderRuntimeGuard {
+            path: "$record.runtime.runtime_id",
+            expected,
+        }),
+    };
+    ProviderPostRead {
+        claim,
+        post_root: "op_create_provider_posts",
+        entry,
+        projection,
+        include_field: 1,
+        runtime,
+        max_seconds: 2,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum JournalSlot<T> {
+    Missing,
+    NonDocument,
+    Document(T),
+}
+
+/// Rule — Missing journal evidence is absent, and a present non-document is invalid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_journal_slot_rule(slot, result)))]
+pub fn provider_journal_slot<T>(slot: JournalSlot<T>) -> Result<Option<T>, ()> {
+    match slot {
+        JournalSlot::Missing => Ok(None),
+        JournalSlot::NonDocument => Err(()),
+        JournalSlot::Document(document) => Ok(Some(document)),
+    }
+}
+
+/// Rule — Accept only the same allocation and resource, with mutually exclusive receipt outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures provider_journal_record_rule(expected, actual, requested_claim, stored_claim, refused, object, accepted)))]
+pub fn provider_journal_record_matches<T>(
+    expected: &AllocationIdentity<'_>,
+    actual: &AllocationIdentity<'_>,
+    requested_claim: bool,
+    stored_claim: bool,
+    refused: bool,
+    object: Option<&T>,
+) -> bool {
+    allocation_identity_matches(expected, actual)
+        && requested_claim == stored_claim
+        && !(refused && object.is_some())
+}

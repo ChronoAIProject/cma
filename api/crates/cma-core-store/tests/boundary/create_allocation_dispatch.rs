@@ -3,8 +3,10 @@ use cma_core_store::{
         cold_allocation_dispatch, cold_allocation_dispatch_forms,
         journaled_cold_allocation_dispatch,
         rules::{
-            cold_allocation_name_matches, provider_live_authority, provider_receipt_authority,
-            ColdDispatch, ReceiptEquality,
+            cold_allocation_name_matches, provider_journal_record_matches, provider_journal_slot,
+            provider_live_authority, provider_post_identity_matches, provider_post_read,
+            provider_receipt_authority, AllocationIdentity, ColdDispatch, JournalSlot,
+            ProviderPostIdentity, ReceiptEquality,
         },
     },
     CoreStore,
@@ -226,5 +228,108 @@ fn dispatch() -> ColdDispatch<'static> {
         runtime_generation: 7,
         bson_origin_fence: 6,
         bson_runtime_generation: 7,
+    }
+}
+
+#[test]
+fn provider_post_read_preserves_the_runtime_guard() {
+    let sandbox = provider_post_read(false, None);
+    assert!(!sandbox.claim);
+    assert_eq!(sandbox.post_root, "op_create_provider_posts");
+    assert_eq!(sandbox.entry, "sandbox");
+    assert_eq!(sandbox.projection, "op_create_provider_posts.sandbox");
+    assert!(sandbox.runtime.is_none());
+    assert_eq!(sandbox.include_field, 1);
+    assert_eq!(sandbox.max_seconds, 2);
+
+    let absent = provider_post_read(true, Some(None));
+    assert!(absent.claim);
+    assert_eq!(absent.entry, "claim");
+    assert_eq!(absent.projection, "op_create_provider_posts.claim");
+    let absent = absent.runtime.unwrap();
+    assert_eq!(absent.path, "$record.runtime.runtime_id");
+    assert_eq!(absent.expected, None);
+
+    let exact = provider_post_read(true, Some(Some("runtime-a")))
+        .runtime
+        .unwrap();
+    assert_eq!(exact.expected, Some("runtime-a"));
+}
+
+#[test]
+fn provider_journal_slot_distinguishes_absent_and_malformed_evidence() {
+    assert_eq!(provider_journal_slot::<u64>(JournalSlot::Missing), Ok(None));
+    assert_eq!(
+        provider_journal_slot::<u64>(JournalSlot::NonDocument),
+        Err(())
+    );
+    assert_eq!(provider_journal_slot(JournalSlot::Document(7)), Ok(Some(7)));
+}
+
+#[test]
+fn provider_journal_record_requires_original_allocation_and_resource() {
+    let expected = post_allocation(7);
+    let foreign = post_allocation(8);
+    assert!(provider_journal_record_matches::<u8>(
+        &expected, &expected, true, true, false, None
+    ));
+    assert!(!provider_journal_record_matches::<u8>(
+        &expected, &foreign, true, true, false, None
+    ));
+    assert!(!provider_journal_record_matches::<u8>(
+        &expected, &expected, true, false, false, None
+    ));
+    assert!(!provider_journal_record_matches(
+        &expected,
+        &expected,
+        true,
+        true,
+        true,
+        Some(&5)
+    ));
+    assert!(provider_journal_record_matches::<u8>(
+        &expected, &expected, true, true, true, None
+    ));
+}
+
+#[test]
+fn provider_post_replay_requires_the_whole_request() {
+    let original = post("digest-a");
+    assert!(provider_post_identity_matches(&original, None));
+    assert!(provider_post_identity_matches(
+        &original,
+        Some(post("digest-a"))
+    ));
+    assert!(!provider_post_identity_matches(
+        &original,
+        Some(post("digest-b"))
+    ));
+    assert!(!provider_post_identity_matches(
+        &original,
+        Some(ProviderPostIdentity {
+            scope: "other-scope",
+            ..post("digest-a")
+        }),
+    ));
+}
+
+fn post_allocation(runtime_generation: u64) -> AllocationIdentity<'static> {
+    AllocationIdentity {
+        sandbox_id: "sbx-a",
+        allocation_id: "sbx-sbx-a",
+        operation_id: "create-a",
+        originating_fence: 6,
+        runtime_generation,
+    }
+}
+
+fn post(request_digest: &str) -> ProviderPostIdentity<'_> {
+    ProviderPostIdentity {
+        allocation: post_allocation(7),
+        scope: "scope-a",
+        namespace: "sandbox-pods",
+        is_claim: true,
+        name: "claim-a",
+        request_digest,
     }
 }
