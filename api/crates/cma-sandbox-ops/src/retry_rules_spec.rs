@@ -1,4 +1,8 @@
 verus! {
+pub open spec fn reported_retry_attempts_rule(attempts: u32, result: u32) -> bool {
+    (attempts == u32::MAX ==> result == u32::MAX)
+        && (attempts < u32::MAX ==> result as int == attempts as int + 1)
+}
 pub open spec fn removal_factor(attempts: u32) -> int {
     if attempts == 0 { 1 } else if attempts == 1 { 2 } else if attempts == 2 { 4 } else if attempts == 3 { 8 } else { 16 }
 }
@@ -120,5 +124,11 @@ pub open spec fn hold_contribution_rule(refers_to_target: bool, owned: bool, eli
 }
 pub open spec fn terminated_diagnostic_rule(panic: bool, result: (bool,bool)) -> bool {
     if panic { result == (true, true) } else { result == (false, false) }
+}
+
+pub open spec fn retry_publication_rule(parked: bool, result: (&str, bool)) -> bool {
+    result.1 == parked
+        && (parked ==> result.0@ == "true"@)
+        && (!parked ==> result.0@ == "false"@)
 }
 }

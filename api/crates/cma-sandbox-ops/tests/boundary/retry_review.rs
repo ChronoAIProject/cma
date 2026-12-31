@@ -9,6 +9,93 @@ use layer2_core::sandbox::work_retry::{WorkRetryClass, WorkRetryFailure};
 use layer2_core::sandbox::{AgentStatus, SandboxStatus};
 
 #[test]
+fn reported_retry_attempts_rule() {
+    use cma_sandbox_ops::work_retry::RetryTelemetry;
+    use layer2_core::sandbox::work_retry::WorkRetryDecision;
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime};
+
+    #[derive(Clone)]
+    struct RecordingWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for RecordingWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writer = RecordingWriter(output.clone());
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || writer.clone())
+        .finish();
+    let mut agent = super::skill_cases::fixture_agent();
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let decision = WorkRetryDecision {
+        delay: Duration::from_secs(30),
+        parked: true,
+    };
+    let ready_at = SystemTime::UNIX_EPOCH;
+    let failure = WorkRetryFailure::Transient;
+    tracing::subscriber::with_default(subscriber, || {
+        let unparked = WorkRetryDecision {
+            parked: false,
+            ..decision
+        };
+        RetryTelemetry::agent(&agent, failure, unparked, ready_at).published();
+        RetryTelemetry::sandbox(&sandbox, failure, unparked, ready_at).published();
+        for (agent_attempts, sandbox_attempts) in [
+            (0, 4_294_967_295),
+            (4_294_967_294, 0),
+            (4_294_967_295, 4_294_967_294),
+        ] {
+            agent.work.attempts = agent_attempts;
+            sandbox.work.attempts = sandbox_attempts;
+            RetryTelemetry::agent(&agent, failure, decision, ready_at).published();
+            RetryTelemetry::sandbox(&sandbox, failure, decision, ready_at).published();
+        }
+    });
+
+    assert_eq!(retry_publication(false), ("false", false));
+    assert_eq!(retry_publication(true), ("true", true));
+    let output = output.lock().unwrap();
+    let observed: Vec<_> = std::str::from_utf8(&output)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let record: serde_json::Value = serde_json::from_str(line).unwrap();
+            let fields = &record["fields"];
+            (
+                fields["worker"].as_str().unwrap().to_owned(),
+                fields["attempts"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        observed
+            .iter()
+            .map(|(worker, attempts)| (worker.as_str(), *attempts))
+            .collect::<Vec<_>>(),
+        [
+            ("agent", 1),
+            ("sandbox", 4_294_967_295),
+            ("agent", 4_294_967_295),
+            ("sandbox", 1),
+            ("agent", 4_294_967_295),
+            ("sandbox", 4_294_967_295),
+        ],
+    );
+}
+
+#[test]
 fn removal_delay_rule() {
     assert_eq!(removal_delay_nanos(10_000_000_000, 4), 160_000_000_000);
     assert_eq!(removal_delay_nanos(30_000_000_000, 0), 30_000_000_000);

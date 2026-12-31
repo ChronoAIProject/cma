@@ -3,6 +3,26 @@ use cma_sandbox_ops::retry_rules::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_reported_retry_attempts_rule(attempts: u32) {
+    let reported = reported_retry_attempts(attempts);
+    assert(attempts == u32::MAX ==> reported == u32::MAX);
+    assert(attempts < u32::MAX ==> reported as int == attempts as int + 1); // checks reported_retry_attempts_rule with retry_review::check_reported_retry_attempts_rule in retry_review::reported_retry_attempts_rule
+    let first = reported_retry_attempts(0);
+    assert(first == 1);
+    let last_increment = reported_retry_attempts(4_294_967_294);
+    assert(last_increment == 4_294_967_295);
+    let capped = reported_retry_attempts(4_294_967_295);
+    assert(capped == 4_294_967_295);
+}
+
+
+pub fn check_retry_publication_rule() {
+    let deferred = retry_publication(false);
+    let parked = retry_publication(true);
+    assert(!deferred.1 && deferred.0@ == "false"@);
+    assert(parked.1 && parked.0@ == "true"@); // checks retry_publication_rule with retry_review::check_retry_publication_rule in retry_review::reported_retry_attempts_rule
+}
+
 pub fn check_removal_delay_rule(base: u128, attempts: u32) {
     let delay = removal_delay_nanos(base, attempts);
     assert(delay >= base);

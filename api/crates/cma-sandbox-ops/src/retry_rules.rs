@@ -5,6 +5,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("retry_rules_spec.rs");
 
+// Rule — Publishing a retry increases the stored attempt count by one, capped at u32::MAX.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reported_retry_attempts_rule(attempts, result)))]
+pub fn reported_retry_attempts(attempts: u32) -> u32 {
+    attempts.saturating_add(1)
+}
+
 // Rule — Deletion delay is the configured base doubled up to four times, capped at five minutes unless the base is already longer.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_delay_rule(base, attempts, result)))]
 pub fn removal_delay_nanos(base: u128, attempts: u32) -> u128 {
@@ -270,4 +276,14 @@ pub fn hold_contribution(refers_to_target: bool, owned: bool, eligible: bool) ->
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminated_diagnostic_rule(panic, result)))]
 pub fn terminated_diagnostic(panic: bool) -> (bool, bool) {
     (panic, panic)
+}
+
+// Rule — A parked retry uses the true label and publishes the additional parking diagnostics.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_publication_rule(parked, result)))]
+pub fn retry_publication(parked: bool) -> (&'static str, bool) {
+    if parked {
+        ("true", true)
+    } else {
+        ("false", false)
+    }
 }

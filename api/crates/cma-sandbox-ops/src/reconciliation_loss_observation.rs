@@ -31,10 +31,10 @@ impl<'a> LossObservation<'a> {
     }
 }
 impl Drop for LossObservation<'_> {
-    // formal: blocked — Emit one elapsed loss observation on Drop | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
+    // formal: blocked — Read the elapsed clock and emit one outcome using the exact telemetry_millis narrowing. | reconciliation_telemetry_cases::records_completed_and_cancelled_phase_samples_once
     fn drop(&mut self) {
         tracing::info!(target: "cma::sandbox::reconciliation::loss_observation", sandbox_id = %self.sandbox, outcome = self.outcome,
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
+            elapsed_ms = crate::reconciliation_telemetry_rules::telemetry_millis(self.started.elapsed().as_nanos()),
             "runtime loss reconciliation outcome");
     }
 }

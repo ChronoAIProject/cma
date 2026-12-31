@@ -56,7 +56,7 @@ pub struct RetryTelemetry {
 }
 
 impl RetryTelemetry {
-    // formal: blocked — Legacy Agent work/status projection, timestamp formatting and saturated attempt count | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Project the legacy Agent work/status and format its clock; reported_retry_attempts proves the count | retry_review::reported_retry_attempts_rule
     pub fn agent(
         agent: &Agent,
         failure: WorkRetryFailure,
@@ -67,14 +67,14 @@ impl RetryTelemetry {
             worker: "agent",
             step: agent.status.as_str(),
             object_id: agent.id.to_string(),
-            attempts: agent.work.attempts.saturating_add(1),
+            attempts: crate::retry_rules::reported_retry_attempts(agent.work.attempts),
             failure,
             parked: decision.parked,
             ready_at: rfc3339_at(ready_at),
         }
     }
 
-    // formal: blocked — Legacy Sandbox work/status projection, timestamp formatting and saturated attempt count | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Project the legacy Sandbox work/status and format its clock; reported_retry_attempts proves the count | retry_review::reported_retry_attempts_rule
     pub fn sandbox(
         sandbox: &Sandbox,
         failure: WorkRetryFailure,
@@ -85,7 +85,7 @@ impl RetryTelemetry {
             worker: "sandbox",
             step: sandbox.status.as_str(),
             object_id: sandbox.id.to_string(),
-            attempts: sandbox.work.attempts.saturating_add(1),
+            attempts: crate::retry_rules::reported_retry_attempts(sandbox.work.attempts),
             failure,
             parked: decision.parked,
             ready_at: rfc3339_at(ready_at),
@@ -93,13 +93,14 @@ impl RetryTelemetry {
     }
 
     /// Call only after the fenced write is known to have committed.
-    // formal: blocked — Metrics and tracing effects conditional on exact parked retry decision | funding_reconciliation::retry_and_failure_diagnostics_keep_public_classes
+    // formal: blocked — Publish retry metrics and the additional diagnostics selected by retry_publication. | retry_review::reported_retry_attempts_rule
     pub fn published(self) {
+        let (parked_label, report_parking) = crate::retry_rules::retry_publication(self.parked);
         metrics::counter!("cma_work_retries_total", "worker" => self.worker,
             "step" => self.step, "failure_class" => self.failure.label(),
-            "parked" => if self.parked { "true" } else { "false" })
+            "parked" => parked_label)
         .increment(1);
-        if self.parked {
+        if report_parking {
             // Claims update updated_at, so do not pretend this is an exact
             // entry/exit count. Durable occupancy is sampled separately.
             metrics::counter!("cma_work_parked_retries_total", "worker" => self.worker,

@@ -2236,6 +2236,8 @@ items = [
     "retry_rules::manual_hold",
     "retry_rules::ownership_detail",
     "retry_rules::removal_delay_nanos",
+    "retry_rules::reported_retry_attempts",
+    "retry_rules::retry_publication",
     "retry_rules::retry_minimum",
     "retry_rules::sandbox_interactive",
     "retry_rules::schedule_outcome",
