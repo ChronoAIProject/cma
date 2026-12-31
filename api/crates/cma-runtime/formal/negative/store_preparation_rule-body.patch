@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths.rs
++++ b/src/ledger_store_paths.rs
+@@ -21,3 +21,3 @@
+     if create {
+-        ("create_store", 1, true)
++        ("create_store", 0, true)
+     } else {

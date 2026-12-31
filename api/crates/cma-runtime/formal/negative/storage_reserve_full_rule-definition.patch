@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths_spec.rs
++++ b/src/ledger_store_paths_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn storage_reserve_full_rule(remaining: u64) -> bool {
+-    remaining == 16_777_216
++    remaining != 16_777_216
+ }

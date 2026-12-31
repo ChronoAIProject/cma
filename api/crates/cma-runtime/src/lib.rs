@@ -16,6 +16,7 @@ pub mod ledger_selection;
 pub mod ledger_format_io_rules;
 pub mod ledger_aborted;
 pub mod ledger_inspection_rules;
+pub mod ledger_store_paths;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;

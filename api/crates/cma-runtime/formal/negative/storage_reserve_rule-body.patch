@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths.rs
++++ b/src/ledger_store_paths.rs
+@@ -39,3 +39,3 @@
+     match blocks.checked_mul(512) {
+-        Some(allocated) if allocated >= RESERVE_BYTES => Some(RESERVE_BYTES),
++        Some(allocated) if allocated > RESERVE_BYTES => Some(RESERVE_BYTES),
+         _ => None,

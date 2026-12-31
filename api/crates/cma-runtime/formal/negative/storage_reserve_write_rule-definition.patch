@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths_spec.rs
++++ b/src/ledger_store_paths_spec.rs
+@@ -23,3 +23,3 @@
+     &&& plan.1 as int * plan.0@.len() == 16_777_216
+-    &&& forall |index: int| 0 <= index < plan.0@.len() ==> #[trigger] plan.0@[index] == 0xa5
++    &&& forall |index: int| 0 <= index < plan.0@.len() ==> #[trigger] plan.0@[index] == 0xa6
+ }

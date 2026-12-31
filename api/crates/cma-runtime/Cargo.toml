@@ -53,6 +53,12 @@ draft = false
 check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
+    "ledger_store_paths",
+    "ledger_store_paths::RESERVE_BYTES",
+    "ledger_store_paths::store_preparation",
+    "ledger_store_paths::storage_reserve",
+    "ledger_store_paths::storage_reserve_is_full",
+    "ledger_store_paths::storage_reserve_writes",
     "ledger_inspection_rules",
     "ledger_inspection_rules::DatabaseStamp",
     "ledger_inspection_rules::DatabaseStamp::length",

@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths.rs
++++ b/src/ledger_store_paths.rs
+@@ -49,3 +49,3 @@
+ pub fn storage_reserve_is_full(remaining: u64) -> bool {
+-    remaining == RESERVE_BYTES
++    remaining != RESERVE_BYTES
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths_spec.rs
++++ b/src/ledger_store_paths_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (plan.2 <==> create)
+-    &&& (create ==> plan.1 == 1 && plan.0@ =~= "create_store"@)
++    &&& (create ==> plan.1 == 0 && plan.0@ =~= "create_store"@)
+     &&& (!create ==> plan.1 == 0 && plan.0@ =~= "open_existing_store"@)

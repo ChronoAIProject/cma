@@ -1,0 +1,7 @@
+--- a/src/ledger_store_paths.rs
++++ b/src/ledger_store_paths.rs
+@@ -57,3 +57,3 @@
+ pub fn storage_reserve_writes() -> ([u8; 64 * 1024], u64) {
+-    ([0xa5; 64 * 1024], RESERVE_BYTES / (64 * 1024))
++    ([0xa6; 64 * 1024], RESERVE_BYTES / (64 * 1024))
+ }

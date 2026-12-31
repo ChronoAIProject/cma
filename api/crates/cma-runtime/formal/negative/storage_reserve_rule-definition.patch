@@ -1,0 +1,10 @@
+--- a/src/ledger_store_paths_spec.rs
++++ b/src/ledger_store_paths_spec.rs
+@@ -11,5 +11,5 @@
+     &&& (reserve == Some(0u64) <==> length == 0)
+-    &&& (reserve == Some(16_777_216u64) <==> length == 16_777_216 && 16_777_216 <= allocated <= u64::MAX)
++    &&& (reserve == Some(16_777_216u64) <==> length == 16_777_216 && 16_777_216 < allocated <= u64::MAX)
+     &&& (reserve.is_none() <==> length != 0
+-        && !(length == 16_777_216 && 16_777_216 <= allocated <= u64::MAX))
++        && !(length == 16_777_216 && 16_777_216 < allocated <= u64::MAX))
+ }

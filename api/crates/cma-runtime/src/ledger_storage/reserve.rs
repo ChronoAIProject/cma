@@ -4,17 +4,22 @@ use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use cma_runtime::ledger_store_paths::{
+    storage_reserve, storage_reserve_is_full, storage_reserve_writes,
+};
+
 use super::{diagnostics, invalid, paths, storage_error};
 use crate::failure::Result;
 
-pub(crate) const BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) use cma_runtime::ledger_store_paths::RESERVE_BYTES as BYTES;
 
+// formal: core — Allocate the original filled reserve in exact chunks and sync it before readback. | ledger_store_paths::storage_reserve_writes
 pub(super) fn prepare(directory: &Path, create: bool) -> Result<()> {
     if create {
         let mut file = paths::open_file(&directory.join("emergency.reserve"), true)?;
         // Writes, unlike set_len(), allocate actual storage on supported filesystems.
-        let block = [0xa5; 64 * 1024];
-        for _ in 0..BYTES / block.len() as u64 {
+        let (block, count) = storage_reserve_writes();
+        for _ in 0..count {
             file.write_all(&block).map_err(|error| {
                 diagnostics::io(
                     "storage.reserve.write",
@@ -48,6 +53,7 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Classify the existing reserve from logical length and allocated physical blocks. | ledger_store_paths::storage_reserve
 pub(crate) fn remaining(directory: &Path) -> Result<u64> {
     let file = paths::open_file(&directory.join("emergency.reserve"), false)?;
     let metadata = file.metadata().map_err(|error| {
@@ -59,17 +65,9 @@ pub(crate) fn remaining(directory: &Path) -> Result<u64> {
             storage_error,
         )
     })?;
-    match metadata.len() {
-        0 => Ok(0),
-        BYTES
-            if metadata
-                .blocks()
-                .checked_mul(512)
-                .is_some_and(|bytes| bytes >= BYTES) =>
-        {
-            Ok(BYTES)
-        }
-        _ => {
+    match storage_reserve(metadata.len(), metadata.blocks()) {
+        Some(remaining) => Ok(remaining),
+        None => {
             tracing::error!(
                 predicate = "storage.reserve.allocation",
                 operation = "inspect_reserve",
@@ -84,8 +82,9 @@ pub(crate) fn remaining(directory: &Path) -> Result<u64> {
     }
 }
 
+// formal: core — Require the classified reserve to be full. | ledger_store_paths::storage_reserve_is_full
 pub(crate) fn require(directory: &Path) -> Result<()> {
-    if remaining(directory)? != BYTES {
+    if !storage_reserve_is_full(remaining(directory)?) {
         return Err(diagnostics::predicate(
             "storage.reserve.exhausted",
             "require_reserve",
@@ -96,6 +95,7 @@ pub(crate) fn require(directory: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Open, truncate and sync the existing reserve in order.
 pub(super) fn release(directory: &Path) -> Result<()> {
     let file = paths::open_file(&directory.join("emergency.reserve"), false)?;
     file.set_len(0).map_err(|error| {

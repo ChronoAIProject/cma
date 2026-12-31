@@ -1914,3 +1914,6 @@ mod ledger_aborted;
 
 #[path = "boundary/ledger_inspection_rules.rs"]
 mod ledger_inspection_rules;
+
+#[path = "boundary/ledger_store_paths.rs"]
+mod ledger_store_paths;

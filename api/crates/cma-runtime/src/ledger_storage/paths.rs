@@ -2,17 +2,19 @@ use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
+use cma_runtime::ledger_format_io_rules::{format_ancestor, writer_lock_size};
+use cma_runtime::ledger_inspection_rules::{closed_inspection_metadata, InspectionMetadataHold};
+use cma_runtime::ledger_publication::publication_entry;
+use cma_runtime::ledger_store_paths::store_preparation;
+
 use crate::failure::Result;
 
 use super::{diagnostics, invalid, storage_error};
 
+// formal: core — Apply the original creation mode and validate private store, writer and file inventory in order. | ledger_store_paths::store_preparation
 pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
-    let operation = if create {
-        "create_store"
-    } else {
-        "open_existing_store"
-    };
-    for ancestor in directory.ancestors().skip(usize::from(create)) {
+    let (operation, skip, create) = store_preparation(create);
+    for ancestor in directory.ancestors().skip(skip) {
         let metadata = std::fs::symlink_metadata(ancestor).map_err(|error| {
             diagnostics::io(
                 "storage.paths.ancestor_metadata",
@@ -22,7 +24,7 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
                 storage_error,
             )
         })?;
-        if !metadata.is_dir() {
+        if format_ancestor(metadata.is_dir(), ancestor).is_none() {
             return Err(diagnostics::metadata(
                 "storage.paths.ancestor_directory",
                 operation,
@@ -65,25 +67,31 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
             storage_error,
         )
     })?;
-    for (valid, predicate) in [
-        (metadata.is_dir(), "storage.paths.directory_type"),
-        (metadata.mode() & 0o077 == 0, "storage.paths.private_mode"),
-        (
-            metadata.uid() == unsafe { libc::geteuid() },
-            "storage.paths.effective_owner",
-        ),
-    ] {
-        if !valid {
-            return Err(diagnostics::metadata(
-                predicate,
-                operation,
-                "store_directory",
-                &metadata,
-            ));
-        }
+    if let Some(refusal) = closed_inspection_metadata(
+        0,
+        metadata.is_dir(),
+        metadata.is_file(),
+        metadata.nlink(),
+        metadata.mode(),
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+    ) {
+        let predicate = match refusal {
+            InspectionMetadataHold::Directory
+            | InspectionMetadataHold::File
+            | InspectionMetadataHold::LinkCount => "storage.paths.directory_type",
+            InspectionMetadataHold::Mode => "storage.paths.private_mode",
+            InspectionMetadataHold::Owner => "storage.paths.effective_owner",
+        };
+        return Err(diagnostics::metadata(
+            predicate,
+            operation,
+            "store_directory",
+            &metadata,
+        ));
     }
     let lock = open_file(&directory.join("writer.lock"), create)?;
-    if lock
+    let lock_length = lock
         .metadata()
         .map_err(|error| {
             diagnostics::io(
@@ -94,9 +102,8 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
                 storage_error,
             )
         })?
-        .len()
-        != 0
-    {
+        .len();
+    if !writer_lock_size(lock_length) {
         return Err(diagnostics::predicate(
             "storage.paths.lock_empty",
             operation,
@@ -162,9 +169,14 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
                 storage_error,
             )
         })?;
-        if !matches!(
-            entry.file_name().to_str(),
-            Some("writer.lock" | "ledger.sqlite3" | "ledger.sqlite3-journal" | "emergency.reserve")
+        if !publication_entry(
+            entry.file_name().as_encoded_bytes(),
+            &[
+                "writer.lock",
+                "ledger.sqlite3",
+                "ledger.sqlite3-journal",
+                "emergency.reserve",
+            ],
         ) {
             return Err(diagnostics::predicate(
                 "storage.paths.unknown_entry",
@@ -178,6 +190,7 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<File> {
     Ok(lock)
 }
 
+// formal: no decision — Construct the existing held-writer response.
 fn writer_held() -> crate::failure::RuntimeError {
     crate::failure::RuntimeError::rejected(
         "mutation_ledger_writer_held",
@@ -185,6 +198,7 @@ fn writer_held() -> crate::failure::RuntimeError {
     )
 }
 
+// formal: no decision — Map the observed TryLockError category to the original diagnostic and common response.
 fn lock_error(
     error: std::fs::TryLockError,
     operation: &'static str,
@@ -206,6 +220,7 @@ fn lock_error(
     }
 }
 
+// formal: core — Apply private singly linked file admission to the opened descriptor. | ledger_inspection_rules::closed_inspection_metadata
 pub(super) fn open_file(path: &Path, create: bool) -> Result<File> {
     let operation = if create {
         "exclusive_create"
@@ -238,18 +253,24 @@ pub(super) fn open_file(path: &Path, create: bool) -> Result<File> {
             storage_error,
         )
     })?;
-    for (valid, predicate) in [
-        (metadata.is_file(), "storage.file.regular_file"),
-        (metadata.nlink() == 1, "storage.file.single_link"),
-        (metadata.mode() & 0o077 == 0, "storage.file.private_mode"),
-        (
-            metadata.uid() == unsafe { libc::geteuid() },
-            "storage.file.effective_owner",
-        ),
-    ] {
-        if !valid {
-            return Err(diagnostics::metadata(predicate, operation, role, &metadata));
-        }
+    if let Some(refusal) = closed_inspection_metadata(
+        1,
+        metadata.is_dir(),
+        metadata.is_file(),
+        metadata.nlink(),
+        metadata.mode(),
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+    ) {
+        let predicate = match refusal {
+            InspectionMetadataHold::Directory | InspectionMetadataHold::File => {
+                "storage.file.regular_file"
+            }
+            InspectionMetadataHold::LinkCount => "storage.file.single_link",
+            InspectionMetadataHold::Mode => "storage.file.private_mode",
+            InspectionMetadataHold::Owner => "storage.file.effective_owner",
+        };
+        return Err(diagnostics::metadata(predicate, operation, role, &metadata));
     }
     Ok(file)
 }
