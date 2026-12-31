@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/routing/rules_spec.rs
++++ b/src/agent_log_segments/reads/routing/rules_spec.rs
+@@ -27,3 +27,3 @@
+             proof == Some(selected) && count > 0 && next <= end
+-                && start == next && stop == end && proof_start == active_start,
++                && start == next && stop == end,
+         ActiveScan::Full { start, end: stop } =>
