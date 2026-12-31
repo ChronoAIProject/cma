@@ -9,6 +9,7 @@ import subprocess
 from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
 from audit import CLAIM, OPEN, require
+from refusals import Refusal, collect
 
 
 @dataclass(frozen=True)
@@ -22,20 +23,34 @@ class Assertion:
     owner: str = ""
 
 
-def assertions(source):
+def assertions(source, *, refusals=None):
     """Read the assertion registration from its exact source line."""
     if isinstance(source, Path):
         if not source.exists():
             return {}
         result = {}
+        rejected = set()
         for path in sorted(source.rglob("*.rs")) if source.is_dir() else [source]:
-            for key, entry in assertions(path.read_text()).items():
-                require(key not in result, "PROOF-CLIENT", "duplicate assertion " + key)
+            first = len(refusals) if refusals is not None else 0
+            entries = assertions(path.read_text(), refusals=refusals)
+            if refusals is not None:
+                for error in refusals[first:]:
+                    if key := error.fields.get("control"):
+                        rejected.add(key)
+                        result.pop(key, None)
+            for key, entry in entries.items():
+                if key in result or key in rejected:
+                    if refusals is None:
+                        raise Refusal("PROOF-CLIENT", "duplicate assertion " + key)
+                    refusals.append(Refusal("PROOF-CLIENT", "duplicate assertion " + key))
+                    result.pop(key, None)
+                    rejected.add(key)
+                    continue
                 relative = path.relative_to(source) if source.is_dir() else Path(path.name)
                 result[key] = Assertion(entry.predicate, entry.client, entry.line,
                                         entry.test, relative.as_posix(), entry.scope, entry.owner)
         return result
-    result = {}
+    result, rejected = {}, set()
     pattern = (r"// checks ([\w:]+)(?: as ([\w-]+))? with ([\w:]+) in ([\w:-]+)"
                r"(?: (closure|definition) of (.+))?$")
     for line, text in enumerate(source.splitlines(), 1):
@@ -43,15 +58,22 @@ def assertions(source):
         if mark:
             predicate, key, client, test, scope, owner = mark.groups()
             key = key or predicate
-            require(text.strip().startswith("assert(") and text.count("assert(") == 1 and key not in result,
-                    "PROOF-CLIENT", "ambiguous assertion " + key)
+            if (not text.strip().startswith("assert(") or text.count("assert(") != 1
+                    or key in result or key in rejected):
+                if refusals is None:
+                    raise Refusal("PROOF-CLIENT", "ambiguous assertion " + key)
+                refusals.append(Refusal("PROOF-CLIENT", "ambiguous assertion " + key, control=key))
+                result.pop(key, None)
+                rejected.add(key)
+                continue
             result[key] = Assertion(predicate, client, line, test, scope=scope or "function", owner=owner or "")
         elif "// checks " in text:
-            require(False, "PROOF-CLIENT", f"invalid assertion registration on line {line}")
+            with collect(refusals):
+                require(False, "PROOF-CLIENT", f"invalid assertion registration on line {line}")
     return result
 
 
-def groups(rows, claims):
+def groups(rows, claims, *, refusals=None):
     controls = defaultdict(list)
     for row in rows:
         if row["status"] in ("proved", CLAIM, OPEN):
@@ -61,9 +83,10 @@ def groups(rows, claims):
         if claim.scope == "function":
             continue
         owner = by_name.get(claim.owner)
-        require(owner and owner["status"] in ("proved", CLAIM), "PROOF-CLIENT",
-                "missing proved owner for " + key)
-        controls[key].append(dict(owner, predicate=claim.predicate, client=claim.client, control=key))
+        with collect(refusals):
+            require(owner and owner["status"] in ("proved", CLAIM), "PROOF-CLIENT",
+                    "missing proved owner for " + key)
+            controls[key].append(dict(owner, predicate=claim.predicate, client=claim.client, control=key))
     return controls
 
 
@@ -116,68 +139,84 @@ def mutate(path, text, rel, ranges):
     return changed
 
 
-def prepare(crate, rows, inventory):
-    src = crate / "src"
+def prepare(crate, rows, inventory, *, refusals=None, claims=None):
     directory = crate / "formal"
-    claims = assertions(directory / "client")
-    controls = groups(rows, claims)
-    require(controls.keys() == claims.keys(), "PROOF-CLIENT", "client assertion set mismatch")
+    if claims is None:
+        claims = assertions(directory / "client", refusals=refusals)
+    controls = groups(rows, claims, refusals=refusals)
+    with collect(refusals):
+        missing = sorted(controls.keys() ^ claims.keys())
+        detail = f": {missing}" if refusals is not None and missing else ""
+        require(not missing, "PROOF-CLIENT", "client assertion set mismatch" + detail)
+    controls = {key: group for key, group in controls.items() if key in claims}
     registered = {f"{key}-{kind}.patch" for key in controls
                   for kind in (("definition",) if claims[key].scope == "definition" else ("body", "definition"))}
     opened = {r["control"] + ".patch" for r in rows if r["status"] == OPEN}
     for name, files in [("negative", registered), ("open", opened)]:
         found = {str(p.relative_to(directory / name)) for p in (directory / name).rglob("*.patch")}
-        require(files == found, "PROOF-CONTROLS", f"{name} control set mismatch: {sorted(files ^ found)}")
+        with collect(refusals):
+            require(files == found, "PROOF-CONTROLS", f"{name} control set mismatch: {sorted(files ^ found)}")
     patches = {}
     for key, group in controls.items():
-        claim = claims[key]
-        predicate, selector = claim.predicate, claim.client
-        require(all((r["predicate"], r["client"]) == (predicate, selector) for r in group),
-                "PROOF-CLIENT", "wrong assertion for " + key)
-        require(predicate in inventory.specs, "PROOF-CLAIM", "missing spec " + predicate)
-        definition = inventory.specs[predicate]
-        spec, first, last = definition.file, definition.body+1, definition.end-1
-        if definition.body == definition.end:
-            first = last = definition.body
-        kinds = [("definition", spec, {(first, last)}, {(f"src/{claim.file}", claim.line)})]
-        if claim.scope != "definition":
-            bodies = set()
-            attrs = set()
-            rel = group[0]["file"]
-            body = (src / rel).read_text()
-            lines = body.splitlines()
-            for row in group:
-                require(row["file"] == rel, "PROOF-CONTROLS", "ambiguous control " + key)
-                fn = inventory.functions[row["function"]]
-                start, end, attribute = fn.start, fn.end, fn.line
-                if claim.scope == "closure":
-                    require(predicate in fn.nested, "PROOF-NEG-SPAN", "missing compiled closure " + key)
-                    attribute, first, last = fn.nested[predicate]
-                    bodies.add((first, last))
-                else:
-                    first, last = fn.body+1, end-1
-                    if fn.body == end:
-                        first = last = fn.body
-                    bodies.add((first, last))
-                attrs.add((f"src/{rel}", attribute))
-                if row["status"] == OPEN:
-                    require(len(group) == 1, "PROOF-CONTROLS", "ambiguous open statement " + key)
-                    patch = directory / "open" / (key + ".patch")
-                    modified = mutate(patch, body, rel, {(start, start-1)})
-                    added = modified.splitlines()[start-1:start-1+len(modified.splitlines())-len(lines)]
-                    require(len(added) in (1, 2) and "ensures " in added[0] and predicate + "(" in added[0]
-                            and all("impl_method_marker" in line for line in added[1:]),
-                            "PROOF-CLAIM", "wrong open proof " + key)
-                    patches[key, "open"] = (rel, modified, {(f"src/{rel}", start)})
-            kinds.append(("body", rel, bodies, attrs))
-        for kind, filename, ranges, sites in kinds:
-            patch = directory / "negative" / f"{key}-{kind}.patch"
-            original = (src / filename).read_text()
-            modified = mutate(patch, original, filename, ranges)
-            require("verus_spec" not in "".join(line[1:] for line in patch.read_text().splitlines()
-                                                 if line.startswith(("+", "-"))), "PROOF-NEG-SPAN", "edited statement " + key)
-            patches[key, kind] = (filename, modified, sites)
+        with collect(refusals):
+            kinds = control_spans(crate, directory, inventory, key, group, claims[key], patches)
+            for kind, filename, ranges, sites in kinds:
+                with collect(refusals):
+                    patch = directory / "negative" / f"{key}-{kind}.patch"
+                    if refusals is not None:
+                        require(patch.is_file() and not patch.is_symlink(), "PROOF-CONTROLS",
+                                f"unusable control patch {patch.name}")
+                    original = (crate / "src" / filename).read_text()
+                    modified = mutate(patch, original, filename, ranges)
+                    require("verus_spec" not in "".join(line[1:] for line in patch.read_text().splitlines()
+                                                         if line.startswith(("+", "-"))), "PROOF-NEG-SPAN", "edited statement " + key)
+                    patches[key, kind] = (filename, modified, sites)
     return controls, patches, claims
+
+
+def control_spans(crate, directory, inventory, key, group, claim, patches):
+    src = crate / "src"
+    predicate, selector = claim.predicate, claim.client
+    require(all((r["predicate"], r["client"]) == (predicate, selector) for r in group),
+            "PROOF-CLIENT", "wrong assertion for " + key)
+    require(predicate in inventory.specs, "PROOF-CLAIM", "missing spec " + predicate)
+    definition = inventory.specs[predicate]
+    spec, first, last = definition.file, definition.body+1, definition.end-1
+    if definition.body == definition.end:
+        first = last = definition.body
+    kinds = [("definition", spec, {(first, last)}, {(f"src/{claim.file}", claim.line)})]
+    if claim.scope != "definition":
+        bodies = set()
+        attrs = set()
+        rel = group[0]["file"]
+        body = (src / rel).read_text()
+        lines = body.splitlines()
+        for row in group:
+            require(row["file"] == rel, "PROOF-CONTROLS", "ambiguous control " + key)
+            fn = inventory.functions[row["function"]]
+            start, end, attribute = fn.start, fn.end, fn.line
+            if claim.scope == "closure":
+                require(predicate in fn.nested, "PROOF-NEG-SPAN", "missing compiled closure " + key)
+                attribute, first, last = fn.nested[predicate]
+                bodies.add((first, last))
+            else:
+                first, last = fn.body+1, end-1
+                if fn.body == end:
+                    first = last = fn.body
+                bodies.add((first, last))
+            attrs.add((f"src/{rel}", attribute))
+            if row["status"] == OPEN:
+                require(len(group) == 1, "PROOF-CONTROLS", "ambiguous open statement " + key)
+                patch = directory / "open" / (key + ".patch")
+                require(patch.is_file(), "PROOF-CONTROLS", f"missing open control {patch.name}")
+                modified = mutate(patch, body, rel, {(start, start-1)})
+                added = modified.splitlines()[start-1:start-1+len(modified.splitlines())-len(lines)]
+                require(len(added) in (1, 2) and "ensures " in added[0] and predicate + "(" in added[0]
+                        and all("impl_method_marker" in line for line in added[1:]),
+                        "PROOF-CLAIM", "wrong open proof " + key)
+                patches[key, "open"] = (rel, modified, {(f"src/{rel}", start)})
+        kinds.append(("body", rel, bodies, attrs))
+    return kinds
 
 
 def witness(crate, work, target, key, changed):
