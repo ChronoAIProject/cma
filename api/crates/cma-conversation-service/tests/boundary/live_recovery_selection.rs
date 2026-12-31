@@ -253,3 +253,25 @@ fn attachment_demand_prunes_at_the_original_threshold() {
     assert!(prune_attachment_demand(1025));
     assert!(prune_attachment_demand(usize::MAX));
 }
+
+#[test]
+fn durable_recovery_requires_a_newer_and_exact_fence() {
+    use cma_conversation_service::live_recovery_selection::durable_recovery_fence;
+    assert!(durable_recovery_fence(4, 5, None));
+    assert!(durable_recovery_fence(4, 5, Some(5)));
+    assert!(!durable_recovery_fence(5, 5, Some(5)));
+    assert!(!durable_recovery_fence(4, 6, Some(5)));
+    assert!(!durable_recovery_fence(u64::MAX, u64::MAX, None));
+}
+
+#[test]
+fn retirement_prefers_the_exact_published_receipt() {
+    use cma_conversation_service::live_recovery_selection::{
+        retirement_action, ConnectionEnd::*, RetirementAction::*,
+    };
+    assert_eq!(retirement_action(true, true, true, Recorder), FenceRecorder);
+    assert_eq!(retirement_action(true, false, true, ReconnectRequest), FenceReconnect);
+    assert_eq!(retirement_action(true, true, false, Recorder), RemovePublished);
+    assert_eq!(retirement_action(false, true, true, Recorder), RemoveStaged);
+    assert_eq!(retirement_action(false, false, true, ReconnectRequest), Keep);
+}

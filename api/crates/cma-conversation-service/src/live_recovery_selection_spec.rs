@@ -170,4 +170,22 @@ pub open spec fn prune_attachment_demand_rule(requested: usize, prune: bool) -> 
     !prune <==> requested < 1024
 }
 
+pub open spec fn durable_recovery_fence_rule(
+    retired: u64, durable: u64, expected: Option<u64>, allowed: bool,
+) -> bool {
+    allowed <==> retired < durable && (expected is None || expected == Some(durable))
+}
+
+pub open spec fn retirement_action_rule(
+    published: bool, staged: bool, current: bool, source: ConnectionEnd, action: RetirementAction,
+) -> bool {
+    match action {
+        RetirementAction::Keep => !published && !staged,
+        RetirementAction::RemoveStaged => !published && staged,
+        RetirementAction::RemovePublished => published && !current,
+        RetirementAction::FenceRecorder => published && current && source is Recorder,
+        RetirementAction::FenceReconnect => published && current && source is ReconnectRequest,
+    }
+}
+
 }

@@ -3,7 +3,7 @@ use cma_conversation_service::live_recovery_selection::{
     published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
-    prune_attachment_demand, retained_recovery_candidate, staged_publication_ready,
+    durable_recovery_fence, prune_attachment_demand, retained_recovery_candidate, retirement_action, staged_publication_ready,
     unresolved_receiver, ConnectionEnd, ReceiverObservation, RecoveryCandidateFields,
     RegistryWatermarkOrder,
 };
@@ -250,6 +250,30 @@ pub fn check_prune_attachment_demand(count: usize) {
     assert(!below && above);
     let prune = prune_attachment_demand(count);
     assert(!prune <==> count < 1024);
+}
+
+pub fn check_durable_recovery_fence(retired: u64, durable: u64, expected: Option<u64>) {
+    let unpinned = durable_recovery_fence(4, 5, None);
+    assert(unpinned); // checks durable_recovery_fence_rule with check_durable_recovery_fence in live_recovery_selection::durable_recovery_requires_a_newer_and_exact_fence
+    let equal = durable_recovery_fence(5, 5, Some(5));
+    let different = durable_recovery_fence(4, 6, Some(5));
+    let exact = durable_recovery_fence(4, 5, Some(5));
+    assert(!equal && !different && exact);
+    let allowed = durable_recovery_fence(retired, durable, expected);
+    assert(allowed ==> retired < durable);
+    assert((allowed && expected is Some) ==> expected == Some(durable));
+}
+
+pub fn check_retirement_action(published: bool, staged: bool, current: bool, source: ConnectionEnd) {
+    let recorder = retirement_action(true, true, true, ConnectionEnd::Recorder);
+    assert(recorder is FenceRecorder); // checks retirement_action_rule with check_retirement_action in live_recovery_selection::retirement_prefers_the_exact_published_receipt
+    let reconnect = retirement_action(true, false, true, ConnectionEnd::ReconnectRequest);
+    let stale = retirement_action(true, true, false, ConnectionEnd::Recorder);
+    let opening = retirement_action(false, true, true, ConnectionEnd::Recorder);
+    let missing = retirement_action(false, false, true, ConnectionEnd::ReconnectRequest);
+    assert(reconnect is FenceReconnect && stale is RemovePublished && opening is RemoveStaged && missing is Keep);
+    let selected = retirement_action(published, staged, current, source);
+    assert((selected is FenceRecorder || selected is FenceReconnect) <==> published && current);
 }
 
 }

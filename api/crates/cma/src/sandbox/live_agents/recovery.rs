@@ -17,11 +17,12 @@ use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 #[path = "recovery/missing_port.rs"]
 mod missing;
 
-use cma_conversation_service::missing_recovery::MissingRecovery;
 use cma_conversation_service::live_recovery_selection::{
-    live_recovery_attachment, live_recovery_watermark, prune_attachment_demand, reconnect_source,
-    reconnect_target_matches, AttachmentIdentity, AttachmentSlot, ConnectionEnd,
+    durable_recovery_fence, live_recovery_attachment, live_recovery_watermark,
+    prune_attachment_demand, reconnect_source, reconnect_target_matches, retirement_action,
+    AttachmentIdentity, AttachmentSlot, ConnectionEnd, RetirementAction,
 };
+use cma_conversation_service::missing_recovery::MissingRecovery;
 use cma_conversation_service::scheduler_pickup::queue_backoff_pending;
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -236,12 +237,17 @@ impl DurableAgentConnectionLossHandler {
             let Some(candidate) = AgentConnectionRecoveryCandidate::from_agent(&current) else {
                 return;
             };
-            if candidate.conversation_id != attachment.conversation_id
-                || candidate.runtime_generation != attachment.runtime_generation
-                || current.work.next_fence <= attachment.authority_fence
+            if !reconnect_target_matches(
+                (&attachment.conversation_id, attachment.runtime_generation),
+                (&candidate.conversation_id, candidate.runtime_generation),
+            )
                 // A newer lifecycle claim owns recovery once the previously
                 // held work completes.
-                || next_fence.is_some_and(|expected| current.work.next_fence != expected)
+                || !durable_recovery_fence(
+                    attachment.authority_fence,
+                    current.work.next_fence,
+                    next_fence,
+                )
             {
                 return;
             }
@@ -375,7 +381,8 @@ impl LiveAgentRegistry {
                         AttachmentSlot::Staged { activated: entry.input.activation.is_some() },
                     )
                 });
-                if opening {
+                if retirement_action(false, opening, false, source) == RetirementAction::RemoveStaged
+                {
                     super::fence_authority(
                         &mut state,
                         &attachment.agent_id,
@@ -392,23 +399,26 @@ impl LiveAgentRegistry {
             let owns_current_authority = live_recovery_watermark(
                 attachment.runtime_generation, attachment.authority_fence, watermark,
             );
-            if owns_current_authority {
-                match source {
-                    ConnectionEnd::Recorder => {
-                        super::authority::fence_lost_recording(&mut state, &attachment);
-                    }
-                    ConnectionEnd::ReconnectRequest => {
-                        super::fence_authority(
-                            &mut state,
-                            &attachment.agent_id,
-                            attachment.runtime_generation,
-                            attachment.authority_fence,
-                        );
-                    }
+            let action = retirement_action(true, false, owns_current_authority, source);
+            match action {
+                RetirementAction::FenceRecorder => {
+                    super::authority::fence_lost_recording(&mut state, &attachment);
+                }
+                RetirementAction::FenceReconnect => {
+                    super::fence_authority(
+                        &mut state,
+                        &attachment.agent_id,
+                        attachment.runtime_generation,
+                        attachment.authority_fence,
+                    );
+                }
+                RetirementAction::RemovePublished => {}
+                RetirementAction::Keep | RetirementAction::RemoveStaged => {
+                    unreachable!("published observation always retires the published entry")
                 }
             }
             state.entries.remove(&attachment.agent_id);
-            owns_current_authority
+            matches!(action, RetirementAction::FenceRecorder | RetirementAction::FenceReconnect)
                 .then(|| self.loss_handler.get().cloned())
                 .flatten()
         };

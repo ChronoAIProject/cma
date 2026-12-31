@@ -314,3 +314,43 @@ const DEMAND_PRUNE_THRESHOLD: usize = 1024;
 pub fn prune_attachment_demand(requested: usize) -> bool {
     requested >= DEMAND_PRUNE_THRESHOLD
 }
+
+// Rule — A durable recovery needs a strictly newer fence and any explicitly expected fence must match.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures durable_recovery_fence_rule(retired, durable, expected, allowed)))]
+pub fn durable_recovery_fence(retired: u64, durable: u64, expected: Option<u64>) -> bool {
+    durable > retired && (expected.is_none() || expected == Some(durable))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetirementAction {
+    Keep,
+    RemoveStaged,
+    RemovePublished,
+    FenceRecorder,
+    FenceReconnect,
+}
+
+// Rule — An exact published receipt wins over staging and only its current authority can fence and notify.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures retirement_action_rule(published, staged, current, source, action)))]
+pub fn retirement_action(
+    published: bool,
+    staged: bool,
+    current: bool,
+    source: ConnectionEnd,
+) -> RetirementAction {
+    if published {
+        if current {
+            match source {
+                ConnectionEnd::Recorder => RetirementAction::FenceRecorder,
+                ConnectionEnd::ReconnectRequest => RetirementAction::FenceReconnect,
+            }
+        } else {
+            RetirementAction::RemovePublished
+        }
+    } else if staged {
+        RetirementAction::RemoveStaged
+    } else {
+        RetirementAction::Keep
+    }
+}

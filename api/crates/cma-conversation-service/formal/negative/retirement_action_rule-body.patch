@@ -1,0 +1,5 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -345,1 +345,1 @@
+-                ConnectionEnd::Recorder => RetirementAction::FenceRecorder,
++                ConnectionEnd::Recorder => RetirementAction::FenceReconnect,
