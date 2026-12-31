@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{fixtures::*, AgentV2State};
 use crate::responses::v2::controls::fixtures as controls;
 use async_trait::async_trait;
