@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -230,3 +230,3 @@
+ pub fn inventory_scan_origin_is_present(home: Option<&str>, generation: u64) -> bool {
+-    home.is_some() && generation != 0
++    home.is_some()
+ }

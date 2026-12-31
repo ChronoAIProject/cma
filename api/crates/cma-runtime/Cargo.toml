@@ -168,6 +168,18 @@ items = [
     "ledger_import_inventory::inventory_record_name",
     "ledger_import_inventory::canonical_journal_name",
     "ledger_import_inventory::inventory_generation_directory",
+    "ledger_import_inventory::InventoryWriterEntry",
+    "ledger_import_inventory::InventoryWriterEntry::Current",
+    "ledger_import_inventory::InventoryWriterEntry::Temporary",
+    "ledger_import_inventory::InventoryWriterEntry::Unsupported",
+    "ledger_import_inventory::InventoryWriterEntry::Ignore",
+    "ledger_import_inventory::inventory_lookup",
+    "ledger_import_inventory::inventory_root_identity_matches",
+    "ledger_import_inventory::inventory_archive_stamp_matches",
+    "ledger_import_inventory::inventory_scan_origin_is_present",
+    "ledger_import_inventory::inventory_foreign_ledger_format",
+    "ledger_import_inventory::inventory_generation_child",
+    "ledger_import_inventory::inventory_writer_entry",
 ]
 
 [[package.metadata.cma.does]]

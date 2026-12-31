@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -238,3 +238,3 @@
+ pub fn inventory_foreign_ledger_format(name: &[u8]) -> bool {
+-    bytes_at(name, b"mutation-ledger-v2", 0) || bytes_at(name, b".mutation-ledger-v2", 0)
++    bytes_at(name, b"mutation-ledger-v2", 0)
+ }

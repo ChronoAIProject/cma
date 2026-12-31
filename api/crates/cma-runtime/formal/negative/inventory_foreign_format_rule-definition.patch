@@ -1,0 +1,6 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -126,3 +126,2 @@
+     refused <==> matches_at(name, b"mutation-ledger-v2"@, 0)
+-        || matches_at(name, b".mutation-ledger-v2"@, 0)
+ }

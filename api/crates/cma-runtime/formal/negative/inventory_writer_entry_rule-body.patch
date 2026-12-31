@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -271,3 +271,3 @@
+     {
+-        InventoryWriterEntry::Unsupported
++        InventoryWriterEntry::Ignore
+     } else {

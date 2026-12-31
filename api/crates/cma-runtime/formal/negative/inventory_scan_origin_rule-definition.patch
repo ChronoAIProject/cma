@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -121,3 +121,3 @@
+ ) -> bool {
+-    accepted <==> home.is_some() && 0 < generation
++    accepted <==> home.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -246,3 +246,3 @@
+ pub fn inventory_generation_child(name: &[u8]) -> bool {
+-    exact_bytes(name, b"mutation-authority") || exact_bytes(name, b"runtime-mutations")
++    exact_bytes(name, b"mutation-authority")
+ }

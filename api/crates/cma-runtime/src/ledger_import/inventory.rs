@@ -3,15 +3,19 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::io::{Directory, Identity};
-use super::{changed, invalid, Budget, Limits};
+use super::{Budget, Limits, changed, invalid};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
+use cma_runtime::enforcement::exact_bytes;
 pub(crate) use cma_runtime::ledger_import_inventory::InventoryKind as Kind;
 use cma_runtime::ledger_import_inventory::{
-    GenerationDirectory, InventoryName, inventory_generation_directory, inventory_metadata_row_fits,
-    inventory_record_limit, inventory_record_name, inventory_temporary_name,
+    GenerationDirectory, InventoryName, InventoryWriterEntry, inventory_archive_stamp_matches,
+    inventory_foreign_ledger_format, inventory_generation_child, inventory_generation_directory,
+    inventory_lookup, inventory_metadata_row_fits, inventory_record_limit, inventory_record_name,
+    inventory_root_identity_matches, inventory_scan_origin_is_present, inventory_writer_entry,
 };
+use cma_runtime::ledger_import_io::import_file_identity_matches;
 
 // formal: core — Select the byte limit for the original record kind. | ledger_import_inventory::inventory_record_limit
 fn record_maximum(kind: Kind) -> u64 {
@@ -123,31 +127,40 @@ impl Inventory {
         })
     }
 
+    // formal: core — Resolve the pinned entry and root before reading and comparing the retained record. | ledger_import_inventory::inventory_lookup
     pub(super) fn read(&self, index: usize, budget: &mut Budget) -> Result<Vec<u8>> {
-        let entry = self.entries.get(index).ok_or_else(invalid)?;
-        let root = self.roots.get(entry.directory).ok_or_else(invalid)?;
+        let entry = inventory_lookup(&self.entries, index).ok_or_else(invalid)?;
+        let root = inventory_lookup(&self.roots, entry.directory).ok_or_else(invalid)?;
         if let Some((path, expected)) = &self.archive {
             let directory = Directory::open(path)?;
-            if directory.identity()? != *expected {
+            if !import_file_identity_matches(expected, &directory.identity()?) {
                 return Err(changed());
             }
-            let (identity, bytes) =
-                directory.read(&format!("{index:08}.record"), record_maximum(root.kind), budget)?;
-            if !identity.sealed_file()
-                || identity.bytes != entry.identity.bytes
-                || crate::command::hex(&Sha256::digest(&bytes)) != entry.sha256
+            let (identity, bytes) = directory.read(
+                &format!("{index:08}.record"),
+                record_maximum(root.kind),
+                budget,
+            )?;
+            if !inventory_archive_stamp_matches(&identity, entry.identity.bytes)
+                || !exact_bytes(
+                    crate::command::hex(&Sha256::digest(&bytes)).as_bytes(),
+                    entry.sha256.as_bytes(),
+                )
             {
                 return Err(changed());
             }
             return Ok(bytes);
         }
         let directory = Directory::open(&root.path)?;
-        if Some(directory.identity()?) != root.identity {
+        if !inventory_root_identity_matches(root.identity.as_ref(), &directory.identity()?) {
             return Err(changed());
         }
         let (identity, bytes) = directory.read(&entry.name, record_maximum(root.kind), budget)?;
-        if identity != entry.identity
-            || crate::command::hex(&Sha256::digest(&bytes)) != entry.sha256
+        if !import_file_identity_matches(&entry.identity, &identity)
+            || !exact_bytes(
+                crate::command::hex(&Sha256::digest(&bytes)).as_bytes(),
+                entry.sha256.as_bytes(),
+            )
         {
             return Err(changed());
         }
@@ -174,7 +187,7 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
     budget.check()?;
     let initial_entries = budget.entries;
     let initial_bytes = budget.bytes;
-    if config.home_identity.is_none() || config.generation == 0 {
+    if !inventory_scan_origin_is_present(config.home_identity.as_deref(), config.generation) {
         return Err(invalid());
     }
     let home = Directory::open(&config.home)?.identity()?;
@@ -203,7 +216,7 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
             }
             GenerationDirectory::Invalid => return Err(invalid()),
         }
-        if name.starts_with("mutation-ledger-v2") || name.starts_with(".mutation-ledger-v2") {
+        if inventory_foreign_ledger_format(name.as_bytes()) {
             return Err(invalid());
         }
     }
@@ -214,7 +227,7 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
             let children = directory.names(budget)?;
             if children
                 .iter()
-                .any(|name| name != "mutation-authority" && name != "runtime-mutations")
+                .any(|name| !inventory_generation_child(name.as_bytes()))
             {
                 return Err(invalid());
             }
@@ -251,30 +264,26 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
         scope: 0,
     });
     for name in &names {
-        if name == "workspace-removal-writer-v1.json"
-            || name == "workspace-removal-writer-v1.lock"
-            || temporary(name, ".workspace-removal-writer-", 128)
-        {
-            result.file(
-                &state,
-                root,
-                name,
-                Kind::Ownership,
-                name.ends_with(".tmp"),
-                budget,
-            )?;
-        }
-        // The separate repair protocol has additional authority not represented
-        // by the V1 mutation store. Refuse to omit it from a purported inventory.
-        if name == "workspace-prepare-recovery" || name == "workspace-removal-current-v1" {
-            return Err(invalid());
-        }
+        let temporary = match inventory_writer_entry(name.as_bytes()) {
+            InventoryWriterEntry::Current => false,
+            InventoryWriterEntry::Temporary => true,
+            // The separate repair protocol has authority not represented by this inventory.
+            InventoryWriterEntry::Unsupported => return Err(invalid()),
+            InventoryWriterEntry::Ignore => continue,
+        };
+        result.file(&state, root, name, Kind::Ownership, temporary, budget)?;
     }
-    if state.identity()? != state_before
-        || transfer.identity()? != transfer_before
-        || Directory::open(&config.state_root)?.identity()? != state_before
-        || Directory::open(&config.checkpoint_root)?.identity()? != transfer_before
-        || Directory::open(&config.home)?.identity()? != home
+    if !import_file_identity_matches(&state_before, &state.identity()?)
+        || !import_file_identity_matches(&transfer_before, &transfer.identity()?)
+        || !import_file_identity_matches(
+            &state_before,
+            &Directory::open(&config.state_root)?.identity()?,
+        )
+        || !import_file_identity_matches(
+            &transfer_before,
+            &Directory::open(&config.checkpoint_root)?.identity()?,
+        )
+        || !import_file_identity_matches(&home, &Directory::open(&config.home)?.identity()?)
     {
         return Err(changed());
     }
@@ -314,6 +323,7 @@ pub(super) fn scan_with_budget(config: &RuntimeConfig, budget: &mut Budget) -> R
 }
 
 impl Inventory {
+    // formal: core — Preserve the original directory observation after reading its classified entries. | ledger_import_inventory::inventory_root_identity_matches
     fn collect(
         &mut self,
         parent: &Directory,
@@ -338,7 +348,7 @@ impl Inventory {
                 let temporary = classify(&name, kind)?;
                 self.file(&directory, index, &name, kind, temporary, budget)?;
             }
-            if Some(directory.identity()?) != identity {
+            if !inventory_root_identity_matches(identity.as_ref(), &directory.identity()?) {
                 return Err(changed());
             }
         }
@@ -373,9 +383,4 @@ pub(crate) fn classify(name: &str, kind: Kind) -> Result<bool> {
         InventoryName::Temporary => Ok(true),
         InventoryName::Invalid => Err(invalid()),
     }
-}
-
-// formal: core — Classify the raw UTF-8 bytes using the original prefix and limit. | ledger_import_inventory::inventory_temporary_name
-fn temporary(name: &str, prefix: &str, bound: usize) -> bool {
-    inventory_temporary_name(name.as_bytes(), prefix.as_bytes(), bound)
 }

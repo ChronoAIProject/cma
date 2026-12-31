@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -210,3 +210,3 @@
+         Some(expected) => crate::ledger_import_io::import_file_identity_matches(expected, observed),
+-        None => false,
++        None => true,
+     }

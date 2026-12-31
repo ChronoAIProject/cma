@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -102,3 +102,3 @@
+     &&& (row.is_none() <==> index >= rows.len())
+-    &&& (row.is_some() ==> *row.unwrap() == rows[index as int])
++    &&& (row.is_some() ==> *row.unwrap() == rows[0])
+ }

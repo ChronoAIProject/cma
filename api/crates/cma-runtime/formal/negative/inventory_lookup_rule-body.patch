@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -194,3 +194,3 @@
+     if index < rows.len() {
+-        Some(&rows[index])
++        Some(&rows[0])
+     } else {

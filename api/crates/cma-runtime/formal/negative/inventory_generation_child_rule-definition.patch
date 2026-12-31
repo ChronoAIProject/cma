@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -130,3 +130,3 @@
+ pub open spec fn inventory_generation_child_rule(name: Seq<u8>, allowed: bool) -> bool {
+-    allowed <==> same_bytes(name, b"mutation-authority"@) || same_bytes(name, b"runtime-mutations"@)
++    allowed <==> same_bytes(name, b"mutation-authority"@)
+ }

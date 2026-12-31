@@ -1,0 +1,9 @@
+--- a/src/ledger_import_inventory_spec.rs
++++ b/src/ledger_import_inventory_spec.rs
+@@ -141,4 +141,4 @@
+     &&& (entry is Temporary <==> !current && temporary)
+-    &&& (entry is Unsupported <==> !current && !temporary && unsupported)
+-    &&& (entry is Ignore <==> !current && !temporary && !unsupported)
++    &&& (entry is Unsupported <==> false)
++    &&& (entry is Ignore <==> !current && !temporary)
+ }

@@ -185,3 +185,92 @@ pub fn inventory_generation_directory(name: &[u8], current: u64) -> GenerationDi
         _ => GenerationDirectory::Invalid,
     }
 }
+
+// Rule — The index must name the original row before it can supply a path or a root.
+#[cfg_attr(verus_keep_ghost, verus_spec(row =>
+    ensures inventory_lookup_rule(rows@, index, row),
+))]
+pub fn inventory_lookup<T>(rows: &[T], index: usize) -> Option<&T> {
+    if index < rows.len() {
+        Some(&rows[index])
+    } else {
+        None
+    }
+}
+
+// Rule — An observed directory matches an inventory root only when all its recorded fields match.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures inventory_root_identity_rule(expected, observed, accepted),
+))]
+pub fn inventory_root_identity_matches(
+    expected: Option<&crate::ledger_import_io::Identity>,
+    observed: &crate::ledger_import_io::Identity,
+) -> bool {
+    match expected {
+        Some(expected) => crate::ledger_import_io::import_file_identity_matches(expected, observed),
+        None => false,
+    }
+}
+
+// Rule — An archived copy must be sealed and have the original record length.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures inventory_archive_stamp_rule(observed, expected_size, accepted),
+))]
+pub fn inventory_archive_stamp_matches(
+    observed: &crate::ledger_import_io::Identity,
+    expected_size: u64,
+) -> bool {
+    observed.sealed_file() && observed.bytes == expected_size
+}
+
+// Rule — The first physical scan needs an observed home identity and a positive generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures inventory_scan_origin_rule(home, generation, accepted),
+))]
+pub fn inventory_scan_origin_is_present(home: Option<&str>, generation: u64) -> bool {
+    home.is_some() && generation != 0
+}
+
+// Rule — A legacy inventory may not ignore active or staged v2 ledger state.
+#[cfg_attr(verus_keep_ghost, verus_spec(refused =>
+    ensures inventory_foreign_format_rule(name@, refused),
+))]
+pub fn inventory_foreign_ledger_format(name: &[u8]) -> bool {
+    bytes_at(name, b"mutation-ledger-v2", 0) || bytes_at(name, b".mutation-ledger-v2", 0)
+}
+
+// Rule — A retained process scope accepts only mutation authority and mutation journals.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures inventory_generation_child_rule(name@, allowed),
+))]
+pub fn inventory_generation_child(name: &[u8]) -> bool {
+    exact_bytes(name, b"mutation-authority") || exact_bytes(name, b"runtime-mutations")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InventoryWriterEntry {
+    Current,
+    Temporary,
+    Unsupported,
+    Ignore,
+}
+
+// Rule — Keep the original removal writer evidence and refuse the separate repair protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(entry =>
+    ensures inventory_writer_entry_rule(name@, entry),
+))]
+pub fn inventory_writer_entry(name: &[u8]) -> InventoryWriterEntry {
+    if exact_bytes(name, b"workspace-removal-writer-v1.json")
+        || exact_bytes(name, b"workspace-removal-writer-v1.lock")
+    {
+        InventoryWriterEntry::Current
+    } else if inventory_temporary_name(name, b".workspace-removal-writer-", 128) {
+        InventoryWriterEntry::Temporary
+    } else if exact_bytes(name, b"workspace-prepare-recovery")
+        || exact_bytes(name, b"workspace-removal-current-v1")
+    {
+        InventoryWriterEntry::Unsupported
+    } else {
+        InventoryWriterEntry::Ignore
+    }
+}

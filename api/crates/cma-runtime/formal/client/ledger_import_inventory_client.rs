@@ -5,6 +5,12 @@ use cma_runtime::ledger_import_inventory::{
     inventory_record_limit, inventory_record_name, inventory_temporary_name,
     GenerationDirectory, InventoryKind, InventoryName,
 };
+use cma_runtime::ledger_import_inventory::{
+    inventory_archive_stamp_matches, inventory_foreign_ledger_format,
+    inventory_generation_child, inventory_lookup, inventory_root_identity_matches,
+    inventory_scan_origin_is_present, inventory_writer_entry,
+};
+use cma_runtime::ledger_import_io::Identity;
 use vstd::prelude::*;
 
 verus! {
@@ -134,6 +140,102 @@ pub fn check_generation() {
     let padded = inventory_generation_directory(padded_name, 1);
     let plus = inventory_generation_directory(plus_name, 1);
     assert(padded is Invalid && plus is Invalid);
+}
+
+
+pub fn check_inventory_lookup() {
+    let rows = [17u64, 29, 43];
+    let pinned = inventory_lookup(&rows, 1);
+    let absent = inventory_lookup(&rows, 3);
+    assert(pinned.is_some() && *pinned.unwrap() == 29 && absent.is_none()); // checks inventory_lookup_rule with ledger_import_inventory_client::check_inventory_lookup in ledger_import_inventory::lookup_requires_the_exact_retained_row
+}
+
+pub fn check_inventory_root_identity() {
+    let root = Identity { device: 1, inode: 2, bytes: 3, mode: 0o100400, links: 1, modified: (5, 6), changed: (7, 8) };
+    let altered = Identity { device: 1, inode: 9, bytes: 3, mode: 0o100400, links: 1, modified: (5, 6), changed: (7, 8) };
+    let exact = inventory_root_identity_matches(Some(&root), &root);
+    let replaced = inventory_root_identity_matches(Some(&root), &altered);
+    let absent = inventory_root_identity_matches(None, &root);
+    assert(exact && !replaced && !absent); // checks inventory_root_identity_rule with ledger_import_inventory_client::check_inventory_root_identity in ledger_import_inventory::scan_root_requires_a_present_exact_identity
+}
+
+pub fn check_archive_stamp() {
+    assert(0o100400u32 & 0o777 == 0o400 && 0o100600u32 & 0o777 != 0o400) by (bit_vector);
+    let root = Identity { device: 1, inode: 2, bytes: 3, mode: 0o100400, links: 1, modified: (5, 6), changed: (7, 8) };
+    let writable = Identity { device: 1, inode: 2, bytes: 3, mode: 0o100600, links: 1, modified: (5, 6), changed: (7, 8) };
+    let exact = inventory_archive_stamp_matches(&root, 3);
+    let shortened = inventory_archive_stamp_matches(&root, 4);
+    let open = inventory_archive_stamp_matches(&writable, 3);
+    assert(exact && !shortened && !open); // checks inventory_archive_stamp_rule with ledger_import_inventory_client::check_archive_stamp in ledger_import_inventory::archive_stamp_binds_the_size_and_sealed_permissions
+}
+
+pub fn check_scan_origin() {
+    let valid = inventory_scan_origin_is_present(Some("home"), 1);
+    let absent = inventory_scan_origin_is_present(None, 1);
+    let invalid = inventory_scan_origin_is_present(Some("home"), 0);
+    assert(valid && !absent && !invalid); // checks inventory_scan_origin_rule with ledger_import_inventory_client::check_scan_origin in ledger_import_inventory::origin_requires_both_home_and_nonzero_generation
+}
+
+pub fn check_foreign_format() {
+    proof {
+        reveal_byteslit(b"mutation-ledger-v2.current");
+        reveal_byteslit(b".mutation-ledger-v2.tmp");
+        reveal_byteslit(b"mutable");
+        reveal_byteslit(b"mutation-ledger-v2");
+        reveal_byteslit(b".mutation-ledger-v2");
+    }
+    let active: &[u8] = b"mutation-ledger-v2.current";
+    let staged: &[u8] = b".mutation-ledger-v2.tmp";
+    let unrelated: &[u8] = b"mutable";
+    assert(matches_at(active@, b"mutation-ledger-v2"@, 0));
+    assert(matches_at(staged@, b".mutation-ledger-v2"@, 0));
+    assert(unrelated@.len() == 7);
+    let current = inventory_foreign_ledger_format(active);
+    let temporary = inventory_foreign_ledger_format(staged);
+    let accepted = inventory_foreign_ledger_format(unrelated);
+    assert(current && temporary && !accepted); // checks inventory_foreign_format_rule with ledger_import_inventory_client::check_foreign_format in ledger_import_inventory::scan_refuses_active_and_staged_v2_names
+}
+
+pub fn check_generation_child() {
+    let authority: &[u8] = b"mutation-authority";
+    let journals: &[u8] = b"runtime-mutations";
+    let other: &[u8] = b"unrelated";
+    assert(same_bytes(authority@, b"mutation-authority"@));
+    assert(same_bytes(journals@, b"runtime-mutations"@));
+    assert(other@.len() == 9);
+    let first = inventory_generation_child(authority);
+    let second = inventory_generation_child(journals);
+    let refused = inventory_generation_child(other);
+    assert(first && second && !refused); // checks inventory_generation_child_rule with ledger_import_inventory_client::check_generation_child in ledger_import_inventory::historical_roots_allow_only_original_child_directories
+}
+
+pub fn check_writer_entry() {
+    proof {
+        reveal_byteslit(b"workspace-removal-writer-v1.lock");
+        reveal_byteslit(b"workspace-removal-current-v1");
+        reveal_byteslit(b".workspace-removal-writer-1.tmp");
+        reveal_byteslit(b".workspace-removal-writer-");
+        reveal_byteslit(b".tmp");
+    }
+    let lock: &[u8] = b"workspace-removal-writer-v1.lock";
+    let repair: &[u8] = b"workspace-removal-current-v1";
+    let staged: &[u8] = b".workspace-removal-writer-1.tmp";
+    assert(same_bytes(lock@, b"workspace-removal-writer-v1.lock"@));
+    assert(same_bytes(repair@, b"workspace-removal-current-v1"@));
+    assert(repair@.len() == 28 && repair@[0] == b'w');
+    assert(!matches_at(repair@, b".workspace-removal-writer-"@, 0)) by {
+        if matches_at(repair@, b".workspace-removal-writer-"@, 0) {
+            assert(repair@[0int + 0int] == b".workspace-removal-writer-"@[0]);
+        }
+    };
+    assert(staged@.len() == 31);
+    assert(matches_at(staged@, b".workspace-removal-writer-"@, 0));
+    assert(matches_at(staged@, b".tmp"@, 27));
+    assert forall|i: int| 0 <= i < staged@.len() implies inventory_name_byte(#[trigger] staged@[i]) by {}
+    let current = inventory_writer_entry(lock);
+    let held = inventory_writer_entry(repair);
+    let temporary = inventory_writer_entry(staged);
+    assert(current is Current && held is Unsupported && temporary is Temporary); // checks inventory_writer_entry_rule with ledger_import_inventory_client::check_writer_entry in ledger_import_inventory::writer_evidence_does_not_accept_the_separate_repair_protocol
 }
 
 }

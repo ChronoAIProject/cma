@@ -1,0 +1,7 @@
+--- a/src/ledger_import_inventory.rs
++++ b/src/ledger_import_inventory.rs
+@@ -222,3 +222,3 @@
+ ) -> bool {
+-    observed.sealed_file() && observed.bytes == expected_size
++    observed.sealed_file()
+ }

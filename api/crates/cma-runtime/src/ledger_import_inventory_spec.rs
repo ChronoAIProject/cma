@@ -1,5 +1,7 @@
 use crate::enforcement::{lowercase_hex, matches_at, same_bytes};
 
+use crate::ledger_import_io::{Identity, import_sealed_mode_rule};
+
 verus! {
 
 pub open spec fn inventory_record_limit_rule(
@@ -91,6 +93,54 @@ pub open spec fn inventory_generation_rule(
     &&& (directory is Invalid <==> prefix && !admitted)
     &&& (directory is Generation <==> prefix && admitted)
     &&& (directory is Generation ==> directory == GenerationDirectory::Generation(value as u64))
+}
+
+
+pub open spec fn inventory_lookup_rule<T>(
+    rows: Seq<T>, index: usize, row: Option<&T>,
+) -> bool {
+    &&& (row.is_none() <==> index >= rows.len())
+    &&& (row.is_some() ==> *row.unwrap() == rows[index as int])
+}
+
+pub open spec fn inventory_root_identity_rule(
+    expected: Option<&Identity>, observed: &Identity, accepted: bool,
+) -> bool {
+    accepted <==> expected.is_some() && *expected.unwrap() == *observed
+}
+
+pub open spec fn inventory_archive_stamp_rule(
+    observed: &Identity, expected_size: u64, accepted: bool,
+) -> bool {
+    accepted <==> observed.bytes == expected_size
+        && import_sealed_mode_rule(observed.links, observed.mode, true)
+}
+
+pub open spec fn inventory_scan_origin_rule(
+    home: Option<&str>, generation: u64, accepted: bool,
+) -> bool {
+    accepted <==> home.is_some() && 0 < generation
+}
+
+pub open spec fn inventory_foreign_format_rule(name: Seq<u8>, refused: bool) -> bool {
+    refused <==> matches_at(name, b"mutation-ledger-v2"@, 0)
+        || matches_at(name, b".mutation-ledger-v2"@, 0)
+}
+
+pub open spec fn inventory_generation_child_rule(name: Seq<u8>, allowed: bool) -> bool {
+    allowed <==> same_bytes(name, b"mutation-authority"@) || same_bytes(name, b"runtime-mutations"@)
+}
+
+pub open spec fn inventory_writer_entry_rule(name: Seq<u8>, entry: InventoryWriterEntry) -> bool {
+    let current = same_bytes(name, b"workspace-removal-writer-v1.json"@)
+        || same_bytes(name, b"workspace-removal-writer-v1.lock"@);
+    let temporary = inventory_temporary_rule(name, b".workspace-removal-writer-"@, 128, true);
+    let unsupported = same_bytes(name, b"workspace-prepare-recovery"@)
+        || same_bytes(name, b"workspace-removal-current-v1"@);
+    &&& (entry is Current <==> current)
+    &&& (entry is Temporary <==> !current && temporary)
+    &&& (entry is Unsupported <==> !current && !temporary && unsupported)
+    &&& (entry is Ignore <==> !current && !temporary && !unsupported)
 }
 
 }
