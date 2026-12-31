@@ -129,6 +129,40 @@ fn admission_rules_bind_the_origin_and_the_sandbox() {
         );
     }
 
+    assert_eq!(kind_of(false, false, false), AdmissionKind::Manual);
+    assert_eq!(kind_of(true, false, false), AdmissionKind::Profile);
+    assert_eq!(kind_of(false, true, false), AdmissionKind::Trigger);
+    assert_eq!(kind_of(false, false, true), AdmissionKind::Lifecycle);
+    for (catalogue, origin, published, next) in [
+        (false, AdmissionKind::Trigger, None, ProfileCheck::Accepted),
+        (
+            true,
+            AdmissionKind::Trigger,
+            None,
+            ProfileCheck::RequireFrozen,
+        ),
+        (
+            true,
+            AdmissionKind::Manual,
+            None,
+            ProfileCheck::ReadPublished,
+        ),
+        (
+            true,
+            AdmissionKind::Manual,
+            Some(true),
+            ProfileCheck::Accepted,
+        ),
+        (
+            true,
+            AdmissionKind::Manual,
+            Some(false),
+            ProfileCheck::RequireFrozen,
+        ),
+    ] {
+        assert_eq!(profile_check(catalogue, origin, published), next);
+    }
+
     assert!(name_is_free(None));
     assert!(!name_is_free(Some(())));
     for (live, maximum, refusal) in [
@@ -143,25 +177,37 @@ fn admission_rules_bind_the_origin_and_the_sandbox() {
         assert_eq!(workspace_limit_refusal(live, maximum), refusal);
     }
     for (kind, cause) in [
-        (AdmissionKind::Manual, CreationCause::Workspace),
-        (AdmissionKind::Lifecycle, CreationCause::Workspace),
-        (AdmissionKind::Trigger, CreationCause::Trigger),
+        (AdmissionKind::Manual, "workspace"),
+        (AdmissionKind::Lifecycle, "workspace"),
+        (AdmissionKind::Trigger, "trigger"),
     ] {
-        let paused = parent_effect(kind, SandboxStatus::Paused);
+        let paused = parent_effect(kind, SandboxStatus::Paused, "trigger", "workspace");
         assert_eq!(paused, ParentEffect::Revive(cause));
         for status in [SandboxStatus::Active, SandboxStatus::Reviving] {
-            let running = parent_effect(kind, status);
+            let running = parent_effect(kind, status, "trigger", "workspace");
             assert_eq!(running, ParentEffect::RecordActivity(cause));
         }
     }
     for status in [SandboxStatus::Paused, SandboxStatus::Provisioning] {
-        let effect = parent_effect(AdmissionKind::Profile, status);
+        let effect = parent_effect(AdmissionKind::Profile, status, "trigger", "workspace");
         assert_eq!(effect, ParentEffect::Keep);
     }
 }
 
+/// A reserved Workspace whose two Profiles are the same or not.
+fn reserved_as(id: &str, same: bool) -> Option<ReservedWorkspace<'_, u8>> {
+    Some(ReservedWorkspace {
+        id,
+        stored: &1,
+        requested: if same { &1 } else { &2 },
+    })
+}
+
 #[test]
 fn an_admission_is_repeated_and_found_again_only_when_it_is_the_same() {
+    assert!(stored_workspace_is_exact(Some(&1), &1, u8::eq));
+    assert!(!stored_workspace_is_exact(Some(&2), &1, u8::eq));
+    assert!(!stored_workspace_is_exact(None, &1, u8::eq));
     let stored = AdmittedIdentity {
         id: "wks_a",
         owner: "owner",
@@ -171,17 +217,24 @@ fn an_admission_is_repeated_and_found_again_only_when_it_is_the_same() {
         name: "project",
         path: "/home/cma/project",
     };
-    assert!(admission_is_repeated(stored, stored, None));
-    assert!(admission_is_repeated(stored, stored, Some(("wks_a", true))));
-    assert!(!admission_is_repeated(
+    assert!(admission_is_repeated(stored, stored, None, u8::eq));
+    assert!(admission_is_repeated(
         stored,
         stored,
-        Some(("wks_a", false))
+        reserved_as("wks_a", true),
+        u8::eq
     ));
     assert!(!admission_is_repeated(
         stored,
         stored,
-        Some(("wks_b", true))
+        reserved_as("wks_a", false),
+        u8::eq
+    ));
+    assert!(!admission_is_repeated(
+        stored,
+        stored,
+        reserved_as("wks_b", true),
+        u8::eq
     ));
     for other in [
         AdmittedIdentity {
@@ -201,7 +254,10 @@ fn an_admission_is_repeated_and_found_again_only_when_it_is_the_same() {
             ..stored
         },
     ] {
-        assert!(!admission_is_repeated(other, stored, None), "{other:?}");
+        assert!(
+            !admission_is_repeated(other, stored, None, u8::eq),
+            "{other:?}"
+        );
     }
     // The ID, the name and the path count only for a reserved Workspace.
     for (other, reserved) in [
@@ -227,8 +283,11 @@ fn an_admission_is_repeated_and_found_again_only_when_it_is_the_same() {
             false,
         ),
     ] {
-        assert!(admission_is_repeated(other, stored, None), "{other:?}");
-        let again = admission_is_repeated(other, stored, Some(("wks_a", true)));
+        assert!(
+            admission_is_repeated(other, stored, None, u8::eq),
+            "{other:?}"
+        );
+        let again = admission_is_repeated(other, stored, reserved_as("wks_a", true), u8::eq);
         assert_eq!(again, reserved, "{other:?}");
     }
 

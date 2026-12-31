@@ -9,7 +9,7 @@ pub open spec fn recovery_custody_rule(custody: RecoveryCustody<'_>, open: bool)
         &&& custody.status is Failed
         &&& custody.ready_at is None
         &&& custody.work_fence is None
-        &&& custody.operation is Absent
+        &&& (custody.operation is Missing || custody.operation is Null)
     }
 }
 
@@ -29,4 +29,17 @@ pub open spec fn recovery_slot_rule(reserved: Option<u64>, maximum: u64, availab
     }
 }
 
+pub open spec fn stored_field_rule(null: Option<bool>, field: StoredField) -> bool {
+    &&& (field is Missing <==> null is None)
+    &&& (field is Stored <==> null == Some(false))
+}
+
+pub open spec fn recovery_count_rule(removed_at: StoredField, counted: bool) -> bool {
+    !counted <==> removed_at is Missing || removed_at is Null
+}
+
+pub open spec fn recovery_failure_rule(failure: RecoveryFailure, conflicts: bool) -> bool {
+    conflicts <==> failure == RecoveryFailure::ParentLock { not_ready: true }
+        || failure == RecoveryFailure::Replacement { duplicate_key: true }
+}
 }

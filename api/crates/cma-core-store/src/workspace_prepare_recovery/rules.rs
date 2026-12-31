@@ -7,12 +7,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-/// One field of a stored row. A missing field and an explicit null are both absent.
+/// One field of a stored row.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoredField {
-    Absent,
-    Present,
+    Missing,
+    Null,
+    Stored,
 }
 
 /// What the row and the record of a Workspace hold before it is prepared again.
@@ -39,7 +40,7 @@ pub fn recovery_can_start(custody: RecoveryCustody<'_>) -> bool {
     matches!(custody.status, WorkspaceStatus::Failed)
         && custody.ready_at.is_none()
         && custody.work_fence.is_none()
-        && matches!(custody.operation, StoredField::Absent)
+        && !matches!(custody.operation, StoredField::Stored)
 }
 
 // Rule — A failure of the discarded class counts only together with the lease that was discarded.
@@ -61,5 +62,38 @@ pub fn slot_is_available(reserved: Option<u64>, maximum: u64) -> bool {
     match reserved {
         Some(reserved) => reserved < maximum,
         None => true,
+    }
+}
+
+// Rule — Every value except null is stored. `null` is absent for a missing field.
+#[cfg_attr(verus_keep_ghost, verus_spec(field => ensures stored_field_rule(null, field)))]
+pub fn stored_field(null: Option<bool>) -> StoredField {
+    match null {
+        None => StoredField::Missing,
+        Some(true) => StoredField::Null,
+        Some(false) => StoredField::Stored,
+    }
+}
+
+// Rule — Only a Workspace with a stored removal gave up its slot, so only then the slots are counted.
+#[cfg_attr(verus_keep_ghost, verus_spec(counted => ensures recovery_count_rule(removed_at, counted)))]
+pub fn slots_are_counted(removed_at: StoredField) -> bool {
+    matches!(removed_at, StoredField::Stored)
+}
+
+/// A failed step of the recovery transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecoveryFailure {
+    ParentLock { not_ready: bool },
+    Replacement { duplicate_key: bool },
+}
+
+// Rule — A parent that is not ready and a duplicate key are recovery conflicts. Every other failure is reported as it is.
+#[cfg_attr(verus_keep_ghost, verus_spec(conflicts => ensures recovery_failure_rule(failure, conflicts)))]
+pub fn failure_is_conflict(failure: RecoveryFailure) -> bool {
+    match failure {
+        RecoveryFailure::ParentLock { not_ready } => not_ready,
+        RecoveryFailure::Replacement { duplicate_key } => duplicate_key,
     }
 }

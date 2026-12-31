@@ -26,10 +26,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     admission_is_committed, admission_is_fresh, admission_is_repeated, earlier_admission,
-    insert_failure, name_is_free, origin_belongs_to_operation, parent_effect,
-    published_profile_is_read, workspace_limit_refusal, AdmissionKind, AdmittedIdentity,
-    CreationCause, EarlierAdmission, InsertFailure, LifecycleOrigin, ParentEffect,
-    SubmittedWorkspace,
+    insert_failure, kind_of, name_is_free, origin_belongs_to_operation, parent_effect,
+    profile_check, stored_workspace_is_exact, workspace_limit_refusal, AdmissionKind,
+    AdmittedIdentity, EarlierAdmission, InsertFailure, LifecycleOrigin, ParentEffect, ProfileCheck,
+    ReservedWorkspace, SubmittedWorkspace,
 };
 
 /// A new Workspace with everything that its transaction wrote, or the one of an earlier admission.
@@ -116,7 +116,7 @@ pub trait AdmissionPort: RecoveryPort {
     ) -> BoxFuture<'a, Result<Option<SandboxEvent>, SandboxStoreError>>;
 }
 
-// formal: core — Admit the Workspace in the transaction of its caller, in the original order of checks. | MongoDB session, Workspace and Sandbox aggregates | The aggregates decide which Sandbox accepts a Workspace, its lineage and its Profile slot. The port compares the binding, the claim, the Profile, the budget and the prepared Workspace. Also decided by workspace_admission::rules::admission_is_repeated, workspace_admission::rules::origin_belongs_to_operation, workspace_admission::rules::published_profile_is_read, workspace_admission::rules::name_is_free, workspace_admission::rules::workspace_limit_refusal, workspace_admission::rules::parent_effect, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_admission::rules::earlier_admission
+// formal: core — Admit the Workspace in the transaction of its caller, in the original order of checks. | MongoDB session, Workspace and Sandbox aggregates | The aggregates decide which Sandbox accepts a Workspace, its lineage and its Profile slot. The port compares the binding, the claim, the Profile, the budget and the prepared Workspace. Also decided by workspace_admission::rules::admission_is_repeated, workspace_admission::rules::origin_belongs_to_operation, workspace_admission::rules::profile_check, workspace_admission::rules::name_is_free, workspace_admission::rules::workspace_limit_refusal, workspace_admission::rules::parent_effect, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_admission::rules::earlier_admission
 pub async fn apply_admission<P: AdmissionPort>(
     store: &CoreStore,
     port: &P,
@@ -183,13 +183,16 @@ pub async fn apply_admission<P: AdmissionPort>(
     };
     if let Some(document) = earlier {
         let existing = read_workspace(&document).map_err(ApplyError::Domain)?;
-        let reserved = cold_workspace_id
-            .as_ref()
-            .map(|id| (id.as_str(), existing.profile == candidate.profile));
+        let reserved = cold_workspace_id.as_ref().map(|id| ReservedWorkspace {
+            id: id.as_str(),
+            stored: &existing.profile,
+            requested: &candidate.profile,
+        });
         return if admission_is_repeated(
             admitted_identity(&existing),
             admitted_identity(candidate),
             reserved,
+            PartialEq::eq,
         ) {
             Ok(AdmissionReceipt::Existing(existing))
         } else {
@@ -199,7 +202,7 @@ pub async fn apply_admission<P: AdmissionPort>(
         };
     }
     if let Some((operation, token)) = lifecycle {
-        if !origin_belongs_to_operation(lifecycle_origin(candidate, &sandbox), operation) {
+        if !origin_belongs(candidate, &sandbox, operation) {
             return Err(ApplyError::Domain(
                 SandboxStoreError::WorkspaceOriginConflict,
             ));
@@ -213,10 +216,12 @@ pub async fn apply_admission<P: AdmissionPort>(
             )));
         }
     }
-    if catalogue
-        && !(published_profile_is_read(origin)
-            && port.profile_is_published(candidate, session).await?)
-    {
+    let mut profile = profile_check(catalogue, origin, None);
+    if matches!(profile, ProfileCheck::ReadPublished) {
+        let published = port.profile_is_published(candidate, session).await?;
+        profile = profile_check(catalogue, origin, Some(published));
+    }
+    if matches!(profile, ProfileCheck::RequireFrozen) {
         port.require_frozen_profile(candidate, &sandbox, session)
             .await?;
     }
@@ -249,17 +254,19 @@ pub async fn apply_admission<P: AdmissionPort>(
         .await?
         .unwrap_or_else(|| candidate.clone());
     let candidate = &prepared;
-    let revival_event = match parent_effect(kind, sandbox.status) {
+    let effect = parent_effect(
+        kind,
+        sandbox.status,
+        SandboxReviveCause::TriggerLaunch,
+        SandboxReviveCause::WorkspaceCreation,
+    );
+    let revival_event = match effect {
         ParentEffect::Keep => None,
-        ParentEffect::Revive(cause) => {
-            let cause = revive_cause(cause);
-            Some(Box::new(
-                port.revive_parent(&sandbox, &sandbox_row, admission, cause, session)
-                    .await?,
-            ))
-        }
+        ParentEffect::Revive(cause) => Some(Box::new(
+            port.revive_parent(&sandbox, &sandbox_row, admission, cause, session)
+                .await?,
+        )),
         ParentEffect::RecordActivity(cause) => {
-            let cause = revive_cause(cause);
             let mut next = sandbox.clone();
             next.record_creation_admission(cause, admission.event_at.clone(), None)
                 .map_err(|error| {
@@ -363,32 +370,26 @@ pub fn validate_fresh(
     Ok(())
 }
 
-// formal: core — Name the origin of a Workspace without its payload. | Domain enum | One value for each of the four origins. | workspace_admission::rules::admission_is_fresh
+// formal: core — Name the origin of a Workspace without its payload. | Domain enum | List every origin, so that a new one does not compile until it has a kind. | workspace_admission::rules::kind_of
 fn origin_kind(origin: &WorkspaceOrigin) -> AdmissionKind {
-    match origin {
-        WorkspaceOrigin::Manual => AdmissionKind::Manual,
-        WorkspaceOrigin::SandboxProfile { .. } => AdmissionKind::Profile,
-        WorkspaceOrigin::Trigger { .. } => AdmissionKind::Trigger,
-        WorkspaceOrigin::Lifecycle { .. } => AdmissionKind::Lifecycle,
-    }
+    let (profile, trigger, lifecycle) = match origin {
+        WorkspaceOrigin::Manual => (false, false, false),
+        WorkspaceOrigin::SandboxProfile { .. } => (true, false, false),
+        WorkspaceOrigin::Trigger { .. } => (false, true, false),
+        WorkspaceOrigin::Lifecycle { .. } => (false, false, true),
+    };
+    kind_of(profile, trigger, lifecycle)
 }
 
-// formal: core — Name the kind of an admission. | Domain enum | One value for each of the four kinds. | workspace_admission::rules::admission_is_fresh
+// formal: core — Name the kind of an admission. | Domain enum | List every kind, so that a new one does not compile until it is named here. | workspace_admission::rules::kind_of
 fn admission_kind(kind: WorkspaceAdmissionKind) -> AdmissionKind {
-    match kind {
-        WorkspaceAdmissionKind::Manual => AdmissionKind::Manual,
-        WorkspaceAdmissionKind::SandboxProfile => AdmissionKind::Profile,
-        WorkspaceAdmissionKind::Trigger => AdmissionKind::Trigger,
-        WorkspaceAdmissionKind::Lifecycle => AdmissionKind::Lifecycle,
-    }
-}
-
-// formal: core — Name the revive cause that the Sandbox records. | Domain enum | One value for each of the two causes. | workspace_admission::rules::parent_effect
-fn revive_cause(cause: CreationCause) -> SandboxReviveCause {
-    match cause {
-        CreationCause::Trigger => SandboxReviveCause::TriggerLaunch,
-        CreationCause::Workspace => SandboxReviveCause::WorkspaceCreation,
-    }
+    let (profile, trigger, lifecycle) = match kind {
+        WorkspaceAdmissionKind::Manual => (false, false, false),
+        WorkspaceAdmissionKind::SandboxProfile => (true, false, false),
+        WorkspaceAdmissionKind::Trigger => (false, true, false),
+        WorkspaceAdmissionKind::Lifecycle => (false, false, true),
+    };
+    kind_of(profile, trigger, lifecycle)
 }
 
 // formal: core — Select an earlier Workspace of this Sandbox by its stored origin columns. | BSON Document | The columns are the ones of workspaces::origin_columns, which gives every origin its name and its own identity. | workspaces::rules::origin_name
@@ -410,17 +411,18 @@ fn origin_filter(candidate: &Workspace) -> Document {
     filter
 }
 
-// formal: core — Read the operation, the Profile index and the creator of the Sandbox. | Domain enum | Each value comes only from the origin that has it. | workspace_admission::rules::origin_belongs_to_operation
-fn lifecycle_origin<'a>(candidate: &'a Workspace, sandbox: &'a Sandbox) -> LifecycleOrigin<'a> {
+// formal: core — Compare a claimed operation with the origins of the Workspace and of its Sandbox. | Domain enum | Pass the operation, the Profile index and the creator of the Sandbox. | workspace_admission::rules::origin_belongs_to_operation
+fn origin_belongs(candidate: &Workspace, sandbox: &Sandbox, operation: &str) -> bool {
     let columns = origin_columns(&candidate.origin);
-    LifecycleOrigin {
+    let origin = LifecycleOrigin {
         operation: columns.operation,
         profile_index: columns.index,
         sandbox_operation: match &sandbox.origin {
             SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
             _ => None,
         },
-    }
+    };
+    origin_belongs_to_operation(origin, operation)
 }
 
 // formal: no decision — Borrow the seven compared fields.
@@ -445,7 +447,7 @@ fn classify_insert(error: mongodb::error::Error) -> ApplyError {
     }
 }
 
-// formal: core — Find the Workspace and the events of an admission after an unknown commit. | MongoDB driver | The event of the Workspace is read only when the Workspace is there. The equality of the aggregate compares the row. | workspace_admission::rules::admission_is_committed
+// formal: core — Find the Workspace and the events of an admission after an unknown commit. | MongoDB driver | The event of the Workspace is read only when the exact Workspace is there. Also decided by workspace_admission::rules::stored_workspace_is_exact. | workspace_admission::rules::admission_is_committed
 pub async fn reconcile_admission<P: AdmissionPort>(
     store: &CoreStore,
     port: &P,
@@ -474,7 +476,7 @@ pub async fn reconcile_admission<P: AdmissionPort>(
     }
 }
 
-// formal: no decision — Read the row under its first lease with majority read concern. The equality of the Workspace aggregate compares it.
+// formal: core — Find the exact Workspace under its first lease. | MongoDB driver | Read with majority read concern and pass both aggregates. | workspace_admission::rules::stored_workspace_is_exact
 async fn reconcile_workspace_admission(
     store: &CoreStore,
     expected: &Workspace,
@@ -490,10 +492,14 @@ async fn reconcile_workspace_admission(
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let actual = row.as_ref().map(read_workspace).transpose()?;
-    Ok(actual.as_ref() == Some(expected))
+    Ok(stored_workspace_is_exact(
+        actual.as_ref(),
+        expected,
+        PartialEq::eq,
+    ))
 }
 
-// formal: no decision — Read the row. The equality of the Workspace aggregate compares it.
+// formal: core — Find the exact Workspace. | MongoDB driver | Read the row and pass both aggregates. | workspace_admission::rules::stored_workspace_is_exact
 pub async fn reconcile_workspace(
     store: &CoreStore,
     expected: &Workspace,
@@ -506,5 +512,9 @@ pub async fn reconcile_workspace(
         .as_ref()
         .map(read_workspace)
         .transpose()?;
-    Ok(stored.as_ref() == Some(expected))
+    Ok(stored_workspace_is_exact(
+        stored.as_ref(),
+        expected,
+        PartialEq::eq,
+    ))
 }

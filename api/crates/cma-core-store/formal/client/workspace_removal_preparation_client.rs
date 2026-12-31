@@ -84,4 +84,11 @@ verus! {
         let new = admitted_removal_waits(RemovalRequest::Starts, offline, false, None);
         assert(missing && !executing && fencing && !childless && !retired && !new); // checks removal_lease_rule as removal-preparation-lease with workspace_removal_preparation_client::a_removal_without_its_lease_waits in workspace_removal_preparation::removal_rules_follow_the_claim_and_the_sandbox
     }
+
+    pub fn only_an_offline_removal_adds_the_two_gates(fence: u64) {
+        let offline = parent_has_offline_gates(RemovalRoute::Offline(fence));
+        let retired = parent_has_offline_gates(RemovalRoute::Retired);
+        let runtime = parent_has_offline_gates(RemovalRoute::Runtime);
+        assert(offline && !retired && !runtime); // checks offline_gates_rule as removal-preparation-gates with workspace_removal_preparation_client::only_an_offline_removal_adds_the_two_gates in workspace_removal_preparation::removal_rules_follow_the_claim_and_the_sandbox
+    }
 }

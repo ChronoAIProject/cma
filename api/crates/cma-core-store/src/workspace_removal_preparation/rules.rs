@@ -162,3 +162,9 @@ pub fn admitted_removal_waits(
             }
         }
 }
+
+// Rule — Only the offline route also needs a Sandbox without a cleanup and without a native retirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(gated => ensures offline_gates_rule(route, gated)))]
+pub fn parent_has_offline_gates(route: RemovalRoute) -> bool {
+    matches!(route, RemovalRoute::Offline(_))
+}

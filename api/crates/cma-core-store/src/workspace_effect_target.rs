@@ -14,11 +14,11 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    effect_generation, effect_kind, effect_parent_matches, effect_pin_window, EffectOperation,
+    effect_kind, effect_parent_matches, effect_pin_window, effect_runtime, EffectOperation,
     EffectPinWindow,
 };
 
-// formal: core — Pin the original operation, current runtime generation, boot and home. | BSON and Sandbox aggregate | Preserve the nonzero generation check, required boot and exact retained home identity. Also decided by cma_kit_mongo::integer::signed_value. | workspace_effect_target::rules::effect_generation
+// formal: core — Pin the original operation, current runtime generation, boot and home. | BSON and Sandbox aggregate | Pass the generation, the boot and the attached Home to the rule and name the exact home identity. Also decided by cma_kit_mongo::integer::signed_value. | workspace_effect_target::rules::effect_runtime
 pub fn effect_runtime_target(
     lease: &ActiveOpLease,
     parent: &Sandbox,
@@ -27,29 +27,26 @@ pub fn effect_runtime_target(
         .runtime
         .as_ref()
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = effect_generation(
+    let pinned = effect_runtime(
         runtime.provision_generation,
         parent.lifecycle.runtime_generation_high_water,
+        runtime.boot_id.as_deref(),
+        parent
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.attachment()),
     )
     .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot = runtime
-        .boot_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let retained_home = parent
-        .lifecycle
+    let retained_home = pinned
         .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::SandboxNotReady)?
         .identity()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(doc! {
         "operation": &lease.op_id,
         "runtime": &runtime.runtime_id,
-        "generation": signed(generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
-        "boot": boot,
+        "generation": signed(pinned.generation, "Workspace effect generation").map_err(SandboxStoreError::Corrupt)?,
+        "boot": pinned.boot,
         "home": retained_home,
     })
 }
@@ -99,7 +96,7 @@ pub fn prepare_workspace_effect(
         },
         parent.id.as_str(),
     )?;
-    let target_condition = effect_pin_filter(&target, lease.phase == OpExecPhase::Executing);
+    let target_condition = effect_pin_filter(&target, lease.phase);
     let claim_filter = doc! {
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
         "op_lease.op_id": &lease.op_id,
@@ -119,13 +116,13 @@ pub fn prepare_workspace_effect(
     })
 }
 
-// formal: core — Allow a first pin only in Executing before the MongoDB deadline. | BSON Document | Other phases require the exact existing target. | workspace_effect_target::rules::effect_pin_window
-pub fn effect_pin_filter(target: &Document, executing: bool) -> Document {
-    match effect_pin_window(executing) {
-        EffectPinWindow::BeforeDeadlineOrAlreadyPinned => doc! {"$or": [
+// formal: core — Allow a first pin only in Executing before the MongoDB deadline. | BSON Document | Another stored target never matches. | workspace_effect_target::rules::effect_pin_window
+pub fn effect_pin_filter(target: &Document, phase: OpExecPhase) -> Document {
+    match effect_pin_window(phase) {
+        EffectPinWindow::AlreadyPinnedOrFirst { clock_operator } => doc! {"$or": [
             {
                 "workspace_effect_target": {"$exists": false},
-                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+                "$expr": {(clock_operator): [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
             },
             {"workspace_effect_target": target},
         ]},

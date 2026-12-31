@@ -23,9 +23,9 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    admitted_removal_waits, parent_accepts_removal, removal_is_left_to_the_runtime,
-    removal_keeps_its_children, removal_request, removal_route, retired_parent_is_closed,
-    RemovalParent, RemovalRequest, RemovalRoute, RetiredParent,
+    admitted_removal_waits, parent_accepts_removal, parent_has_offline_gates,
+    removal_is_left_to_the_runtime, removal_keeps_its_children, removal_request, removal_route,
+    retired_parent_is_closed, RemovalParent, RemovalRequest, RemovalRoute, RetiredParent,
 };
 
 /// What the application lends beside its parent lock and its readers: the two writes of a removal.
@@ -278,7 +278,7 @@ pub fn workspace_removal_filter(workspace: &Workspace) -> Result<Document, Apply
     })
 }
 
-// formal: core — Select the observed Sandbox. A Paused one must also be free of a cleanup and of a native retirement. | BSON Document | Render the ID, owner, status and signed revision. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_preparation::rules::removal_route
+// formal: core — Select the observed Sandbox. A Paused one must also be free of a cleanup and of a native retirement. | BSON Document | Render the ID, owner, status and signed revision. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_preparation::rules::parent_has_offline_gates
 pub fn offline_parent_filter(
     parent: &Sandbox,
     route: RemovalRoute,
@@ -290,7 +290,7 @@ pub fn offline_parent_filter(
             .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
         "ledger_maintenance": {"$exists": false},
     };
-    if matches!(route, RemovalRoute::Offline(_)) {
+    if parent_has_offline_gates(route) {
         parent_filter.insert("channel_reuse_cleanup_execution", doc! {"$exists": false});
         parent_filter.insert(retirement_action, doc! {"$exists": false});
     }

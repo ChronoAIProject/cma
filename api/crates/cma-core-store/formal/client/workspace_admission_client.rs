@@ -3,6 +3,8 @@ use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
 verus! {
+    pub struct Content { pub revision: u64, pub commands: u64 }
+
     pub fn a_used_workspace_is_not_fresh(text: &str) {
         let workspace = SubmittedWorkspace {
             origin: AdmissionKind::Trigger, kind: AdmissionKind::Trigger, revision: 1, unclaimed: true,
@@ -32,18 +34,23 @@ verus! {
     )
         requires other@ != id@, other@ != owner@, other@ != profile@, other@ != digest@, other@ != name@, other@ != path@,
     {
+        let first = Content { revision: 3, commands: 1 };
+        let second = Content { revision: 3, commands: 2 };
+        let equal = |left: &Content, right: &Content| -> (same: bool)
+            ensures same <==> *left == *right,
+        { left.revision == right.revision && left.commands == right.commands };
         let stored = AdmittedIdentity { id, owner, profile, profile_revision: 3, profile_digest: digest, name, path };
-        let same = admission_is_repeated(stored, stored, None);
-        let renamed = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, None);
-        let foreign = admission_is_repeated(AdmittedIdentity { owner: other, ..stored }, stored, None);
-        let profiled = admission_is_repeated(AdmittedIdentity { profile: other, ..stored }, stored, None);
-        let revised = admission_is_repeated(AdmittedIdentity { profile_revision: 4, ..stored }, stored, None);
-        let changed = admission_is_repeated(AdmittedIdentity { profile_digest: other, ..stored }, stored, None);
-        let reserved = admission_is_repeated(stored, stored, Some((id, true)));
-        let edited = admission_is_repeated(stored, stored, Some((id, false)));
-        let replaced = admission_is_repeated(stored, stored, Some((other, true)));
-        let moved = admission_is_repeated(AdmittedIdentity { path: other, ..stored }, stored, Some((id, true)));
-        let retitled = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, Some((id, true)));
+        let same = admission_is_repeated(stored, stored, None::<ReservedWorkspace<Content>>, equal);
+        let renamed = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
+        let foreign = admission_is_repeated(AdmittedIdentity { owner: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
+        let profiled = admission_is_repeated(AdmittedIdentity { profile: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
+        let revised = admission_is_repeated(AdmittedIdentity { profile_revision: 4, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
+        let changed = admission_is_repeated(AdmittedIdentity { profile_digest: other, ..stored }, stored, None::<ReservedWorkspace<Content>>, equal);
+        let reserved = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
+        let edited = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: id, stored: &second, requested: &first }), equal);
+        let replaced = admission_is_repeated(stored, stored, Some(ReservedWorkspace { id: other, stored: &first, requested: &first }), equal);
+        let moved = admission_is_repeated(AdmittedIdentity { path: other, ..stored }, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
+        let retitled = admission_is_repeated(AdmittedIdentity { name: other, ..stored }, stored, Some(ReservedWorkspace { id: id, stored: &first, requested: &first }), equal);
         assert(same && renamed && !foreign && !profiled && !revised && !changed && reserved && !edited && !replaced && !moved && !retitled); // checks repeated_admission_rule as workspace-admission-repeated with workspace_admission_client::another_profile_revision_is_no_repetition in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
     }
 
@@ -81,10 +88,10 @@ verus! {
     }
 
     pub fn only_a_paused_sandbox_is_revived() {
-        let profile = parent_effect(AdmissionKind::Profile, SandboxStatus::Paused);
-        let revived = parent_effect(AdmissionKind::Trigger, SandboxStatus::Paused);
-        let active = parent_effect(AdmissionKind::Manual, SandboxStatus::Active);
-        assert(profile is Keep && revived == ParentEffect::Revive(CreationCause::Trigger) && active == ParentEffect::RecordActivity(CreationCause::Workspace)); // checks parent_effect_rule as workspace-admission-parent with workspace_admission_client::only_a_paused_sandbox_is_revived in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
+        let profile = parent_effect(AdmissionKind::Profile, SandboxStatus::Paused, 1u8, 2u8);
+        let revived = parent_effect(AdmissionKind::Trigger, SandboxStatus::Paused, 1u8, 2u8);
+        let active = parent_effect(AdmissionKind::Manual, SandboxStatus::Active, 1u8, 2u8);
+        assert(profile is Keep && revived == ParentEffect::Revive(1u8) && active == ParentEffect::RecordActivity(2u8)); // checks parent_effect_rule as workspace-admission-parent with workspace_admission_client::only_a_paused_sandbox_is_revived in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
     }
 
     pub fn a_duplicate_is_never_retried() {
@@ -101,5 +108,34 @@ verus! {
         let silent = admission_is_committed(true, None, None);
         let asleep = admission_is_committed(true, Some(()), Some(None));
         assert(complete && revived && !replaced && !silent && !asleep); // checks committed_admission_rule as workspace-admission-committed with workspace_admission_client::a_missing_event_is_no_commit in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
+    }
+
+    pub fn every_admission_has_one_kind() {
+        let manual = kind_of(false, false, false);
+        let profile = kind_of(true, false, false);
+        let trigger = kind_of(false, true, false);
+        let lifecycle = kind_of(false, false, true);
+        assert(manual is Manual && profile is Profile && trigger is Trigger && lifecycle is Lifecycle); // checks admission_kind_rule as workspace-admission-kind with workspace_admission_client::every_admission_has_one_kind in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
+    }
+
+    pub fn only_a_published_revision_goes_without_its_frozen_profile() {
+        let free = profile_check(false, AdmissionKind::Trigger, None);
+        let trigger = profile_check(true, AdmissionKind::Trigger, Some(true));
+        let unread = profile_check(true, AdmissionKind::Manual, None);
+        let published = profile_check(true, AdmissionKind::Manual, Some(true));
+        let withdrawn = profile_check(true, AdmissionKind::Manual, Some(false));
+        assert(free is Accepted && trigger is RequireFrozen && unread is ReadPublished && published is Accepted && withdrawn is RequireFrozen); // checks profile_check_rule as workspace-admission-profile with workspace_admission_client::only_a_published_revision_goes_without_its_frozen_profile in workspace_admission::admission_rules_bind_the_origin_and_the_sandbox
+    }
+
+    pub fn a_changed_workspace_is_not_the_admitted_one() {
+        let expected = Content { revision: 1, commands: 1 };
+        let changed = Content { revision: 2, commands: 1 };
+        let equal = |left: &Content, right: &Content| -> (same: bool)
+            ensures same <==> *left == *right,
+        { left.revision == right.revision && left.commands == right.commands };
+        let exact = stored_workspace_is_exact(Some(&expected), &expected, equal);
+        let other = stored_workspace_is_exact(Some(&changed), &expected, equal);
+        let missing = stored_workspace_is_exact(None, &expected, equal);
+        assert(exact && !other && !missing); // checks stored_workspace_rule as workspace-admission-stored with workspace_admission_client::a_changed_workspace_is_not_the_admitted_one in workspace_admission::an_admission_is_repeated_and_found_again_only_when_it_is_the_same
     }
 }

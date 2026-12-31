@@ -16,9 +16,13 @@ fn recovery_rules_open_only_a_discarded_or_failed_preparation() {
         status: WorkspaceStatus::Failed,
         ready_at: None,
         work_fence: None,
-        operation: StoredField::Absent,
+        operation: StoredField::Missing,
     };
     assert!(recovery_can_start(free));
+    assert!(recovery_can_start(RecoveryCustody {
+        operation: StoredField::Null,
+        ..free
+    }));
     for held in [
         RecoveryCustody {
             status: WorkspaceStatus::Ready,
@@ -41,7 +45,7 @@ fn recovery_rules_open_only_a_discarded_or_failed_preparation() {
             ..free
         },
         RecoveryCustody {
-            operation: StoredField::Present,
+            operation: StoredField::Stored,
             ..free
         },
     ] {
@@ -65,6 +69,24 @@ fn recovery_rules_open_only_a_discarded_or_failed_preparation() {
         (Some(5), false),
     ] {
         assert_eq!(slot_is_available(reserved, 4), available);
+    }
+    for (null, field, counted) in [
+        (None, StoredField::Missing, false),
+        (Some(true), StoredField::Null, false),
+        (Some(false), StoredField::Stored, true),
+    ] {
+        assert_eq!(stored_field(null), field);
+        assert_eq!(slots_are_counted(field), counted);
+    }
+    for conflicts in [true, false] {
+        let parent = RecoveryFailure::ParentLock {
+            not_ready: conflicts,
+        };
+        let replacement = RecoveryFailure::Replacement {
+            duplicate_key: conflicts,
+        };
+        assert_eq!(failure_is_conflict(parent), conflicts);
+        assert_eq!(failure_is_conflict(replacement), conflicts);
     }
 }
 

@@ -22,18 +22,16 @@ use crate::CoreStore;
 
 pub mod rules;
 use rules::{
-    discarded_lease_is_valid, failure_has_its_lease, recovery_can_start, slot_is_available,
-    RecoveryCustody, StoredField,
+    discarded_lease_is_valid, failure_has_its_lease, failure_is_conflict, recovery_can_start,
+    slot_is_available, slots_are_counted, stored_field, RecoveryCustody, RecoveryFailure,
+    StoredField,
 };
 
 pub const DISCARDED_INITIALIZATION_LEASE: &str = "discarded_initialization_lease";
 
-// formal: core — Tell a missing or null field from a stored one. | BSON Document | Any other BSON type counts as stored. | workspace_prepare_recovery::rules::recovery_can_start
-fn stored_field(row: &Document, name: &str) -> StoredField {
-    match row.get(name) {
-        None | Some(Bson::Null) => StoredField::Absent,
-        Some(_) => StoredField::Present,
-    }
+// formal: core — Tell a missing, a null and a stored field apart. | BSON Document | Any BSON type except null is a stored value. | workspace_prepare_recovery::rules::stored_field
+fn field_of(row: &Document, name: &str) -> StoredField {
+    stored_field(row.get(name).map(|value| matches!(value, Bson::Null)))
 }
 
 // formal: core — Read the numbered lease of a discarded initialization. | BSON Document and Serde | Refuse a lease that is not a numbered Create operation. | workspace_prepare_recovery::rules::discarded_lease_is_valid
@@ -90,7 +88,7 @@ pub enum RecoveryAdmission {
     Replayed(Workspace),
 }
 
-// formal: core — Admit one preparation recovery and replace the row under its observed revision. | MongoDB session, Workspace aggregate and BSON | The aggregate decides replay and the recorded attempts, and ActiveOpLease::successor the next fence. A parent that is not ready and a duplicate name are recovery conflicts. Also decided by workspace_prepare_recovery::rules::failure_has_its_lease, workspace_prepare_recovery::rules::slot_is_available, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_prepare_recovery::rules::recovery_can_start
+// formal: core — Admit one preparation recovery and replace the row under its observed revision. | MongoDB session, Workspace aggregate and BSON | The aggregate decides replay and the recorded attempts, and ActiveOpLease::successor the next fence. Also decided by workspace_prepare_recovery::rules::failure_has_its_lease, workspace_prepare_recovery::rules::failure_is_conflict, workspace_prepare_recovery::rules::slots_are_counted, workspace_prepare_recovery::rules::slot_is_available, worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value. | workspace_prepare_recovery::rules::recovery_can_start
 pub async fn admit_prepare_recovery<P: RecoveryPort>(
     store: &CoreStore,
     session: &mut ClientSession,
@@ -120,7 +118,7 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
         status: workspace.status,
         ready_at: workspace.ready_at.as_deref(),
         work_fence: workspace.work.lease.as_ref().map(|lease| lease.fence),
-        operation: stored_field(&row, "op_lease"),
+        operation: field_of(&row, "op_lease"),
     };
     if !recovery_can_start(custody) {
         return Err(conflict());
@@ -140,10 +138,11 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     port.lock_parent(parent_id, session)
         .await
         .map_err(|error| {
-            if matches!(
+            let not_ready = matches!(
                 error,
                 ApplyError::Domain(SandboxStoreError::SandboxNotReady)
-            ) {
+            );
+            if failure_is_conflict(RecoveryFailure::ParentLock { not_ready }) {
                 conflict()
             } else {
                 error
@@ -189,9 +188,10 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
     )
     .ok_or_else(conflict)?;
     lease.lease_until_ms = at;
-    let reserved = match stored_field(&row, "removed_at") {
-        StoredField::Present => Some(port.reserved_workspaces(&parent.id, session).await?),
-        StoredField::Absent => None,
+    let reserved = if slots_are_counted(field_of(&row, "removed_at")) {
+        Some(port.reserved_workspaces(&parent.id, session).await?)
+    } else {
+        None
     };
     if !slot_is_available(reserved, u64::from(parent.limits.max_workspaces)) {
         return Err(conflict());
@@ -217,7 +217,12 @@ pub async fn admit_prepare_recovery<P: RecoveryPort>(
         "$set": fields,
         "$unset": {DISCARDED_INITIALIZATION_LEASE: "", "workspace_effect_target": "", "workspace_operation_claim": ""},
     }).session(session).await.map_err(|error| {
-        if is_duplicate_key(&error) { conflict() } else { ApplyError::Driver(error) }
+        let duplicate_key = is_duplicate_key(&error);
+        if failure_is_conflict(RecoveryFailure::Replacement { duplicate_key }) {
+            conflict()
+        } else {
+            ApplyError::Driver(error)
+        }
     })?;
     if !cas_matched_one(changed.matched_count) {
         return Err(conflict());

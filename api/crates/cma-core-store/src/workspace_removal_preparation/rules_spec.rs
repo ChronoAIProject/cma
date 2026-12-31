@@ -65,4 +65,7 @@ pub open spec fn removal_lease_rule(
     }
 }
 
+pub open spec fn offline_gates_rule(route: RemovalRoute, gated: bool) -> bool {
+    !gated <==> route is Runtime || route is Retired || route is Waits || route is Paused
+}
 }

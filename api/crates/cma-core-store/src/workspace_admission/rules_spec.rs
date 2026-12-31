@@ -26,15 +26,45 @@ pub open spec fn same_owner_and_profile(stored: AdmittedIdentity<'_>, requested:
     &&& stored.profile_digest@ == requested.profile_digest@
 }
 
-pub open spec fn repeated_admission_rule(
-    stored: AdmittedIdentity<'_>, requested: AdmittedIdentity<'_>, reserved: Option<(&str, bool)>, repeats: bool,
+#[verifier::prophetic]
+pub open spec fn repeated_admission_rule<'a, P, F: Fn(&'a P, &'a P) -> bool>(
+    stored: AdmittedIdentity<'_>, requested: AdmittedIdentity<'_>, reserved: Option<ReservedWorkspace<'a, P>>,
+    same_profile: F, repeats: bool,
 ) -> bool {
-    repeats <==> same_owner_and_profile(stored, requested) && (reserved is Some ==> {
-        &&& reserved->Some_0.1
-        &&& stored.id@ == reserved->Some_0.0@
-        &&& stored.name@ == requested.name@
-        &&& stored.path@ == requested.path@
-    })
+    match reserved {
+        None => repeats <==> same_owner_and_profile(stored, requested),
+        Some(reserved) => if same_owner_and_profile(stored, requested) && stored.id@ == reserved.id@
+            && stored.name@ == requested.name@ && stored.path@ == requested.path@ {
+            (same_profile.ensures((reserved.stored, reserved.requested), true) && repeats)
+                || (same_profile.ensures((reserved.stored, reserved.requested), false) && !repeats)
+        } else {
+            !repeats
+        },
+    }
+}
+
+pub open spec fn admission_kind_rule(profile: bool, trigger: bool, lifecycle: bool, kind: AdmissionKind) -> bool {
+    &&& (kind is Profile <==> profile)
+    &&& (kind is Trigger <==> trigger && !profile)
+    &&& (kind is Lifecycle <==> lifecycle && !profile && !trigger)
+}
+
+pub open spec fn profile_check_rule(
+    catalogue: bool, origin: AdmissionKind, published: Option<bool>, next: ProfileCheck,
+) -> bool {
+    &&& (next is Accepted <==> !catalogue || (!(origin is Trigger) && published == Some(true)))
+    &&& (next is RequireFrozen <==> catalogue && (origin is Trigger || published == Some(false)))
+}
+
+#[verifier::prophetic]
+pub open spec fn stored_workspace_rule<'a, W, F: Fn(&'a W, &'a W) -> bool>(
+    stored: Option<&'a W>, expected: &'a W, equal: F, found: bool,
+) -> bool {
+    match stored {
+        None => !found,
+        Some(stored) => (equal.ensures((stored, expected), true) && found)
+            || (equal.ensures((stored, expected), false) && !found),
+    }
 }
 
 pub open spec fn lifecycle_origin_rule(origin: LifecycleOrigin<'_>, operation: &str, belongs: bool) -> bool {
@@ -59,14 +89,13 @@ pub open spec fn workspace_limit_rule(live: u64, maximum: u8, refusal: Option<u8
     &&& (live >= maximum ==> refusal == Some(if live > 255 { 255u8 } else { live as u8 }))
 }
 
-pub open spec fn creation_cause(kind: AdmissionKind) -> CreationCause {
-    if kind is Trigger { CreationCause::Trigger } else { CreationCause::Workspace }
-}
-
-pub open spec fn parent_effect_rule(kind: AdmissionKind, status: SandboxStatus, effect: ParentEffect) -> bool {
+pub open spec fn parent_effect_rule<C>(
+    kind: AdmissionKind, status: SandboxStatus, by_trigger: C, by_workspace: C, effect: ParentEffect<C>,
+) -> bool {
+    let cause = if kind is Trigger { by_trigger } else { by_workspace };
     &&& (kind is Profile ==> effect is Keep)
-    &&& (!(kind is Profile) && status is Paused ==> effect == ParentEffect::Revive(creation_cause(kind)))
-    &&& (!(kind is Profile) && !(status is Paused) ==> effect == ParentEffect::RecordActivity(creation_cause(kind)))
+    &&& (!(kind is Profile) && status is Paused ==> effect == ParentEffect::Revive(cause))
+    &&& (!(kind is Profile) && !(status is Paused) ==> effect == ParentEffect::RecordActivity(cause))
 }
 
 pub open spec fn insert_failure_rule(duplicate: bool, transient: bool, failure: InsertFailure) -> bool {

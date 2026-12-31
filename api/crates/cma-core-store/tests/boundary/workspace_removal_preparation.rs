@@ -126,6 +126,15 @@ fn an_offline_sandbox_settles_only_what_needs_no_runtime() {
     }
 
     let offline = RemovalRoute::Offline(7);
+    assert!(parent_has_offline_gates(offline));
+    for route in [
+        RemovalRoute::Runtime,
+        RemovalRoute::Retired,
+        RemovalRoute::Waits,
+        RemovalRoute::Paused,
+    ] {
+        assert!(!parent_has_offline_gates(route));
+    }
     let (executing, fencing) = (OpExecPhase::Executing, OpExecPhase::FencingRollback);
     for (request, route, is_final, phase, waits) in [
         (Continues, RemovalRoute::Retired, true, None, true),

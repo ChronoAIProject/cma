@@ -64,17 +64,27 @@ pub struct LifecycleOrigin<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CreationCause {
-    Trigger,
-    Workspace,
+pub enum ParentEffect<C> {
+    Keep,
+    Revive(C),
+    RecordActivity(C),
 }
 
+/// The Workspace that the creation of a Sandbox reserved, with both complete Profiles.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReservedWorkspace<'a, P> {
+    pub id: &'a str,
+    pub stored: &'a P,
+    pub requested: &'a P,
+}
+
+/// The next step for the Profile of an admission.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ParentEffect {
-    Keep,
-    Revive(CreationCause),
-    RecordActivity(CreationCause),
+pub enum ProfileCheck {
+    Accepted,
+    ReadPublished,
+    RequireFrozen,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -83,6 +93,20 @@ pub enum InsertFailure {
     Duplicate,
     Retry,
     Driver,
+}
+
+// Rule — Every origin and every admission has exactly one kind. The one that is none of the three is manual.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures admission_kind_rule(profile, trigger, lifecycle, kind)))]
+pub fn kind_of(profile: bool, trigger: bool, lifecycle: bool) -> AdmissionKind {
+    if profile {
+        AdmissionKind::Profile
+    } else if trigger {
+        AdmissionKind::Trigger
+    } else if lifecycle {
+        AdmissionKind::Lifecycle
+    } else {
+        AdmissionKind::Manual
+    }
 }
 
 // Rule — Admit only a first revision that nobody has worked on, from the origin that the admission names.
@@ -108,25 +132,29 @@ pub fn earlier_admission(kind: AdmissionKind, origin: AdmissionKind) -> EarlierA
     }
 }
 
-// Rule — An earlier admission is repeated only for the same owner and Profile revision. A reserved Workspace needs all its reserved fields again.
-#[cfg_attr(verus_keep_ghost, verus_spec(repeats => ensures repeated_admission_rule(stored, requested, reserved, repeats)))]
-pub fn admission_is_repeated(
+// Rule — An earlier admission is repeated only for the same owner and Profile revision. A reserved Workspace needs all its reserved fields and its complete Profile again.
+#[cfg_attr(verus_keep_ghost, verus_spec(repeats =>
+    requires forall |left: &'a P, right: &'a P| #[trigger] same_profile.requires((left, right)),
+    ensures repeated_admission_rule(stored, requested, reserved, same_profile, repeats),
+))]
+pub fn admission_is_repeated<'a, P, F: Fn(&'a P, &'a P) -> bool>(
     stored: AdmittedIdentity<'_>,
     requested: AdmittedIdentity<'_>,
-    reserved: Option<(&str, bool)>,
+    reserved: Option<ReservedWorkspace<'a, P>>,
+    same_profile: F,
 ) -> bool {
-    let same_profile = stored.owner == requested.owner
+    let same_revision = stored.owner == requested.owner
         && stored.profile == requested.profile
         && stored.profile_revision == requested.profile_revision
         && stored.profile_digest == requested.profile_digest;
     match reserved {
-        None => same_profile,
-        Some((id, same_content)) => {
-            same_profile
-                && same_content
-                && stored.id == id
+        None => same_revision,
+        Some(reserved) => {
+            same_revision
+                && stored.id == reserved.id
                 && stored.name == requested.name
                 && stored.path == requested.path
+                && same_profile(reserved.stored, reserved.requested)
         }
     }
 }
@@ -151,6 +179,26 @@ pub fn published_profile_is_read(origin: AdmissionKind) -> bool {
     !matches!(origin, AdmissionKind::Trigger)
 }
 
+// Rule — Without a catalogue the Profile is accepted as it is. With one, only a published revision goes without the frozen Profile, and a Trigger never asks for it.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures profile_check_rule(catalogue, origin, published, next)))]
+pub fn profile_check(
+    catalogue: bool,
+    origin: AdmissionKind,
+    published: Option<bool>,
+) -> ProfileCheck {
+    if !catalogue {
+        ProfileCheck::Accepted
+    } else if !published_profile_is_read(origin) {
+        ProfileCheck::RequireFrozen
+    } else {
+        match published {
+            None => ProfileCheck::ReadPublished,
+            Some(true) => ProfileCheck::Accepted,
+            Some(false) => ProfileCheck::RequireFrozen,
+        }
+    }
+}
+
 // Rule — A name is free only when no row holds it.
 #[cfg_attr(verus_keep_ghost, verus_spec(free => ensures free_name_rule(holder, free)))]
 pub fn name_is_free(holder: Option<()>) -> bool {
@@ -169,13 +217,18 @@ pub fn workspace_limit_refusal(live: u64, maximum: u8) -> Option<u8> {
     }
 }
 
-// Rule — A Workspace of the Sandbox Profile leaves the Sandbox as it is. Every other one revives a Paused Sandbox and is activity for a running one.
-#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures parent_effect_rule(kind, status, effect)))]
-pub fn parent_effect(kind: AdmissionKind, status: SandboxStatus) -> ParentEffect {
+// Rule — A Workspace of the Sandbox Profile leaves the Sandbox as it is. Every other one revives a Paused Sandbox and is activity for a running one, with the cause of a Trigger or of a Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures parent_effect_rule(kind, status, by_trigger, by_workspace, effect)))]
+pub fn parent_effect<C>(
+    kind: AdmissionKind,
+    status: SandboxStatus,
+    by_trigger: C,
+    by_workspace: C,
+) -> ParentEffect<C> {
     let cause = match kind {
         AdmissionKind::Profile => return ParentEffect::Keep,
-        AdmissionKind::Trigger => CreationCause::Trigger,
-        AdmissionKind::Manual | AdmissionKind::Lifecycle => CreationCause::Workspace,
+        AdmissionKind::Trigger => by_trigger,
+        AdmissionKind::Manual | AdmissionKind::Lifecycle => by_workspace,
     };
     match status {
         SandboxStatus::Paused => ParentEffect::Revive(cause),
@@ -192,6 +245,22 @@ pub fn insert_failure(duplicate: bool, transient: bool) -> InsertFailure {
         InsertFailure::Retry
     } else {
         InsertFailure::Driver
+    }
+}
+
+// Rule — A stored Workspace is the expected one only when the complete aggregates are equal.
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    requires forall |left: &'a W, right: &'a W| #[trigger] equal.requires((left, right)),
+    ensures stored_workspace_rule(stored, expected, equal, found),
+))]
+pub fn stored_workspace_is_exact<'a, W, F: Fn(&'a W, &'a W) -> bool>(
+    stored: Option<&'a W>,
+    expected: &'a W,
+    equal: F,
+) -> bool {
+    match stored {
+        Some(stored) => equal(stored, expected),
+        None => false,
     }
 }
 
