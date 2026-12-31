@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_parents/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn newer_parent_rule(rebuilt: bool, found: bool, newer: bool) -> bool {
+-    newer <==> rebuilt && found
++    newer ==> rebuilt && found
+ }

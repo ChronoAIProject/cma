@@ -30,7 +30,6 @@ pub(super) mod restart_ready;
 #[cfg(test)]
 pub(crate) use pending_adoption::test_hooks as adoption_probe;
 mod persistence;
-use persistence::{binds_workspace, numbered_publication, publishes_stop};
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
@@ -50,6 +49,13 @@ use super::agent_log_segments::transaction_scope::TransactionScope;
 use cma_core_store::agent_worker_transaction::{
     publication_history::{self, PublishedWork},
     publication_log::final_agent_and_logs,
+    publication_parents::{
+        fence_prepared_open, fence_publication_parents, fence_workspace_binding,
+        settle_startup_lease, FencedParents,
+    },
+    publication_step::{
+        binds_workspace, fence_publication_only_work_lease, numbered_publication, publishes_stop,
+    },
     sign_in, skill_result,
 };
 #[cfg(test)]
@@ -130,8 +136,8 @@ async fn apply_publication_observed(
         if current.revision != mutation.expected_agent_revision {
             return Err(ApplyError::StaleProposal);
         }
-        rebuild_parents::fence(
-            store,
+        let fenced = fence_publication_parents(
+            store.core(),
             &current,
             &current_worktree,
             mutation,
@@ -139,6 +145,9 @@ async fn apply_publication_observed(
             &mut scope,
         )
         .await?;
+        if fenced == FencedParents::Newer {
+            return Err(ApplyError::StaleProposal);
+        }
     }
     skill_result::fence(
         store.core(),
@@ -259,7 +268,8 @@ async fn apply_publication_observed(
     validate_agent_cleanup_capacity_log_with_retry(&current, mutation, last_log, repeated_marker)
         .map_err(ApplyError::Domain)?;
     if binds_workspace(&current, &current_worktree, mutation) {
-        rebuild_parents::fence_workspace_binding(store, &current, mutation, session).await?;
+        let read_sandbox = super::sandboxes::read_sandbox;
+        fence_workspace_binding(store.core(), &current, mutation, read_sandbox, session).await?;
     }
     if let Some((observed, proof)) = observed {
         layer2_core::sandbox::store::validate_prepared_agent_open_ready(
@@ -270,12 +280,13 @@ async fn apply_publication_observed(
             proof,
         )
         .map_err(|error| contention::validation_error(&current, mutation, error))?;
-        prepared_open_ready::fence(
-            store,
-            &current,
-            &current_worktree,
+        let prepared = prepared_revision.expect("observed publication proved preparation");
+        fence_prepared_open(
+            store.core(),
+            (&current, &current_worktree),
             observed,
-            prepared_revision.expect("observed publication proved preparation"),
+            (super::native_prepared::COLLECTION, prepared),
+            super::sandboxes::read_sandbox,
             session,
         )
         .await?;
@@ -396,7 +407,7 @@ async fn apply_publication_observed(
             .await?;
     }
     if observed.is_some() {
-        prepared_open_ready::settle_startup_lease(store, &current, session).await?;
+        settle_startup_lease(store.core(), &current, session).await?;
     }
     if matches!(
         mutation.agent_logs.first(),

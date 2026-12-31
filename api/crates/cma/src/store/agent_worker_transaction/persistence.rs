@@ -242,46 +242,6 @@ fn invalid_startup(error: impl std::fmt::Display) -> GuardedWriteError {
     GuardedWriteError::Invalid(error.to_string())
 }
 
-pub(super) fn is_effect_free_workspace_wait_requeue(
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-) -> bool {
-    // An ordinary wait is immediately due. A requeue after a confirmed abort may be delayed.
-    current.status == AgentStatus::Starting
-        && mutation.agent.status == AgentStatus::Starting
-        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
-        && current.has_no_runtime_effects()
-        && mutation.agent.work.ready_at >= mutation.appended_at
-        && mutation.agent_logs.is_empty()
-        && mutation.worktree.is_none()
-        && mutation.sandbox_event.is_none()
-}
-
-pub(super) fn fence_publication_only_work_lease(
-    filter: &mut Document,
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-) {
-    if (numbered_publication(current, mutation, MajorOpKind::StartAgent)
-        && current.has_no_runtime_effects())
-        || (publishes_stop(current, mutation)
-            && !current.has_no_runtime_effects()
-            && current.work.receipts == mutation.agent.work.receipts)
-    {
-        filter.insert(
-            "$expr",
-            doc! {
-                "$gt": [
-                    { "$dateFromString": {
-                        "dateString": "$work_lease_expires_at", "onError": null, "onNull": null,
-                    }},
-                    "$$NOW",
-                ],
-            },
-        );
-    }
-}
-
 pub(super) async fn advance_agent(
     store: &MongoSandboxStore,
     current_row: &Document,
@@ -455,38 +415,4 @@ pub(super) fn fence_retired_sandbox<'a>(
         }
         Ok(())
     })
-}
-
-pub(super) fn numbered_publication(
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-    kind: MajorOpKind,
-) -> bool {
-    use layer2_core::sandbox::lifecycle::OpExecPhase;
-    current.operation_lease().is_some_and(|lease| {
-        lease.op_kind == kind
-            && lease.phase == OpExecPhase::Executing
-            && lease.op_fence == current.operation_fence()
-            && lease.op_fence == mutation.fence
-            && lease.owner_member == mutation.holder
-    })
-}
-
-pub(super) fn publishes_stop(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    current.status == AgentStatus::Stopping
-        && mutation.agent.status == AgentStatus::Stopped
-        && numbered_publication(current, mutation, MajorOpKind::StopAgent)
-}
-
-pub(super) fn binds_workspace(
-    current: &Agent,
-    tree: &Worktree,
-    mutation: &AgentWorkMutation,
-) -> bool {
-    current.status == AgentStatus::Starting
-        && numbered_publication(current, mutation, MajorOpKind::StartAgent)
-        && tree.base_commit.is_empty()
-        && mutation.worktree.as_ref().is_some_and(|next| {
-            next.expected_revision == tree.revision && !next.worktree.base_commit.is_empty()
-        })
 }

@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/publication_step/rules.rs
++++ b/src/agent_worker_transaction/publication_step/rules.rs
+@@ -97,3 +97,2 @@
+         && step.untouched
+-        && step.logs == 0
+         && !step.writes_worktree

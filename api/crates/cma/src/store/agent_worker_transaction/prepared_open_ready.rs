@@ -9,7 +9,7 @@ use layer2_core::sandbox::store::{
 };
 
 use cma_core_store::agent_worker_transaction::title_history::{self, TitleHistoryError};
-use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupHierarchy;
@@ -80,100 +80,6 @@ pub(super) async fn proof_revision(
     .await
     .map_err(ApplyError::Domain)?
     .ok_or(ApplyError::PreparedIneligible)
-}
-
-pub(super) async fn fence(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    tree: &Worktree,
-    observed: &PreparedAgentOpenContext,
-    revision: u64,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let sandbox = store
-        .sandboxes
-        .find_one(doc! {"_id": agent.sandbox_id.as_str()})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(super::super::sandboxes::read_sandbox)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let workspace = store
-        .workspaces
-        .find_one(doc! {"_id": agent.workspace_id.as_str()})
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-        .as_ref()
-        .map(super::super::workspaces::read_workspace)
-        .transpose()
-        .map_err(ApplyError::Domain)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    if !layer2_core::sandbox::store::sandbox_content_matches(Some(&sandbox), &observed.sandbox)
-        || !layer2_core::sandbox::store::workspace_content_matches(
-            Some(&workspace),
-            &observed.workspace,
-        )
-        || tree != &observed.worktree
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    // The proof read and these exact parent observations share this transaction.
-    // A concurrent preparation/parent write must still conflict with its fence.
-    for (collection, id, revision) in [
-        (&store.sandboxes, sandbox.id.as_str(), sandbox.revision),
-        (&store.workspaces, workspace.id.as_str(), workspace.revision),
-        (&store.worktrees, tree.id.as_str(), tree.revision),
-        (&store.native_prepared, sandbox.id.as_str(), revision),
-    ] {
-        let written = collection.update_one(crate::store::work_schema::for_collection(collection, doc! {
-            "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": signed(revision, "prepared Open parent revision").map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "channel_reuse_cleanup_execution": {"$exists": false},
-        }), doc! {"$inc": {"agent_prepared_open_ready_fence": 1_i64}})
-            .session(&mut *session).await.map_err(ApplyError::Driver)?;
-        if written.matched_count != 1 {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-    }
-    Ok(())
-}
-
-pub(super) async fn settle_startup_lease(
-    store: &MongoSandboxStore,
-    current: &Agent,
-    session: &mut mongodb::ClientSession,
-) -> Result<(), ApplyError> {
-    let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
-    let lease = current.operation_lease().ok_or_else(conflict)?;
-    let outcome = transition_with_fence_where(
-        &store.agents,
-        session,
-        current.id.as_str(),
-        lease.op_fence,
-        "ready",
-        doc! {"op_lease.op_id": &lease.op_id},
-        doc! {"$unset": {
-            "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.admitted_fence": "",
-            "op_lease.owner_member": "", "op_lease.phase": "",
-            "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
-        }},
-    )
-    .await
-    .map_err(|error| match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(message) => {
-            ApplyError::Domain(SandboxStoreError::Corrupt(message))
-        }
-    })?;
-    match outcome {
-        TransitionOutcome::Applied => Ok(()),
-        TransitionOutcome::Superseded | TransitionOutcome::StaleFence => Err(conflict()),
-    }
 }
 
 pub(in crate::store) struct StartupSnapshot {

@@ -1571,6 +1571,10 @@ mod publication_contention;
 mod publication_history;
 #[path = "boundary/publication_log.rs"]
 mod publication_log;
+#[path = "boundary/publication_parents.rs"]
+mod publication_parents;
+#[path = "boundary/publication_step.rs"]
+mod publication_step;
 #[path = "boundary/publication_receipt.rs"]
 mod publication_receipt;
 #[path = "boundary/recovery_discovery.rs"]
