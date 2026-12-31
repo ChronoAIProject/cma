@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence.rs
++++ b/src/dispatch_evidence.rs
+@@ -80,1 +80,1 @@
+-    live && !stopping && parent_active && !capturing
++    live && !stopping && parent_active

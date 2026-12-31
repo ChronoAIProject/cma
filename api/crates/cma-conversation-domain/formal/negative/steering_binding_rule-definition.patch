@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -28,1 +28,1 @@
+-    valid <==> fenced && record.own_command && record.same_time && !(record.response || record.older_than_agent)
++    valid ==> fenced && record.own_command && record.same_time && !(record.response || record.older_than_agent)

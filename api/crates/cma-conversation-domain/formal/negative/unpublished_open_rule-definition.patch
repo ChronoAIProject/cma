@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -47,1 +47,1 @@
+-    open <==> generation == Some(1u64) && !(was_ready || busy) && !(stage is Other)
++    open ==> generation == Some(1u64) && !(was_ready || busy) && !(stage is Other)

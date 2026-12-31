@@ -1,0 +1,5 @@
+--- a/src/semantic_output_spec.rs
++++ b/src/semantic_output_spec.rs
+@@ -31,1 +31,1 @@
+-            && after@ =~= before@ + prefix
++            && (after@ =~= before@ + prefix || after@ == before@)

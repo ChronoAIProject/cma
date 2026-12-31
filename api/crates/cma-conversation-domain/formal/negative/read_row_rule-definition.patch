@@ -1,0 +1,5 @@
+--- a/src/read_evidence_spec.rs
++++ b/src/read_evidence_spec.rs
+@@ -4,1 +4,1 @@
+-    valid <==> requested == sequence && same_agent && dated
++    valid ==> requested == sequence && same_agent && dated

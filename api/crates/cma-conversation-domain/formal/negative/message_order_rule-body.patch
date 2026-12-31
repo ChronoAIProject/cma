@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence.rs
++++ b/src/dispatch_evidence.rs
+@@ -114,1 +114,1 @@
+-    Some(message == next)
++    Some(message >= next)

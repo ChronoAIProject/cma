@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -58,1 +58,1 @@
+-    !settles <==> held > target || (!empty && !current)
++    !settles ==> held > target || (!empty && !current)

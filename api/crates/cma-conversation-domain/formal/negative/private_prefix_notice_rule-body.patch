@@ -1,0 +1,5 @@
+--- a/src/transcript_records.rs
++++ b/src/transcript_records.rs
+@@ -18,1 +18,1 @@
+-    class == AGENT_LOG_CAPACITY_FAILURE && detail == NOTICE
++    class == AGENT_LOG_CAPACITY_FAILURE

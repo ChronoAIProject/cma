@@ -1,0 +1,5 @@
+--- a/src/semantic_output_spec.rs
++++ b/src/semantic_output_spec.rs
+@@ -15,1 +15,1 @@
+-    maximal_prefix_length(value, limit, bytes.len() as int)
++    bytes.len() <= limit && bytes.len() <= value.spec_bytes().len()

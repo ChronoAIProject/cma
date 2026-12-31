@@ -1,0 +1,5 @@
+--- a/src/read_evidence.rs
++++ b/src/read_evidence.rs
+@@ -95,1 +95,1 @@
+-    if end - turn > most {
++    if end - turn >= most {

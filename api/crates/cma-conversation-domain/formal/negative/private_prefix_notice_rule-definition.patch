@@ -1,0 +1,5 @@
+--- a/src/transcript_records_spec.rs
++++ b/src/transcript_records_spec.rs
+@@ -4,1 +4,1 @@
+-    available == (class@ == "agent_log_capacity_exceeded"@
++    available ==> (class@ == "agent_log_capacity_exceeded"@

@@ -1,0 +1,5 @@
+--- a/src/semantic_output.rs
++++ b/src/semantic_output.rs
+@@ -42,1 +42,1 @@
+-    bounded_prefix(value, limit).to_owned()
++    String::new()

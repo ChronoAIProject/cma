@@ -1,0 +1,5 @@
+--- a/src/semantic_output.rs
++++ b/src/semantic_output.rs
+@@ -21,1 +21,1 @@
+-    if used >= limit {
++    if used >= limit || used == limit - 1 {

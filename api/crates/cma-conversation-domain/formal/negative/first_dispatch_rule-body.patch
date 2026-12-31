@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence.rs
++++ b/src/dispatch_evidence.rs
+@@ -89,1 +89,1 @@
+-        Some((fence, Some(turn))) => fence == expected.operation && turn == expected.turn,
++        Some((fence, Some(turn))) => fence == expected.operation ,

@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -33,1 +33,1 @@
+-        Some(next) => control < u64::MAX && (next <==> message == control + 1),
++        Some(next) => control < u64::MAX && (next ==> message == control + 1),

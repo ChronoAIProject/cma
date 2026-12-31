@@ -1,0 +1,5 @@
+--- a/src/read_evidence_spec.rs
++++ b/src/read_evidence_spec.rs
+@@ -45,1 +45,1 @@
+-    valid <==> turn <= after < head && !(empty || closed || foreign)
++    valid ==> turn <= after < head && !(empty || closed || foreign)

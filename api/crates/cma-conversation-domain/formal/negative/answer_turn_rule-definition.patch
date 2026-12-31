@@ -1,0 +1,5 @@
+--- a/src/read_evidence_spec.rs
++++ b/src/read_evidence_spec.rs
+@@ -26,1 +26,1 @@
+-        Err(AnswerTurnRefusal::NotFound) => !inside,
++        Err(AnswerTurnRefusal::NotFound) => true,

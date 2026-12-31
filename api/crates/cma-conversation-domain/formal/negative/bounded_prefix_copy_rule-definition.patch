@@ -1,0 +1,5 @@
+--- a/src/semantic_output_spec.rs
++++ b/src/semantic_output_spec.rs
+@@ -20,1 +20,1 @@
+-    bounded_prefix_rule(value, limit, prefix)
++    bounded_prefix_rule(value, limit, prefix) || prefix.len() == 0

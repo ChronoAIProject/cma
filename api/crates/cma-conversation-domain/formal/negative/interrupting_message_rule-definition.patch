@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -41,1 +41,1 @@
+-    valid <==> after is Some && after->Some_0 == target && interrupts && response && same_request
++    valid ==> after is Some && after->Some_0 == target && interrupts && response && same_request

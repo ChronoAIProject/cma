@@ -1,0 +1,5 @@
+--- a/src/read_evidence_spec.rs
++++ b/src/read_evidence_spec.rs
+@@ -16,1 +16,1 @@
+-    window.0 == vstd::math::min(head as int, last) && (window.1 <==> head > last)
++    window.0 == vstd::math::min(head as int, last)

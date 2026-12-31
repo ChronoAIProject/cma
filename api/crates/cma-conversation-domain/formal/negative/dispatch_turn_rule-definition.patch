@@ -1,0 +1,5 @@
+--- a/src/dispatch_evidence_spec.rs
++++ b/src/dispatch_evidence_spec.rs
+@@ -6,1 +6,1 @@
+-    current <==> same_conversation && active is Some && active->Some_0 == expected.turn && generation is Some
++    current ==> same_conversation && active is Some && active->Some_0 == expected.turn && generation is Some
