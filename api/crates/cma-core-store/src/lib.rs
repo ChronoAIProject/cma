@@ -15,6 +15,7 @@ pub mod agent_title_state;
 pub mod agent_titles;
 pub mod agent_tool_open_fence;
 pub mod agent_tool_open_identity;
+pub mod agent_worktree_recovery;
 pub mod binding_version;
 pub mod channel_storage_retention;
 #[doc(hidden)]
