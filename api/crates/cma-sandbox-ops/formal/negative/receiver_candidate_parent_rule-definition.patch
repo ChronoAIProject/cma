@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn receiver_candidate_parent_rule(candidate: &str, parent: &str, accepted: bool) -> bool {
+-    accepted <==> candidate@ == parent@
++    (candidate@ == parent@) ==> accepted
+ }

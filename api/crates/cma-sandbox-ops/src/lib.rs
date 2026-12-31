@@ -252,6 +252,7 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod provision_timing;
+    pub mod receiver_acquisition_rules;
     pub mod receiver_placement;
     pub mod receiver_placement_observation;
     pub mod receiver_placement_rules;

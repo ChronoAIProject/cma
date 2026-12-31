@@ -526,3 +526,31 @@ async fn displacement_rechecks_the_live_scope_before_releasing() {
         assert_eq!(calls.replace(Vec::new()).as_slice(), observed);
     }
 }
+
+#[test]
+fn receiver_acquisition_checks_the_parent_and_durable_operation() {
+    use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, RetireSandbox, ReviveSandbox};
+    use cma_sandbox_ops::worker::receiver_acquisition_rules::{
+        receiver_candidate_parent, receiver_operation_admitted,
+    };
+
+    assert!(receiver_candidate_parent("sbx_first", "sbx_first"));
+    assert!(!receiver_candidate_parent("sbx_first", "sbx_second"));
+    assert!(receiver_operation_admitted(
+        Some("op_a"),
+        "op_a",
+        ReviveSandbox
+    ));
+    assert!(!receiver_operation_admitted(
+        Some("op_b"),
+        "op_a",
+        ReviveSandbox
+    ));
+    assert!(receiver_operation_admitted(None, "op_a", PauseSandbox));
+    assert!(!receiver_operation_admitted(None, "op_a", RetireSandbox));
+    assert!(!receiver_operation_admitted(
+        Some("op_a"),
+        "op_a",
+        RetireSandbox
+    ));
+}

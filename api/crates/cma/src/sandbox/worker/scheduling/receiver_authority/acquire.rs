@@ -11,6 +11,9 @@ use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+use cma_sandbox_ops::worker::receiver_acquisition_rules::{
+    receiver_candidate_parent, receiver_operation_admitted,
+};
 use cma_sandbox_ops::worker::receiver_placement_observation::observe_displaced_claim;
 
 use super::*;
@@ -83,7 +86,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         self.store.notify_sandbox_admitted(&claim.sandbox_id);
     }
 
-    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver::worker_lease_acquisition
+    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver_candidate_parent, receiver_operation_admitted, receiver::worker_lease_acquisition
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -91,7 +94,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         candidate: &ScopedCandidate<SandboxId>,
         expected_operation: Option<&str>,
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
-        if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
+        if !receiver_candidate_parent(candidate.id.as_str(), candidate.sandbox_id.as_str())
+            || !scope.accepts(candidate)
+        {
             return Ok(None);
         }
         let sampled_at = Instant::now();
@@ -102,9 +107,11 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         else {
             return Ok(None);
         };
-        if expected_operation.is_some_and(|expected| incumbent.lease.op_id != expected)
-            || incumbent.lease.op_kind == MajorOpKind::RetireSandbox
-            || !self.effects.supports_operation(incumbent.lease.op_kind)
+        if !receiver_operation_admitted(
+            expected_operation,
+            &incumbent.lease.op_id,
+            incumbent.lease.op_kind,
+        ) || !self.effects.supports_operation(incumbent.lease.op_kind)
         {
             return Ok(None);
         }

@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules_spec.rs
++++ b/src/worker/receiver_acquisition_rules_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn receiver_operation_admitted_rule(expected: Option<&str>, durable: &str, kind: MajorOpKind, accepted: bool) -> bool {
+-    accepted <==> (!(kind is RetireSandbox) && (expected is None || expected.unwrap()@ == durable@))
++    ((!(kind is RetireSandbox) && (expected is None || expected.unwrap()@ == durable@))) ==> accepted
+ }

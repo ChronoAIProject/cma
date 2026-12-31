@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -12,3 +12,3 @@
+ pub fn receiver_candidate_parent(candidate: &str, parent: &str) -> bool {
+-    candidate == parent
++    candidate != parent
+ }

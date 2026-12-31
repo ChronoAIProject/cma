@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_acquisition_rules.rs
++++ b/src/worker/receiver_acquisition_rules.rs
+@@ -22,3 +22,3 @@
+     };
+-    expected_matches && !matches!(kind, MajorOpKind::RetireSandbox)
++    expected_matches || !matches!(kind, MajorOpKind::RetireSandbox)
+ }

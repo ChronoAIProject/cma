@@ -1664,3 +1664,6 @@ mod native_image_boot;
 
 #[path = "receiver_replay_access.rs"]
 mod receiver_replay_access;
+
+#[path = "receiver_acquisition.rs"]
+mod receiver_acquisition;
