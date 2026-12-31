@@ -18,13 +18,14 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 
 use rules::{
-    completion_replay, reservation_decision, CompletionEvidence, CompletionReplay,
-    ReservationDecision, ReservationEvidence,
+    claim_selector, completion_replay, completion_write, operation_schema_matches,
+    reservation_decision, single_write_duplicate_key, ClaimScope, ClaimSelection,
+    ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
+    ReservationEvidence,
 };
 
 pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
-const DUPLICATE_KEY: i32 = 11_000;
 const RESERVATION_RETRIES: usize = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -52,6 +53,7 @@ pub(crate) struct OperationDoc {
 }
 
 impl CoreStore {
+    // formal: core — Retain the exact scoped read and reject a returned row with a different schema. | MongoDB | operation_schema_matches validates the observed schema value. | operation_claims::rules::operation_schema_matches
     async fn held(&self, claim: &OperationClaim) -> Result<Option<OperationDoc>, StoreError> {
         let document = self
             .operation_rows()
@@ -59,7 +61,7 @@ impl CoreStore {
             .await
             .map_err(|error| StoreError::Unavailable(format!("read operation claim: {error}")))?;
         if let Some(document) = &document {
-            if document.document_schema_version != DOCUMENT_SCHEMA_VERSION {
+            if !operation_schema_matches(document.document_schema_version) {
                 return Err(StoreError::Malformed(format!(
                     "unsupported document schema version {}",
                     document.document_schema_version
@@ -220,30 +222,38 @@ impl OperationStore for CoreStore {
     }
 }
 
+// formal: core — Encode a single guarded publication with the observed completion expiry. | MongoDB BSON and system clock | completion_write binds every original scope and replay field and refuses a missing clock result. | operation_claims::rules::completion_write
 pub fn completion_update(
     claim: &OperationClaim,
     outcome: Vec<u8>,
 ) -> Result<(mongodb::bson::Document, mongodb::bson::Document), StoreError> {
-    let expires_at = SystemTime::now()
-        .checked_add(claim.outcome_retention())
-        .ok_or_else(|| StoreError::Malformed("operation outcome retention overflowed".into()))?;
+    let expires_at = SystemTime::now().checked_add(claim.outcome_retention());
+    let write = completion_write(
+        claim_scope(claim),
+        claim.claim_id(),
+        claim.fingerprint(),
+        outcome,
+        expires_at,
+    )
+    .ok_or_else(|| StoreError::Malformed("operation outcome retention overflowed".into()))?;
     let filter = doc! {
-        "_id": id_bson(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "claim_id": claim.claim_id(),
-        "fingerprint": binary(claim.fingerprint().to_vec()),
-        "outcome": Bson::Null,
+        write.scope_path: encode_scope(write.scope),
+        write.schema_path: write.schema,
+        write.owner_path: write.claim_id,
+        write.fingerprint_path: binary(write.fingerprint.to_vec()),
+        write.outcome_path: Bson::Null,
     };
     let update = doc! {
         "$set": {
-            "outcome": binary(outcome),
-            "recovery_required": false,
-            "expires_at": DateTime::from_system_time(expires_at),
+            write.outcome_path: binary(write.outcome),
+            write.recovery_path: write.recovery_required,
+            write.expiry_path: DateTime::from_system_time(write.expires_at),
         }
     };
     Ok((filter, update))
 }
 
+// formal: no decision — Populate the new operation document with the claim's original identity, fingerprint and lease.
 fn to_doc(claim: &OperationClaim) -> OperationDoc {
     OperationDoc {
         id: operation_id(claim),
@@ -257,53 +267,113 @@ fn to_doc(claim: &OperationClaim) -> OperationDoc {
     }
 }
 
+// formal: no decision — Own the original compound key strings for the stored row.
 fn operation_id(claim: &OperationClaim) -> OperationIdDoc {
+    let scope = claim_scope(claim);
     OperationIdDoc {
-        subject: claim.subject().0.clone(),
-        operation: claim.operation().to_string(),
-        key: claim.key().to_string(),
+        subject: scope.subject.to_owned(),
+        operation: scope.operation.to_owned(),
+        key: scope.key.to_owned(),
     }
 }
 
+// formal: no decision — Borrow the three original compound key components from the operation claim.
+fn claim_scope(claim: &OperationClaim) -> ClaimScope<'_> {
+    ClaimScope {
+        subject: claim.subject().as_str(),
+        operation: claim.operation(),
+        key: claim.key(),
+    }
+}
+
+#[cfg(test)]
 fn id_bson(claim: &OperationClaim) -> Bson {
+    encode_scope(claim_scope(claim))
+}
+
+// formal: no decision — Encode the supplied compound key in its historical field order.
+fn encode_scope(scope: ClaimScope<'_>) -> Bson {
     Bson::Document(doc! {
-        "subject": claim.subject().as_str(),
-        "operation": claim.operation(),
-        "key": claim.key(),
+        "subject": scope.subject,
+        "operation": scope.operation,
+        "key": scope.key,
     })
 }
 
+// formal: core — Read only the original compound operation key at the persisted schema. | MongoDB BSON | claim_selector supplies the exact identity and schema fields. | operation_claims::rules::claim_selector
 fn id_filter(claim: &OperationClaim) -> mongodb::bson::Document {
-    doc! {
-        "_id": id_bson(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-    }
+    render_selector(claim, ClaimSelectorRequest::Held)
 }
 
+// formal: core — Delete only a completed row whose retention ended at the observed time. | MongoDB BSON | claim_selector fixes the exact identity, binData check and inclusive deadline. | operation_claims::rules::claim_selector
 fn expired_filter(claim: &OperationClaim, now: SystemTime) -> mongodb::bson::Document {
-    doc! {
-        "_id": id_bson(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "outcome": { "$type": "binData" },
-        "expires_at": { "$lte": DateTime::from_system_time(now) },
-    }
+    render_selector(
+        claim,
+        ClaimSelectorRequest::Expire {
+            now: DateTime::from_system_time(now),
+        },
+    )
 }
 
+// formal: core — Fence only the matching unfinished fingerprint with no live lease. | MongoDB BSON | claim_selector fixes all recovery predicates and the observed time. | operation_claims::rules::claim_selector
 fn recovery_filter(claim: &OperationClaim, now: SystemTime) -> mongodb::bson::Document {
-    doc! {
-        "_id": id_bson(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "fingerprint": binary(claim.fingerprint().to_vec()),
-        "outcome": Bson::Null,
-        "recovery_required": { "$ne": true },
-        "$or": [
-            { "lease_expires_at": { "$exists": false } },
-            { "lease_expires_at": Bson::Null },
-            { "lease_expires_at": { "$lte": DateTime::from_system_time(now) } },
-        ],
-    }
+    render_selector(
+        claim,
+        ClaimSelectorRequest::Recover {
+            fingerprint: claim.fingerprint(),
+            now: DateTime::from_system_time(now),
+        },
+    )
 }
 
+// formal: core — Encode the selected read, expiry or recovery filter without changing its BSON fields. | MongoDB BSON | claim_selector supplies the selected case and all filter operands. | operation_claims::rules::claim_selector
+fn render_selector(
+    claim: &OperationClaim,
+    request: ClaimSelectorRequest<'_, DateTime>,
+) -> mongodb::bson::Document {
+    let selection = claim_selector(claim_scope(claim), request);
+    let mut filter = doc! {
+        selection.scope_path: encode_scope(selection.scope),
+        selection.schema_path: selection.schema,
+    };
+    match selection.predicate {
+        ClaimSelection::Held => {}
+        ClaimSelection::Expire {
+            outcome_path,
+            outcome_type,
+            expiry_path,
+            before_or_at,
+            now,
+        } => {
+            filter.insert(outcome_path, doc! {"$type": outcome_type});
+            filter.insert(expiry_path, doc! {before_or_at: now});
+        }
+        ClaimSelection::Recover {
+            fingerprint_path,
+            fingerprint,
+            outcome_path,
+            recovery_path,
+            lease_path,
+            before_or_at,
+            now,
+        } => {
+            filter.insert(fingerprint_path, binary(fingerprint.to_vec()));
+            filter.insert(outcome_path, Bson::Null);
+            filter.insert(recovery_path, doc! {"$ne": true});
+            filter.insert(
+                "$or",
+                vec![
+                    doc! {lease_path: {"$exists": false}},
+                    doc! {lease_path: Bson::Null},
+                    doc! {lease_path: {before_or_at: now}},
+                ],
+            );
+        }
+    }
+    filter
+}
+
+// formal: no decision — Use the BSON generic binary subtype with all supplied bytes.
 fn binary(bytes: Vec<u8>) -> Binary {
     Binary {
         subtype: BinarySubtype::Generic,
@@ -330,6 +400,7 @@ fn fingerprint_bytes(stored: &OperationDoc) -> Result<&[u8; 32], StoreError> {
     })
 }
 
+// formal: no decision — Render the fixed TTL index for completed outcomes with an expiry field.
 pub fn expiry_index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! { "expires_at": 1 })
@@ -343,11 +414,13 @@ pub fn expiry_index() -> IndexModel {
         .build()
 }
 
+// formal: core — Retry only for a duplicate reported by a single write. | MongoDB error types | single_write_duplicate_key checks the observed code only on that error variant. | operation_claims::rules::single_write_duplicate_key
 fn is_duplicate_key(error: &Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == DUPLICATE_KEY
-    )
+    let code = match error.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(write)) => Some(write.code),
+        _ => None,
+    };
+    single_write_duplicate_key(code)
 }
 
 #[cfg(test)]

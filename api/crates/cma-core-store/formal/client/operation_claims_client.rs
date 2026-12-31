@@ -1,6 +1,7 @@
 use cma_core_store::operation_claims::rules::{
     claim_time_elapsed, reservation_decision, ReservationDecision, ReservationEvidence,
-    completion_replay, same_bytes, CompletionEvidence, CompletionReplay,
+    claim_selector, completion_write, operation_schema_matches, single_write_duplicate_key,
+    ClaimScope, ClaimSelection, ClaimSelectorRequest, completion_replay, same_bytes, CompletionEvidence, CompletionReplay,
 };
 use vstd::prelude::*;
 
@@ -69,5 +70,54 @@ verus! {
         assert(expired is ExpireCompleted
             && (live matches ReservationDecision::MalformedFingerprint { width: 1 })
             && missing is RetryMissing); // checks reservation_decision_rule with operation_claims_client::completed_expiry_precedes_fingerprint_validation in operation_claims::completed_expiry_precedes_fingerprint_validation
+    }
+
+    pub fn current_schema_only(observed: i64) {
+        let current = operation_schema_matches(1);
+        let previous = operation_schema_matches(0);
+        let result = operation_schema_matches(observed);
+        assert(result == (observed == 1) && current && !previous); // checks operation_schema_rule with operation_claims_client::current_schema_only in operation_claims::only_current_schema_and_single_write_duplicates_are_accepted
+    }
+
+    pub fn duplicate_from_one_write(code: Option<i32>) {
+        let accepted = single_write_duplicate_key(Some(11000));
+        let other = single_write_duplicate_key(Some(11001));
+        let absent = single_write_duplicate_key(None);
+        let result = single_write_duplicate_key(code);
+        assert(result == (code == Some(11000)) && accepted && !other && !absent); // checks single_write_duplicate_rule with operation_claims_client::duplicate_from_one_write in operation_claims::only_current_schema_and_single_write_duplicates_are_accepted
+    }
+
+    pub fn original_completion_inputs(scope: ClaimScope<'_>, owner: &str, fingerprint: &[u8; 32], outcome: u64, expiry: Option<i64>) {
+        let result = completion_write(scope, owner, fingerprint, outcome, expiry);
+        let overflow = completion_write(scope, owner, fingerprint, outcome, None::<i64>);
+        let completed = completion_write(scope, owner, fingerprint, outcome, Some(700i64));
+        let ghost exact = (result is Some) == (expiry is Some) && overflow is None
+            && completed is Some && completed->0.expires_at == 700
+            && (result is Some ==> result->0.scope == scope
+                && result->0.scope_path@ == "_id"@ && result->0.schema_path@ == "document_schema_version"@
+                && result->0.schema == 1 && result->0.owner_path@ == "claim_id"@
+                && result->0.claim_id@ == owner@ && result->0.fingerprint_path@ == "fingerprint"@
+                && result->0.fingerprint == fingerprint && result->0.outcome_path@ == "outcome"@
+                && result->0.outcome == outcome && result->0.recovery_path@ == "recovery_required"@
+                && !result->0.recovery_required && result->0.expiry_path@ == "expires_at"@
+                && Some(result->0.expires_at) == expiry);
+        assert(exact); // checks completion_write_rule with operation_claims_client::original_completion_inputs in operation_claims::completion_preserves_the_original_claim_and_deadline
+    }
+
+    pub fn original_ledger_selector(scope: ClaimScope<'_>, fingerprint: &[u8; 32], now: i64) {
+        let held = claim_selector::<i64>(scope, ClaimSelectorRequest::Held);
+        let expired = claim_selector(scope, ClaimSelectorRequest::Expire { now });
+        let recovery = claim_selector(scope, ClaimSelectorRequest::Recover { fingerprint, now });
+        let ghost exact = held.scope == scope && held.scope_path@ == "_id"@
+            && held.schema == 1 && held.schema_path@ == "document_schema_version"@
+            && held.predicate is Held && expired.scope == scope && recovery.scope == scope
+            && (expired.predicate matches ClaimSelection::Expire { outcome_path, outcome_type, expiry_path, before_or_at, now: cutoff }
+                && outcome_path@ == "outcome"@ && outcome_type@ == "binData"@
+                && expiry_path@ == "expires_at"@ && before_or_at@ == "$lte"@ && cutoff == now)
+            && (recovery.predicate matches ClaimSelection::Recover { fingerprint_path, fingerprint: original, outcome_path, recovery_path, lease_path, before_or_at, now: cutoff }
+                && original == fingerprint && fingerprint_path@ == "fingerprint"@ && outcome_path@ == "outcome"@
+                && recovery_path@ == "recovery_required"@ && lease_path@ == "lease_expires_at"@
+                && before_or_at@ == "$lte"@ && cutoff == now);
+        assert(exact); // checks claim_selector_rule with operation_claims_client::original_ledger_selector in operation_claims::ledger_selectors_keep_distinct_expiry_and_recovery_authority
     }
 }

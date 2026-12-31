@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -155,3 +155,3 @@
+ pub fn single_write_duplicate_key(code: Option<i32>) -> bool {
+-    matches!(code, Some(11_000))
++    matches!(code, Some(11_001))
+ }

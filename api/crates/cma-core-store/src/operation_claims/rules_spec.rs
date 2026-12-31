@@ -64,4 +64,54 @@ verus! {
         &&& (decision is Pending) <==> unfinished && !recovering && fresh
         &&& (decision is FenceForRecovery) <==> unfinished && !recovering && !fresh
     }
+
+    pub open spec fn operation_schema_rule(observed: i64, accepted: bool) -> bool {
+        accepted <==> observed == 1
+    }
+
+    pub open spec fn single_write_duplicate_rule(code: Option<i32>, duplicate: bool) -> bool {
+        duplicate <==> code == Some(11_000)
+    }
+
+    pub open spec fn completion_write_rule<T, O>(
+        scope: ClaimScope<'_>, claim_id: &str, fingerprint: &[u8; 32],
+        outcome: O, expires_at: Option<T>, write: &Option<CompletionWrite<'_, T, O>>,
+    ) -> bool {
+        &&& (write.is_some() <==> expires_at.is_some())
+        &&& (match write {
+            None => true,
+            Some(record) => {
+                &&& record.scope_path@ == "_id"@
+                &&& record.scope == scope
+                &&& (record.schema_path@, record.schema) == ("document_schema_version"@, 1)
+                &&& (record.owner_path@, record.claim_id@) == ("claim_id"@, claim_id@)
+                &&& record.fingerprint_path@ == "fingerprint"@ && record.fingerprint == fingerprint
+                &&& record.outcome_path@ == "outcome"@ && record.outcome == outcome
+                &&& record.recovery_path@ == "recovery_required"@ && !record.recovery_required
+                &&& record.expiry_path@ == "expires_at"@ && Some(record.expires_at) == expires_at
+            },
+        })
+    }
+
+    pub open spec fn claim_selector_rule<T>(
+        scope: ClaimScope<'_>, request: ClaimSelectorRequest<'_, T>, result: &ClaimSelector<'_, T>,
+    ) -> bool {
+        &&& result.scope_path@ == "_id"@ && result.scope == scope
+        &&& (result.schema_path@, result.schema) == ("document_schema_version"@, 1)
+        &&& (match result.predicate {
+            ClaimSelection::Held => request is Held,
+            ClaimSelection::Expire { outcome_path, outcome_type, expiry_path, before_or_at, now } => {
+                &&& request matches ClaimSelectorRequest::Expire { now: original }
+                &&& original == now
+                &&& (outcome_path@, outcome_type@, expiry_path@, before_or_at@)
+                    == ("outcome"@, "binData"@, "expires_at"@, "$lte"@)
+            },
+            ClaimSelection::Recover { fingerprint_path, fingerprint, outcome_path, recovery_path, lease_path, before_or_at, now } => {
+                &&& request matches ClaimSelectorRequest::Recover { fingerprint: original, now: observed }
+                &&& fingerprint == original && now == observed
+                &&& (fingerprint_path@, outcome_path@, recovery_path@, lease_path@, before_or_at@)
+                    == ("fingerprint"@, "outcome"@, "recovery_required"@, "lease_expires_at"@, "$lte"@)
+            },
+        })
+    }
 }
