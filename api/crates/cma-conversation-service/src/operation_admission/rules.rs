@@ -10,6 +10,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Preserve the active turn exactly when its recorded sequence is positive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures positive_active_turn_rule(turn, result)))]
+pub fn positive_active_turn(turn: Option<u64>) -> Option<u64> {
+    match turn {
+        Some(sequence) if sequence > 0 => Some(sequence),
+        _ => None,
+    }
+}
+
+// Rule — A Ready Agent may start a new turn only when there is no active turn on its record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures no_recorded_turn_rule(turn, result)))]
+pub fn no_recorded_turn(turn: Option<u64>) -> bool {
+    turn.is_none()
+}
+
 // Rule — Text contains content exactly when it has a non-whitespace Unicode scalar.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_text_content_rule(text, result)))]
 pub fn agent_text_content(text: &str) -> bool {

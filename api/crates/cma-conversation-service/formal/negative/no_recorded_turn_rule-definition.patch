@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn no_recorded_turn_rule(turn: Option<u64>, result: bool) -> bool {
+-    result <==> !(turn is Some)
++    result ==> !(turn is Some)
+ }

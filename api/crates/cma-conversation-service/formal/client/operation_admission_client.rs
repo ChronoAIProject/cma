@@ -7,6 +7,31 @@ use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_positive_active_turn(turn: Option<u64>) {
+    let valid = positive_active_turn(Some(21));
+    assert(valid == Some(21u64)); // checks positive_active_turn_rule with operation_admission_client::check_positive_active_turn in operation_admission::active_turn_presence_and_usable_sequence_are_distinct
+    let zero = positive_active_turn(Some(0));
+    assert(zero is None);
+    let absent = positive_active_turn(None);
+    assert(absent is None);
+    let actual = positive_active_turn(turn);
+    assert(match actual {
+        Some(sequence) => sequence > 0 && turn == Some(sequence),
+        None => turn == None || turn == Some(0u64),
+    });
+}
+
+pub fn check_no_recorded_turn(turn: Option<u64>) {
+    let absent = no_recorded_turn(None);
+    assert(absent); // checks no_recorded_turn_rule with operation_admission_client::check_no_recorded_turn in operation_admission::active_turn_presence_and_usable_sequence_are_distinct
+    let zero = no_recorded_turn(Some(0));
+    assert(!zero);
+    let active = no_recorded_turn(Some(21));
+    assert(!active);
+    let observed = no_recorded_turn(turn);
+    assert(observed <==> turn == None);
+}
+
 proof fn letter_is_nonblank()
     ensures exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace(),
 {

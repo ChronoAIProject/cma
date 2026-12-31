@@ -2,6 +2,17 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn positive_active_turn_rule(turn: Option<u64>, result: Option<u64>) -> bool {
+    match result {
+        Some(sequence) => sequence != 0 && turn == Some(sequence),
+        None => turn is None || turn == Some(0u64),
+    }
+}
+
+pub open spec fn no_recorded_turn_rule(turn: Option<u64>, result: bool) -> bool {
+    result <==> !(turn is Some)
+}
+
 pub open spec fn agent_text_content_rule(text: &str, result: bool) -> bool {
     result <==> exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()
 }

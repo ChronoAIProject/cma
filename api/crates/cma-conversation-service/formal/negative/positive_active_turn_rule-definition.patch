@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Some(sequence) => sequence != 0 && turn == Some(sequence),
++        Some(sequence) => sequence != 0 && turn is Some,
+         None => turn is None || turn == Some(0u64),

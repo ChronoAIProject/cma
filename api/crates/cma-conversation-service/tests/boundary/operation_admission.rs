@@ -4,6 +4,16 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn active_turn_presence_and_usable_sequence_are_distinct() {
+    assert!(no_recorded_turn(None));
+    assert!(!no_recorded_turn(Some(0)));
+    assert!(!no_recorded_turn(Some(u64::MAX)));
+    assert_eq!(positive_active_turn(None), None);
+    assert_eq!(positive_active_turn(Some(0)), None);
+    assert_eq!(positive_active_turn(Some(u64::MAX)), Some(u64::MAX));
+}
+
+#[test]
 fn runtime_and_message_require_exact_content() {
     assert!(!agent_text_content(" \n\t\u{2003}"));
     assert!(agent_text_content("\u{2003}x"));

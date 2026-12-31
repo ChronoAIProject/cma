@@ -75,6 +75,8 @@ items = [
     "operation_admission",
     "operation_admission::rules",
     "operation_admission::rules::active_turn",
+    "operation_admission::rules::positive_active_turn",
+    "operation_admission::rules::no_recorded_turn",
     "operation_admission::rules::agent_text_content",
     "operation_admission::rules::agent_message_valid",
     "operation_admission::rules::runtime_coordinates",

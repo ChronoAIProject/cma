@@ -2,7 +2,8 @@ use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, Permis
 
 use crate::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, queue_admission, runtime_coordinates, MissingRuntime, QueueAdmission,
+    agent_message_valid, no_recorded_turn, positive_active_turn, queue_admission,
+    runtime_coordinates, MissingRuntime, QueueAdmission,
 };
 use crate::operation_commit::rules::operation_last_sequence;
 
@@ -115,7 +116,7 @@ impl AgentOperationService {
         task_acceptance: Option<&super::task_acceptance::TaskAcceptanceIntent>,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
         self.check_model_funding(&current).await?;
-        if current.conversation.active_turn.is_some() {
+        if !no_recorded_turn(current.conversation.active_turn) {
             return Err(AgentOperationError::Corrupt(
                 "ready agent already has an active turn".into(),
             ));
@@ -125,8 +126,7 @@ impl AgentOperationService {
         self.require_runtime(&target, &required).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
-        let turn_sequence = operation_sequence
-            .checked_add(1)
+        let turn_sequence = operation_last_sequence(operation_sequence, 1)
             .ok_or_else(|| AgentOperationError::Corrupt("agent turn sequence overflow".into()))?;
         let intent = AgentOperationIntent::send_message(&text);
         let mut next = current.clone();
@@ -487,12 +487,9 @@ pub(super) fn operation_log(
     })
 }
 
+// formal: core — Return the original positive active turn or the existing missing-turn error. | operation_admission::rules::positive_active_turn
 fn active_turn(agent: &Agent) -> Result<u64, AgentOperationError> {
-    agent
-        .conversation
-        .active_turn
-        .filter(|turn| *turn > 0)
-        .ok_or(AgentOperationError::NoActiveTurn)
+    positive_active_turn(agent.conversation.active_turn).ok_or(AgentOperationError::NoActiveTurn)
 }
 
 // formal: core — Advance exactly one sequence position and preserve the original overflow refusal. | operation_commit::rules::operation_last_sequence
