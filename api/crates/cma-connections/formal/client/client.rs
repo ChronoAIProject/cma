@@ -2099,10 +2099,14 @@ pub fn check_browser_subscription_decision() {
 }
 
 pub fn check_browser_form_content_type() {
-    let ordinary = *b"application/x-www-form-urlencoded";
-    let parameterized = *b"application/x-www-form-urlencoded; charset=utf-8";
-    let different = *b"Application/x-www-form-urlencoded";
-    let truncated = *b"application/x-www-form-urlencode";
+    let ordinary = [b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-', b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e', b'd'];
+    let parameterized = [b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-', b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e', b'd', b';', b' ', b'x', b'=', b'1'];
+    let different = [b'A', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-', b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e', b'd'];
+    let truncated = [b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-', b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e'];
+    assert(ordinary@ =~= browser_form_media_type());
+    assert(parameterized@.take(33) =~= ordinary@);
+    assert(different@[0] != ordinary@[0]);
+    assert(truncated@.len() == 32);
     let a = browser_form_content_type(Some(&ordinary));
     let b = browser_form_content_type(Some(&parameterized));
     let c = browser_form_content_type(Some(&different));
