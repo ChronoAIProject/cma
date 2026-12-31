@@ -1,0 +1,6 @@
+--- a/src/codex/filesystem_policy_spec.rs
++++ b/src/codex/filesystem_policy_spec.rs
+@@ -13,3 +13,2 @@
+             && after.take(length) =~= before
+-            && after[length]@ == ".codex/auth.json"@
+             && after[length + 1]@ == "cma/.codex/auth.json"@

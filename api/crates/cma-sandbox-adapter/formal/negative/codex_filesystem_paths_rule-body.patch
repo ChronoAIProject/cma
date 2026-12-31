@@ -1,0 +1,7 @@
+--- a/src/codex/filesystem_policy.rs
++++ b/src/codex/filesystem_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn protect_provider_credentials(owner_access: bool, protected_paths: &mut Vec<String>) {
+-    if !owner_access {
++    if owner_access {
+         protected_paths.push(".codex/auth.json".to_owned());

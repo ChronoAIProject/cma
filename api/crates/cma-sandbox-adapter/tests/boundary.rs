@@ -815,3 +815,6 @@ mod codex_home_plan;
 
 #[path = "boundary/codex_prepared_adoption.rs"]
 mod codex_prepared_adoption;
+
+#[path = "boundary/codex_filesystem.rs"]
+mod codex_filesystem;

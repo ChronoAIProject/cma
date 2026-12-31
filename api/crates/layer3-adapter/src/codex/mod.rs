@@ -5,7 +5,6 @@ mod connections;
 mod construction;
 pub(crate) mod deliverable_output;
 pub use construction::{CodexAdapter, CodexSandboxSpec};
-mod filesystem;
 mod home {
     use super::CodexConfig;
     use crate::{
@@ -13,7 +12,6 @@ mod home {
     };
     use cma_sandbox_adapter::codex_home;
 
-    pub(crate) use codex_home::expected_home;
     pub use codex_home::{AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH};
 
     pub fn checkpoint_exclusions(agents: &[AgentSlot]) -> Result<Vec<String>> {

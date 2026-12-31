@@ -8,7 +8,7 @@ use crate::{
     RuntimeTransitionAction, RuntimeTransitionPermit,
 };
 
-use cma_sandbox_adapter::checked_prepared_adoption;
+use cma_sandbox_adapter::{checked_prepared_adoption, codex_filesystem};
 
 #[async_trait::async_trait]
 impl SandboxAdapter for CodexAdapter {
@@ -71,35 +71,40 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         request: &crate::AgentFileListRequest,
     ) -> Result<crate::AgentFileListReceipt> {
-        self.list_agent_files_protected(handle, request).await
+        let request = codex_filesystem::protected_list(request);
+        self.hosted.list_agent_files(handle, &request).await
     }
     async fn read_agent_file(
         &self,
         handle: &RuntimeHandle,
         request: &crate::AgentFileReadRequest,
     ) -> Result<crate::AgentFileReadReceipt> {
-        self.read_agent_file_protected(handle, request).await
+        let request = codex_filesystem::protected_read(request);
+        self.hosted.read_agent_file(handle, &request).await
     }
     async fn write_agent_file(
         &self,
         handle: &RuntimeHandle,
         request: &crate::AgentFileWriteRequest,
     ) -> Result<crate::AgentFileWriteReceipt> {
-        self.write_agent_file_protected(handle, request).await
+        let request = codex_filesystem::protected_write(request);
+        self.hosted.write_agent_file(handle, &request).await
     }
     async fn rename_agent_file(
         &self,
         handle: &RuntimeHandle,
         request: &crate::AgentFileRenameRequest,
     ) -> Result<crate::AgentFileRenameReceipt> {
-        self.rename_agent_file_protected(handle, request).await
+        let request = codex_filesystem::protected_rename(request);
+        self.hosted.rename_agent_file(handle, &request).await
     }
     async fn delete_agent_file(
         &self,
         handle: &RuntimeHandle,
         request: &crate::AgentFileDeleteRequest,
     ) -> Result<crate::AgentFileDeleteReceipt> {
-        self.delete_agent_file_protected(handle, request).await
+        let request = codex_filesystem::protected_delete(request);
+        self.hosted.delete_agent_file(handle, &request).await
     }
     async fn upload_agent_attachment(
         &self,

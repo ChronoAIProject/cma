@@ -71,3 +71,4 @@ pub use codex::{
 
 pub use codex::adapter::prepared_adoption::checked_prepared_adoption;
 pub use codex::prepared_adoption_policy as codex_prepared_adoption_policy;
+pub use codex::{filesystem as codex_filesystem, filesystem_policy as codex_filesystem_policy};

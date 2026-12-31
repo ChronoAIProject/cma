@@ -641,3 +641,17 @@ items = [
     "codex_prepared_adoption_policy::prepared_request_allowed",
     "codex_prepared_paths::prepared_worktree_path",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply Codex credential path custody to each Agent filesystem request."
+items = [
+    "codex_filesystem",
+    "codex_filesystem::protected_delete",
+    "codex_filesystem::protected_list",
+    "codex_filesystem::protected_read",
+    "codex_filesystem::protected_rename",
+    "codex_filesystem::protected_write",
+    "codex_filesystem_policy",
+    "codex_filesystem_policy::protect_provider_credentials",
+]

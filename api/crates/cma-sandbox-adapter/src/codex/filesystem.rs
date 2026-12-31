@@ -1,60 +1,43 @@
 //! Codex-specific credential custody added at the trusted adapter boundary.
-pub(super) fn protect_provider_credentials(owner_access: bool, protected_paths: &mut Vec<String>) {
-    if !owner_access {
-        protected_paths.extend([".codex/auth.json".into(), "cma/.codex/auth.json".into()]);
-    }
+
+use cma_runtime_wire::agent_filesystem::{
+    AgentFileDeleteRequest, AgentFileListRequest, AgentFileReadRequest, AgentFileRenameRequest,
+    AgentFileWriteRequest,
+};
+
+use super::filesystem_policy::protect_provider_credentials;
+
+// formal: core — Copy the original list request and protect the provider credential paths. | codex::filesystem_policy::protect_provider_credentials
+pub fn protected_list(request: &AgentFileListRequest) -> AgentFileListRequest {
+    let mut request = request.clone();
+    protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+    request
 }
 
-use super::*;
+// formal: core — Copy the original read request and protect the provider credential paths. | codex::filesystem_policy::protect_provider_credentials
+pub fn protected_read(request: &AgentFileReadRequest) -> AgentFileReadRequest {
+    let mut request = request.clone();
+    protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+    request
+}
 
-impl CodexAdapter {
-    pub(super) async fn list_agent_files_protected(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::AgentFileListRequest,
-    ) -> crate::Result<crate::AgentFileListReceipt> {
-        let mut request = request.clone();
-        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
-        self.hosted.list_agent_files(handle, &request).await
-    }
+// formal: core — Copy the original write request and protect the provider credential paths. | codex::filesystem_policy::protect_provider_credentials
+pub fn protected_write(request: &AgentFileWriteRequest) -> AgentFileWriteRequest {
+    let mut request = request.clone();
+    protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+    request
+}
 
-    pub(super) async fn read_agent_file_protected(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::AgentFileReadRequest,
-    ) -> crate::Result<crate::AgentFileReadReceipt> {
-        let mut request = request.clone();
-        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
-        self.hosted.read_agent_file(handle, &request).await
-    }
+// formal: core — Copy the original rename request and protect the provider credential paths. | codex::filesystem_policy::protect_provider_credentials
+pub fn protected_rename(request: &AgentFileRenameRequest) -> AgentFileRenameRequest {
+    let mut request = request.clone();
+    protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+    request
+}
 
-    pub(super) async fn write_agent_file_protected(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::AgentFileWriteRequest,
-    ) -> crate::Result<crate::AgentFileWriteReceipt> {
-        let mut request = request.clone();
-        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
-        self.hosted.write_agent_file(handle, &request).await
-    }
-
-    pub(super) async fn rename_agent_file_protected(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::AgentFileRenameRequest,
-    ) -> crate::Result<crate::AgentFileRenameReceipt> {
-        let mut request = request.clone();
-        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
-        self.hosted.rename_agent_file(handle, &request).await
-    }
-
-    pub(super) async fn delete_agent_file_protected(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::AgentFileDeleteRequest,
-    ) -> crate::Result<crate::AgentFileDeleteReceipt> {
-        let mut request = request.clone();
-        protect_provider_credentials(request.owner_access, &mut request.protected_paths);
-        self.hosted.delete_agent_file(handle, &request).await
-    }
+// formal: core — Copy the original delete request and protect the provider credential paths. | codex::filesystem_policy::protect_provider_credentials
+pub fn protected_delete(request: &AgentFileDeleteRequest) -> AgentFileDeleteRequest {
+    let mut request = request.clone();
+    protect_provider_credentials(request.owner_access, &mut request.protected_paths);
+    request
 }

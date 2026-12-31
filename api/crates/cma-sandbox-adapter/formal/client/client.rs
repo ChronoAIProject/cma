@@ -490,3 +490,4 @@ mod codex_home_identity_client;
 mod codex_home_plan_client;
 mod codex_prepared_paths_client;
 mod codex_prepared_adoption;
+mod codex_filesystem;
