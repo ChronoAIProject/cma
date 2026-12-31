@@ -667,3 +667,5 @@ mod preparation_client;
 mod legacy_sessions_client;
 
 mod failed_admission_client;
+
+mod exclusive_sessions_client;

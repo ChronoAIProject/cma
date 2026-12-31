@@ -12,6 +12,9 @@ use mongodb::{
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+use rules::{exclusive_epoch_bson, exclusive_stamp_millis};
+
 pub enum ExclusiveSessionError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
@@ -181,18 +184,21 @@ impl CoreStore {
     }
 }
 
+// formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | rules::exclusive_epoch_bson
 pub fn exact(authority: &DesktopOwnership) -> Document {
     doc! {
         "_id": &authority.session_id, "sandbox_id": &authority.sandbox_id,
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION, "epoch": authority.epoch as i64,
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION, "epoch": exclusive_epoch_bson(authority.epoch),
         "runtime_id": &authority.runtime_id, "boot_id": &authority.boot_id,
     }
 }
 
+// formal: core — Clamp the original milliseconds before the existing time formatter. | SystemTime formatting | Use the checked epoch floor. | rules::exclusive_stamp_millis
 pub fn stamp(millis: i64) -> String {
-    layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_millis(millis.max(0) as u64))
+    layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_millis(exclusive_stamp_millis(millis)))
 }
 
+// formal: no decision — Return the fixed public Desktop storage error.
 pub fn unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("shared desktop session authority unavailable".into())
 }

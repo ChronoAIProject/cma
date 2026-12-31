@@ -725,3 +725,6 @@ mod legacy_sessions;
 
 #[path = "boundary/failed_admission.rs"]
 mod failed_admission;
+
+#[path = "boundary/exclusive_sessions.rs"]
+mod exclusive_sessions;
