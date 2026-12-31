@@ -23,7 +23,6 @@ import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
 import { navigationAgent } from './shell/navigation';
 import { useConsoleNavigation } from './data/navigation';
-import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks, navigateFromSidebar } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
@@ -44,7 +43,6 @@ import './Console.css';
 import * as agentRoutes from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
-import { ConsoleInventory } from './ConsoleInventory';
 import { ArtifactPublicationScope } from './resources/artifactRecovery';
 import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
@@ -56,6 +54,12 @@ import { OperationsRoute } from './operator/OperationsRoute';
 
 const AgentSidePanel = lazyRoute(() =>
   import('./agent/AgentSidePanel').then((module) => ({ default: module.AgentSidePanel })),
+);
+const ConsoleInventory = lazyRoute(() =>
+  import('./ConsoleInventory').then((module) => ({ default: module.ConsoleInventory })),
+);
+const SandboxPage = lazyRoute(() =>
+  import('./sandbox/SandboxPage').then((module) => ({ default: module.SandboxPage })),
 );
 
 export function ConsoleContent({
