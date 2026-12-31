@@ -836,3 +836,6 @@ mod recovery_carrier_key;
 
 #[path = "boundary/recovery_settlement_quota.rs"]
 mod recovery_settlement_quota;
+
+#[path = "boundary/recovery_settlement_claim.rs"]
+mod recovery_settlement_claim;
