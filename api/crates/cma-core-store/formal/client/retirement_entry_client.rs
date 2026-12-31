@@ -46,4 +46,32 @@ verus! {
         let ghost answers = refused.answer is Fallback && failed.answer == ClaimedAnswer::<u16, u32>::Error(7);
         assert(at_once && checked && answers); // checks claimed_retirement_rule with retirement_entry_client::only_a_committed_seal_answers_without_the_account in retirement_entry::a_claimed_retirement_checks_the_account_before_it_answers
     }
+    pub fn an_invalid_time_is_reported_before_a_missing_manager(member: &str) {
+        let started = ordinary_admission::<u8>(Ok(5), Some(member), 2);
+        let unmanaged = ordinary_admission::<u8>(Ok(5), None, 2);
+        let neither = ordinary_admission::<u8>(Err(1), None, 2);
+        let ghost start = started == Ok::<(i64, &str), u8>((5, member));
+        assert(start && unmanaged == Err::<(i64, &str), u8>(2) && neither == Err::<(i64, &str), u8>(1)); // checks ordinary_admission_rule with retirement_entry_client::an_invalid_time_is_reported_before_a_missing_manager in retirement_entry::an_invalid_time_or_a_missing_manager_seals_nothing
+    }
+
+    pub fn only_a_valid_request_is_left_to_the_ordinary_path(member: &str) {
+        let started = claimed_admission::<u8, u16, u32>(Ok(5), Some(member));
+        let unmanaged = claimed_admission::<u8, u16, u32>(Ok(5), None);
+        let neither = claimed_admission::<u8, u16, u32>(Err(1), None);
+        let ghost start = started is Ok && started->Ok_0 == (5i64, member);
+        let ghost first = neither is Err && neither->Err_0 == ClaimedEnd::<u8, u16, u32>::InvalidTime(1);
+        assert(start && unmanaged is Err && unmanaged->Err_0 is NoManager && first); // checks claimed_admission_rule with retirement_entry_client::only_a_valid_request_is_left_to_the_ordinary_path in retirement_entry::an_invalid_time_or_a_missing_manager_seals_nothing
+    }
+
+    pub fn only_the_exact_errors_are_left_to_the_ordinary_path(near: &'static str)
+        requires near@ != "sandbox cannot transition to retirement"@,
+    {
+        let exact = failed_attempts::<u8, u16, u32>(AttemptError::InvalidTransaction("sandbox cannot transition to retirement"), 7);
+        let near = failed_attempts::<u8, u16, u32>(AttemptError::InvalidTransaction(near), 7);
+        let other = failed_attempts::<u8, u16, u32>(AttemptError::Other, 7);
+        let erasing = failed_attempts::<u8, u16, u32>(AttemptError::AccountDeletion, 7);
+        let ghost failed = ClaimedEnd::<u8, u16, u32>::Failed(7);
+        let ghost kept = near == failed && other == failed && erasing == ClaimedEnd::<u8, u16, u32>::Erasing(7);
+        assert(exact is Refused && kept); // checks failed_attempts_rule with retirement_entry_client::only_the_exact_errors_are_left_to_the_ordinary_path in retirement_entry::every_store_error_keeps_its_place
+    }
 }

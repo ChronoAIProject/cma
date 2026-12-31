@@ -3,22 +3,23 @@ use std::sync::{Arc, Mutex};
 use cma_core_store::operation_claims::folded_retirement::FoldedClaimOutcome;
 use cma_core_store::sandbox_transactions::{
     retirement_entry::{
-        attempts_end, confirm_claimed, retire_sandbox, retire_sandbox_with_claim,
+        attempt_error, attempts_end, confirm_claimed, retire_sandbox, retire_sandbox_with_claim,
         rules::{
-            claim_confirmation, claimed_retirement, retirement_account, retirement_source,
-            wakes_cleanup, ClaimConfirmation, ClaimedAnswer, ClaimedEnd, RetirementAccount,
-            RetirementSource, SealKind,
+            claim_confirmation, claimed_admission, claimed_retirement, ordinary_admission,
+            retirement_account, retirement_source, wakes_cleanup, AttemptError, ClaimConfirmation,
+            ClaimedAnswer, ClaimedEnd, RetirementAccount, RetirementSource, SealKind,
         },
-        AttemptFuture, FoldedRetirement, ReadbackFuture, SandboxRetirement,
+        seal_kind, AttemptFuture, FoldedRetirement, ReadbackFuture, SandboxRetirement,
     },
     retirement_seal::{RetireRequest, RetirementOutcome, RetirementReceipt},
     ApplyError,
 };
 use cma_core_store::CoreStore;
+use layer2_core::budget::BudgetError;
 use layer2_core::sandbox::store::{
     operator_retirement_operation_id, DirectRetireWithClaim, SandboxStoreError,
 };
-use layer2_core::sandbox::{Sandbox, SandboxLifecycleBlocker, SandboxStatus};
+use layer2_core::sandbox::{Sandbox, SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
 use layer2_core::{DeterministicKeyTree, SandboxId, SubjectId};
 use mongodb::{Client, ClientSession};
 
@@ -222,6 +223,14 @@ async fn a_seal_wakes_the_cleanup_only_while_there_is_one() {
     assert!(wakes_cleanup(SealKind::Sealed));
     assert!(wakes_cleanup(SealKind::Replayed));
     assert!(!wakes_cleanup(SealKind::Retired));
+    // Each kind is checked by itself, because two of them wake alike.
+    for (outcome, kind) in [
+        (RetirementOutcome::Sealed(receipt()), SealKind::Sealed),
+        (RetirementOutcome::Replayed(receipt()), SealKind::Replayed),
+        (retired(), SealKind::Retired),
+    ] {
+        assert_eq!(seal_kind(&outcome), kind);
+    }
     let mut app = Application::new().await;
     let seals: [(fn() -> _, usize); 3] = [
         (|| Ok(RetirementOutcome::Sealed(receipt())), 2),
@@ -257,6 +266,30 @@ async fn an_invalid_time_or_a_missing_manager_seals_nothing() {
     let answer = retire_claimed(&app, NOW).await;
     assert_eq!(answer, Ok(DirectRetireWithClaim::Fallback));
     assert_eq!(app.take(), ["account"]);
+
+    // Without both, each path reports the time. Both come before the snapshot.
+    assert_eq!(retire(&app, "yesterday", None).await.unwrap_err(), time);
+    assert!(app.take().is_empty());
+    assert_eq!(retire_claimed(&app, "yesterday").await, Err(time.clone()));
+    assert_eq!(app.take(), ["account"]);
+    let foreign = sandbox("sbx_other");
+    for (at, expected) in [("yesterday", time), (NOW, manager)] {
+        let refused = retire(&app, at, Some(&foreign)).await;
+        assert_eq!(refused.unwrap_err(), expected);
+        assert!(app.take().is_empty());
+    }
+
+    let ordinary = |time, member| ordinary_admission(time, member, "no manager");
+    let claimed = |time, member| claimed_admission::<u8, u8, &str>(time, member);
+    assert_eq!(ordinary(Ok(5), Some("m")), Ok((5, "m")));
+    assert_eq!(claimed(Ok(5), Some("m")), Ok((5, "m")));
+    assert_eq!(ordinary(Ok(5), None), Err("no manager"));
+    assert_eq!(claimed(Ok(5), None), Err(ClaimedEnd::NoManager));
+    for member in [None, Some("m")] {
+        assert_eq!(ordinary(Err("time"), member), Err("time"));
+        let invalid = Err(ClaimedEnd::InvalidTime("time"));
+        assert_eq!(claimed(Err("time"), member), invalid);
+    }
 }
 
 #[tokio::test]
@@ -397,30 +430,6 @@ fn each_end_of_the_attempts_keeps_its_place() {
     ] {
         assert_eq!(attempts_end(ended), end);
     }
-    let busy = SandboxStoreError::LifecycleBusy {
-        status: SandboxStatus::Retired,
-        reason: SandboxLifecycleBlocker::NotActive,
-    };
-    let transition = "sandbox cannot transition to retirement";
-    for refused in [
-        SandboxStoreError::NotFound,
-        SandboxStoreError::Conflict,
-        busy,
-        SandboxStoreError::InvalidTransaction(transition),
-    ] {
-        assert_eq!(attempts_end(Err(refused)), ClaimedEnd::Refused);
-    }
-    for failed in [
-        SandboxStoreError::InvalidTransaction("another transition"),
-        SandboxStoreError::Unavailable(transition.into()),
-        SandboxStoreError::Corrupt("fixture".into()),
-        SandboxStoreError::SequenceConflict,
-    ] {
-        assert_eq!(
-            attempts_end(Err(failed.clone())),
-            ClaimedEnd::Failed(failed)
-        );
-    }
 
     // The answer of each end, with plain values.
     type End = ClaimedEnd<u8, u8, u8>;
@@ -453,5 +462,89 @@ fn each_end_of_the_attempts_keeps_its_place() {
     assert_eq!(step(End::FingerprintMismatch), mismatch);
     for end in [End::NoManager, End::Fallback, End::Refused] {
         assert_eq!(step(end), (true, None, ClaimedAnswer::Fallback));
+    }
+}
+
+/// All 35 store errors. Only four are left to the ordinary path.
+#[test]
+fn every_store_error_keeps_its_place() {
+    use SandboxStoreError::*;
+    let transition = "sandbox cannot transition to retirement";
+    let busy = LifecycleBusy {
+        status: SandboxStatus::Retired,
+        reason: SandboxLifecycleBlocker::NotActive,
+    };
+    for (error, observed) in [
+        (NotFound, AttemptError::NotFound),
+        (Conflict, AttemptError::Conflict),
+        (busy, AttemptError::LifecycleBusy),
+        (
+            InvalidTransaction(transition),
+            AttemptError::InvalidTransaction(transition),
+        ),
+    ] {
+        assert_eq!(attempt_error(&error), observed);
+        assert_eq!(attempts_end(Err(error)), ClaimedEnd::Refused);
+    }
+    let erasing = AccountDeletionInProgress;
+    assert_eq!(attempt_error(&erasing), AttemptError::AccountDeletion);
+    assert_eq!(
+        attempts_end(Err(erasing.clone())),
+        ClaimedEnd::Erasing(erasing)
+    );
+    for text in [
+        "",
+        "another transition",
+        "sandbox cannot transition to retirement ",
+        "Sandbox cannot transition to retirement",
+    ] {
+        let near = InvalidTransaction(text);
+        assert_eq!(attempt_error(&near), AttemptError::InvalidTransaction(text));
+        assert_eq!(attempts_end(Err(near.clone())), ClaimedEnd::Failed(near));
+    }
+    let others = [
+        Budget(BudgetError::OwnerExhausted),
+        AdmissionPaused,
+        SessionCapacityUnavailable,
+        TransactionCleanupCapacityExhausted,
+        Duplicate,
+        AuthorityEnded,
+        CheckpointInProgress,
+        SequenceConflict,
+        CaptureAdvanced,
+        CommandOutputMismatch,
+        AgentLogCapacityExceeded,
+        LimitReached {
+            limit: 1,
+            live: 1,
+            usage: SandboxQuotaUsage {
+                active: 1,
+                retiring_charged: 0,
+                retiring_released: 0,
+            },
+        },
+        GlobalCapacityReached,
+        SandboxNotReady,
+        RetainedRuntimeUnverified,
+        WorkspaceRemovalSandboxPaused,
+        WorkspaceNameConflict,
+        WorkspaceLimitReached { limit: 1, live: 1 },
+        WorkspaceHasLiveAgents,
+        WorkspaceOriginConflict,
+        WorkspaceRecoveryConflict,
+        SandboxOriginConflict,
+        WorkspaceNotReady,
+        AgentLimitReached { limit: 1, live: 1 },
+        FirstMessageAttributionInvalid,
+        AgentCreationConflict,
+        InvalidPage,
+        Unavailable(transition.into()),
+        AgentMessageUpdateUnpublished(transition.into()),
+        Corrupt(transition.into()),
+    ];
+    assert_eq!(others.len() + 5, 35);
+    for error in others {
+        assert_eq!(attempt_error(&error), AttemptError::Other, "{error:?}");
+        assert_eq!(attempts_end(Err(error.clone())), ClaimedEnd::Failed(error));
     }
 }

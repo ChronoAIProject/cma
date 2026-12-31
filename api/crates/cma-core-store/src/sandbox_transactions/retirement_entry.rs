@@ -18,8 +18,9 @@ use crate::CoreStore;
 
 pub mod rules;
 use rules::{
-    claim_confirmation, claimed_retirement, retirement_account, retirement_source, wakes_cleanup,
-    ClaimConfirmation, ClaimedAnswer, ClaimedEnd, RetirementAccount, RetirementSource, SealKind,
+    claim_confirmation, claimed_admission, claimed_retirement, failed_attempts, ordinary_admission,
+    retirement_account, retirement_source, wakes_cleanup, AttemptError, ClaimConfirmation,
+    ClaimedAnswer, ClaimedEnd, RetirementAccount, RetirementSource, SealKind,
 };
 
 /// One attempt in a fresh transaction scope on the given session.
@@ -72,7 +73,7 @@ impl Prepared {
     }
 }
 
-// formal: blocked — Retire one Sandbox for its owner or an operator and return the confirmed row. | MongoDB driver and the caller's seal | No choice here. The operation, the attempts and the wake-up are decided by their own rules. | retirement_entry::a_seal_wakes_the_cleanup_only_while_there_is_one
+// formal: core — Retire one Sandbox for its owner or an operator and return the confirmed row. | MongoDB driver and the caller's seal | The rule decides whether an attempt can start, before the snapshot is read. The operation, the attempts and the wake-up have their own rules. | sandbox_transactions::retirement_entry::rules::ordinary_admission
 pub async fn retire_sandbox(
     core: &CoreStore,
     retirement: SandboxRetirement<'_>,
@@ -84,12 +85,10 @@ pub async fn retire_sandbox(
     confirm: impl Fn(RetirementOutcome) -> ReadbackFuture<Option<(RetirementOutcome, Sandbox)>>,
     wake: impl FnOnce(&SandboxId, &RetirementOutcome),
 ) -> Result<Sandbox, SandboxStoreError> {
-    let now_ms = requested_ms(retirement.requested_at)?;
-    let member = retirement
-        .manager
-        .ok_or(SandboxStoreError::InvalidTransaction(
-            "owner retirement has no manager identity",
-        ))?;
+    let time = requested_ms(retirement.requested_at);
+    let no_manager =
+        SandboxStoreError::InvalidTransaction("owner retirement has no manager identity");
+    let (now_ms, member) = ordinary_admission(time, retirement.manager, no_manager)?;
     let op_id = operation_id(retirement, operator_snapshot)?;
     let prepared = Prepared::new(retirement, op_id, member, now_ms);
     let (outcome, sandbox) = core
@@ -144,7 +143,8 @@ fn wake_cleanup(
 }
 
 // formal: blocked — Name the kind of a seal without its receipt. | Layer 2 identities in the receipt | One word for each outcome. | retirement_entry::a_seal_wakes_the_cleanup_only_while_there_is_one
-fn seal_kind(outcome: &RetirementOutcome) -> SealKind {
+#[doc(hidden)]
+pub fn seal_kind(outcome: &RetirementOutcome) -> SealKind {
     match outcome {
         RetirementOutcome::Sealed(_) => SealKind::Sealed,
         RetirementOutcome::Replayed(_) => SealKind::Replayed,
@@ -203,7 +203,7 @@ pub async fn retire_sandbox_with_claim(
     claimed_answer(step.answer)
 }
 
-// formal: blocked — Run the attempts of a retirement with a claim to their end. | MongoDB driver and the caller's seal | No choice here. A request without a valid time or a manager ends before the first attempt. | retirement_entry::an_invalid_time_or_a_missing_manager_seals_nothing
+// formal: core — Run the attempts of a retirement with a claim to their end. | MongoDB driver and the caller's seal | The rule decides whether an attempt can start. The end of the attempts has its own rule. | sandbox_transactions::retirement_entry::rules::claimed_admission
 async fn claimed_end(
     core: &CoreStore,
     retirement: SandboxRetirement<'_>,
@@ -213,12 +213,10 @@ async fn claimed_end(
     ) -> AttemptFuture<'a, FoldedRetirement>,
     claim_stored: impl Fn() -> ReadbackFuture<bool>,
 ) -> ClaimedEnd<RetirementOutcome, Vec<u8>, SandboxStoreError> {
-    let now_ms = match requested_ms(retirement.requested_at) {
-        Ok(now_ms) => now_ms,
-        Err(error) => return ClaimedEnd::InvalidTime(error),
-    };
-    let Some(member) = retirement.manager else {
-        return ClaimedEnd::NoManager;
+    let time = requested_ms(retirement.requested_at);
+    let (now_ms, member) = match claimed_admission(time, retirement.manager) {
+        Ok(start) => start,
+        Err(end) => return end,
     };
     let op_id = owner_operation_id(retirement);
     let prepared = Prepared::new(retirement, op_id, member, now_ms);
@@ -232,7 +230,7 @@ async fn claimed_end(
     attempts_end(ended)
 }
 
-// formal: blocked — Name the end of the attempts by its outcome or its error. | Layer 2 store errors | Not found, conflict, busy lifecycle and the refused transition are one kind. | retirement_entry::each_end_of_the_attempts_keeps_its_place
+// formal: blocked — Name the end of the attempts by its outcome, and leave an error to its own rule. | Domain outcomes | One word for each outcome. No choice here. | retirement_entry::each_end_of_the_attempts_keeps_its_place
 #[doc(hidden)]
 pub fn attempts_end(
     ended: Result<FoldedRetirement, SandboxStoreError>,
@@ -244,14 +242,56 @@ pub fn attempts_end(
         Ok(FoldedClaimOutcome::Replayed(encoded)) => ClaimedEnd::Replayed(encoded),
         Ok(FoldedClaimOutcome::FingerprintMismatch) => ClaimedEnd::FingerprintMismatch,
         Ok(FoldedClaimOutcome::Fallback) => ClaimedEnd::Fallback,
-        Err(error @ SandboxStoreError::AccountDeletionInProgress) => ClaimedEnd::Erasing(error),
-        Err(
-            SandboxStoreError::NotFound
-            | SandboxStoreError::Conflict
-            | SandboxStoreError::LifecycleBusy { .. }
-            | SandboxStoreError::InvalidTransaction("sandbox cannot transition to retirement"),
-        ) => ClaimedEnd::Refused,
-        Err(error) => ClaimedEnd::Failed(error),
+        Err(error) => failed_end(error),
+    }
+}
+
+// formal: core — Choose what a failed attempt means for the answer. | Layer 2 store errors | The error itself is kept unless the ordinary path answers. | sandbox_transactions::retirement_entry::rules::failed_attempts
+fn failed_end(
+    error: SandboxStoreError,
+) -> ClaimedEnd<RetirementOutcome, Vec<u8>, SandboxStoreError> {
+    failed_attempts(attempt_error(&error), error)
+}
+
+// formal: blocked — Show the rule the store errors that it tells apart, with the unmodified text. | Layer 2 store errors | Every error is listed, so a new one does not compile before it has its place. | retirement_entry::every_store_error_keeps_its_place
+#[doc(hidden)]
+pub fn attempt_error(error: &SandboxStoreError) -> AttemptError {
+    match error {
+        SandboxStoreError::AccountDeletionInProgress => AttemptError::AccountDeletion,
+        SandboxStoreError::NotFound => AttemptError::NotFound,
+        SandboxStoreError::Conflict => AttemptError::Conflict,
+        SandboxStoreError::LifecycleBusy { .. } => AttemptError::LifecycleBusy,
+        SandboxStoreError::InvalidTransaction(text) => AttemptError::InvalidTransaction(text),
+        SandboxStoreError::Budget(_)
+        | SandboxStoreError::AdmissionPaused
+        | SandboxStoreError::SessionCapacityUnavailable
+        | SandboxStoreError::TransactionCleanupCapacityExhausted
+        | SandboxStoreError::Duplicate
+        | SandboxStoreError::AuthorityEnded
+        | SandboxStoreError::CheckpointInProgress
+        | SandboxStoreError::SequenceConflict
+        | SandboxStoreError::CaptureAdvanced
+        | SandboxStoreError::CommandOutputMismatch
+        | SandboxStoreError::AgentLogCapacityExceeded
+        | SandboxStoreError::LimitReached { .. }
+        | SandboxStoreError::GlobalCapacityReached
+        | SandboxStoreError::SandboxNotReady
+        | SandboxStoreError::RetainedRuntimeUnverified
+        | SandboxStoreError::WorkspaceRemovalSandboxPaused
+        | SandboxStoreError::WorkspaceNameConflict
+        | SandboxStoreError::WorkspaceLimitReached { .. }
+        | SandboxStoreError::WorkspaceHasLiveAgents
+        | SandboxStoreError::WorkspaceOriginConflict
+        | SandboxStoreError::WorkspaceRecoveryConflict
+        | SandboxStoreError::SandboxOriginConflict
+        | SandboxStoreError::WorkspaceNotReady
+        | SandboxStoreError::AgentLimitReached { .. }
+        | SandboxStoreError::FirstMessageAttributionInvalid
+        | SandboxStoreError::AgentCreationConflict
+        | SandboxStoreError::InvalidPage
+        | SandboxStoreError::Unavailable(_)
+        | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+        | SandboxStoreError::Corrupt(_) => AttemptError::Other,
     }
 }
 

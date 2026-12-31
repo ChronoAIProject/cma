@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -39,3 +39,3 @@
+             Err(error) => match time {
+-                Err(invalid) => error == invalid,
++                Err(invalid) => error == invalid || error == no_manager,
+                 Ok(_) => manager is None && error == no_manager,

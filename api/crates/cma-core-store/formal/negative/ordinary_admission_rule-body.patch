@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules.rs
++++ b/src/sandbox_transactions/retirement_entry/rules.rs
+@@ -99,3 +99,3 @@
+         Some(member) => Ok((now_ms, member)),
+-        None => Err(no_manager),
++        None => Ok((now_ms, "")),
+     }

@@ -84,6 +84,67 @@ pub fn claim_confirmation(committed: bool, stored: Option<bool>) -> ClaimConfirm
     }
 }
 
+/// Rule — An ordinary retirement starts only with a valid time and a manager. An invalid time is reported first, and a missing manager has its own error.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures ordinary_admission_rule(time, manager, no_manager, admission)))]
+pub fn ordinary_admission<E>(
+    time: Result<i64, E>,
+    manager: Option<&str>,
+    no_manager: E,
+) -> Result<(i64, &str), E> {
+    let now_ms = match time {
+        Ok(now_ms) => now_ms,
+        Err(invalid) => return Err(invalid),
+    };
+    match manager {
+        Some(member) => Ok((now_ms, member)),
+        None => Err(no_manager),
+    }
+}
+
+/// Rule — A retirement with a claim starts only with a valid time and a manager. An invalid time is reported first, and only a valid request without a manager is left to the ordinary path.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures claimed_admission_rule(time, manager, admission)))]
+pub fn claimed_admission<O, B, E>(
+    time: Result<i64, E>,
+    manager: Option<&str>,
+) -> Result<(i64, &str), ClaimedEnd<O, B, E>> {
+    let now_ms = match time {
+        Ok(now_ms) => now_ms,
+        Err(invalid) => return Err(ClaimedEnd::InvalidTime(invalid)),
+    };
+    match manager {
+        Some(member) => Ok((now_ms, member)),
+        None => Err(ClaimedEnd::NoManager),
+    }
+}
+
+/// The store errors that matter after the attempts, with the text of a refused transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttemptError {
+    AccountDeletion,
+    NotFound,
+    Conflict,
+    LifecycleBusy,
+    InvalidTransaction(&'static str),
+    Other,
+}
+
+/// Rule — A missing Sandbox, a conflict, a busy lifecycle and exactly the refused transition to retirement leave the answer to the ordinary path. An account that is being erased and every other failure keep their own error.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures failed_attempts_rule(observed, error, end)))]
+pub fn failed_attempts<O, B, E>(observed: AttemptError, error: E) -> ClaimedEnd<O, B, E> {
+    let refused = match observed {
+        AttemptError::AccountDeletion => return ClaimedEnd::Erasing(error),
+        AttemptError::NotFound | AttemptError::Conflict | AttemptError::LifecycleBusy => true,
+        AttemptError::InvalidTransaction(text) => text == "sandbox cannot transition to retirement",
+        AttemptError::Other => false,
+    };
+    if refused {
+        ClaimedEnd::Refused
+    } else {
+        ClaimedEnd::Failed(error)
+    }
+}
+
 /// How a retirement with a claim ended, before or after its attempts.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
