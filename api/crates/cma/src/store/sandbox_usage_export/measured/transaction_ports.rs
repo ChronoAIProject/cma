@@ -38,34 +38,39 @@ where
                 })
             })
         },
-        |mut session| async move {
-            let authorities = layer2_core::sandbox::store::WorkAuthority::current()
-                .map_err(MeasuredTransactionError::Domain)?;
-            // Task locals do not cross spawn; retain and check the admitted chain.
-            let outcome = tokio::spawn(async move {
-                for authority in authorities {
-                    if let Err(error) = authority.deadline() {
-                        let _ = session.abort_guarded().await;
-                        return CommitOutcome::Failed(MongoError::custom(error));
-                    }
-                }
-                commit_transaction(&mut session).await
-            })
-            .await
-            .map_err(|_| MeasuredTransactionError::Unavailable)?;
-            Ok(match outcome {
-                CommitOutcome::Committed => ProjectCommit::Committed,
-                CommitOutcome::Retry(_) => ProjectCommit::Retry,
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    ProjectCommit::Failed(error)
-                }
-            })
-        },
+        commit_measured,
     )
     .await
     .map_err(|error| match error {
         MeasuredTransactionError::Domain(error) => error,
         MeasuredTransactionError::Unavailable => unavailable("measured transaction unavailable"),
         MeasuredTransactionError::Conflict => SandboxStoreError::Conflict,
+    })
+}
+
+// formal: core — Carry the live work authority into the spawned MongoDB terminal and forward its checked commit outcome. | cma_kit_mongo::transactions::rules::commit_step
+pub(super) async fn commit_measured(
+    mut session: ClientSession,
+) -> Result<ProjectCommit<MongoError>, MeasuredTransactionError<SandboxStoreError>> {
+    let authorities = layer2_core::sandbox::store::WorkAuthority::current()
+        .map_err(MeasuredTransactionError::Domain)?;
+    // Task locals do not cross spawn; retain and check the admitted chain.
+    let outcome = tokio::spawn(async move {
+        for authority in authorities {
+            if let Err(error) = authority.deadline() {
+                let _ = session.abort_guarded().await;
+                return CommitOutcome::Failed(MongoError::custom(error));
+            }
+        }
+        commit_transaction(&mut session).await
+    })
+    .await
+    .map_err(|_| MeasuredTransactionError::Unavailable)?;
+    Ok(match outcome {
+        CommitOutcome::Committed => ProjectCommit::Committed,
+        CommitOutcome::Retry(_) => ProjectCommit::Retry,
+        CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+            ProjectCommit::Failed(error)
+        }
     })
 }

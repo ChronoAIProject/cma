@@ -38,7 +38,7 @@ mod records {
     use serde::Serialize;
 
     pub(crate) use usage::MeasuredLease;
-    pub(super) use usage::{digest, uuid, Authority, MeasuredStream};
+    pub(super) use usage::{Authority, MeasuredStream};
     pub(super) type FactHead = usage::FactHead<ResourceSnapshot>;
     pub(super) type BindingProof = usage::BindingProof<ResourceSnapshot>;
 
@@ -57,6 +57,7 @@ mod records {
         usage::document(key, value).map_err(record_error)
     }
 }
+#[path = "repair_ports.rs"]
 mod repair;
 #[path = "transaction_ports.rs"]
 mod transaction;
@@ -74,9 +75,7 @@ use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
-use records::{
-    digest, document, record_error, uuid, Authority, BindingProof, FactHead, MeasuredStream,
-};
+use records::{document, record_error, Authority, BindingProof, FactHead, MeasuredStream};
 
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("measured usage evidence integrity conflict".into())

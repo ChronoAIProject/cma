@@ -953,3 +953,4 @@ mod measured_prepare_rules;
 mod measured_replay_rules;
 mod measured_transaction_rules;
 mod measured_publication_rules;
+mod measured_repair_rules;

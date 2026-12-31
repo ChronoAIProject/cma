@@ -1,0 +1,7 @@
+--- a/src/measured_repair_rules.rs
++++ b/src/measured_repair_rules.rs
+@@ -92,2 +92,2 @@
+-    let done = work?;
+-    release?;
++    release?;
++    let done = work?;

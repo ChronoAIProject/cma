@@ -1,0 +1,5 @@
+--- a/src/measured_repair_rules_spec.rs
++++ b/src/measured_repair_rules_spec.rs
+@@ -10,1 +10,1 @@
+-        (scope.stream@, scope.epoch@, scope.owner@, scope.issuer@, scope.namespace@, scope.sandbox@)
++        (scope.stream@, scope.epoch@, scope.owner@, scope.namespace@, scope.sandbox@)

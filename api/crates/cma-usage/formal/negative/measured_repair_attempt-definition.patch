@@ -1,0 +1,7 @@
+--- a/src/measured_repair_rules_spec.rs
++++ b/src/measured_repair_rules_spec.rs
+@@ -57,2 +57,2 @@
+-    &&& (plan is Pending) == (complete == Some(false) && hold == Some(true))
+-    &&& (plan is Publish) == (complete == Some(false) && hold == Some(false))
++    &&& (plan is Pending) == (complete == Some(false) && hold == Some(false))
++    &&& (plan is Publish) == (complete == Some(false) && hold == Some(true))

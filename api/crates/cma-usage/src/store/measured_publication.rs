@@ -52,6 +52,22 @@ pub struct MeasuredPublicationContext<'a, E> {
 type Publication = MeasuredPublication<MeasuredInput>;
 type RetainedHead = FactHead<ResourceSnapshot>;
 
+// formal: core — Encode the exact leased stream and apply its original MongoDB fence. | measured_lease_rules::measured_lease_fenced
+pub(super) async fn fence_measured_in<T: ProjectionTransaction>(
+    io: &T,
+    session: &mut ClientSession,
+    lease: &MeasuredLease,
+) -> Result<(), MeasuredPublicationError<T::FenceError>> {
+    use MeasuredPublicationError::{AllocatedRecord, Conflict, Driver};
+    let record = encode(&lease.stream).map_err(|_| AllocatedRecord)?;
+    lease::fence_measured(&io.collection(INVENTORY), session, lease, record)
+        .await
+        .map_err(|error| match error {
+            MeasuredFenceError::Driver(error) => Driver(error),
+            MeasuredFenceError::Conflict => Conflict,
+        })
+}
+
 // formal: core — Fence the exact leased input and each retained binding on the caller's MongoDB session. | measured_publication_rules::measured_publication_same_stream
 pub async fn publish_measured_in<T: ProjectionTransaction>(
     io: &T,
@@ -68,13 +84,7 @@ pub async fn publish_measured_in<T: ProjectionTransaction>(
     ) {
         return Err(Corrupt);
     }
-    let record = encode(&lease.stream).map_err(|_| AllocatedRecord)?;
-    lease::fence_measured(&io.collection(INVENTORY), session, lease, record)
-        .await
-        .map_err(|error| match error {
-            MeasuredFenceError::Driver(error) => Driver(error),
-            MeasuredFenceError::Conflict => Conflict,
-        })?;
+    fence_measured_in(io, session, lease).await?;
     let matched = io
         .collection(CONTROL)
         .update_one(

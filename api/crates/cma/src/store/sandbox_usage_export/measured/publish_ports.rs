@@ -39,30 +39,10 @@ impl CaptureStore {
         .map_err(publish_error)
     }
 
-    // formal: core — Retained repair supplies its existing correction reason and advance flag. | cma_usage::measured_publication_rules::measured_publication_plan
-    pub(super) async fn publish_fenced(
-        &self,
-        session: &mut ClientSession,
-        lease: &MeasuredLease,
-        publication: &MeasuredPublication,
-        reason: &str,
-        advance: bool,
-    ) -> Result<bool, TransactionEventError> {
-        measured_publication::publish_fenced(
-            self,
-            session,
-            lease,
-            publication,
-            reason,
-            advance,
-            self.measured_publication_context(),
-        )
-        .await
-        .map_err(publish_error)
-    }
-
     // formal: no decision — Carry the configured namespace, switch and existing error constructor.
-    fn measured_publication_context(&self) -> MeasuredPublicationContext<'_, SandboxStoreError> {
+    pub(super) fn measured_publication_context(
+        &self,
+    ) -> MeasuredPublicationContext<'_, SandboxStoreError> {
         MeasuredPublicationContext {
             namespace: self.namespace(),
             completeness_enabled: self.completeness_enabled(),
@@ -72,7 +52,9 @@ impl CaptureStore {
 }
 
 // formal: no decision — Use the original application representation for each Usage error variant.
-fn publish_error(error: MeasuredPublicationError<SandboxStoreError>) -> TransactionEventError {
+pub(super) fn publish_error(
+    error: MeasuredPublicationError<SandboxStoreError>,
+) -> TransactionEventError {
     use MeasuredPublicationError::*;
     use TransactionEventError::Domain;
     match error {

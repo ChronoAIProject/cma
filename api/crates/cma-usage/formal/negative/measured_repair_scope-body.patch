@@ -1,0 +1,5 @@
+--- a/src/measured_repair_rules.rs
++++ b/src/measured_repair_rules.rs
+@@ -48,1 +48,1 @@
+-        && manifest.scope.issuer == current.issuer
++        && manifest.scope.issuer == manifest.scope.issuer

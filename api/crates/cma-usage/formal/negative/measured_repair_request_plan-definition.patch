@@ -1,0 +1,9 @@
+--- a/src/measured_repair_rules_spec.rs
++++ b/src/measured_repair_rules_spec.rs
+@@ -28,3 +28,3 @@
+-    &&& (plan is Complete) == completed
+-    &&& (plan is Apply) == (!completed && apply)
+-    &&& (plan is Preview) == (!completed && !apply)
++    &&& (plan is Complete) == (completed && apply)
++    &&& (plan is Apply) == (!completed && apply)
++    &&& (plan is Preview) == !apply
