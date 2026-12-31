@@ -252,12 +252,8 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             .timeout(total_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self::with_fetcher(
-            config,
-            parse,
-            transport_error,
-            Arc::new(HttpFetcher(client, parse_hint)),
-        ))
+        let fetcher = Arc::new(HttpFetcher(client, parse_hint));
+        Ok(Self::with_fetcher(config, parse, transport_error, fetcher))
     }
     // formal: no decision — Retain the supplied collaborators and initialize an empty entry map.
     pub fn with_fetcher(
