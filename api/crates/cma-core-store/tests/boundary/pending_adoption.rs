@@ -97,17 +97,17 @@ pub(super) fn opened(from: AgentStatus, to: AgentStatus) -> Vec<AgentLogKind> {
     ]
 }
 
-fn sandbox() -> Sandbox {
+pub(super) fn sandbox() -> Sandbox {
     let mut sandbox = super::retained_decisions::sandbox();
     sandbox.status = SandboxStatus::Active;
     sandbox
 }
 
-fn workspace() -> Workspace {
+pub(super) fn workspace() -> Workspace {
     super::workspace_removal_children::workspace()
 }
 
-fn worktree(agent: &Agent) -> Worktree {
+pub(super) fn worktree(agent: &Agent) -> Worktree {
     Worktree {
         id: agent.worktree_id.clone(),
         agent_id: Some(agent.id.clone()),

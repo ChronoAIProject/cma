@@ -14,7 +14,7 @@ use layer2_core::sandbox::{
 use mongodb::bson::{doc, serialize_to_document, Document};
 use sha2::{Digest, Sha256};
 
-fn legacy(last: i64) -> Document {
+pub(super) fn legacy(last: i64) -> Document {
     doc! {"_id": "agt_fixture", "last": last, "title": "as stored"}
 }
 
@@ -28,6 +28,7 @@ fn segmented() -> Document {
 }
 
 fn head() -> Head {
+    let bytes = creation().to_vec().unwrap().len() as i64;
     Head {
         agent_id: "agt_fixture".into(),
         format_version: 1,
@@ -37,10 +38,10 @@ fn head() -> Head {
         active_start_seq: 1,
         last_seq: 1,
         active_count: 1,
-        active_bytes: 12,
+        active_bytes: bytes,
         previous_seal: None,
         lifetime_count: 1,
-        lifetime_bytes: 12,
+        lifetime_bytes: bytes,
         projection_format: 1,
         evidence_generation: "generation".into(),
         projection_through: 1,
@@ -80,7 +81,7 @@ fn creation() -> Document {
 }
 
 /// Answer every read of one Agent whose rows are given by collection.
-async fn peer(rows: Vec<(&'static str, Document)>) -> Peer {
+pub(super) async fn peer(rows: Vec<(&'static str, Document)>) -> Peer {
     Peer::start(move |command| {
         let named = command.get_str("find").or(command.get_str("aggregate"));
         let collection = named.ok()?.to_owned();
@@ -93,7 +94,7 @@ async fn peer(rows: Vec<(&'static str, Document)>) -> Peer {
     .await
 }
 
-fn complete() -> Vec<(&'static str, Document)> {
+pub(super) fn complete() -> Vec<(&'static str, Document)> {
     vec![
         ("agents", segmented()),
         (HEADS, serialize_to_document(&head()).unwrap()),

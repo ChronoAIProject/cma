@@ -239,7 +239,7 @@ async fn publication<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 #[doc(hidden)]
-// formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | MongoDB driver and BSON | Read the one addressed seal on the caller's transaction. Also decided by agent_capacity_recovery::source_receipt::source_predecessor. | agent_capacity_recovery::source_receipt::source_head
+// formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | MongoDB driver and BSON | Read the one addressed seal on the caller's transaction. Also decided by agent_capacity_recovery::source_receipt::source_predecessor. | agent_capacity_recovery::source_receipt::rules::recovery_source_head
 pub async fn require_source<S: CaptureStore<Identity = TransactionIdentity>>(
     store: &S,
     head: &Head,

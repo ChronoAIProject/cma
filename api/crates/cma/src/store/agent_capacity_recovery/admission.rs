@@ -1,7 +1,10 @@
 //! Exact storage boundary. The caller owns the existing transaction and MUST
 //! abort it on every error; no recovery effect is permitted until commit proof.
-use cma_core_store::agent_capacity_recovery::admission_source::{
-    recovery_admission_source_ready, recovery_checkpoint_digest_matches,
+use cma_core_store::{
+    agent_capacity_recovery::admission_source::{
+        recovery_admission_source_ready, recovery_checkpoint_digest_matches,
+    },
+    agent_log_segments::writer_commit::rules::publication_source,
 };
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::{
@@ -54,7 +57,7 @@ pub(in crate::store) async fn persist_admission(
     let context = current.context()?;
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
     if !recovery_admission_source_ready(
-        source::source_format(captured.format()),
+        publication_source(captured.format()),
         input.bootstrap.is_some(),
     ) {
         return Err(SandboxStoreError::Unavailable(

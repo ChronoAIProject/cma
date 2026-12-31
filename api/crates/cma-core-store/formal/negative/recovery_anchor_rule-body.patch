@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/source/rules.rs
++++ b/src/agent_capacity_recovery/source/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn single_anchor<T>(rows: &[T]) -> Option<&T> {
+-    if rows.len() == 1 {
++    if rows.len() >= 1 {
+         Some(&rows[0])

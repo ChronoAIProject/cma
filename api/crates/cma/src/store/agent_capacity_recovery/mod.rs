@@ -9,7 +9,22 @@ mod restart;
 pub(crate) use restart::RestartDecision;
 mod service;
 pub(super) mod settlement;
-pub(super) mod source;
+pub(super) mod source {
+    //! Name the recovery source of Core Store with this store's row reader.
+    use crate::store::agent_log_segments::source_keys::CmaReadPort;
+    use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+    use mongodb::bson::Document;
+
+    pub(in crate::store) use cma_core_store::agent_capacity_recovery::source::*;
+
+    // formal: no decision — Supply the application's row reader to the shared fence.
+    pub(in crate::store) fn envelope_filter(
+        agent: &Agent,
+        row: &Document,
+    ) -> Result<Document, SandboxStoreError> {
+        cma_core_store::agent_capacity_recovery::source::envelope_filter::<CmaReadPort>(agent, row)
+    }
+}
 pub(super) mod status;
 pub(super) mod transactions;
 mod worker_store;

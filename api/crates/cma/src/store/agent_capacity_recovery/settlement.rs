@@ -21,6 +21,7 @@ use cma_core_store::{
         settlement_claim::recovery_claim_is_terminal,
         settlement_quota::{recovery_needs_live_slot, recovery_workspace_quota_refusal},
     },
+    agent_log_segments::writer_commit::rules::publication_source,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
@@ -246,7 +247,7 @@ async fn persist(
         }
     }
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
-    if !recovery_settlement_source_ready(source::source_format(captured.format())) {
+    if !recovery_settlement_source_ready(publication_source(captured.format())) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let operation = PublicationIdentity {

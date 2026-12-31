@@ -30,6 +30,7 @@ pub mod restart_route;
 pub mod result_rules;
 pub mod settlement_claim;
 pub mod settlement_quota;
+pub mod source;
 pub mod source_receipt;
 pub mod status_projection;
 pub mod worker;
