@@ -147,5 +147,7 @@ pub mod prepared_wake_policy;
 pub mod runtime_update_wake;
 /// Owner-routed runtime update wake admission.
 pub mod runtime_update_wake_policy;
+/// Queue and cooldown for a reconciliation wake.
+pub mod reconcile_wake;
 /// Receiver selection for a queued reconciliation wake.
 pub mod reconcile_wake_policy;

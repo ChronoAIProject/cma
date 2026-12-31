@@ -27,6 +27,7 @@ mod inbound;
 mod prepared_relay;
 #[path = "poke/prepared_wake_port.rs"]
 mod prepared_wake;
+#[path = "poke/reconcile_port.rs"]
 mod reconcile;
 #[path = "poke/runtime_update_wake_port.rs"]
 mod runtime_update_wake;

@@ -49,6 +49,19 @@ draft = false
 check = "exports"
 text = "Select the exact current local or queued peer for a reconciliation wake."
 items = [
+    "reconcile_wake",
+    "reconcile_wake::ReconcileKey",
+    "reconcile_wake::ReconcileLimits",
+    "reconcile_wake::ReconcileLimits::pending",
+    "reconcile_wake::ReconcileLimits::tracked",
+    "reconcile_wake::ReconcileLimits::per_peer",
+    "reconcile_wake::QueueResult",
+    "reconcile_wake::QueueResult::Queued",
+    "reconcile_wake::QueueResult::Coalesced",
+    "reconcile_wake::QueueResult::RateLimited",
+    "reconcile_wake::QueueResult::Full",
+    "reconcile_wake::enqueue",
+    "reconcile_wake::complete",
     "reconcile_wake_policy",
     "reconcile_wake_policy::ReconcileOwner",
     "reconcile_wake_policy::ReconcileOwner::Local",
