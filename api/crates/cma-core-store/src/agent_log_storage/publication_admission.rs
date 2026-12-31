@@ -21,8 +21,8 @@ pub mod rules;
 pub use rules::{AdmissionKind, GateName, GateProof};
 use rules::{DigestKind, Fingerprint, Request, Stored};
 
-// formal: blocked — Give each BSON binary subtype its own digest kind. | BSON | The driver's subtype list is open, so a later subtype keeps its stored code. | agent_log_encoding::every_binary_subtype_stays_distinct
-pub(crate) fn fingerprint(value: &Binary) -> Fingerprint<'_> {
+// formal: blocked — Give each BSON binary subtype its own digest kind. | BSON | The driver's subtype list is open, so a later subtype keeps its stored code. | agent_log_encoding::every_subtype_code_keeps_its_kind_and_payload
+pub fn fingerprint(value: &Binary) -> Fingerprint<'_> {
     use mongodb::bson::spec::BinarySubtype;
     let kind = match value.subtype {
         BinarySubtype::Generic => DigestKind::Generic,

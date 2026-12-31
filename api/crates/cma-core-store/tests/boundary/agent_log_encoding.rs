@@ -5,7 +5,8 @@ use cma_core_store::{
     agent_log_storage::{
         fence_prepared_active_head, insert_agent_log_gate,
         publication_admission::{
-            insert_admission, Admission, AdmissionKind, GateName, GateProof, PublicationIdentity,
+            fingerprint, insert_admission, rules::DigestKind, Admission, AdmissionKind, GateName,
+            GateProof, PublicationIdentity,
         },
         retention_plan::{scan_step, ObservedSchema, ScanStep},
         rollout_slots::Slot,
@@ -42,6 +43,31 @@ fn retention_releases_only_after_the_last_row_without_a_witness() {
     ] {
         assert_eq!(scan_step(false, Some(kept)), ScanStep::Retain);
     }
+}
+
+#[test]
+fn every_subtype_code_keeps_its_kind_and_payload() {
+    let check = |subtype: BinarySubtype, kind: DigestKind| {
+        let value = Binary {
+            subtype,
+            bytes: vec![subtype.into(), 0, 255],
+        };
+        let read = fingerprint(&value);
+        assert!(read.kind == kind, "{subtype:?}");
+        assert_eq!(read.bytes, [u8::from(subtype), 0, 255]);
+    };
+    for code in 0..=u8::MAX {
+        let kind = match code {
+            0 => DigestKind::Generic,
+            1..=9 => DigestKind::Driver(code),
+            10..=127 => DigestKind::Reserved(code),
+            128.. => DigestKind::UserDefined(code),
+        };
+        check(code.into(), kind);
+    }
+    check(BinarySubtype::Reserved(0), DigestKind::Reserved(0));
+    check(BinarySubtype::Reserved(42), DigestKind::Reserved(42));
+    check(BinarySubtype::UserDefined(42), DigestKind::UserDefined(42));
 }
 
 #[test]
