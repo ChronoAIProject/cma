@@ -1,0 +1,7 @@
+--- a/src/manager_renewal_spec.rs
++++ b/src/manager_renewal_spec.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    (confirmed && result is Confirmed) || (!confirmed && result is Unconfirmed)
++    (confirmed && (result is Confirmed || result is Unconfirmed)) || (!confirmed && result is Unconfirmed)
+ }

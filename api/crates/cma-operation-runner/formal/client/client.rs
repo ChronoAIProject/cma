@@ -813,3 +813,6 @@ mod contained_drain_client;
 
 #[path = "retirement_start_client.rs"]
 mod retirement_start_client;
+
+#[path = "manager_renewal_client.rs"]
+mod manager_renewal_client;

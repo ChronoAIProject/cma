@@ -19,6 +19,7 @@ pub(crate) use cma_operation_runner::receiver::DrainCause;
 #[path = "agent_manager/maintenance_port.rs"]
 mod maintenance;
 pub(crate) mod relay;
+#[path = "agent_manager/renewal_port.rs"]
 mod renewal;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;

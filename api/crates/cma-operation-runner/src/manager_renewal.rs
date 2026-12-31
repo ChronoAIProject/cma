@@ -1,86 +1,89 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
-use super::*;
-use cma_operation_runner::receiver_maintenance::{
-    membership_refresh_action, observe_maintenance_failure, observe_renewal_failure_expiry,
-    MembershipRefresh, MembershipRefreshAction,
-};
-use layer2_core::agent_ownership::{
-    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
-};
-use std::future::Future;
 
+use crate::agent_ownership::{
+    Authority, MaintenanceStep, MembershipUpdate, OwnershipCoordinator, OwnershipError,
+    HEARTBEAT_INTERVAL_MS,
+};
+use crate::receiver_maintenance::{
+    membership_refresh_action, observe_maintenance_failure, MembershipRefresh, MembershipRefreshAction,
+};
+use cma_sandbox_domain::lease::ActiveOpLease;
+use futures_util::{TryStream, TryStreamExt};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::time::Instant;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("manager_renewal_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]
-struct RenewalFailure {
-    phase: &'static str,
-    error: OwnershipError,
+pub struct RenewalFailure {
+    pub phase: &'static str,
+    pub error: OwnershipError,
 }
 
-pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Result<(), ()>> {
-    tracing::info!(
-        parent: None,
-        member_lease_ms = MEMBER_LEASE_MS,
-        heartbeat_interval_ms = HEARTBEAT_INTERVAL_MS,
-        "Agent Manager membership timing"
-    );
-    let weak = Arc::downgrade(manager);
-    let dependency = crate::startup::Dependency::current();
-    let coordinator = manager.coordinator.clone();
-    let ownership = manager.ownership.clone();
-    // Start at activation, when membership is first registered.
-    tokio::spawn(async move {
-        let watcher = ownership.map(|ownership| {
-            tokio::spawn(watch_membership_changes(ownership, coordinator.clone()))
-        });
-        let work_manager = weak.clone();
-        let result = run_observed(
-            coordinator.clone(),
-            move |candidates| {
-                let weak = work_manager.clone();
-                async move {
-                    let manager = weak.upgrade().ok_or(OwnershipError::Stale)?;
-                    manager.maintain_receivers(candidates).await
-                }
-            },
-            |started| {
-                if let Some(manager) = weak.upgrade() {
-                    manager.confirm_ownership(started);
-                    if let Some(dependency) = &dependency {
-                        dependency.refresh_ownership_gate();
-                    }
-                }
-            },
-        )
-        .await;
-        if let Some(watcher) = watcher {
-            watcher.abort();
-        }
-        let failed = result.is_err();
-        if let (Some(manager), Err(failure)) = (weak.upgrade(), &result) {
-            let expired = observe_renewal_failure_expiry(failure.phase, &failure.error, || {
-                coordinator.membership_expired()
-            });
-            manager.failed_by_expiry.store(expired, Ordering::Release);
-        }
-        finish(&coordinator, result).await;
-        if failed {
-            Err(())
-        } else {
-            Ok(())
-        }
-    })
+/// An observed maintenance stop can finish normally only during drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_stop_result(phase, draining, result)))]
+pub fn renewal_stop(phase: &'static str, draining: bool) -> Result<(), RenewalFailure> {
+    if draining {
+        Ok(())
+    } else {
+        Err(RenewalFailure { phase, error: OwnershipError::Stale })
+    }
 }
 
-async fn finish(coordinator: &OwnershipCoordinator, result: Result<(), RenewalFailure>) {
+/// A failed supervisor reports the original error class and signals loss only outside drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_failure_effects_result(error, during_drain, result)))]
+pub fn renewal_failure_effects(error: &OwnershipError, during_drain: bool) -> (&'static str, bool) {
+    let kind = match error {
+        OwnershipError::Stale => "stale",
+        OwnershipError::IncompatibleProtocol => "incompatible_protocol",
+        OwnershipError::Invalid(_) => "invalid",
+        OwnershipError::Unavailable(_) => "unavailable",
+    };
+    (kind, !during_drain)
+}
+
+/// Evidence or the one observation still needed after a membership refresh.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RenewalRefreshReceipt {
+    ObserveView,
+    ObserveDrain,
+    Unavailable,
+    Failed(OwnershipError),
+}
+
+/// A successful refresh needs the view. A stale refresh needs the drain latch.
+/// An uncertain result is retried and definitive failures retain their payloads.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_refresh_receipt_result(refresh, result)))]
+pub fn renewal_refresh_receipt(refresh: Result<(), OwnershipError>) -> RenewalRefreshReceipt {
+    match refresh {
+        Ok(()) => RenewalRefreshReceipt::ObserveView,
+        Err(OwnershipError::Stale) => RenewalRefreshReceipt::ObserveDrain,
+        Err(OwnershipError::Unavailable(_)) => RenewalRefreshReceipt::Unavailable,
+        Err(error) => RenewalRefreshReceipt::Failed(error),
+    }
+}
+
+/// Record the observed watch variant as membership refresh evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_refresh_view_result(confirmed, result)))]
+pub fn renewal_refresh_view(confirmed: bool) -> MembershipRefresh<OwnershipError> {
+    if confirmed {
+        MembershipRefresh::Confirmed
+    } else {
+        MembershipRefresh::Unconfirmed
+    }
+}
+
+// formal: core — Report the observed supervisor failure and apply the checked drain-sensitive signal. | manager_renewal::renewal_failure_effects
+pub async fn finish(coordinator: &OwnershipCoordinator, result: Result<(), RenewalFailure>) {
     if let Err(failure) = result {
         // maintain() can wake failed() before returning its error. Shutdown may
         // already have begun draining by the time this result is handled.
         let during_drain = coordinator.is_draining();
-        let error_kind = match &failure.error {
-            OwnershipError::Stale => "stale",
-            OwnershipError::IncompatibleProtocol => "incompatible_protocol",
-            OwnershipError::Invalid(_) => "invalid",
-            OwnershipError::Unavailable(_) => "unavailable",
-        };
+        let (error_kind, signal_failure) = renewal_failure_effects(&failure.error, during_drain);
         tracing::error!(
             phase = failure.phase,
             scope = "process",
@@ -88,22 +91,14 @@ async fn finish(coordinator: &OwnershipCoordinator, result: Result<(), RenewalFa
             during_drain,
             "Agent Manager lost membership or ownership; restarting is required"
         );
-        if !during_drain {
+        if signal_failure {
             coordinator.fail().await;
         }
     }
 }
 
-#[cfg(test)]
-async fn run<F, Work>(coordinator: Arc<OwnershipCoordinator>, work: F) -> Result<(), RenewalFailure>
-where
-    F: FnMut(Vec<Arc<Authority>>) -> Work,
-    Work: Future<Output = Result<(), OwnershipError>>,
-{
-    run_observed(coordinator, work, |_| {}).await
-}
-
-async fn run_observed<F, Work>(
+// formal: core — Keep the four futures biased, publish the newest candidates and apply proved wake and failure rules at the original samples. | manager_renewal::renewal_stop
+pub async fn run_observed<F, Work>(
     coordinator: Arc<OwnershipCoordinator>,
     mut work: F,
     confirmed: impl Fn(Instant),
@@ -129,12 +124,10 @@ where
                 tokio::select! {
                     biased;
                     _ = coordinator.maintenance_stopped() => {
-                        if coordinator.is_draining() { return Ok(()); }
-                        return Err(RenewalFailure { phase: "ownership_maintenance", error: OwnershipError::Stale });
+                        return renewal_stop("ownership_maintenance", coordinator.is_draining());
                     }
                     _ = tokio::time::sleep_until(next_at) => (),
                 }
-                use layer2_core::agent_ownership::MaintenanceStep;
                 let started = Instant::now();
                 match coordinator.maintain_step().await.map_err(failure)? {
                     MaintenanceStep::Confirmed {
@@ -201,7 +194,7 @@ where
     }
 }
 
-// formal: blocked — Tokio supplies the observed view, store result, drain state, and retry clock. | membership_refresh_and_peer_expiry_publish_between_heartbeats
+// formal: core — Await the watch and retry clock, sample only the evidence selected from the receipt and apply membership_refresh_action. | manager_renewal::renewal_refresh_receipt
 async fn maintain_membership_view(
     coordinator: &OwnershipCoordinator,
 ) -> Result<(), RenewalFailure> {
@@ -215,11 +208,7 @@ async fn maintain_membership_view(
         tokio::select! {
             biased;
             _ = coordinator.maintenance_stopped() => {
-                return if coordinator.is_draining() {
-                    Ok(())
-                } else {
-                    Err(RenewalFailure { phase: "membership_view", error: OwnershipError::Stale })
-                };
+                return renewal_stop("membership_view", coordinator.is_draining());
             }
             _ = updates.changed() => (),
             _ = wait_until(expires_at) => {
@@ -231,18 +220,15 @@ async fn maintain_membership_view(
             }
             _ = wait_until(retry_at) => {
                 let refresh = coordinator.refresh_membership_view().await;
-                let evidence = match refresh {
-                    Ok(()) if matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)) => {
-                        MembershipRefresh::Confirmed
-                    }
-                    Ok(()) => MembershipRefresh::Unconfirmed,
-                    Err(OwnershipError::Unavailable(_)) => MembershipRefresh::Unavailable,
-                    Err(OwnershipError::Stale) => MembershipRefresh::Stale {
+                let evidence = match renewal_refresh_receipt(refresh) {
+                    RenewalRefreshReceipt::ObserveView => renewal_refresh_view(
+                        matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)),
+                    ),
+                    RenewalRefreshReceipt::ObserveDrain => MembershipRefresh::Stale {
                         draining: coordinator.is_draining(),
                     },
-                    Err(error @ (OwnershipError::Invalid(_) | OwnershipError::IncompatibleProtocol)) => {
-                        MembershipRefresh::Failed(error)
-                    }
+                    RenewalRefreshReceipt::Unavailable => MembershipRefresh::Unavailable,
+                    RenewalRefreshReceipt::Failed(error) => MembershipRefresh::Failed(error),
                 };
                 retry_at = match membership_refresh_action(evidence) {
                     MembershipRefreshAction::ClearRetry => None,
@@ -267,8 +253,9 @@ async fn maintain_membership_view(
 /// forcing an extra round-trip. Tick at 1s (matching the 1/5 lease ratio used for
 /// 15s member heartbeats); idle ticks exit immediately without touching MongoDB.
 const LIFECYCLE_RENEWAL_INTERVAL: Duration =
-    layer2_core::sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL;
+    ActiveOpLease::RENEWAL_INTERVAL;
 
+// formal: core — Sample the original lifecycle cadence and finish through the proved drain gate. | manager_renewal::renewal_stop
 async fn maintain_lifecycle_leases(
     coordinator: &OwnershipCoordinator,
 ) -> Result<(), RenewalFailure> {
@@ -281,11 +268,7 @@ async fn maintain_lifecycle_leases(
         tokio::select! {
             biased;
             _ = coordinator.maintenance_stopped() => {
-                return if coordinator.is_draining() {
-                    Ok(())
-                } else {
-                    Err(RenewalFailure { phase: "lifecycle_renewal", error: OwnershipError::Stale })
-                };
+                return renewal_stop("lifecycle_renewal", coordinator.is_draining());
             }
             _ = ticks.tick() => {
                 if let Err(error) = coordinator
@@ -299,17 +282,21 @@ async fn maintain_lifecycle_leases(
     }
 }
 
-async fn watch_membership_changes(
-    ownership: Arc<crate::store::agent_ownership::MongoAgentOwnership>,
+// formal: blocked — Poll the admitted change stream until it closes or the coordinator stops, then wait the original retry interval. | manager_renewal::tests::membership_stream_reopens_after_one_second
+pub async fn watch_membership_changes<Open, Stream>(
     coordinator: Arc<OwnershipCoordinator>,
-) {
-    use futures_util::TryStreamExt as _;
+    mut open: impl FnMut() -> Open,
+)
+where
+    Open: Future<Output = Result<Stream, OwnershipError>>,
+    Stream: TryStream + Unpin,
+{
 
     loop {
         let stream = tokio::select! {
             biased;
             _ = coordinator.maintenance_stopped() => return,
-            result = ownership.watch_membership_transitions() => result,
+            result = open() => result,
         };
         if let Ok(mut stream) = stream {
             loop {
@@ -332,6 +319,7 @@ async fn watch_membership_changes(
     }
 }
 
+// formal: blocked — Join Tokio's deadline or keep an absent timer dormant. | manager_renewal::tests::membership_stream_reopens_after_one_second
 async fn wait_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -340,4 +328,5 @@ async fn wait_until(deadline: Option<Instant>) {
 }
 
 #[cfg(test)]
+#[path = "manager_renewal_tests.rs"]
 mod tests;

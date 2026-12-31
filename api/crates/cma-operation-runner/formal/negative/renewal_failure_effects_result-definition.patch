@@ -1,0 +1,7 @@
+--- a/src/manager_renewal_spec.rs
++++ b/src/manager_renewal_spec.rs
+@@ -13,3 +13,3 @@
+     let (label, signal) = result;
+-    &&& (signal <==> !during_drain)
++    &&& (signal ==> !during_drain)
+     &&& ((error is Stale && label@ == "stale"@)

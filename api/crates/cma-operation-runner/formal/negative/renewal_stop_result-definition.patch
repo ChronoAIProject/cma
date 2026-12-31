@@ -1,0 +1,7 @@
+--- a/src/manager_renewal_spec.rs
++++ b/src/manager_renewal_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (result is Ok <==> draining)
++    &&& (result is Ok ==> draining)
+     &&& (result matches Err(failure) ==> failure.phase@ == phase@ && failure.error is Stale)
