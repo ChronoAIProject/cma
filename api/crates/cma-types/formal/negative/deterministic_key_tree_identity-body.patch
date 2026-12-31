@@ -1,0 +1,9 @@
+--- a/src/operation_keys.rs
++++ b/src/operation_keys.rs
+@@ -57,4 +57,4 @@
+         Self {
+-            resource_id,
+-            op_id,
++            resource_id: op_id,
++            op_id: resource_id,
+             op_fence,

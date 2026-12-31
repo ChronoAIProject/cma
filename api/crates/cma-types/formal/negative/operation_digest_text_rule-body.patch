@@ -1,0 +1,7 @@
+--- a/src/operation_keys.rs
++++ b/src/operation_keys.rs
+@@ -359,3 +359,3 @@
+     ::vstd::prelude::proof! { assert(digest@.take(i as int) =~= digest@); }
+-    output
++    String::new()
+ }
