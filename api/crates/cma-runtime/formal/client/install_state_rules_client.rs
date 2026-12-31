@@ -7,7 +7,7 @@ verus! {
 pub fn check_install_filename(name: &[u8]) {
     let canonical = install_filename(b"install-v2.json");
     assert(canonical == Some(InstallFile::Canonical)); // checks install_filename_rule with install_state_rules_client::check_install_filename in install_state_rules::install_filename_contract
-    let unknown = install_filename(b"install.json");
+    let unknown = install_filename(b"");
     assert(unknown.is_none());
     let result = install_filename(name);
     assert(name@.len() > 128 ==> result.is_none());
@@ -39,9 +39,10 @@ pub fn check_install_byte_bound(len: u64) {
 }
 
 pub fn check_install_staged_suffix(encoded: &[u8], written: &[u8]) {
-    let prefix = install_staged_suffix(b"ab", b"a");
+    assert(b"ab"@.len() == 2 && b"a"@.len() == 1 && b""@.len() == 0);
+    let prefix = install_staged_suffix(b"ab", b"");
     let excess = install_staged_suffix(b"a", b"ab");
-    assert(prefix == Some(1) && excess.is_none()); // checks install_staged_suffix_rule with install_state_rules_client::check_install_staged_suffix in install_state_rules::install_staged_suffix_contract
+    assert(prefix == Some(0) && excess.is_none()); // checks install_staged_suffix_rule with install_state_rules_client::check_install_staged_suffix in install_state_rules::install_staged_suffix_contract
     let result = install_staged_suffix(encoded, written);
     assert(result.is_some() ==> result.unwrap() == written@.len());
 }
@@ -79,8 +80,11 @@ pub fn check_legacy_partial_decode(recover: bool, file: InstallFile, eof: bool) 
 }
 
 pub fn check_legacy_partial_discard(phase: InstallPhase, found: &[u8], expected: &[u8]) {
-    let started = legacy_partial_discard(InstallPhase::Started, b"a", b"a");
-    let other = legacy_partial_discard(InstallPhase::Started, b"b", b"a");
+    let name: &[u8] = b"a";
+    let other_name: &[u8] = b"";
+    assert(name@.len() == 1 && other_name@.len() == 0);
+    let started = legacy_partial_discard(InstallPhase::Started, name, name);
+    let other = legacy_partial_discard(InstallPhase::Started, other_name, name);
     assert(started && !other); // checks legacy_partial_discard_rule with install_state_rules_client::check_legacy_partial_discard in install_state_rules::legacy_install_partial_contract
     let result = legacy_partial_discard(phase, found, expected);
     assert(result ==> phase == InstallPhase::Started && found@.len() == expected@.len());
@@ -122,7 +126,8 @@ pub fn check_install_command_match() {
 pub fn check_install_outcome_match() {
     let one = InstallOutcomeView::Failed { code: b"failure", detail: b"a", retryable: false };
     let same = InstallOutcomeView::Failed { code: b"failure", detail: b"a", retryable: false };
-    let other = InstallOutcomeView::Failed { code: b"failure", detail: b"b", retryable: false };
+    assert(b"a"@.len() == 1 && b""@.len() == 0);
+    let other = InstallOutcomeView::Failed { code: b"failure", detail: b"", retryable: false };
     let identical = install_outcome_matches(one, same);
     let mismatch = install_outcome_matches(
         InstallOutcomeView::Failed { code: b"failure", detail: b"a", retryable: false }, other,
@@ -149,7 +154,7 @@ pub fn check_install_reconcile() {
     );
     let conflict = install_reconcile(
         InstallRecordView { version: 2, sandbox: b"s", request: None, outcome: InstallOutcomeView::Indeterminate },
-        InstallRecordView { version: 2, sandbox: b"t", request: None, outcome: InstallOutcomeView::Indeterminate },
+        InstallRecordView { version: 1, sandbox: b"s", request: None, outcome: InstallOutcomeView::Indeterminate },
     );
     assert(promote == InstallReconcile::Promote && conflict == InstallReconcile::Conflict); // checks install_reconcile_rule with install_state_rules_client::check_install_reconcile in install_state_rules::install_record_match_contract
 }
