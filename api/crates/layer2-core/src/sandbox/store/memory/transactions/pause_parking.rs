@@ -85,7 +85,7 @@ pub(in crate::sandbox::store::memory) fn record_admission(
 }
 
 /// Preserve the existing cancellation cause when an owner command marks rollback.
-// formal: open — Bind the current and staged native authority and the persisted cancellation event.
+// formal: core — Apply the checked cancellation only to the actual pre-write and staged leases named by the event, keeping the stored cause on refusal. | sandbox::store::pause_marker::pause_cancellation_for_leases
 pub(in crate::sandbox::store::memory) fn record_cancellation(
     candidate: &mut State,
     previous: &Sandbox,

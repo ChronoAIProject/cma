@@ -71,13 +71,15 @@ impl InMemorySandboxStore {
     }
 
     /// Mark the current numbered Pause for rollback, or replay the first cause.
-    // formal: open — Bind the observed and requested contexts under the lock before calling the proved marker decision.
+    // formal: core — Resolve the current fence and original authority before sampling the clock and applying the checked rollback marker. | sandbox::store::pause_marker::pause_stored_marker
     pub fn mark_pause_fencing_rollback(
         &self,
         context: &OperationContext,
         cause: Option<RollbackCause>,
     ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
-        use super::super::pause_authority::matches_pause_marker_claim;
+        use super::super::pause_authority::{
+            lookup_pause_lease, matches_pause_marker_claim, PauseLeaseLookup,
+        };
         use super::super::pause_marker::{install_pause_marker, pause_stored_marker, PauseMarker};
 
         let mut state = self.lock();
@@ -85,10 +87,10 @@ impl InMemorySandboxStore {
         let Some(sandbox) = state.sandboxes.get_mut(&context.sandbox_id) else {
             return Ok(Confirmed::Superseded);
         };
-        if sandbox
-            .operation_lease()
-            .is_some_and(|lease| lease.op_fence != context.lease.op_fence)
-        {
+        if matches!(
+            lookup_pause_lease(&context.lease, sandbox.operation_lease()),
+            PauseLeaseLookup::StaleFence
+        ) {
             return Ok(Confirmed::StaleFence);
         }
         let Some(authority) = state.pause_authority.get_mut(&context.sandbox_id) else {

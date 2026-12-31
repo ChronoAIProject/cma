@@ -916,6 +916,12 @@ async fn pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custo
             .unwrap(),
         Confirmed::Replayed(RollbackCause::EffectRefused),
     );
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&executing, Some(RollbackCause::CreateCredentialExpiry))
+            .unwrap(),
+        Confirmed::Replayed(RollbackCause::EffectRefused),
+    );
 
     let expired = {
         let mut state = store.lock();
@@ -936,6 +942,23 @@ async fn pause_rollback_marker_preserves_the_first_cause_and_rejects_stale_custo
         store.mark_pause_fencing_rollback(&marked, None).unwrap(),
         Confirmed::StaleFence
     );
+    let authority = store.lock().pause_authority.remove(&parent.id).unwrap();
+    assert_eq!(
+        store.mark_pause_fencing_rollback(&marked, None).unwrap(),
+        Confirmed::StaleFence
+    );
+    let mut current_without_authority = marked.clone();
+    current_without_authority.lease = successor.clone();
+    assert_eq!(
+        store
+            .mark_pause_fencing_rollback(&current_without_authority, None)
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    store
+        .lock()
+        .pause_authority
+        .insert(parent.id.clone(), authority);
     marked.lease = successor;
     assert_eq!(
         store.numbered_pause_context(&parent.id),
@@ -1032,6 +1055,7 @@ async fn owner_cancellation_records_the_same_cause_for_the_numbered_pause_reader
         .await
         .unwrap();
     let before = store.numbered_pause_context(&parent.id).unwrap();
+    let previous = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     store
         .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
             parent.id.clone(),
@@ -1047,6 +1071,46 @@ async fn owner_cancellation_records_the_same_cause_for_the_numbered_pause_reader
         store.mark_pause_fencing_rollback(&marked, None).unwrap(),
         Confirmed::Replayed(RollbackCause::EffectRefused),
     );
+    let mut staged = store.lock().clone();
+    let wrong_event = SandboxEventKind::PauseCancellationRequested {
+        op_id: marked.lease.op_id.clone(),
+        op_fence: marked.lease.op_fence + 1,
+    };
+    let existing_cause = staged.pause_authority[&parent.id].cause;
+    assert_eq!(
+        super::transactions::pause_parking::record_cancellation(
+            &mut staged,
+            &previous,
+            &wrong_event
+        ),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(staged.pause_authority[&parent.id].cause, existing_cause);
+
+    let unrelated_event = SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Pausing,
+        to: SandboxStatus::Active,
+    };
+    assert_eq!(
+        super::transactions::pause_parking::record_cancellation(
+            &mut staged,
+            &previous,
+            &unrelated_event
+        ),
+        Ok(())
+    );
+    assert_eq!(staged.pause_authority[&parent.id].cause, existing_cause);
+    staged.pause_authority.remove(&parent.id);
+    assert_eq!(
+        super::transactions::pause_parking::record_cancellation(
+            &mut staged,
+            &previous,
+            &wrong_event
+        ),
+        Ok(())
+    );
+    assert!(!staged.pause_authority.contains_key(&parent.id));
+
     let events = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].appended_at, NOW);
