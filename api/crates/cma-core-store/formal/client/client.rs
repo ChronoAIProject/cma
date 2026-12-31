@@ -1,6 +1,7 @@
 mod settled_rollback_client;
 mod legacy_work_step_client;
 mod checkpoint_capture_client;
+mod guarded_schema_client;
 mod initial_worktree_claim_client;
 mod child_writer_claim_diagnostics_client;
 mod settled_rollback_finality_client;
@@ -51,6 +52,7 @@ mod creation_evidence_client;
 mod creation_expiry_client;
 mod creation_settlement_client;
 mod creation_startup_client;
+mod reconciliation_wait_client;
 mod retirement_log_tail_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
@@ -62,6 +64,7 @@ mod executing_home_recovery_client;
 mod pool_claim_parent_client;
 mod sandbox_colors_client;
 mod sandbox_events_client;
+mod sandbox_quarantine_client;
 mod sandbox_transaction_validation_client;
 mod segment_indexed_capture_client;
 mod segment_indexed_turn_client;
@@ -708,6 +711,7 @@ mod maintenance_reconciliation_client;
 mod reopen_history_client;
 mod reopen_receipt_client;
 mod retirement_child_fence_client;
+mod retirement_child_writes_client;
 mod retirement_receipt_client;
 
 mod command_review_projection_client;
@@ -905,6 +909,10 @@ mod retained_provider_readback_client;
 
 mod retained_revive_agents_client;
 
+mod retirement_attempts_client;
+mod retirement_entry_client;
+mod retirement_writes_client;
+
 mod retirement_prefetch_client;
 
 mod folded_claim_client;
@@ -921,6 +929,8 @@ mod control_preparation_client;
 mod runtime_route_client;
 mod agent_operation_client;
 mod event_append_client;
+mod exclusive_claim_client;
+
 mod exclusive_sessions_client;
 mod legacy_sessions_client;
 mod agent_records_client;
@@ -938,4 +948,6 @@ mod transaction_terminal_client;
 
 mod transaction_publication_client;
 mod transaction_scope_client;
+mod creation_legacy_client;
+mod creation_publication_client;
 mod lifecycle_agent_list_client;

@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -108,3 +108,3 @@
+     if bytes.len() != ID_LENGTH {
+-        return false;
++        return bytes.len() == 2 * ID_LENGTH;
+     }

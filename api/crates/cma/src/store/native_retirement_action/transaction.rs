@@ -5,7 +5,7 @@ use crate::store::outbox_debts::{
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;
@@ -13,9 +13,10 @@ use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
 use mongodb::Collection;
 
-mod attempts;
 mod historical;
-pub(super) use attempts::{RetirementAttemptError, RetirementTransactionStart};
+pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::{
+    RetirementAttemptError, RetirementTransactionStart,
+};
 pub(super) use historical::HistoricalObligations;
 
 pub(super) fn positive_integer(row: &Document, field: &str) -> Result<u64, ApplyError> {
@@ -478,10 +479,6 @@ pub(super) async fn preempt_resource(
         PreemptionOutcome::Applied { fence } => Ok(fence),
         _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
-}
-
-pub(super) fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
 
 impl MongoSandboxStore {

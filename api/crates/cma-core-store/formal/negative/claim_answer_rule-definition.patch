@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules_spec.rs
++++ b/src/creation_legacy/rules_spec.rs
+@@ -90,3 +90,3 @@
+         Some(ClaimAnswer::Gap(gap)) => answer == ClaimAnswer::Gap(gap),
+-        Some(ClaimAnswer::Conflict) => answer is Conflict,
++        Some(ClaimAnswer::Conflict) => true,
+         Some(_) => answer is Unreadable,

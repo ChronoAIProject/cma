@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules_spec.rs
++++ b/src/creation_coverage/rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn utc_day_rule(clock_ms: i64, day: i64) -> bool {
+-    day as int * 86_400_000 <= clock_ms as int && (clock_ms as int) < (day as int + 1) * 86_400_000
++    day as int * 86_400_000 <= clock_ms as int
+ }

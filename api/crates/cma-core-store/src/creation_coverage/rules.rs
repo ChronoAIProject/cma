@@ -6,6 +6,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// The milliseconds of one day.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const DAY_MS: i64 = 86_400_000;
 /// A day is closed only when this many days have passed, so that no write of that day is still open.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const CLOSING_DELAY_DAYS: i64 = 2;
@@ -54,6 +57,7 @@ pub enum ClosedDay {
     Closed,
     Open,
     Unreadable,
+    ReadCertificate,
     AskClock,
 }
 
@@ -90,6 +94,17 @@ pub fn stored_whole_number(wide: Option<i64>, narrow: Option<i32>) -> Option<i64
         (Some(wide), _) => Some(wide),
         (None, Some(narrow)) => Some(narrow as i64),
         (None, None) => None,
+    }
+}
+
+/// Rule — A clock shows the last day that has begun, also before 1970.
+#[cfg_attr(verus_keep_ghost, verus_spec(day => ensures utc_day_rule(clock_ms, day)))]
+pub fn utc_day(clock_ms: i64) -> i64 {
+    // DAY_MS is written out here, because the verifier divides only by a plain number.
+    if clock_ms >= 0 {
+        (clock_ms as u64 / 86_400_000) as i64
+    } else {
+        -(((-(clock_ms + 1)) as u64 / 86_400_000) as i64) - 1
     }
 }
 
@@ -202,6 +217,16 @@ pub fn admission_window(day: i64) -> [DayCheck; 4] {
     ]
 }
 
+/// Rule — Each comparison is written as its own operator of the database.
+#[cfg_attr(verus_keep_ghost, verus_spec(operator => ensures compare_operator_rule(compare, operator)))]
+pub fn compare_operator(compare: Compare) -> &'static str {
+    match compare {
+        Compare::AtLeast => "$gte",
+        Compare::Above => "$gt",
+        Compare::AtMost => "$lte",
+    }
+}
+
 /// Rule — The configured epoch gives no answer while it is held. An earlier epoch answers through its own certificate.
 #[cfg_attr(verus_keep_ghost, verus_spec(lookup => ensures coverage_lookup_rule(held, asked, configured, lookup)))]
 pub fn coverage_lookup(held: bool, asked: &str, configured: &str) -> CoverageLookup {
@@ -214,9 +239,23 @@ pub fn coverage_lookup(held: bool, asked: &str, configured: &str) -> CoverageLoo
     }
 }
 
-/// Rule — A day is closed only from the first to the closed day of the certificate. With containment the certificate must also be complete, ordered and at least two days old.
-#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures closed_day_rule(contained, day, row, today, answer)))]
-pub fn closed_day(contained: bool, day: i64, row: Certificate, today: Option<i64>) -> ClosedDay {
+/// Rule — A hold or a missing certificate closes no day. A found certificate closes only the days from its first to its closed day. With containment it must also be complete, ordered and at least two days old.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures closed_day_rule(hold, contained, day, found, today, answer)))]
+pub fn closed_day(
+    hold: bool,
+    contained: bool,
+    day: i64,
+    found: Option<Option<Certificate>>,
+    today: Option<i64>,
+) -> ClosedDay {
+    if hold {
+        return ClosedDay::Open;
+    }
+    let row = match found {
+        None => return ClosedDay::ReadCertificate,
+        Some(None) => return ClosedDay::Open,
+        Some(Some(row)) => row,
+    };
     if contained {
         match (row.first_day, row.closed_day, row.admissions) {
             (Some(first), Some(closed), Some(count))

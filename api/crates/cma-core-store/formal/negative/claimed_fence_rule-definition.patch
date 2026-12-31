@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn claimed_fence_rule(holder: &str, fence: Option<i64>, claimed: Option<i64>) -> bool {
+-    &&& (claimed is Some) <==> (holder@.len() != 0 && fence is Some && fence->0 > 0)
++    &&& (claimed is Some) <==> (holder@.len() != 0 && fence is Some && fence->0 > 0 && claimed is Some)
+     &&& claimed is Some ==> claimed == fence

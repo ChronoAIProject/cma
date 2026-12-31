@@ -1,6 +1,6 @@
 //! Transaction-local persistence for lifecycle compensation debts.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_service_migrations::{

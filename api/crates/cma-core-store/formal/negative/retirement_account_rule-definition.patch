@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -19,3 +19,3 @@
+     pub open spec fn retirement_account_rule(erasing: Option<bool>, account: RetirementAccount) -> bool {
+-        &&& (account is Open) <==> erasing == Some(false)
++        &&& (account is Open) ==> erasing == Some(false)
+         &&& (account is Erasing) <==> erasing == Some(true)

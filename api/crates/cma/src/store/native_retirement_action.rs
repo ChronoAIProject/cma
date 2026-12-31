@@ -11,7 +11,6 @@ pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::reti
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};
@@ -23,26 +22,21 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::sandbox_mongo::{
-    commit_transaction, is_transient, record_bson, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
-};
+use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
 pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
-pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
-mod child_write;
 mod idempotent_retire;
-use cma_core_store::operation_claims::folded_retirement::OperationClaimCollision;
+pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::retryable_body_error;
+#[cfg(test)]
+use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCollision;
+pub(in crate::store) use cma_core_store::sandbox_transactions::retirement_writes as bulk_batch;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
-pub(in crate::store) use child_write::settle_retired_agent as record_agent_retirement_settlement;
-pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
-use transaction::unavailable;
 pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
@@ -271,69 +265,13 @@ pub(super) fn preserve_custody(
     )
 }
 
-pub(super) fn retryable_body_error(error: &mongodb::error::Error) -> bool {
-    is_transient(error)
-        || error.get_custom::<OutboxIdentityCollision>().is_some()
-        || error.get_custom::<OperationClaimCollision>().is_some()
-}
-
-#[derive(Debug)]
-struct OutboxIdentityCollision(mongodb::error::Error);
-
 pub(in crate::store) fn debt_writer_error(error: WriterError) -> ApplyError {
     match error {
-        WriterError::Mongo(error) if is_outbox_identity_collision(&error) => ApplyError::Driver(
-            mongodb::error::Error::custom(OutboxIdentityCollision(error)),
-        ),
-        WriterError::Mongo(error) => ApplyError::Driver(error),
+        WriterError::Mongo(error) => bulk_batch::outbox_write_error(error),
         WriterError::StaleFence | WriterError::Superseded => {
             ApplyError::Domain(SandboxStoreError::Conflict)
         }
         error => ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())),
-    }
-}
-
-fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
-    use mongodb::error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
-    let matches = |code, message: &str| {
-        let Some((_, constraint)) = message.split_once(" collection: ") else {
-            return false;
-        };
-        let constraint = constraint.split_once(" dup key:").map(|(index, _)| index);
-        code == 11000
-            && constraint.is_some_and(|index| {
-                index
-                    .rsplit_once('.')
-                    .is_some_and(|(_, collection_and_index)| {
-                        matches!(
-                            collection_and_index,
-                            "outbox_debts index: _id_" | "outbox_debts index: debt_key_1"
-                        )
-                    })
-            })
-    };
-    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-        return false;
-    }
-    match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => matches(write.code, &write.message),
-        ErrorKind::Command(command) => matches(command.code, &command.message),
-        ErrorKind::InsertMany(batch) if batch.write_concern_error.is_none() => {
-            batch.write_errors.as_ref().is_some_and(|writes| {
-                !writes.is_empty()
-                    && writes
-                        .iter()
-                        .all(|write| matches(write.code, &write.message))
-            })
-        }
-        ErrorKind::BulkWrite(batch) if batch.write_concern_errors.is_empty() => {
-            !batch.write_errors.is_empty()
-                && batch
-                    .write_errors
-                    .values()
-                    .all(|write| matches(write.code, &write.message))
-        }
-        _ => false,
     }
 }
 
@@ -384,6 +322,7 @@ impl MongoSandboxStore {
         let write_store = self.clone();
         let verify_store = self.clone();
         let outcome = self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| {
@@ -432,6 +371,7 @@ impl MongoSandboxStore {
         let member = request.member.to_owned();
         let now_ms = request.now_ms;
         let outcome = self
+            .core()
             .retirement_transaction_attempts(
                 RetirementTransactionStart::CallerScope,
                 async move |tx| {

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -152,3 +152,3 @@
+ ) -> bool {
+-    if unknown_commit || concern || writes.is_empty() {
++    if unknown_commit || writes.is_empty() {
+         return false;

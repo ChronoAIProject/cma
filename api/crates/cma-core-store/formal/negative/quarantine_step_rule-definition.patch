@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules_spec.rs
++++ b/src/sandbox_quarantine/rules_spec.rs
+@@ -40,3 +40,3 @@
+             QuarantineEnd::Failed { stage, transient, error } => match step {
+-                QuarantineStep::Again => transient && !(stage is Session),
++                QuarantineStep::Again => transient,
+                 QuarantineStep::Refused { text, can_be_stored, error: reported } => {

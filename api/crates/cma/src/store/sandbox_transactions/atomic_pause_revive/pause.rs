@@ -5,7 +5,7 @@ use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};

@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules_spec.rs
++++ b/src/creation_coverage/rules_spec.rs
+@@ -108,3 +108,3 @@
+         Compare::AtLeast => operator@ == "$gte"@,
+-        Compare::Above => operator@ == "$gt"@,
++        Compare::Above => true,
+         Compare::AtMost => operator@ == "$lte"@,

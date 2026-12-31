@@ -1,6 +1,6 @@
 //! Application binding for the fenced operation driver.
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub(super) use cma_operation_runner::fenced_timeout::native_retry_published;

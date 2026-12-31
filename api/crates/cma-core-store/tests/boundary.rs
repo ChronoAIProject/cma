@@ -10,6 +10,8 @@ mod agent_log_strand_c;
 mod checkpoint_capture;
 #[path = "boundary/child_writer_claim_diagnostics.rs"]
 mod child_writer_claim_diagnostics;
+#[path = "boundary/guarded.rs"]
+mod guarded;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
 #[path = "boundary/legacy_work_step.rs"]
@@ -42,10 +44,10 @@ mod sandbox_colors;
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
 
-#[path = "boundary/sandbox_transaction_validation.rs"]
-mod sandbox_transaction_validation;
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
+#[path = "boundary/sandbox_transaction_validation.rs"]
+mod sandbox_transaction_validation;
 
 #[path = "boundary/creation_startup.rs"]
 mod creation_startup;
@@ -829,6 +831,9 @@ mod reopen_receipt;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
 
+#[path = "boundary/retirement_child_writes.rs"]
+mod retirement_child_writes;
+
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 
@@ -1359,6 +1364,12 @@ mod agent_operation;
 #[path = "boundary/event_append.rs"]
 mod event_append;
 
+#[path = "boundary/retirement_attempts.rs"]
+mod retirement_attempts;
+
+#[path = "boundary/exclusive_claim.rs"]
+mod exclusive_claim;
+
 #[path = "boundary/exclusive_sessions.rs"]
 mod exclusive_sessions;
 
@@ -1403,6 +1414,25 @@ mod transaction_publication;
 
 #[path = "boundary/agent_log_transaction_scope.rs"]
 mod agent_log_transaction_scope;
+#[path = "boundary/creation_legacy.rs"]
+mod creation_legacy;
+
+#[path = "boundary/creation_publication.rs"]
+mod creation_publication;
+
+#[path = "boundary/retirement_writes.rs"]
+mod retirement_writes;
+
+#[path = "boundary/retirement_entry.rs"]
+mod retirement_entry;
+#[path = "boundary/reconciliation_wait.rs"]
+mod reconciliation_wait;
+
+#[path = "boundary/scripted_server.rs"]
+mod scripted_server;
+
+#[path = "boundary/sandbox_quarantine.rs"]
+mod sandbox_quarantine;
 
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;

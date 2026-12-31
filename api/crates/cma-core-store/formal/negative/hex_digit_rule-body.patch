@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -130,3 +130,3 @@
+         0..=9 => b'0' + value,
+-        10..=15 => b'a' + (value - 10),
++        10..=15 => b'A' + (value - 10),
+         _ => 0,

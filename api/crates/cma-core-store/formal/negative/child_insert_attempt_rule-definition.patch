@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules_spec.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules_spec.rs
+@@ -4,3 +4,3 @@
+     pub open spec fn child_insert_attempt_rule(attempt: usize, runs: bool) -> bool {
+-        runs <==> attempt < 5
++        runs <== attempt < 5
+     }

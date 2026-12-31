@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -24,3 +24,3 @@
+     pub open spec fn claim_confirmation_rule(committed: bool, stored: Option<bool>, confirmation: ClaimConfirmation) -> bool {
+-        &&& (confirmation is Keep) <==> (!committed || stored == Some(true))
++        &&& (confirmation is Keep) ==> (!committed || stored == Some(true))
+         &&& (confirmation is Read) <==> (committed && stored is None)

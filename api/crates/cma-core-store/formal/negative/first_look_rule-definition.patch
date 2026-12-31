@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules_spec.rs
++++ b/src/sandbox_quarantine/rules_spec.rs
+@@ -3,3 +3,3 @@
+         match look {
+-            FirstLook::Held => marked,
++            FirstLook::Held => true,
+             FirstLook::Healthy(read) => !marked && sandbox == Some(read),

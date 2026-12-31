@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -116,3 +116,3 @@
+     match resolution {
+-        CommitResolution::Committed => Ok(()),
++        CommitResolution::Committed | CommitResolution::Unknown(_) => Ok(()),
+         CommitResolution::Retry(error)

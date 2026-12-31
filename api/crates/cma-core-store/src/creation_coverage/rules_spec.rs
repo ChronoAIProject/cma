@@ -7,6 +7,10 @@ pub open spec fn stored_whole_number_rule(wide: Option<i64>, narrow: Option<i32>
     }
 }
 
+pub open spec fn utc_day_rule(clock_ms: i64, day: i64) -> bool {
+    day as int * 86_400_000 <= clock_ms as int && (clock_ms as int) < (day as int + 1) * 86_400_000
+}
+
 pub open spec fn coverage_may_start_rule(first_day: i64, today: i64, allowed: bool) -> bool {
     allowed == (first_day as int == today as int + 1)
 }
@@ -99,6 +103,14 @@ pub open spec fn admission_window_rule(day: i64, window: [DayCheck; 4]) -> bool 
         <==> first_day <= day && closed_day < day && day <= today && today <= day + 1)
 }
 
+pub open spec fn compare_operator_rule(compare: Compare, operator: &str) -> bool {
+    match compare {
+        Compare::AtLeast => operator@ == "$gte"@,
+        Compare::Above => operator@ == "$gt"@,
+        Compare::AtMost => operator@ == "$lte"@,
+    }
+}
+
 pub open spec fn coverage_lookup_rule(held: bool, asked: &str, configured: &str, lookup: CoverageLookup) -> bool {
     match lookup {
         CoverageLookup::Retired => asked@ != configured@,
@@ -113,17 +125,30 @@ pub open spec fn certificate_ordered(row: Certificate) -> bool {
     &&& 0 <= row.first_day->0 <= row.closed_day->0 && row.admissions->0 >= 0
 }
 
-pub open spec fn closed_day_rule(contained: bool, day: i64, row: Certificate, today: Option<i64>, answer: ClosedDay) -> bool {
-    let usable = !contained || certificate_ordered(row) && today is Some && days_elapsed(row.closed_day->0, today->0);
-    match answer {
-        ClosedDay::Closed => usable && row.first_day is Some && row.closed_day is Some && row.first_day->0 <= day <= row.closed_day->0,
-        ClosedDay::Unreadable => !contained && (row.first_day is None || row.first_day->0 <= day && row.closed_day is None),
-        ClosedDay::AskClock => contained && certificate_ordered(row) && today is None,
-        ClosedDay::Open => {
-            ||| contained && !certificate_ordered(row)
-            ||| contained && today is Some && !days_elapsed(row.closed_day->0, today->0)
-            ||| usable && row.first_day is Some && (day < row.first_day->0 || row.closed_day is Some && day > row.closed_day->0)
-        },
+pub open spec fn closed_day_rule(
+    hold: bool, contained: bool, day: i64, found: Option<Option<Certificate>>, today: Option<i64>, answer: ClosedDay,
+) -> bool {
+    if hold {
+        answer is Open
+    } else {
+        match found {
+            None => answer is ReadCertificate,
+            Some(None) => answer is Open,
+            Some(Some(row)) => {
+                let usable = !contained || certificate_ordered(row) && today is Some && days_elapsed(row.closed_day->0, today->0);
+                match answer {
+                    ClosedDay::ReadCertificate => false,
+                    ClosedDay::Closed => usable && row.first_day is Some && row.closed_day is Some && row.first_day->0 <= day <= row.closed_day->0,
+                    ClosedDay::Unreadable => !contained && (row.first_day is None || row.first_day->0 <= day && row.closed_day is None),
+                    ClosedDay::AskClock => contained && certificate_ordered(row) && today is None,
+                    ClosedDay::Open => {
+                        ||| contained && !certificate_ordered(row)
+                        ||| contained && today is Some && !days_elapsed(row.closed_day->0, today->0)
+                        ||| usable && row.first_day is Some && (day < row.first_day->0 || row.closed_day is Some && day > row.closed_day->0)
+                    },
+                }
+            },
+        }
     }
 }
 

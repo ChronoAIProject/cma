@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules_spec.rs
++++ b/src/sandbox_quarantine/rules_spec.rs
+@@ -23,3 +23,3 @@
+     pub open spec fn marks_one_row_rule(matched: u64, commit: bool) -> bool {
+-        commit <==> matched == 1
++        commit ==> matched >= 1
+     }

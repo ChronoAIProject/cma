@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules.rs
+@@ -110,3 +110,3 @@
+         Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => Err(conflict),
+-        Err(error) => Err(error),
++        Err(_) => Err(conflict),
+     }

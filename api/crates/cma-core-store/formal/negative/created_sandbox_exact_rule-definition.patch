@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules_spec.rs
++++ b/src/creation_legacy/rules_spec.rs
+@@ -105,3 +105,3 @@
+ pub open spec fn created_sandbox_exact_rule(id: &str, created_owner: &str, owner: &str, exact: bool) -> bool {
+-    exact == (creation_sandbox_id(id, true) && created_owner@ == owner@)
++    exact ==> (creation_sandbox_id(id, true) && created_owner@ == owner@)
+ }

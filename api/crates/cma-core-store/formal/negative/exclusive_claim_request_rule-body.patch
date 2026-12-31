@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules.rs
+@@ -56,3 +56,3 @@
+         && previous.identity.session == requested.session
+-        && previous.identity.runtime == requested.runtime
++        && previous.identity.runtime == previous.identity.runtime
+         && same_boot

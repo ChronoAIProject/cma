@@ -9,7 +9,20 @@ use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) use cma_core_store::sandbox_storage::desktop_lease_evidence::MAX_SESSION_ID_BYTES;
 
-mod exclusive;
+/// The original database and service tests of the moved claim. Their names are part of the MongoDB contract.
+#[cfg(test)]
+mod exclusive {
+    use super::MongoSandboxStore;
+    use cma_core_store::sandbox_storage::exclusive_sessions::{exact, stamp};
+    use layer2_core::sandbox::store::{DesktopSessionRequest, SandboxStoreError};
+    use layer3_adapter::DesktopOwnership;
+    use mongodb::bson::Document;
+    use std::time::Duration;
+
+    mod mongo_tests;
+    mod process_tests;
+    mod service_tests;
+}
 
 #[async_trait::async_trait]
 impl SandboxSessionStore for MongoSandboxStore {
@@ -17,7 +30,9 @@ impl SandboxSessionStore for MongoSandboxStore {
         &self,
         request: &layer2_core::sandbox::store::DesktopSessionRequest,
     ) -> Result<layer3_adapter::DesktopOwnership, SandboxStoreError> {
-        exclusive::claim(self, request, None).await
+        self.core()
+            .claim_exclusive_desktop(request, None, super::work_schema::query)
+            .await
     }
 
     async fn renew_exclusive_sandbox_session(
@@ -25,14 +40,16 @@ impl SandboxSessionStore for MongoSandboxStore {
         request: &layer2_core::sandbox::store::DesktopSessionRequest,
         authority: &layer3_adapter::DesktopOwnership,
     ) -> Result<layer3_adapter::DesktopOwnership, SandboxStoreError> {
-        exclusive::claim(self, request, Some(authority)).await
+        self.core()
+            .claim_exclusive_desktop(request, Some(authority), super::work_schema::query)
+            .await
     }
 
     async fn release_exclusive_sandbox_session(
         &self,
         authority: &layer3_adapter::DesktopOwnership,
     ) -> Result<(), SandboxStoreError> {
-        exclusive::release(self, authority).await
+        self.core().release_exclusive_desktop(authority).await
     }
 
     async fn open_sandbox_session(

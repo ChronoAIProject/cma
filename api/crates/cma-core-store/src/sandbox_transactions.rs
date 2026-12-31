@@ -5,6 +5,10 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use crate::sandbox_storage::event_append::EventAppendError;
 
 pub mod channel_reuse;
+pub mod retirement_attempts;
+pub mod retirement_entry;
+pub mod retirement_seal;
+pub mod retirement_writes;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]

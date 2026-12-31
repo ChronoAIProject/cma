@@ -1,0 +1,8 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -208,3 +208,4 @@
+             Some(true) => SettlementStep::Again,
+-            _ => SettlementStep::Refused(error),
++            None => SettlementStep::Again,
++            Some(false) => SettlementStep::Refused(error),
+         },

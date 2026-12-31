@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -15,3 +15,3 @@
+             &&& token[at as int] == 58
+-            &&& forall |i: int| at < i < token.len() ==> #[trigger] token[i] != 58
++            &&& forall |i: int| at < i < token.len() ==> #[trigger] token[i] == token[i]
+         },

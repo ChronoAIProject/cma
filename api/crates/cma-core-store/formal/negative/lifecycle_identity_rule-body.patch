@@ -1,0 +1,7 @@
+--- a/src/creation_legacy/rules.rs
++++ b/src/creation_legacy/rules.rs
+@@ -229,3 +229,3 @@
+     match asked {
+-        Some(asked) if asked != stored => IdentityAnswer::Conflict,
++        Some(asked) if asked != stored && !legacy_id(asked) => IdentityAnswer::Conflict,
+         _ => IdentityAnswer::Exact,

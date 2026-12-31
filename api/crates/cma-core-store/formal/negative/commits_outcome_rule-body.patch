@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -109,3 +109,3 @@
+ pub fn commits_outcome(outcome: TransitionOutcome) -> bool {
+-    matches!(outcome, TransitionOutcome::Applied)
++    !matches!(outcome, TransitionOutcome::StaleFence)
+ }

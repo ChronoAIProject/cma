@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_child_writes/rules.rs
++++ b/src/sandbox_storage/retirement_child_writes/rules.rs
+@@ -97,3 +97,3 @@
+         fence: ("op_fence", fence),
+-        generation: ("observation_generation", revision),
++        generation: ("observation_generation", fence),
+     }

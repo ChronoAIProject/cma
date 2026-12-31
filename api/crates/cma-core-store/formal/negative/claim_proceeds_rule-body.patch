@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -98,3 +98,3 @@
+     match seen {
+-        ClaimSeen::Token | ClaimSeen::Fence(FenceCheck::Current) | ClaimSeen::Seal(1) => Ok(fence),
++        ClaimSeen::Token | ClaimSeen::Fence(FenceCheck::Current) | ClaimSeen::Seal(0 | 1) => Ok(fence),
+         ClaimSeen::Fence(FenceCheck::StaleFence) => Err(TransitionOutcome::StaleFence),

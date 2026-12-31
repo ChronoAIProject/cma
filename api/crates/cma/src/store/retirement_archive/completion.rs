@@ -26,51 +26,52 @@ impl MongoSandboxStore {
             (sandbox_id.clone(), owner.clone(), op_id.clone());
         // The retry and commit reconciliation futures each retain the original
         // identity without borrowing the caller's target.
-        self.retirement_transaction(
-            async move |tx| {
-                let target = RetireTarget {
-                    sandbox_id: &sandbox_id,
-                    owner: &owner,
-                    op_id: &op_id,
-                    write_fence: fence,
-                };
-                publish_in_transaction(&write_store, tx, &target, now_ms, retention).await
-            },
-            async move |result| {
-                let RetirementPublication::Retired { purge_after } = &result else {
-                    return Ok(None);
-                };
-                let row = verify_store
-                    .read_retirement_receipt(
-                        "terminal retirement commit",
-                        doc! {
-                            "_id": verify_id.as_str(),
-                            "owner": verify_owner.as_str(),
-                            "status": "retired",
-                            "op_lease.op_id": verify_op_id.as_str(),
-                            "op_lease.op_fence": signed(fence, "retirement publication fence")
-                                .map_err(SandboxStoreError::Corrupt)?,
-                            "purge_after": purge_after,
-                        },
-                    )
-                    .await?;
-                let Some(row) = row else { return Ok(None) };
-                let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
-                if sandbox.id != verify_id
-                    || sandbox.owner != verify_owner
-                    || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
-                    || sandbox.purge_after.as_deref() != Some(purge_after)
-                    || lease.op_id != verify_op_id
-                    || lease.op_fence != fence
-                {
-                    return Err(SandboxStoreError::Corrupt(
-                        "retirement publication disagrees with the committed parent".into(),
-                    ));
-                }
-                Ok(Some(result))
-            },
-        )
-        .await
+        self.core()
+            .retirement_transaction(
+                async move |tx| {
+                    let target = RetireTarget {
+                        sandbox_id: &sandbox_id,
+                        owner: &owner,
+                        op_id: &op_id,
+                        write_fence: fence,
+                    };
+                    publish_in_transaction(&write_store, tx, &target, now_ms, retention).await
+                },
+                async move |result| {
+                    let RetirementPublication::Retired { purge_after } = &result else {
+                        return Ok(None);
+                    };
+                    let row = verify_store
+                        .read_retirement_receipt(
+                            "terminal retirement commit",
+                            doc! {
+                                "_id": verify_id.as_str(),
+                                "owner": verify_owner.as_str(),
+                                "status": "retired",
+                                "op_lease.op_id": verify_op_id.as_str(),
+                                "op_lease.op_fence": signed(fence, "retirement publication fence")
+                                    .map_err(SandboxStoreError::Corrupt)?,
+                                "purge_after": purge_after,
+                            },
+                        )
+                        .await?;
+                    let Some(row) = row else { return Ok(None) };
+                    let (sandbox, lease, _) = Seal::read_snapshot(&row)?;
+                    if sandbox.id != verify_id
+                        || sandbox.owner != verify_owner
+                        || sandbox.status != layer2_core::sandbox::SandboxStatus::Retired
+                        || sandbox.purge_after.as_deref() != Some(purge_after)
+                        || lease.op_id != verify_op_id
+                        || lease.op_fence != fence
+                    {
+                        return Err(SandboxStoreError::Corrupt(
+                            "retirement publication disagrees with the committed parent".into(),
+                        ));
+                    }
+                    Ok(Some(result))
+                },
+            )
+            .await
     }
 }
 

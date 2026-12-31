@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -30,3 +30,3 @@
+         &&& (end is Committed || end is Erasing) ==> !step.check_account
+-        &&& !(end is Committed || end is Erasing) ==> step.check_account
++        &&& true
+         &&& !(end is Committed) ==> step.committed is None

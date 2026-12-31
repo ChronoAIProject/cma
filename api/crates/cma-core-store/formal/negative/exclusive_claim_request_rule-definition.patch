@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/claim/rules_spec.rs
+@@ -31,3 +31,3 @@
+         } else if previous matches Some(lease) && !(lease.valid && exclusive_claim_same(lease.identity, requested)) {
+-            result == Err(conflict)
++            result == Err(conflict) || result == Ok(())
+         } else {

@@ -1,0 +1,9 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -34,5 +34,5 @@
+     match field {
+         RuntimeGenerationField::AgentConversation => NestedGeneration::First,
+-        RuntimeGenerationField::SandboxProvision => NestedGeneration::Second,
++        RuntimeGenerationField::SandboxProvision => NestedGeneration::First,
+     }
+ }

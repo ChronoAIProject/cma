@@ -100,7 +100,7 @@ mod operation_renewal {
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::telemetry::work::lifecycle::TransactionPhase;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use cma_core_store::guarded::{check_fence, FenceCheck};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
     impl MongoSandboxPhases<'_> {

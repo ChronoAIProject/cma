@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -42,3 +42,3 @@
+             RetirementFailure::Start(error) => step == RetirementFailureStep::Refused(error),
+-            RetirementFailure::Domain(error) => step == RetirementFailureStep::Refused(error),
++            RetirementFailure::Domain(error) => step is Refused,
+             RetirementFailure::Driver { error, retryable, aborted } => match step {

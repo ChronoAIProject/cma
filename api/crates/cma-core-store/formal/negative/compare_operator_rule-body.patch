@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -224,3 +224,3 @@
+         Compare::AtLeast => "$gte",
+-        Compare::Above => "$gt",
++        Compare::Above => "$gte",
+         Compare::AtMost => "$lte",

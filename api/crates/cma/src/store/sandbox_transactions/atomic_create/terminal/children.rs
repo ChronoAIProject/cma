@@ -8,9 +8,7 @@ use layer2_core::sandbox::{
 use layer2_core::SandboxId;
 use mongodb::{bson::Document, ClientSession};
 
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use mongodb::bson::doc;
 
 fn guarded(error: GuardedWriteError) -> ApplyError {

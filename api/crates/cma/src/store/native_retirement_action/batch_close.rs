@@ -17,7 +17,6 @@ use cma_core_store::sandbox_storage::retirement_log_tail::{
 use super::bulk_batch::{
     raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
 };
-use super::child_write::settle_retired_agent as record_agent_retirement_settlement;
 use super::terminal_log::prepare_legacy_terminal_log;
 use super::transaction::{child_error, known_fence, preempt_resource};
 use crate::store::agent_commands::batch_settle::{
@@ -331,7 +330,10 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
             doc! { "$set": fields },
         )
         .await?;
-        record_agent_retirement_settlement(store, tx, &item.next, lease, fence).await?;
+        store
+            .core()
+            .settle_retired_agent(tx, &item.next, lease, fence)
+            .await?;
         fences[idx] = fence;
     }
 
