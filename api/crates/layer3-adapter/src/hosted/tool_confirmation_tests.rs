@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::*;
+use super::confirm_agent_tool as confirm;
+use crate::AdapterError;
+use cma_sandbox_adapter::tool_confirmation::{ATTEMPTS, ATTEMPT_DEADLINE, TOTAL_DEADLINE};
+use std::time::Duration;
 
 #[tokio::test(start_paused = true)]
 async fn ambiguous_commit_is_read_back_without_replacing_the_completed_open() {

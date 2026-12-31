@@ -367,7 +367,7 @@ impl<T> StartupAccess<'_, T> {
 
     pub(super) async fn confirm(&self, conversation: &str) -> crate::Result<()> {
         let identity = self.identity();
-        super::tool_confirmation::confirm(|| {
+        super::confirm_agent_tool(|| {
             self.source
                 .confirm_numbered_open(&self.binding, &identity, conversation)
         })

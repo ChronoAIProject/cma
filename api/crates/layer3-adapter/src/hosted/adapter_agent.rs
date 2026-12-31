@@ -318,21 +318,21 @@ pub(super) async fn reconnect_agent(
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("channel tool session has no conversation identity".into())
         })?;
-        super::super::tool_confirmation::confirm(|| source.confirm_open(&binding, conversation))
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
             .await?;
     }
     if let (Some(source), Some(binding)) = (&adapter.provider_tools, provider_tool) {
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("provider tool session has no conversation identity".into())
         })?;
-        super::super::tool_confirmation::confirm(|| source.confirm_open(&binding, conversation))
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
             .await?;
     }
     if let (Some(source), Some(binding)) = (&adapter.access_tools, access_tool) {
         let conversation = channel.conversation_id.as_deref().ok_or_else(|| {
             AdapterError::Rejected("access tool session has no conversation identity".into())
         })?;
-        super::super::tool_confirmation::confirm(|| source.confirm_open(&binding, conversation))
+        super::super::confirm_agent_tool(|| source.confirm_open(&binding, conversation))
             .await?;
     }
     Ok(channel)

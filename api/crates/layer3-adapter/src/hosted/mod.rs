@@ -114,7 +114,22 @@ mod sandbox_owner;
 mod sign_in_retention;
 mod startup_timing;
 mod subscriptions;
-mod tool_confirmation;
+// formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | changed_authority_stops_retry_even_after_a_transient_failure
+async fn confirm_agent_tool<F, Fut>(operation: F) -> crate::Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = crate::Result<()>>,
+{
+    cma_sandbox_adapter::tool_confirmation::confirm(
+        operation,
+        |error| matches!(error, crate::AdapterError::Unavailable(_)),
+        || crate::AdapterError::Unavailable("completed Agent tool confirmation timed out".into()),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tool_confirmation_tests;
 mod update_relay;
 
 pub use acp_open_completion::HostedOpenCompletionProtocol;

@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_confirmation_policy.rs
++++ b/src/hosted/tool_confirmation_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn tool_confirmation_retry(attempt: usize, unavailable: bool) -> bool {
+-    unavailable && attempt < 2
++    unavailable && attempt <= 2
+ }

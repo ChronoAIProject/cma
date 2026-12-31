@@ -21,3 +21,6 @@ pub mod guarded_mutation_policy;
 #[path = "adapter_credential.rs"]
 pub mod credential_rotation;
 pub mod credential_rotation_policy;
+
+pub mod tool_confirmation;
+pub mod tool_confirmation_policy;

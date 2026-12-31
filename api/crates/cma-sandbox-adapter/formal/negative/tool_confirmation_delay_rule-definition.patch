@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_confirmation_policy_spec.rs
++++ b/src/hosted/tool_confirmation_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn tool_confirmation_delay_rule(attempt: usize, result: Option<u64>) -> bool {
+-    &&& (result == Some(50)) == (attempt == 1)
++    &&& (result == Some(50)) ==> (attempt == 1)
+     &&& (result == Some(100)) == (attempt == 2)
