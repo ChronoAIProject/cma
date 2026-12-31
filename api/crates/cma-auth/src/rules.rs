@@ -259,7 +259,6 @@ pub fn local_key_name_offset(name: &[u8], deployment: &[u8]) -> Option<usize> {
     Some(5 + deployment.len())
 }
 
-
 // Rule — A relay target accepts only the original method and exact address digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures relay_target_matches_rule(expected, method, digest, accepted),
@@ -285,6 +284,7 @@ pub fn relay_ingress_recent(elapsed_nanos: u128, limit_nanos: u128) -> bool {
     elapsed_nanos < limit_nanos
 }
 
+// Relay signatures use integer Unix seconds. Nine seconds fit the existing ten-second envelope after rounding.
 pub(crate) const RELAY_PEER_MAX_NANOS: u64 = 9_000_000_000;
 
 // Rule — A peer claim with an observed expiry must be live and have no more than nine seconds left.
@@ -310,6 +310,13 @@ pub fn relay_peer_claim_horizon(
     let (Some(verification), Some(login), Some(token)) = (verification, login, token) else {
         return None;
     };
-    let shortest = verification.min(login).min(token).min(RELAY_PEER_MAX_NANOS as u128);
-    (shortest > 0).then_some(shortest as u64)
+    let shortest = verification
+        .min(login)
+        .min(token)
+        .min(RELAY_PEER_MAX_NANOS as u128);
+    if shortest == 0 {
+        None
+    } else {
+        Some(shortest as u64)
+    }
 }

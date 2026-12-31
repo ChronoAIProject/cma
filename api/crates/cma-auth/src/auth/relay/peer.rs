@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::time::Instant;
 
-// Relay signatures carry integer Unix seconds. A nine-second ceiling stays
-// inside the existing ten-second envelope even after rounding.
-
 /// The relay must authenticate the sender, audience and exact request before
 /// supplying these claims to the browser authentication middleware.
 #[derive(Clone, Serialize, Deserialize)]
