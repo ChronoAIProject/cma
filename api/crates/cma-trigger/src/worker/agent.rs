@@ -11,14 +11,13 @@ use crate::rules::{
     agent_creation_key_parts_match, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
     worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
-    worker_agent_finish_action, worker_agent_origin,
-    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
-    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
-    worker_first_message, worker_legacy_pre_dispatch_failure, worker_ready_agent_origin,
-    worker_ready_message, worker_required_message_binding, AgentCreationKind, AgentResolution,
-    AgentFinishAction, AgentFinishState, AgentWaitAction, FirstMessageCommandEvidence,
-    FirstMessageObservation, LaunchProfilePin,
-    LaunchResourceIdentity, ResolveAgentAction,
+    worker_agent_finish_action, worker_agent_origin, worker_agent_previous_message,
+    worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
+    worker_agent_wait_action, worker_agent_wait_target, worker_first_message,
+    worker_legacy_pre_dispatch_failure, worker_ready_agent_origin, worker_ready_message,
+    worker_required_message_binding, AgentCreationKind, AgentFinishAction, AgentFinishState,
+    AgentResolution, AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation,
+    LaunchProfilePin, LaunchResourceIdentity, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -108,7 +107,9 @@ impl LaunchWorker {
         let Some(workspace_id) = worker_agent_creation_target(
             launch.resolution.agent.id().is_some(),
             launch.resolution.workspace.id(),
-        ).cloned() else {
+        )
+        .cloned()
+        else {
             return self.fail_invalid_agent(launch, now).await;
         };
         let (caller, authority) = self.caller(&launch);

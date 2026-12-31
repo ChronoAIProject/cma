@@ -1,10 +1,10 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_completion, worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
-    worker_agent_finish_action, worker_agent_previous_message,
+    worker_agent_completion, worker_agent_creation_target, worker_agent_effect_reused,
+    worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_previous_message,
     worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
-    worker_agent_wait_action,
-    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, worker_ready_message, AgentFinishAction, AgentFinishState, AgentWaitAction,
+    worker_agent_wait_action, worker_agent_wait_target, worker_legacy_pre_dispatch_failure,
+    worker_ready_message, AgentFinishAction, AgentFinishState, AgentWaitAction,
 };
 use vstd::prelude::*;
 
