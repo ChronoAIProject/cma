@@ -373,6 +373,34 @@ async fn hotpath_publisher_admission_reads_definition_and_exact_revision_fences(
     );
     session.commit_transaction().await.unwrap();
     observed.assert_writes(&[]);
+    {
+        let trace = observed.0.lock().unwrap();
+        let reads: Vec<_> = trace
+            .iter()
+            .filter(|(name, _)| name == "find")
+            .map(|(_, command)| command)
+            .collect();
+        assert_eq!(reads.len(), 2);
+        assert_eq!(reads[0].get_str("find").unwrap(), "trigger_definitions");
+        assert_eq!(reads[1].get_str("find").unwrap(), "trigger_definition_revisions");
+        assert_eq!(
+            reads[0].get_document("filter").unwrap(),
+            &doc! {"_id": id.as_str(), "account_erasure_fenced": {"$ne": true}}
+        );
+        assert_eq!(
+            reads[1].get_document("filter").unwrap(),
+            &doc! {
+                "_id": cma_trigger::trigger_definition_documents::revision_key(id.as_str(), 1),
+                "account_erasure_fenced": {"$ne": true},
+            }
+        );
+        assert_eq!(
+            reads[0].get_document("lsid").unwrap(),
+            reads[1].get_document("lsid").unwrap()
+        );
+        assert!(reads[0].contains_key("txnNumber"));
+        assert_eq!(reads[0].get("txnNumber"), reads[1].get("txnNumber"));
+    }
     for (collection, filter) in [
         ("trigger_definitions", doc! {"_id":id.as_str()}),
         (
@@ -405,6 +433,20 @@ async fn hotpath_publisher_admission_reads_definition_and_exact_revision_fences(
         );
         session.abort_transaction().await.unwrap();
         observed.assert_writes(&[]);
+        {
+            let trace = observed.0.lock().unwrap();
+            let collections: Vec<_> = trace
+                .iter()
+                .filter(|(name, _)| name == "find")
+                .map(|(_, command)| command.get_str("find").unwrap())
+                .collect();
+            let expected = if collection == "trigger_definitions" {
+                &["trigger_definitions"][..]
+            } else {
+                &["trigger_definitions", "trigger_definition_revisions"][..]
+            };
+            assert_eq!(collections.as_slice(), expected);
+        }
         seed.client
             .database(&seed.database)
             .collection::<Document>(collection)

@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules_spec.rs
++++ b/src/launch_publisher_admission_rules_spec.rs
+@@ -46,3 +46,3 @@
+         publisher_revision_field_value(#[trigger] expected.content@[i]) == publisher_revision_field_value(observed.content@[i]);
+-    result == (live_identity && same_content)
++    (!live_identity || same_content) ==> result == (live_identity && same_content)
+ }

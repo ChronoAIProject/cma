@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules_spec.rs
++++ b/src/launch_publisher_admission_rules_spec.rs
+@@ -16,3 +16,3 @@
+             &&& digests@[index as int]@ == requested@
+-            &&& forall|i: int| index < i < digests.len() ==> (#[trigger] digests@[i])@ != requested@
++            &&& forall|i: int| index+1 < i < digests.len() ==> (#[trigger] digests@[i])@ != requested@
+         },

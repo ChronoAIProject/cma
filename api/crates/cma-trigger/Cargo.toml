@@ -2546,6 +2546,38 @@ items = [
     "visitor_quota_rules::visitor_charge_result",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the exact retained publisher revision before admitting a new Agent effect."
+items = [
+    "launch_publisher_admission",
+    "launch_publisher_admission::TRIGGER_DEFINITIONS",
+    "launch_publisher_admission::TRIGGER_DEFINITION_REVISIONS",
+    "launch_publisher_admission::fence_new_agent_publisher",
+    "launch_publisher_admission::surviving_launch_revision",
+    "launch_publisher_admission_rules",
+    "launch_publisher_admission_rules::PublisherRevisionField",
+    "launch_publisher_admission_rules::PublisherRevisionField::Absent",
+    "launch_publisher_admission_rules::PublisherRevisionField::Text",
+    "launch_publisher_admission_rules::PublisherRevisionField::Text::0",
+    "launch_publisher_admission_rules::PublisherRevisionField::Number",
+    "launch_publisher_admission_rules::PublisherRevisionField::Number::0",
+    "launch_publisher_admission_rules::PublisherRevisionField::Flag",
+    "launch_publisher_admission_rules::PublisherRevisionField::Flag::0",
+    "launch_publisher_admission_rules::PublisherRevisionView",
+    "launch_publisher_admission_rules::PublisherRevisionView::trigger",
+    "launch_publisher_admission_rules::PublisherRevisionView::public",
+    "launch_publisher_admission_rules::PublisherRevisionView::owner",
+    "launch_publisher_admission_rules::PublisherRevisionView::revision",
+    "launch_publisher_admission_rules::PublisherRevisionView::digest",
+    "launch_publisher_admission_rules::PublisherRevisionView::published_at",
+    "launch_publisher_admission_rules::PublisherRevisionView::publisher_deleted",
+    "launch_publisher_admission_rules::PublisherRevisionView::content",
+    "launch_publisher_admission_rules::publisher_admission_definition",
+    "launch_publisher_admission_rules::publisher_admission_revision_index",
+    "launch_publisher_admission_rules::publisher_admission_authority",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."

@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules.rs
++++ b/src/launch_publisher_admission_rules.rs
+@@ -50,3 +50,3 @@
+         if digests[end] == requested {
+-            return Some(end);
++            return None;
+         }

@@ -27,8 +27,9 @@ pub(in crate::store) use launches::input_protocol::require_document as require_i
 pub(super) use launches::LAUNCHES;
 
 pub(in crate::store) use launches::due_filter;
-mod admission;
-pub(in crate::store) use admission::{fence_new_agent_publisher, surviving_launch_revision};
+pub(in crate::store) use cma_trigger::launch_publisher_admission::{
+    fence_new_agent_publisher, surviving_launch_revision,
+};
 pub(in crate::store) use cma_trigger::trigger_definition_documents as documents;
 mod draft_admission;
 mod launches;
@@ -72,8 +73,9 @@ mod publisher_erasure {
 }
 mod queries;
 
-pub(super) const TRIGGER_DEFINITIONS: &str = "trigger_definitions";
-pub(super) const TRIGGER_DEFINITION_REVISIONS: &str = "trigger_definition_revisions";
+pub(super) use cma_trigger::launch_publisher_admission::{
+    TRIGGER_DEFINITIONS, TRIGGER_DEFINITION_REVISIONS,
+};
 pub(super) const MUTATION_ATTEMPTS: usize = 8;
 
 #[derive(Clone)]

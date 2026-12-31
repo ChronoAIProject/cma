@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules_spec.rs
++++ b/src/launch_publisher_admission_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result == (trigger@ == stored_trigger@ && stored_public is Some && stored_public->0@ == public@)
++    stored_public is Some ==> result == (trigger@ == stored_trigger@ && stored_public->0@ == public@)
+ }

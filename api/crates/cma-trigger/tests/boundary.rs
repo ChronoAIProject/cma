@@ -8,6 +8,8 @@ mod agent_admission_protocol;
 mod guild_share_cases;
 #[path = "launch_home_transfer.rs"]
 mod launch_home_transfer;
+#[path = "launch_publisher_admission.rs"]
+mod launch_publisher_admission;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
 #[path = "nyxid_github.rs"]

@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules.rs
++++ b/src/launch_publisher_admission_rules.rs
+@@ -92,3 +92,3 @@
+         if !equal {
+-            return false;
++            return true;
+         }

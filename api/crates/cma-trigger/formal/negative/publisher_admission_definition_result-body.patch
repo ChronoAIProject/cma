@@ -1,0 +1,7 @@
+--- a/src/launch_publisher_admission_rules.rs
++++ b/src/launch_publisher_admission_rules.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    trigger == stored_trigger && stored_public == Some(public)
++    trigger == stored_trigger && stored_public.is_some()
+ }

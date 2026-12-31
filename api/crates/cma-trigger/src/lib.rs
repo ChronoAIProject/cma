@@ -15,6 +15,8 @@ pub mod guild_shares;
 pub mod launch_event_snapshot;
 pub mod launch_home_transfer;
 pub mod launch_home_transfer_rules;
+pub mod launch_publisher_admission;
+pub mod launch_publisher_admission_rules;
 pub mod launch_store_document_rules;
 pub mod launch_store_documents;
 pub mod launch_store_due;
