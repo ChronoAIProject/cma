@@ -2,6 +2,10 @@
 use super::invalid;
 use cma_core_store::{
     agent_capacity_recovery::{
+        carrier_discriminators::{
+            recovery_open_step_matches, recovery_result_digest_size_matches,
+            recovery_work_phase_matches, recovery_work_version_matches,
+        },
         carrier_envelope::recovery_carrier_format_matches,
         carrier_fields::recovery_carrier_fields_match,
         carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
@@ -45,15 +49,12 @@ pub(super) fn validate(row: &Document) -> Checked {
         ],
         &[],
     )?;
-    if work.get_i32("format_version").ok() != Some(1) {
+    if !recovery_work_version_matches(work.get_i32("format_version").ok()) {
         return Err(invalid());
     }
     request(object(work, "request")?)?;
     target(object(work, "target")?)?;
-    if !matches!(
-        text(work, "phase", 1, 16)?,
-        "admitted" | "attaching" | "completed" | "superseded"
-    ) {
+    if !recovery_work_phase_matches(text(work, "phase", 1, 16)?) {
         return Err(invalid());
     }
     long(work, "revision", 1, i64::MAX)?;
@@ -88,10 +89,9 @@ pub(super) fn validate(row: &Document) -> Checked {
         &[],
     )?;
     for key in ["agent_digest", "logs_digest"] {
-        if result
-            .get_binary_generic(key)
-            .map_or(true, |bytes| bytes.len() != 32)
-        {
+        if !recovery_result_digest_size_matches(
+            result.get_binary_generic(key).ok().map(|bytes| bytes.len()),
+        ) {
             return Err(invalid());
         }
     }
@@ -166,7 +166,7 @@ fn target(row: &Document) -> Checked {
         &["step", "operation_id", "request_sha256", "completed_at"],
         &[],
     )?;
-    if text(open, "step", 1, 32)? != "open_conversation" {
+    if !recovery_open_step_matches(text(open, "step", 1, 32)?) {
         return Err(invalid());
     }
     text(open, "operation_id", 1, 545)?;

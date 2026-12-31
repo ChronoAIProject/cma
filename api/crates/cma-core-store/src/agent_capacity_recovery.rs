@@ -1,5 +1,6 @@
 //! Persisted MongoDB definitions for Agent capacity recovery work.
 
+pub mod carrier_discriminators;
 pub mod carrier_envelope;
 pub mod carrier_fields;
 pub mod carrier_replace;
