@@ -3348,6 +3348,93 @@ fn confirm_deletion_marker_boundary() {
 }
 
 #[test]
+fn deletion_obligation_fields_boundary() {
+    let prior = TombstoneSnapshot {
+        id: "doc_example",
+        owner_hash: "owner",
+        request_hash: "request",
+        expected_revision: 3,
+        deleted_revision: 4,
+        deleted_at: "2026-01-01T00:00:00Z",
+    };
+    let activation_id = "12345678-1234-1234-abcd-123456789abc";
+    let inventory = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let activation = DeletionActivation {
+        version: Some(1),
+        kind: Some("activation"),
+        phase: Some("ready"),
+        inventory_sha256: Some(inventory),
+        activation_id: Some(activation_id),
+        baseline_rows: Some(2),
+        next_row: Some(2),
+    };
+    assert_eq!(
+        deletion_obligation_fields(prior, activation),
+        Ok(DeletionObligationFields {
+            version: 1,
+            kind: "deletion",
+            owner_hash: "owner",
+            document_id: "doc_example",
+            request_hash: "request",
+            revision: 4,
+            deleted_at: "2026-01-01T00:00:00Z",
+            activation_id,
+            inventory_sha256: inventory,
+        })
+    );
+    for unready in [
+        DeletionActivation {
+            version: Some(2),
+            ..activation
+        },
+        DeletionActivation {
+            kind: Some("document"),
+            ..activation
+        },
+        DeletionActivation {
+            phase: Some("pending"),
+            ..activation
+        },
+        DeletionActivation {
+            next_row: Some(1),
+            ..activation
+        },
+        DeletionActivation {
+            activation_id: None,
+            ..activation
+        },
+        DeletionActivation {
+            activation_id: Some("invalid"),
+            ..activation
+        },
+        DeletionActivation {
+            inventory_sha256: None,
+            ..activation
+        },
+        DeletionActivation {
+            inventory_sha256: Some("invalid"),
+            ..activation
+        },
+    ] {
+        assert_eq!(deletion_obligation_fields(prior, unready), Err(Unavailable));
+    }
+}
+
+#[test]
+fn deletion_owner_readback_boundary() {
+    assert_eq!(deletion_owner_lookup(Ok(7)), Ok(Some(7)));
+    assert_eq!(deletion_owner_lookup::<u64>(Err(NotFound)), Ok(None));
+    assert_eq!(
+        deletion_owner_lookup::<u64>(Err(Unavailable)),
+        Err(Unavailable)
+    );
+    assert_eq!(deletion_owner_readback(Ok(Some(9))), Ok(9));
+    assert_eq!(deletion_owner_readback::<u64>(Ok(None)), Err(NotFound));
+    assert_eq!(deletion_owner_readback::<u64>(Err(Corrupt)), Err(Corrupt));
+    assert_eq!(lost_delete::<u64>(Ok(None)), Err(Conflict));
+}
+
+#[test]
 fn credential_replay_boundary() {
     use CredentialReplay::{Available, Used};
     let next = credential_replay(Available, 401);

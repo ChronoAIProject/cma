@@ -10,8 +10,8 @@ use mongodb::{
 };
 
 use crate::rules::{
-    commit_action, confirm_deletion_marker, tombstone_snapshot, CommitAction, TombstoneSnapshot,
-    UncertainCommit,
+    commit_action, confirm_deletion_marker, deletion_obligation_fields, tombstone_snapshot,
+    CommitAction, DeletionActivation, TombstoneSnapshot, UncertainCommit,
 };
 
 use crate::rules::mongo_write::{
@@ -76,25 +76,34 @@ pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
-// formal: blocked — BSON Document::get_str reads the inventory identity, and quota::ready checks the typed fields before the obligation is encoded.
+// formal: blocked — BSON Document accessors supply typed activation fields to deletion_obligation_fields and doc! encodes the original receipt and activation identity.
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,
 ) -> Result<Document, DocumentError> {
-    if !quota::ready(activation) {
-        return Err(DocumentError::Unavailable);
-    }
+    let fields = deletion_obligation_fields(
+        snapshot_fields(tombstone),
+        DeletionActivation {
+            version: activation.get_i64("document_schema_version").ok(),
+            kind: activation.get_str("kind").ok(),
+            phase: activation.get_str("phase").ok(),
+            inventory_sha256: activation.get_str("inventory_sha256").ok(),
+            activation_id: activation.get_str("activation_id").ok(),
+            baseline_rows: activation.get_i64("baseline_rows").ok(),
+            next_row: activation.get_i64("next_row").ok(),
+        },
+    )?;
     Ok(doc! {
-        "_id": obligation_id(&tombstone.owner_hash, &tombstone.receipt.id),
-        "document_schema_version": 1_i64,
-        "kind": "deletion",
-        "owner_hash": &tombstone.owner_hash,
-        "document_id": &tombstone.receipt.id,
-        "request_hash": &tombstone.request_hash,
-        "revision": tombstone.receipt.revision as i64,
-        "deleted_at": &tombstone.receipt.deleted_at,
-        "activation_id": activation.get_str("activation_id").map_err(|_| DocumentError::Corrupt)?,
-        "inventory_sha256": activation.get_str("inventory_sha256").map_err(|_| DocumentError::Corrupt)?,
+        "_id": obligation_id(fields.owner_hash, fields.document_id),
+        "document_schema_version": fields.version,
+        "kind": fields.kind,
+        "owner_hash": fields.owner_hash,
+        "document_id": fields.document_id,
+        "request_hash": fields.request_hash,
+        "revision": fields.revision as i64,
+        "deleted_at": fields.deleted_at,
+        "activation_id": fields.activation_id,
+        "inventory_sha256": fields.inventory_sha256,
     })
 }
 
@@ -181,7 +190,7 @@ async fn delete_bounded(
     Err(DocumentError::Unavailable)
 }
 
-// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one produce the coordinated tombstone and obligation rows. tombstone_snapshot requires every decoded field to match before the marker lookup, and confirm_deletion_marker requires exact BSON equality.
+// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one supply the same-snapshot rows. deletion_obligation_fields binds the required marker, tombstone_snapshot checks every decoded receipt field, and BSON Document equality supplies the complete marker match to confirm_deletion_marker.
 async fn reconcile(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -238,7 +247,7 @@ fn snapshot_fields(tombstone: &DocumentTombstone) -> TombstoneSnapshot<'_> {
     }
 }
 
-// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. owner_fence and document_cas bind the exact selectors and increment. deletion_fence requires one owner match and binds the revision CAS outcome.
+// formal: blocked — MongoDB find_one, update_one, replace_one and insert_one run in the supplied ClientSession. deletion_obligation_fields requires a ready activation before any write. owner_fence and document_cas bind the selectors, and deletion_fence requires an exact owner match and a successful revision CAS before the marker insertion.
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -251,9 +260,7 @@ async fn write(
         .session(&mut *session)
         .await?
         .ok_or(DocumentError::Unavailable)?;
-    if !quota::ready(&activation) {
-        return Err(DocumentError::Unavailable.into());
-    }
+    let marker = obligation(prior, &activation)?;
     let owner_id = quota::owner_id(&prior.owner_hash);
     let owner_row = ledger
         .find_one(doc! {"_id": &owner_id})
@@ -292,7 +299,7 @@ async fn write(
         return Ok(false);
     }
     ledger
-        .insert_one(obligation(prior, &activation)?)
+        .insert_one(marker)
         .session(&mut *session)
         .await?;
     Ok(true)

@@ -2938,7 +2938,9 @@ pub use transactions::{
 
 mod reconciliation;
 pub use reconciliation::{
-    confirm_deletion_marker, tombstone_snapshot, DeletionMarkerCheck, TombstoneSnapshot,
+    confirm_deletion_marker, deletion_obligation_fields, deletion_owner_lookup,
+    deletion_owner_readback, tombstone_snapshot, DeletionActivation, DeletionMarkerCheck,
+    DeletionObligationFields, TombstoneSnapshot,
 };
 mod http;
 pub use http::{

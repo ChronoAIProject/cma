@@ -8,6 +8,8 @@ mod mongo_query_client;
 mod mongo_quota_client;
 #[path = "mongo_write_client.rs"]
 mod mongo_write_client;
+#[path = "live_deletion_client.rs"]
+mod live_deletion_client;
 
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};

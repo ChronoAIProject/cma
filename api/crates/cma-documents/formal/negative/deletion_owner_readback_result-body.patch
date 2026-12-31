@@ -1,0 +1,7 @@
+--- a/src/rules/reconciliation.rs
++++ b/src/rules/reconciliation.rs
+@@ -100,3 +100,3 @@
+ ) -> Result<T, DocumentError> {
+-    found?.ok_or(DocumentError::NotFound)
++    found?.ok_or(DocumentError::Conflict)
+ }
