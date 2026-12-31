@@ -13,7 +13,7 @@ pub fn admission_retry_delay(attempt: usize) -> Option<u64> {
         let exponent = (attempt - 1) as u32;
         let millis = 1u64 << exponent;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(
                 (exponent == 0 ==> millis == 1u64) &&
                 (exponent == 1 ==> millis == 2u64) &&
