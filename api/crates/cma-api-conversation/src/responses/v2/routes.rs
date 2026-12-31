@@ -272,11 +272,12 @@ async fn submit(
     } else {
         state
             .commands
-            .admit(
+            .admit_at_sandbox_fence(
                 &auth.context,
                 credential.value(),
                 CommandSubmissionSource::Api,
                 submission.clone(),
+                None,
             )
             .await
     };
