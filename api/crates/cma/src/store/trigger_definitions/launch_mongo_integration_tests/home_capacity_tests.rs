@@ -194,8 +194,24 @@ async fn launch_reserve_protects_existing_consumers_and_env_cap_remains_authorit
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn launch_home_reservation_transfers_after_lowering_and_cancel_releases_once() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+
     let seed = seeded("launch_home_transfer").await;
-    let store = resources(&seed).await;
+    let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&commands);
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_str("update").ok() == Some("sandbox_admissions") {
+                observed.lock().unwrap().push(event.command);
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, &seed.database).await.unwrap();
     let trigger = published(&seed, "home_transfer").await;
     configure(
         &seed,
@@ -228,10 +244,75 @@ async fn launch_home_reservation_transfers_after_lowering_and_cancel_releases_on
         },
     )
     .await;
+    let transfer_writes = || {
+        commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|command| {
+                let updates = command.get_array("updates").unwrap();
+                let update = updates[0].as_document().unwrap();
+                let changes = update.get_document("u").unwrap();
+                let decrements = changes
+                    .get_document("$inc")
+                    .is_ok_and(|inc| inc.contains_key("pending_launch_homes"));
+                let consumes = changes
+                    .get_document("$set")
+                    .is_ok_and(|set| set.get_str("state").ok() == Some("consumed"));
+                (decrements || consumes).then(|| {
+                    (
+                        update.get_document("q").unwrap().clone(),
+                        changes.clone(),
+                        command.get_document("lsid").unwrap().clone(),
+                        command.get_i64("txnNumber").unwrap(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let admissions = seed
+        .client
+        .database(&seed.database)
+        .collection::<Document>("sandbox_admissions");
+    let fence_key = crate::store::launch_home_capacity::fence_key();
+    admissions
+        .update_one(fence_key.clone(), doc! {"$set": {"pending_launch_homes": 0_i64}})
+        .await
+        .unwrap();
+    commands.lock().unwrap().clear();
+    assert_eq!(
+        store.admit_sandbox(home(&seed, &first, "sbx_launch_transfer", false)).await.unwrap_err(),
+        SandboxStoreError::GlobalCapacityReached,
+    );
+    assert_eq!(transfer_writes().len(), 1);
+    assert_eq!(receipt(&seed, &first).await.get_str("state").unwrap(), "reserved");
+
+    admissions
+        .update_one(fence_key, doc! {"$set": {"pending_launch_homes": 1_i64}})
+        .await
+        .unwrap();
+    commands.lock().unwrap().clear();
     store
         .admit_sandbox(home(&seed, &first, "sbx_launch_transfer", false))
         .await
         .unwrap();
+    let writes = transfer_writes();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0].0, doc! {
+        "_id": {"scope": "global_sandbox_capacity"}, "pending_launch_homes": {"$gte": 1_i64},
+    });
+    assert_eq!(writes[0].1, doc! {"$inc": {"pending_launch_homes": -1_i64}});
+    assert_eq!(writes[1].0, doc! {
+        "_id": {"scope": "launch_home_capacity", "launch": first.id.as_str()},
+        "owner": first.owner.as_str(),
+        "state": "reserved",
+        "document_schema_version": 1_i64,
+    });
+    assert_eq!(writes[1].1, doc! {
+        "$set": {"state": "consumed", "sandbox_id": "sbx_launch_transfer"},
+    });
+    assert_eq!(writes[0].2, writes[1].2);
+    assert_eq!(writes[0].3, writes[1].3);
     assert_eq!(pending(&seed).await, 0);
     assert_eq!(
         receipt(&seed, &first).await.get_str("state").unwrap(),
