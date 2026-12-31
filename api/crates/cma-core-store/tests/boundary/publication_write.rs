@@ -31,7 +31,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkLease,
     SandboxEventKind,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{doc, Binary, Bson, Document};
 use std::sync::Arc;
 
 const EXPIRES: &str = "2026-09-05T00:40:00Z";
@@ -96,7 +96,7 @@ async fn a_staged_log_is_adopted() {
         mutation: &mutation,
     };
     let peer = Peer::start(|command| {
-        let agents = command.get_str("find") == Ok("agents");
+        let agents = command.get_str("find").ok() == Some("agents");
         let refusal = doc! {"ok": 0, "code": 13_i32, "codeName": "Fixture", "errmsg": "no Agent"};
         if agents {
             Some(refusal)
@@ -188,13 +188,21 @@ fn a_write_needs_its_live_lease() {
     assert_eq!(stop, lives);
 }
 
+/// Every value of one identity.
+fn parts(identity: &PublicationIdentity) -> (&str, &Binary, &str) {
+    (&identity.key, &identity.fingerprint, &identity.appended_at)
+}
+
 #[test]
 fn an_ordinary_publication_names_its_request() {
     let (current, mutation) = stopped();
     let own = ordinary_identity(&mutation).unwrap();
     assert_eq!(own.key, format!("worker:{}", current.revision));
     assert_eq!(own.appended_at, mutation.appended_at);
-    assert_eq!(ordinary_identity(&mutation.clone()).unwrap(), own);
+    assert_eq!(
+        parts(&ordinary_identity(&mutation.clone()).unwrap()),
+        parts(&own)
+    );
     let changes: [fn(&mut AgentWorkMutation); 8] = [
         |mutation| mutation.agent.title = Some("other".into()),
         |mutation| mutation.agent_logs.clear(),
@@ -234,7 +242,7 @@ fn a_publication_keeps_its_work_lease() {
     };
     let (publication, update) = prepare(&current, &mutation, None).unwrap();
     let own = ordinary_identity(&mutation).unwrap();
-    assert_eq!(publication.operation, own);
+    assert_eq!(parts(&publication.operation), parts(&own));
     assert_eq!(publication.next, mutation.agent);
     let positions: Vec<_> = publication.logs.iter().map(|entry| entry.seq).collect();
     assert_eq!(positions, [5]);
@@ -263,7 +271,7 @@ fn a_publication_keeps_its_work_lease() {
         ..own
     };
     let (publication, _) = prepare(&current, &mutation, Some(staged.clone())).unwrap();
-    assert_eq!(publication.operation, staged);
+    assert_eq!(parts(&publication.operation), parts(&staged));
 
     let mut free = current.clone();
     free.work.lease = None;
@@ -380,8 +388,8 @@ async fn an_agent_is_written_before_its_log() {
         let (answer, sent) = append(Stop { proved, ..stop() }).await;
         answer.unwrap();
         assert_eq!(sent.len(), 2);
-        assert_eq!(sent[0].get_str("update"), Ok("agents"));
-        assert_eq!(sent[1].get_str("insert"), Ok("agent_log"));
+        assert_eq!(sent[0].get_str("update").unwrap(), "agents");
+        assert_eq!(sent[1].get_str("insert").unwrap(), "agent_log");
         let update = sent[0].get_array("updates").unwrap()[0].as_document();
         let update = update.unwrap();
         let Stop {
@@ -404,7 +412,7 @@ async fn an_agent_is_written_before_its_log() {
         let mut fields = change.get_document("$set").unwrap().clone();
         let proof = fields.remove(INTEGRITY_FIELD).unwrap();
         let proof = proof.as_document().unwrap();
-        assert_eq!(proof.get_i64("head_seq"), Ok(2));
+        assert_eq!(proof.get_i64("head_seq").unwrap(), 2);
         assert_eq!(fields.remove("last_seq"), Some(Bson::Int64(2)));
         let next = agent_replacement_fields(&mutation.agent).unwrap();
         assert_eq!(fields, next);

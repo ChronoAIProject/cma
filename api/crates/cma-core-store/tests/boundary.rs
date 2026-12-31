@@ -35,7 +35,6 @@ mod turn_timeout_publication;
 #[path = "boundary/turn_timeout_purge.rs"]
 mod turn_timeout_purge;
 
-#[path = "boundary/command_control_resources.rs"]
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 #[path = "boundary/guarded.rs"]
@@ -1703,7 +1702,6 @@ mod agent_startup_refusal;
 mod agent_startup_reservation;
 #[path = "boundary/agent_startup_sign_in.rs"]
 mod agent_startup_sign_in;
-#[path = "boundary/bson_values.rs"]
 #[path = "boundary/checkpoint_receipt.rs"]
 mod checkpoint_receipt;
 #[path = "boundary/cold_allocation.rs"]
@@ -1712,14 +1710,10 @@ mod cold_allocation;
 mod command_successor;
 #[path = "boundary/create_progress.rs"]
 mod create_progress;
-#[path = "boundary/delete_checkout_identity.rs"]
-#[path = "boundary/delete_offline_path.rs"]
-#[path = "boundary/image_update_admission.rs"]
 #[path = "boundary/image_update_batch.rs"]
 mod image_update_batch;
 #[path = "boundary/image_update_followup.rs"]
 mod image_update_followup;
-#[path = "boundary/image_update_permit.rs"]
 #[path = "boundary/image_update_permits.rs"]
 mod image_update_permits;
 #[path = "boundary/image_update_recovery.rs"]
@@ -1728,7 +1722,6 @@ mod image_update_recovery;
 mod image_update_request;
 #[path = "boundary/launch_repair_readback.rs"]
 mod launch_repair_readback;
-#[path = "boundary/launch_repair_receipt.rs"]
 #[path = "boundary/lifecycle_claims.rs"]
 mod lifecycle_claims;
 #[path = "boundary/lifecycle_cleanup.rs"]
@@ -1743,7 +1736,6 @@ mod lifecycle_winner;
 mod lifecycle_writes;
 #[path = "boundary/lost_revive.rs"]
 mod lost_revive;
-#[path = "boundary/message_feedback.rs"]
 #[path = "boundary/operation_phase.rs"]
 mod operation_phase;
 #[path = "boundary/operator_retirement.rs"]
@@ -1752,7 +1744,6 @@ mod operator_retirement;
 mod pause_publication;
 #[path = "boundary/pause_suspend_source.rs"]
 mod pause_suspend_source;
-#[path = "boundary/pending_interrupt_pickup.rs"]
 #[path = "boundary/phase_write.rs"]
 mod phase_write;
 #[path = "boundary/receiver_incarnation.rs"]
@@ -1767,7 +1758,6 @@ mod retained_revive_readback;
 mod retained_transition_permit;
 #[path = "boundary/revive_command_settlement.rs"]
 mod revive_command_settlement;
-#[path = "boundary/sandbox_collections.rs"]
 #[path = "boundary/sandbox_operation_claims.rs"]
 mod sandbox_operation_claims;
 #[path = "boundary/sandbox_operation_completion.rs"]
@@ -1776,6 +1766,5 @@ mod sandbox_operation_completion;
 mod sandbox_recovery_pause;
 #[path = "boundary/scripted_server.rs"]
 mod scripted_server;
-#[path = "boundary/segment_collection_lookup.rs"]
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;

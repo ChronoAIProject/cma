@@ -296,6 +296,7 @@ fn connection(agent: &str, sandbox: &str) -> AgentConnectionRecoveryCandidate {
         revision: 9,
         recovery_eligible: true,
         active_work: false,
+        managed_context_eligible: true,
         managed_guidance_revision: 4,
     }
 }
@@ -393,7 +394,10 @@ async fn a_counter_needs_a_readable_agent() {
         }
         let sent = peer.sent();
         assert_eq!(names(&sent), ["find"]);
-        assert_eq!(sent[0].get_document("filter"), Ok(&doc! {"_id": "agent-a"}));
+        assert_eq!(
+            sent[0].get_document("filter").unwrap(),
+            &doc! {"_id": "agent-a"}
+        );
         let read = sent[0].get_document("projection").unwrap();
         assert_eq!(read.len(), 5);
     }

@@ -251,15 +251,15 @@ async fn a_rollback_stops_its_agent_and_ends_its_restart_together() {
         "agent_restart_dispatch": "", "restart_rollback_reservation": "",
         "control_restart_stream_v1": "", "control_restart_relay_predecessor": "",
     };
-    assert_eq!(change.get_document("$unset"), Ok(&ended));
+    assert_eq!(change.get_document("$unset").unwrap(), &ended);
     assert_eq!(change.len(), 2);
 
     let agent = fixture.stopped();
     let mut fields = change.get_document("$set").unwrap().clone();
     let proof = fields.remove(INTEGRITY_FIELD).unwrap();
     let proof = proof.as_document().unwrap();
-    assert_eq!(proof.get_i64("head_seq"), Ok(2));
-    assert_eq!(proof.get_i64("bound_agent_revision"), Ok(12));
+    assert_eq!(proof.get_i64("head_seq").unwrap(), 2);
+    assert_eq!(proof.get_i64("bound_agent_revision").unwrap(), 12);
     let mut own = agent_replacement_fields(&agent).unwrap();
     own.insert("agent_settled_operation", &operation);
     own.insert(ROLLBACK_STOP_FINALITY, &finality);
@@ -537,9 +537,9 @@ async fn reading(row: Result<Option<Document>, &'static str>) -> Peer {
 fn read_once(peer: &Peer, filter: &Document) {
     let sent = peer.sent();
     assert_eq!(steps(&sent), ["find agents"]);
-    assert_eq!(sent[0].get_document("filter"), Ok(filter));
+    assert_eq!(sent[0].get_document("filter").unwrap(), filter);
     let concern = sent[0].get_document("readConcern").unwrap();
-    assert_eq!(concern.get_str("level"), Ok("majority"));
+    assert_eq!(concern.get_str("level").unwrap(), "majority");
 }
 
 fn unavailable<T>(answer: Result<T, SandboxStoreError>, text: &str) {

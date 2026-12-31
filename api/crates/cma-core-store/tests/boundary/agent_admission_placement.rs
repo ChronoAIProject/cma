@@ -208,7 +208,8 @@ fn a_recorded_launch_needs_its_own_initiation() {
     assert_eq!(answer(Some(&launch), Some(&other), &admission), conflict);
     assert_eq!(answer(Some(&launch), None, &admission), conflict);
     // Layer 2 refuses an admission of another origin.
-    assert_eq!(answer(Some(&launch), Some(&own), &request()), conflict);
+    let foreign = request();
+    assert_eq!(answer(Some(&launch), Some(&own), &foreign), conflict);
     launch.initiation = None;
     assert_eq!(answer(Some(&launch), None, &admission), conflict);
 }

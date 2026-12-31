@@ -116,7 +116,7 @@ fn attachment(effect: &str, resume: &str) -> AgentOpenRequest {
         slot: AgentSlot::new("agt_fixture"),
         ..RuntimeOptions::default()
     };
-    AgentOpenRequest::new(effect.into(), options, Some(resume.into()))
+    AgentOpenRequest::new(effect, options, Some(resume.into()))
 }
 
 fn fixture() -> Fixture {
@@ -427,8 +427,8 @@ async fn a_reopened_agent_is_published_with_its_log_its_connection_and_its_event
         let mut fields = change.get_document("$set").unwrap().clone();
         let integrity = fields.remove(INTEGRITY_FIELD).unwrap();
         let integrity = integrity.as_document().unwrap();
-        assert_eq!(integrity.get_i64("head_seq"), Ok(4));
-        assert_eq!(integrity.get_i64("bound_agent_revision"), Ok(12));
+        assert_eq!(integrity.get_i64("head_seq").unwrap(), 4);
+        assert_eq!(integrity.get_i64("bound_agent_revision").unwrap(), 12);
         let connection = record_bson(&fixture.dispatch.attachment).unwrap();
         let mut own = agent_replacement_fields(&agent).unwrap();
         own.insert("last_seq", 4_i64);
@@ -445,7 +445,7 @@ async fn a_reopened_agent_is_published_with_its_log_its_connection_and_its_event
         for (entry, command) in entries.iter().zip(&sent[1..3]) {
             assert_eq!(inserted(command), &log_document(entry).unwrap());
         }
-        assert_eq!(inserted(&sent[3]).get_str("_id"), Ok("agt_fixture"));
+        assert_eq!(inserted(&sent[3]).get_str("_id").unwrap(), "agt_fixture");
         for command in &sent[4..7] {
             let marker = update(command).1.get_document("$set").unwrap();
             let marker: Vec<_> = marker.values().collect();
@@ -814,8 +814,8 @@ async fn an_unknown_publication_is_applied_only_with_its_agent_and_its_log() {
         assert_eq!(sent.len(), reads, "{index}");
         for command in &sent {
             let concern = command.get_document("readConcern").unwrap();
-            assert_eq!(concern.get_str("level"), Ok("snapshot"));
-            assert_eq!(concern.get_timestamp("atClusterTime"), Ok(at));
+            assert_eq!(concern.get_str("level").unwrap(), "snapshot");
+            assert_eq!(concern.get_timestamp("atClusterTime").unwrap(), at);
         }
         if let Some(command) = sent.first() {
             let filter = doc! {
@@ -826,7 +826,7 @@ async fn an_unknown_publication_is_applied_only_with_its_agent_and_its_log() {
                 (SETTLED_RESTART_DISPATCH): &proof.dispatch,
             };
             assert_eq!(steps(&sent)[0], "find agents");
-            assert_eq!(command.get_document("filter"), Ok(&filter));
+            assert_eq!(command.get_document("filter").unwrap(), &filter);
         }
     }
     let peer =

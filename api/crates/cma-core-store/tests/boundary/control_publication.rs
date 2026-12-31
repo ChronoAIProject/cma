@@ -248,10 +248,10 @@ async fn an_interrupted_turn_ends_behind_its_proved_log() {
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         };
         assert_eq!(filter, &for_collection(log.agents(), named).unwrap());
-        assert_eq!(fields.get_i64("last_seq"), Ok(5));
+        assert_eq!(fields.get_i64("last_seq").unwrap(), 5);
         let proof = fields.get_document(INTEGRITY_FIELD).unwrap();
-        assert_eq!(proof.get_i64("head_seq"), Ok(5));
-        assert_eq!(proof.get_i64("bound_agent_revision"), Ok(6));
+        assert_eq!(proof.get_i64("head_seq").unwrap(), 5);
+        assert_eq!(proof.get_i64("bound_agent_revision").unwrap(), 6);
         let mut rest = fields.clone();
         rest.remove("last_seq");
         rest.remove(INTEGRITY_FIELD);
@@ -311,7 +311,7 @@ async fn a_control_without_an_entry_carries_its_proof() {
     let mut proof = row.get_document(INTEGRITY_FIELD).unwrap().clone();
     proof.insert("bound_agent_revision", 6_i64);
     let (_, fields) = update(&sent[0]);
-    assert_eq!(fields.get_document(INTEGRITY_FIELD), Ok(&proof));
+    assert_eq!(fields.get_document(INTEGRITY_FIELD).unwrap(), &proof);
     assert!(!fields.contains_key("last_seq"));
 }
 

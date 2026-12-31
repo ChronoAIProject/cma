@@ -20,7 +20,7 @@ use cma_core_store::{
 };
 use cma_kit_mongo::record_bson;
 use layer2_core::{
-    profiles::ProfileRef,
+    profiles::WorkspaceProfileRef,
     sandbox::{
         lifecycle::MajorOpKind,
         store::{
@@ -233,8 +233,9 @@ fn fresh() -> ControlSnapshot {
     };
     sandbox.status = SandboxStatus::Provisioning;
     workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
-    let profile = ProfileRef::new(workspace.profile.id.clone(), workspace.profile.revision);
-    let other = ProfileRef::new(WorkspaceProfileId("wsp_other".into()), 1);
+    let profile =
+        WorkspaceProfileRef::new(workspace.profile.id.clone(), workspace.profile.revision);
+    let other = WorkspaceProfileRef::new(WorkspaceProfileId("wsp_other".into()), 1);
     sandbox.profile.content.workspace_profiles = vec![other, profile];
     let row = doc! {"record": {"work": {"receipts": [], "cleanup_debt": []}}};
     let receipts = read_control_receipts(&row, &agent).unwrap();

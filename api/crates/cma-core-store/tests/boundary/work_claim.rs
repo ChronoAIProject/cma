@@ -327,7 +327,7 @@ async fn a_retired_adoption_is_read_again() {
         // The retirement was written. Only with adoption the claim continues.
         assert!(sent
             .iter()
-            .any(|sent| sent.get_str("update") == Ok("agents")));
+            .any(|sent| sent.get_str("update").ok() == Some("agents")));
         assert_eq!(claim_of(claimed).is_some(), adoption);
         let agents = read(&sent).iter().filter(|name| **name == "agents").count();
         assert_eq!(agents, 2 + usize::from(adoption));

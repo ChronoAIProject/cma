@@ -20,7 +20,7 @@ use mongodb::{
 const NOW: &str = "2026-09-05T00:00:00Z";
 
 pub(super) fn first_message(text: &str) -> FirstMessageRecord {
-    FirstMessageRecord::new("create-fixture".into(), text.into(), NOW.into()).unwrap()
+    FirstMessageRecord::new("create-fixture", text, NOW).unwrap()
 }
 
 /// The request that created the fixture Agent.
@@ -159,7 +159,7 @@ fn the_first_input_is_kept_as_evidence() {
             (first.purpose, first.desktop) = (purpose, desktop);
             let digest = first.payload_sha256.clone();
             admission.first_message = Some(first);
-            let command = AgentCommand::message("Build the fixture".into());
+            let command = AgentCommand::message("Build the fixture");
             assert_eq!(
                 input_evidence(&admission).unwrap(),
                 Bson::Document(doc! {

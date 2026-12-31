@@ -67,11 +67,11 @@ async fn a_release_names_the_whole_lease() {
                 {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
             ]},
         };
-        assert_eq!(update.get_document("q"), Ok(&filter));
+        assert_eq!(update.get_document("q").unwrap(), &filter);
         let ends = doc! {"$set": {"op_lease.lease_until_ms": {"$max": [
             1_i64, {"$subtract": [{"$toLong": "$$NOW"}, 1_000_i64]},
         ]}}};
-        assert_eq!(update.get_array("u"), Ok(&vec![ends.into()]));
+        assert_eq!(update.get_array("u").unwrap(), &vec![ends.into()]);
     }
     // The lease ended, moved to another member or changed its fence.
     let (released, sent) = release(&held(OpExecPhase::Executing), 0).await;

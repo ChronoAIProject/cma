@@ -167,7 +167,8 @@ async fn labelled(labels: &[&str]) -> Error {
     let mut reply = failure(1, false);
     reply.insert("errorLabels", labels.to_vec());
     let (client, _) = server(move |_, _| reply.clone()).await;
-    let command = client.database("cma").run_command(doc! {"ping": 1});
+    let database = client.database("cma");
+    let command = database.run_command(doc! {"ping": 1});
     command.await.unwrap_err()
 }
 
