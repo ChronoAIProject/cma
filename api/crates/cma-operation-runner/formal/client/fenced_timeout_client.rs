@@ -231,6 +231,26 @@ pub fn check_startup_rollback_watch<W, E>(observed: Option<Result<W, E>>) {
     assert(exact && installed == Ok(37u8) && missing == Err(Outcome::StaleFence) && refused == Err(Outcome::StaleFence)); // checks startup_rollback_watch_result with check_startup_rollback_watch in fenced_timeout::startup_rollback_requires_a_successfully_tracked_watch
 }
 
+pub fn check_startup_active_watch<W>(executing: W, rollback: Option<W>) {
+    let ghost original = (executing, rollback);
+    let selected = startup_active_watch(executing, rollback);
+    let ghost actual = selected;
+    let original_watch = startup_active_watch(17u8, None);
+    let replacement = startup_active_watch(17u8, Some(31u8));
+    let ghost exact = (original.1 is Some ==> original.1 == Some(actual))
+        && (original.1 is None ==> actual == original.0);
+    assert(exact && original_watch == 17u8 && replacement == 31u8); // checks startup_active_watch_result with check_startup_active_watch in fenced_timeout::startup_watch_uses_rollback_and_respects_stop
+}
+
+pub fn check_startup_watch_allows_effect<S>(stopped: Option<S>, live: bool) {
+    let ghost observed = stopped;
+    let allowed = startup_watch_allows_effect(stopped, live);
+    let active = startup_watch_allows_effect(None::<u8>, true);
+    let expired = startup_watch_allows_effect(None::<u8>, false);
+    let terminated = startup_watch_allows_effect(Some(7u8), true);
+    assert(active && !expired && !terminated && (allowed <==> observed is None && live)); // checks startup_watch_allows_effect_result with check_startup_watch_allows_effect in fenced_timeout::startup_watch_uses_rollback_and_respects_stop
+}
+
 
 pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
     let last = wall_budget_open(9, 10);

@@ -106,6 +106,15 @@ pub open spec fn startup_rollback_watch_result<W, E>(
     }
 }
 
+pub open spec fn startup_active_watch_result<W>(executing: W, rollback: Option<W>, result: W) -> bool {
+    &&& (rollback is None ==> result == executing)
+    &&& (rollback is Some ==> rollback == Some(result))
+}
+
+pub open spec fn startup_watch_allows_effect_result<S>(stopped: Option<S>, live: bool, result: bool) -> bool {
+    result <==> (stopped is None && live)
+}
+
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
     result <==> now_ms < deadline_ms
 }

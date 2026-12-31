@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -109,4 +109,3 @@
+ pub open spec fn startup_active_watch_result<W>(executing: W, rollback: Option<W>, result: W) -> bool {
+-    &&& (rollback is None ==> result == executing)
+-    &&& (rollback is Some ==> rollback == Some(result))
++    rollback is None ==> result == executing
+ }

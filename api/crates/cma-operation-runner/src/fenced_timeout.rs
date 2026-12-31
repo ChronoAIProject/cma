@@ -279,6 +279,21 @@ pub fn startup_rollback_watch<W, E>(observed: Option<Result<W, E>>) -> Result<W,
     }
 }
 
+/// Rule — Use the installed rollback watch when present and otherwise keep the executing watch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_active_watch_result(executing, rollback, result)))]
+pub fn startup_active_watch<W>(executing: W, rollback: Option<W>) -> W {
+    match rollback {
+        Some(installed) => installed,
+        None => executing,
+    }
+}
+
+/// Rule — A live startup watch authorizes an effect only while no stopped result is recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_watch_allows_effect_result(stopped, live, result)))]
+pub fn startup_watch_allows_effect<S>(stopped: Option<S>, live: bool) -> bool {
+    stopped.is_none() && live
+}
+
 // Rule — A wall-clock budget is open up to and excluding its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
 pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {

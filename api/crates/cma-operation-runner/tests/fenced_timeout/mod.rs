@@ -147,6 +147,22 @@ fn startup_rollback_requires_a_successfully_tracked_watch() {
 }
 
 #[test]
+fn startup_watch_uses_rollback_and_respects_stop() {
+    let executing = String::from("executing watch");
+    let rollback = String::from("rollback watch");
+    assert!(std::ptr::eq(startup_active_watch(&executing, None), &executing));
+    assert!(std::ptr::eq(
+        startup_active_watch(&executing, Some(&rollback)),
+        &rollback,
+    ));
+    assert!(startup_watch_allows_effect(None::<Outcome>, true));
+    assert!(!startup_watch_allows_effect(None::<Outcome>, false));
+    for live in [true, false] {
+        assert!(!startup_watch_allows_effect(Some(Outcome::StaleFence), live));
+    }
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 

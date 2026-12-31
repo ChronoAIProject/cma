@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -114,3 +114,4 @@
+ pub open spec fn startup_watch_allows_effect_result<S>(stopped: Option<S>, live: bool, result: bool) -> bool {
+-    result <==> (stopped is None && live)
++    &&& (result ==> live)
++    &&& (stopped is None && live ==> result)
+ }

@@ -3,10 +3,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    advance_wall_time_ms, phase_b_budget_ms, startup_custody_disposition, startup_custody_plan,
+    advance_wall_time_ms, phase_b_budget_ms, startup_active_watch, startup_custody_disposition,
+    startup_custody_plan,
     startup_lineage_rejection_outcome, startup_purge_action,
     startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, startup_rollback_watch,
-    wall_budget_open,
+    startup_watch_allows_effect, wall_budget_open,
     StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
@@ -265,12 +266,13 @@ impl AgentOperationClaim {
         let (rollback_watch, stopped, published) =
             (OnceLock::new(), OnceLock::new(), OnceLock::new());
         let may_act = || {
-            let sub = rollback_watch.get().unwrap_or(&executing_watch).subscribe();
+            let watch = startup_active_watch(&executing_watch, rollback_watch.get());
+            let sub = watch.subscribe();
             let live = sub
                 .borrow()
                 .as_ref()
                 .is_some_and(|c| wall_budget_open(clock(), c.lease.lease_until_ms));
-            scope_is_current() && stopped.get().is_none() && live
+            scope_is_current() && startup_watch_allows_effect(stopped.get(), live)
         };
         let persistence = registered.startup_writes.scope(startup, &may_act);
         use crate::store::startup_open::StartupRollbackProof;
@@ -317,7 +319,7 @@ impl AgentOperationClaim {
                     if let Some(r) = persistence.read_worktree_refusal(rollback).await? {
                         return Ok(Some(StartupRollbackProof::Worktree(r)));
                     }
-                    let tracked = rollback_watch.get().unwrap_or(&executing_watch);
+                    let tracked = startup_active_watch(&executing_watch, rollback_watch.get());
                     let purged = tokio::select! {
                         biased;
                         () = wait_for_startup_custody_loss(tracked, &clock) => { let _ = stopped.set(Ok(Outcome::StaleFence)); return Ok(None); }
