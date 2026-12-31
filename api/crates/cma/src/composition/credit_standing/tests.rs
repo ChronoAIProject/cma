@@ -193,6 +193,42 @@ async fn read_admission(
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_adapter_keeps_unreadable_standing_nonblocking_without_a_restriction() {
+    let f = Fixture::start().await;
+    let payer = SubjectId::new(PAYER);
+    f.standing
+        .record_hint(CreditStandingHint {
+            id: "fixture-advisory-3".into(),
+            owner: payer.clone(),
+            revision: 3,
+            restricted_since_revision: Some(3),
+        })
+        .await
+        .unwrap();
+    let store = f.replica.store(&f.replica.database);
+
+    for (status, body) in [
+        (StatusCode::OK, json!({"incomplete": true})),
+        (StatusCode::SERVICE_UNAVAILABLE, Value::Null),
+    ] {
+        f.peer.respond(status, body);
+        for start in [CreditStart::Ordinary, CreditStart::FreshRuntime] {
+            let admission = f.replica.preflight(&payer, start).await.unwrap();
+            assert_eq!(admission.read, CreditRead::Unknown);
+            assert_eq!(
+                read_admission(&f.replica, &payer, &admission).await,
+                CreditAdmission::Allowed,
+            );
+        }
+        assert!(f.standing.refresh_restriction(&payer).await.unwrap().is_none());
+        assert_eq!(store.read(PAYER).await.unwrap().highest_revision, 3);
+        assert_eq!(store.read(PAYER).await.unwrap().last, None);
+    }
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown() {
     let f = Fixture::start().await;
     let payer = SubjectId::new(PAYER);
