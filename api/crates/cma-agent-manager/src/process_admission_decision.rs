@@ -143,7 +143,7 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
     entries.push(remaining);
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        proof fn lemma_no_comma_count(bytes: Seq<u8>)
+        proof fn lemma_no_remaining_commas(bytes: Seq<u8>)
             requires !bytes.contains(44),
             ensures comma_count(bytes) == 0,
             decreases bytes.len(),
@@ -157,7 +157,7 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
                         assert(bytes[i + 1] == 44);
                     }
                 };
-                lemma_no_comma_count(bytes.drop_first());
+                lemma_no_remaining_commas(bytes.drop_first());
             }
         }
 
@@ -165,7 +165,7 @@ pub fn split_admission_cohort(value: &str) -> Option<Vec<&str>> {
         reveal_with_fuel(comma_terminated, 2);
         assert(entries@.drop_last() =~= previous);
         assert(remaining.spec_bytes().take(index as int) =~= remaining.spec_bytes());
-        lemma_no_comma_count(remaining.spec_bytes());
+        lemma_no_remaining_commas(remaining.spec_bytes());
         assert(comma_terminated(entries@) =~= value.spec_bytes().push(44u8));
     }
     Some(entries)
