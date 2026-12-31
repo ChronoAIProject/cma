@@ -83,7 +83,7 @@ impl Bridge {
         }
     }
 
-    // formal: blocked — Require a positive runtime acknowledgement for the exact mode.
+    // formal: blocked — Require a positive runtime acknowledgement for the exact mode. | Serde JSON and Tokio ACP transport | Check the exact missing-session reply before reading current open, restoring an idle session and awaiting the mode acknowledgement. | hosted::acp::tests::open_completion_tests::retained_resume::interrupted_initialize_restores_only_the_exact_missing_idle_session_once
     pub(in crate::hosted) async fn restore_mode(
         &self,
         session: &str,

@@ -168,7 +168,7 @@ pub(super) async fn install_skill(
     Ok(response)
 }
 
-// formal: blocked — Assert the in-process permission before returning a retained writer.
+// formal: blocked — Assert the in-process permission before returning a retained writer. | Tokio and HostedBackend attachment | Pass the held identity and permission to the live attachment and preserve the retained conversation across replacement owners. | hosted::receipt_tests::reconnect_tests::reconnect_supplies_held_identity_without_changing_the_durable_open
 pub(super) async fn reconnect_agent(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
