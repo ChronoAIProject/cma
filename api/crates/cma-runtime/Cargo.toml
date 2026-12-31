@@ -55,6 +55,7 @@ text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
     "ledger_store_paths",
     "ledger_store_paths::RESERVE_BYTES",
+    "ledger_store_paths::RESERVE_BLOCK_BYTES",
     "ledger_store_paths::store_preparation",
     "ledger_store_paths::storage_reserve",
     "ledger_store_paths::storage_reserve_is_full",

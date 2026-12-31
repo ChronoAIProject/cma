@@ -30,8 +30,8 @@ pub fn check_storage_reserve_full() {
 }
 
 pub fn check_storage_reserve_writes() {
-    let (block, count) = storage_reserve_writes();
-    assert(block@[0] == 0xa5 && block@[65535] == 0xa5 && count == 256); // checks storage_reserve_write_rule with ledger_store_paths_client::check_storage_reserve_writes in ledger_store_paths::full_reserve_writes_exact_original_blocks
+    let (fill, count) = storage_reserve_writes();
+    assert(fill == 0xa5 && count == 256); // checks storage_reserve_write_rule with ledger_store_paths_client::check_storage_reserve_writes in ledger_store_paths::full_reserve_writes_exact_original_blocks
 }
 
 }

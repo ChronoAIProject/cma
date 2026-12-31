@@ -1,5 +1,6 @@
 use cma_runtime::ledger_store_paths::{
     storage_reserve, storage_reserve_is_full, storage_reserve_writes, store_preparation,
+    RESERVE_BLOCK_BYTES,
 };
 
 #[test]
@@ -28,8 +29,8 @@ fn only_a_full_reserve_admits_fresh_work() {
 
 #[test]
 fn full_reserve_writes_exact_original_blocks() {
-    let (block, count) = storage_reserve_writes();
-    assert_eq!(block.len(), 65_536);
-    assert!(block.iter().all(|value| *value == 0xa5));
+    let (fill, count) = storage_reserve_writes();
+    assert_eq!(RESERVE_BLOCK_BYTES, 65_536);
+    assert_eq!(fill, 0xa5);
     assert_eq!(count, 256);
 }

@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use cma_runtime::ledger_store_paths::{
-    storage_reserve, storage_reserve_is_full, storage_reserve_writes,
+    storage_reserve, storage_reserve_is_full, storage_reserve_writes, RESERVE_BLOCK_BYTES,
 };
 
 use super::{diagnostics, invalid, paths, storage_error};
@@ -18,7 +18,8 @@ pub(super) fn prepare(directory: &Path, create: bool) -> Result<()> {
     if create {
         let mut file = paths::open_file(&directory.join("emergency.reserve"), true)?;
         // Writes, unlike set_len(), allocate actual storage on supported filesystems.
-        let (block, count) = storage_reserve_writes();
+        let (fill, count) = storage_reserve_writes();
+        let block = [fill; RESERVE_BLOCK_BYTES];
         for _ in 0..count {
             file.write_all(&block).map_err(|error| {
                 diagnostics::io(

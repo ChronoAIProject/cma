@@ -7,6 +7,8 @@ include!("ledger_store_paths_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RESERVE_BYTES: u64 = 16 * 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RESERVE_BLOCK_BYTES: usize = 65_536;
 
 // Rule — Fresh creation skips the not-yet-created directory and syncs the created entries.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
@@ -36,6 +38,7 @@ pub fn storage_reserve(length: u64, blocks: u64) -> Option<u64> {
     if length != RESERVE_BYTES {
         return None;
     }
+    // stat(2) reports st_blocks in 512-byte units.
     match blocks.checked_mul(512) {
         Some(allocated) if allocated >= RESERVE_BYTES => Some(RESERVE_BYTES),
         _ => None,
@@ -54,6 +57,6 @@ pub fn storage_reserve_is_full(remaining: u64) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     ensures storage_reserve_write_rule(plan),
 ))]
-pub fn storage_reserve_writes() -> ([u8; 65_536], u64) {
-    ([0xa5; 64 * 1024], RESERVE_BYTES / (64 * 1024))
+pub fn storage_reserve_writes() -> (u8, u64) {
+    (0xa5, RESERVE_BYTES / RESERVE_BLOCK_BYTES as u64)
 }
