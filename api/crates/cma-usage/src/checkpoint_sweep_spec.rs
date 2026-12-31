@@ -1,0 +1,47 @@
+verus! {
+
+pub open spec fn checkpoint_attempt_rule<T, D, E>(
+    attempt: CheckpointAttempt<T, D, E>, result: CheckpointAttemptPlan<T, D, E>,
+) -> bool {
+    match result {
+        CheckpointAttemptPlan::Commit(outcome) => attempt == CheckpointAttempt::Recorded(outcome),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Return(outcome)) =>
+            attempt == CheckpointAttempt::ReadOnly(outcome),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Retry) => attempt is TransientDriver,
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Driver(error)) => attempt == CheckpointAttempt::Driver(error),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Domain(error)) => attempt == CheckpointAttempt::Domain(error),
+        CheckpointAttemptPlan::Abort(CheckpointAbort::Conflict(cause)) => attempt == CheckpointAttempt::Conflict(cause),
+    }
+}
+
+pub open spec fn checkpoint_commit_rule<D>(outcome: CheckpointCommit<D>, result: CheckpointCommitPlan<D>) -> bool {
+    match result {
+        CheckpointCommitPlan::Return => outcome is Committed,
+        CheckpointCommitPlan::Retry => outcome is Retry,
+        CheckpointCommitPlan::Stop(error) =>
+            outcome == CheckpointCommit::Unknown(error) || outcome == CheckpointCommit::Failed(error),
+    }
+}
+
+pub open spec fn checkpoint_exhausted_rule<E>(result: CheckpointFailure<E>) -> bool {
+    result == CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)
+}
+
+pub open spec fn conflict_count(before: u64, occurred: bool) -> int {
+    if occurred && before < u64::MAX { before as int + 1 } else { before as int }
+}
+
+pub open spec fn checkpoint_step_rule<E>(
+    before: &CheckpointConflicts, after: &CheckpointConflicts,
+    outcome: Result<(), CheckpointFailure<E>>, result: Result<(), E>,
+) -> bool {
+    &&& (result matches Err(error) ==> outcome == Err(CheckpointFailure::Stop(error)))
+    &&& (result.is_ok() <==> !(outcome matches Err(CheckpointFailure::Stop(_))))
+    &&& after.attempts_exhausted as int == conflict_count(
+        before.attempts_exhausted, outcome == Err(CheckpointFailure::Conflict(CheckpointConflict::AttemptsExhausted)))
+    &&& after.identity_mismatch as int == conflict_count(
+        before.identity_mismatch, outcome == Err(CheckpointFailure::Conflict(CheckpointConflict::IdentityMismatch)))
+    &&& after.state_write_miss as int == conflict_count(
+        before.state_write_miss, outcome == Err(CheckpointFailure::Conflict(CheckpointConflict::StateWriteMiss)))
+}
+}

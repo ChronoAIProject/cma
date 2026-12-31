@@ -1,0 +1,7 @@
+--- a/src/wire_variants_spec.rs
++++ b/src/wire_variants_spec.rs
+@@ -13,3 +13,3 @@
+             0u32 => mode == Mode::Execution && variant.1@ == "execution"@,
+-            1u32 => mode == Mode::BackendFree && variant.1@ == "backend-free"@,
++            1u32 => mode == Mode::BackendFree,
+             2u32 => mode == Mode::OperatorCommand && variant.1@ == "operator-command"@,

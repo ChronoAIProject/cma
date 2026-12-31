@@ -1,0 +1,7 @@
+--- a/src/descriptor.rs
++++ b/src/descriptor.rs
+@@ -163,3 +163,3 @@
+ pub fn is_protected(descriptor: &Descriptor) -> bool {
+-    descriptor_protected(descriptor.kind, descriptor.name.as_bytes())
++    descriptor_protected(Kind::Bool, descriptor.name.as_bytes())
+ }

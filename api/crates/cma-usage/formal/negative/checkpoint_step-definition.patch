@@ -1,0 +1,6 @@
+--- a/src/checkpoint_sweep_spec.rs
++++ b/src/checkpoint_sweep_spec.rs
+@@ -10,3 +10,2 @@
+ ) -> bool {
+-    &&& (result matches Err(error) ==> outcome == Err(CheckpointFailure::Stop(error)))
+     &&& (result.is_ok() <==> !(outcome matches Err(CheckpointFailure::Stop(_))))

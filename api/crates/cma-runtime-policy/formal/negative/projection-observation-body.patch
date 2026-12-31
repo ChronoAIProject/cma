@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -57,3 +57,3 @@
+     Observation {
+-        age: add_age(wire_age_ns, round_trip_ns),
++        age: add_age(wire_age_ns, 0),
+         stale,

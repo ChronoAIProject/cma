@@ -257,6 +257,7 @@ pub trait HostedControlTransport: Send + Sync {
         &self,
         _handle: &RuntimeHandle,
         _owner: &crate::owner_protocol::SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> crate::Result<crate::owner_protocol::SandboxOwnerChallenge> {
         Err(crate::AdapterError::Unsupported(
             "Sandbox ownership exchange is unavailable".into(),

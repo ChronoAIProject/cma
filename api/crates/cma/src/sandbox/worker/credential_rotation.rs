@@ -24,6 +24,8 @@ use std::time::{Duration, SystemTime};
 /// wire fence as the first admitted major operation. Mongo binds its exact
 /// absent lease, positive receiver epoch and independent maintenance grant.
 pub(crate) const HISTORICAL_CREDENTIAL_WIRE_FENCE: u64 = 1;
+// Reserve part of the claim for its guarded hold transaction.
+const RENEWAL_HOLD_SETTLEMENT_BUDGET: Duration = Duration::from_secs(3);
 
 /// E5 confirms the selected member at this exact, running receiver.
 pub(crate) struct CredentialReceiverProof {
@@ -231,13 +233,34 @@ impl SandboxWorker {
             .lease_until_ms
             .saturating_sub(phases.server_time_ms().await?);
         let duration = Duration::from_millis(u64::try_from(remaining).unwrap_or(0));
+        let prepare_by =
+            tokio::time::Instant::now() + duration.saturating_sub(RENEWAL_HOLD_SETTLEMENT_BUDGET);
         let work = async {
             if let Some(cleanup) = cleanup {
-                self.dependencies
-                    .credentials
-                    .revoke(sandbox, &cleanup.provider_key_id)
-                    .await
-                    .map_err(unavailable)?;
+                let result = match self.managed_maintenance.get() {
+                    Some(issuer) => {
+                        use crate::sandbox::legacy_credentials::SandboxCredentialProvenance;
+                        store
+                            .require_ordinary(&sandbox.id)
+                            .await
+                            .map_err(unavailable)?;
+                        issuer
+                            .credentials
+                            .revoke_for_maintenance(sandbox, cleanup, prepare_by)
+                            .await
+                    }
+                    None => {
+                        self.dependencies
+                            .credentials
+                            .revoke(sandbox, &cleanup.provider_key_id)
+                            .await
+                    }
+                };
+                if let Err(error) = result {
+                    return self
+                        .defer_credential_renewal(store, sandbox, &grant, error, placement_current)
+                        .await;
+                }
                 if !placement_current() {
                     return Ok(false);
                 }
@@ -277,11 +300,24 @@ impl SandboxWorker {
                 if !placement_current() {
                     return Ok(false);
                 }
-                let material = issuer
+                let material = match issuer
                     .credentials
-                    .issue_for_maintenance(&issuer.custody, sandbox, &grant, now)
+                    .issue_for_maintenance(&issuer.custody, sandbox, &grant, now, prepare_by)
                     .await
-                    .map_err(unavailable)?;
+                {
+                    Ok(material) => material,
+                    Err(error) => {
+                        return self
+                            .defer_credential_renewal(
+                                store,
+                                sandbox,
+                                &grant,
+                                error,
+                                placement_current,
+                            )
+                            .await
+                    }
+                };
                 if !placement_current()
                     || !material_matches(sandbox, &material.authority, &material)
                 {
@@ -353,6 +389,29 @@ impl SandboxWorker {
             Ok(result) => result,
             Err(_) => Ok(false),
         }
+    }
+    async fn defer_credential_renewal(
+        &self,
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        grant: &CredentialMaintenanceGrant,
+        error: crate::sandbox::CredentialError,
+        placement_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<bool, SandboxStoreError> {
+        use crate::sandbox::CredentialError;
+        let notice = match error {
+            CredentialError::RenewalApprovalRequired | CredentialError::ServiceNotGranted(_) => {
+                true
+            }
+            CredentialError::RenewalAuthorityUnavailable => false,
+            error => return Err(unavailable(error)),
+        };
+        if placement_current() {
+            store
+                .defer_credential_renewal(sandbox, grant, notice)
+                .await?;
+        }
+        Ok(false)
     }
 }
 

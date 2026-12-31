@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -12,3 +12,3 @@
+     let scalars = model@;
+-    allowed <==> (1 <= model.spec_bytes().len() <= 256
++    allowed ==> (1 <= model.spec_bytes().len() <= 256
+         && scalars.len() > 0

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn deadline_rule(elapsed_seconds: u64, in_time: bool) -> bool {
+-    in_time == (elapsed_seconds < 120)
++    elapsed_seconds == 120 || in_time == (elapsed_seconds < 120)
+ }

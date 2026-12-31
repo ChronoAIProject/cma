@@ -34,6 +34,7 @@ impl SandboxEpochReceiver for ExactReceiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         assert_eq!(handle, &self.handle);
         assert_eq!(owner, &self.owner);

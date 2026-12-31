@@ -256,6 +256,8 @@ fn assemble_results(
         row_agents.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
         results.push(Some(SandboxDetailRecord::Projected(
             SandboxHierarchyRecord {
+                credential_renewal_requires_approval: false,
+                credential_renewal_agent_id: None,
                 sandbox,
                 workspaces: row_workspaces,
                 worktrees: row_worktrees,

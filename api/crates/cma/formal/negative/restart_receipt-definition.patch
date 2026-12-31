@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -58,7 +58,7 @@
+     let expected_identity = (expected.agent@, expected.created_at@, restart_choices(expected.settings),
+         expected.boot@, expected.provision_generation, expected.operation@, expected.conversation@,
+         expected.authority_fence);
+-    result == (actual_identity == expected_identity && applied_revision is None
++    actual.authority_fence != expected.authority_fence || result == (actual_identity == expected_identity && applied_revision is None
+         && before_generation is Some
+         && actual_generation as int == before_generation->Some_0 as int + 1)
+ }

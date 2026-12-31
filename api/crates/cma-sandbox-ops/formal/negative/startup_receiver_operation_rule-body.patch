@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition.rs
++++ b/src/revive_acquisition.rs
+@@ -75,3 +75,3 @@
+                 | MajorOpKind::ClaimPreparedSandbox
+-                | MajorOpKind::ReviveSandbox
++                | MajorOpKind::PauseSandbox
+         )

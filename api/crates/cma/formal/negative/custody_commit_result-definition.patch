@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy_spec.rs
++++ b/src/store/outbox_debts/worker/custody_policy_spec.rs
+@@ -35,7 +35,7 @@
+         } else {
+             result == CommitStep::Failed(error)
+         },
+-        CommitResolution::Unknown(error) => result == CommitStep::Readback(error),
++        CommitResolution::Unknown(error) => result == CommitStep::Failed(error),
+         CommitResolution::Failed(error) => result == CommitStep::Failed(error),
+     }
+ }

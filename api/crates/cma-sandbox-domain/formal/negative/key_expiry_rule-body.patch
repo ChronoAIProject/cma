@@ -1,0 +1,11 @@
+--- a/src/key_expiry.rs
++++ b/src/key_expiry.rs
+@@ -20,7 +20,7 @@
+ ) -> bool {
+     let Some(expiry) = expires_at_ms else {
+-        return false;
++        return true;
+     };
+     now_ms >= observed_at_ms
+         && expiry <= i64::MAX - KEY_EXPIRY_WAIT_MS
+         && now_ms >= expiry + KEY_EXPIRY_WAIT_MS

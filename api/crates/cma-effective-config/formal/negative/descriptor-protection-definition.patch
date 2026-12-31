@@ -1,0 +1,7 @@
+--- a/src/descriptor_spec.rs
++++ b/src/descriptor_spec.rs
+@@ -26,3 +26,3 @@
+     let (kind, name) = protection_input(descriptor);
+-    crate::checked_observation::descriptor_protection_rule(kind, name, protected)
++    crate::checked_observation::descriptor_protection_rule(Kind::Bool, name, protected)
+ }

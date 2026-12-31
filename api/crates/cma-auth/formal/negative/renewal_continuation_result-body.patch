@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -114,3 +114,3 @@
+         None => RenewalContinuation::ReadMaintenance,
+-        Some((claim, hold)) if claim || hold => RenewalContinuation::Renew,
++        Some((claim, hold)) if claim && hold => RenewalContinuation::Renew,
+         Some(_) => RenewalContinuation::Ordinary,

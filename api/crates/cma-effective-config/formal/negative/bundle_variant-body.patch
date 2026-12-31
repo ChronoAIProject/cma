@@ -1,0 +1,7 @@
+--- a/src/wire_variants.rs
++++ b/src/wire_variants.rs
+@@ -36,3 +36,3 @@
+     match bundle {
+-        BundleId::FeatureSwitches => (0, "feature_switches"),
++        BundleId::FeatureSwitches => (0, "feature-switches"),
+         BundleId::RepositoryRuntimeImages => (1, "repository_runtime_images"),

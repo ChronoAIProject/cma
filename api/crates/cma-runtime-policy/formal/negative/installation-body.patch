@@ -1,0 +1,4 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -190,1 +189,0 @@
+-        || !same_installation_values(&installed.values, &offered.values)

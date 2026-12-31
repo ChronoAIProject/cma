@@ -1,0 +1,6 @@
+--- a/src/hosted/acp_handshake_rules_spec.rs
++++ b/src/hosted/acp_handshake_rules_spec.rs
+@@ -31,3 +31,2 @@
+         &&& error.code == Some(-32603i64)
+-        &&& error.data_fields == Some(1)
+         &&& error.message.is_some()

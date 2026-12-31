@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -221,4 +221,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures digest_matches(advertised, computed, accepted)))]
+ pub fn matching_digest(advertised: &str, computed: &str) -> bool {
+-    advertised == computed
++    advertised != computed
+ }
