@@ -44,3 +44,52 @@ fn retained_archive_preserves_text_and_digest_boundaries() {
     changed.id.0.clear();
     assert_eq!(changed.validate(), invalid);
 }
+
+#[test]
+fn resolution_preserves_warm_history_and_archive_refusal_order() {
+    use cma_sandbox_domain::agent_skill_records::{AgentSkillInstallation, MAX_ATTEMPTS};
+    use cma_sandbox_domain::agent_work::AgentWorkState;
+    use cma_sandbox_domain::profiles::SkillRef;
+
+    let reference = |id: &str| SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId(id.into()),
+        version: Some("requested".into()),
+    };
+    let archive = |id: &str| ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: SkillId(id.into()),
+        name: None,
+        version: "resolved".into(),
+        archive_sha256: "c".repeat(64),
+    };
+    let profile = [reference("one"), reference("two")];
+    let mut work = AgentWorkState::settled("ready".into());
+    work.warm_conversation_id = Some(" padded".into());
+    work.live_skills = vec![AgentSkillInstallation::new(reference("three")); MAX_ATTEMPTS + 1];
+    work.resolved_skills = Some(vec![archive("two"), archive("one")]);
+    let invalid = |field| Err(SandboxModelError::invalid_value(field));
+    assert_eq!(
+        work.validate_resolved_skills(&profile),
+        invalid("agent.work.warm_conversation_id")
+    );
+    work.warm_conversation_id = Some("é".repeat(256));
+    assert_eq!(
+        work.validate_resolved_skills(&profile),
+        invalid("agent.work.live_skills")
+    );
+    work.live_skills.clear();
+    assert_eq!(
+        work.validate_resolved_skills(&profile),
+        invalid("agent.work.resolved_skills")
+    );
+    work.resolved_skills.as_mut().unwrap().swap(0, 1);
+    assert_eq!(work.validate_resolved_skills(&profile), Ok(()));
+    work.resolved_skills = None;
+    assert_eq!(work.validate_resolved_skills(&profile), Ok(()));
+    work.warm_conversation_id.as_mut().unwrap().push('a');
+    assert_eq!(
+        work.validate_resolved_skills(&profile),
+        invalid("agent.work.warm_conversation_id")
+    );
+}

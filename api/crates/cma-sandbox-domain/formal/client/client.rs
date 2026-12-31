@@ -347,3 +347,4 @@ mod skill_reference_client;
 mod skill_capacity_client;
 mod retained_skill_client;
 mod retained_history_client;
+mod skill_resolution_client;

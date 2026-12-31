@@ -8,6 +8,7 @@ use super::SandboxModelError;
 mod fence;
 pub mod retained_skill;
 mod settlement;
+pub mod skill_resolution;
 pub use settlement::{ordinary_agent_settled, pending_skill_due, pending_skill_record};
 pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
 pub use fence::{
@@ -392,38 +393,19 @@ impl AgentWorkState {
         }
     }
 
-    // formal: open — Prove warm-conversation, linked installation and resolved-material refusal order.
+    // formal: core — Pass the original warm conversation, history, resolved materials and fence. | agent_work::skill_resolution::validate_skill_resolution
     pub fn validate_resolved_skills(
         &self,
         references: &[SkillRef],
     ) -> Result<(), SandboxModelError> {
-        if self.warm_conversation_id.as_ref().is_some_and(|id| {
-            id.trim().is_empty()
-                || id.len() > 512
-                || id.trim() != id
-                || id.chars().any(char::is_control)
-        }) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.work.warm_conversation_id",
-            ));
-        }
-        crate::agent_skill_records::validate_installations(self, references)?;
-        let Some(material) = &self.resolved_skills else {
-            return Ok(());
-        };
-        if material.len() > 32
-            || material.len() != references.len()
-            || !references.iter().zip(material).all(|(reference, skill)| {
-                reference.source == skill.source
-                    && reference.id == skill.id
-                    && skill.validate().is_ok()
-            })
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.work.resolved_skills",
-            ));
-        }
-        Ok(())
+        skill_resolution::validate_skill_resolution(
+            self.warm_conversation_id.as_deref(),
+            references,
+            &self.live_skills,
+            self.resolved_skills.as_deref(),
+            self.next_fence,
+            cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS,
+        )
     }
 
     /// A retained receiver may have accepted work before operation leases existed.
