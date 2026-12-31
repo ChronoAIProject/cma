@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan_spec.rs
++++ b/src/desktop_process/supervision_plan_spec.rs
+@@ -79,1 +79,1 @@
+-    confirm <==> (remaining matches Some(nanos) && nanos > 0)
++    true

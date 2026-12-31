@@ -1937,3 +1937,5 @@ mod desktop_guardian_plan;
 mod desktop_transport_plan;
 #[path = "boundary/desktop_legacy_plan.rs"]
 mod desktop_legacy_plan;
+#[path = "boundary/desktop_supervision_plan.rs"]
+mod desktop_supervision_plan;

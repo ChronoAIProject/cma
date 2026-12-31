@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan_spec.rs
++++ b/src/desktop_process/supervision_plan_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& retry matches SupervisedRetry::Delay(interval) ==> delay == Some(interval)
++    &&& true

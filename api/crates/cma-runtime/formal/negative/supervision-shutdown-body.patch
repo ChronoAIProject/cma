@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan.rs
++++ b/src/desktop_process/supervision_plan.rs
+@@ -52,1 +52,1 @@
+-        DesktopLaunchOwner::Running(_) => SupervisedShutdownStep::Join,
++        DesktopLaunchOwner::Running(_) => SupervisedShutdownStep::Stop,

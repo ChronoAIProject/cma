@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan.rs
++++ b/src/desktop_process/supervision_plan.rs
+@@ -135,1 +135,1 @@
+-        DesktopEnd::Exit => Some("launcher_exit"),
++        DesktopEnd::Exit => Some("deadline"),

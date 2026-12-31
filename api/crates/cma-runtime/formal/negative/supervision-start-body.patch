@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan.rs
++++ b/src/desktop_process/supervision_plan.rs
+@@ -29,1 +29,1 @@
+-        Some(true) => SupervisedStart::Ignore,
++        Some(true) => SupervisedStart::Start,

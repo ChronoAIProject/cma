@@ -1,11 +1,20 @@
+use cma_runtime::desktop_legacy_plan::desktop_join_error;
 use cma_runtime::desktop_lifecycle::{
-    desktop_cleanup, desktop_end_observed, desktop_launch_owner, desktop_publish_generation,
-    desktop_ready_deadline, desktop_restart_failure, desktop_restart_visibility,
-    desktop_retry_ready, desktop_start_outcome, DesktopCleanup, DesktopLaunchOwner,
-    DesktopRetryWake, DesktopStartOutcome,
+    desktop_cleanup, desktop_publish_generation, desktop_ready_deadline, desktop_restart_failure,
+    desktop_restart_visibility, desktop_retry_ready, desktop_start_outcome, DesktopCleanup,
+    DesktopLaunchOwner, DesktopRetryWake, DesktopStartOutcome,
 };
 use cma_runtime::desktop_process_state::{
     desktop_next_attempt, desktop_supervised_generation, desktop_supervised_status, SupervisedState,
+};
+use cma_runtime::desktop_supervision_plan::{
+    supervised_active_wake, supervised_cleanup_result, supervised_fence_effects,
+    supervised_first_generation, supervised_initial_gate, supervised_probe,
+    supervised_probe_deadline, supervised_publication, supervised_retention,
+    supervised_retry_budget, supervised_retry_wait, supervised_shutdown, supervised_start,
+    supervised_startup_refusal, supervised_startup_wake, SupervisedActiveWake, SupervisedCleanup,
+    SupervisedFenceEffect, SupervisedProbe, SupervisedPublication, SupervisedRetry,
+    SupervisedShutdownStep, SupervisedStart, SupervisedStartupWake,
 };
 use std::{future::Future, time::Duration};
 
@@ -77,6 +86,7 @@ impl Supervision {
             .await;
     }
 
+    // formal: core — Observe the owner and shutdown before granting the first launch. | desktop_supervision_plan::supervised_start
     pub(super) async fn start_with<Fut>(
         &self,
         startup_limit: Duration,
@@ -85,7 +95,16 @@ impl Supervision {
         Fut: Future<Output = crate::failure::Result<Option<DesktopProcess>>> + Send + 'static,
     {
         let mut owner = self.owner.lock().await;
-        if !desktop_launch_owner(&*owner) || *self.shutdown.borrow() {
+        if !matches!(
+            supervised_start(&*owner, None),
+            SupervisedStart::ObserveShutdown
+        ) {
+            return;
+        }
+        if !matches!(
+            supervised_start(&*owner, Some(*self.shutdown.borrow())),
+            SupervisedStart::Start
+        ) {
             return;
         }
         let mut driver = Recovery {
@@ -97,9 +116,9 @@ impl Supervision {
         };
         let gate = self.launch.clone();
         *owner = ProcessOwner::Running(tokio::spawn(async move {
-            if *driver.shutdown.borrow() {
+            let Some(gate) = supervised_initial_gate(*driver.shutdown.borrow(), gate) else {
                 return;
-            }
+            };
             let mut launch = move || launch(gate.clone());
             match desktop_start_outcome(launch().await) {
                 DesktopStartOutcome::Started(initial) => driver.run(initial, launch, None).await,
@@ -125,11 +144,15 @@ impl Supervision {
         }
     }
 
+    // formal: core — Join the retained running task before clearing the owner. | desktop_supervision_plan::supervised_shutdown
     pub(super) async fn shutdown(&self) {
         self.signal_shutdown();
         let mut owner = self.owner.lock().await;
-        if let ProcessOwner::Running(task) = &mut *owner {
-            if let Err(error) = task.await {
+        if matches!(supervised_shutdown(&*owner), SupervisedShutdownStep::Join) {
+            let ProcessOwner::Running(task) = &mut *owner else {
+                unreachable!("a join requires the retained running owner");
+            };
+            if let Some(error) = desktop_join_error(task.await) {
                 tracing::error!(%error, "desktop supervisor task failed");
             }
         }
@@ -159,6 +182,7 @@ struct Recovery {
 type End = cma_runtime::desktop_lifecycle::DesktopEnd<String>;
 
 impl Recovery {
+    // formal: core — Apply the checked cleanup outcome and preserve the retained process until a fenced generation stops. | desktop_supervision_plan::supervised_cleanup_result
     async fn run<Fut>(
         &mut self,
         initial: DesktopProcess,
@@ -191,28 +215,43 @@ impl Recovery {
                             child.finish(!wait_for_stop).await
                         }
                     };
-                    if let Err(error) = result {
-                        self.state.send_replace(State::Failed);
-                        tracing::error!(%error, attempt, "desktop cleanup could not be proved");
-                        child.fence();
-                        // Retain the unreaped leader in this failed state.
-                        stopped(self.shutdown.clone()).await;
-                        return;
-                    }
-                    match end {
-                        End::Shutdown => return,
-                        End::Exit => tracing::warn!(
-                            attempt,
-                            elapsed_ms = ready_since
-                                .map(|start| failed_at.duration_since(start).as_millis()),
-                            "desktop generation exited"
-                        ),
-                        End::StartupTimeout => {
-                            tracing::warn!(attempt, "desktop generation failed readiness")
+                    match supervised_cleanup_result(end, result, delay) {
+                        SupervisedCleanup::Fence(error) => {
+                            for effect in supervised_fence_effects(error) {
+                                match effect {
+                                    SupervisedFenceEffect::MarkFailed => {
+                                        self.state.send_replace(State::Failed);
+                                    }
+                                    SupervisedFenceEffect::Report(error) => {
+                                        tracing::error!(%error, attempt, "desktop cleanup could not be proved");
+                                    }
+                                    SupervisedFenceEffect::Fence => child.fence(),
+                                    SupervisedFenceEffect::AwaitShutdown => {
+                                        // Retain the unreaped leader in this failed state.
+                                        stopped(self.shutdown.clone()).await;
+                                    }
+                                }
+                            }
+                            return;
                         }
-                        End::Uncertain(_) => unreachable!("uncertain cleanup already fenced"),
+                        SupervisedCleanup::Done => return,
+                        SupervisedCleanup::Exited(retry) => {
+                            tracing::warn!(
+                                attempt,
+                                elapsed_ms = ready_since
+                                    .map(|start| failed_at.duration_since(start).as_millis()),
+                                "desktop generation exited"
+                            );
+                            retry
+                        }
+                        SupervisedCleanup::TimedOut(retry) => {
+                            tracing::warn!(attempt, "desktop generation failed readiness");
+                            retry
+                        }
+                        SupervisedCleanup::Unconfirmed => {
+                            unreachable!("uncertain cleanup already fenced")
+                        }
                     }
-                    delay
                 }
                 DesktopStartOutcome::Stopped => return,
                 DesktopStartOutcome::Failed(error) => {
@@ -230,15 +269,19 @@ impl Recovery {
         }
     }
 
+    // formal: core — Preserve the selected retry or mark the supervisor failed after budget exhaustion. | desktop_supervision_plan::supervised_retry_budget
     fn record_failure(&mut self, at: Instant, ready_since: Option<Instant>) -> Option<Duration> {
-        let retry = self.budget.failure(at, ready_since);
-        if retry.is_none() {
-            self.state.send_replace(State::Failed);
-            tracing::error!("desktop exhausted its rolling restart budget");
+        match supervised_retry_budget(self.budget.failure(at, ready_since)) {
+            SupervisedRetry::Delay(delay) => Some(delay),
+            SupervisedRetry::Exhausted => {
+                self.state.send_replace(State::Failed);
+                tracing::error!("desktop exhausted its rolling restart budget");
+                None
+            }
         }
-        retry
     }
 
+    // formal: core — Apply the ordered readiness observations and retain the backend before settling the wake. | desktop_supervision_plan::supervised_retention
     async fn drive(
         &mut self,
         child: &mut DesktopProcess,
@@ -255,10 +298,13 @@ impl Recovery {
         let deadline = start + self.startup_limit;
         let readiness = async {
             loop {
-                if Instant::now() >= deadline {
+                let remaining = deadline
+                    .checked_duration_since(Instant::now())
+                    .map(|time| time.as_nanos());
+                if !supervised_probe_deadline(remaining) {
                     return Err(End::StartupTimeout);
                 }
-                if let Ok(listener) = authenticate(
+                let observed = authenticate(
                     &token,
                     &directory,
                     leader,
@@ -266,37 +312,39 @@ impl Recovery {
                     &mut backend,
                     &mut readiness_stage,
                 )
-                .await
-                {
-                    let remaining = deadline
-                        .checked_duration_since(Instant::now())
-                        .map(|time| time.as_nanos());
-                    return desktop_ready_deadline(listener, remaining).ok_or(End::StartupTimeout);
+                .await;
+                match supervised_probe(observed) {
+                    SupervisedProbe::ConfirmDeadline(listener) => {
+                        let remaining = deadline
+                            .checked_duration_since(Instant::now())
+                            .map(|time| time.as_nanos());
+                        return desktop_ready_deadline(listener, remaining)
+                            .ok_or(End::StartupTimeout);
+                    }
+                    SupervisedProbe::Wait(delay) => {
+                        tokio::time::sleep(Duration::from_millis(delay)).await
+                    }
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         };
-        let listener = tokio::select! {
+        let wake = tokio::select! {
             biased;
-            () = stopped(self.shutdown.clone()) => Err(End::Shutdown),
-            result = child.stopped() => Err(observed(result)),
-            () = tokio::time::sleep_until(deadline) => Err(End::StartupTimeout),
-            listener = readiness => listener,
+            () = stopped(self.shutdown.clone()) => SupervisedStartupWake::Shutdown,
+            result = child.stopped() => SupervisedStartupWake::Launcher(result),
+            () = tokio::time::sleep_until(deadline) => SupervisedStartupWake::Deadline,
+            listener = readiness => SupervisedStartupWake::Ready(listener),
         };
+        let observed = supervised_retention(supervised_startup_wake(wake), backend);
         // Retain the mapped descriptor even if readiness was cancelled.
-        child.backend = backend;
-        let listener = match listener {
+        child.backend = observed.retained;
+        let listener = match observed.result {
             Ok(listener) => listener,
             Err(end) => {
-                if matches!(end, End::Exit | End::StartupTimeout) {
+                if let Some(reason) = supervised_startup_refusal(&end) {
                     tracing::warn!(
                         attempt,
                         failure_stage = readiness_stage,
-                        failure_reason = if matches!(end, End::Exit) {
-                            "launcher_exit"
-                        } else {
-                            "deadline"
-                        },
+                        failure_reason = reason,
                         elapsed_ms = start.elapsed().as_millis(),
                         "desktop generation startup failed"
                     );
@@ -304,7 +352,7 @@ impl Recovery {
                 return (end, None);
             }
         };
-        if attempt == 0 {
+        if supervised_first_generation(attempt) {
             tracing::info!(
                 elapsed_ms = start.elapsed().as_millis(),
                 "initial desktop ready"
@@ -323,28 +371,34 @@ impl Recovery {
             if !desktop_publish_generation(*shutdown) {
                 return (End::Shutdown, None);
             }
-            self.state.send_replace(State::Ready(generation));
-            if let Some(confirmed) = first_ready {
-                let _ = confirmed.send(());
+            for effect in supervised_publication(generation, first_ready) {
+                match effect {
+                    SupervisedPublication::Show(generation) => {
+                        self.state.send_replace(State::Ready(generation));
+                    }
+                    SupervisedPublication::Confirm(confirmed) => {
+                        let _ = confirmed.send(());
+                    }
+                    SupervisedPublication::Complete => {}
+                }
             }
         }
-        let result = tokio::select! {
+        let wake = tokio::select! {
             biased;
-            () = stopped(self.shutdown.clone()) => End::Shutdown,
-            result = child.stopped() => observed(result),
+            () = stopped(self.shutdown.clone()) => SupervisedActiveWake::Shutdown,
+            result = child.stopped() => SupervisedActiveWake::Launcher(result),
         };
+        let result = supervised_active_wake(wake);
         drop(owner);
         (result, Some(ready_since))
     }
 }
 
-// formal: core — Apply the checked guardian exit observation. | desktop_lifecycle::desktop_end_observed
-fn observed(result: Result<(), String>) -> End {
-    desktop_end_observed(result)
-}
-
+// formal: core — Wait until the observed shutdown flag ends the current recovery. | desktop_supervision_plan::supervised_retry_wait
 async fn stopped(mut shutdown: watch::Receiver<bool>) {
-    let _ = shutdown.wait_for(|stopped| *stopped).await;
+    let _ = shutdown
+        .wait_for(|stopped| !supervised_retry_wait(*stopped))
+        .await;
 }
 
 // formal: core — Preserve shutdown priority and apply the selected native wake reason. | desktop_lifecycle::desktop_retry_ready

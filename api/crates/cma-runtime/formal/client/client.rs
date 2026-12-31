@@ -1192,3 +1192,4 @@ mod retained_exclusions_client;
 mod desktop_guardian_plan_client;
 mod desktop_transport_plan_client;
 mod desktop_legacy_plan_client;
+mod desktop_supervision_plan_client;

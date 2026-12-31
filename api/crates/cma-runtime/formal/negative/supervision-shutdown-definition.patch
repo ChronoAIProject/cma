@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan_spec.rs
++++ b/src/desktop_process/supervision_plan_spec.rs
+@@ -16,1 +16,1 @@
+-    (action is Join) <==> owner is Running
++    true

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan_spec.rs
++++ b/src/desktop_process/supervision_plan_spec.rs
+@@ -20,1 +20,1 @@
+-    &&& result matches Err(error) ==> action == SupervisedCleanup::Fence(error)
++    &&& true

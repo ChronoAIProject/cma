@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan_spec.rs
++++ b/src/desktop_process/supervision_plan_spec.rs
+@@ -12,1 +12,1 @@
+-    &&& task matches Some(retained) ==> retained == gate
++    &&& true

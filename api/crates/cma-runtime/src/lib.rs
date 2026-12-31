@@ -59,3 +59,5 @@ pub mod desktop_guardian_plan;
 pub mod desktop_transport_plan;
 #[path = "desktop_process/legacy_plan.rs"]
 pub mod desktop_legacy_plan;
+#[path = "desktop_process/supervision_plan.rs"]
+pub mod desktop_supervision_plan;

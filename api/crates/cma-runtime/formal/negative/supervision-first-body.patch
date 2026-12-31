@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan.rs
++++ b/src/desktop_process/supervision_plan.rs
+@@ -143,1 +143,1 @@
+-    attempt == 0
++    attempt <= 1

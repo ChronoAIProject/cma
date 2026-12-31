@@ -1,0 +1,5 @@
+--- a/src/desktop_process/supervision_plan.rs
++++ b/src/desktop_process/supervision_plan.rs
+@@ -35,1 +35,1 @@
+-    if shutdown {
++    if !shutdown {
