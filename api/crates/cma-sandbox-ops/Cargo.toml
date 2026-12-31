@@ -6183,6 +6183,7 @@ items = [
     "native_image_reopen::ImageReopenWrite::rollback",
     "native_image_reopen::ImageUpdateReceipt",
     "native_image_reopen::ImageUpdateReceipt::attempt",
+    "native_image_reopen::ImageUpdateReceipt::context",
     "native_image_reopen::publish_image_reopen",
     "native_image_reopen::reopen_image_update",
 ]

@@ -335,7 +335,7 @@ impl NativeImageUpdate {
             match anchor_after_attempt(reopened.ok()) {
                 AnchorNext::PublishReopen(receipt) => {
                     return Ok(Some((
-                        rollback_proof(&receipt.context, &leg.target_finality)?,
+                        rollback_proof(receipt.context(), &leg.target_finality)?,
                         ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
                     )));
                 }

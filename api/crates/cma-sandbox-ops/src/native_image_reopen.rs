@@ -56,6 +56,11 @@ pub struct ImageUpdateReceipt<Dispatch> {
 }
 
 impl<Dispatch> ImageUpdateReceipt<Dispatch> {
+    // formal: no decision — Borrow the exact bound operation used to send this receipt.
+    pub fn context(&self) -> &OperationContext {
+        &self.context
+    }
+
     // formal: no decision — Read the admitted generation's original reopen attempt.
     pub fn attempt(&self) -> ReopenAttempt {
         self.attempt

@@ -227,7 +227,7 @@ async fn reopen_records_the_exact_batch_before_sending() {
         let result = fixture.reopen(failure).await;
         assert_eq!(fixture.calls.lock().unwrap().as_slice(), expected);
         match failure {
-            None => assert!(result.is_ok()),
+            None => assert_eq!(result.unwrap().context(), &fixture.context),
             Some(Failure::Material) => assert!(
                 matches!(result, Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1))
             ),
