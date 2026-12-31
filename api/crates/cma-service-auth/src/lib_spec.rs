@@ -45,3 +45,19 @@ pub use session::view::{session_view, session_view_rule, SessionView};
 pub use signing_keys::http_policy::{
     key_http_policy, key_http_policy_rule, KeyHttpPolicy, KeyTotalTimeout,
 };
+
+verus! {
+
+pub open spec fn service_slug_rule(service: Service, result: &'static str) -> bool {
+    match service {
+        Service::EventGateway => result == "cma-event-gateway",
+    }
+}
+
+pub open spec fn service_permission_prefix_rule(service: Service, result: &'static str) -> bool {
+    match service {
+        Service::EventGateway => result == "cma-eg",
+    }
+}
+
+}

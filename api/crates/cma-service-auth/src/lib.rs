@@ -32,11 +32,17 @@ pub enum Service {
     EventGateway,
 }
 impl Service {
+    /// Rule — The Gateway resource and cookie slug is cma-event-gateway.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_slug_rule(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn slug(self) -> &'static str {
         match self {
             Self::EventGateway => "cma-event-gateway",
         }
     }
+    /// Rule — The Gateway permission namespace is cma-eg.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_permission_prefix_rule(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn permission_prefix(self) -> &'static str {
         match self {
             Self::EventGateway => "cma-eg",

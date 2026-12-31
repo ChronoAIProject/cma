@@ -1,0 +1,7 @@
+--- a/src/lib_spec.rs
++++ b/src/lib_spec.rs
+@@ -58,3 +58,3 @@
+     match service {
+-        Service::EventGateway => result == "cma-eg",
++        Service::EventGateway => result == "cma-eg" || result == "cma-event-gateway",
+     }

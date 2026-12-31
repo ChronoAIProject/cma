@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,3 +39,3 @@
+         match self {
+-            Self::EventGateway => "cma-event-gateway",
++            Self::EventGateway => "cma-eg",
+         }

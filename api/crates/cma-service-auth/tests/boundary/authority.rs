@@ -27,6 +27,12 @@ fn fixture_identity(issuer: &str) -> NyxIdAuth {
 }
 
 #[test]
+fn gateway_resource_and_permission_labels_are_distinct() {
+    assert_eq!(Service::EventGateway.slug(), "cma-event-gateway");
+    assert_eq!(Service::EventGateway.permission_prefix(), "cma-eg");
+}
+
+#[test]
 fn service_key_constructor_requires_a_lowercase_hyphenated_nonnil_uuid() {
     let identity = fixture_identity("https://identity.example.test");
 

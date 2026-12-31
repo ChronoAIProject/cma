@@ -3,11 +3,21 @@ use cma_service_auth::mongodb_authority::{
 };
 use cma_service_auth::{
     allows_permission, nonzero_service_id_digit, permission_result, service_id_byte,
-    service_id_spelling, valid_service_id,
+    service_id_spelling, valid_service_id, Service,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_service_slug() {
+    let slug = Service::EventGateway.slug();
+    assert(slug == "cma-event-gateway"); // checks service_slug_rule as service-slug with authority::check_service_slug in authority::gateway_resource_and_permission_labels_are_distinct
+}
+
+pub fn check_service_permission_prefix() {
+    let prefix = Service::EventGateway.permission_prefix();
+    assert(prefix == "cma-eg"); // checks service_permission_prefix_rule as service-permission-prefix with authority::check_service_permission_prefix in authority::gateway_resource_and_permission_labels_are_distinct
+}
 
 pub fn check_authority_mode(value: Option<&str>) {
     let parsed = MongoAuthorityMode::parse(value);
