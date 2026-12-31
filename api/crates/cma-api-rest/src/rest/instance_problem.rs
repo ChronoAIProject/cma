@@ -28,6 +28,7 @@ pub enum InstanceProblem {
     WorkspaceNotFound,
     AgentProfileNotFound,
     InvalidQuery,
+    EmptyAgentTitle(&'static str),
     TranscriptPaginationRequired,
     InvalidRequest,
     InvalidAgentName,
@@ -294,6 +295,12 @@ impl IntoResponse for InstanceProblem {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid-agent-request",
                 "The agent request does not satisfy its validation contract.",
+                "invalid_agent_request",
+            ),
+            Self::EmptyAgentTitle(detail) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid-agent-request",
+                detail,
                 "invalid_agent_request",
             ),
             Self::ContentUnsupported => (

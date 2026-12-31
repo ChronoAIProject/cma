@@ -188,7 +188,7 @@ pub(crate) async fn create(
         if let Err(problem) = require_use(&caller) {
             return problem.into_response();
         }
-        return AgentLifecycleProvisioningError::Invalid(reason.into()).into_response();
+        return InstanceProblem::EmptyAgentTitle(reason).into_response();
     }
     let command_state = state.clone();
     let operation_caller = caller.clone();

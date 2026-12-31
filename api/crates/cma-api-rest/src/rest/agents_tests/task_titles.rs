@@ -381,11 +381,15 @@ async fn decoration_survives_workspace_creation_replay_and_two_preference_update
     };
     let (status, problem) = json_response(&fixture.router, create("★")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
-    assert_eq!(problem["code"], "invalid_request");
-    assert!(problem["detail"]
-        .as_str()
-        .unwrap()
-        .contains("decorative symbols"));
+    assert_eq!(
+        problem,
+        crate::rest::problem_document(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid-agent-request",
+            "The Agent name is empty after removing decorative symbols and formatting. Include some text.",
+            "invalid_agent_request",
+        )
+    );
 
     // The failed input must leave this key free for the first real command.
     let original = "【测试】";
