@@ -510,18 +510,12 @@ pub(crate) mod v4_slots {
         fixture.stop(2).await;
     }
 
-    mod checkout_refusal_tests {
-        include!("supervisor_worktree_checkout_refusal_tests.rs");
-    }
+    mod checkout_refusal_tests;
 
-    mod worktree_successor_tests {
-        include!("supervisor_worktree_successor_tests.rs");
-    }
+    mod worktree_successor_tests;
 
     #[cfg(target_os = "linux")]
-    mod slot_custodian_tests {
-        include!("supervisor_slot_custodian_tests.rs");
-    }
+    mod slot_custodian_tests;
 }
 
 impl Supervisor {
