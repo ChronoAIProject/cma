@@ -440,6 +440,7 @@ async fn restricted_revive_cannot_cancel_a_live_pause() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
     use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
     use cma_core_store::credit_standing::CreditAdmission;
     use layer2_core::sandbox::{
         SandboxReviveCause,
