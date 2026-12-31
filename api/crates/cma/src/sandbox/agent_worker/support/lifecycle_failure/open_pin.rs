@@ -6,6 +6,7 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{startup_store_context_matches, startup_store_owner_matches};
+use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 
@@ -86,7 +87,12 @@ impl ScopedTimeout<'_> {
         let Some(authority) = execution_authority().filter(|authority| {
             authority.is_current()
                 && startup_store_owner_matches(
-                    authority.token.identity(),
+                    OwnerIdentity {
+                        agent_id: authority.token.agent_id.as_str(),
+                        instance_id: &authority.token.instance_id,
+                        epoch: authority.token.epoch,
+                        protocol: authority.token.protocol,
+                    },
                     claim.agent.id.as_str(),
                     &claim.lease.observe(),
                     claim.receiver_epoch,
