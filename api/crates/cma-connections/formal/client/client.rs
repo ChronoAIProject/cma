@@ -2082,4 +2082,33 @@ pub fn check_initial_subscription_read() {
     assert(failed == Err(3));
 }
 
+pub fn check_browser_problem_detail() {
+    proof { reveal_strlit("standard"); reveal_strlit("custom"); reveal_strlit(""); }
+    let absent = browser_problem_detail("standard", None);
+    let custom = browser_problem_detail("standard", Some("custom"));
+    let empty = browser_problem_detail("standard", Some(""));
+    assert(absent@ == "standard"@ && custom@ == "custom"@ && empty@ == ""@); // checks browser_problem_detail_rule with check_browser_problem_detail in owner_review_page_refuses_in_order_before_reading_the_target
+}
+
+pub fn check_browser_subscription_decision() {
+    proof { reveal_strlit("cma:codex-subscription"); reveal_strlit("api-example"); }
+    let retire = browser_subscription_decision("api-example", true);
+    let begin = browser_subscription_decision("cma:codex-subscription", false);
+    let reconnect = browser_subscription_decision("cma:codex-subscription", true);
+    assert(retire is None && begin is Some && begin->Some_0 is Start && reconnect is Some && reconnect->Some_0 is Reconnect); // checks browser_subscription_decision_rule with check_browser_subscription_decision in connections::browser::tests::subscription_callers::subscription_sign_in_caller_table
+}
+
+pub fn check_browser_form_content_type() {
+    let ordinary = *b"application/x-www-form-urlencoded";
+    let parameterized = *b"application/x-www-form-urlencoded; charset=utf-8";
+    let different = *b"Application/x-www-form-urlencoded";
+    let truncated = *b"application/x-www-form-urlencode";
+    let a = browser_form_content_type(Some(&ordinary));
+    let b = browser_form_content_type(Some(&parameterized));
+    let c = browser_form_content_type(Some(&different));
+    let d = browser_form_content_type(Some(&truncated));
+    let e = browser_form_content_type(None);
+    assert(a && b && !c && !d && !e); // checks browser_form_content_type_rule with check_browser_form_content_type in browser_confirmation_keeps_exact_form_prefix
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1322,3 +1322,3 @@
+         None => service@ != "cma:codex-subscription"@,
+-        Some(BrowserSubscriptionDecision::Reconnect) => service@ == "cma:codex-subscription"@ && force,
++        Some(BrowserSubscriptionDecision::Reconnect) => service@ == "cma:codex-subscription"@,
+         Some(BrowserSubscriptionDecision::Start) => service@ == "cma:codex-subscription"@ && !force,

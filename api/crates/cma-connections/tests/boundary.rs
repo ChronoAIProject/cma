@@ -459,6 +459,43 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
 }
 
 #[tokio::test]
+async fn browser_confirmation_keeps_exact_form_prefix() {
+    let auth = contract_auth(
+        http_projection_fixture::PROJECTION,
+        "https://provider.example.test",
+    )
+    .with_service_authorization(true, None);
+    let (router, targets, _) = fixture(auth, true, "https://login.example.test/device");
+
+    for (content_type, expected) in [
+        (Some("application/x-www-form-urlencoded"), StatusCode::BAD_REQUEST),
+        (Some("application/x-www-form-urlencoded; charset=utf-8"), StatusCode::BAD_REQUEST),
+        (Some("Application/x-www-form-urlencoded"), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (Some("application/x-www-form-urlencode"), StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        (None, StatusCode::UNSUPPORTED_MEDIA_TYPE),
+    ] {
+        let mut request = Request::post("/auth/service-authorization/start?unknown=1")
+            .header(header::ORIGIN, "https://cma.example.test")
+            .extension(FixtureCaller(ConsentCaller {
+                caller: Caller::new(SubjectId::new("owner"), Authorization::none()),
+                credential_source: CredentialSource::Retained,
+                session_owner: Some(SubjectId::new("owner")),
+                credential: None,
+            }));
+        if let Some(content_type) = content_type {
+            request = request.header(header::CONTENT_TYPE, content_type);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from("confirm=true")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{content_type:?}");
+    }
+    assert_eq!(targets.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn owner_review_page_refuses_in_order_before_reading_the_target() {
     use layer1_public::DelegatedCredential;
 
@@ -544,9 +581,13 @@ async fn owner_review_page_refuses_in_order_before_reading_the_target() {
         .extension(caller())
         .body(Body::empty())
         .unwrap();
+    let response = on.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = to_bytes(response.into_body(), 8192).await.unwrap();
+    let problem: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(
-        on.oneshot(request).await.unwrap().status(),
-        StatusCode::NOT_FOUND
+        problem["detail"],
+        "Ask the owner to check the selected target and their access in CMA, then request a new link."
     );
     assert_eq!(targets.reads.load(Ordering::SeqCst), 1);
 }

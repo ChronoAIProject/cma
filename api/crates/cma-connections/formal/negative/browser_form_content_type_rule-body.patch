@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2366,3 +2366,3 @@
+     ];
+-    if content.len() < prefix.len() {
++    if content.len() <= prefix.len() {
+         return false;

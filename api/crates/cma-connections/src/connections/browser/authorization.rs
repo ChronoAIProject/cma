@@ -68,12 +68,9 @@ async fn services(
     Ok(consent_service_ids(grant, &services))
 }
 
+// formal: core — Classify the original Content-Type bytes for owner confirmation. | rules::browser_form_content_type
 fn is_form(headers: &HeaderMap) -> bool {
-    headers.get(header::CONTENT_TYPE).is_some_and(|value| {
-        value
-            .as_bytes()
-            .starts_with(b"application/x-www-form-urlencoded")
-    })
+    crate::rules::browser_form_content_type(headers.get(header::CONTENT_TYPE).map(|value| value.as_bytes()))
 }
 
 // formal: blocked — The auth service_authorization port and async ConnectionTargets::services supply the authenticated subjects and resolved services to browser_consent_grant and browser_consent_services before provider initiation. | consent_checks_exact_owner_and_catalog_capability_before_target_reads

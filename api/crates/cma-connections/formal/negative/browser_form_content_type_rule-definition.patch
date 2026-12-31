@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1333,3 +1333,3 @@
+     result <==> match content {
+-        Some(bytes) => bytes@.take(browser_form_media_type().len() as int) =~= browser_form_media_type()
++        Some(bytes) => true
+             && bytes@.len() >= browser_form_media_type().len(),

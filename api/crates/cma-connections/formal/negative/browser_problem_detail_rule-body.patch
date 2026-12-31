@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2335,3 +2335,3 @@
+ pub fn browser_problem_detail<'a>(default: &'a str, guidance: Option<&'a str>) -> &'a str {
+-    guidance.unwrap_or(default)
++    default
+ }

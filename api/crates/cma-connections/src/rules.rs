@@ -2330,3 +2330,57 @@ pub fn initial_subscription_read<T, E>(
         Err(error) => Err(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_problem_detail_rule(default, guidance, result)))]
+pub fn browser_problem_detail<'a>(default: &'a str, guidance: Option<&'a str>) -> &'a str {
+    guidance.unwrap_or(default)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserSubscriptionDecision {
+    Start,
+    Reconnect,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_subscription_decision_rule(service, force, result)))]
+pub fn browser_subscription_decision(service: &str, force: bool) -> Option<BrowserSubscriptionDecision> {
+    if service != "cma:codex-subscription" {
+        None
+    } else if force {
+        Some(BrowserSubscriptionDecision::Reconnect)
+    } else {
+        Some(BrowserSubscriptionDecision::Start)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_form_content_type_rule(content, result)))]
+pub fn browser_form_content_type(content: Option<&[u8]>) -> bool {
+    let Some(content) = content else {
+        return false;
+    };
+    // Registered form media type in the WHATWG URL Standard, section 5.
+    let prefix = [
+        b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/',
+        b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-',
+        b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e', b'd',
+    ];
+    if content.len() < prefix.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= prefix.len(),
+            prefix@ =~= browser_form_media_type(),
+            content.len() >= prefix.len(),
+            forall |at: int| 0 <= at < i ==> content@[at] == prefix@[at],
+        decreases prefix.len() - i,
+    ))]
+    while i < prefix.len() {
+        if content[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

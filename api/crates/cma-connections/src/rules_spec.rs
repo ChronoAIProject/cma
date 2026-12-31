@@ -1308,4 +1308,33 @@ pub open spec fn initial_subscription_read_rule<T, E>(
     }
 }
 
+pub open spec fn browser_problem_detail_rule(default: &str, guidance: Option<&str>, result: &str) -> bool {
+    match guidance {
+        Some(guidance) => result@ == guidance@,
+        None => result@ == default@,
+    }
+}
+
+pub open spec fn browser_subscription_decision_rule(
+    service: &str, force: bool, result: Option<BrowserSubscriptionDecision>,
+) -> bool {
+    match result {
+        None => service@ != "cma:codex-subscription"@,
+        Some(BrowserSubscriptionDecision::Reconnect) => service@ == "cma:codex-subscription"@ && force,
+        Some(BrowserSubscriptionDecision::Start) => service@ == "cma:codex-subscription"@ && !force,
+    }
+}
+
+pub open spec fn browser_form_media_type() -> Seq<u8> {
+    seq![97, 112, 112, 108, 105, 99, 97, 116, 105, 111, 110, 47, 120, 45, 119, 119, 119, 45, 102, 111, 114, 109, 45, 117, 114, 108, 101, 110, 99, 111, 100, 101, 100]
+}
+
+pub open spec fn browser_form_content_type_rule(content: Option<&[u8]>, result: bool) -> bool {
+    result <==> match content {
+        Some(bytes) => bytes@.take(browser_form_media_type().len() as int) =~= browser_form_media_type()
+            && bytes@.len() >= browser_form_media_type().len(),
+        None => false,
+    }
+}
+
 }

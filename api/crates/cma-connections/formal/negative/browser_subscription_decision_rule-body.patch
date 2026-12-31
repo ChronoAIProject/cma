@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2349,3 +2349,3 @@
+     } else if force {
+-        Some(BrowserSubscriptionDecision::Reconnect)
++        Some(BrowserSubscriptionDecision::Start)
+     } else {

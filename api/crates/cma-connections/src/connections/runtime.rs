@@ -28,6 +28,7 @@ impl RuntimeSubscriptions {
             subscriptions,
         })
     }
+    // formal: no decision — Install the supplied standing port on the uniquely owned startup configuration.
     pub fn with_account_standing(
         mut self: Arc<Self>,
         standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
@@ -108,10 +109,12 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
     }
 }
 
+// formal: no decision — Construct the fixed subscription refusal.
 fn refused() -> AdapterError {
     AdapterError::Rejected("Re-login with Codex subscription to continue".into())
 }
 
+// formal: no decision — Construct the fixed subscription availability error.
 fn unavailable() -> AdapterError {
     AdapterError::Unavailable("subscription ownership could not be verified".into())
 }

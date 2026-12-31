@@ -50,9 +50,10 @@ impl IntoResponse for ConnectionError {
 
 impl ConnectionError {
     /// Another caller needs other words than the browser that shows the problem.
+    // formal: core — Select the custom or standard problem detail and render the existing response. | rules::browser_problem_detail
     fn response(self, guidance: Option<&str>) -> Response {
         let (status, code, detail) = crate::rules::problem(self);
-        let detail = guidance.unwrap_or(detail);
+        let detail = crate::rules::browser_problem_detail(detail, guidance);
         let status = StatusCode::from_u16(status).expect("connection problem status is valid");
         (status, [(header::CONTENT_TYPE, "application/problem+json"), (header::CACHE_CONTROL, "private, no-store")], Json(serde_json::json!({
             "type":format!("https://spec.chrono-ai.fun/cma/1.0/problems/{code}"),
@@ -152,6 +153,7 @@ impl BrowserConnections {
 
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
+    // formal: no decision — Set the supplied repository broker and scope flag for test fixtures.
     pub fn configure_repository_for_test(
         &mut self,
         repository_access: Arc<dyn RepositoryAccess>,
@@ -426,6 +428,7 @@ where
         .layer(Extension(auth))
 }
 
+// formal: core — Publish the recovery field from the original recovery setting and service kinds. | rules::authorization_recovery
 async fn check<C>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
@@ -447,6 +450,7 @@ where
     Ok(no_store(report))
 }
 
+// formal: core — Add the exact subscription attribution only after the owner-bound start succeeds. | rules::browser_subscription_decision
 async fn start<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -459,11 +463,11 @@ where
     let force = request.force;
     let started = state.start(&caller, request).await?;
     let mut response = no_store(&started);
-    if started.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
-        response.extensions_mut().insert(if force {
-            SubscriptionDecision::Reconnect
-        } else {
-            SubscriptionDecision::Start
+    use crate::rules::BrowserSubscriptionDecision;
+    if let Some(decision) = crate::rules::browser_subscription_decision(started.service_id.as_str(), force) {
+        response.extensions_mut().insert(match decision {
+            BrowserSubscriptionDecision::Start => SubscriptionDecision::Start,
+            BrowserSubscriptionDecision::Reconnect => SubscriptionDecision::Reconnect,
         });
     }
     Ok(response)

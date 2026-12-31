@@ -16,6 +16,7 @@ pub struct ConnectionPrerequisite {
 }
 
 impl ConnectionPrerequisite {
+    // formal: no decision — Install the supplied GitHub port on the uniquely owned startup configuration.
     pub fn with_exact_github(
         mut self: Arc<Self>,
         broker: Arc<dyn crate::github::RepositoryAccess>,
@@ -26,6 +27,7 @@ impl ConnectionPrerequisite {
         self
     }
 
+    // formal: no decision — Carry the supplied prerequisite, service and policy dependencies into the owner check.
     pub fn new(
         identity: Arc<dyn SandboxCredentialPrerequisite>,
         connections: Arc<dyn ServiceConnectionBroker>,
@@ -187,6 +189,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
     }
 }
 
+// formal: no decision — Construct the fixed failure returned when service requirements cannot be checked.
 fn unavailable() -> SandboxCredentialPrerequisiteError {
     SandboxCredentialPrerequisiteError::Unavailable(
         "required connections could not be verified".into(),

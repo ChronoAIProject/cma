@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1312,3 +1312,3 @@
+     match guidance {
+-        Some(guidance) => result@ == guidance@,
++        Some(_) => true,
+         None => result@ == default@,
