@@ -758,8 +758,8 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
     starting.status = AgentStatus::Starting;
     store.create_agent(starting.clone()).await.unwrap();
     let mut outside = ready.clone();
-    outside.sandbox_id = "sbx_outside".into();
-    let outside_key = crate::ids::AgentId::new("agt_outside_key");
+    outside.sandbox_id = crate::ids::SandboxId("sbx_outside".into());
+    let outside_key = crate::ids::AgentId("agt_outside_key".into());
     store
         .lock()
         .agents
@@ -881,7 +881,7 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
 
     let command =
         SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner.clone(), NOW.into(), None);
-    let corrupt_key = crate::ids::AgentId::new("agt_corrupt_key");
+    let corrupt_key = crate::ids::AgentId("agt_corrupt_key".into());
     store
         .lock()
         .agents
