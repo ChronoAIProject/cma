@@ -1521,6 +1521,32 @@ items = [
     "agent_log_codec::key::header_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the work step of every action that an older Agent log event stored."
+items = [
+    "agent_log_codec::StoredAction",
+    "agent_log_codec::StoredAction::WaitForWorkspace",
+    "agent_log_codec::StoredAction::AddWorktree",
+    "agent_log_codec::StoredAction::MaterializeHome",
+    "agent_log_codec::StoredAction::InstallSkill",
+    "agent_log_codec::StoredAction::OpenConversation",
+    "agent_log_codec::StoredAction::PublishReady",
+    "agent_log_codec::StoredAction::PublishConnection",
+    "agent_log_codec::StoredAction::DispatchFirstMessage",
+    "agent_log_codec::StoredAction::FenceInteraction",
+    "agent_log_codec::StoredAction::CloseProcess",
+    "agent_log_codec::StoredAction::PublishStopped",
+    "agent_log_codec::StoredAction::EnsureProcessClosed",
+    "agent_log_codec::StoredAction::RemoveHome",
+    "agent_log_codec::StoredAction::RemoveWorktree",
+    "agent_log_codec::StoredAction::PublishDeleted",
+    "agent_log_codec::StoredAction::RestartConversation",
+    "agent_log_codec::StoredAction::RestartTeardown",
+    "agent_log_codec::StoredAction::None",
+    "agent_log_codec::StoredAction::step",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."
