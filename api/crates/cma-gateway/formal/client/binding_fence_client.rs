@@ -607,7 +607,7 @@ pub fn check_conversation_authority_read(parent: &str, child_binding: &str, chil
         authority: 5u8, parent: (parent, 71), child: (child_binding, 31, child_id),
     }), false);
     let absent = conversation_authority_read::<u8>(None, false);
-    let ghost exact = match plan {
+    let ghost exact = match &plan {
         Ok(Some(plan)) => plan.authority == 5u8
             && plan.parent.0@ == "_id"@ && plan.parent.1@ == parent@ && plan.parent.2 == 71
             && plan.child.0@ == "_id"@ && plan.child.1@ == child_binding@
