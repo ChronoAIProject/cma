@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -156,3 +156,3 @@
+@@ -151,3 +151,3 @@
      &&& result.is_some() == empty
 -    &&& result.is_some() ==> result == Some((parent, destination))
 +    &&& result.is_some() ==> result == Some((destination, parent))

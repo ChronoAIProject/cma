@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -332,4 +332,4 @@
+@@ -327,4 +327,4 @@
          home,
 -        state_root: roots.0,
 -        home_root: roots.1,

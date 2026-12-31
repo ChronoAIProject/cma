@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -348,3 +348,3 @@
+@@ -343,3 +343,3 @@
      if empty {
 -        Some((parent, destination))
 +        Some((destination, parent))

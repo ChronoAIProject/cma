@@ -180,12 +180,12 @@ pub fn check_barrier_contents(
     current_bytes: &[u8],
 ) {
     use cma_runtime::filesystem_rules::PathPart;
-    let actual = barrier_contents(path, Some((historical, historical_bytes)), current_bytes);
+    let actual = barrier_contents(path, historical, historical_bytes, current_bytes);
     let root: &[PathPart<'_>] = &[PathPart::Root];
     let descendant: &[PathPart<'_>] = &[PathPart::Root, PathPart::Parent];
-    let exact = barrier_contents(root, Some((&[descendant, root], &[2])), &[4]);
-    let prefix = barrier_contents(root, Some((&[descendant], &[2])), &[4]);
-    let unconverted = barrier_contents(root, None, &[4]);
+    let exact = barrier_contents(root, &[descendant, root], &[2], &[4]);
+    let prefix = barrier_contents(root, &[descendant], &[2], &[4]);
+    let unconverted = barrier_contents(root, &[], &[2], &[4]);
     assert(exact@ == seq![2u8] && prefix@ == seq![4u8] && unconverted@ == seq![4u8]
         && (historical.len() == 0 ==> actual == current_bytes)); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
 }

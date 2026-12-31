@@ -1,7 +1,7 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -276,3 +276,3 @@
+@@ -271,3 +271,3 @@
              }
--            return bytes;
+-            return historical;
 +            return current;
          }

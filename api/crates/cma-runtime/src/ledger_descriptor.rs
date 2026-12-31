@@ -247,20 +247,17 @@ pub fn barrier_inventory_matches(extra: bool) -> bool {
 
 // Rule — Select historical bytes only for an exact path from the retained list.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures result == barrier_contents_rule(path@, historical, current),
+    ensures result == barrier_contents_rule(path@, paths@, historical, current),
 ))]
 pub fn barrier_contents<'a>(
     path: &[crate::filesystem_rules::PathPart<'_>],
-    historical: Option<(&[&[crate::filesystem_rules::PathPart<'_>]], &'a [u8])>,
+    paths: &[&[crate::filesystem_rules::PathPart<'_>]],
+    historical: &'a [u8],
     current: &'a [u8],
 ) -> &'a [u8] {
-    let Some((paths, bytes)) = historical else {
-        return current;
-    };
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= paths.len(),
-            historical == Some((paths, bytes)),
             forall |j: int| 0 <= j < index ==> !descriptor_path_rule(path@, #[trigger] paths@[j]@),
         decreases paths.len() - index,
     ))]
@@ -268,13 +265,11 @@ pub fn barrier_contents<'a>(
         if descriptor_path_matches(path, paths[index]) {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(exists |j: int| 0 <= j < paths.len()
-                    && descriptor_path_rule(path@, #[trigger] paths@[j]@)) by {
-                    assert(descriptor_path_rule(path@, paths@[index as int]@));
-                }
-                assert(barrier_contents_rule(path@, historical, current) == bytes);
+                assert(descriptor_path_rule(path@, paths@[index as int]@));
+                assert(exists |j: int| 0 <= j < paths@.len()
+                    && descriptor_path_rule(path@, #[trigger] paths@[j]@));
             }
-            return bytes;
+            return historical;
         }
         index += 1;
     }

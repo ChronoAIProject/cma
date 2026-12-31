@@ -137,14 +137,11 @@ fn historical_barriers_require_exact_paths_names_and_isolation() {
     let root: &[PathPart<'_>] = &[PathPart::Root];
     let state: &[PathPart<'_>] = &[PathPart::Root, PathPart::Normal(b"state")];
     assert_eq!(
-        barrier_contents(root, Some((&[state, root], b"old")), b"live"),
+        barrier_contents(root, &[state, root], b"old", b"live"),
         b"old"
     );
-    assert_eq!(
-        barrier_contents(root, Some((&[state], b"old")), b"live"),
-        b"live"
-    );
-    assert_eq!(barrier_contents(root, None, b"live"), b"live");
+    assert_eq!(barrier_contents(root, &[state], b"old", b"live"), b"live");
+    assert_eq!(barrier_contents(root, &[], b"old", b"live"), b"live");
     assert!(barrier_entry_matches(b"mutation-ledger-v2.required.json"));
     assert!(!barrier_entry_matches(b"mutation-ledger-v2.current.json"));
     assert!(barrier_inventory_matches(false));

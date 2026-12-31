@@ -1,7 +1,7 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -117,3 +117,3 @@
-         Some((paths, bytes)) => {
--            if exists |j: int| 0 <= j < paths.len() && descriptor_path_rule(path, #[trigger] paths@[j]@) {
-+            if exists |j: int| 0 == j < paths.len() && descriptor_path_rule(path, #[trigger] paths@[j]@) {
-                 bytes
+@@ -115,3 +115,3 @@
+ ) -> &'a [u8] {
+-    if exists |j: int| 0 <= j < paths.len() && descriptor_path_rule(path, #[trigger] paths[j]@) {
++    if exists |j: int| 0 == j < paths.len() && descriptor_path_rule(path, #[trigger] paths[j]@) {
+         historical

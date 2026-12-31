@@ -421,14 +421,15 @@ impl Descriptor {
         let historical_views = historical_parts
             .as_ref()
             .map(|paths| paths.iter().map(Vec::as_slice).collect::<Vec<_>>());
-        let historical_contents = historical_views
+        let (historical_paths, historical_bytes) = historical_views
             .as_deref()
-            .zip(historical.as_ref().map(|(_, bytes)| bytes.as_slice()));
+            .zip(historical.as_ref().map(|(_, bytes)| bytes.as_slice()))
+            .unwrap_or((&[], &bytes));
         let install = self.install();
         let install_parts = crate::paths::path_parts(&install);
         for path in paths {
             let observed = crate::paths::path_parts(&path);
-            let expected = barrier_contents(&observed, historical_contents, &bytes);
+            let expected = barrier_contents(&observed, historical_paths, historical_bytes, &bytes);
             if !exact_intent_encoding(&io::read(&path)?, expected) {
                 return Err(hold_at("descriptor.barrier_content"));
             }
