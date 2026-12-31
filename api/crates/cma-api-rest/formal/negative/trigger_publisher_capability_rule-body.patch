@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules.rs
++++ b/src/trigger_publish_rules.rs
+@@ -68,3 +68,3 @@
+ pub fn trigger_publisher_capability() -> Capability {
+-    Capability::PublishTriggers
++    Capability::UseOwnSandboxes
+ }

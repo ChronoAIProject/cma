@@ -1,7 +1,8 @@
 use cma_api_rest::trigger_publish_rules::{
-    public_preview_cache, trigger_command_stage, trigger_write_authority, TriggerCommandStage,
-    TriggerWrite, TriggerWriteAuthority,
+    public_preview_cache, trigger_command_stage, trigger_publisher_capability, trigger_write_authority,
+    TriggerCommandStage, TriggerWrite, TriggerWriteAuthority,
 };
+use cma_types::Capability;
 use vstd::prelude::*;
 
 verus! {
@@ -34,6 +35,11 @@ pub fn check_trigger_command_stage(guard: u8, body: u16, refusal: u32) {
     let fresh = trigger_command_stage(Ok((guard, Ok::<_, u32>(body))));
     assert(replay == TriggerCommandStage::ReturnResponse(refusal));
     assert(fresh == TriggerCommandStage::Execute(guard, body));
+}
+
+pub fn check_trigger_publisher_capability() {
+    let capability = trigger_publisher_capability();
+    assert(capability == Capability::PublishTriggers); // checks trigger_publisher_capability_rule with trigger_publish_client::check_trigger_publisher_capability in trigger_publisher_requires_exact_capability
 }
 
 }

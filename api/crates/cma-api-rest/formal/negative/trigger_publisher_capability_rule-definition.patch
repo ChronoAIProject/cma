@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules_spec.rs
++++ b/src/trigger_publish_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn trigger_publisher_capability_rule(result: Capability) -> bool {
+-    result == Capability::PublishTriggers
++    result == Capability::PublishTriggers || result == Capability::UseOwnSandboxes
+ }

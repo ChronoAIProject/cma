@@ -31,4 +31,8 @@ pub open spec fn trigger_command_stage_rule<G, T, R>(
     }
 }
 
+pub open spec fn trigger_publisher_capability_rule(result: Capability) -> bool {
+    result == Capability::PublishTriggers
+}
+
 }

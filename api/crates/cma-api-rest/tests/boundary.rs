@@ -1976,6 +1976,19 @@ fn trigger_stage_keeps_claim_for_decoding_refusal() {
 }
 
 #[test]
+fn trigger_publisher_requires_exact_capability() {
+    use cma_api_rest::trigger_publish_rules::trigger_publisher_capability;
+    use cma_types::{Authorization, Capability};
+
+    let required = trigger_publisher_capability();
+    assert_eq!(required, Capability::PublishTriggers);
+    let publisher = Authorization::new([Capability::PublishTriggers]);
+    let agent_owner = Authorization::new([Capability::UseOwnSandboxes]);
+    assert!(publisher.require(required).is_ok());
+    assert!(agent_owner.require(required).is_err());
+}
+
+#[test]
 fn guild_share_route_recognizes_only_exact_path_boundaries() {
     use cma_api_rest::rest::guild_shares_matches_path;
 

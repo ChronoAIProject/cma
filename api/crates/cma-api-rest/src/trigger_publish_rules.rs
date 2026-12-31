@@ -1,5 +1,7 @@
 //! REST response decisions for Trigger publication routes.
 
+use cma_types::Capability;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -59,4 +61,10 @@ pub fn trigger_command_stage<G, T, R>(
         Ok((guard, Err(error))) => TriggerCommandStage::RetainBodyRefusal(guard, error),
         Ok((guard, Ok(body))) => TriggerCommandStage::Execute(guard, body),
     }
+}
+
+/// Select the existing capability required by the publisher boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_publisher_capability_rule(result)))]
+pub fn trigger_publisher_capability() -> Capability {
+    Capability::PublishTriggers
 }

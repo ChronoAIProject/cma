@@ -11,11 +11,11 @@ use axum::{
     Json, Router,
 };
 use layer2_core::trigger_domain::{TriggerId, TriggerPageRequest};
-use layer2_core::{Caller, Capability, OperationStore};
+use layer2_core::{Caller, OperationStore};
 
 use crate::trigger_publish_rules::{
-    trigger_command_stage, trigger_write_authority, TriggerCommandStage, TriggerWrite,
-    TriggerWriteAuthority,
+    trigger_command_stage, trigger_publisher_capability, trigger_write_authority,
+    TriggerCommandStage, TriggerWrite, TriggerWriteAuthority,
 };
 use crate::{AuthenticatedCaller, DelegatedCredential};
 
@@ -81,11 +81,11 @@ pub fn trigger_router(state: TriggerRoutesState) -> Router {
         .with_state(state)
 }
 
-// formal: core — Require the existing PublishTriggers capability from the caller's retained authorization. | cma_types::authz::Authorization::require
+// formal: core — Require the existing PublishTriggers capability from the caller's retained authorization. | trigger_publish_rules::trigger_publisher_capability
 pub(super) fn require_publisher(caller: &Caller) -> Result<(), TriggerProblem> {
     caller
         .authorization
-        .require(Capability::PublishTriggers)
+        .require(trigger_publisher_capability())
         .map_err(|_| {
             TriggerProblem::from(layer2_core::trigger_domain::TriggerServiceError::Forbidden)
         })
@@ -106,14 +106,19 @@ async fn require_owned_trigger(
 }
 
 // formal: core — Apply the proved write authority before the durable operation claim. | trigger_publish_rules::trigger_write_authority
-pub(super) async fn require_trigger_write(
-    state: &TriggerRoutesState,
-    caller: &Caller,
-    command: TriggerWrite<'_>,
-) -> Result<(), TriggerProblem> {
-    match trigger_write_authority(command) {
-        TriggerWriteAuthority::Publisher => require_publisher(caller),
-        TriggerWriteAuthority::ExistingOwner(id) => require_owned_trigger(state, caller, id).await,
+pub(super) fn require_trigger_write<'a>(
+    state: &'a TriggerRoutesState,
+    caller: &'a Caller,
+    command: TriggerWrite<'a>,
+) -> impl Future<Output = Result<(), TriggerProblem>> + 'a {
+    let authority = trigger_write_authority(command);
+    async move {
+        match authority {
+            TriggerWriteAuthority::Publisher => require_publisher(caller),
+            TriggerWriteAuthority::ExistingOwner(id) => {
+                require_owned_trigger(state, caller, id).await
+            }
+        }
     }
 }
 
@@ -166,22 +171,25 @@ where
 }
 
 // formal: core — Execute or finish the exact proved stage and keep its original guard. | trigger_publish_rules::trigger_command_stage
-async fn finish_trigger_claim<T, F, Fut>(
+fn finish_trigger_claim<T, F, Fut>(
     claim: Result<(idempotency::Idempotency, Result<T, Response>), Response>,
     execute: F,
-) -> Response
+) -> impl Future<Output = Response>
 where
     F: FnOnce(T) -> Fut,
     Fut: Future<Output = Result<Response, TriggerProblem>>,
 {
-    let (guard, result) = match trigger_command_stage(claim) {
-        TriggerCommandStage::ReturnResponse(response) => return response,
-        TriggerCommandStage::Execute(guard, body) => {
-            (guard, execute(body).await.map_err(IntoResponse::into_response))
-        }
-        TriggerCommandStage::RetainBodyRefusal(guard, response) => (guard, Err(response)),
-    };
-    guard.finish(result).await
+    let stage = trigger_command_stage(claim);
+    async move {
+        let (guard, result) = match stage {
+            TriggerCommandStage::ReturnResponse(response) => return response,
+            TriggerCommandStage::Execute(guard, body) => {
+                (guard, execute(body).await.map_err(IntoResponse::into_response))
+            }
+            TriggerCommandStage::RetainBodyRefusal(guard, response) => (guard, Err(response)),
+        };
+        guard.finish(result).await
+    }
 }
 
 #[utoipa::path(
@@ -228,7 +236,7 @@ pub(super) async fn create(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers", tag = "triggers", params(TriggerPageQuery), responses((status = 200, body = TriggerPageView)))]
-// formal: core — Require the publisher before handling query errors and forward the cursor with the proved page limit. | cma_types::authz::Authorization::require, request_rules::page_limit
+// formal: core — Require the publisher before handling query errors and forward the cursor with the proved page limit. | trigger_publish_rules::trigger_publisher_capability
 pub(super) async fn list(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
