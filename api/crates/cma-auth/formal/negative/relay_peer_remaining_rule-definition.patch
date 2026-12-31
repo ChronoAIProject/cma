@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -187,3 +187,3 @@
+     match remaining {
+-        Some(nanos) => live && nanos as u128 == observed->Some_0,
++        Some(nanos) => live,
+         None => !live,

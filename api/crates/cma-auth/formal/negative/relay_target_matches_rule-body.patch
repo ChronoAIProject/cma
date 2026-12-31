@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -273,3 +273,3 @@
+         Some((expected_method, expected_digest)) => {
+-            expected_method == method && expected_digest == digest
++            expected_method == method
+         }

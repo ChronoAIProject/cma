@@ -170,4 +170,24 @@ pub open spec fn local_key_name_prefix_rule(
     }
 }
 
+
+pub open spec fn relay_target_matches_rule(
+    expected: Option<(&str, &[u8; 32])>, method: &str, digest: &[u8; 32], accepted: bool,
+) -> bool {
+    accepted <==> (expected matches Some((bound_method, bound_digest))
+        && bound_method@ == method@ && bound_digest@ == digest@)
+}
+
+pub open spec fn relay_ingress_age_rule(elapsed: u128, limit: u128, recent: bool) -> bool {
+    !recent <==> limit <= elapsed
+}
+
+pub open spec fn relay_peer_remaining_rule(observed: Option<u128>, remaining: Option<u64>) -> bool {
+    let live = observed matches Some(nanos) && 1 <= nanos <= 9_000_000_000;
+    match remaining {
+        Some(nanos) => live && nanos as u128 == observed->Some_0,
+        None => !live,
+    }
+}
+
 }

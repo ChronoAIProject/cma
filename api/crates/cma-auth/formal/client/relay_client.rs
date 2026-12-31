@@ -1,0 +1,37 @@
+use cma_auth::rules::{relay_ingress_recent, relay_peer_remaining, relay_target_matches};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_relay_target(method: &str, digest: &[u8; 32], other: &[u8; 32]) {
+    let absent = relay_target_matches(None, method, digest);
+    let exact = relay_target_matches(Some((method, digest)), method, digest);
+    let wrong_target = relay_target_matches(Some((method, other)), method, digest);
+    let wrong_method = relay_target_matches(Some(("GET", digest)), "POST", digest);
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("POST");
+    }
+    assert(!absent && exact && !wrong_method
+        && (wrong_target <==> digest@ == other@)); // checks relay_target_matches_rule with relay_client::check_relay_target in relay::target_requires_the_exact_method_and_digest
+}
+
+pub fn check_relay_ingress_age(elapsed: u128, limit: u128) {
+    let recent = relay_ingress_recent(elapsed, limit);
+    let before = relay_ingress_recent(9, 10);
+    let equal = relay_ingress_recent(10, 10);
+    assert((recent <==> elapsed < limit) && before && !equal); // checks relay_ingress_age_rule with relay_client::check_relay_ingress_age in relay::ingress_and_peer_expiry_keep_their_distinct_edges
+}
+
+pub fn check_relay_peer_remaining(observed: Option<u128>) {
+    let result = relay_peer_remaining(observed);
+    let missing = relay_peer_remaining(None);
+    let zero = relay_peer_remaining(Some(0));
+    let edge = relay_peer_remaining(Some(9_000_000_000));
+    let over = relay_peer_remaining(Some(9_000_000_001));
+    assert((result matches Some(nanos) ==> observed == Some(nanos as u128))
+        && missing is None && zero is None && edge == Some(9_000_000_000u64)
+        && over is None); // checks relay_peer_remaining_rule with relay_client::check_relay_peer_remaining in relay::ingress_and_peer_expiry_keep_their_distinct_edges
+}
+
+}

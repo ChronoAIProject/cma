@@ -258,3 +258,40 @@ pub fn local_key_name_offset(name: &[u8], deployment: &[u8]) -> Option<usize> {
     }
     Some(5 + deployment.len())
 }
+
+
+// Rule — A relay target accepts only the original method and exact address digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_target_matches_rule(expected, method, digest, accepted),
+))]
+pub fn relay_target_matches(
+    expected: Option<(&str, &[u8; 32])>,
+    method: &str,
+    digest: &[u8; 32],
+) -> bool {
+    match expected {
+        Some((expected_method, expected_digest)) => {
+            expected_method == method && expected_digest == digest
+        }
+        None => false,
+    }
+}
+
+// Rule — Live ingress verification must be younger than the original time budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(recent =>
+    ensures relay_ingress_age_rule(elapsed_nanos, limit_nanos, recent),
+))]
+pub fn relay_ingress_recent(elapsed_nanos: u128, limit_nanos: u128) -> bool {
+    elapsed_nanos < limit_nanos
+}
+
+// Rule — A peer claim with an observed expiry must be live and have no more than nine seconds left.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining =>
+    ensures relay_peer_remaining_rule(observed_nanos, remaining),
+))]
+pub fn relay_peer_remaining(observed_nanos: Option<u128>) -> Option<u64> {
+    match observed_nanos {
+        Some(nanos) if nanos > 0 && nanos <= 9_000_000_000 => Some(nanos as u64),
+        _ => None,
+    }
+}

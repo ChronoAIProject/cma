@@ -3,6 +3,7 @@ use super::{
     browser_session::live_login_matches, cookie_authorization, identity::VerifiedSubject,
     identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
+use crate::rules::{relay_ingress_recent, relay_target_matches};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use std::{sync::Arc, time::SystemTime};
@@ -50,14 +51,23 @@ impl BrowserRelayProof {
         self
     }
 
+    // formal: core — Compare the bound method and the observed URI digest using the target rule. | rules::relay_target_matches
     pub fn matches(&self, method: &Method, uri: &Uri) -> bool {
-        self.target.as_ref().is_some_and(|(expected, digest)| {
-            method == expected && *digest == Self::target_digest(uri)
-        })
+        relay_target_matches(
+            self.target
+                .as_ref()
+                .map(|(bound, digest)| (bound.as_str(), digest.as_bytes())),
+            method.as_str(),
+            Self::target_digest(uri).as_bytes(),
+        )
     }
 
+    // formal: core — Compare the elapsed monotonic observation with the original freshness budget. | rules::relay_ingress_recent
     pub(super) fn recent(&self) -> bool {
-        self.verified_at.elapsed() < cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT
+        relay_ingress_recent(
+            self.verified_at.elapsed().as_nanos(),
+            cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT.as_nanos(),
+        )
     }
 
     pub(super) async fn current_session(
@@ -300,6 +310,7 @@ async fn require_login(
         .map(|_| ())
 }
 
+// formal: core — Read the retained login and apply exact login identity and expiry. | rules::browser_login_identity_matches | rules::browser_expiry_is_live
 async fn login_expiry(
     auth: &AuthState,
     login: &SecretDigest,
@@ -309,11 +320,7 @@ async fn login_expiry(
         .browser_login(login)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .filter(|current| {
-            &current.id == login
-                && &current.subject == subject
-                && current.expires_at > SystemTime::now()
-        })
+        .filter(|current| live_login_matches(current, login, subject))
         .map(|current| current.expires_at)
         .ok_or(StatusCode::UNAUTHORIZED)
 }

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -181,3 +181,3 @@
+ pub open spec fn relay_ingress_age_rule(elapsed: u128, limit: u128, recent: bool) -> bool {
+-    !recent <==> limit <= elapsed
++    !recent ==> limit <= elapsed
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -284,3 +284,3 @@
+ pub fn relay_ingress_recent(elapsed_nanos: u128, limit_nanos: u128) -> bool {
+-    elapsed_nanos < limit_nanos
++    elapsed_nanos <= limit_nanos
+ }

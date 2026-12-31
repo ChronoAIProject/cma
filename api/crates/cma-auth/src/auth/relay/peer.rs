@@ -1,6 +1,7 @@
 //! Short-lived ingress attestation, authenticated by the Manager relay.
 use super::*;
 use crate::auth::RequestAuth;
+use crate::rules::relay_peer_remaining;
 use layer2_core::{Authorization, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -94,12 +95,14 @@ impl PeerBrowserClaim {
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let remaining = self
-            .expires_at
-            .duration_since(SystemTime::now())
-            .ok()
-            .filter(|remaining| !remaining.is_zero() && *remaining <= MAX_AGE)
-            .ok_or(StatusCode::UNAUTHORIZED)?;
+        let remaining = relay_peer_remaining(
+            self.expires_at
+                .duration_since(SystemTime::now())
+                .ok()
+                .map(|remaining| remaining.as_nanos()),
+        )
+        .map(Duration::from_nanos)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
         let deadline = Instant::now()
             .checked_add(remaining)
             .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -126,8 +129,13 @@ impl PeerBrowserClaim {
         Ok((resolved, receipt))
     }
 
+    // formal: core — Compare the request with the fixed peer GET method and retained target digest. | rules::relay_target_matches
     fn matches(&self, method: &Method, uri: &Uri) -> bool {
-        *method == Method::GET && BrowserRelayProof::target_digest(uri).as_bytes() == &self.target
+        relay_target_matches(
+            Some((Method::GET.as_str(), &self.target)),
+            method.as_str(),
+            BrowserRelayProof::target_digest(uri).as_bytes(),
+        )
     }
 
     async fn subject_custody(&self, auth: &AuthState) -> Result<SubjectAuthState, StatusCode> {

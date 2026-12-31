@@ -703,3 +703,6 @@ mod bot_key_owner;
 
 #[path = "boundary/local_key_name.rs"]
 mod local_key_name;
+
+#[path = "boundary/relay.rs"]
+mod relay;
