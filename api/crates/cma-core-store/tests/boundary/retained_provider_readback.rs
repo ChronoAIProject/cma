@@ -588,6 +588,44 @@ fn a_renewal_names_the_exact_successor_generation() {
 }
 
 #[test]
+fn a_credential_write_selects_the_exact_committed_renewal() {
+    use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+    use mongodb::bson::serialize_to_document;
+
+    let mut sandbox = super::legacy_receipts::sandbox("sbx-renewal");
+    sandbox.credential.key_generation = 7;
+    let condition = ReviveCredentialRenewal::custody_condition(&sandbox, 8).unwrap();
+    // The condition compares with exactly the document that the admission stores.
+    let stored =
+        serialize_to_document(&ReviveCredentialRenewal::for_next_generation(&sandbox).unwrap())
+            .unwrap();
+    assert_eq!(
+        condition,
+        doc! {
+            "owner": sandbox.owner.as_str(),
+            "record.credential": serialize_to_document(&sandbox.credential).unwrap(),
+            "$expr": {"$eq": ["$op_revive_credential_renewal", {"$literal": stored.clone()}]},
+        }
+    );
+    assert_eq!(
+        stored.keys().collect::<Vec<_>>(),
+        ["generation", "scope_sha256"]
+    );
+
+    // Another generation is another renewal.
+    assert_ne!(
+        ReviveCredentialRenewal::custody_condition(&sandbox, 9).unwrap(),
+        condition
+    );
+    let largest = i64::MAX as u64;
+    assert!(ReviveCredentialRenewal::custody_condition(&sandbox, largest).is_ok());
+    assert_eq!(
+        ReviveCredentialRenewal::custody_condition(&sandbox, largest + 1).unwrap_err(),
+        "credential generation exceeds the BSON integer range"
+    );
+}
+
+#[test]
 fn loss_rollback_evidence_needs_every_record_of_its_path() {
     use cma_core_store::retained_provider_readback::rules::{
         loss_rollback_evidence, LossRollbackEvidence, LossRollbackPath,

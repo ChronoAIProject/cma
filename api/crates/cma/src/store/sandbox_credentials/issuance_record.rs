@@ -11,6 +11,7 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_am_mongo_primitives::guarded::{
     transition_with_fence_where, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::Sandbox;
 use layer2_core::seconds_from_rfc3339;
@@ -25,7 +26,6 @@ use super::MongoSandboxCredentialStore;
 mod acceptance;
 mod create;
 mod rejected_mint;
-mod revive;
 mod transaction;
 use transaction::{run_admitted_issuance, AdmittedIssuanceBody};
 
@@ -142,7 +142,8 @@ impl MongoSandboxCredentialStore {
         {
             return Err(conflict());
         }
-        let condition = revive::revive_credential_condition(sandbox, generation)
+        let condition = ReviveCredentialRenewal::custody_condition(sandbox, generation)
+            .map_err(unavailable)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let phase = crate::store::work_schema::sandbox_phase_filter(
             "reviving",
@@ -365,7 +366,8 @@ impl MongoSandboxCredentialStore {
                     Some(ctx.lease.op_fence),
                     doc! { "$and": [
                         phase,
-                        revive::revive_credential_condition(sandbox, generation)?,
+                        ReviveCredentialRenewal::custody_condition(sandbox, generation)
+                            .map_err(unavailable)?,
                         doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } },
                     ] },
                 )
