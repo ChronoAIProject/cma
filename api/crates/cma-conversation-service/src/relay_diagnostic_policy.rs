@@ -1,4 +1,6 @@
-//! Status classification for relay recovery telemetry.
+//! Status and route classification for relay diagnostics.
+
+use crate::file_read::read_route;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -52,4 +54,31 @@ pub fn relay_diagnostic_target<T: Copy>(
         | DiagnosticSurface::Skills => None,
         _ => Some(surface),
     }
+}
+
+// Rule — Record only the exact public method and operation pairs for the existing diagnostic surfaces.
+#[cfg_attr(verus_keep_ghost, verus_spec(surface => ensures public_diagnostic_surface_rule(method, operation, &surface)))]
+pub fn public_diagnostic_surface<T>(
+    method: &str,
+    operation: Option<&str>,
+) -> Option<DiagnosticSurface<T>> {
+    let Some(suffix) = operation else {
+        return None;
+    };
+    if method == "GET" && suffix == "environment" {
+        return Some(DiagnosticSurface::Environment);
+    }
+    if (method == "GET" || method == "HEAD") && suffix == "skills" {
+        return Some(DiagnosticSurface::Skills);
+    }
+    if method == "PATCH" && suffix == "settings" {
+        return Some(DiagnosticSurface::Settings);
+    }
+    if method == "POST" && suffix == "files" {
+        return Some(DiagnosticSurface::FileWrite);
+    }
+    if read_route(method, operation) {
+        return Some(DiagnosticSurface::FileRead);
+    }
+    None
 }

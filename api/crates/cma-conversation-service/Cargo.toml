@@ -55,6 +55,7 @@ items = [
     "relay_diagnostic_policy::DiagnosticSurface",
     "relay_diagnostic_policy::DiagnosticSurface::PeerLive::0",
     "relay_diagnostic_policy::relay_diagnostic_target",
+    "relay_diagnostic_policy::public_diagnostic_surface",
     "relay_diagnostic_policy::DiagnosticSurface::Environment",
     "relay_diagnostic_policy::DiagnosticSurface::Skills",
     "relay_diagnostic_policy::DiagnosticSurface::Settings",

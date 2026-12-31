@@ -1,5 +1,5 @@
 use cma_conversation_service::relay_diagnostic_policy::{
-    relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
 };
 
 #[test]
@@ -31,4 +31,31 @@ fn records_the_exact_surface_and_only_503_for_three_surfaces() {
         assert_eq!(relay_diagnostic_target(surface, 429), Some(surface));
         assert_eq!(relay_diagnostic_target(surface, 503), Some(surface));
     }
+}
+
+#[test]
+fn uses_only_the_public_methods_and_exact_operations() {
+    use DiagnosticSurface::*;
+
+    for (method, operation, surface) in [
+        ("GET", "environment", Some(Environment)),
+        ("HEAD", "environment", None),
+        ("GET", "skills", Some(Skills)),
+        ("HEAD", "skills", Some(Skills)),
+        ("POST", "skills", None),
+        ("PATCH", "settings", Some(Settings)),
+        ("GET", "settings", None),
+        ("POST", "files", Some(FileWrite)),
+        ("GET", "files", None),
+        ("HEAD", "files/content", Some(FileRead)),
+        ("GET", "files/tree", Some(FileRead)),
+        ("GET", "files/download", Some(FileRead)),
+        ("GET", "files/tree/extra", None),
+    ] {
+        assert_eq!(
+            public_diagnostic_surface::<()>(method, Some(operation)),
+            surface
+        );
+    }
+    assert_eq!(public_diagnostic_surface::<()>("GET", None), None);
 }

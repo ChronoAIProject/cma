@@ -247,15 +247,14 @@ impl RelayDiagnostic {
         {
             Surface::PeerControl
         } else {
-            let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
-            match (method, suffix) {
-                (&Method::GET, "environment") => Surface::Environment,
-                (&Method::GET | &Method::HEAD, "skills") => Surface::Skills,
-                (&Method::PATCH, "settings") => Surface::Settings,
-                (&Method::POST, "files") => Surface::FileWrite,
-                _ if super::file_read::eligible(path, method) => Surface::FileRead,
-                _ => return None,
-            }
+            let operation = path
+                .strip_prefix("/api/v1/agents/")
+                .and_then(|rest| rest.split_once('/'))
+                .map(|(_, suffix)| suffix);
+            cma_conversation_service::relay_diagnostic_policy::public_diagnostic_surface(
+                method.as_str(),
+                operation,
+            )?
         };
         Some(Self {
             surface,

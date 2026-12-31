@@ -1,5 +1,5 @@
 use cma_conversation_service::relay_diagnostic_policy::{
-    relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
 };
 use vstd::prelude::*;
 
@@ -30,6 +30,14 @@ pub fn check_relay_diagnostic_target(id: u64, status: u16) {
     let skills = relay_diagnostic_target::<u64>(DiagnosticSurface::Skills, status);
     assert((settings is Some) <==> status == 503);
     assert((skills is Some) <==> status == 503);
+}
+
+
+pub fn check_public_diagnostic_surface() {
+    proof { reveal_strlit("GET"); reveal_strlit("HEAD"); reveal_strlit("environment"); }
+    let environment = public_diagnostic_surface::<u64>("GET", Some("environment"));
+    let missing = public_diagnostic_surface::<u64>("HEAD", Some("environment"));
+    assert(environment == Some(DiagnosticSurface::Environment) && missing is None); // checks public_diagnostic_surface_rule with check_public_diagnostic_surface in relay_diagnostic_policy::uses_only_the_public_methods_and_exact_operations
 }
 
 }
