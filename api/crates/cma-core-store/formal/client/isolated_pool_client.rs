@@ -1,9 +1,22 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    checkout_plan, handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
+    checkout_plan, handoff_retired_client, initial_pool_state, prebuild_epoch, retired_queue_plan,
+    retirement_access, rotation_plan,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn prebuild_is_only_epoch_one_and_requires_a_runtime() {
+    let available = prebuild_epoch(true);
+    let unavailable = prebuild_epoch(false);
+    assert(available == Some(1u64) && unavailable is None); // checks prebuild_epoch_rule with prebuild_is_only_epoch_one_and_requires_a_runtime in isolated_pool_initial_state_follows_runtime_and_factory
+}
+
+pub fn preserve_the_original_prebuild_and_seed_exactly_one_successor(client: u64) {
+    let ready = initial_pool_state(Some(client));
+    let missing = initial_pool_state(None::<u64>);
+    assert(ready.current == Some(client) && ready.next_epoch == 2 && missing.current is None && missing.next_epoch == 1); // checks initial_pool_state_rule with preserve_the_original_prebuild_and_seed_exactly_one_successor in isolated_pool_initial_state_follows_runtime_and_factory
+}
 
 pub fn fallback_never_marks_an_epoch() {
     let unowned = retirement_access(false);

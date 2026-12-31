@@ -1,4 +1,4 @@
-//! Decide which isolated driver epoch can be retired and how to queue it.
+//! Decide how to initialize, rotate and retire isolated driver epochs.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -16,6 +16,30 @@ pub enum RetirementAccess {
 pub struct EpochRotation {
     pub replacement: u64,
     pub next: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PoolState<T> {
+    pub current: Option<T>,
+    pub next_epoch: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(epoch => ensures prebuild_epoch_rule(runtime_available, epoch)))]
+pub fn prebuild_epoch(runtime_available: bool) -> Option<u64> {
+    if runtime_available {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(state => ensures initial_pool_state_rule(prebuilt, state)))]
+pub fn initial_pool_state<T>(prebuilt: Option<T>) -> PoolState<T> {
+    let next_epoch = if prebuilt.is_some() { 2 } else { 1 };
+    PoolState {
+        current: prebuilt,
+        next_epoch,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures isolated_checkout_rule(current, next, plan)))]

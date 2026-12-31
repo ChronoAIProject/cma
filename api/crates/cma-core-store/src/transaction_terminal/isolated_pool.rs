@@ -15,8 +15,8 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    checkout_plan, handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
-    RetirementAccess,
+    checkout_plan, handoff_retired_client, initial_pool_state, prebuild_epoch, retired_queue_plan,
+    retirement_access, rotation_plan, PoolState, RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -356,55 +356,41 @@ impl Drop for IsolatedClientEpoch {
     }
 }
 
-struct PoolState {
-    current: Option<Arc<IsolatedClientEpoch>>,
-    next_epoch: u64,
-}
-
 pub struct IsolatedClientPool {
     source: ClientSource,
-    state: Mutex<PoolState>,
+    state: Mutex<PoolState<Arc<IsolatedClientEpoch>>>,
     reaper: Arc<RetiredClientReaper>,
     rotations: AtomicUsize,
 }
 
 impl IsolatedClientPool {
+    // formal: core — Prebuild only under a runtime and preserve the exact initial epoch state. | MongoDB client and Tokio runtime | Apply the prebuild decision to runtime availability and install only the original successfully built client. | transaction_terminal::isolated_pool_rules::initial_pool_state
     pub fn from_options(options: ClientOptions) -> Self {
         let factory: ClientFactory = Arc::new(move || Client::with_options(options.clone()));
         let reaper = Arc::new(RetiredClientReaper::default());
-        let (current, next_epoch) = if tokio::runtime::Handle::try_current().is_ok() {
-            match factory() {
-                Ok(client) => (
-                    Some(Arc::new(IsolatedClientEpoch::isolated(
-                        1,
-                        client,
-                        Arc::clone(&reaper),
-                    ))),
-                    2,
-                ),
-                Err(_) => (None, 1),
-            }
-        } else {
-            (None, 1)
-        };
+        let epoch = prebuild_epoch(tokio::runtime::Handle::try_current().is_ok());
+        let current = epoch.and_then(|epoch| {
+            factory().ok().map(|client| {
+                Arc::new(IsolatedClientEpoch::isolated(
+                    epoch,
+                    client,
+                    Arc::clone(&reaper),
+                ))
+            })
+        });
         Self {
             source: ClientSource::Isolated(factory),
-            state: Mutex::new(PoolState {
-                current,
-                next_epoch,
-            }),
+            state: Mutex::new(initial_pool_state(current)),
             reaper,
             rotations: AtomicUsize::new(0),
         }
     }
 
+    // formal: core — Retain the supplied fallback client and leave its first epoch for checkout. | MongoDB client | Store the original borrowed client and seed its empty state through the same rule. | transaction_terminal::isolated_pool_rules::initial_pool_state
     pub fn fallback(client: Client) -> Self {
         Self {
             source: ClientSource::Fallback(client),
-            state: Mutex::new(PoolState {
-                current: None,
-                next_epoch: 1,
-            }),
+            state: Mutex::new(initial_pool_state(None)),
             reaper: Arc::new(RetiredClientReaper::default()),
             rotations: AtomicUsize::new(0),
         }

@@ -927,3 +927,45 @@ fn isolated_checkout_uses_the_current_epoch_or_exact_successor() {
         assert_eq!(plan.next, successor);
     }
 }
+
+#[tokio::test]
+async fn isolated_pool_initial_state_follows_runtime_and_factory() {
+    use cma_core_store::transaction_terminal::isolated_pool::IsolatedClientPool;
+    use mongodb::{error::ErrorKind, options::ClientOptions, Client};
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let ready = IsolatedClientPool::from_options(options.clone());
+    assert_eq!(ready.current_epoch(), Some(1));
+    let first = ready.checkout().unwrap();
+    assert!(first.owns_client());
+    assert_eq!(first.epoch(), 1);
+    assert!(ready.retire_epoch(&first));
+    assert_eq!(ready.current_epoch(), Some(2));
+
+    let outside_options = options.clone();
+    let deferred = std::thread::spawn(move || IsolatedClientPool::from_options(outside_options))
+        .join()
+        .unwrap();
+    assert!(deferred.uses_isolated_clients());
+    assert_eq!(deferred.current_epoch(), None);
+    assert_eq!(deferred.checkout().unwrap().epoch(), 1);
+
+    let mut invalid = options.clone();
+    invalid.max_pool_size = Some(0);
+    let refused = IsolatedClientPool::from_options(invalid);
+    assert!(refused.uses_isolated_clients());
+    assert_eq!(refused.current_epoch(), None);
+    let error = refused.checkout().err().unwrap();
+    assert!(
+        matches!(*error.kind, ErrorKind::InvalidArgument { ref message, .. }
+            if message == "cannot specify maxPoolSize=0")
+    );
+    assert_eq!(refused.current_epoch(), None);
+
+    let borrowed = IsolatedClientPool::fallback(Client::with_options(options).unwrap());
+    assert!(!borrowed.uses_isolated_clients());
+    assert_eq!(borrowed.current_epoch(), None);
+    let first = borrowed.checkout().unwrap();
+    assert!(!first.owns_client());
+    assert_eq!(first.epoch(), 1);
+}

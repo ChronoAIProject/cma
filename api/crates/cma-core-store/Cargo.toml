@@ -774,6 +774,12 @@ items = [
     "transaction_terminal::isolated_pool_rules::EpochRotation",
     "transaction_terminal::isolated_pool_rules::EpochRotation::replacement",
     "transaction_terminal::isolated_pool_rules::EpochRotation::next",
+    "transaction_terminal::isolated_pool_rules::PoolState",
+    "transaction_terminal::isolated_pool_rules::PoolState::current",
+    "transaction_terminal::isolated_pool_rules::PoolState::next_epoch",
+    "transaction_terminal::isolated_pool_rules::initial_pool_state",
+    "transaction_terminal::isolated_pool_rules::prebuild_epoch",
+
     "transaction_terminal::isolated_pool_rules::checkout_plan",
     "transaction_terminal::isolated_pool_rules::RetiredQueuePlan",
     "transaction_terminal::isolated_pool_rules::RetiredQueuePlan::evict_oldest",
