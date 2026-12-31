@@ -1,0 +1,5 @@
+--- a/src/receipt_position_spec.rs
++++ b/src/receipt_position_spec.rs
+@@ -31,1 +31,1 @@
+-    supported <==> generation is Some && (current || (recorded < generation->Some_0 && after_seq <= last_seq))
++    supported ==> generation is Some && (current || (recorded < generation->Some_0 && after_seq <= last_seq))

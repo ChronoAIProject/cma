@@ -1,0 +1,5 @@
+--- a/src/command_evidence_spec.rs
++++ b/src/command_evidence_spec.rs
+@@ -4,1 +4,1 @@
+-    next <==> !sealed && same_agent && dated && sequence == cursor + 1
++    next ==> !sealed && same_agent && dated && sequence == cursor + 1

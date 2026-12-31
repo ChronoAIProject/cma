@@ -1,0 +1,5 @@
+--- a/src/command_evidence.rs
++++ b/src/command_evidence.rs
+@@ -143,1 +143,1 @@
+-        Some(end) => is_delivery && same_time && sequence < end && end - sequence == 1,
++        Some(end) => same_time && sequence < end && end - sequence == 1,

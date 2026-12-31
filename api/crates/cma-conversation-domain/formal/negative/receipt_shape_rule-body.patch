@@ -1,0 +1,5 @@
+--- a/src/receipt_position.rs
++++ b/src/receipt_position.rs
+@@ -33,1 +33,1 @@
+-    if conversation.as_bytes().len() > 4096 || cursor == 0 || bytes.len() != 64 {
++    if conversation.as_bytes().len() > 4096 || bytes.len() != 64 {

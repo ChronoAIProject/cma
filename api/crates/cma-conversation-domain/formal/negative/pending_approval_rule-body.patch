@@ -1,0 +1,5 @@
+--- a/src/command_evidence.rs
++++ b/src/command_evidence.rs
+@@ -127,1 +127,1 @@
+-        (None, Some(last)) => requested && facts.turn < sequence && sequence <= last,
++        (None, Some(last)) => requested && facts.turn < sequence,

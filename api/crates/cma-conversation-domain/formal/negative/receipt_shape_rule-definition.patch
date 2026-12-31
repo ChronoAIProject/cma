@@ -1,0 +1,5 @@
+--- a/src/receipt_position_spec.rs
++++ b/src/receipt_position_spec.rs
+@@ -11,1 +11,1 @@
+-    valid <==> cursor > 0 && conversation.spec_bytes().len() <= 4096 && digits.len() == 64
++    valid ==> cursor > 0 && conversation.spec_bytes().len() <= 4096 && digits.len() == 64

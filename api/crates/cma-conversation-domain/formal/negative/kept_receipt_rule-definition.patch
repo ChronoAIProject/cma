@@ -1,0 +1,5 @@
+--- a/src/receipt_position_spec.rs
++++ b/src/receipt_position_spec.rs
+@@ -35,1 +35,1 @@
+-    kept <==> recorded is Some && (arriving is Some ==> late_terminal && arriving->Some_0 < recorded->Some_0)
++    kept ==> recorded is Some && (arriving is Some ==> late_terminal && arriving->Some_0 < recorded->Some_0)

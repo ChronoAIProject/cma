@@ -1,0 +1,5 @@
+--- a/src/command_evidence.rs
++++ b/src/command_evidence.rs
+@@ -69,1 +69,1 @@
+-    if !ordinary || turn <= operation || turn - operation != 1 {
++    if turn <= operation || turn - operation != 1 {

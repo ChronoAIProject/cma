@@ -1,0 +1,5 @@
+--- a/src/receipt_position.rs
++++ b/src/receipt_position.rs
+@@ -108,1 +108,1 @@
+-        (Some(arriving), Some(recorded)) => late_terminal && arriving < recorded,
++        (Some(arriving), Some(recorded)) => late_terminal && arriving <= recorded,

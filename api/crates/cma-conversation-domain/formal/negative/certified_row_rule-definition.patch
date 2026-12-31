@@ -1,0 +1,5 @@
+--- a/src/command_evidence_spec.rs
++++ b/src/command_evidence_spec.rs
+@@ -43,1 +43,1 @@
+-    valid <==> same_agent && dated && 1 <= sequence <= through
++    valid ==> same_agent && dated && 1 <= sequence <= through

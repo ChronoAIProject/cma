@@ -1,0 +1,5 @@
+--- a/src/receipt_position.rs
++++ b/src/receipt_position.rs
+@@ -65,1 +65,1 @@
+-            } else if cursor - recorded.cursor == 1 {
++            } else if cursor - recorded.cursor <= 2 {

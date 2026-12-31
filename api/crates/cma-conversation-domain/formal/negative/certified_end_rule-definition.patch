@@ -1,0 +1,5 @@
+--- a/src/command_evidence_spec.rs
++++ b/src/command_evidence_spec.rs
+@@ -58,1 +58,1 @@
+-    matched <==> (row is None && outcome is Active) || (same_time && ended)
++    matched ==> (row is None && outcome is Active) || (same_time && ended)

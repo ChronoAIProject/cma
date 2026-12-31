@@ -1,0 +1,5 @@
+--- a/src/command_evidence_spec.rs
++++ b/src/command_evidence_spec.rs
+@@ -28,1 +28,1 @@
+-    closes <==> ended && !pending && rows.message && rows.terminal is None
++    closes ==> ended && !pending && rows.message && rows.terminal is None
