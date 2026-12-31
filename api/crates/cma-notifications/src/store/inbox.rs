@@ -23,8 +23,8 @@ use crate::{
     inbox::{
         automatic_inbox_id_allowed, falls_after, inbox_unread, plan_inbox_item,
         plan_inbox_page_snapshot, plan_inbox_read_all, plan_inbox_read_all_write,
-        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSnapshot,
-        InboxSubject, NoticeCommitOrder,
+        plan_inbox_selection, InboxItem, InboxPositions, InboxSnapshot, InboxSubject,
+        NoticeCommitOrder,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
@@ -107,11 +107,19 @@ impl MongoInbox {
             let selection =
                 plan_inbox_selection(owner, observed_registration(&registration), now, None)
                     .ok_or(SendError::Invalid)?;
-            let mut administrator = selection_filter(selection);
-            administrator.insert(
-                "position",
-                doc! { "$gt": 0_i64, "$lte": boundary.administrator as i64 },
-            );
+            let mut audiences =
+                vec![doc! { "audience.kind": "direct", "audience.value": selection.subject }];
+            if let Some(first_seen) = selection.broadcast_since {
+                audiences.push(
+                    doc! { "audience.kind": "broadcast", "audience.value": { "$gte": first_seen } },
+                );
+            }
+            let administrator = doc! {
+                "$or": audiences,
+                "withdrawn": false,
+                "expires_at": { "$gt": DateTime::from_millis(selection.now) },
+                "position": { "$gt": 0_i64, "$lte": boundary.administrator as i64 },
+            };
             let personal = doc! {
                 "recipient": selection.subject,
                 "personal_number": { "$gt": 0_i64, "$lte": boundary.personal as i64 },
@@ -701,18 +709,6 @@ fn observed_registration(value: &Option<(String, i64)>) -> Option<Registration<'
         subject,
         first_seen_at: *first_seen_at,
     })
-}
-
-// formal: core — Encode the exact authenticated audience branches and logical expiry in the query. | inbox::plan_inbox_selection
-fn selection_filter(selection: InboxSelection<'_>) -> Document {
-    let mut audience =
-        vec![doc! { "audience.kind": "direct", "audience.value": selection.subject }];
-    if let Some(first_seen) = selection.broadcast_since {
-        audience
-            .push(doc! { "audience.kind": "broadcast", "audience.value": { "$gte": first_seen } });
-    }
-    doc! { "$or": audience, "withdrawn": false, "expires_at": { "$gt": DateTime::from_millis(selection.now) },
-    "position": { "$gt": 0_i64 } }
 }
 
 // formal: core — Derive read state from the retained position and its exact sparse mark. | inbox::inbox_unread
