@@ -1,4 +1,28 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::{
+    encode_utf8, encode_utf8_valid_utf8, is_char_boundary_iff_not_is_continuation_byte,
+    is_char_boundary_start_end_of_seq,
+};
+
 verus! {
+
+pub open spec fn detail_character_boundary(bytes: Seq<u8>, index: int) -> bool {
+    index == 0 || index == bytes.len() || (0 < index < bytes.len() && !(128 <= bytes[index] < 192))
+}
+
+pub open spec fn operation_failure_detail_rule(detail: &str, result: String) -> bool {
+    let original = detail.spec_bytes();
+    let prefix = encode_utf8(result@);
+    if original.len() <= 4096 {
+        prefix == original
+    } else {
+        &&& prefix.len() <= 4096
+        &&& prefix == original.take(prefix.len() as int)
+        &&& detail_character_boundary(original, prefix.len() as int)
+        &&& forall|index: int| prefix.len() < index <= 4096
+            ==> 128 <= #[trigger] original[index] < 192
+    }
+}
 
 pub open spec fn reconnect_after_dispatch_rule(completion: DispatchCompletion, result: bool) -> bool {
     result <==> !(completion is Complete || completion is Failed)

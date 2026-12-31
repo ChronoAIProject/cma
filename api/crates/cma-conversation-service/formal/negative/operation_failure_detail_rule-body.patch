@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -36,3 +36,3 @@
+     }
+-    detail.split_at(end).0.to_owned()
++    detail.split_at(0).0.to_owned()
+ }

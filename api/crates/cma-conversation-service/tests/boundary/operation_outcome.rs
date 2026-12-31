@@ -1,6 +1,21 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn failure_detail_stops_at_the_last_complete_character() {
+    assert_eq!(operation_failure_detail(""), "");
+    assert_eq!(operation_failure_detail(" failed "), " failed ");
+
+    let exact = format!("{}é", "a".repeat(4094));
+    let longer = format!("{exact}!");
+    assert_eq!(operation_failure_detail(&exact), exact);
+    assert_eq!(operation_failure_detail(&longer), exact);
+
+    let prefix = "a".repeat(4095);
+    let split_character = format!("{prefix}🦀");
+    assert_eq!(operation_failure_detail(&split_character), prefix);
+}
+
+#[test]
 fn writer_reply_preserves_rejection_and_deferral() {
     for input in [WriterInput::Configure, WriterInput::RefreshContext] {
         assert!(matches!(

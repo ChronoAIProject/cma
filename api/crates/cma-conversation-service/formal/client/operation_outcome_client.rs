@@ -1,7 +1,27 @@
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 use cma_conversation_service::operation_outcome::rules::*;
 
 verus! {
+
+pub fn check_operation_failure_detail(detail: &str) {
+    proof {
+        reveal_strlit("failed");
+        assert(encode_utf8("failed"@).len() == 6) by (compute);
+    }
+    let short = operation_failure_detail("failed");
+    assert(encode_utf8(short@) == "failed".spec_bytes());
+
+    let observed = operation_failure_detail(detail);
+    let ghost actual = encode_utf8(observed@);
+    let ghost bytes = detail.spec_bytes();
+    assert(actual.len() <= 4096 && actual.len() <= bytes.len());
+    assert(bytes.take(bytes.len() as int) =~= bytes);
+    assert(actual == bytes.take(actual.len() as int));
+    assert(bytes.len() <= 4096 ==> actual == bytes);
+    assert(bytes.len() > 4096 && !(128 <= bytes[4096] < 192) ==> actual.len() == 4096); // checks operation_failure_detail_rule with operation_outcome_client::check_operation_failure_detail in operation_outcome::failure_detail_stops_at_the_last_complete_character
+}
 
 pub fn check_reconnect_after_dispatch(completion: DispatchCompletion) {
     let ambiguous = reconnect_after_dispatch(DispatchCompletion::DeliveryAmbiguous);

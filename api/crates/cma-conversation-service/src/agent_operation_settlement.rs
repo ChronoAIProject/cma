@@ -7,10 +7,11 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    classify_adapter_reply, dispatch_writer, durable_outcome, reconnect_after_dispatch,
-    runtime_refusal, settlement_effect, settlement_plan, AdapterReply, DispatchCompletion,
-    DispatchWriter, Outcome, Rollback, RuntimeRefusal, SendClassification, SendDetail,
-    SettledFailure, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply, WriterInput,
+    classify_adapter_reply, dispatch_writer, durable_outcome, operation_failure_detail,
+    reconnect_after_dispatch, runtime_refusal, settlement_effect, settlement_plan, AdapterReply,
+    DispatchCompletion, DispatchWriter, Outcome, Rollback, RuntimeRefusal, SendClassification,
+    SendDetail, SettledFailure, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply,
+    WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
@@ -218,7 +219,7 @@ impl AgentOperationService {
         classification: SendClassification<String>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         let plan = settlement_plan(&classification);
-        let detail = plan.detail.map(|detail| bounded_detail(detail));
+        let detail = plan.detail.map(String::as_str).map(operation_failure_detail);
         let reply = plan.reply;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = AgentStore::get_agent(self.store.as_ref(), &prepared.target.agent_id)
@@ -498,26 +499,14 @@ fn receipt(agent: Agent, operation_sequence: u64) -> AgentOperationReceipt {
     }
 }
 
+// formal: core — Bound the original detail before constructing the existing failure record. | operation_outcome::rules::operation_failure_detail
 fn operation_failure(
     code: &str,
     detail: &str,
     at: &str,
 ) -> Result<AgentOperationFailure, AgentOperationError> {
-    AgentOperationFailure::new(code, bounded_detail(detail), at)
+    AgentOperationFailure::new(code, operation_failure_detail(detail), at)
         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))
-}
-
-fn bounded_detail(value: &str) -> String {
-    let mut value = value.to_owned();
-    if value.len() <= 4 * 1024 {
-        return value;
-    }
-    let mut end = 4 * 1024;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value.truncate(end);
-    value
 }
 
 fn outcome_store_error(error: super::store::SandboxStoreError) -> AgentOperationError {

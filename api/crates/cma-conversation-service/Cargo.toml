@@ -284,6 +284,7 @@ items = [
     "operation_outcome",
     "operation_outcome::rules",
     "operation_outcome::rules::dispatch_writer",
+    "operation_outcome::rules::operation_failure_detail",
     "operation_outcome::rules::settlement_effect",
     "operation_outcome::rules::classify_adapter_reply",
     "operation_outcome::rules::reconnect_after_dispatch",

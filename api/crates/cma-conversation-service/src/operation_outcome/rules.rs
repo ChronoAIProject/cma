@@ -8,6 +8,36 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
+
+// Rule — Retain the longest UTF-8 prefix of the original detail within 4096 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_failure_detail_rule(detail, result)))]
+pub fn operation_failure_detail(detail: &str) -> String {
+    let bytes = detail.as_bytes();
+    if bytes.len() <= MAX_FAILURE_DETAIL_BYTES {
+        return detail.to_owned();
+    }
+    let mut end = MAX_FAILURE_DETAIL_BYTES;
+    // On UTF-8 input, each 0x80..0xc0 byte lies inside a character.
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant end <= MAX_FAILURE_DETAIL_BYTES < bytes.len(),
+            forall|index: int| end < index <= MAX_FAILURE_DETAIL_BYTES
+                ==> 128 <= #[trigger] bytes@[index] < 192,
+        decreases end,
+    ))]
+    while end > 0 && (128..192).contains(&bytes[end]) {
+        end -= 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        encode_utf8_valid_utf8(detail@);
+        is_char_boundary_start_end_of_seq(bytes@);
+        is_char_boundary_iff_not_is_continuation_byte(bytes@, end as int);
+    }
+    detail.split_at(end).0.to_owned()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DispatchCompletion {
     Complete,

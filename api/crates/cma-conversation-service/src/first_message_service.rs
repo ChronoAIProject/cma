@@ -2,6 +2,7 @@ use crate::first_message::rules::{
     first_message_route, first_message_sequence, first_message_worker, recovery_owner, recovery_turn,
     Dispatch, DispatchPlan, Lease, RecoveryTurn, SequencePlan, Worker,
 };
+use crate::operation_outcome::rules::operation_failure_detail;
 
 fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
     Worker {
@@ -389,25 +390,13 @@ pub(super) fn first_message_log(record: &FirstMessageRecord) -> AgentLogKind {
     }
 }
 
+// formal: core — Bound the original detail before constructing the existing first-message failure record. | operation_outcome::rules::operation_failure_detail
 pub(super) fn first_message_failure(
     code: &str,
     detail: &str,
     retryable: bool,
     at: &str,
 ) -> Result<FirstMessageFailure, AgentOperationError> {
-    FirstMessageFailure::new(code, bounded_detail(detail), retryable, at)
+    FirstMessageFailure::new(code, operation_failure_detail(detail), retryable, at)
         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))
-}
-
-fn bounded_detail(value: &str) -> String {
-    let mut value = value.to_owned();
-    if value.len() <= 4 * 1024 {
-        return value;
-    }
-    let mut end = 4 * 1024;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value.truncate(end);
-    value
 }
