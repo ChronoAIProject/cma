@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -126,3 +126,3 @@
+ pub fn binding_key_deadline() -> (u64, &'static str) {
+-    (900, "worker key classification deadline exceeded")
++    (750, "worker key classification deadline exceeded")
+ }

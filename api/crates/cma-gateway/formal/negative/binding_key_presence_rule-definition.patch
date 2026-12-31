@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn binding_key_presence_rule(hash: &str, query: BindingKeyPresence) -> bool {
+-    query.or@ == "$or"@ && query.current.0@ == "record.key_sha256"@
++    query.current.0@ == "record.key_sha256"@
+         && query.history.0@ == "key_history"@ && query.current.1@ == hash@

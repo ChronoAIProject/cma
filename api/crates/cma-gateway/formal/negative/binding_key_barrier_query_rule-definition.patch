@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -53,3 +53,3 @@
+         && (read is Current && query.key.0@ == "record.key_sha256"@
+-            || read is History && query.key.0@ == "key_history"@)
++            || read is History)
+         && query.key.1@ == hash@ && query.projection.0@ == "_id"@ && query.projection.1 == 1

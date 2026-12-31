@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -113,3 +113,3 @@
+         BindingKeyRead::Current => "record.key_sha256",
+-        BindingKeyRead::History => "key_history",
++        BindingKeyRead::History => "record.key_sha256",
+     };

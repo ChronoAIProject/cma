@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -44,3 +44,3 @@
+     query.current.0@ == "record.key_sha256"@ && query.current.1@ == hash@
+-        && query.state.0@ == "record.state.status"@ && query.state.1@ == "$ne"@
++        && query.state.0@ == "record.state.status"@
+         && query.state.2@ == "retired"@

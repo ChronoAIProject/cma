@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -87,3 +87,3 @@
+         current: ("record.key_sha256", hash),
+-        state: ("record.state.status", "$ne", "retired"),
++        state: ("record.state.status", "$eq", "retired"),
+     }

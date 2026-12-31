@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn binding_key_deadline_rule(timeout: (u64, &str)) -> bool {
+-    timeout.0 == 900 && timeout.1@ == "worker key classification deadline exceeded"@
++    timeout.1@ == "worker key classification deadline exceeded"@
+ }

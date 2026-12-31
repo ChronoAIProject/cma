@@ -54,4 +54,42 @@ pub fn check_binding_conflict(duplicate: bool, transient: bool) {
     assert(actual == (duplicate || transient) && !ordinary && duplicate_only && transient_only); // checks binding_conflict_rule with binding_key_cases::check_binding_conflict in binding_documents::binding_key_barriers_require_exact_evidence
 }
 
+pub fn check_binding_key_presence(hash: &str) {
+    let query = binding_key_presence(hash);
+    assert( // checks binding_key_presence_rule with binding_key_cases::check_binding_key_presence in binding_documents::binding_key_barriers_require_exact_evidence
+        query.or@ == "$or"@ && query.current.0@ == "record.key_sha256"@
+            && query.history.0@ == "key_history"@ && query.current.1@ == hash@
+            && query.history.1@ == hash@
+    );
+}
+
+pub fn check_live_binding_key(hash: &str) {
+    let query = live_binding_key(hash);
+    assert( // checks live_binding_key_rule with binding_key_cases::check_live_binding_key in binding_documents::binding_key_barriers_require_exact_evidence
+        query.current.0@ == "record.key_sha256"@ && query.current.1@ == hash@
+            && query.state.0@ == "record.state.status"@ && query.state.1@ == "$ne"@
+            && query.state.2@ == "retired"@
+    );
+}
+
+pub fn check_binding_key_barrier_query(hash: &str) {
+    let barrier = binding_key_barrier_query(BindingKeyRead::Current, hash);
+    let history = binding_key_barrier_query(BindingKeyRead::History, hash);
+    assert( // checks binding_key_barrier_query_rule with binding_key_cases::check_binding_key_barrier_query in binding_documents::binding_key_barriers_require_exact_evidence
+        barrier.read is Current && history.read is History
+            && barrier.key.0@ == "record.key_sha256"@ && history.key.0@ == "key_history"@
+            && barrier.key.1@ == hash@ && history.key.1@ == hash@
+            && barrier.projection.0@ == "_id"@ && history.projection.0@ == "_id"@
+            && barrier.projection.1 == 1 && history.projection.1 == 1
+            && barrier.max_time_ms == 750 && history.max_time_ms == 750
+    );
+}
+
+pub fn check_binding_key_deadline() {
+    let timeout = binding_key_deadline();
+    assert( // checks binding_key_deadline_rule with binding_key_cases::check_binding_key_deadline in binding_documents::binding_key_barriers_require_exact_evidence
+        timeout.0 == 900 && timeout.1@ == "worker key classification deadline exceeded"@
+    );
+}
+
 }
