@@ -5,7 +5,7 @@ use super::{
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use futures_util::TryStreamExt;
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
 use super::marketplace_support::{
@@ -62,36 +62,40 @@ fn cursor_filter(cursor: &MarketplaceCursor) -> Bson {
     })
 }
 
+/// Encode the Profile predicates for the Marketplace list's MongoDB cursor.
+// formal: core — Encode the proved listing fields and the complete observed hold roster. | rules::marketplace_list_visibility
+pub fn marketplace_list_filter(schema: i64, held: &[String], text: Option<&str>) -> Document {
+    let plan = crate::rules::marketplace_list_visibility(schema, held, text.map(str::trim));
+    let mut filter = doc! {
+        "document_schema_version": plan.schema,
+        "visibility": plan.visibility,
+        "record.internal": { "$ne": plan.internal },
+        "retired_at": Bson::Null,
+        "last_revision": { "$gt": plan.published_after },
+        "latest_published_at": { "$type": plan.published_at_type },
+    };
+    if let Some(held) = plan.excluded_holds {
+        filter.insert("_id", doc! { "$nin": held });
+    }
+    if let Some(text) = plan.search {
+        filter.insert("$text", doc! { "$search": text });
+    }
+    filter
+}
+
+// formal: core — Apply the exact public and hold filters before the cursor query and original row projections. | rules::marketplace_list_visibility
 async fn query_collection<B: MarketplaceReadBackend>(
     store: &B,
     target: ProfileCollections<'_>,
     query: &MarketplaceQuery,
     cursor: Option<&MarketplaceCursor>,
 ) -> Result<Vec<MarketplaceSummary>, MarketplaceError> {
-    let mut filter = doc! {
-        "document_schema_version": B::SCHEMA_VERSION,
-        "visibility": "public",
-        "record.internal": { "$ne": true },
-        "retired_at": Bson::Null,
-        "last_revision": { "$gt": 0_i64 },
-        "latest_published_at": { "$type": "string" },
-    };
     let held = store
         .held_default_profiles()
         .read()
         .expect("default Profile holds")
         .clone();
-    if !held.is_empty() {
-        filter.insert("_id", doc! {"$nin": held});
-    }
-    if let Some(text) = query
-        .text
-        .as_deref()
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
-        filter.insert("$text", doc! { "$search": text });
-    }
+    let mut filter = marketplace_list_filter(B::SCHEMA_VERSION, &held, query.text.as_deref());
     if let Some(cursor) = cursor {
         filter.insert("$and", [cursor_filter(cursor)]);
     }

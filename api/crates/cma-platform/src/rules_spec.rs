@@ -1674,4 +1674,24 @@ pub open spec fn marketplace_list_collections_rule(
     }
 }
 
+pub open spec fn marketplace_list_visibility_rule<T>(
+    schema: i64, held: &[T], search: Option<&str>, plan: &MarketplaceListVisibility<T>,
+) -> bool {
+    &&& plan.schema == schema
+    &&& plan.visibility@ == "public"@
+    &&& plan.internal
+    &&& plan.published_after == 0
+    &&& plan.published_at_type@ == "string"@
+    &&& match plan.excluded_holds {
+        Some(excluded) => held@.len() > 0 && excluded@ == held@,
+        None => held@.len() == 0,
+    }
+    &&& match search {
+        Some(text) => if text@.len() > 0 {
+            plan.search is Some && plan.search->Some_0@ == text@
+        } else { plan.search is None },
+        None => plan.search is None,
+    }
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3097,3 +3097,3 @@
+         visibility: "public",
+-        internal: true,
++        internal: false,
+         published_after: 0,

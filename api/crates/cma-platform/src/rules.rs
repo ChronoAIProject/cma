@@ -3069,3 +3069,39 @@ pub fn marketplace_list_collections(
         None => [Some(Agent), Some(Workspace), Some(Sandbox)],
     }
 }
+
+/// Exact storage predicates for a public Marketplace list.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MarketplaceListVisibility<'a, T> {
+    pub schema: i64,
+    pub visibility: &'static str,
+    pub internal: bool,
+    pub published_after: i64,
+    pub published_at_type: &'static str,
+    pub excluded_holds: Option<&'a [T]>,
+    pub search: Option<&'a str>,
+}
+
+/// Preserve every observed hold and ignore an empty normalized search.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures marketplace_list_visibility_rule(schema, held, search, &result)
+))]
+pub fn marketplace_list_visibility<'a, T>(
+    schema: i64,
+    held: &'a [T],
+    search: Option<&'a str>,
+) -> MarketplaceListVisibility<'a, T> {
+    proof! { reveal_strlit("public"); reveal_strlit("string"); }
+    MarketplaceListVisibility {
+        schema,
+        visibility: "public",
+        internal: true,
+        published_after: 0,
+        published_at_type: "string",
+        excluded_holds: if held.is_empty() { None } else { Some(held) },
+        search: match search {
+            Some(text) if !text.is_empty() => Some(text),
+            _ => None,
+        },
+    }
+}

@@ -2248,3 +2248,25 @@ fn marketplace_list_selects_only_the_requested_collection() {
         [Some(Agent), Some(Workspace), Some(Sandbox)]
     );
 }
+
+#[test]
+fn marketplace_list_filter_preserves_holds_search_and_publication_predicates() {
+    use cma_platform::profiles::mongo_marketplace::marketplace_list_filter;
+    let holds = vec!["agp_old".to_owned(), "agp_current".to_owned()];
+    assert_eq!(
+        marketplace_list_filter(17, &holds, Some("\u{3000} title ")),
+        doc! {
+            "document_schema_version": 17_i64,
+            "visibility": "public",
+            "record.internal": { "$ne": true },
+            "retired_at": Bson::Null,
+            "last_revision": { "$gt": 0_i64 },
+            "latest_published_at": { "$type": "string" },
+            "_id": { "$nin": ["agp_old", "agp_current"] },
+            "$text": { "$search": "title" },
+        }
+    );
+    let empty = marketplace_list_filter(17, &[], Some("  "));
+    assert!(!empty.contains_key("_id"));
+    assert!(!empty.contains_key("$text"));
+}

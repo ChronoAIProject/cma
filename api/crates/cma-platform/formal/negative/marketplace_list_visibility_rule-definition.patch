@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1681,3 +1681,3 @@
+     &&& plan.visibility@ == "public"@
+-    &&& plan.internal
++    &&& true
+     &&& plan.published_after == 0

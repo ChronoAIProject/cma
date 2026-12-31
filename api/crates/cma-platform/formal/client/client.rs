@@ -2631,4 +2631,18 @@ pub fn check_marketplace_list_collections(kind: cma_platform::profiles::Marketpl
     assert(all@[0] == Some(Agent) && all@[1] == Some(Workspace) && all@[2] == Some(Sandbox));
 }
 
+pub fn check_marketplace_list_visibility<T>(schema: i64, held: &[T], search: Option<&str>) {
+    proof { reveal_strlit("public"); reveal_strlit("string"); reveal_strlit("title"); reveal_strlit(""); }
+    let plan = marketplace_list_visibility(schema, held, search);
+    assert(plan.internal); // checks marketplace_list_visibility_rule with check_marketplace_list_visibility in marketplace_list_filter_preserves_holds_search_and_publication_predicates
+    assert(plan.schema == schema && plan.visibility@ == "public"@ && plan.published_after == 0);
+    assert(plan.published_at_type@ == "string"@);
+    assert(held@.len() > 0 ==> match plan.excluded_holds { Some(holds) => holds@ == held@, None => false });
+    let literal = marketplace_list_visibility(8, &[17u32, 23], Some("title"));
+    assert(match literal.excluded_holds { Some(holds) => holds@[0] == 17 && holds@[1] == 23, None => false });
+    assert(match literal.search { Some(text) => text@ == "title"@, None => false });
+    let empty = marketplace_list_visibility(8, &[] as &[u32], Some(""));
+    assert(empty.search is None && empty.excluded_holds is None);
+}
+
 }
