@@ -576,6 +576,16 @@ items = [
     "turn_timeout_publication::rules::parent_fence",
     "turn_timeout_publication::rules::competing_commands",
     "turn_timeout_publication::rules::receipt_fields",
+    "turn_timeout_publication::rules::CommitAction",
+    "turn_timeout_publication::rules::CommitAction::Published",
+    "turn_timeout_publication::rules::CommitAction::CheckReceipt",
+    "turn_timeout_publication::rules::CommitAction::Conflict",
+    "turn_timeout_publication::rules::CommitAction::Failed",
+    "turn_timeout_publication::rules::ConfirmationFailure",
+    "turn_timeout_publication::rules::ConfirmationFailure::Unconfirmed",
+    "turn_timeout_publication::rules::ConfirmationFailure::Read",
+    "turn_timeout_publication::rules::commit_action",
+    "turn_timeout_publication::rules::confirm_commit",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,5 +1,7 @@
 //! Parent and command selection for retained turn-timeout publication.
 
+use cma_kit_mongo::transactions::CommitResolution;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -71,5 +73,42 @@ pub fn receipt_fields<'a>(
         fingerprint,
         agent,
         sequence,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommitAction<E> {
+    Published,
+    CheckReceipt,
+    Conflict,
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_commit_rule(resolution, result)))]
+pub fn commit_action<E>(resolution: CommitResolution<E>) -> CommitAction<E> {
+    match resolution {
+        CommitResolution::Committed => CommitAction::Published,
+        CommitResolution::Unknown(_) => CommitAction::CheckReceipt,
+        CommitResolution::Retry(_) => CommitAction::Conflict,
+        CommitResolution::Failed(error) => CommitAction::Failed(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfirmationFailure<E> {
+    Unconfirmed(&'static str),
+    Read(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_confirmation_rule(observed, result)))]
+pub fn confirm_commit<E>(observed: Result<bool, E>) -> Result<(), ConfirmationFailure<E>> {
+    match observed {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ConfirmationFailure::Unconfirmed(
+            "turn policy commit outcome unconfirmed",
+        )),
+        Err(error) => Err(ConfirmationFailure::Read(error)),
     }
 }

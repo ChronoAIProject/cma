@@ -87,3 +87,39 @@ fn receipt_retains_exact_bson_and_numeric_refusals() {
         Err(SandboxStoreError::Corrupt(message)) if message == "turn policy sequence exceeds the BSON integer range"
     ));
 }
+
+#[test]
+fn settlement_commit_requires_readback_only_when_unknown() {
+    use cma_core_store::turn_timeout_publication::rules::{
+        commit_action, confirm_commit, CommitAction, ConfirmationFailure,
+    };
+    use cma_kit_mongo::transactions::CommitResolution;
+
+    assert_eq!(
+        commit_action::<&str>(CommitResolution::Committed),
+        CommitAction::Published,
+    );
+    assert_eq!(
+        commit_action(CommitResolution::Retry("stale revision")),
+        CommitAction::Conflict,
+    );
+    assert_eq!(
+        commit_action(CommitResolution::Unknown("reply missing")),
+        CommitAction::CheckReceipt,
+    );
+    assert_eq!(
+        commit_action(CommitResolution::Failed("cannot commit")),
+        CommitAction::Failed("cannot commit"),
+    );
+    assert_eq!(confirm_commit::<&str>(Ok(true)), Ok(()));
+    assert_eq!(
+        confirm_commit::<&str>(Ok(false)),
+        Err(ConfirmationFailure::Unconfirmed(
+            "turn policy commit outcome unconfirmed"
+        )),
+    );
+    assert_eq!(
+        confirm_commit::<&str>(Err("stored receipt conflicts")),
+        Err(ConfirmationFailure::Read("stored receipt conflicts")),
+    );
+}

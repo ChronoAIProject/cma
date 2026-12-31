@@ -3,6 +3,7 @@ use cma_core_store::{
     agent_log_reader_rules::gate_write_matched,
     turn_timeout_publication::{
         competing_command_read, parent_write, receipt_document, receipt_matches,
+        rules::{commit_action, confirm_commit, CommitAction, ConfirmationFailure},
     },
 };
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
@@ -12,7 +13,7 @@ use super::{
     agent_commands::records,
     agent_conversation_store::ApplyError,
     agent_log_segments::{conversation::checkpoint, transaction_scope::TransactionScope},
-    sandbox_mongo::{commit_transaction, signed, CommitOutcome, MongoSandboxStore},
+    sandbox_mongo::{commit_transaction, signed, MongoSandboxStore},
     transaction_terminal::GuardedTerminal as _,
 };
 
@@ -21,6 +22,7 @@ pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
 
+// formal: core — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | cma_core_store::turn_timeout_publication::rules::commit_action
 pub(crate) async fn settle(
     store: &MongoSandboxStore,
     proof: &TurnTimeoutSettlement,
@@ -45,22 +47,21 @@ pub(crate) async fn settle(
             ApplyError::Driver(error) => unavailable(error),
         });
     }
-    match commit_transaction(session).await {
-        CommitOutcome::Committed => {
+    match commit_action(commit_transaction(session).await) {
+        CommitAction::Published => {
             crate::telemetry::work::published(&proof.checkpoint().outcome.appended, "committed");
             Ok(())
         }
-        CommitOutcome::Unknown(_) => {
+        CommitAction::CheckReceipt => {
             // A majority receipt can prove the action committed. Absence never
             // proves abortion; leave the same action for the next reconciliation.
-            if confirmed(store, proof).await? {
-                Ok(())
-            } else {
-                Err(unavailable("turn policy commit outcome unconfirmed"))
-            }
+            confirm_commit(confirmed(store, proof).await).map_err(|failure| match failure {
+                ConfirmationFailure::Unconfirmed(message) => unavailable(message),
+                ConfirmationFailure::Read(error) => error,
+            })
         }
-        CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-        CommitOutcome::Failed(error) => Err(unavailable(error)),
+        CommitAction::Conflict => Err(SandboxStoreError::Conflict),
+        CommitAction::Failed(error) => Err(unavailable(error)),
     }
 }
 

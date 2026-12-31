@@ -1,5 +1,7 @@
+use cma_kit_mongo::transactions::CommitResolution;
 use cma_core_store::turn_timeout_publication::rules::{
-    competing_commands, parent_allows, parent_fence, receipt_fields,
+    commit_action, competing_commands, confirm_commit, parent_allows, parent_fence, receipt_fields,
+    CommitAction, ConfirmationFailure,
 };
 use vstd::prelude::*;
 
@@ -38,6 +40,24 @@ fn receipt_preserves_the_exact_terminal_identity(action: &str, fingerprint: &str
     let ghost exact = fields.action@ == action@ && fields.fingerprint@ == fingerprint@ && fields.agent@ == agent@ && fields.sequence == sequence;
     let ghost literal = example.version == 1 && example.action@ == "update-a"@ && example.fingerprint@ == "fingerprint-a"@ && example.agent@ == "agt-a"@ && example.sequence == i64::MAX;
     assert(exact && literal); // checks turn_timeout_receipt_rule with turn_timeout_publication_client::receipt_preserves_the_exact_terminal_identity in turn_timeout_publication::receipt_retains_exact_bson_and_numeric_refusals
+}
+
+fn commit_action_preserves_the_known_outcome(error: u8) {
+    let success = commit_action::<u8>(CommitResolution::Committed);
+    let retry = commit_action(CommitResolution::Retry(31u8));
+    let unknown = commit_action(CommitResolution::Unknown(21u8));
+    let failed = commit_action(CommitResolution::Failed(error));
+    let ghost carried = failed matches CommitAction::Failed(retained) && retained == error;
+    assert(success is Published && retry is Conflict && unknown is CheckReceipt && carried); // checks turn_timeout_commit_rule with turn_timeout_publication_client::commit_action_preserves_the_known_outcome in turn_timeout_publication::settlement_commit_requires_readback_only_when_unknown
+}
+
+fn confirmation_preserves_the_original_result(error: u8) {
+    let observed = confirm_commit::<u8>(Ok(true));
+    let missing = confirm_commit::<u8>(Ok(false));
+    let refused = confirm_commit(Err(error));
+    let ghost unconfirmed = missing matches Err(ConfirmationFailure::Unconfirmed(message))
+        && message@ == "turn policy commit outcome unconfirmed"@;
+    assert(observed == Ok(()) && unconfirmed && refused == Err(ConfirmationFailure::Read(error))); // checks turn_timeout_confirmation_rule with turn_timeout_publication_client::confirmation_preserves_the_original_result in turn_timeout_publication::settlement_commit_requires_readback_only_when_unknown
 }
 
 }

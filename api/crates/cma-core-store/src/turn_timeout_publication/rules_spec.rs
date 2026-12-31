@@ -30,4 +30,27 @@ pub open spec fn turn_timeout_receipt_rule(
         && fields.agent@ == agent@ && fields.sequence == sequence
 }
 
+pub open spec fn turn_timeout_commit_rule<E>(resolution: CommitResolution<E>, action: CommitAction<E>) -> bool {
+    match action {
+        CommitAction::Published => resolution is Committed,
+        CommitAction::CheckReceipt => resolution is Unknown,
+        CommitAction::Conflict => resolution is Retry,
+        CommitAction::Failed(retained) => resolution matches CommitResolution::Failed(error) && error == retained,
+    }
+}
+
+pub open spec fn turn_timeout_confirmation_rule<E>(
+    observed: Result<bool, E>, result: Result<(), ConfirmationFailure<E>>,
+) -> bool {
+    match observed {
+        Ok(true) => result == Ok(()),
+        Ok(false) => match result {
+            Err(ConfirmationFailure::Unconfirmed(message)) =>
+                message@ == "turn policy commit outcome unconfirmed"@,
+            _ => false,
+        },
+        Err(error) => result == Err(ConfirmationFailure::Read(error)),
+    }
+}
+
 } // verus!
