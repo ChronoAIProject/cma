@@ -1,3 +1,4 @@
+use cma_sandbox_ops::lifecycle_guidance_admission::instruction_update;
 use cma_sandbox_ops::lifecycle_guidance_rules::*;
 use vstd::prelude::*;
 
@@ -67,5 +68,11 @@ pub fn check_guidance_prepared_prompt_rule(empty: bool, v1: bool, v2: bool, reco
     assert(!foreign);
     let legacy = guidance_prepared_prompt(false, false, true, false);
     assert(legacy); // checks guidance_prepared_prompt_rule with lifecycle_guidance_client::check_guidance_prepared_prompt_rule in lifecycle_guidance::guidance_prepared_prompt_rule
+}
+pub fn check_guidance_instruction_update_rule<T>(instructions: Option<&str>, previous: Option<T>) {
+    let updated = instruction_update(instructions, previous);
+    let absent = instruction_update(None, Some(3u8));
+    let present_empty = instruction_update(Some(""), Some(7u8));
+    assert((updated is Some ==> instructions == Some(updated->Some_0.0) && updated->Some_0.1 == previous) && (updated is None ==> instructions is None) && absent is None && present_empty == Some(("", Some(7u8)))); // checks guidance_instruction_update_rule with lifecycle_guidance_client::check_guidance_instruction_update_rule in lifecycle_guidance::profile_update_distinguishes_absence_and_empty_guidance
 }
 }

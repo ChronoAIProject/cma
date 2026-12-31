@@ -142,3 +142,50 @@ fn configured_guidance_keeps_historical_revisions() {
     assert_eq!(prepared_revision(managed_v9()), Some(11));
     assert_ne!(public, managed_v9());
 }
+
+#[test]
+fn profile_update_distinguishes_absence_and_empty_guidance() {
+    use cma_sandbox_ops::lifecycle_guidance_admission::{
+        instruction_update, profile_prompt_update,
+    };
+
+    assert_eq!(instruction_update(None, Some(7)), None);
+    assert_eq!(instruction_update(Some(""), Some(7)), Some(("", Some(7))));
+    assert_eq!(
+        instruction_update(Some("managed"), None::<u8>),
+        Some(("managed", None))
+    );
+    assert_eq!(profile_prompt_update(None, Some("owner")), None);
+    assert_eq!(profile_prompt_update(Some(""), None).as_deref(), Some(""));
+    assert_eq!(
+        profile_prompt_update(Some("managed"), None).as_deref(),
+        Some("managed")
+    );
+    assert_eq!(
+        profile_prompt_update(Some("managed"), Some(" owner\n ")).as_deref(),
+        Some("managed\n\n owner\n ")
+    );
+    assert_eq!(
+        profile_prompt_update(Some(""), Some("owner")).as_deref(),
+        Some("\n\nowner")
+    );
+}
+
+#[test]
+fn prepared_lookup_keeps_existing_lazy_selection() {
+    use cma_sandbox_ops::lifecycle_guidance::managed_v3;
+    use cma_sandbox_ops::lifecycle_guidance_admission::prepared_admission_instructions;
+
+    assert_eq!(
+        prepared_admission_instructions(false, false, || panic!(
+            "configured lookup must remain lazy"
+        )),
+        managed_v3()
+    );
+    for (aligned, public_reads) in [(true, false), (false, true), (true, true)] {
+        assert_eq!(
+            prepared_admission_instructions(aligned, public_reads, || "configured fixture"),
+            "configured fixture"
+        );
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_guidance_admission_spec.rs
++++ b/src/lifecycle_guidance_admission_spec.rs
+@@ -4,3 +4,3 @@
+         Some((managed, original)) => instructions == Some(managed) && original == previous,
+-        None => instructions is None,
++        None => true,
+     }

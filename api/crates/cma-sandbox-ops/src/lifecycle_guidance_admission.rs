@@ -1,71 +1,40 @@
-//! Layer 1 and deployment configuration projections for versioned Agent guidance.
-pub(crate) use cma_sandbox_ops::lifecycle_guidance::{
-    admission_instructions, is_prepared_prompt, managed_v2, managed_v3, prepared_revision,
-    ManagedInstructionPolicy, GITHUB_API_V1,
-};
-#[cfg(test)]
-pub(crate) use cma_sandbox_ops::lifecycle_guidance::{
-    compose_managed, managed_guidance, managed_v4, managed_v5, managed_v6, managed_v7, managed_v8,
-    managed_v9, split_managed, BROWSER_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, CLARIFICATION_V1,
-    DOCUMENTS_V1, FIRST_PERMISSION_REPORT_V1, GITHUB_PERMISSION_V1, MANUAL_SERVICE_RECOVERY_V1,
-    MEMORY_V1, PERMISSION_REMEDIATION_V1, PUBLIC_GITHUB_SOURCE_V1, SESSION_GUIDANCE_V1,
-};
-use cma_sandbox_ops::lifecycle_guidance_rules::guidance_prepared_aligned;
-use layer1_public::rest::{AgentLifecycleCreateRequest, AgentLifecycleProfile};
+//! Select versioned guidance and carry the original profile into admission.
 
-/// Mixed-version deployments require every replica to read prepared plans.
-pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlags) -> &'static str {
-    if guidance_prepared_aligned(
-        flags.native_prepared_guidance_alignment_enabled,
-        flags.public_github_reads_v1,
-    ) {
-        configured_admission_instructions(flags)
+use crate::lifecycle_guidance::{compose_managed, managed_v3};
+use crate::lifecycle_guidance_rules::guidance_prepared_aligned;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("lifecycle_guidance_admission_spec.rs");
+
+// formal: blocked — Select from the existing versioned instructions and evaluate the configured source only when admitted. | Lazy configured lookup and OnceLock guidance strings | guidance_prepared_aligned | lifecycle_guidance::prepared_lookup_keeps_existing_lazy_selection
+pub fn prepared_admission_instructions(
+    aligned: bool,
+    public_reads: bool,
+    configured: impl FnOnce() -> &'static str,
+) -> &'static str {
+    if guidance_prepared_aligned(aligned, public_reads) {
+        configured()
     } else {
         managed_v3()
     }
 }
 
-pub(crate) fn configured_admission_instructions(
-    flags: &crate::config::FeatureFlags,
-) -> &'static str {
-    cma_sandbox_ops::lifecycle_guidance::configured_guidance(
-        flags.session_guidance_v4,
-        flags.session_guidance_v5,
-        flags.session_guidance_v6,
-        flags.session_guidance_v7,
-        flags.session_guidance_v8,
-        flags.computer_recovery_enabled,
-        flags.public_github_reads_v1,
-    )
-}
-
-pub(crate) fn profile_with_instructions(
-    mut profile: AgentLifecycleProfile,
+// Rule — Supplied instructions carry the exact previous value into the update, including when the instructions are empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guidance_instruction_update_rule(instructions, previous, result)))]
+pub fn instruction_update<T>(
     instructions: Option<&str>,
-) -> AgentLifecycleProfile {
-    if let Some(instructions) = instructions {
-        profile.system_prompt = Some(cma_sandbox_ops::lifecycle_guidance::compose_managed(
-            Some(instructions),
-            profile.system_prompt.as_deref().unwrap_or_default(),
-        ));
-    }
-    profile
+    previous: Option<T>,
+) -> Option<(&str, Option<T>)> {
+    let Some(text) = instructions else {
+        return None;
+    };
+    Some((text, previous))
 }
 
-pub(super) fn provisioning_request(
-    request: &AgentLifecycleCreateRequest,
-    instructions: Option<&str>,
-) -> AgentLifecycleCreateRequest {
-    let mut request = request.clone();
-    if instructions.is_some() {
-        request.profile = Some(profile_with_instructions(
-            request.profile.unwrap_or_default(),
-            instructions,
-        ));
-    }
-    request
+// formal: blocked — Compose the original owner bytes through the existing String formatter only for supplied instructions. | String composition | instruction_update, compose_managed | lifecycle_guidance::profile_update_distinguishes_absence_and_empty_guidance
+pub fn profile_prompt_update(instructions: Option<&str>, owner: Option<&str>) -> Option<String> {
+    instruction_update(instructions, owner)
+        .map(|(managed, owner)| compose_managed(Some(managed), owner.unwrap_or_default()))
 }
-
-#[cfg(test)]
-#[path = "agent_lifecycle_guidance_tests.rs"]
-mod tests;

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_guidance_admission.rs
++++ b/src/lifecycle_guidance_admission.rs
+@@ -32,3 +32,3 @@
+     };
+-    Some((text, previous))
++    Some((text, None))
+ }

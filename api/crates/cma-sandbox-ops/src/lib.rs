@@ -71,6 +71,7 @@ pub mod lifecycle_diagnostic;
 pub mod lifecycle_diagnostic_rules;
 pub mod lifecycle_failure;
 pub mod lifecycle_guidance;
+pub mod lifecycle_guidance_admission;
 pub mod lifecycle_guidance_rules;
 pub mod lifecycle_image;
 pub mod lifecycle_provision_rules;
