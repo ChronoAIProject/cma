@@ -58,7 +58,15 @@ async fn route_request_inner(
     let is_cancellation = cancellation.is_some();
     let mut diagnostic = RelayDiagnostic::from_request(&request);
     if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
-        return queued_cancellation::try_local(&relay, id, request, next).await;
+        return queued_cancellation::try_local(
+            &CancellationTransport(&relay),
+            id,
+            request,
+            next,
+            &relay.control_body_budget,
+            crate::REQUEST_BODY_LIMIT_BYTES,
+        )
+        .await;
     }
     let Some(id) = cancellation.or_else(|| agent_path(request.uri().path(), private)) else {
         return if private || proof.is_some() {

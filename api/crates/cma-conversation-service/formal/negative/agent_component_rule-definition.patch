@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_spec.rs
++++ b/src/queued_cancellation_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn agent_component_rule(id: &[u8], result: bool) -> bool {
+-    result <==> 1 <= id@.len() <= 256
++    result ==> 1 <= id@.len() <= 256
+         && forall|j: int| 0 <= j < id@.len() ==> agent_octet(#[trigger] id@[j])

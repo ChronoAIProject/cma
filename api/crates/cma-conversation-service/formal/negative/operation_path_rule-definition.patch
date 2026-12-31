@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation_spec.rs
++++ b/src/queued_cancellation_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn operation_path_rule(method: &str, collection: &str, response: &str, operation: &str, extra: Option<&str>, result: bool) -> bool {
+-    result <==> method@ == "POST"@ && collection@ == "responses"@ && response@.len() > 0
++    result ==> method@ == "POST"@ && collection@ == "responses"@ && response@.len() > 0
+         && operation@ == "queued-cancellation"@ && extra is None

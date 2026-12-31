@@ -1,0 +1,10 @@
+--- a/src/queued_cancellation_spec.rs
++++ b/src/queued_cancellation_spec.rs
+@@ -23,5 +23,5 @@
+ pub open spec fn cancellation_step_rule(needs_owner: bool, buffered: bool, result: CancellationStep) -> bool {
+-    &&& (result is Final <==> !needs_owner)
++    &&& (result is Final ==> !needs_owner || buffered)
+     &&& (result is NoCapacity <==> needs_owner && !buffered)
+-    &&& (result is ResolveOwner <==> needs_owner && buffered)
++    &&& (result is ResolveOwner ==> needs_owner && buffered)
+ }

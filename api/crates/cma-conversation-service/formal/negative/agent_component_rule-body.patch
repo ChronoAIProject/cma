@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation.rs
++++ b/src/queued_cancellation.rs
+@@ -18,3 +18,3 @@
+ pub fn agent_component(id: &[u8]) -> bool {
+-    if id.is_empty() || id.len() > 256 {
++    if id.is_empty() || id.len() >= 256 {
+         return false;

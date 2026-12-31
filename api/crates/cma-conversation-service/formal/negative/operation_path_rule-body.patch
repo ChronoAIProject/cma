@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation.rs
++++ b/src/queued_cancellation.rs
+@@ -56,3 +56,3 @@
+         && operation == "queued-cancellation"
+-        && extra.is_none()
++        && extra.is_some()
+ }

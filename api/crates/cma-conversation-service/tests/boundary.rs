@@ -1877,3 +1877,70 @@ fn title_service_checks_retry_and_dispatch_order() {
         AgentTitleOutcome::Fallback
     );
 }
+
+#[test]
+fn queued_cancellation_boundaries() {
+    use axum::{body::Body, extract::Request, http::Method};
+    use cma_conversation_service::queued_cancellation::{
+        agent_component, agent_id, cancellation_step, local_retry, operation_path, path_agent,
+        CancellationStep,
+    };
+
+    assert!(agent_component(b"0-A_z9"));
+    assert!(agent_component(&[b'_'; 256]));
+    assert!(!agent_component(&[b'z'; 257]));
+    assert!(!agent_component(b""));
+    for octet in 0..=255u8 {
+        assert_eq!(
+            agent_component(&[octet]),
+            octet.is_ascii_alphanumeric() || matches!(octet, b'-' | b'_')
+        );
+    }
+    assert!(operation_path(
+        "POST",
+        "responses",
+        "x",
+        "queued-cancellation",
+        None
+    ));
+    assert!(!operation_path(
+        "POST",
+        "responses",
+        "",
+        "queued-cancellation",
+        None
+    ));
+    assert!(!operation_path(
+        "POST",
+        "responses",
+        "x",
+        "queued-cancellation",
+        Some("")
+    ));
+    assert!(local_retry("p", "p"));
+    assert!(!local_retry("p", "P"));
+    assert_eq!(cancellation_step(false, false), CancellationStep::Final);
+    assert_eq!(cancellation_step(false, true), CancellationStep::Final);
+    assert_eq!(cancellation_step(true, false), CancellationStep::NoCapacity);
+    assert_eq!(
+        cancellation_step(true, true),
+        CancellationStep::ResolveOwner
+    );
+
+    let good = "/api/v2/agents/agent_a-1/responses/id%2Ftail/queued-cancellation";
+    let request = Request::post(good).body(Body::empty()).unwrap();
+    assert_eq!(agent_id(&request).unwrap().0, "agent_a-1");
+    assert_eq!(path_agent(good, &Method::POST), Some("agent_a-1"));
+    assert_eq!(path_agent(good, &Method::GET), None);
+    for bad in [
+        "/api/v2/agents//responses/x/queued-cancellation",
+        "/api/v2/agents/a.b/responses/x/queued-cancellation",
+        "/api/v2/agents/a/responses//queued-cancellation",
+        "/api/v2/agents/a/responses/x/queued-cancellation/",
+        "/api/v2/agents/a/responses/x/queued-cancellation/y",
+        "/api/v2/agents/a/response/x/queued-cancellation",
+        "/api/v1/agents/a/responses/x/queued-cancellation",
+    ] {
+        assert!(path_agent(bad, &Method::POST).is_none(), "{bad}");
+    }
+}

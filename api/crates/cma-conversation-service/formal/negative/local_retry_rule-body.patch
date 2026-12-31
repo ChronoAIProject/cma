@@ -1,0 +1,7 @@
+--- a/src/queued_cancellation.rs
++++ b/src/queued_cancellation.rs
+@@ -62,3 +62,3 @@
+ pub fn local_retry(instance: &str, owner: &str) -> bool {
+-    instance == owner
++    instance != owner
+ }

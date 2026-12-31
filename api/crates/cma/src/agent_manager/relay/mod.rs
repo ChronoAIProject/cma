@@ -20,13 +20,12 @@ pub(crate) use poke::{
     PreparedPickup, RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff, WakeAfterCommit,
 };
 pub(crate) mod public_access;
-pub(crate) use public_access::PublicAccess;
-mod queued_cancellation;
-pub(crate) use queued_cancellation::{
+pub(crate) use cma_conversation_service::queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
+pub(crate) use public_access::PublicAccess;
 
-use cma_conversation_service::{body_intake, file_read, file_write, ingress};
+use cma_conversation_service::{body_intake, file_read, file_write, ingress, queued_cancellation};
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };
@@ -517,5 +516,76 @@ impl Relay {
                 }
             },
         );
+    }
+}
+
+struct CancellationTransport<'a>(&'a Relay);
+
+impl queued_cancellation::CancellationRelay for CancellationTransport<'_> {
+    type Permit = capacity::Permit;
+    type Destination = Destination;
+    type Pending = crate::activity::PendingActivity;
+
+    fn needs_owner(response: &axum::response::Response) -> bool {
+        response
+            .extensions()
+            .get::<layer1_public::responses::v2::QueuedCancellationNeedsOwner>()
+            .is_some()
+    }
+
+    fn take_pending(response: &mut axum::response::Response) -> Option<Self::Pending> {
+        response.extensions_mut().remove::<Self::Pending>()
+    }
+
+    async fn record(pending: Self::Pending, status: axum::http::StatusCode) {
+        pending.record(status).await;
+    }
+
+    fn capacity_refusal() -> axum::response::Response {
+        capacity::refused(false)
+    }
+
+    fn unavailable() -> axum::response::Response {
+        http::unavailable()
+    }
+
+    async fn take_control(&self) -> Result<Self::Permit, ()> {
+        self.0.acquire_public(capacity::Class::Control).await
+    }
+
+    async fn destination(&self, id: &AgentId) -> Result<Self::Destination, ()> {
+        self.0.destination(id).await.map_err(|_| ())
+    }
+
+    fn instance(&self) -> &str {
+        &self.0.coordinator.instance_id
+    }
+
+    fn owner(destination: &Self::Destination) -> &str {
+        &destination.member.instance_id
+    }
+
+    async fn local(
+        destination: Self::Destination,
+        retry: axum::extract::Request,
+        next: axum::middleware::Next,
+        permit: Self::Permit,
+    ) -> axum::response::Response {
+        let response = destination
+            .authority
+            .run(next.run(retry))
+            .await
+            .unwrap_or_else(|_| http::unavailable());
+        http::retain(response, permit)
+    }
+
+    async fn peer(
+        &self,
+        destination: Self::Destination,
+        retry: axum::extract::Request,
+        bytes: &[u8],
+        permit: Self::Permit,
+    ) -> axum::response::Response {
+        forward::forward(self.0, destination, retry, bytes, permit, None).await
     }
 }

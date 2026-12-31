@@ -29,6 +29,8 @@ mod preparation;
 mod production;
 #[doc(hidden)]
 pub mod public_streams;
+#[doc(hidden)]
+pub mod queued_cancellation;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;
