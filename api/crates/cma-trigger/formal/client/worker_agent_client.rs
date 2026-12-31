@@ -80,11 +80,10 @@ pub fn check_worker_effect_checkpoint(kind: WorkerEffectKind, state: Option<Work
 pub fn check_worker_effect_readback(kind: WorkerEffectKind, protocol: bool) {
     let workspace = worker_effect_readback_needed(WorkerEffectKind::CreateWorkspace, true);
     let read = worker_effect_readback_needed(kind, protocol);
-    assert(!workspace && (read ==> kind is CreateAgent && protocol)); // checks worker_effect_readback_result with check_worker_effect_readback in only_agent_effect_with_input_protocol_rereads_the_launch
+    let legacy = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, false);
+    assert(!workspace && !legacy && (read ==> kind is CreateAgent && protocol)); // checks worker_effect_readback_result with check_worker_effect_readback in only_agent_effect_with_input_protocol_rereads_the_launch
     let agent = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, true);
     assert(agent);
-    let legacy = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, false);
-    assert(!legacy);
 }
 
 pub fn check_worker_effect_binding_revision(revision: u64, before: Option<&str>, after: Option<&str>) {
