@@ -239,6 +239,8 @@ pub mod workspace_worker {
     pub mod workspace_settlement_rules;
 }
 
+pub mod sandbox_operation_renewal;
+pub mod sandbox_operation_renewal_rules;
 pub mod sandbox {
     pub mod agent_scheduler_diagnostics;
     pub mod reconciliation_checkpoint;

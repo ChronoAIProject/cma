@@ -1,0 +1,5 @@
+--- a/src/sandbox_operation_renewal_rules_spec.rs
++++ b/src/sandbox_operation_renewal_rules_spec.rs
+@@ -12,1 +12,1 @@
+-        Some(lease) => same_identity && lease_facts(&lease) == observed,
++        Some(_) => same_identity,

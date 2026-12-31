@@ -5708,3 +5708,16 @@ items = [
     "sandbox::reconciliation_startup_inspection",
     "sandbox::reconciliation_startup_inspection::inspect_retained_binding",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep the exact Sandbox operation custody and confirmed watch expiry during renewal."
+items = [
+    "sandbox_operation_renewal",
+    "sandbox_operation_renewal::current",
+    "sandbox_operation_renewal::track",
+    "sandbox_operation_renewal::wait_for_custody_loss",
+    "sandbox_operation_renewal_rules",
+    "sandbox_operation_renewal_rules::matching_watch_lease",
+]

@@ -15,9 +15,7 @@ use super::fenced_timeout::{
 
 use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 
-#[path = "execution/renewal.rs"]
-mod renewal;
-use renewal::wait_for_custody_loss;
+use cma_sandbox_ops::sandbox_operation_renewal::{self as renewal, wait_for_custody_loss};
 
 // formal: core — Map unsupported worker operations to the existing store error. | receiver::sandbox_worker_status
 pub(crate) fn persisted_sandbox_status(
@@ -104,6 +102,31 @@ pub(crate) struct SandboxOperationDispatcher<'a, E> {
     renewal: Option<(&'a OwnershipCoordinator, &'a MongoSandboxStore)>,
     authority: Option<&'a SandboxDispatchAuthority>,
     effects: &'a E,
+}
+
+impl<E: SandboxOperationEffects> SandboxOperationDispatcher<'_, E> {
+    // formal: core — Register the exact original claim with the current renewal coordinator. | cma_sandbox_ops::sandbox_operation_renewal::track
+    fn track(
+        &self,
+        ctx: &OperationContext,
+        status: OperationStatus,
+    ) -> Option<Arc<TrackedLifecycleLease>> {
+        renewal::track(self.renewal?.0, ctx, status)
+    }
+
+    // formal: core — Forward the selected coordinator, original operation, known watch and clock. | cma_sandbox_ops::sandbox_operation_renewal::current
+    fn current(
+        &self,
+        original: &OperationContext,
+        tracked: &Option<Arc<TrackedLifecycleLease>>,
+    ) -> Option<OperationContext> {
+        renewal::current(
+            self.renewal.map(|(coordinator, _)| coordinator),
+            original,
+            tracked.as_deref(),
+            self.now_ms,
+        )
+    }
 }
 
 impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {

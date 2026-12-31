@@ -1615,3 +1615,5 @@ mod outbox_pool_rollback_client;
 
 #[path = "outbox_shared_values_client.rs"]
 mod outbox_shared_values_client;
+
+include!("sandbox_operation_renewal.rs");

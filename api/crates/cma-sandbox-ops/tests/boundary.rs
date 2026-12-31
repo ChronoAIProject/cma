@@ -2729,3 +2729,6 @@ mod outbox_pool_rollback;
 
 #[path = "boundary/outbox_shared_values.rs"]
 mod outbox_shared_values;
+
+#[path = "boundary/sandbox_operation_renewal.rs"]
+mod sandbox_operation_renewal;
