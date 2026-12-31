@@ -57,9 +57,10 @@ pub fn check_feedback_reason_order(left: &[FeedbackReason], right: &[FeedbackRea
     let accepted = same_feedback_reasons(left, right);
     let exact = same_feedback_reasons(&[Inaccurate, Other], &[Inaccurate, Other]);
     let swapped = same_feedback_reasons(&[Inaccurate, Other], &[Other, Inaccurate]);
-    assert((accepted ==> (left@.len() == right@.len() && forall |i: int|
+    let ghost ordered = left@.len() == right@.len() && forall |i: int|
         #![trigger left@[i]]
-        0 <= i < left@.len() ==> left@[i] == right@[i])) && exact && !swapped); // checks feedback_reason_order_rule with check_feedback_reason_order in feedback::reason_replay_requires_exact_prior_request_and_down_vote
+        0 <= i < left@.len() ==> left@[i] == right@[i];
+    assert((accepted ==> ordered) && exact && !swapped); // checks feedback_reason_order_rule with check_feedback_reason_order in feedback::reason_replay_requires_exact_prior_request_and_down_vote
 }
 
 pub fn check_feedback_reason_plan(request: &FeedbackReasonRequest) {
