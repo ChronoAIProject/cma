@@ -1054,3 +1054,6 @@ mod agent_log_head_metadata;
 
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
+
+#[path = "boundary/agent_log_segment_range.rs"]
+mod agent_log_segment_range;

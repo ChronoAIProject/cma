@@ -6,8 +6,7 @@ use super::{
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_reader_rules::{
-        charge_segment_row, permits_segment_range, permits_segment_scan, requested_row,
-        retained_turn_in_range, SourceRow,
+        charge_segment_row, permits_segment_scan, requested_row, retained_turn_in_range, SourceRow,
     },
     agent_log_storage::{agent_log_document, segment_source_rows, QUARANTINE_FIELD},
 };
@@ -24,6 +23,7 @@ type Result<T> = std::result::Result<T, TransactionLogError>;
 const AGENT_LOG: &str = "agent_log";
 
 pub mod metadata;
+pub mod range;
 pub mod source;
 
 use metadata::{containing_from, read_head_inner, seal_at_from, validate_unsealed_creation};
@@ -59,12 +59,17 @@ pub async fn visit_range_from<P: ReadPort, F>(
 where
     F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
 {
-    let after = i64::try_from(range.after).map_err(|_| corrupt())?;
-    let through = i64::try_from(range.through).map_err(|_| corrupt())?;
-    if !permits_segment_range(after, through, head.last_seq, MAX_SEQUENCE) {
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    let end = after + (through - after).min(i64::from(range.limit));
+    let (after, end) = match range::segment_page(
+        range.after,
+        range.through,
+        range.limit,
+        head.last_seq,
+        MAX_SEQUENCE,
+    ) {
+        range::SegmentPage::Overflow => return Err(corrupt().into()),
+        range::SegmentPage::Conflict => return Err(SandboxStoreError::SequenceConflict.into()),
+        range::SegmentPage::Read { after, end } => (after, end),
+    };
     // A retained head can outlive source writes in the same transaction.
     if !source_keys_proved {
         source_keys::prove::<P>(db, index_cache, head, session, snapshot, None, None).await?;
