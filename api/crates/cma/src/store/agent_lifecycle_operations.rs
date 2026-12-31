@@ -24,7 +24,7 @@ use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
-    options::{IndexOptions, ReturnDocument},
+    options::IndexOptions,
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
