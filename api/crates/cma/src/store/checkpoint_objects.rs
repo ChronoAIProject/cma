@@ -132,7 +132,7 @@ impl MongoCheckpointObjectStore {
     #[allow(dead_code)]
     pub(crate) async fn cleanup_due(&self, now: std::time::SystemTime) -> AdapterResult<usize> {
         let now = mongodb::bson::DateTime::from_system_time(now);
-        let retired = purge::retire_deleted_sandboxes(self, now).await;
+        let retired = purge::rows(self).retire_deleted_sandboxes(now).await;
         let manifests = purge::cleanup_due(self, now).await;
         let tombstones = tombstones::cleanup_due(self, now).await;
         Ok(retired? + manifests? + tombstones?)

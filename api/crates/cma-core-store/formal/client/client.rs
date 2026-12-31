@@ -908,6 +908,8 @@ mod checkpoint_archive_manifest_client;
 
 mod checkpoint_archive_retention_client;
 
+mod checkpoint_archive_purge_client;
+
 mod home_backup_capture_client;
 
 mod home_backup_expiry_client;

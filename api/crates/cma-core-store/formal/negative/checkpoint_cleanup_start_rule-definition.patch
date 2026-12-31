@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -12,3 +12,3 @@
+         Some(claim) => {
+-            &&& pending != Some(true) && state != CHECKPOINT_ARCHIVE_PUBLISHED
++            &&& pending != Some(true)
+             &&& claim.id@ == id@

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn checkpoint_retirement_allowed_rule(sandbox: RetiredSandbox<'_>, requested: &str, allowed: bool) -> bool {
+-    allowed == {
++    allowed ==> {
+         &&& !sandbox.archive_pending

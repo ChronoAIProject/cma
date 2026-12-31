@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn checkpoint_archive_held_rule(pending: Option<bool>, held: bool) -> bool {
+-    held == (pending == Some(true))
++    pending == Some(true) ==> held
+ }

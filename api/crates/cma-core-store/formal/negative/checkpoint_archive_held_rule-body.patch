@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/purge_rules.rs
++++ b/src/checkpoint_objects/purge_rules.rs
+@@ -14,3 +14,3 @@
+         Some(pending) => pending,
+-        None => false,
++        None => true,
+     }

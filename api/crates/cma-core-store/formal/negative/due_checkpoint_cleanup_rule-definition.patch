@@ -1,0 +1,6 @@
+--- a/src/checkpoint_objects/purge_rules_spec.rs
++++ b/src/checkpoint_objects/purge_rules_spec.rs
+@@ -59,3 +59,2 @@
+     &&& due.comparison@ == "$lte"@
+-    &&& due.through == now
+ }
