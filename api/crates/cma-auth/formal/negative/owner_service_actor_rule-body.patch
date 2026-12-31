@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -215,3 +215,3 @@
+             delegation_id: None,
+-        } => subject == caller,
++        } => true,
+         _ => false,

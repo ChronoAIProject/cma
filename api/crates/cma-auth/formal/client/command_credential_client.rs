@@ -1,5 +1,5 @@
 use cma_auth::command_credential_rules::*;
-use cma_types::resource_access::{CredentialSource, ResourceActor};
+use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
 use cma_types::SubjectId;
 use vstd::prelude::*;
 
@@ -102,6 +102,53 @@ pub fn check_human_request_custody() {
         reveal_strlit("y");
     }
     assert(original && !other_actor && !other_token && !absent); // checks human_request_custody_rule with check_human_request_custody in command_credential::human_request_custody_uses_both_original_values
+}
+
+pub fn check_owner_service_actor() {
+    let caller = SubjectId("owner".to_owned());
+    let human = ResourceActor::Human { subject: SubjectId("owner".to_owned()) };
+    let delegated = ResourceActor::Api {
+        subject: SubjectId("owner".to_owned()),
+        delegation_id: Some("grant".to_owned()),
+    };
+    let unrelated = ResourceActor::Api {
+        subject: SubjectId("other".to_owned()),
+        delegation_id: None,
+    };
+    let same = owner_service_actor_matches(&human, &caller);
+    let delegate = owner_service_actor_matches(&delegated, &caller);
+    let other = owner_service_actor_matches(&unrelated, &caller);
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    assert(same && !delegate && !other); // checks owner_service_actor_rule with check_owner_service_actor in command_credential::owner_service_actor_must_be_the_same_ordinary_subject
+}
+
+pub fn check_owner_service_custody() {
+    let retained = owner_service_custody(&CredentialSource::<u64>::Retained);
+    let timed = owner_service_custody(&CredentialSource::Independent { expires_at: Some(1u64) });
+    let unbounded = owner_service_custody(&CredentialSource::<u64>::Independent { expires_at: None });
+    let binding = owner_service_custody(&CredentialSource::<u64>::Binding);
+    assert(retained is RetainedPersonal && timed is Independent && unbounded is Refuse && binding is Refuse); // checks owner_service_custody_rule with check_owner_service_custody in command_credential::owner_service_custody_requires_retained_or_finite_independent
+}
+
+pub fn check_owner_service_credential(
+    original: &CredentialContext,
+    changed: &CredentialContext,
+)
+    requires
+        original.issuer@ == changed.issuer@,
+        original.subject.0@ == changed.subject.0@,
+        original.credential_id@ != changed.credential_id@,
+{
+    let same = owner_service_credential_matches(Some(original), original);
+    let different = owner_service_credential_matches(Some(changed), original);
+    let absent = owner_service_credential_matches(None, original);
+    assert(same && !different && !absent); // checks owner_service_credential_rule with check_owner_service_credential in command_credential::owner_service_credential_compares_all_original_fields
+}
+
+pub fn check_owner_service_namespace() {
+    let identity = owner_service_authority_id("api:fixture");
+    proof { reveal_strlit("owner-"); reveal_strlit("api:fixture"); reveal_strlit("owner-api:fixture"); }
+    assert(identity@ =~= "owner-api:fixture"@); // checks owner_service_authority_rule with check_owner_service_namespace in command_credential::owner_service_namespace_preserves_the_original_authority
 }
 
 }

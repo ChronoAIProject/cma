@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -226,3 +226,3 @@
+         CredentialSource::Independent {
+-            expires_at: Some(_),
++            expires_at: _,
+         } => OwnerServiceCustody::Independent,

@@ -4,7 +4,11 @@ use cma_auth::command_credential_rules::{
     retained_human_subject, CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute,
     HumanCommandAttempt, HumanCommandDecision, RetainedSubjectRead,
 };
-use cma_types::resource_access::{CredentialSource, ResourceActor};
+use cma_auth::command_credential_rules::{
+    owner_service_actor_matches, owner_service_authority_id, owner_service_credential_matches,
+    owner_service_custody, OwnerServiceCustody,
+};
+use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
 use cma_types::{LaunchId, SubjectId};
 
 #[test]
@@ -238,4 +242,98 @@ fn human_request_custody_uses_both_original_values() {
     assert!(!human_request_custody_matches(
         "owner", "owner", None, "token"
     ));
+}
+
+#[test]
+fn owner_service_actor_must_be_the_same_ordinary_subject() {
+    let caller = SubjectId::new("owner");
+    for actor in [
+        ResourceActor::Human {
+            subject: caller.clone(),
+        },
+        ResourceActor::Api {
+            subject: caller.clone(),
+            delegation_id: None,
+        },
+    ] {
+        assert!(owner_service_actor_matches(&actor, &caller));
+    }
+    for actor in [
+        ResourceActor::Human {
+            subject: SubjectId::new("other"),
+        },
+        ResourceActor::Api {
+            subject: caller.clone(),
+            delegation_id: Some("delegate".into()),
+        },
+        ResourceActor::Trigger {
+            subject: caller.clone(),
+            launch_id: LaunchId("launch".into()),
+        },
+    ] {
+        assert!(!owner_service_actor_matches(&actor, &caller));
+    }
+}
+
+#[test]
+fn owner_service_custody_requires_retained_or_finite_independent() {
+    assert_eq!(
+        owner_service_custody(&CredentialSource::<u64>::Retained),
+        OwnerServiceCustody::RetainedPersonal
+    );
+    assert_eq!(
+        owner_service_custody(&CredentialSource::Independent {
+            expires_at: Some(1u64)
+        }),
+        OwnerServiceCustody::Independent
+    );
+    for source in [
+        CredentialSource::<u64>::Independent { expires_at: None },
+        CredentialSource::RequestBoundRead { expires_at: 1 },
+        CredentialSource::Binding,
+        CredentialSource::Delegated {
+            grant_digest: [4; 32],
+        },
+        CredentialSource::IdentityProxy {
+            grant_digest: [5; 32],
+        },
+    ] {
+        assert_eq!(owner_service_custody(&source), OwnerServiceCustody::Refuse);
+    }
+}
+
+#[test]
+fn owner_service_credential_compares_all_original_fields() {
+    let original = CredentialContext {
+        issuer: "https://identity.example.test".into(),
+        subject: SubjectId::new("owner"),
+        credential_id: "original".into(),
+    };
+    assert!(owner_service_credential_matches(Some(&original), &original));
+    assert!(!owner_service_credential_matches(None, &original));
+    for changed in [
+        CredentialContext {
+            issuer: "https://other.example.test".into(),
+            ..original.clone()
+        },
+        CredentialContext {
+            subject: SubjectId::new("other"),
+            ..original.clone()
+        },
+        CredentialContext {
+            credential_id: "replaced".into(),
+            ..original.clone()
+        },
+    ] {
+        assert!(!owner_service_credential_matches(Some(&changed), &original));
+    }
+}
+
+#[test]
+fn owner_service_namespace_preserves_the_original_authority() {
+    assert_eq!(
+        owner_service_authority_id("api:fixture"),
+        "owner-api:fixture"
+    );
+    assert_eq!(owner_service_authority_id(""), "owner-");
 }

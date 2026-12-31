@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -137,3 +137,3 @@
+ pub open spec fn owner_service_authority_rule(original: &str, result: String) -> bool {
+-    result@ == "owner-"@ + original@
++    result@ == "owner-"@ + original@ || result@ == original@
+ }

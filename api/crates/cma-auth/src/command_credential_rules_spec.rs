@@ -111,4 +111,31 @@ pub open spec fn human_request_custody_rule(
         && (observed_token matches Some(token) && token@ == retained_token@)
 }
 
+pub open spec fn owner_service_actor_rule(actor: &ResourceActor, caller: &SubjectId) -> bool {
+    ||| actor matches ResourceActor::Human { subject } && subject.0@ == caller.0@
+    ||| actor matches ResourceActor::Api { subject, delegation_id: None } && subject.0@ == caller.0@
+}
+
+pub open spec fn owner_service_custody_rule<Time>(
+    source: &CredentialSource<Time>,
+    result: OwnerServiceCustody,
+) -> bool {
+    &&& (result is RetainedPersonal) <==> (source is Retained)
+    &&& (result is Independent) <==> (source matches CredentialSource::Independent { expires_at: Some(_) })
+}
+
+pub open spec fn owner_service_credential_rule(
+    observed: Option<&CredentialContext>,
+    expected: &CredentialContext,
+) -> bool {
+    observed matches Some(actual)
+        && actual.issuer@ == expected.issuer@
+        && actual.subject.0@ == expected.subject.0@
+        && actual.credential_id@ == expected.credential_id@
+}
+
+pub open spec fn owner_service_authority_rule(original: &str, result: String) -> bool {
+    result@ == "owner-"@ + original@
+}
+
 }

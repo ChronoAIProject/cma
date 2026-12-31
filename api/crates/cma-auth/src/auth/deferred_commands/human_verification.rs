@@ -115,13 +115,10 @@ impl AuthState {
 
         // Local refresh can invalidate the old evidence before it publishes.
         // Only a durable successor can recover a publication failure.
-        let Some(current) = self
-            .store
-            .subject(&state.subject)
-            .await
-            .map_err(|_| HumanVerifyError::Unavailable)?
-        else {
-            return Err(HumanVerifyError::Revoked);
+        let current = match retained_human_subject(self.store.subject(&state.subject).await) {
+            RetainedSubjectRead::Present(current) => current,
+            RetainedSubjectRead::Revoked => return Err(HumanVerifyError::Revoked),
+            RetainedSubjectRead::Unavailable => return Err(HumanVerifyError::Unavailable),
         };
         if cookie_authorization::require_matching_custody(state, tokens, &current, true).is_err() {
             return Err(classify_successor(state, current));

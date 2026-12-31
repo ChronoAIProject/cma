@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -115,3 +115,3 @@
+     ||| actor matches ResourceActor::Human { subject } && subject.0@ == caller.0@
+-    ||| actor matches ResourceActor::Api { subject, delegation_id: None } && subject.0@ == caller.0@
++    ||| actor matches ResourceActor::Api { .. }
+ }

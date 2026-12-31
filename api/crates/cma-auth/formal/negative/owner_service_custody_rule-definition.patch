@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -123,3 +123,3 @@
+     &&& (result is RetainedPersonal) <==> (source is Retained)
+-    &&& (result is Independent) <==> (source matches CredentialSource::Independent { expires_at: Some(_) })
++    &&& (result is Independent) <==> (source is Independent)
+ }

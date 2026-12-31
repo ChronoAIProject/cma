@@ -8,7 +8,14 @@ use layer2_core::resource_access::{CallerContext, CredentialSource};
 use layer2_core::sandbox::agent_access::{validate_access_services, AgentAccessError};
 use layer2_core::{ServiceId, SubjectId};
 
+use crate::command_credential_rules::{
+    owner_service_actor_matches, owner_service_authority_id, owner_service_credential_matches,
+    owner_service_custody, OwnerServiceCustody,
+};
+
 impl AuthState {
+    // The actor, credential and returned namespace also use their exact owner-service rules.
+    // formal: core — Apply the verified caller and custody checks before selecting retained or independent owner authority. | command_credential_rules::owner_service_custody
     pub(super) async fn admit_owner_service_access(
         &self,
         context: &CallerContext,
@@ -19,28 +26,27 @@ impl AuthState {
                 .caller
                 .authorization
                 .allows(Capability::UseOwnSandboxes)
-            || self
-                .provider_credential_context(&context.caller.subject, credential)
-                .as_ref()
-                != Some(&context.credential)
-            || !matches!(&context.actor, AgentActor::Human { subject } | AgentActor::Api { subject, delegation_id: None } if subject == &context.caller.subject)
+            || !owner_service_credential_matches(
+                self.provider_credential_context(&context.caller.subject, credential)
+                    .as_ref(),
+                &context.credential,
+            )
+            || !owner_service_actor_matches(&context.actor, &context.caller.subject)
             || !super::super::bearer::permits_personal_authority(credential)
             || super::super::agent_keys::is_agent_key(credential)
         {
             return Err(CommandAuthorizationError::Revoked);
         }
-        if context.credential_source == CredentialSource::Retained {
-            return self
-                .personal_command_authority(&context.caller, credential)
-                .await;
-        }
-        if !matches!(
-            context.credential_source,
-            CredentialSource::Independent {
-                expires_at: Some(_)
+        match owner_service_custody(&context.credential_source) {
+            OwnerServiceCustody::RetainedPersonal => {
+                return self
+                    .personal_command_authority(&context.caller, credential)
+                    .await;
             }
-        ) {
-            return Err(CommandAuthorizationError::Revoked);
+            OwnerServiceCustody::Refuse => {
+                return Err(CommandAuthorizationError::Revoked);
+            }
+            OwnerServiceCustody::Independent => {}
         }
         let mut authority = tokio::time::timeout(
             VERIFICATION_TIMEOUT,
@@ -50,7 +56,7 @@ impl AuthState {
         .map_err(|_| CommandAuthorizationError::Unavailable)??;
         // A separate namespace prevents ordinary Agent-key command custody
         // from being mistaken for owner service-management consent.
-        authority.authority_id = format!("owner-{}", authority.authority_id);
+        authority.authority_id = owner_service_authority_id(&authority.authority_id);
         Ok(authority)
     }
 

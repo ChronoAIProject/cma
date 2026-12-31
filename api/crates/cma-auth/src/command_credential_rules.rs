@@ -1,6 +1,6 @@
 //! Credential routes for Auth command admission and retained receipts.
 
-use cma_types::resource_access::{CredentialSource, ResourceActor};
+use cma_types::resource_access::{CredentialContext, CredentialSource, ResourceActor};
 use cma_types::SubjectId;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -68,6 +68,14 @@ pub enum RetainedSubjectRead<Subject> {
     Present(Subject),
     Revoked,
     Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnerServiceCustody {
+    RetainedPersonal,
+    Independent,
+    Refuse,
 }
 
 // Rule — Input receipts require an independently presented credential.
@@ -195,4 +203,54 @@ pub fn human_request_custody_matches(
     retained_token: &str,
 ) -> bool {
     observed_subject == retained_subject && observed_token == Some(retained_token)
+}
+
+// Rule — Owner service authority requires the same human or undelegated API subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == owner_service_actor_rule(actor, caller)))]
+pub fn owner_service_actor_matches(actor: &ResourceActor, caller: &SubjectId) -> bool {
+    match actor {
+        ResourceActor::Human { subject }
+        | ResourceActor::Api {
+            subject,
+            delegation_id: None,
+        } => subject == caller,
+        _ => false,
+    }
+}
+
+// Rule — Only retained personal or independently presented custody with an expiry may request owner service authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_service_custody_rule(source, result)))]
+pub fn owner_service_custody<Time>(source: &CredentialSource<Time>) -> OwnerServiceCustody {
+    match source {
+        CredentialSource::Retained => OwnerServiceCustody::RetainedPersonal,
+        CredentialSource::Independent {
+            expires_at: Some(_),
+        } => OwnerServiceCustody::Independent,
+        _ => OwnerServiceCustody::Refuse,
+    }
+}
+
+// Rule — Owner service authority requires exactly the observed issuer, subject and credential identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == owner_service_credential_rule(observed, expected)))]
+pub fn owner_service_credential_matches(
+    observed: Option<&CredentialContext>,
+    expected: &CredentialContext,
+) -> bool {
+    match observed {
+        Some(actual) => {
+            actual.issuer.as_str() == expected.issuer.as_str()
+                && actual.subject == expected.subject
+                && actual.credential_id.as_str() == expected.credential_id.as_str()
+        }
+        None => false,
+    }
+}
+
+// Rule — Preserve the original authority text under the exact owner service namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_service_authority_rule(original, result)))]
+pub fn owner_service_authority_id(original: &str) -> String {
+    let mut authority = String::new();
+    authority.push_str("owner-");
+    authority.push_str(original);
+    authority
 }

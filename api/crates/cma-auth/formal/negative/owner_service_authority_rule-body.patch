@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -252,3 +252,3 @@
+     let mut authority = String::new();
+-    authority.push_str("owner-");
++    authority.push_str("api-");
+     authority.push_str(original);
