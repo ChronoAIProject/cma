@@ -1,8 +1,9 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    has_no_existing_target, legacy_claim_visible, legacy_creation_sandbox, legacy_origin_absence,
-    legacy_receipt_bytes, legacy_wire_evidence, requested_identifier_matches, LegacyWireEnvelope,
-    LegacyWireEvidence, RetainedCreationOrigin, RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
+    has_no_existing_target, legacy_bootstrap_lookup, legacy_claim_lookup, legacy_claim_visible,
+    legacy_creation_sandbox, legacy_origin_absence, legacy_receipt_bytes, legacy_wire_evidence,
+    requested_identifier_matches, LegacyWireEnvelope, LegacyWireEvidence, RetainedCreationOrigin,
+    RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
@@ -118,8 +119,12 @@ impl CreationOutcomes {
     ) -> Result<Option<Document>, StatusCode> {
         let size =
             doc! {"$cond":[{"$eq":[{"$type":"$outcome"},"binData"]},{"$binarySize":"$outcome"},0]};
+        let lookup = legacy_claim_lookup(identity.owner.as_str(), identity.key);
+        let (subject_field, subject) = lookup.subject;
+        let (operation_field, operation) = lookup.operation;
+        let (key_field, key) = lookup.key;
         let pipeline = vec![
-            doc! {"$match":{"_id":{"subject":identity.owner.as_str(),"operation":"sandbox:create","key":identity.key}}},
+            doc! {"$match":{ (lookup.compound_id): { subject_field: subject, operation_field: operation, key_field: key } }},
             doc! {"$project":{
                 "claim_id":1, "document_schema_version":1,"fingerprint":1,
                 "outcome_type":{"$type":"$outcome"},
@@ -163,8 +168,11 @@ impl CreationOutcomes {
         query: &LookupRequest,
         session: &mut ClientSession,
     ) -> Result<Outcome, StatusCode> {
+        let lookup = legacy_bootstrap_lookup(identity.owner.as_str(), identity.key);
+        let (owner_field, owner) = lookup.owner;
+        let (key_field, key) = lookup.key;
         let row = snapshot.collection::<Document>(super::super::agent_lifecycle_operations::COLLECTION)
-            .find_one(doc! {"owner":identity.owner.as_str(),"key":identity.key})
+            .find_one(doc! { owner_field: owner, key_field: key })
             .projection(doc! {"status":1,"creation_wire":1,"sandbox_id":1,"document_schema_version":1,"input.request.sandbox_id":1,"input.request.workspace_id":1})
             .max_time(IO_BUDGET).session(&mut *session).await.map_err(unavailable)?;
         let Some(row) = row else {
