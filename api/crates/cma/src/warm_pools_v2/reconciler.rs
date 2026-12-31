@@ -5,6 +5,7 @@
 //! reads only the durable record and the provider's watch cache.
 use std::sync::Arc;
 
+use cma_pools::legacy_drain::reconcile_legacy;
 use layer2_core::warm_pool::{
     validate_status_transition, LaneRelease, PoolOpKind, WarmPoolMode, WarmPoolStatus,
 };
@@ -20,7 +21,6 @@ use super::ports::{
 };
 
 mod dispatch;
-mod legacy;
 mod prepare;
 
 /// What one target evaluation did.
@@ -149,7 +149,33 @@ impl PoolTargetReconciler {
                 WarmPoolStatus::Preparing | WarmPoolStatus::Active
             )
         {
-            return self.reconcile_legacy(record, lanes, now_ms).await;
+            let can_drain = reconcile_legacy(
+                lanes,
+                record.target.lane(),
+                record.target.target_replicas,
+                &record.configuration.spec.image.uri,
+                |id| async move {
+                    self.store.pool_target(id).await.map(|selected| {
+                        selected.map(|record| {
+                            (record.target.target_replicas, record.configuration.spec.image.uri)
+                        })
+                    })
+                },
+            )
+            .await?;
+            if can_drain {
+                return self
+                    .advance(
+                        record,
+                        WarmPoolStatus::Draining,
+                        Some(now_ms),
+                        now_ms,
+                        PoolStep::Draining,
+                        None,
+                    )
+                    .await;
+            }
+            return Ok(PoolStep::Steady);
         }
         let step = match record.target.status {
             WarmPoolStatus::Preparing => {

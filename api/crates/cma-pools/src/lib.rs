@@ -4,6 +4,7 @@
 
 pub mod canary_key;
 pub use warm_pool::lease::custody;
+pub mod legacy_drain;
 mod prepared_pass;
 pub mod promotion_writes;
 mod proof_annotations;

@@ -1,37 +1,42 @@
 //! Drain historical operator definitions once the serving pool is unambiguous.
-use super::{
-    LaneRelease, PoolStep, PoolTargetReconciler, PoolTargetRecord, WarmPoolStatus, WarmPoolV2Error,
-};
 
-impl PoolTargetReconciler {
-    pub(super) async fn reconcile_legacy(
-        &self,
-        record: &PoolTargetRecord,
-        lanes: &[LaneRelease],
-        now_ms: i64,
-    ) -> Result<PoolStep, WarmPoolV2Error> {
-        let lane = lanes.iter().find(|lane| lane.lane == record.target.lane());
-        let authoritative = match lane.and_then(|lane| lane.active_default_pool_id.as_deref()) {
-            Some(id) => self.store.pool_target(id).await?,
-            None => None,
-        };
-        if record.target.target_replicas == 0
-            || authoritative.is_some_and(|selected| {
-                selected.target.target_replicas > 0
-                    || selected.configuration.spec.image.uri != record.configuration.spec.image.uri
-            })
-        {
-            return self
-                .advance(
-                    record,
-                    WarmPoolStatus::Draining,
-                    Some(now_ms),
-                    now_ms,
-                    PoolStep::Draining,
-                    None,
-                )
-                .await;
+use std::future::Future;
+
+use crate::warm_pool::{LaneRelease, WarmPoolLane};
+
+pub async fn reconcile_legacy<'a, E, Read>(
+    lanes: &'a [LaneRelease],
+    lane: WarmPoolLane,
+    replicas: u32,
+    image: &str,
+    observe: impl FnOnce(&'a str) -> Read,
+) -> Result<bool, E>
+where
+    Read: Future<Output = Result<Option<(u32, String)>, E>>,
+{
+    let selected = match legacy_selected_lane(lanes, lane)
+        .and_then(|index| lanes[index].active_default_pool_id.as_deref())
+    {
+        Some(id) => observe(id).await?,
+        None => None,
+    };
+    Ok(legacy_pool_can_drain(
+        replicas,
+        image,
+        selected.as_ref().map(|(replicas, image)| (*replicas, image.as_str())),
+    ))
+}
+
+pub fn legacy_selected_lane(lanes: &[LaneRelease], lane: WarmPoolLane) -> Option<usize> {
+    lanes.iter().position(|release| release.lane == lane)
+}
+
+pub fn legacy_pool_can_drain(replicas: u32, image: &str, selected: Option<(u32, &str)>) -> bool {
+    replicas == 0
+        || match selected {
+            Some((selected_replicas, selected_image)) => {
+                selected_replicas > 0 || selected_image != image
+            }
+            None => false,
         }
-        Ok(PoolStep::Steady)
-    }
 }
