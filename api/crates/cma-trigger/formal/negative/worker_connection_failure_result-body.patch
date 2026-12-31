@@ -1,0 +1,12 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1157,7 +1157,6 @@
+ pub fn worker_connection_failure(observed: ConnectionLookupFailure) -> LaunchResourceError {
+     let kind = match observed {
+-        ConnectionLookupFailure::NotFound | ConnectionLookupFailure::Refused => {
+-            DriverFailureKind::ConnectionRefused
+-        }
++        ConnectionLookupFailure::NotFound => DriverFailureKind::DependencyUnavailable,
++        ConnectionLookupFailure::Refused => DriverFailureKind::ConnectionRefused,
+         ConnectionLookupFailure::Unavailable => DriverFailureKind::DependencyUnavailable,
+         ConnectionLookupFailure::Malformed => DriverFailureKind::ResourceCorrupt,

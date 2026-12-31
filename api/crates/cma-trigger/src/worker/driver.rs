@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::rules::{
-    driver_failure, launch_lookup, worker_profile_reference_matches, worker_resolution_failure,
-    DriverFailureKind, ResolutionFailure,
+    driver_failure, launch_lookup, worker_connection_failure, worker_profile_reference_matches,
+    worker_resolution_failure, ConnectionLookupFailure, DriverFailureKind, ResolutionFailure,
 };
 
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
@@ -212,6 +212,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
         })
     }
 
+    // formal: core — Read the stored pause flag and apply the fixed dependency refusal if the read fails. | rules::driver_failure
     async fn orchestration_paused(&self) -> Result<bool, LaunchResourceError> {
         self.settings
             .current()
@@ -220,6 +221,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(|_| dependency_unavailable())
     }
 
+    // formal: core — Forward the original owner and services and apply the checked connection refusal. | rules::worker_connection_failure
     async fn requirements(
         &self,
         owner: &SubjectId,
@@ -369,14 +371,15 @@ fn resource_error(error: layer2_core::sandbox::store::SandboxStoreError) -> Laun
     }
 }
 
+// formal: core — Project the exact port error variant into the checked connection refusal. | rules::worker_connection_failure
 fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
-    match error {
-        ServiceConnectionError::Unavailable(_) => dependency_unavailable(),
-        ServiceConnectionError::NotFound | ServiceConnectionError::Refused => {
-            driver_failure(DriverFailureKind::ConnectionRefused)
-        }
-        ServiceConnectionError::Malformed(_) => resource_corrupt(),
-    }
+    let observation = match error {
+        ServiceConnectionError::NotFound => ConnectionLookupFailure::NotFound,
+        ServiceConnectionError::Refused => ConnectionLookupFailure::Refused,
+        ServiceConnectionError::Unavailable(_) => ConnectionLookupFailure::Unavailable,
+        ServiceConnectionError::Malformed(_) => ConnectionLookupFailure::Malformed,
+    };
+    worker_connection_failure(observation)
 }
 
 fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {

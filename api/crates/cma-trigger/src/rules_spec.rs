@@ -267,6 +267,16 @@ pub open spec fn worker_resolution_failure_result(observed: ResolutionFailure, r
     }
 }
 
+pub open spec fn worker_connection_failure_result(observed: ConnectionLookupFailure, result: LaunchResourceError) -> bool {
+    if observed is Unavailable {
+        driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+    } else if observed is Malformed {
+        driver_failure_result(DriverFailureKind::ResourceCorrupt, result)
+    } else {
+        driver_failure_result(DriverFailureKind::ConnectionRefused, result)
+    }
+}
+
 pub open spec fn command_replay_result(stored: &str, requested: &str, result: bool) -> bool {
     result == (stored@ == requested@)
 }

@@ -1143,6 +1143,28 @@ pub fn worker_resolution_failure(observed: ResolutionFailure) -> LaunchResourceE
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionLookupFailure {
+    NotFound,
+    Refused,
+    Unavailable,
+    Malformed,
+}
+
+// Rule — An unavailable connection retries, malformed data refuses as corrupt, and missing or denied connections both refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_connection_failure_result(observed, result)))]
+pub fn worker_connection_failure(observed: ConnectionLookupFailure) -> LaunchResourceError {
+    let kind = match observed {
+        ConnectionLookupFailure::NotFound | ConnectionLookupFailure::Refused => {
+            DriverFailureKind::ConnectionRefused
+        }
+        ConnectionLookupFailure::Unavailable => DriverFailureKind::DependencyUnavailable,
+        ConnectionLookupFailure::Malformed => DriverFailureKind::ResourceCorrupt,
+    };
+    driver_failure(kind)
+}
+
 // Rule — A retained Launch command may be replayed only for its exact request fingerprint.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_replay_result(stored, requested, result)))]
 pub fn same_command_fingerprint(stored: &str, requested: &str) -> bool {

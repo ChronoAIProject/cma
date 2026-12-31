@@ -438,6 +438,19 @@ pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)
     assert(expected.1 == loaded.1 ==> selected == (expected.0@ == loaded.0@));
 }
 
+pub fn check_worker_connection_failure(observed: ConnectionLookupFailure) {
+    let missing = worker_connection_failure(ConnectionLookupFailure::NotFound);
+    assert(!missing.retryable && missing.code@ == "service_connection_refused"@); // checks worker_connection_failure_result with check_worker_connection_failure in connection_lookup_preserves_retry_and_terminal_refusals
+    let refused = worker_connection_failure(ConnectionLookupFailure::Refused);
+    assert(!refused.retryable && refused.code@ == "service_connection_refused"@);
+    let unavailable = worker_connection_failure(ConnectionLookupFailure::Unavailable);
+    assert(unavailable.retryable && unavailable.code@ == "launch_dependency_unavailable"@);
+    let malformed = worker_connection_failure(ConnectionLookupFailure::Malformed);
+    assert(!malformed.retryable && malformed.code@ == "launch_resource_invalid"@);
+    let failure = worker_connection_failure(observed);
+    assert(observed is Unavailable ==> failure.retryable);
+}
+
 pub fn check_worker_resolution_failure(observed: ResolutionFailure) {
     let corrupt = worker_resolution_failure(ResolutionFailure::Corrupt);
     assert(!corrupt.retryable && corrupt.code@ == "launch_resource_invalid"@ && corrupt.safe_detail@ == "Stored launch resource data is not usable"@); // checks worker_resolution_failure_result with check_worker_resolution_failure in retained_resolution_corruption_is_terminal

@@ -1338,6 +1338,30 @@ fn nested_workspace_requires_the_exact_profile_revision() {
 }
 
 #[test]
+fn connection_lookup_preserves_retry_and_terminal_refusals() {
+    let refused = LaunchResourceError::terminal(
+        "service_connection_refused",
+        "Service connection status could not be verified",
+    );
+    assert_eq!(worker_connection_failure(ConnectionLookupFailure::NotFound), refused);
+    assert_eq!(worker_connection_failure(ConnectionLookupFailure::Refused), refused);
+    assert_eq!(
+        worker_connection_failure(ConnectionLookupFailure::Unavailable),
+        LaunchResourceError::retryable(
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+        )
+    );
+    assert_eq!(
+        worker_connection_failure(ConnectionLookupFailure::Malformed),
+        LaunchResourceError::terminal(
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+        )
+    );
+}
+
+#[test]
 fn retained_resolution_corruption_is_terminal() {
     assert_eq!(
         worker_resolution_failure(ResolutionFailure::Corrupt),
