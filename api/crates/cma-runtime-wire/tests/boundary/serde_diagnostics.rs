@@ -198,3 +198,23 @@ fn runtime_credential_keeps_transparent_text_and_redacted_debug() {
         credential
     );
 }
+
+#[test]
+fn absent_owner_record_requires_an_empty_body() {
+    use cma_runtime_wire::owner_protocol::SandboxOwnerRecord;
+
+    let wire = r#"{"state":"absent"}"#;
+    let absent = serde_json::from_str::<SandboxOwnerRecord>(wire).unwrap();
+    assert_eq!(absent, SandboxOwnerRecord::Absent);
+    assert_eq!(serde_json::to_string(&absent).unwrap(), wire);
+
+    let error = serde_json::from_value::<SandboxOwnerRecord>(serde_json::json!({
+        "state": "absent",
+        "retired": false,
+    }))
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "unknown field `retired`, there are no fields"
+    );
+}
