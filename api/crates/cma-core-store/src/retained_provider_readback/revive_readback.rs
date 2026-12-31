@@ -54,12 +54,12 @@ pub fn executing_before_deadline() -> Document {
 }
 
 // formal: no decision — Keep the driver's message in the existing unavailable error.
-fn db_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+pub(super) fn db_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
 // formal: no decision — Return the original error of either source.
-fn domain_error(error: ApplyError) -> SandboxStoreError {
+pub(super) fn domain_error(error: ApplyError) -> SandboxStoreError {
     match error {
         ApplyError::Domain(error) => error,
         ApplyError::Driver(error) => db_unavailable(error),

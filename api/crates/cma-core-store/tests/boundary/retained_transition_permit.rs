@@ -1,0 +1,214 @@
+use super::retained_decisions::sandbox;
+use super::retained_revive_readback::{revive, unreachable_store, NoRows};
+use cma_core_store::retained_provider_readback::rules::PermitAction;
+use cma_core_store::retained_provider_readback::transition_permit_rules::{
+    dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
+    PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
+};
+use cma_core_store::sandbox_storage::operation_readback::OperationCommitReadback;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationResource, QuiescenceTarget};
+use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+use mongodb::{bson::Document, ClientSession};
+
+impl OperationCommitReadback for NoRows {
+    fn read_operation_commit<'a>(
+        &'a self,
+        _session: &'a ClientSession,
+        _predicate: Document,
+        _error: mongodb::error::Error,
+    ) -> BoxFuture<'a, Result<Document, SandboxStoreError>> {
+        panic!("no commit was sent")
+    }
+}
+
+const PURPOSES: [PermitPurpose; 2] = [PermitPurpose::Forward, PermitPurpose::ReviveRollback];
+const PHASES: [OpExecPhase; 2] = [OpExecPhase::Executing, OpExecPhase::FencingRollback];
+
+#[test]
+fn each_retained_operation_has_its_own_permit() {
+    let route = |purpose, kind, phase, newest| {
+        retained_permit_route(purpose, kind, phase, newest).map(|route| {
+            (
+                route.status,
+                route.source,
+                matches!(route.action, PermitAction::Suspend),
+                route.effect,
+                route.field,
+                route.generation,
+            )
+        })
+    };
+    for phase in PHASES {
+        for newest in [false, true] {
+            assert_eq!(
+                route(
+                    PermitPurpose::Forward,
+                    MajorOpKind::PauseSandbox,
+                    phase,
+                    newest
+                ),
+                Some((
+                    SandboxStatus::Pausing,
+                    PermitRuntime::Current,
+                    true,
+                    "pause.suspend",
+                    "op_runtime_transition_permit",
+                    PermitGeneration::Source
+                ))
+            );
+            assert_eq!(
+                route(
+                    PermitPurpose::Forward,
+                    MajorOpKind::ReviveSandbox,
+                    phase,
+                    newest
+                ),
+                Some((
+                    SandboxStatus::Reviving,
+                    PermitRuntime::Suspended,
+                    false,
+                    "revive.resume",
+                    "op_runtime_transition_permit",
+                    PermitGeneration::Source
+                ))
+            );
+            assert_eq!(
+                route(
+                    PermitPurpose::ReviveRollback,
+                    MajorOpKind::ReviveSandbox,
+                    phase,
+                    newest
+                ),
+                (phase == OpExecPhase::FencingRollback && newest).then_some((
+                    SandboxStatus::Reviving,
+                    PermitRuntime::Suspended,
+                    true,
+                    "revive.rollback_suspend",
+                    "op_revive_rollback_suspend_permit",
+                    PermitGeneration::Operation
+                ))
+            );
+            for purpose in PURPOSES {
+                assert!(route(purpose, MajorOpKind::UpdateSandboxImage, phase, newest).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fenced_operation_cannot_propose_its_forward_permit() {
+    for purpose in PURPOSES {
+        for phase in PHASES {
+            for proposes in [false, true] {
+                assert_eq!(
+                    retained_permit_request(true, true, purpose, proposes, phase),
+                    !(purpose == PermitPurpose::Forward
+                        && proposes
+                        && phase == OpExecPhase::FencingRollback)
+                );
+                assert!(!retained_permit_request(
+                    false, true, purpose, proposes, phase
+                ));
+                assert!(!retained_permit_request(
+                    true, false, purpose, proposes, phase
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn only_an_executing_operation_can_still_dispatch() {
+    assert!(dispatch_open(OpExecPhase::Executing));
+    assert!(!dispatch_open(OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn a_stored_forward_permit_never_changes() {
+    for purpose in PURPOSES {
+        for same in [false, true] {
+            assert_eq!(
+                stored_permit_use(purpose, false, Some(same)),
+                StoredPermitUse::Reserve
+            );
+        }
+        for stored in [false, true] {
+            assert_eq!(
+                stored_permit_use(purpose, stored, None),
+                StoredPermitUse::Replay
+            );
+        }
+        assert_eq!(
+            stored_permit_use(purpose, true, Some(true)),
+            StoredPermitUse::Replay
+        );
+    }
+    assert_eq!(
+        stored_permit_use(PermitPurpose::Forward, true, Some(false)),
+        StoredPermitUse::Replay
+    );
+    assert_eq!(
+        stored_permit_use(PermitPurpose::ReviveRollback, true, Some(false)),
+        StoredPermitUse::Replace
+    );
+}
+
+#[tokio::test]
+async fn a_refused_permit_request_reads_no_row() {
+    let store = unreachable_store().await;
+    let expected = sandbox();
+    let permit = RuntimeTransitionPermit {
+        operation_id: "operation-a".into(),
+        action: RuntimeTransitionAction::Resume,
+        runtime: RuntimeHandle("runtime-a".into()),
+        generation: 7,
+        controller_uid: "controller-a".into(),
+        resource_version: "1".into(),
+    };
+    let mut child = revive();
+    child.resource = OperationResource::Agent("agent-a".into());
+    let mut foreign = revive();
+    foreign.sandbox_id.0.push('x');
+    let mut fenced = revive();
+    fenced.lease.phase = OpExecPhase::FencingRollback;
+    for (ctx, proposed) in [(&child, None), (&foreign, None), (&fenced, Some(&permit))] {
+        assert_eq!(
+            store
+                .retained_transition_permit(&NoRows, ctx, &expected, proposed)
+                .await,
+            Ok(Confirmed::Superseded)
+        );
+    }
+    assert_eq!(
+        store
+            .retained_revive_rollback_permit(&NoRows, &revive(), &expected, Some(&permit))
+            .await,
+        Ok(Confirmed::Superseded)
+    );
+    // A Revive without its suspended runtime has nothing to resume.
+    let mut unsourced = expected.clone();
+    unsourced.lifecycle.suspended_runtime = None;
+    assert_eq!(
+        store
+            .retained_transition_permit(&NoRows, &revive(), &unsourced, None)
+            .await,
+        Err(SandboxStoreError::Conflict)
+    );
+
+    // A Pause without its retained runtime target has no Suspend to replay.
+    assert!(matches!(
+        revive().quiescence_target,
+        QuiescenceTarget::Allocation { .. }
+    ));
+    assert_eq!(
+        store.read_pause_suspend_replay(&NoRows, &revive()).await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.read_revive_resume_replay(&NoRows, &child).await,
+        Ok(None)
+    );
+}

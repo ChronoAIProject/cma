@@ -1,40 +1,50 @@
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::sandbox_mongo::MongoSandboxStore;
-use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::read_sandbox;
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+//! Reserve and recover the provider permit of a retained Pause or Revive.
+
+use super::revive_readback::{
+    db_unavailable, domain_error, executing_before_deadline, retained_snapshot_matches,
+    RetainedReviveRecords,
 };
-use cma_core_store::retained_provider_readback::{
+use super::transition_permit_rules::{
+    dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
+    PermitGeneration, PermitPurpose, PermitRuntime, StoredPermitUse,
+};
+use super::{
     check_pause_provider_source, check_provider_permit, permit_action, provider_image_matches,
     read_forward_provider_permit, ExpectedProviderPermit, PauseReplayTarget,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
-use layer3_adapter::RuntimeTransitionPermit;
-use mongodb::bson::{self, doc};
-
-use super::{
-    conflict, corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error,
-    RetainedPermit,
+use crate::guarded::{check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome};
+use crate::sandbox_storage::operation_readback::OperationCommitReadback;
+use crate::sandbox_transactions::{corrupt, ApplyError};
+use crate::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
 };
-use cma_core_store::retained_provider_readback::revive_readback::retained_snapshot_matches;
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::work_schema::numbered_phase::operation_phase_filter;
+use crate::CoreStore;
+use cma_operation_runner::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{RuntimeBinding, Sandbox};
+use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+use mongodb::bson::{self, doc, Document};
 
-impl MongoSandboxStore {
+impl CoreStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
     /// published, including after dispatch during executing recovery or rollback.
-    pub(crate) async fn read_revive_resume_replay(
+    // formal: blocked — An open dispatch also requires that no rollback Suspend was reserved. | BSON row and Sandbox aggregate | retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::rules::provider_permit_matches
+    pub async fn read_revive_resume_replay(
         &self,
+        records: &impl RetainedReviveRecords,
         ctx: &OperationContext,
     ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
         let mut evidence = doc! {"op_runtime_transition_permit": {"$exists": true}};
-        if ctx.lease.phase == OpExecPhase::Executing {
+        if dispatch_open(ctx.lease.phase) {
             evidence.insert("op_revive_rollback_suspend_permit", doc! {"$exists": false});
         }
         let Some((sandbox, row)) = self
-            .core()
-            .read_revive_provider_source(self, ctx, evidence)
+            .read_revive_provider_source(records, ctx, evidence)
             .await?
         else {
             return Ok(None);
@@ -47,19 +57,19 @@ impl MongoSandboxStore {
             &sandbox,
             source,
             &row,
-            layer3_adapter::RuntimeTransitionAction::Resume,
+            RuntimeTransitionAction::Resume,
             "revive.resume",
         )
         .map(Some)
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
-    pub(crate) async fn read_pause_suspend_replay(
+    // formal: blocked — Read the permit only for the retained runtime that this Pause named. | BSON row and Sandbox aggregate | retained_provider_readback::rules::pause_source_authority_matches, retained_provider_readback::rules::provider_permit_matches
+    pub async fn read_pause_suspend_replay(
         &self,
+        records: &impl RetainedReviveRecords,
         ctx: &OperationContext,
     ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-
         let QuiescenceTarget::RetainedRuntime {
             runtime_id,
             boot_id,
@@ -69,9 +79,8 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let Some((sandbox, row)) = self
-            .core()
             .read_retained_provider_row(
-                self,
+                records,
                 ctx,
                 MajorOpKind::PauseSandbox,
                 SandboxStatus::Pausing,
@@ -96,7 +105,7 @@ impl MongoSandboxStore {
             &sandbox,
             source,
             &row,
-            layer3_adapter::RuntimeTransitionAction::Suspend,
+            RuntimeTransitionAction::Suspend,
             "pause.suspend",
         )
         .map(Some)
@@ -104,88 +113,68 @@ impl MongoSandboxStore {
 
     /// Recover the original provider version or reserve the proposed version
     /// before the first runtime mutation. Only the committed version can be used.
-    pub(crate) async fn retained_transition_permit(
+    // formal: no decision — Request the forward permit of this operation.
+    pub async fn retained_transition_permit(
         &self,
+        records: &(impl RetainedReviveRecords + OperationCommitReadback),
         ctx: &OperationContext,
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        self.retained_permit(ctx, expected, proposed, RetainedPermit::Forward)
+        self.retained_permit(records, ctx, expected, proposed, PermitPurpose::Forward)
             .await
     }
 
-    pub(crate) async fn retained_revive_rollback_permit(
+    /// Reserve the Suspend of a replacement receiver while its Revive rolls back.
+    // formal: no decision — Request the rollback permit of this operation.
+    pub async fn retained_revive_rollback_permit(
         &self,
+        records: &(impl RetainedReviveRecords + OperationCommitReadback),
         ctx: &OperationContext,
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        self.retained_permit(ctx, expected, proposed, RetainedPermit::ReviveRollback)
-            .await
+        self.retained_permit(
+            records,
+            ctx,
+            expected,
+            proposed,
+            PermitPurpose::ReviveRollback,
+        )
+        .await
     }
 
+    // formal: blocked — Reserve or replay exactly one permit under the operation fence, the same Sandbox snapshot and an open deadline. | MongoDB session, BSON and Sandbox aggregate | retained_provider_readback::transition_permit_rules::retained_permit_route, retained_provider_readback::transition_permit_rules::retained_permit_request, retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::transition_permit_rules::stored_permit_use, retained_provider_readback::rules::provider_permit_matches
     async fn retained_permit(
         &self,
+        records: &(impl RetainedReviveRecords + OperationCommitReadback),
         ctx: &OperationContext,
         expected: &Sandbox,
         proposed: Option<&RuntimeTransitionPermit>,
-        purpose: RetainedPermit,
+        purpose: PermitPurpose,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
-        use crate::store::work_schema::sandbox_phase_filter;
-        use layer3_adapter::RuntimeTransitionAction;
-
-        let (status, source, action, effect) = match (&purpose, ctx.lease.op_kind) {
-            (RetainedPermit::Forward, MajorOpKind::PauseSandbox) => (
-                SandboxStatus::Pausing,
-                expected.runtime.as_ref(),
-                RuntimeTransitionAction::Suspend,
-                "pause.suspend",
-            ),
-            (RetainedPermit::Forward, MajorOpKind::ReviveSandbox) => (
-                SandboxStatus::Reviving,
-                expected.lifecycle.suspended_runtime.as_deref(),
-                RuntimeTransitionAction::Resume,
-                "revive.resume",
-            ),
-            (RetainedPermit::ReviveRollback, MajorOpKind::ReviveSandbox)
-                if ctx.lease.phase == OpExecPhase::FencingRollback
-                    && ctx.runtime_generation
-                        == expected.lifecycle.runtime_generation_high_water =>
-            {
-                (
-                    SandboxStatus::Reviving,
-                    expected.lifecycle.suspended_runtime.as_deref(),
-                    RuntimeTransitionAction::Suspend,
-                    "revive.rollback_suspend",
-                )
-            }
-            _ => return Ok(Confirmed::Superseded),
+        let Some(route) = retained_permit_route(
+            purpose,
+            ctx.lease.op_kind,
+            ctx.lease.phase,
+            ctx.runtime_generation == expected.lifecycle.runtime_generation_high_water,
+        ) else {
+            return Ok(Confirmed::Superseded);
         };
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != expected.id
-            || !matches!(
-                ctx.lease.phase,
-                OpExecPhase::Executing | OpExecPhase::FencingRollback
-            )
-            || (matches!(purpose, RetainedPermit::Forward)
-                && proposed.is_some()
-                && ctx.lease.phase != OpExecPhase::Executing)
-        {
+        if !retained_permit_request(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.sandbox_id == expected.id,
+            purpose,
+            proposed.is_some(),
+            ctx.lease.phase,
+        ) {
             return Ok(Confirmed::Superseded);
         }
-        let source = source.ok_or(SandboxStoreError::Conflict)?;
-        let (field, provider_generation) = match purpose {
-            RetainedPermit::Forward => {
-                ("op_runtime_transition_permit", source.provision_generation)
-            }
-            RetainedPermit::ReviveRollback => (
-                "op_revive_rollback_suspend_permit",
-                Some(ctx.runtime_generation),
-            ),
-        };
+        let source = match route.source {
+            PermitRuntime::Current => expected.runtime.as_ref(),
+            PermitRuntime::Suspended => expected.lifecycle.suspended_runtime.as_deref(),
+        }
+        .ok_or(SandboxStoreError::Conflict)?;
         let controller = expected
             .lifecycle
             .home
@@ -193,43 +182,40 @@ impl MongoSandboxStore {
             .and_then(|home| home.receipt.as_ref())
             .and_then(|receipt| receipt.native_authority.as_ref())
             .ok_or(SandboxStoreError::Conflict)?;
-        let key = ctx.keys().supervisor_operation_key(effect);
+        let (status, field) = (route.status, route.field);
+        let key = ctx.keys().supervisor_operation_key(route.effect);
         let required_permit = ExpectedProviderPermit {
             operation_id: key.as_str(),
-            action: permit_action(action),
+            action: route.action,
             runtime_id: &source.runtime_id,
-            generation: provider_generation,
+            generation: match route.generation {
+                PermitGeneration::Source => source.provision_generation,
+                PermitGeneration::Operation => Some(ctx.runtime_generation),
+            },
             controller_uid: &controller.sandbox_uid,
         };
         let validate = |permit: &RuntimeTransitionPermit| {
             check_provider_permit(permit, &required_permit).map_err(ApplyError::Domain)
         };
-        let mut session = self.client.start_session().await.map_err(db_unavailable)?;
+        let sandboxes = self.sandboxes();
+        let mut session = self
+            .database()
+            .client()
+            .start_session()
+            .await
+            .map_err(db_unavailable)?;
         start_transaction(&mut session)
             .await
             .map_err(db_unavailable)?;
         let staged = async {
             let id = ctx.resource_id();
-            match check_fence(&self.sandboxes, &mut session, id, ctx.lease.op_fence)
-                .await
-                .map_err(guarded_error)?
-            {
+            match check_fence(&sandboxes, &mut session, id, ctx.lease.op_fence).await? {
                 FenceCheck::Current => {}
                 FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
                 FenceCheck::Superseded => return Ok(Confirmed::Superseded),
             }
-            let mut predicate = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)
-                .map_err(ApplyError::Domain)?;
-            if ctx.lease.phase == OpExecPhase::Executing {
-                predicate.insert(
-                    "$and",
-                    [doc! {
-                        "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
-                    }],
-                );
-            }
-            let Some(row) = self
-                .sandboxes
+            let mut predicate = permit_filter(status, ctx).map_err(ApplyError::Domain)?;
+            let Some(row) = sandboxes
                 .find_one(predicate.clone())
                 .session(&mut session)
                 .await
@@ -237,36 +223,40 @@ impl MongoSandboxStore {
             else {
                 return Ok(Confirmed::Superseded);
             };
-            if !retained_snapshot_matches(&row, expected, read_sandbox)? {
+            if !retained_snapshot_matches(&row, expected, |row| records.decode_sandbox(row))? {
                 return Ok(Confirmed::Superseded);
             }
             if !provider_image_matches(&row, &source.runtime_version) {
                 return Err(corrupt(
-                    "transition image disagrees with the retained runtime".into(),
+                    "transition image disagrees with the retained runtime",
                 ));
             }
-            if let Some(value) = row.get(field) {
-                let permit = bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone())
-                    .map_err(|error| corrupt(error.to_string()))?;
-                validate(&permit)?;
-                // The original forward mutation is immutable. After it is
-                // fenced, rollback may observe a newer status version of
-                // the same running successor. Validate both identities.
-                if matches!(purpose, RetainedPermit::Forward)
-                    || proposed.is_none_or(|next| next == &permit)
-                {
-                    return Ok(Confirmed::Replayed(Some(permit)));
+            let value = row.get(field);
+            let stored = value
+                .map(|value| bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone()))
+                .transpose()
+                .map_err(corrupt)?;
+            if let Some(permit) = &stored {
+                validate(permit)?;
+            }
+            // The original forward mutation is immutable. After it is
+            // fenced, rollback may observe a newer status version of
+            // the same running successor. Validate both identities.
+            let same = proposed.map(|next| stored.as_ref() == Some(next));
+            match stored_permit_use(purpose, stored.is_some(), same) {
+                StoredPermitUse::Replay => return Ok(Confirmed::Replayed(stored)),
+                StoredPermitUse::Reserve => {}
+                StoredPermitUse::Replace => {
+                    predicate.insert(field, value.cloned());
                 }
-                predicate.insert(field, value.clone());
             }
             let Some(permit) = proposed else {
-                return Ok(Confirmed::Replayed(None));
+                return Ok(Confirmed::Replayed(stored));
             };
             validate(permit)?;
-            let encoded =
-                bson::serialize_to_bson(permit).map_err(|error| corrupt(error.to_string()))?;
-            match transition_with_fence_where(
-                &self.sandboxes,
+            let encoded = bson::serialize_to_bson(permit).map_err(corrupt)?;
+            let outcome = transition_with_fence_where(
+                &sandboxes,
                 &mut session,
                 id,
                 ctx.lease.op_fence,
@@ -274,30 +264,26 @@ impl MongoSandboxStore {
                 predicate,
                 doc! {"$set": {field: encoded}},
             )
-            .await
-            .map_err(guarded_error)?
-            {
-                TransitionOutcome::Applied => Ok(Confirmed::Applied(Some(permit.clone()))),
-                TransitionOutcome::StaleFence => Ok(Confirmed::StaleFence),
-                TransitionOutcome::Superseded => Ok(Confirmed::Superseded),
-            }
+            .await?;
+            Ok(match outcome {
+                TransitionOutcome::Applied => Confirmed::Applied(Some(permit.clone())),
+                TransitionOutcome::StaleFence => Confirmed::StaleFence,
+                TransitionOutcome::Superseded => Confirmed::Superseded,
+            })
         }
         .await;
         match staged {
             Ok(Confirmed::Applied(permit)) => match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => Ok(Confirmed::Applied(permit)),
                 CommitOutcome::Unknown(error) => {
-                    let mut replay =
-                        sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
-                    if ctx.lease.phase == OpExecPhase::Executing {
-                        replay.insert("$and", [executing_before_deadline()]);
-                    }
+                    let mut replay = permit_filter(status, ctx)?;
                     replay.insert(
                         field,
                         bson::serialize_to_bson(&permit)
                             .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
                     );
-                    self.read_sandbox_operation_commit(&session, replay, error)
+                    records
+                        .read_operation_commit(&session, replay, error)
                         .await?;
                     Ok(Confirmed::Replayed(permit))
                 }
@@ -313,12 +299,26 @@ impl MongoSandboxStore {
     }
 }
 
+/// Select the held operation. An open dispatch also ends at its deadline.
+// formal: core — Add the server-time deadline only while the operation may still dispatch. | BSON Document | retained_provider_readback::transition_permit_rules::dispatch_open
+fn permit_filter(
+    status: SandboxStatus,
+    ctx: &OperationContext,
+) -> Result<Document, SandboxStoreError> {
+    let mut filter = operation_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
+    if dispatch_open(ctx.lease.phase) {
+        filter.insert("$and", [executing_before_deadline()]);
+    }
+    Ok(filter)
+}
+
+// formal: blocked — Require the retained controller before the permit is qualified. | BSON row and Sandbox aggregate | retained_provider_readback::rules::provider_permit_matches
 fn read_forward_permit(
     ctx: &OperationContext,
     sandbox: &Sandbox,
-    source: &layer2_core::sandbox::RuntimeBinding,
-    row: &mongodb::bson::Document,
-    action: layer3_adapter::RuntimeTransitionAction,
+    source: &RuntimeBinding,
+    row: &Document,
+    action: RuntimeTransitionAction,
     effect: &str,
 ) -> Result<RuntimeTransitionPermit, SandboxStoreError> {
     let native = sandbox

@@ -175,7 +175,7 @@ impl CoreStore {
     }
 
     /// Read the event of an unknown commit at its operation time. The caller bounds the wait.
-    // formal: no decision — Without an operation time the original error is returned. Otherwise read the event that names this receipt.
+    // formal: no decision — Read the event that names this receipt.
     pub fn lifecycle_command_reader(
         &self,
         receipt: &LifecycleCommandReceipt,
@@ -185,24 +185,11 @@ impl CoreStore {
         impl Future<Output = mongodb::error::Result<Option<Document>>> + Send + 'static,
         SandboxStoreError,
     > {
-        let at = session
-            .operation_time()
-            .ok_or_else(|| unavailable(error.clone()))?;
-        let client = self.database().client().clone();
-        let events = self.sandbox_events();
         let predicate = doc! {
             "_id": event_id(&receipt.event.sandbox_id, receipt.event.seq),
             "lifecycle_command_receipt": &receipt.digest,
         };
-        Ok(async move {
-            let mut session = client.start_session().await?;
-            session.advance_operation_time(at);
-            events
-                .find_one(predicate)
-                .session(&mut session)
-                .read_concern(ReadConcern::majority())
-                .await
-        })
+        self.commit_reader(self.sandbox_events(), session, predicate, error)
     }
 }
 

@@ -1246,6 +1246,9 @@ mod pause_suspend_source;
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
 
+#[path = "boundary/retained_transition_permit.rs"]
+mod retained_transition_permit;
+
 #[path = "boundary/checkpoint_receipt.rs"]
 mod checkpoint_receipt;
 #[path = "boundary/command_successor.rs"]

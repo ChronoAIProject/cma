@@ -15,6 +15,9 @@ pub mod revive_readback;
 #[doc(hidden)]
 pub mod revive_readback_rules;
 pub mod rules;
+pub mod transition_permit;
+#[doc(hidden)]
+pub mod transition_permit_rules;
 
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_path, pause_source_authority_matches,

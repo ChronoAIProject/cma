@@ -876,6 +876,7 @@ mod pause_publication_client;
 mod pause_suspend_source_client;
 
 mod retained_revive_readback_client;
+mod retained_transition_permit_client;
 
 mod operator_retirement_client;
 mod revive_command_settlement_client;

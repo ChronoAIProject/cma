@@ -1,6 +1,6 @@
 //! Admission for numbered lifecycle operations on a retained Sandbox home.
 
-use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
@@ -20,6 +20,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause};
 use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
+use layer3_adapter::RuntimeTransitionPermit;
 use mongodb::bson::{self, Bson, Document};
 use mongodb::ClientSession;
 
@@ -33,8 +34,6 @@ mod command;
 mod dispatch;
 #[path = "atomic_pause_revive/pause.rs"]
 mod pause;
-#[path = "atomic_pause_revive/permits.rs"]
-mod permits;
 #[path = "atomic_pause_revive/revive.rs"]
 mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
@@ -141,6 +140,42 @@ impl MongoSandboxStore {
         self.core().read_retained_revive_inputs(self, ctx).await
     }
 
+    pub(crate) async fn read_revive_resume_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        self.core().read_revive_resume_replay(self, ctx).await
+    }
+
+    pub(crate) async fn read_pause_suspend_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        self.core().read_pause_suspend_replay(self, ctx).await
+    }
+
+    pub(crate) async fn retained_transition_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.core()
+            .retained_transition_permit(self, ctx, expected, proposed)
+            .await
+    }
+
+    pub(crate) async fn retained_revive_rollback_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.core()
+            .retained_revive_rollback_permit(self, ctx, expected, proposed)
+            .await
+    }
+
     async fn read_paused_revive_agents(
         &self,
         sandbox: &Sandbox,
@@ -159,11 +194,6 @@ pub(crate) struct CurrentRevivePublication {
     pub(crate) runtime: layer3_adapter::RuntimeHandle,
     pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
     pub(crate) credential_renewal: Option<u64>,
-}
-
-enum RetainedPermit {
-    Forward,
-    ReviveRollback,
 }
 
 pub(in crate::store) use cma_core_store::retained_revive_agents::RetainedAgentPublication;

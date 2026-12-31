@@ -18,7 +18,7 @@ use mongodb::{options::ClientOptions, Client, ClientSession};
 use std::time::Duration;
 
 /// These reads must end before any stored row is decoded.
-struct NoRows;
+pub(super) struct NoRows;
 
 impl RetainedReviveRecords for NoRows {
     fn decode_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -40,7 +40,7 @@ impl RetainedReviveRecords for NoRows {
     }
 }
 
-async fn unreachable_store() -> CoreStore {
+pub(super) async fn unreachable_store() -> CoreStore {
     let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
     options.server_selection_timeout = Some(Duration::from_millis(20));
     CoreStore::new(Client::with_options(options).unwrap().database("cma"))
@@ -57,7 +57,7 @@ fn revive_lease() -> ActiveOpLease {
     .unwrap()
 }
 
-fn revive() -> OperationContext {
+pub(super) fn revive() -> OperationContext {
     OperationContext {
         sandbox_id: sandbox().id,
         resource: OperationResource::Sandbox,
