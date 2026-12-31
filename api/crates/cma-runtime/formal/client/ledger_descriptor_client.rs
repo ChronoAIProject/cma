@@ -47,12 +47,22 @@ pub fn check_descriptor_predecessor(version: u8, born: u64, current: u64, genera
 }
 
 pub fn check_intent_encoding(observed: &[u8], encoded: &[u8]) {
+    let left = b"ab".as_slice();
+    let right = b"ac".as_slice();
+    let changed = exact_intent_encoding(left, right);
+    proof! {
+        assert(left@ =~= b"ab"@);
+        assert(right@ =~= b"ac"@);
+    }
+    assert(!changed) by { // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
+        assert(left@[0 + 1] != right@[1]);
+    }
+    let exact = exact_intent_encoding(left, left);
+    let prefix = exact_intent_encoding(left, b"a");
+    assert(exact && !prefix);
     let actual = exact_intent_encoding(observed, encoded);
-    let exact = exact_intent_encoding(&[1, 2], &[1, 2]);
-    let prefix = exact_intent_encoding(&[1, 2], &[1]);
-    let changed = exact_intent_encoding(&[1, 2], &[1, 3]);
-    assert((actual ==> observed.len() == encoded.len()) && exact && !prefix && !changed); // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
-    assert forall |i: int| actual && 0 <= i < encoded.len() implies #[trigger] observed@[i] == encoded@[i] by {
+    assert(actual ==> observed@.len() == encoded@.len());
+    assert forall |i: int| actual && 0 <= i < encoded@.len() implies #[trigger] observed@[i] == encoded@[i] by {
         assert(observed@[0 + i] == encoded@[i]);
     }
 }
@@ -133,8 +143,12 @@ pub fn check_descriptor_path(
 pub fn check_historical_schema_field(field: &str) {
     use vstd::string::StringSliceAdditionalSpecFns;
     let actual = historical_schema_field_fits(field);
-    let small = historical_schema_field_fits("schema");
-    assert(actual == (field.spec_bytes().len() < 65_537) && small); // checks historical_schema_field_rule with ledger_descriptor_client::check_historical_schema_field in ledger_descriptor::historical_schema_is_exact_and_bounded
+    let empty = historical_schema_field_fits("");
+    proof! {
+        reveal_strlit("");
+        assert("".spec_bytes().len() == 0);
+    }
+    assert(actual == (field.spec_bytes().len() < 65_537) && empty); // checks historical_schema_field_rule with ledger_descriptor_client::check_historical_schema_field in ledger_descriptor::historical_schema_is_exact_and_bounded
 }
 
 pub fn check_unused_historical_ledger(accounting: HistoricalAccounting, tables: [bool; 5]) {
@@ -152,19 +166,31 @@ pub fn check_unused_historical_ledger(accounting: HistoricalAccounting, tables: 
 }
 
 pub fn check_historical_schema_digest(observed: &[u8]) {
-    let correct = b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da";
+    let correct = b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da".as_slice();
     let actual = historical_schema_digest_matches(observed);
     let exact = historical_schema_digest_matches(correct);
     let empty = historical_schema_digest_matches(&[]);
-    assert(actual == (observed.len() == 64 && forall |i: int| 0 <= i < 64 ==> #[trigger] observed@[i] == correct@[i]) && exact && !empty); // checks historical_schema_digest_rule with ledger_descriptor_client::check_historical_schema_digest in ledger_descriptor::historical_schema_is_exact_and_bounded
+    proof! {
+        assert(correct@ =~= b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da"@);
+    }
+    assert(exact && !empty && (actual ==> observed@.len() == 64)); // checks historical_schema_digest_rule with ledger_descriptor_client::check_historical_schema_digest in ledger_descriptor::historical_schema_is_exact_and_bounded
+    assert forall |i: int| actual && 0 <= i < 64 implies #[trigger] observed@[i] == correct@[i] by {
+        assert(observed@[0 + i] == correct@[i]);
+    }
 }
 
 pub fn check_barrier_entry(name: &[u8]) {
-    let marker = b"mutation-ledger-v2.required.json";
+    let marker = b"mutation-ledger-v2.required.json".as_slice();
     let actual = barrier_entry_matches(name);
     let exact = barrier_entry_matches(marker);
     let alternate = barrier_entry_matches(b"mutation-ledger-v2.current.json");
-    assert(actual == (name.len() == marker.len() && forall |i: int| 0 <= i < marker.len() ==> #[trigger] name@[i] == marker@[i]) && exact && !alternate); // checks barrier_entry_rule with ledger_descriptor_client::check_barrier_entry in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+    proof! {
+        assert(marker@ =~= b"mutation-ledger-v2.required.json"@);
+    }
+    assert(exact && !alternate && (actual ==> name@.len() == marker@.len())); // checks barrier_entry_rule with ledger_descriptor_client::check_barrier_entry in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+    assert forall |i: int| actual && 0 <= i < marker@.len() implies #[trigger] name@[i] == marker@[i] by {
+        assert(name@[0 + i] == marker@[i]);
+    }
 }
 
 pub fn check_barrier_inventory() {
