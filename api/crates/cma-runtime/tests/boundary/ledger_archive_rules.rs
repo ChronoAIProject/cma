@@ -194,3 +194,41 @@ fn archive_sqlite_receipt_preserves_the_last_signed_byte_count() {
     assert_eq!(archive_signed_bytes(i64::MAX as u64), Some(i64::MAX));
     assert_eq!(archive_signed_bytes(i64::MAX as u64 + 1), None);
 }
+
+#[test]
+fn archive_schema_layers_select_exact_extensions() {
+    use cma_runtime::retirement_rules::Version::{Bounded, Collection, Indexed, Legacy};
+
+    for (version, layers) in [
+        (Legacy, (false, false, false)),
+        (Indexed, (true, false, false)),
+        (Collection, (true, true, false)),
+        (Bounded, (false, false, true)),
+    ] {
+        let result = archive_schema_layers(version);
+        assert_eq!((result.indexed, result.collection, result.bounded), layers);
+    }
+}
+
+#[test]
+fn archive_schema_pragma_requires_the_exact_value() {
+    assert!(archive_schema_pragma(2, 2));
+    assert!(!archive_schema_pragma(1, 2));
+    assert!(!archive_schema_pragma(3, 2));
+    assert!(!archive_schema_pragma(-1, 2));
+}
+
+#[test]
+fn archive_schema_fields_require_all_fields_in_order() {
+    let name = b"archive_metadata".as_slice();
+    let sql = b"CREATE TABLE archive_metadata".as_slice();
+    assert!(archive_schema_fields(&[name, sql], &[name, sql]));
+    for wrong in [
+        vec![name],
+        vec![name, sql, name],
+        vec![sql, name],
+        vec![name, b"CREATE TABLE archive_metadatA".as_slice()],
+    ] {
+        assert!(!archive_schema_fields(&wrong, &[name, sql]));
+    }
+}

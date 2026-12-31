@@ -5,6 +5,7 @@ use vstd::prelude::*;
 
 use crate::checkpoint_layout::checkpoint_name_ordered;
 use crate::enforcement::exact_bytes;
+use crate::retirement_rules::Version;
 
 #[cfg(verus_keep_ghost)]
 include!("ledger_archive_rules_spec.rs");
@@ -183,4 +184,48 @@ pub fn archive_signed_bytes(bytes: u64) -> Option<i64> {
     } else {
         Some(bytes as i64)
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchiveSchemaLayers {
+    pub indexed: bool,
+    pub collection: bool,
+    pub bounded: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(layers => ensures archive_schema_layers_rule(version, layers)))]
+pub fn archive_schema_layers(version: Version) -> ArchiveSchemaLayers {
+    ArchiveSchemaLayers {
+        indexed: matches!(version, Version::Indexed | Version::Collection),
+        collection: matches!(version, Version::Collection),
+        bounded: matches!(version, Version::Bounded),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures archive_schema_pragma_rule(observed, expected, matched)))]
+pub fn archive_schema_pragma(observed: i64, expected: i64) -> bool {
+    observed == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures archive_schema_fields_rule(observed@, expected@, matched)))]
+pub fn archive_schema_fields(observed: &[&[u8]], expected: &[&[u8]]) -> bool {
+    if observed.len() != expected.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            observed@.len() == expected@.len(),
+            index <= observed@.len(),
+            forall|i: int| 0 <= i < index ==> same_bytes((#[trigger] observed@[i])@, expected@[i]@),
+        decreases observed@.len() - index,
+    ))]
+    while index < observed.len() {
+        if !exact_bytes(observed[index], expected[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

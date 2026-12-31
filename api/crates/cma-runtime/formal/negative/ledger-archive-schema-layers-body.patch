@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -199,5 +199,5 @@
+     ArchiveSchemaLayers {
+         indexed: matches!(version, Version::Indexed | Version::Collection),
+-        collection: matches!(version, Version::Collection),
++        collection: matches!(version, Version::Indexed),
+         bounded: matches!(version, Version::Bounded),
+     }

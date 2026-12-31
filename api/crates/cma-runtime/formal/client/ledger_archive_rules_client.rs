@@ -1,5 +1,6 @@
 use cma_runtime::ledger_archive_rules::*;
 use vstd::prelude::*;
+use cma_runtime::retirement_rules::Version;
 
 verus! {
     pub fn check_archive_entry(name: &[u8]) {
@@ -92,5 +93,37 @@ verus! {
         let refused = archive_signed_bytes(i64::MAX as u64 + 1);
         assert(accepted == Some(i64::MAX)); // checks archive_signed_bytes_rule as ledger-archive-signed-bytes with ledger_archive_rules_client::check_archive_signed_bytes in ledger_archive_rules::archive_sqlite_receipt_preserves_the_last_signed_byte_count
         assert(refused is None);
+    }
+
+    pub fn check_archive_schema_layers() {
+        let legacy = archive_schema_layers(Version::Legacy);
+        let indexed = archive_schema_layers(Version::Indexed);
+        let collection = archive_schema_layers(Version::Collection);
+        let bounded = archive_schema_layers(Version::Bounded);
+        assert(collection.collection && collection.indexed && !collection.bounded); // checks archive_schema_layers_rule as ledger-archive-schema-layers with ledger_archive_rules_client::check_archive_schema_layers in ledger_archive_rules::archive_schema_layers_select_exact_extensions
+        assert(!legacy.indexed && !legacy.collection && !legacy.bounded);
+        assert(indexed.indexed && !indexed.collection && !indexed.bounded);
+        assert(!bounded.indexed && !bounded.collection && bounded.bounded);
+    }
+
+    pub fn check_archive_schema_pragma() {
+        let mismatch = archive_schema_pragma(2, 1);
+        assert(!mismatch); // checks archive_schema_pragma_rule as ledger-archive-schema-pragma with ledger_archive_rules_client::check_archive_schema_pragma in ledger_archive_rules::archive_schema_pragma_requires_the_exact_value
+        let matching = archive_schema_pragma(2, 2);
+        assert(matching);
+    }
+
+    pub fn check_archive_schema_fields() {
+        let name: &[u8] = &[b'n'];
+        let sql: &[u8] = &[b's'];
+        let empty: &[u8] = &[];
+        let expected: &[&[u8]] = &[name, sql];
+        let swapped: &[&[u8]] = &[name, empty];
+        let short: &[&[u8]] = &[name];
+        let matching = archive_schema_fields(expected, expected);
+        let mismatch = archive_schema_fields(swapped, expected);
+        let missing = archive_schema_fields(short, expected);
+        assert(!missing); // checks archive_schema_fields_rule as ledger-archive-schema-fields with ledger_archive_rules_client::check_archive_schema_fields in ledger_archive_rules::archive_schema_fields_require_all_fields_in_order
+        assert(matching && !mismatch);
     }
 }

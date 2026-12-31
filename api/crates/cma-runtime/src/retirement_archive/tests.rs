@@ -493,3 +493,62 @@ async fn corrupt_archived_payload_cannot_qualify_a_retry_or_completion() {
 
 #[path = "skill_upgrade_tests.rs"]
 mod skill_upgrades;
+
+#[test]
+fn archive_schema_reopen_refuses_changed_metadata_and_extra_objects() {
+    let fixture = Fixture::new();
+
+    for version in [Version::Legacy, Version::Indexed, Version::Collection, Version::Bounded] {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        schema::open(&mut db, &fixture.config, &fixture.id, true, version).unwrap();
+        schema::open(&mut db, &fixture.config, &fixture.id, false, version).unwrap();
+    }
+
+    for (column, value) in [
+        ("archive_id", "f00693ad-94e0-4f48-9d4b-9f20272fbcdb"),
+        ("sandbox", "different-sandbox"),
+        ("home", "different-home"),
+        ("state_root", "/different/state"),
+        ("home_root", "/different/home"),
+        ("transfer_root", "/different/transfer"),
+    ] {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        schema::open(&mut db, &fixture.config, &fixture.id, true, Version::Legacy).unwrap();
+        db.execute(
+            &format!("UPDATE archive_metadata SET {column}=? WHERE singleton=1"),
+            [value],
+        )
+        .unwrap();
+        assert_eq!(
+            schema::open(&mut db, &fixture.config, &fixture.id, false, Version::Legacy)
+                .unwrap_err()
+                .code,
+            "mutation_retirement_archive_invalid",
+        );
+    }
+
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    schema::open(&mut db, &fixture.config, &fixture.id, true, Version::Legacy).unwrap();
+    db.execute_batch("ANALYZE").unwrap();
+    let statistics: String = db
+        .query_row(
+            "SELECT name FROM sqlite_schema WHERE name='sqlite_stat1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(statistics, "sqlite_stat1");
+    schema::open(&mut db, &fixture.config, &fixture.id, false, Version::Legacy).unwrap();
+
+    for extra_object in ["extra_archive_object", "SQLiteXarchive_object"] {
+        db.execute_batch(&format!("CREATE TABLE {extra_object} (id INTEGER)"))
+            .unwrap();
+        assert_eq!(
+            schema::open(&mut db, &fixture.config, &fixture.id, false, Version::Legacy)
+                .unwrap_err()
+                .code,
+            "mutation_retirement_archive_invalid",
+        );
+        db.execute_batch(&format!("DROP TABLE {extra_object}")).unwrap();
+    }
+}

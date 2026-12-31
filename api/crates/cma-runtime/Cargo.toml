@@ -2092,6 +2092,13 @@ items = [
     "ledger_archive_rules::archive_record_ordered",
     "ledger_archive_rules::archive_payload_bytes",
     "ledger_archive_rules::archive_signed_bytes",
+    "ledger_archive_rules::ArchiveSchemaLayers",
+    "ledger_archive_rules::ArchiveSchemaLayers::indexed",
+    "ledger_archive_rules::ArchiveSchemaLayers::collection",
+    "ledger_archive_rules::ArchiveSchemaLayers::bounded",
+    "ledger_archive_rules::archive_schema_layers",
+    "ledger_archive_rules::archive_schema_pragma",
+    "ledger_archive_rules::archive_schema_fields",
 ]
 
 [[package.metadata.cma.does]]

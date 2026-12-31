@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -206,4 +206,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures archive_schema_pragma_rule(observed, expected, matched)))]
+ pub fn archive_schema_pragma(observed: i64, expected: i64) -> bool {
+-    observed == expected
++    observed >= expected
+ }

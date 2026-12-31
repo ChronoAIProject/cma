@@ -1,0 +1,10 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -110,6 +110,5 @@
+         matched: bool,
+     ) -> bool {
+-        matched <==> observed.len() == expected.len()
+-            && (forall|i: int| 0 <= i < observed.len() ==> same_bytes((#[trigger] observed[i])@, expected[i]@))
++        observed.len() == expected.len() ==> (matched <==> (forall|i: int| 0 <= i < observed.len() ==> same_bytes((#[trigger] observed[i])@, expected[i]@)))
+     }
+ }

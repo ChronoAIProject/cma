@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -97,5 +97,5 @@
+     pub open spec fn archive_schema_layers_rule(version: Version, layers: ArchiveSchemaLayers) -> bool {
+         &&& (layers.indexed <==> version is Indexed || version is Collection)
+-        &&& (layers.collection <==> version is Collection)
++        &&& (layers.collection ==> version is Collection)
+         &&& (layers.bounded <==> version is Bounded)
+     }

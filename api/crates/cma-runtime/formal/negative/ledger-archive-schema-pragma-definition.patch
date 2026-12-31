@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -102,4 +102,4 @@
+
+     pub open spec fn archive_schema_pragma_rule(observed: i64, expected: i64, matched: bool) -> bool {
+-        matched <==> observed == expected
++        observed == expected ==> matched
+     }

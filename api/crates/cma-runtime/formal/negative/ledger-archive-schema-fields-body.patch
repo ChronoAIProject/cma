@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -212,5 +212,5 @@
+ pub fn archive_schema_fields(observed: &[&[u8]], expected: &[&[u8]]) -> bool {
+     if observed.len() != expected.len() {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

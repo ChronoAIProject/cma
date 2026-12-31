@@ -93,4 +93,23 @@ verus! {
         &&& (signed is Some <==> bytes <= i64::MAX as u64)
         &&& (signed is Some ==> signed.unwrap() as int == bytes as int)
     }
+
+    pub open spec fn archive_schema_layers_rule(version: Version, layers: ArchiveSchemaLayers) -> bool {
+        &&& (layers.indexed <==> version is Indexed || version is Collection)
+        &&& (layers.collection <==> version is Collection)
+        &&& (layers.bounded <==> version is Bounded)
+    }
+
+    pub open spec fn archive_schema_pragma_rule(observed: i64, expected: i64, matched: bool) -> bool {
+        matched <==> observed == expected
+    }
+
+    pub open spec fn archive_schema_fields_rule(
+        observed: Seq<&[u8]>,
+        expected: Seq<&[u8]>,
+        matched: bool,
+    ) -> bool {
+        matched <==> observed.len() == expected.len()
+            && (forall|i: int| 0 <= i < observed.len() ==> same_bytes((#[trigger] observed[i])@, expected[i]@))
+    }
 }
