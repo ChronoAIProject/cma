@@ -192,6 +192,15 @@ impl Launch {
         settle_worker_command(self, original, &command_at, result)
     }
 
+    /// The first message was given to the Agent and has no clear result yet.
+    pub fn awaits_message_result(&self) -> bool {
+        self.state == LaunchState::MessagePending
+            && self.first_message == FirstMessageDelivery::RecoveryRequired
+            && self.blocked_reason == Some(LaunchBlockedReason::RecoveryRequired)
+            && self.work.lease.is_none()
+            && message_work_step(self.work.step)
+    }
+
     pub fn reconcile_first_message_recovery(
         &mut self,
         agent_id: &AgentId,
@@ -204,12 +213,7 @@ impl Launch {
         require_command_time(&original, &command_at)?;
         require_bounded_retry_time(&command_at, &retry_at)?;
         let result = (|| {
-            if self.state != LaunchState::MessagePending
-                || self.first_message != FirstMessageDelivery::RecoveryRequired
-                || self.blocked_reason != Some(LaunchBlockedReason::RecoveryRequired)
-                || self.work.lease.is_some()
-                || !message_work_step(self.work.step)
-            {
+            if !self.awaits_message_result() {
                 return Err(progress_error());
             }
 

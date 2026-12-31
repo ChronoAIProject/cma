@@ -1,5 +1,26 @@
-//! Shared discovery predicate for scheduling and durable telemetry.
+//! Shared discovery predicates for scheduling and durable telemetry.
+use layer2_core::trigger_domain::LaunchReviewPlace;
 use mongodb::bson::{doc, Bson, Document};
+
+// formal: no decision — Build the fixed MongoDB filter for unclear first messages after the supplied place.
+pub fn unclear_message_filter(after: Option<&LaunchReviewPlace>) -> Document {
+    let mut filter = doc! {
+        "blocked_reason": { "type": "recovery_required" },
+        "blocked_reason.type": "recovery_required",
+        "work_step": { "$in": ["deliver_first_message", "wait_for_first_message"] },
+    };
+    if let Some(after) = after {
+        filter.insert("work_ready_at", doc! { "$gte": &after.ready_at });
+        filter.insert(
+            "$or",
+            [
+                doc! { "work_ready_at": { "$gt": &after.ready_at } },
+                doc! { "_id": { "$gt": after.id.as_str() } },
+            ],
+        );
+    }
+    filter
+}
 
 // formal: no decision — Build the fixed MongoDB filter with the supplied timestamp.
 pub fn filter(now: &str) -> Document {

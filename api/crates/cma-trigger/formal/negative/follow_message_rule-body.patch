@@ -1,0 +1,9 @@
+--- a/src/message_review_rules.rs
++++ b/src/message_review_rules.rs
+@@ -47,5 +47,5 @@
+             RecordedDelivery::Queued
+             | RecordedDelivery::DispatchFenced
+-            | RecordedDelivery::WriteConfirmed => review.recorded > review.seen,
++            | RecordedDelivery::WriteConfirmed => review.recorded >= review.seen,
+         }
+ }

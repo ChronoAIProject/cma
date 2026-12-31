@@ -116,22 +116,90 @@ impl LaunchResourceDriver for Driver {
 #[tokio::test]
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn trigger_common_real_launch_worker_settles_bound_effect_and_projects_shared_completion() {
-    run_launch_after_admission(false).await;
+    run_launch_after_admission(false, false).await;
 }
 
 #[tokio::test]
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn operator_stop_keeps_an_admitted_launch_and_common_first_message_exactly_once() {
-    run_launch_after_admission(true).await;
+    run_launch_after_admission(true, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an owned disposable Mongo replica set"]
+async fn trigger_common_launch_follows_an_unclear_first_message_that_arrived() {
+    run_launch_after_admission(false, true).await;
 }
 
 // This scenario nests the real worker, admission and output roots. Allocate its
 // state before polling so the test wrappers do not duplicate it on their stacks.
-fn run_launch_after_admission(stopped: bool) -> impl std::future::Future<Output = ()> {
-    Box::pin(run_launch_scenario(stopped))
+fn run_launch_after_admission(
+    stopped: bool,
+    unclear: bool,
+) -> impl std::future::Future<Output = ()> {
+    Box::pin(run_launch_scenario(stopped, unclear))
 }
 
-async fn run_launch_scenario(stopped: bool) {
+// The Launch waits while its message has no clear result, and is read through
+// the index for due work.
+async fn wait_for_unclear_message(
+    f: &Fixture,
+    worker: &LaunchWorker,
+    launch: &Launch,
+    now: std::time::SystemTime,
+) {
+    let later = |seconds| now + std::time::Duration::from_secs(seconds);
+    assert!(worker.run_scheduled(&launch.id, later(1)).await.unwrap());
+    let read = || async {
+        f.seed
+            .store
+            .launch(&launch.id, &launch.owner)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let waiting = read().await;
+    assert!(waiting.awaits_message_result());
+    assert!(!worker.run_scheduled(&launch.id, later(3)).await.unwrap());
+    assert_eq!(
+        worker.review_first_messages(None, later(3)).await.unwrap(),
+        None
+    );
+    assert_eq!(read().await, waiting);
+    let explained = f
+        .seed
+        .client
+        .database(&f.seed.database)
+        .run_command(doc! {
+            "explain": {
+                "find": "trigger_launches",
+                "filter": cma_trigger::launch_store_due::unclear_message_filter(Some(
+                    &layer2_core::trigger_domain::LaunchReviewPlace {
+                        ready_at: String::new(),
+                        id: launch.id.clone(),
+                    },
+                )),
+                "sort": { "work_ready_at": 1, "work_lease_expires_at": 1, "_id": 1 },
+                "limit": 32,
+            },
+            "verbosity": "executionStats",
+        })
+        .await
+        .unwrap();
+    let plan = explained
+        .get_document("queryPlanner")
+        .unwrap()
+        .get_document("winningPlan")
+        .unwrap()
+        .to_string();
+    assert!(plan.contains("trigger_launches_due_work"), "{plan}");
+    assert!(!plan.contains("COLLSCAN"), "{plan}");
+    assert!(!plan.contains("\"SORT\""), "{plan}");
+    let stats = explained.get_document("executionStats").unwrap();
+    assert_eq!(stats.get_i32("nReturned").unwrap(), 1);
+}
+
+async fn run_launch_scenario(stopped: bool, unclear: bool) {
     let (f, launch, admitted) = pending().await;
     if stopped {
         use layer2_core::admission::AdmissionControlStore;
@@ -193,7 +261,7 @@ async fn run_launch_scenario(stopped: bool) {
     let agent = f
         .publish_trigger_startup(&agent, "worker-common-input", Some(&receipt))
         .await;
-    let runtime = Runtime::new(false, false);
+    let runtime = Runtime::new(false, unclear);
     let operations = AgentOperationService::new(f.resources.clone(), runtime.clone());
     let claim = f
         .resources
@@ -207,7 +275,11 @@ async fn run_launch_scenario(stopped: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(claim.receipt, receipt);
-    operations.execute_trigger_claim(&claim).await.unwrap();
+    let sent = operations.execute_trigger_claim(&claim).await;
+    assert_eq!(sent.is_err(), unclear);
+    if unclear {
+        wait_for_unclear_message(&f, &worker, &launch, now).await;
+    }
     DurableAgentUpdateRecorder::new(f.resources.clone())
         .record_update(
             &agent.id,
@@ -220,6 +292,13 @@ async fn run_launch_scenario(stopped: bool) {
         )
         .await
         .unwrap();
+    let now = if unclear {
+        let now = now + std::time::Duration::from_secs(4);
+        assert_eq!(worker.review_first_messages(None, now).await.unwrap(), None);
+        now
+    } else {
+        now
+    };
     assert!(worker
         .run_scheduled(&launch.id, now + std::time::Duration::from_secs(1))
         .await

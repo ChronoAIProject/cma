@@ -4,6 +4,8 @@ use cma_trigger::rules::*;
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "message_review_tests.rs"]
+mod message_review_cases;
 #[path = "policy_tests.rs"]
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]

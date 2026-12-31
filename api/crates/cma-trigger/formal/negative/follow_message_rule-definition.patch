@@ -1,0 +1,9 @@
+--- a/src/message_review_rules_spec.rs
++++ b/src/message_review_rules_spec.rs
+@@ -10,5 +10,5 @@
+     let newer = review.recorded > review.seen;
+     let same = review.recorded == review.seen;
+-    follows == (same_message && !(review.delivery is RecoveryRequired) && (newer || (same
++    follows == (same_message && (newer || (same
+         && has_result(review.delivery))))
+ }

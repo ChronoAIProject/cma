@@ -4,8 +4,8 @@ use layer2_core::ids::{
     LaunchId, PlacementId, PublicTriggerId, ServiceHandoffId, SubjectId, TriggerId,
 };
 use layer2_core::trigger_domain::{
-    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchStoreError,
-    ServiceConnectionHandoff,
+    Launch, LaunchPage, LaunchPageRequest, LaunchPlacementStats, LaunchReviewPlace,
+    LaunchStoreError, ServiceConnectionHandoff,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
@@ -333,6 +333,42 @@ pub(super) async fn due(
         launches.is_empty(),
     );
     Ok(launches.into_iter().map(|launch| launch.id).collect())
+}
+
+/// Read Launches whose first message has no clear result. The index for due
+/// work starts with these fields, and none of these Launches holds a lease.
+pub(super) async fn unclear_first_messages(
+    store: &MongoTriggerDefinitionStore,
+    after: Option<&LaunchReviewPlace>,
+    limit: u16,
+) -> Result<Vec<Launch>, LaunchStoreError> {
+    if limit == 0 || limit > layer2_core::trigger_domain::MAX_LAUNCH_EVENT_LIMIT {
+        return Err(LaunchStoreError::InvalidCursor);
+    }
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let mut cursor = store
+        .launch_data
+        .launches
+        .find(super::due::unclear_message_filter(after))
+        .sort(doc! { "work_ready_at": 1_i32, "work_lease_expires_at": 1_i32, "_id": 1_i32 })
+        .limit(i64::from(limit))
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .await
+        .map_err(unavailable)?;
+    let mut launches = Vec::new();
+    while let Some(document) = cursor.next(&mut session).await {
+        let document = document.map_err(unavailable)?;
+        let mut launch = read_launch(&document)?.launch;
+        input_protocol::verify_snapshot(store, &mut launch, &mut session).await?;
+        launches.push(launch);
+    }
+    Ok(launches)
 }
 
 pub(super) async fn launch_in_session(

@@ -160,6 +160,22 @@ impl LaunchAdmissionResult {
     }
 }
 
+/// The last Launch that a walk over unclear first messages has read.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LaunchReviewPlace {
+    pub ready_at: String,
+    pub id: LaunchId,
+}
+
+impl LaunchReviewPlace {
+    pub fn of(launch: &Launch) -> Self {
+        Self {
+            ready_at: launch.work.ready_at.clone(),
+            id: launch.id.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchCommit {
     pub expected_revision: u64,
@@ -331,6 +347,17 @@ pub trait LaunchStore: Send + Sync {
     ) -> Result<Vec<LaunchEvent>, LaunchStoreError>;
 
     async fn due_launches(&self, now: &str, limit: u16) -> Result<Vec<LaunchId>, LaunchStoreError>;
+
+    /// Launches whose first message has no clear result yet, in the order of
+    /// their work time and identity, after the given place. Reading them
+    /// claims nothing. A caller may change one only at the revision it read.
+    async fn unclear_first_messages(
+        &self,
+        _after: Option<&LaunchReviewPlace>,
+        _limit: u16,
+    ) -> Result<Vec<Launch>, LaunchStoreError> {
+        Ok(Vec::new())
+    }
 
     async fn claim_launch(
         &self,
