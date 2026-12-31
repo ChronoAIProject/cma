@@ -29,6 +29,7 @@ mod ledger_store_paths_client;
 mod ledger_storage_worker_client;
 mod ledger_connection_rules_client;
 mod persistent_home_rules_client;
+mod ledger_import_authority_client;
 mod ledger_import_budget_client;
 mod ledger_import_inventory_client;
 mod ledger_import_isolation_client;

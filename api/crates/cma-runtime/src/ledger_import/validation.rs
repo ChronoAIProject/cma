@@ -9,6 +9,9 @@ use crate::failure::Result;
 use crate::mutation_authority::{self, Disposition, Record as Authority};
 use crate::mutation_journal::{Record as Journal, Status, Subject};
 use cma_runtime::admission::JournalStatus;
+use cma_runtime::ledger_import_authority::{
+    AuthorityObservation, AuthorityPresence, AuthorityRole, authority_new_source, authority_witness,
+};
 use cma_runtime::ledger_import_budget::Charge;
 use cma_runtime::ledger_import_inventory::inventory_lookup;
 use cma_runtime::ledger_import_retention::{
@@ -281,6 +284,7 @@ pub(super) fn analyze_with_budget(
 }
 
 impl Analysis {
+    // formal: core — Validate every observed history before retaining its exact present and absent source witnesses. | ledger_import_authority::authority_witness
     fn authority(
         &mut self,
         index: usize,
@@ -298,7 +302,7 @@ impl Analysis {
         let survivors = self.authority.entry(key).or_insert([None; 3]);
         let mut records = Vec::with_capacity(4);
         for prior in survivors.iter().flatten() {
-            if records.iter().any(|(id, _)| id == prior) {
+            if !authority_new_source(&records, *prior) {
                 continue;
             }
             let entry = &inventory.entries[*prior];
@@ -315,21 +319,22 @@ impl Analysis {
             &records.iter().map(|(_, record)| record).collect::<Vec<_>>(),
         )
         .map_err(|_| invalid())?;
-        survivors[0] = records
+        let observations = records
             .iter()
-            .filter(|(_, record)| record.disposition == Disposition::Present)
-            .max_by_key(|(_, record)| record.authority_fence)
-            .map(|(id, _)| *id);
-        survivors[1] = records
-            .iter()
-            .filter(|(_, record)| record.disposition == Disposition::Absent)
-            .min_by_key(|(_, record)| record.authority_fence)
-            .map(|(id, _)| *id);
-        survivors[2] = records
-            .iter()
-            .filter(|(_, record)| record.disposition == Disposition::Absent)
-            .max_by_key(|(_, record)| record.authority_fence)
-            .map(|(id, _)| *id);
+            .map(|(source, record)| AuthorityObservation {
+                source: *source,
+                fence: record.authority_fence,
+                presence: match record.disposition {
+                    Disposition::Present => AuthorityPresence::Present,
+                    Disposition::Absent => AuthorityPresence::Absent,
+                },
+            })
+            .collect::<Vec<_>>();
+        *survivors = [
+            authority_witness(&observations, AuthorityRole::LatestPresent),
+            authority_witness(&observations, AuthorityRole::FirstAbsent),
+            authority_witness(&observations, AuthorityRole::LatestAbsent),
+        ];
         Ok(())
     }
 

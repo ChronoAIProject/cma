@@ -1,0 +1,7 @@
+--- a/src/ledger_import_authority_spec.rs
++++ b/src/ledger_import_authority_spec.rs
+@@ -35,3 +35,3 @@
+         &&& if winner.is_some() {
+-            source == Some(rows[winner.unwrap() as int].source)
++            source == Some(winner.unwrap())
+         } else {

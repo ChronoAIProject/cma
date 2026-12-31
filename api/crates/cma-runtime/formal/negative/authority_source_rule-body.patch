@@ -1,0 +1,7 @@
+--- a/src/ledger_import_authority.rs
++++ b/src/ledger_import_authority.rs
+@@ -97,3 +97,3 @@
+         if prior[index].0 == source {
+-            return false;
++            return true;
+         }

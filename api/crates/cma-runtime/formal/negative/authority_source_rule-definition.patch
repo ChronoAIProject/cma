@@ -1,0 +1,7 @@
+--- a/src/ledger_import_authority_spec.rs
++++ b/src/ledger_import_authority_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn authority_source_rule<T>(prior: Seq<(usize, T)>, source: usize, first: bool) -> bool {
+-    first <==> forall|i: int| 0 <= i < prior.len() ==> (#[trigger] prior[i]).0 != source
++    first <==> forall|i: int| 0 <= i < prior.len() ==> (#[trigger] prior[i]).0 as int != source as int + 1
+ }

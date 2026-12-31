@@ -246,6 +246,26 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain the exact migration authority witnesses with the original fence and tie order."
+items = [
+    "ledger_import_authority",
+    "ledger_import_authority::AuthorityPresence",
+    "ledger_import_authority::AuthorityPresence::Present",
+    "ledger_import_authority::AuthorityPresence::Absent",
+    "ledger_import_authority::AuthorityRole",
+    "ledger_import_authority::AuthorityRole::LatestPresent",
+    "ledger_import_authority::AuthorityRole::FirstAbsent",
+    "ledger_import_authority::AuthorityRole::LatestAbsent",
+    "ledger_import_authority::AuthorityObservation",
+    "ledger_import_authority::AuthorityObservation::source",
+    "ledger_import_authority::AuthorityObservation::fence",
+    "ledger_import_authority::AuthorityObservation::presence",
+    "ledger_import_authority::authority_witness",
+    "ledger_import_authority::authority_new_source",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve retained journal order, terminal and authority witnesses, and the migration index budget."
 items = [
     "ledger_import_retention",

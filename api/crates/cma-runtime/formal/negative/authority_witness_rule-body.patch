@@ -1,0 +1,7 @@
+--- a/src/ledger_import_authority.rs
++++ b/src/ledger_import_authority.rs
+@@ -80,3 +80,3 @@
+     }
+-    source
++    winner
+ }
