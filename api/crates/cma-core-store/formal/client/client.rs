@@ -913,3 +913,5 @@ mod home_backup_expiry_client;
 mod retired_credentials_client;
 
 mod agent_output_telemetry_client;
+
+mod home_backup_discovery_client;

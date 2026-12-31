@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -61,3 +61,3 @@
+     match released {
+-        Some(released) => !released,
++        Some(released) => released,
+         None => false,

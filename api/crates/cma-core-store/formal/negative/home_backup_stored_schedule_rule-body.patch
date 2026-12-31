@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -116,3 +116,3 @@
+             } else {
+-                HomeBackupStoredSchedule::Foreign
++                HomeBackupStoredSchedule::Present
+             }

@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn home_backup_discovery_read_rule(limit: u16, rows: i64) -> bool {
+-    rows == limit + 1
++    rows >= limit
+ }

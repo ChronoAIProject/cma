@@ -1,15 +1,16 @@
 //! Majority-backed authority for independent home backup capture.
 use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use super::transaction_terminal::GuardedTerminal as _;
-use cma_core_store::home_backups::{capture, codec, expiry};
+use cma_core_store::home_backups::{capture, codec, discovery, expiry};
 use codec::{backup_document, read_backup, read_schedule, schedule_document};
+#[cfg(test)]
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::home_backup::*;
+use layer2_core::sandbox::store::{Page, PageRequest};
 use mongodb::{
     bson::{doc, Document},
     Client, ClientSession, Collection,
 };
-mod discovery;
 pub(crate) mod evidence_export;
 pub(in crate::store) mod schema_v1;
 #[cfg(test)]
@@ -36,6 +37,27 @@ impl MongoHomeBackupStore {
             schedules: super::durability::majority_collection(&db, SCHEDULES_COLLECTION),
             backups: super::durability::majority_collection(&db, BACKUPS_COLLECTION),
         })
+    }
+}
+
+#[async_trait::async_trait]
+impl HomeBackupDiscoveryStore for MongoHomeBackupStore {
+    // formal: no decision — Forward the page with the stored Sandboxes, the backups and the Sandbox reader.
+    async fn backfill_schedules(
+        &self,
+        page: &PageRequest,
+        now: &str,
+    ) -> Result<Page<HomeBackupCoverage>, HomeBackupError> {
+        let sandboxes = super::durability::majority_collection(
+            &self.client.database(&self.schedules.namespace().db),
+            "sandboxes",
+        );
+        let sources = discovery::DiscoverySources {
+            sandboxes: &sandboxes,
+            backups: &self.backups,
+            read_sandbox: super::sandboxes::read_sandbox,
+        };
+        discovery::backfill_schedules(self, sources, page, now).await
     }
 }
 

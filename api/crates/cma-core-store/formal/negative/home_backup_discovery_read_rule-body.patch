@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -26,3 +26,3 @@
+ pub fn home_backup_discovery_read_limit(limit: u16) -> i64 {
+-    limit as i64 + 1
++    limit as i64
+ }

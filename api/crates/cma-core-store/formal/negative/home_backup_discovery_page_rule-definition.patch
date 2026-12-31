@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn home_backup_discovery_page_rule(limit: u16, maximum: u16, allowed: bool) -> bool {
+-    allowed == (1 <= limit <= maximum)
++    allowed ==> 1 <= limit
+ }

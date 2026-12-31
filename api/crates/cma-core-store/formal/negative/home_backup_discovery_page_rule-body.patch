@@ -1,0 +1,7 @@
+--- a/src/home_backups/discovery_rules.rs
++++ b/src/home_backups/discovery_rules.rs
+@@ -18,3 +18,3 @@
+ pub fn home_backup_discovery_page_allowed(limit: u16, maximum: u16) -> bool {
+-    limit != 0 && limit <= maximum
++    limit != 0 && limit < maximum
+ }

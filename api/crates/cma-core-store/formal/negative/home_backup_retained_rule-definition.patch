@@ -1,0 +1,6 @@
+--- a/src/home_backups/discovery_rules_spec.rs
++++ b/src/home_backups/discovery_rules_spec.rs
+@@ -43,3 +43,2 @@
+ pub open spec fn home_backup_retained_rule(now: &str, test: HomeBackupTimeTest<'_>) -> bool {
+-    &&& test.operator@ == "$gt"@
+     &&& test.time@ == "$retention.expires_at"@

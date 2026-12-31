@@ -6,6 +6,9 @@ pub mod capture_rules;
 pub mod codec;
 #[doc(hidden)]
 pub mod codec_rules;
+pub mod discovery;
+#[doc(hidden)]
+pub mod discovery_rules;
 pub mod expiry;
 #[doc(hidden)]
 pub mod expiry_rules;

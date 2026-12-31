@@ -1320,3 +1320,5 @@ mod checkpoint_archive_retention;
 mod retired_credentials;
 #[path = "boundary/agent_output_telemetry.rs"]
 mod agent_output_telemetry;
+#[path = "boundary/home_backup_discovery.rs"]
+mod home_backup_discovery;

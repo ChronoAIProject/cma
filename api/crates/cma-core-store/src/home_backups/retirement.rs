@@ -67,7 +67,7 @@ pub async fn retire_schedule(
 }
 
 // formal: no decision — Borrow the stored home fields without changing the identity or reference.
-fn retirement_home(home: &HomeBackupHome) -> HomeBackupRetirementHome<'_> {
+pub(super) fn retirement_home(home: &HomeBackupHome) -> HomeBackupRetirementHome<'_> {
     HomeBackupRetirementHome {
         mode: &home.mode,
         source_id: &home.home_source_id,
