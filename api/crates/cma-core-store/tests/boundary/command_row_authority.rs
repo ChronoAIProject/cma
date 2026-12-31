@@ -3,9 +3,9 @@ use layer2_core::{
     ids::{AgentCommandId, AgentResponseId},
     sandbox::agent_io::{
         AdmissionReceipt, AdmittedAgentCommand, AgentActor, AgentAuthorizationRevision,
-        AgentCommand, AgentCommandEnvelope, AgentCommandSource, AgentOwner, AgentResponseStatus,
-        AgentSourceKind, CommandFailureCode, CommandLedgerError, QueuedInputRevision,
-        AGENT_IO_SCHEMA_VERSION,
+        AgentCommand, AgentCommandEnvelope, AgentCommandPolicy as _, AgentCommandSource,
+        AgentOwner, AgentResponseStatus, AgentSourceKind, CommandFailureCode, CommandLedgerError,
+        QueuedInputRevision, AGENT_IO_SCHEMA_VERSION,
     },
     AgentId, SubjectId,
 };
