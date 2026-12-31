@@ -7,8 +7,6 @@ pub use cma_service_migrations::mongodb_authority::{
 mod environment;
 
 #[cfg(verus_keep_ghost)]
-pub use environment::resolve_env_observation;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("mongodb_authority_spec.rs");

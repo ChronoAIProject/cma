@@ -1,8 +1,8 @@
-#[cfg(verus_keep_ghost)]
-use super::authority_environment_result;
 use super::MongoAuthorityMode;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("environment_spec.rs");
 
 /// Rule — Only a present, exact shared-schema label can grant shared authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_environment_result(observed, result)))]
