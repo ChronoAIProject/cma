@@ -231,3 +231,63 @@ async fn requestable_catalog_pins_owner_collision_and_canonical_precedence() {
         Err(AgentAccessError::CatalogSlugCollision)
     );
 }
+
+#[tokio::test]
+async fn owner_authority_selects_the_exact_catalog_credential() {
+    use layer2_core::profiles::authoring::AuthoringCredential;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let client = Client::new();
+    let presented = AuthoringCredential::new("test-presented".into());
+    for (authority, expected, expected_lookups) in [
+        (Some(&presented), "authorization: Bearer test-presented", 0),
+        (None, "authorization: Bearer test-retained", 1),
+    ] {
+        let finished_lookups = Arc::new(AtomicUsize::new(0));
+        let provider_lookups = Arc::clone(&finished_lookups);
+        let (endpoint, requests) = local_provider_recording(
+            vec![
+                (Some(OWNER_CATALOG), 200, json!({"entries": []})),
+                (Some(METADATA), 200, json!({"services": []})),
+                (Some(LIST), 200, json!([])),
+            ],
+            move |headers, body| {
+                assert_eq!(provider_lookups.load(Ordering::SeqCst), expected_lookups);
+                assert!(body.is_empty());
+                assert!(headers
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case(expected)));
+                headers.lines().next().unwrap().to_owned()
+            },
+        )
+        .await;
+        let lookup = async {
+            assert!(authority.is_none());
+            tokio::task::yield_now().await;
+            finished_lookups.fetch_add(1, Ordering::SeqCst);
+            Ok("test-retained".to_owned())
+        };
+        let transport = NyxidTransport::new(&client, &endpoint, no_retry);
+        let catalog = transport
+            .read_requestable_catalog(authority, lookup, String::as_str)
+            .await
+            .unwrap();
+        assert!(catalog.entries().is_empty());
+        assert_eq!(requests.await.unwrap().len(), 3);
+        assert_eq!(finished_lookups.load(Ordering::SeqCst), expected_lookups);
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let transport = NyxidTransport::new(&client, &endpoint, no_retry);
+    let refusal = ServiceConnectionError::Unavailable("owner authority fixture failed".into());
+    let lookup = std::future::ready(Err::<String, _>(refusal.clone()));
+    tokio::select! {
+        biased;
+        connection = listener.accept() => panic!("refused lookup made a provider request: {connection:?}"),
+        result = transport.read_requestable_catalog(None, lookup, String::as_str) => {
+            assert_eq!(result.unwrap_err(), refusal);
+        }
+    }
+}

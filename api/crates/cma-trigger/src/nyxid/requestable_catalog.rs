@@ -1,25 +1,31 @@
+//! Select the owner authority for the requestable NyxID catalog.
+
+use std::future::Future;
+
 use layer2_core::profiles::authoring::AuthoringCredential;
 use layer2_core::sandbox::agent_access_catalog::RequestableCatalog;
 
-use super::{NyxidServiceConnectionBroker, ServiceConnectionError, SubjectId};
+use super::requestable_rules::{nyxid_requestable_credential, NyxidRequestableCredential};
+use super::{NyxidTransport, ServiceConnectionError};
 
-impl NyxidServiceConnectionBroker {
-    pub(in crate::trigger::connections_nyxid) async fn read_requestable_catalog(
+impl NyxidTransport<'_> {
+    /// Prefer presented authority. Otherwise resolve the retained owner credential.
+    // formal: blocked — Await the credential source before reqwest reads | blocked | nyxid_requestable_credential and requestable_catalog | owner_authority_selects_the_exact_catalog_credential
+    pub async fn read_requestable_catalog<C>(
         &self,
-        owner: &SubjectId,
         presented: Option<&AuthoringCredential>,
+        lookup_owner_credential: impl Future<Output = Result<C, ServiceConnectionError>>,
+        expose: fn(&C) -> &str,
     ) -> Result<RequestableCatalog, ServiceConnectionError> {
         let retained;
-        let credential = match presented {
-            Some(credential) => credential.value(),
-            None => {
-                retained = self.credential(owner).await?;
-                retained.expose()
-            }
-        };
-        self.transport().requestable_catalog(credential).await
+        let credential =
+            match nyxid_requestable_credential(presented.map(AuthoringCredential::value)) {
+                NyxidRequestableCredential::Presented(value) => value,
+                NyxidRequestableCredential::LookupOwner => {
+                    retained = lookup_owner_credential.await?;
+                    expose(&retained)
+                }
+            };
+        self.requestable_catalog(credential).await
     }
 }
-
-#[cfg(test)]
-mod tests;

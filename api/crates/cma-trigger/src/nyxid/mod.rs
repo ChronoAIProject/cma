@@ -9,6 +9,7 @@ pub use handoff::HandoffService;
 pub mod protocol;
 pub mod read_retry;
 mod requestable;
+mod requestable_catalog;
 pub mod requestable_rules;
 mod requirements;
 pub mod requirements_rules;

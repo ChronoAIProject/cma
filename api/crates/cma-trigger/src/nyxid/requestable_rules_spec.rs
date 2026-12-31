@@ -2,6 +2,13 @@ use vstd::prelude::proof;
 
 verus! {
 
+pub open spec fn nyxid_requestable_credential_result(
+    presented: Option<&str>, result: NyxidRequestableCredential,
+) -> bool {
+    &&& (result is LookupOwner) == (presented is None)
+    &&& result is Presented ==> result->Presented_0@ == presented->0@
+}
+
 pub open spec fn nyxid_requestable_feed_result(status: u16,content_range: bool,link: bool,result: bool) -> bool {
     result == (status == 200 && !content_range && !link)
 }

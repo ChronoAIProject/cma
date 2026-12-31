@@ -3,6 +3,18 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_nyxid_requestable_credential(value: &str) {
+    let absent = nyxid_requestable_credential(None);
+    assert(absent is LookupOwner); // checks nyxid_requestable_credential_result with check_nyxid_requestable_credential in owner_authority_selects_the_exact_catalog_credential
+
+    let supplied = nyxid_requestable_credential(Some("presented-authority"));
+    assert(supplied is Presented && supplied->Presented_0@ == "presented-authority"@);
+    let empty = nyxid_requestable_credential(Some(""));
+    assert(empty is Presented && empty->Presented_0@ == ""@);
+    let unchanged = nyxid_requestable_credential(Some(value));
+    assert(unchanged is Presented && unchanged->Presented_0@ == value@);
+}
+
 pub fn check_nyxid_requestable_feed(status: u16) {
     let paginated = nyxid_requestable_feed_complete(200,false,true);
     assert(!paginated); // checks nyxid_requestable_feed_result with check_nyxid_requestable_feed in incomplete_feeds_are_rejected

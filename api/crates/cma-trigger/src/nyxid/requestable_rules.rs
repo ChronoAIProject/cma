@@ -5,6 +5,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("requestable_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NyxidRequestableCredential<'a> {
+    Presented(&'a str),
+    LookupOwner,
+}
+
+// Rule — Presented authority is used unchanged whenever it exists. Consult the owner's retained authority only when it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_credential_result(presented,result)))]
+pub fn nyxid_requestable_credential(presented: Option<&str>) -> NyxidRequestableCredential<'_> {
+    match presented {
+        Some(value) => NyxidRequestableCredential::Presented(value),
+        None => NyxidRequestableCredential::LookupOwner,
+    }
+}
+
 // Verus uses the prelude macro. Ordinary Rust erases proof hints.
 mod proof_annotations {
     #[allow(unused_macros)]
