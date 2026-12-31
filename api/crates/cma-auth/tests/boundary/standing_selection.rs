@@ -523,3 +523,42 @@ fn browser_login_reader_uses_its_configured_path_and_original_address() {
     assert!(matches!(browser_login_read(true, 17), BrowserLoginRead::Joined(17)));
     assert!(matches!(browser_login_read(false, 23), BrowserLoginRead::Point(23)));
 }
+
+#[test]
+fn browser_refresh_checks_subject_before_planning_writes() {
+    use cma_auth::standing_rules::{browser_refresh_plan, BrowserRefreshPlan};
+    assert!(matches!(
+        browser_refresh_plan("owner", "owner", false),
+        BrowserRefreshPlan::RefreshThenVerify
+    ));
+    assert!(matches!(
+        browser_refresh_plan("owner", "owner", true),
+        BrowserRefreshPlan::VerifyCurrent
+    ));
+    for read_only in [true, false] {
+        assert!(matches!(
+            browser_refresh_plan("owner", "other", read_only),
+            BrowserRefreshPlan::RejectSubject
+        ));
+    }
+}
+
+#[test]
+fn browser_session_releases_the_original_request_and_receipt() {
+    use cma_auth::standing_rules::{browser_session_release, BrowserSessionRelease};
+    assert!(matches!(
+        browser_session_release::<u64, u64>(None),
+        BrowserSessionRelease::Refuse
+    ));
+    assert!(matches!(
+        browser_session_release::<_, u64>(Some((17, None))),
+        BrowserSessionRelease::Request(17)
+    ));
+    assert!(matches!(
+        browser_session_release(Some((17, Some(19)))),
+        BrowserSessionRelease::WithReceipt {
+            request: 17,
+            receipt: 19
+        }
+    ));
+}

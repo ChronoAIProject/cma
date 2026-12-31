@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -701,3 +701,3 @@
+         BrowserRefreshPlan::RejectSubject
+-    } else if read_only {
++    } else if !read_only {
+         BrowserRefreshPlan::VerifyCurrent

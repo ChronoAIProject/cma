@@ -341,4 +341,26 @@ pub open spec fn browser_login_read_rule<Address>(
     }
 }
 
+pub open spec fn browser_refresh_plan_rule(
+    login: &str, stored: &str, read_only: bool, plan: BrowserRefreshPlan,
+) -> bool {
+    let same = login@ =~= stored@;
+    match plan {
+        BrowserRefreshPlan::RejectSubject => !same,
+        BrowserRefreshPlan::VerifyCurrent => same && read_only,
+        BrowserRefreshPlan::RefreshThenVerify => same && !read_only,
+    }
+}
+
+pub open spec fn browser_session_release_rule<Request, Receipt>(
+    verified: Option<(Request, Option<Receipt>)>, release: BrowserSessionRelease<Request, Receipt>,
+) -> bool {
+    match release {
+        BrowserSessionRelease::Refuse => verified is None,
+        BrowserSessionRelease::Request(request) => verified == Some((request, None)),
+        BrowserSessionRelease::WithReceipt { request, receipt } =>
+            verified == Some((request, Some(receipt))),
+    }
+}
+
 }

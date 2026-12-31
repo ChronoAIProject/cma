@@ -304,4 +304,25 @@ pub fn check_browser_login_read(joined: bool, address: u64) {
     assert((read matches BrowserLoginRead::Joined(id) ==> joined && id == address) && (read matches BrowserLoginRead::Point(id) ==> !joined && id == address) && (together matches BrowserLoginRead::Joined(id) && id == 17) && (point matches BrowserLoginRead::Point(id) && id == 23)); // checks browser_login_read_rule with check_browser_login_read in standing_selection::browser_login_reader_uses_its_configured_path_and_original_address
 }
 
+pub fn check_browser_refresh_plan(login: &str, stored: &str, read_only: bool) {
+    let actual = browser_refresh_plan(login, stored, read_only);
+    let joined = browser_refresh_plan("owner", "owner", false);
+    let lookup = browser_refresh_plan("owner", "owner", true);
+    let crossed = browser_refresh_plan("owner", "other", false);
+    let crossed_lookup = browser_refresh_plan("owner", "other", true);
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    assert(((actual is RefreshThenVerify) <==> login@ =~= stored@ && !read_only) && joined is RefreshThenVerify && lookup is VerifyCurrent && crossed is RejectSubject && crossed_lookup is RejectSubject); // checks browser_refresh_plan_rule with check_browser_refresh_plan in standing_selection::browser_refresh_checks_subject_before_planning_writes
+}
+
+pub fn check_browser_session_release(verified: Option<(u64, Option<u64>)>) {
+    let actual = browser_session_release(verified);
+    let both = browser_session_release(Some((17, Some(19))));
+    let request = browser_session_release::<_, u64>(Some((17, None)));
+    let refuse = browser_session_release::<u64, u64>(None);
+    assert((actual matches BrowserSessionRelease::WithReceipt { request, receipt } ==> verified == Some((request, Some(receipt)))) && (both matches BrowserSessionRelease::WithReceipt { request, receipt } && request == 17 && receipt == 19) && (request matches BrowserSessionRelease::Request(value) && value == 17) && refuse is Refuse); // checks browser_session_release_rule with check_browser_session_release in standing_selection::browser_session_releases_the_original_request_and_receipt
+}
+
 }

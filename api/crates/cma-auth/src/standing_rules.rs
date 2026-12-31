@@ -684,3 +684,45 @@ pub fn browser_login_read<Address>(joined: bool, address: Address) -> BrowserLog
         BrowserLoginRead::Point(address)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserRefreshPlan {
+    RejectSubject,
+    VerifyCurrent,
+    RefreshThenVerify,
+}
+
+// Rule — Refuse a different subject before either verifying or refreshing the stored session.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures browser_refresh_plan_rule(login, stored, read_only, plan),
+))]
+pub fn browser_refresh_plan(login: &str, stored: &str, read_only: bool) -> BrowserRefreshPlan {
+    if login != stored {
+        BrowserRefreshPlan::RejectSubject
+    } else if read_only {
+        BrowserRefreshPlan::VerifyCurrent
+    } else {
+        BrowserRefreshPlan::RefreshThenVerify
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserSessionRelease<Request, Receipt> {
+    Refuse,
+    Request(Request),
+    WithReceipt { request: Request, receipt: Receipt },
+}
+
+// Rule — Release the original request and retain its verification receipt if one was produced.
+#[cfg_attr(verus_keep_ghost, verus_spec(release =>
+    ensures browser_session_release_rule(verified, release),
+))]
+pub fn browser_session_release<Request, Receipt>(
+    verified: Option<(Request, Option<Receipt>)>,
+) -> BrowserSessionRelease<Request, Receipt> {
+    match verified {
+        None => BrowserSessionRelease::Refuse,
+        Some((request, None)) => BrowserSessionRelease::Request(request),
+        Some((request, Some(receipt))) => BrowserSessionRelease::WithReceipt { request, receipt },
+    }
+}

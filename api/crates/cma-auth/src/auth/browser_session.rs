@@ -9,7 +9,8 @@ use super::{
     *,
 };
 use crate::standing_rules::{
-    browser_verification_plan, BrowserRetryCause, BrowserVerificationError, BrowserVerificationPlan,
+    browser_refresh_plan, browser_session_release, browser_verification_plan, BrowserRefreshPlan,
+    BrowserRetryCause, BrowserSessionRelease, BrowserVerificationError, BrowserVerificationPlan,
 };
 use tokio::time::{timeout_at, Instant};
 
@@ -75,14 +76,22 @@ impl AuthState {
                 approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
             }));
         };
-        if !crate::account_access_rules::matches_lookup_subject(&login.subject, &state.subject) {
-            return Err(StoreError::Malformed(
-                "browser authority crossed its identity boundary".into(),
-            ));
-        }
+        let refresh = match browser_refresh_plan(
+            login.subject.as_str(),
+            state.subject.as_str(),
+            read_only,
+        ) {
+            BrowserRefreshPlan::RejectSubject => {
+                return Err(StoreError::Malformed(
+                    "browser authority crossed its identity boundary".into(),
+                ));
+            }
+            BrowserRefreshPlan::VerifyCurrent => false,
+            BrowserRefreshPlan::RefreshThenVerify => true,
+        };
         let had_tokens = state.tokens.is_some();
         let incarnation = state.incarnation.clone();
-        if !read_only {
+        if refresh {
             refresh::refresh_if_needed(self, &mut state).await?;
         }
         if !crate::rules::browser_refresh_custody_matches(
@@ -141,19 +150,20 @@ impl AuthState {
                 }
             }
         };
-        let Some((request, receipt)) = result else {
-            return Ok(None);
-        };
-        if let Some(receipt) = receipt {
-            identity_lifetime::retain(&receipt.evidence);
-            if let Some(slot) = crate::standing_rules::browser_relay_slot(
-                browser_proof,
-                request.delegated_credential.as_deref(),
-            ) {
-                *slot = Some(relay::BrowserRelayProof::capture(id, receipt));
+        match browser_session_release(result) {
+            BrowserSessionRelease::Refuse => Ok(None),
+            BrowserSessionRelease::Request(request) => Ok(Some(request)),
+            BrowserSessionRelease::WithReceipt { request, receipt } => {
+                identity_lifetime::retain(&receipt.evidence);
+                if let Some(slot) = crate::standing_rules::browser_relay_slot(
+                    browser_proof,
+                    request.delegated_credential.as_deref(),
+                ) {
+                    *slot = Some(relay::BrowserRelayProof::capture(id, receipt));
+                }
+                Ok(Some(request))
             }
         }
-        Ok(Some(request))
     }
 
     // formal: core — Apply the selected read to the subject originally named by the login. | standing_rules::browser_subject_read

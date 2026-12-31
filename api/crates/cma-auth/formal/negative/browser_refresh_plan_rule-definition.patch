@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -350,3 +350,3 @@
+         BrowserRefreshPlan::VerifyCurrent => same && read_only,
+-        BrowserRefreshPlan::RefreshThenVerify => same && !read_only,
++        BrowserRefreshPlan::RefreshThenVerify => !read_only,
+     }
