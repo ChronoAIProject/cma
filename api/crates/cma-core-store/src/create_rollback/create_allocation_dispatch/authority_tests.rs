@@ -316,10 +316,23 @@ async fn provider_post_checks_allocation_before_provider_scope() {
     );
 
     post.allocation.runtime_generation = 7;
-    assert!(
-        matches!(journal.validate_post(&post), Err(AdapterError::Rejected(message))
-        if message == "home provider scope is invalid")
-    );
+    for invalid in [
+        "invalid".to_owned(),
+        "a".repeat(63),
+        "a".repeat(65),
+        format!("{}F", "a".repeat(63)),
+        format!("{}é", "a".repeat(62)),
+    ] {
+        post.scope = bson::deserialize_from_bson(bson::Bson::String(invalid)).unwrap();
+        assert!(
+            matches!(journal.validate_post(&post), Err(AdapterError::Rejected(message))
+            if message == "home provider scope is invalid")
+        );
+    }
+
+    let scope = "0123456789abcdef".repeat(4);
+    post.scope = bson::deserialize_from_bson(bson::Bson::String(scope)).unwrap();
+    assert!(journal.validate_post(&post).is_ok());
 }
 
 #[tokio::test]
