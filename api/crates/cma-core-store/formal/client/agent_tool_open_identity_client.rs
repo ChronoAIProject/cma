@@ -1,6 +1,6 @@
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_read,
+    tool_open_read, tool_open_settlement, OpenSettlement,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 use vstd::prelude::*;
@@ -44,6 +44,16 @@ fn published_read_refuses_history_sidecars() {
     let sealed = tool_open_published_row(AgentStatus::Ready, false, true);
     let paused = tool_open_published_row(AgentStatus::Paused, false, false);
     assert(published && !cleanup && !sealed && !paused); // checks tool_open_published_row_rule with agent_tool_open_identity_client::published_read_refuses_history_sidecars in agent_tool_open_identity::published_read_refuses_either_history_field
+}
+
+fn settlement_binds_original_operation_and_generation() {
+    let current = OpenSettlement { operation: Some("operation-a"), fence: Some(19), generation: Some(29) };
+    let exact = tool_open_settlement(current, "operation-a", 19, 29);
+    let future = tool_open_settlement(current, "operation-a", 19, 28);
+    let foreign = tool_open_settlement(current, "operation-b", 19, 29);
+    let stale = tool_open_settlement(current, "operation-a", 18, 29);
+    let missing = tool_open_settlement(OpenSettlement { generation: None, ..current }, "operation-a", 19, 29);
+    assert(exact && !future && !foreign && !stale && !missing); // checks tool_open_settlement_rule with agent_tool_open_identity_client::settlement_binds_original_operation_and_generation in agent_tool_open_identity::retained_settlement_matches_operation_fence_and_generation
 }
 
 }

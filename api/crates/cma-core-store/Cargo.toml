@@ -1331,6 +1331,11 @@ items = [
     "agent_tool_open_identity::ToolOpenRead::Absent",
     "agent_tool_open_identity::tool_open_read",
     "agent_tool_open_identity::tool_open_published_row",
+    "agent_tool_open_identity::OpenSettlement",
+    "agent_tool_open_identity::OpenSettlement::operation",
+    "agent_tool_open_identity::OpenSettlement::fence",
+    "agent_tool_open_identity::OpenSettlement::generation",
+    "agent_tool_open_identity::tool_open_settlement",
 ]
 
 [[package.metadata.cma.does_not]]

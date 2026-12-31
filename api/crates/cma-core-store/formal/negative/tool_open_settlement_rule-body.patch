@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -70,3 +70,3 @@
+         && settled.fence == Some(fence)
+-        && matches!(settled.generation, Some(observed) if observed <= revision)
++        && matches!(settled.generation, Some(observed) if observed >= revision)
+ }
