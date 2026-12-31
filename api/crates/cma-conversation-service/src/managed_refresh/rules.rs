@@ -7,6 +7,41 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Maintenance uses the original parent guard only when the parent permits immediate dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_parent_rule(parent, queued, result)))]
+pub fn refresh_parent<P>(parent: P, queued: bool) -> Option<P> {
+    if queued {
+        None
+    } else {
+        Some(parent)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshAdmission<E> {
+    Conflict,
+    Refused(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshCommit<E> {
+    Dispatch,
+    Retry,
+    Return(E),
+}
+
+// Rule — A committed refresh dispatches. Only conflict retries, and other failures return the original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_commit_rule(admission, result)))]
+pub fn refresh_commit<E>(admission: Result<(), RefreshAdmission<E>>) -> RefreshCommit<E> {
+    match admission {
+        Ok(()) => RefreshCommit::Dispatch,
+        Err(RefreshAdmission::Conflict) => RefreshCommit::Retry,
+        Err(RefreshAdmission::Refused(error)) => RefreshCommit::Return(error),
+    }
+}
+
 // Rule — When present, the original pinned guidance takes precedence over the requested value.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_guidance_rule(pinned, requested, result)))]
 pub fn refresh_guidance<'a>(pinned: Option<&'a str>, requested: &'a str) -> &'a str {

@@ -1,5 +1,20 @@
 verus! {
 
+pub open spec fn refresh_parent_rule<P>(parent: P, queued: bool, result: Option<P>) -> bool {
+    match result {
+        Some(guard) => !queued && guard == parent,
+        None => queued,
+    }
+}
+
+pub open spec fn refresh_commit_rule<E>(admission: Result<(), RefreshAdmission<E>>, result: RefreshCommit<E>) -> bool {
+    match result {
+        RefreshCommit::Dispatch => admission is Ok,
+        RefreshCommit::Retry => admission == Err(RefreshAdmission::Conflict),
+        RefreshCommit::Return(error) => admission == Err(RefreshAdmission::Refused(error)),
+    }
+}
+
 pub open spec fn refresh_guidance_rule(pinned: Option<&str>, requested: &str, result: &str) -> bool {
     (pinned is Some ==> pinned == Some(result)) && (pinned is None ==> result == requested)
 }

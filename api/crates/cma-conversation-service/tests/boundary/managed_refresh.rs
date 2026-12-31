@@ -1,4 +1,20 @@
 #[test]
+fn managed_refresh_dispatches_only_after_the_original_admission() {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_commit, refresh_parent, RefreshAdmission, RefreshCommit,
+    };
+
+    assert_eq!(refresh_parent("original guard", false), Some("original guard"));
+    assert_eq!(refresh_parent("original guard", true), None);
+    assert_eq!(refresh_commit::<&str>(Ok(())), RefreshCommit::Dispatch);
+    assert_eq!(refresh_commit::<&str>(Err(RefreshAdmission::Conflict)), RefreshCommit::Retry);
+    assert_eq!(
+        refresh_commit(Err(RefreshAdmission::Refused("store unavailable"))),
+        RefreshCommit::Return("store unavailable"),
+    );
+}
+
+#[test]
 fn managed_refresh_keeps_pinned_guidance_before_validation() {
     use cma_conversation_service::managed_refresh::rules::{guidance, refresh_guidance};
 

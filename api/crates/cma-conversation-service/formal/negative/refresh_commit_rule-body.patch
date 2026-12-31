@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -39,3 +39,3 @@
+         Ok(()) => RefreshCommit::Dispatch,
+-        Err(RefreshAdmission::Conflict) => RefreshCommit::Retry,
++        Err(RefreshAdmission::Conflict) => RefreshCommit::Dispatch,
+         Err(RefreshAdmission::Refused(error)) => RefreshCommit::Return(error),

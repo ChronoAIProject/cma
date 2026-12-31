@@ -1,11 +1,33 @@
 use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
-    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_guidance, refresh_pending,
-    refresh_source, RefreshSource,
+    guidance, guidance_entry, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
+    refresh_parent, refresh_pending, refresh_source, RefreshAdmission, RefreshCommit, RefreshSource,
 };
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 verus! {
+
+pub fn check_refresh_parent<P>(guard: P, queued: bool) {
+    let immediate = refresh_parent(17u64, false);
+    assert(immediate == Some(17)); // checks refresh_parent_rule with managed_refresh_client::check_refresh_parent in managed_refresh::managed_refresh_dispatches_only_after_the_original_admission
+    let deferred = refresh_parent(17u64, true);
+    assert(deferred is None);
+    let actual = refresh_parent(&guard, queued);
+    assert(match actual { Some(current) => current == &guard && !queued, None => queued });
+}
+
+pub fn check_refresh_commit<E>(admission: Result<(), RefreshAdmission<E>>) {
+    let conflict = refresh_commit::<u64>(Err(RefreshAdmission::Conflict));
+    assert(conflict is Retry); // checks refresh_commit_rule with managed_refresh_client::check_refresh_commit in managed_refresh::managed_refresh_dispatches_only_after_the_original_admission
+    let committed = refresh_commit::<u64>(Ok(()));
+    assert(committed is Dispatch);
+    let failed = refresh_commit(Err(RefreshAdmission::Refused(17u64)));
+    assert(failed == RefreshCommit::Return(17));
+    let actual = refresh_commit(admission);
+    assert(actual is Dispatch <==> admission is Ok);
+    assert(actual is Retry <==> admission == Err(RefreshAdmission::Conflict));
+    assert(match actual { RefreshCommit::Return(error) => admission == Err(RefreshAdmission::Refused(error)), _ => true });
+}
 
 pub fn check_refresh_guidance(pinned: Option<&str>, requested: &str) {
     proof { reveal_strlit(""); reveal_strlit("requested"); }

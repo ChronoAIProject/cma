@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -12,3 +12,3 @@
+ pub fn refresh_parent<P>(parent: P, queued: bool) -> Option<P> {
+-    if queued {
++    if !queued {
+         None

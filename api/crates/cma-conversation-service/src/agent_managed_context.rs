@@ -20,8 +20,8 @@ use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
-    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_guidance, refresh_pending,
-    refresh_source, RefreshSource,
+    guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
+    refresh_parent, refresh_pending, refresh_source, RefreshAdmission, RefreshCommit, RefreshSource,
 };
 
 impl AgentOperationService {
@@ -85,7 +85,10 @@ impl AgentOperationService {
                     _ => None,
                 };
                 if refresh_failure(revision, previous, operation.state) {
-                    let failed_at = operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339);
+                    let failed_at = operation
+                        .failed_at
+                        .as_deref()
+                        .and_then(crate::seconds_from_rfc3339);
                     let observed_at = crate::seconds_from_rfc3339(&now_rfc3339());
                     if refresh_cooldown(failed_at.zip(observed_at)) {
                         return Ok(false);
@@ -99,9 +102,9 @@ impl AgentOperationService {
                 return Ok(false);
             }
             let (parent, queues) = self.parent_admission(&current, None).await?;
-            if queues {
+            let Some(parent) = refresh_parent(parent, queues) else {
                 return Ok(false);
-            }
+            };
             let target = runtime_target(&current)?;
             let required = vec![RuntimeCapability::Conversation];
             self.require_runtime(&target, &required).await?;
@@ -146,11 +149,13 @@ impl AgentOperationService {
             next.conversation.operation =
                 Some(new_operation(sequence, &target, sequence, intent, &at)?);
             let logs = vec![operation_log(&next, sequence)?];
-            match self
-                .commit_admission(&current, next, logs, at, parent)
-                .await
-            {
-                Ok(_) => {
+            let admitted = match self.commit_admission(&current, next, logs, at, parent).await {
+                Ok(_) => Ok(()),
+                Err(AgentOperationError::Conflict) => Err(RefreshAdmission::Conflict),
+                Err(error) => Err(RefreshAdmission::Refused(error)),
+            };
+            match refresh_commit(admitted) {
+                RefreshCommit::Dispatch => {
                     let mut recovery = ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
                     // Cancellation before dispatch may retire the writer that
                     // supplied the receipt. Dispatch pins the actual sender.
@@ -173,8 +178,8 @@ impl AgentOperationService {
                     recovery.set_armed(should_reconnect_after_dispatch(&result));
                     return result.map(|_| true);
                 }
-                Err(AgentOperationError::Conflict) => continue,
-                Err(error) => return Err(error),
+                RefreshCommit::Retry => continue,
+                RefreshCommit::Return(error) => return Err(error),
             }
         }
         Err(AgentOperationError::Conflict)
