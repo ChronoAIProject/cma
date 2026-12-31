@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -344,3 +344,2 @@
+         && current.subject == captured.subject
+-        && current.incarnation == captured.incarnation
+         && current.generation == captured.generation

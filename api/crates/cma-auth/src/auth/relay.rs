@@ -344,15 +344,20 @@ async fn subject_custody(
     Ok(state)
 }
 
+// formal: core — Compare the current usable verification key with the original recorded subject and custody. | rules::relay_verification_key_matches
 fn subject_matches(
     state: &SubjectAuthState,
     subject: &layer2_core::SubjectId,
     key: &cookie_authorization::VerificationKey,
 ) -> bool {
-    &state.subject == subject
-        && state
-            .usable_tokens(SystemTime::now())
-            .is_some_and(|tokens| &cookie_authorization::VerificationKey::new(state, tokens) == key)
+    state
+        .usable_tokens(SystemTime::now())
+        .is_some_and(|tokens| {
+            key.matches_relay_subject(
+                &cookie_authorization::VerificationKey::new(state, tokens),
+                subject,
+            )
+        })
 }
 
 #[cfg(any(test, feature = "test-support"))]

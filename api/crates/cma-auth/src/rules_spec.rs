@@ -209,4 +209,15 @@ pub open spec fn relay_peer_claim_horizon_rule(
     }
 }
 
+
+pub open spec fn relay_verification_key_rule(
+    requested: &str, current: &RelayVerificationKey, captured: &RelayVerificationKey, accepted: bool,
+) -> bool {
+    let principal = requested@ == captured.subject@ && requested@ == current.subject@;
+    let credential = current.incarnation@ == captured.incarnation@
+        && current.generation == captured.generation && current.access@ == captured.access@
+        && current.expires == captured.expires;
+    accepted <==> principal && credential
+}
+
 }

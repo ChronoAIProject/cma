@@ -1,4 +1,4 @@
-use cma_auth::rules::{relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
+use cma_auth::rules::{relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
 use vstd::prelude::*;
 
 verus! {
@@ -44,6 +44,23 @@ pub fn check_peer_claim_horizon(verification: u128, login: u128, token: u128) {
     assert((output matches Some(nanos) ==> nanos <= verification && nanos <= login && nanos <= token)
         && short_login == Some(3u64) && absent_login is None && zero_token is None
         && cap == Some(9_000_000_000u64)); // checks relay_peer_claim_horizon_rule with relay_client::check_peer_claim_horizon in relay::peer_claim_uses_the_shortest_live_horizon
+}
+
+
+pub fn check_relay_verification(subject: &str, digest: &[u8; 32]) {
+    let original = RelayVerificationKey {
+        subject, incarnation: "incarnation", generation: 2, access: digest, expires: Ok(9u128),
+    };
+    let different_incarnation = RelayVerificationKey { incarnation: "other", ..original };
+    let changed_clock = RelayVerificationKey { expires: Err(9u128), ..original };
+    let exact = relay_verification_key_matches(subject, &original, &original);
+    let replaced = relay_verification_key_matches(subject, &different_incarnation, &original);
+    let clock = relay_verification_key_matches(subject, &changed_clock, &original);
+    proof {
+        reveal_strlit("incarnation");
+        reveal_strlit("other");
+    }
+    assert(exact && !replaced && !clock); // checks relay_verification_key_rule with relay_client::check_relay_verification in relay::reuse_requires_the_exact_current_verification_key
 }
 
 }

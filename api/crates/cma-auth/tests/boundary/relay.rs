@@ -43,3 +43,53 @@ fn peer_claim_uses_the_shortest_live_horizon() {
         Some(9_000_000_000)
     );
 }
+
+#[test]
+fn reuse_requires_the_exact_current_verification_key() {
+    use cma_auth::rules::{relay_verification_key_matches, RelayVerificationKey};
+
+    let original = RelayVerificationKey {
+        subject: "person",
+        incarnation: "incarnation",
+        generation: 2,
+        access: &[1; 32],
+        expires: Ok(9),
+    };
+    let candidates = [
+        RelayVerificationKey {
+            subject: "other",
+            ..original
+        },
+        RelayVerificationKey {
+            incarnation: "replacement",
+            ..original
+        },
+        RelayVerificationKey {
+            generation: 3,
+            ..original
+        },
+        RelayVerificationKey {
+            access: &[2; 32],
+            ..original
+        },
+        RelayVerificationKey {
+            expires: Ok(10),
+            ..original
+        },
+        RelayVerificationKey {
+            expires: Err(9),
+            ..original
+        },
+    ];
+    assert!(relay_verification_key_matches(
+        "person", &original, &original
+    ));
+    assert!(!relay_verification_key_matches(
+        "another", &original, &original
+    ));
+    for candidate in candidates {
+        assert!(!relay_verification_key_matches(
+            "person", &candidate, &original
+        ));
+    }
+}

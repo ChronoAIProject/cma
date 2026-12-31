@@ -40,6 +40,24 @@ impl VerificationKey {
         Self::for_request(state, tokens, true)
     }
 
+    // formal: core — Compare both original verification keys and the exact requested subject. | rules::relay_verification_key_matches
+    pub(super) fn matches_relay_subject(&self, current: &Self, subject: &SubjectId) -> bool {
+        use crate::rules::{relay_verification_key_matches, RelayVerificationKey};
+
+        let [current, captured] = [current, self].map(|key| RelayVerificationKey {
+            subject: key.subject.as_str(),
+            incarnation: &key.incarnation,
+            generation: key.generation,
+            access: &key.access,
+            expires: key
+                .expires_at
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .map_err(|elapsed| elapsed.duration().as_nanos()),
+        });
+        relay_verification_key_matches(subject.as_str(), &current, &captured)
+    }
+
     fn for_request(
         state: &SubjectAuthState,
         tokens: &DurableSubjectTokens,

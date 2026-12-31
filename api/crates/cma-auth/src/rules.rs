@@ -321,3 +321,29 @@ pub fn relay_peer_claim_horizon(
         Some(shortest as u64)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RelayVerificationKey<'a> {
+    pub subject: &'a str,
+    pub incarnation: &'a str,
+    pub generation: u64,
+    pub access: &'a [u8; 32],
+    pub expires: Result<u128, u128>,
+}
+
+// Rule — Relay subject custody requires the requested subject and the same live credential verification key.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_verification_key_rule(requested, current, captured, accepted),
+))]
+pub fn relay_verification_key_matches(
+    requested: &str,
+    current: &RelayVerificationKey<'_>,
+    captured: &RelayVerificationKey<'_>,
+) -> bool {
+    current.subject == requested
+        && current.subject == captured.subject
+        && current.incarnation == captured.incarnation
+        && current.generation == captured.generation
+        && current.access == captured.access
+        && current.expires == captured.expires
+}
