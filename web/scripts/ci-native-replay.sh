@@ -102,7 +102,7 @@ phase=public-startup
 (
   cd api
   exec timeout --kill-after=10s 4m cargo test --locked -p layer1-public \
-    --lib agent_v2::operation_replay_tests::native_operations_survive_public_replay_and_browser_reload -- \
+    --lib external_replay_tests::native_operations_survive_public_replay_and_browser_reload -- \
     --ignored --exact
 ) > "$scratch/public.log" 2>&1 &
 public_pid=$!

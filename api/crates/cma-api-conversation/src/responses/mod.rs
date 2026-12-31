@@ -19,7 +19,7 @@ mod credit_failure_tests;
 mod items;
 mod model;
 #[cfg(test)]
-mod output_compat_tests;
+pub(crate) mod output_compat_tests;
 mod parse;
 #[cfg(test)]
 mod provider_failure_tests;

@@ -157,9 +157,7 @@ async fn suggested_reply_recovers_one_exact_message_after_the_receipt_is_lost() 
     }
 }
 
-#[tokio::test]
-#[ignore = "requires output captured from the isolated pinned native command proof"]
-async fn native_output_roundtrips_through_durable_storage_and_public_agui() {
+pub(crate) async fn replay_native_output_through_agui() {
     use crate::agent_v2::fixtures::request;
     use layer2_core::sandbox::{
         AgentMessageAssembly, AgentRuntimeUpdate, AgentUpdateRecorder, DurableAgentUpdateRecorder,

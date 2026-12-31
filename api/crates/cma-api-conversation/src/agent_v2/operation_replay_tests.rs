@@ -99,9 +99,7 @@ async fn operation_replay_freezes_page_boundaries_and_does_not_admit_commands() 
     }
 }
 
-#[tokio::test]
-#[ignore = "requires the pinned native four-command capture and browser completion signal"]
-async fn native_operations_survive_public_replay_and_browser_reload() {
+pub(crate) async fn replay_native_operations_in_browser() {
     let capture: Value = serde_json::from_slice(
         &std::fs::read(std::env::var("CMA_REPLAY_NATIVE_FILE").unwrap()).unwrap(),
     )

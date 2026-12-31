@@ -19,9 +19,7 @@ use tower::ServiceExt;
 use super::{launch_companion_router, LaunchCompanionState};
 use crate::{rest::LaunchEventView, AuthenticatedSubject};
 
-#[path = "../../tests/support/launch.rs"]
-mod fixture;
-use fixture::{TestLaunchStore, LAUNCH_ID, NOW, OTHER, OWNER};
+use super::launch_fixture::{TestLaunchStore, LAUNCH_ID, NOW, OTHER, OWNER};
 
 fn request(path: &str, owner: &str) -> Request<Body> {
     let mut request = Request::get(path).body(Body::empty()).unwrap();

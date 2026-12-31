@@ -1,4 +1,4 @@
-mod fixture;
+pub(crate) mod fixture;
 
 use std::{sync::atomic::Ordering, time::Duration};
 

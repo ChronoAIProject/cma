@@ -46,6 +46,8 @@ pub mod mcp;
 #[cfg(test)]
 mod mcp_deliverable_tests;
 #[cfg(test)]
+mod external_replay_tests;
+#[cfg(test)]
 #[path = "../../cma-api-rest/src/model_budget_problem.rs"]
 mod model_budget_problem;
 #[cfg(test)]

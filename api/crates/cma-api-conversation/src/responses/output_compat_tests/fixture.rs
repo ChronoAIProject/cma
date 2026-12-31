@@ -131,9 +131,7 @@ async fn record(
         .unwrap();
 }
 
-#[tokio::test]
-#[ignore = "loopback fixture for the typed SDK legacy Responses compatibility test"]
-async fn legacy_responses_compat_server() {
+pub(crate) async fn serve_legacy_responses_fixture() {
     use axum::{
         extract::{Request, State},
         middleware::{self, Next},

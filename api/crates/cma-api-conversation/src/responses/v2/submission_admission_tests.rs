@@ -7,7 +7,6 @@ use layer2_core::sandbox::{
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::sync::atomic::Ordering;
 
-#[path = "submission_admission_tests/startup_fixture.rs"]
 mod startup_fixture;
 
 #[derive(Clone, Copy)]

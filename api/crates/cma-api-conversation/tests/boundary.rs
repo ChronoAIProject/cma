@@ -450,7 +450,7 @@ async fn responses_replay_preserves_its_decimal_header_format() {
     );
 }
 
-#[path = "support/launch.rs"]
+#[path = "../src/agui/launch_fixture.rs"]
 mod launch;
 
 use axum::{body::Body, http::Request, response::Response};
