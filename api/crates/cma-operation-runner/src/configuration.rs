@@ -1,17 +1,67 @@
-//! Maintenance policy selected when registering the Agent Manager.
+//! Agent Manager registration, local state and lifecycle drivers.
 
-use std::{future::Future, sync::OnceLock, time::Duration};
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize},
+        Mutex as StdMutex, OnceLock,
+    },
+    time::Duration,
+};
 use tokio::{
     sync::{watch, Mutex},
+    task::JoinHandle,
     time::Instant,
 };
 
-use crate::agent_ownership::{MaintenancePolicy, Member, PROTOCOL_VERSION};
+use crate::{
+    agent_ownership::{
+        receiver_containment::ContainedHandoffs, MaintenancePolicy, Member, PROTOCOL_VERSION,
+    },
+    containment::IntentTimes,
+    drain_episode::DrainEpisode,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("configuration_spec.rs");
+
+/// Process-local state used by the Agent Manager lifecycle drivers.
+pub struct ManagerState<Lifecycle> {
+    pub serving: AtomicBool,
+    pub confirmed_ownership: StdMutex<Instant>,
+    pub failed_by_expiry: AtomicBool,
+    pub retired_cursor: AtomicUsize,
+    pub unconfirmed_cursor: AtomicUsize,
+    pub drain: Mutex<bool>,
+    pub drain_episode: OnceLock<DrainEpisode>,
+    pub contained: ContainedHandoffs,
+    pub lifecycle: OnceLock<Lifecycle>,
+    pub containment_times: StdMutex<IntentTimes>,
+    pub supervisor: Mutex<Option<JoinHandle<Result<(), ()>>>>,
+    pub supervisor_outcome: OnceLock<Result<(), String>>,
+}
+
+impl<Lifecycle> ManagerState<Lifecycle> {
+    // formal: no decision — Store the supplied serving flag and confirmation time, with fresh unlatched state, zero cursors and empty locks and slots.
+    pub fn new(serving: bool, confirmed_at: Instant) -> Self {
+        Self {
+            serving: AtomicBool::new(serving),
+            confirmed_ownership: StdMutex::new(confirmed_at),
+            failed_by_expiry: AtomicBool::new(false),
+            retired_cursor: AtomicUsize::new(0),
+            unconfirmed_cursor: AtomicUsize::new(0),
+            drain: Mutex::new(false),
+            drain_episode: OnceLock::new(),
+            contained: ContainedHandoffs::default(),
+            lifecycle: OnceLock::new(),
+            containment_times: StdMutex::default(),
+            supervisor: Mutex::new(None),
+            supervisor_outcome: OnceLock::new(),
+        }
+    }
+}
 
 /// The registered maintenance policy and the follow-up on successful registration.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

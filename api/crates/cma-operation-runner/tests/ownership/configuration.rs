@@ -6,10 +6,38 @@ use cma_operation_runner::configuration::{
     prepare_manager_registration, register_configured_manager, register_manager_lifecycle,
     stop_manager_admission, wait_for_manager_failure, ManagerActivationPort, ManagerFailureAction,
     ManagerFailureObservation, ManagerReadyAction, ManagerReadyObservation,
-    ManagerRegistrationPlan,
+    ManagerRegistrationPlan, ManagerState,
 };
 use std::sync::Mutex as Trace;
 use tokio::{sync::Mutex, time::Instant};
+
+#[test]
+fn manager_state_starts_with_the_supplied_process_values() {
+    use std::sync::atomic::Ordering;
+
+    let confirmed = Instant::now();
+    for serving in [false, true] {
+        let state = ManagerState::<u64>::new(serving, confirmed);
+        assert_eq!(state.serving.load(Ordering::Acquire), serving);
+        assert_eq!(*state.confirmed_ownership.lock().unwrap(), confirmed);
+        assert!(!state.failed_by_expiry.load(Ordering::Acquire));
+        assert_eq!(state.retired_cursor.load(Ordering::Acquire), 0);
+        assert_eq!(state.unconfirmed_cursor.load(Ordering::Acquire), 0);
+        assert!(!*state.drain.try_lock().unwrap());
+        assert!(state.drain_episode.get().is_none());
+        assert_eq!(state.contained.pending(), 0);
+        let sample_agent = cma_types::AgentId("agent-17".into());
+        assert!(state
+            .containment_times
+            .lock()
+            .unwrap()
+            .timed_owner(&sample_agent)
+            .is_none());
+        assert!(state.lifecycle.get().is_none());
+        assert!(state.supervisor.try_lock().unwrap().is_none());
+        assert!(state.supervisor_outcome.get().is_none());
+    }
+}
 
 #[test]
 fn manager_registration_preserves_both_containment_flags() {

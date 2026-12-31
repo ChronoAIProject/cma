@@ -28,15 +28,13 @@ use crate::{
     sandbox::LiveAgentRegistry,
     store::MongoSandboxStore,
 };
-use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
     activate_manager, drain_manager_lifecycle, enable_legacy_receiver_containment,
     manager_confirmation_is_current, observe_manager_ready, prepare_manager_registration,
     register_configured_manager, register_manager_lifecycle, stop_manager_admission,
-    wait_for_manager_failure, ManagerActivationPort,
+    wait_for_manager_failure, ManagerActivationPort, ManagerState,
 };
-use cma_operation_runner::containment::IntentTimes;
-use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
+use cma_operation_runner::drain_episode::DRAIN_EPISODE_CAP_NS;
 use cma_operation_runner::legacy_drain::drain_legacy;
 #[cfg(test)]
 use layer2_core::agent_ownership::{Member, PROTOCOL_VERSION};
@@ -48,11 +46,10 @@ use layer2_core::{
 };
 #[cfg(test)]
 use std::collections::BTreeMap;
+#[cfg(test)]
+use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -63,27 +60,16 @@ pub(crate) struct AgentManager {
     mongo_store: Option<Arc<MongoSandboxStore>>,
     store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
-    serving: AtomicBool,
-    confirmed_ownership: Mutex<Instant>,
-    failed_by_expiry: AtomicBool,
-    retired_cursor: std::sync::atomic::AtomicUsize,
-    unconfirmed_cursor: std::sync::atomic::AtomicUsize,
-    drain: tokio::sync::Mutex<bool>,
-    drain_episode: OnceLock<DrainEpisode>,
-    contained: ContainedHandoffs,
-    lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
-    containment_times: Mutex<IntentTimes>,
-    supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
-    supervisor_outcome: OnceLock<Result<(), String>>,
+    state: ManagerState<crate::agent_lifecycle::LifecycleDrain>,
 }
 
 impl AgentManager {
     // formal: core — Supply the existing serving, coordinator and lifecycle effects to the ordered Runner shutdown. | configuration::stop_manager_admission
     pub(crate) fn stop_admission(&self) {
         stop_manager_admission(
-            || self.serving.store(false, Ordering::Release),
+            || self.state.serving.store(false, Ordering::Release),
             || self.coordinator.stop_admission(),
-            || self.lifecycle.get(),
+            || self.state.lifecycle.get(),
             |lifecycle| lifecycle.close(),
         );
     }
@@ -100,12 +86,12 @@ impl AgentManager {
     // formal: core — Provide the original lifecycle and registry effects to the ordered Runner drain. | legacy_drain::drain_legacy
     async fn drain_inner(&self, until: Instant) -> Result<(), String> {
         drain_legacy(
-            &self.drain,
+            &self.state.drain,
             &self.coordinator,
             until,
             |until| async move {
                 drain_manager_lifecycle(
-                    self.lifecycle.get(),
+                    self.state.lifecycle.get(),
                     until,
                     Instant::now,
                     |lifecycle, budget| async move {
@@ -222,18 +208,7 @@ impl AgentManager {
             mongo_store: Some(store.clone()),
             store,
             registry,
-            serving: AtomicBool::new(false),
-            confirmed_ownership: Mutex::new(Instant::now()),
-            failed_by_expiry: AtomicBool::new(false),
-            retired_cursor: std::sync::atomic::AtomicUsize::new(0),
-            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
-            drain: tokio::sync::Mutex::new(false),
-            drain_episode: OnceLock::new(),
-            contained: Default::default(),
-            lifecycle: OnceLock::new(),
-            containment_times: Mutex::default(),
-            supervisor: tokio::sync::Mutex::new(None),
-            supervisor_outcome: OnceLock::new(),
+            state: ManagerState::new(false, Instant::now()),
         });
         Ok(manager)
     }
@@ -246,23 +221,12 @@ impl AgentManager {
     ) -> Arc<Self> {
         registry.install_ownership(coordinator.clone());
         Arc::new(Self {
-            serving: AtomicBool::new(coordinator.is_ready()),
-            confirmed_ownership: Mutex::new(Instant::now()),
-            failed_by_expiry: AtomicBool::new(false),
+            state: ManagerState::new(coordinator.is_ready(), Instant::now()),
             coordinator,
             ownership: None,
             mongo_store: None,
             store,
             registry,
-            retired_cursor: std::sync::atomic::AtomicUsize::new(0),
-            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
-            drain: tokio::sync::Mutex::new(false),
-            drain_episode: OnceLock::new(),
-            contained: Default::default(),
-            lifecycle: OnceLock::new(),
-            containment_times: Mutex::default(),
-            supervisor: tokio::sync::Mutex::new(None),
-            supervisor_outcome: OnceLock::new(),
         })
     }
 
@@ -270,7 +234,7 @@ impl AgentManager {
     // formal: core — Apply the legacy-only effect using the coordinator's current maintenance policy. | configuration::enable_legacy_receiver_containment
     pub fn enable_receiver_containment(&self) {
         enable_legacy_receiver_containment(self.coordinator.contains_failures(), || {
-            self.contained.enable();
+            self.state.contained.enable();
         });
     }
 
@@ -279,7 +243,7 @@ impl AgentManager {
         &self,
         lifecycle: crate::agent_lifecycle::LifecycleDrain,
     ) -> Result<(), String> {
-        register_manager_lifecycle(&self.lifecycle, lifecycle).map_err(str::to_owned)
+        register_manager_lifecycle(&self.state.lifecycle, lifecycle).map_err(str::to_owned)
     }
 
     // formal: core — Run the checked activation on this manager's registered lifecycle and supervisor slot. | configuration::activate_manager
@@ -291,26 +255,28 @@ impl AgentManager {
 
     // formal: core — Read the coordinator only while the local admission gate serves. | configuration::observe_manager_ready
     pub fn is_ready(&self) -> bool {
-        observe_manager_ready(self.serving.load(Ordering::Acquire), || {
+        observe_manager_ready(self.state.serving.load(Ordering::Acquire), || {
             self.coordinator.is_ready()
         })
     }
 
+    // formal: no decision — Publish the supplied confirmation sample under the retained lock.
     fn confirm_ownership(&self, started: Instant) {
-        *self.confirmed_ownership.lock().unwrap() = started;
+        *self.state.confirmed_ownership.lock().unwrap() = started;
     }
 
     // formal: core — When ready, compare the loss sample with the admission confirmation under the existing lock. | configuration::manager_confirmation_is_current
     pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
         self.is_ready()
             && manager_confirmation_is_current(
-                loss.saturating_duration_since(*self.confirmed_ownership.lock().unwrap())
+                loss.saturating_duration_since(*self.state.confirmed_ownership.lock().unwrap())
                     .as_nanos(),
             )
     }
 
+    // formal: no decision — Read the retained expiry failure flag with its existing ordering.
     pub(crate) fn failed_by_expiry(&self) -> bool {
-        self.failed_by_expiry.load(Ordering::Acquire)
+        self.state.failed_by_expiry.load(Ordering::Acquire)
     }
 
     // formal: core — Acquire the original coordinator watch before the ordered failure poll. | configuration::wait_for_manager_failure
@@ -332,12 +298,12 @@ impl ManagerActivationPort for ManagerActivation<'_> {
 
     // formal: no decision — Observe the original lifecycle slot.
     fn lifecycle_registered(&self) -> bool {
-        self.0.lifecycle.get().is_some()
+        self.0.state.lifecycle.get().is_some()
     }
 
     // formal: no decision — Borrow the existing supervisor lock.
     fn supervisor(&self) -> &tokio::sync::Mutex<Option<Self::Supervisor>> {
-        &self.0.supervisor
+        &self.0.state.supervisor
     }
 
     // formal: no decision — Read the monotonic clock once.
@@ -367,6 +333,6 @@ impl ManagerActivationPort for ManagerActivation<'_> {
 
     // formal: no decision — Release the original serving flag.
     fn mark_serving(&self) {
-        self.0.serving.store(true, Ordering::Release);
+        self.0.state.serving.store(true, Ordering::Release);
     }
 }

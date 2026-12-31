@@ -39,7 +39,7 @@ impl AgentManager {
     // formal: blocked — Await the current owned receivers, then run the bounded retire_inactive scan. | retirement::inactive_retirement_preserves_effect_order
     pub(super) async fn retire_inactive(&self) -> Result<(), OwnershipError> {
         let owned = self.coordinator.owned().await;
-        retire_inactive(self, &owned, &self.retired_cursor).await
+        retire_inactive(self, &owned, &self.state.retired_cursor).await
     }
 
     // formal: blocked — Pass the existing coordinator handoff and custody ports to the Runner. | retirement::cancelled_handoff_keeps_the_exact_read_and_error
@@ -69,8 +69,7 @@ impl AgentManager {
                     PollAcquisitions => self.coordinator.poll_acquisitions().await?,
                     RetireInactive => self.retire_inactive().await?,
                     RetryContained => {
-                        completed = self
-                            .contained
+                        completed = self.state.contained
                             .retry(&self.coordinator, |authority| async move {
                                 self.handoff_receiver(&authority).await
                             })
@@ -78,11 +77,11 @@ impl AgentManager {
                     }
                     ClearCompletedTimings => {
                         for token in std::mem::take(&mut completed) {
-                            self.containment_times.lock().unwrap().remove(&token);
+                            self.state.containment_times.lock().unwrap().remove(&token);
                         }
                     }
                     RecoverUnconfirmed => {
-                        recover_unconfirmed_retirements(self, &self.unconfirmed_cursor).await?;
+                        recover_unconfirmed_retirements(self, &self.state.unconfirmed_cursor).await?;
                     }
                     MaintainHandoffs => {
                         maintain_handoffs(self, std::mem::take(&mut candidates)).await?;
@@ -103,7 +102,7 @@ impl InactiveRetirementPort for AgentManager {
 
     // formal: blocked — Prune the timing map under its lock. | retirement::inactive_retirement_preserves_effect_order
     fn retain_timings(&self, owned: &[Arc<Authority>]) {
-        self.containment_times.lock().unwrap().retain(owned);
+        self.state.containment_times.lock().unwrap().retain(owned);
     }
 
     // formal: no decision — Borrow the Agent ID of the exact authority token.
@@ -137,7 +136,7 @@ impl InactiveRetirementPort for AgentManager {
 
     // formal: blocked — Apply the previously observed inactivity to the current authority under the timing lock. | retirement::inactive_retirement_preserves_effect_order
     fn retirement_due(&self, authority: &Authority, inactive: bool) -> bool {
-        self.containment_times.lock().unwrap().eligible(
+        self.state.containment_times.lock().unwrap().eligible(
             authority,
             RetirementIntent::Inactive,
             inactive,
@@ -161,13 +160,13 @@ impl InactiveRetirementPort for AgentManager {
         authority: &Arc<Authority>,
         error: BackgroundHandoffError,
     ) -> Result<(), OwnershipError> {
-        self.contained
+        self.state.contained
             .contain("inactive_retirement", authority, error)
     }
 
     // formal: blocked — Remove timings for the confirmed owner under the existing lock. | retirement::inactive_retirement_preserves_effect_order
     fn clear_timing(&self, authority: &Authority) {
-        self.containment_times
+        self.state.containment_times
             .lock()
             .unwrap()
             .remove(&authority.token);
@@ -205,7 +204,7 @@ impl CooperativeHandoffPort for AgentManager {
         authority: &Arc<Authority>,
         error: BackgroundHandoffError,
     ) -> Result<(), OwnershipError> {
-        self.contained.contain("current_handoff", authority, error)
+        self.state.contained.contain("current_handoff", authority, error)
     }
 
     // formal: blocked — Preserve the legacy ownership error mapping for failed cancelled handoff. | retirement::cooperative_handoff_keeps_cancelled_and_current_paths_separate
@@ -260,7 +259,7 @@ impl UnconfirmedRetirementPort for AgentManager {
             UnconfirmedRetirementCheck::Cancelled => authority.receiver_cancelled(),
             UnconfirmedRetirementCheck::Current => authority.is_current(),
             UnconfirmedRetirementCheck::Unpublished => authority.is_unpublished(),
-            UnconfirmedRetirementCheck::Contained => self.contained.contains(authority),
+            UnconfirmedRetirementCheck::Contained => self.state.contained.contains(authority),
         }
     }
 
@@ -277,7 +276,7 @@ impl UnconfirmedRetirementPort for AgentManager {
         authority: &Arc<Authority>,
         error: BackgroundHandoffError,
     ) -> Result<(), OwnershipError> {
-        self.contained
+        self.state.contained
             .contain("unconfirmed_retirement", authority, error)
     }
 }

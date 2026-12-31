@@ -109,7 +109,7 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
             .unwrap();
         manager.service_retirements(vec![]).await.unwrap();
         assert!(!old.is_current());
-        assert_eq!(manager.contained.pending(), 0);
+        assert_eq!(manager.state.contained.pending(), 0);
         assert!(manager.is_ready() && healthy.is_current());
         assert_eq!(receiver.calls.load(Ordering::Acquire), 1);
         assert!(manager
@@ -164,7 +164,7 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
         assert_eq!(receiver.calls.load(Ordering::Acquire), 2);
         assert!(manager.is_ready() && healthy.is_current());
         manager.drain().await.unwrap();
-        assert!(manager.supervisor.lock().await.is_none());
+        assert!(manager.state.supervisor.lock().await.is_none());
         client.database(&name).drop().await.unwrap();
     }
 }

@@ -21,7 +21,7 @@ impl AgentManager {
         agent: Option<&Agent>,
     ) -> bool {
         cooperative_eligibility(
-            &self.containment_times,
+            &self.state.containment_times,
             authority,
             agent.map(|agent| agent.conversation.active_turn),
         )
@@ -60,7 +60,7 @@ impl AgentManager {
         &self,
         hints: Vec<Arc<Authority>>,
     ) -> Result<(), OwnershipError> {
-        service_retirements(self, &self.coordinator, &self.retired_cursor, hints).await
+        service_retirements(self, &self.coordinator, &self.state.retired_cursor, hints).await
     }
 }
 

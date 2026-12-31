@@ -29,7 +29,7 @@ impl AgentManager {
         drain_with_membership(
             DrainState {
                 coordinator: &self.coordinator,
-                episode: &self.drain_episode,
+                episode: &self.state.drain_episode,
                 supervisor: self.drain_supervisor(),
             },
             process_until,
@@ -37,7 +37,7 @@ impl AgentManager {
             || self.stop_admission(),
             |until| async move {
                 drain_manager_lifecycle(
-                    self.lifecycle.get(),
+                    self.state.lifecycle.get(),
                     until,
                     Instant::now,
                     |lifecycle, budget| async move {
@@ -59,7 +59,7 @@ impl AgentManager {
         join_supervisor(self.drain_supervisor(), until, true, || self.failed_by_expiry()).await?;
         // The coordinator retains admitted writes until quiesce_drain after
         // membership expiry is confirmed. Aborting here loses late receipts.
-        manager_drain_lifecycle(self.lifecycle.get())?
+        manager_drain_lifecycle(self.state.lifecycle.get())?
             .drain(until.saturating_duration_since(Instant::now()))
             .await
             .map_err(|_| "Agent Manager local lifecycle drain was not confirmed".into())
@@ -68,8 +68,8 @@ impl AgentManager {
     // formal: no decision — Borrow the existing task lock and retained outcome together.
     fn drain_supervisor(&self) -> DrainSupervisor<'_> {
         DrainSupervisor {
-            task: &self.supervisor,
-            outcome: &self.supervisor_outcome,
+            task: &self.state.supervisor,
+            outcome: &self.state.supervisor_outcome,
         }
     }
 }

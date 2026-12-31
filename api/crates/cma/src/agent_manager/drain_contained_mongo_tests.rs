@@ -131,7 +131,7 @@ async fn fixture(
     manager.register_lifecycle(lifecycle).unwrap();
     assert!(!manager.coordinator.is_registered());
     assert!(!manager.is_ready());
-    assert!(manager.supervisor.lock().await.is_none());
+    assert!(manager.state.supervisor.lock().await.is_none());
     assert!(manager
         .coordinator
         .store
@@ -143,9 +143,9 @@ async fn fixture(
     let (first, concurrent) = tokio::join!(manager.activate(), manager.activate());
     first.unwrap();
     concurrent.unwrap();
-    let task = manager.supervisor.lock().await.as_ref().unwrap().id();
+    let task = manager.state.supervisor.lock().await.as_ref().unwrap().id();
     manager.activate().await.unwrap();
-    assert_eq!(manager.supervisor.lock().await.as_ref().unwrap().id(), task);
+    assert_eq!(manager.state.supervisor.lock().await.as_ref().unwrap().id(), task);
     let authority = manager
         .coordinator
         .acquire(&agent.id)
@@ -192,7 +192,7 @@ async fn cancelled_prestop_and_process_shutdown_share_actual_manager_episode_and
         tokio::time::timeout(Duration::from_secs(3), receiver.entered.notified())
             .await
             .unwrap();
-        let original_until = manager.drain_episode.get().unwrap().until;
+        let original_until = manager.state.drain_episode.get().unwrap().until;
         assert!(!manager.is_ready() && !authority.is_current());
         let membership = manager.coordinator.store.membership().await.unwrap();
         let member = membership
@@ -219,9 +219,9 @@ async fn cancelled_prestop_and_process_shutdown_share_actual_manager_episode_and
             )
             .await
             .unwrap();
-        assert_eq!(manager.drain_episode.get().unwrap().until, original_until);
+        assert_eq!(manager.state.drain_episode.get().unwrap().until, original_until);
         assert_eq!(receiver.calls.load(Ordering::Acquire), 2);
-        assert!(manager.supervisor.lock().await.is_none());
+        assert!(manager.state.supervisor.lock().await.is_none());
         assert!(manager.coordinator.owned().await.is_empty());
         assert!(manager
             .coordinator
@@ -249,10 +249,10 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
     .await;
     // The actual supervisor's result is observed independently of the failure
     // watch. Simulate a fatal return racing the start of shutdown.
-    let supervisor = manager.supervisor.lock().await.take().unwrap();
+    let supervisor = manager.state.supervisor.lock().await.take().unwrap();
     supervisor.abort();
     assert!(supervisor.await.unwrap_err().is_cancelled());
-    *manager.supervisor.lock().await = Some(tokio::spawn(async { Err(()) }));
+    *manager.state.supervisor.lock().await = Some(tokio::spawn(async { Err(()) }));
     let first = tokio::spawn({
         let manager = manager.clone();
         async move { manager.drain().await }
@@ -260,7 +260,7 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
     tokio::time::timeout(Duration::from_secs(3), receiver.entered.notified())
         .await
         .unwrap();
-    assert!(manager.supervisor.lock().await.is_none());
+    assert!(manager.state.supervisor.lock().await.is_none());
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     receiver.resume.notify_one();
@@ -277,7 +277,7 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
         .await
         .unwrap()
         .is_none());
-    assert!(manager.supervisor.lock().await.is_none());
+    assert!(manager.state.supervisor.lock().await.is_none());
     assert_eq!(manager.drain().await.unwrap_err(), error);
     client.database(&name).drop().await.unwrap();
 }
@@ -313,7 +313,7 @@ async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() 
         )
         .await;
         manager.stop_admission();
-        let supervisor = manager.supervisor.lock().await.take().unwrap();
+        let supervisor = manager.state.supervisor.lock().await.take().unwrap();
         tokio::time::timeout(Duration::from_secs(3), supervisor)
             .await
             .unwrap()

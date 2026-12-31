@@ -27,7 +27,7 @@ impl AgentManager {
     ) {
         let earlier: fn() -> tokio::time::Instant =
             || tokio::time::Instant::now() - std::time::Duration::from_secs(61);
-        let mut times = self.containment_times.lock().unwrap();
+        let mut times = self.state.containment_times.lock().unwrap();
         // An earlier sweep may have started this timer already.
         times.eligible(authority, intent, false, earlier);
         assert!(!times.eligible(authority, intent, true, earlier));
@@ -204,7 +204,7 @@ async fn unconfirmed_stop_handoff_recovers_after_lease_expiry_with_pending_delet
             let receiver = ToggleReceiver::new("pre-pause-dead", false);
             ToggleReceiver::install(&old, &receiver);
 
-            // Reproduce Stop finishing via direct coordinator.handoff() (bypassing manager.contained).
+            // Reproduce Stop finishing via coordinator.handoff(), bypassing receiver containment.
             let handoff_err = manager
                 .coordinator
                 .handoff(&old, old.revoke_transports())
@@ -215,7 +215,7 @@ async fn unconfirmed_stop_handoff_recovers_after_lease_expiry_with_pending_delet
             assert!(!old.receiver_cancelled());
             assert!(!old.is_current());
             assert!(!old.is_unpublished());
-            assert_eq!(manager.contained.pending(), 0);
+            assert_eq!(manager.state.contained.pending(), 0);
 
             // While the durable lease is still live, Delete cannot acquire ownership.
             assert!(matches!(
@@ -227,7 +227,7 @@ async fn unconfirmed_stop_handoff_recovers_after_lease_expiry_with_pending_delet
             manager.maintain_receivers(vec![]).await.unwrap();
             assert!(manager.is_ready());
             assert!(healthy.is_current());
-            assert_eq!(manager.contained.pending(), 1);
+            assert_eq!(manager.state.contained.pending(), 1);
             assert!(matches!(
                 manager.coordinator.acquire(&deleting_id).await,
                 Err(OwnershipError::Stale)
@@ -242,7 +242,7 @@ async fn unconfirmed_stop_handoff_recovers_after_lease_expiry_with_pending_delet
 
             // The next housekeeping tick forgets the expired retirement while Delete is pending.
             manager.maintain_receivers(vec![]).await.unwrap();
-            assert_eq!(manager.contained.pending(), 0);
+            assert_eq!(manager.state.contained.pending(), 0);
             assert!(healthy.is_current());
 
             // Delete can now acquire a fresh authority with a strictly newer epoch.
@@ -287,13 +287,13 @@ async fn unconfirmed_stop_handoff_recovers_when_receiver_acknowledges_while_dele
 
     // Tick 1: still unavailable -> contained.
     manager.maintain_receivers(vec![]).await.unwrap();
-    assert_eq!(manager.contained.pending(), 1);
+    assert_eq!(manager.state.contained.pending(), 1);
     assert!(ownership.owner(&deleting_id).await.unwrap().is_some());
 
     // Receiver recovers while durable lease is still live.
     receiver.acknowledge.store(true, Ordering::Release);
     manager.maintain_receivers(vec![]).await.unwrap();
-    assert_eq!(manager.contained.pending(), 0);
+    assert_eq!(manager.state.contained.pending(), 0);
     assert!(ownership.owner(&deleting_id).await.unwrap().is_none());
 
     let next = manager
@@ -332,7 +332,7 @@ async fn unconfirmed_retirement_forgets_immediately_when_lease_already_expired_e
     // recover_unconfirmed_retirements checks forget_unconfirmed_retirement first, unpaced.
     manager.maintain_receivers(vec![]).await.unwrap();
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(manager.contained.pending(), 0);
+    assert_eq!(manager.state.contained.pending(), 0);
 
     let next = manager.coordinator.acquire(&id).await.unwrap().unwrap();
     assert!(next.token.epoch > old.token.epoch);
@@ -368,7 +368,7 @@ async fn unconfirmed_retirement_respects_release_failure_policy() {
         let result = manager.maintain_receivers(vec![]).await;
         if contain_release_failures {
             assert!(result.is_ok());
-            assert_eq!(manager.contained.pending(), 1);
+            assert_eq!(manager.state.contained.pending(), 1);
         } else {
             assert_eq!(
                 result,
@@ -376,13 +376,13 @@ async fn unconfirmed_retirement_respects_release_failure_policy() {
                     "synthetic store partition".into()
                 ))
             );
-            assert_eq!(manager.contained.pending(), 0);
+            assert_eq!(manager.state.contained.pending(), 0);
         }
 
         // Once the store recovers, housekeeping completes release and clears custody.
         ownership.partition(false);
         manager.maintain_receivers(vec![]).await.unwrap();
-        assert_eq!(manager.contained.pending(), 0);
+        assert_eq!(manager.state.contained.pending(), 0);
         assert!(ownership.owner(&id).await.unwrap().is_none());
         let next = manager.coordinator.acquire(&id).await.unwrap().unwrap();
         assert!(next.token.epoch > old.token.epoch);
@@ -411,7 +411,7 @@ async fn unconfirmed_retirements_rotate_round_robin_without_starvation() {
 
     // Tick 1 recovers/contains at most 4 unconfirmed retirements.
     manager.maintain_receivers(vec![]).await.unwrap();
-    assert_eq!(manager.contained.pending(), 4);
+    assert_eq!(manager.state.contained.pending(), 4);
     assert_eq!(
         receivers
             .iter()
@@ -422,7 +422,7 @@ async fn unconfirmed_retirements_rotate_round_robin_without_starvation() {
 
     // Tick 2 picks up the remaining 2 without starving them.
     manager.maintain_receivers(vec![]).await.unwrap();
-    assert_eq!(manager.contained.pending(), 6);
+    assert_eq!(manager.state.contained.pending(), 6);
     assert!(receivers
         .iter()
         .all(|rx| rx.calls.load(Ordering::SeqCst) >= 2));
@@ -512,7 +512,7 @@ async fn retire_inactive_skips_retiring_authorities() {
 
     manager.retire_inactive().await.unwrap();
     assert_eq!(receiver.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(manager.contained.pending(), 0);
+    assert_eq!(manager.state.contained.pending(), 0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -546,7 +546,7 @@ async fn planned_stop_and_serving_expiry_preserve_the_first_outcome() {
             Arc::new(layer2_core::sandbox::store::InMemorySandboxStore::default()),
             Arc::new(LiveAgentRegistry::default()),
         );
-        let confirmed = *manager.confirmed_ownership.lock().unwrap();
+        let confirmed = *manager.state.confirmed_ownership.lock().unwrap();
         let mut membership = coord.subscribe_membership();
         let member_until = confirmed_membership_view(&membership).1;
         let mut failed = coord.failure_signal();
@@ -569,7 +569,7 @@ async fn planned_stop_and_serving_expiry_preserve_the_first_outcome() {
             assert!(!coord.is_draining());
             coord.stop_admission();
             assert_eq!(running.await.unwrap(), Err(()));
-            assert!(manager.failed_by_expiry.load(Ordering::Acquire));
+            assert!(manager.state.failed_by_expiry.load(Ordering::Acquire));
             assert!(owner.established_deadline().is_none());
         } else {
             // Both the successful reply and the stop observer are ready on the same poll.
@@ -584,7 +584,7 @@ async fn planned_stop_and_serving_expiry_preserve_the_first_outcome() {
             assert!(!membership.has_changed().unwrap());
             assert_eq!(owner.established_deadline(), Some(owner_until));
         }
-        assert_eq!(*manager.confirmed_ownership.lock().unwrap(), confirmed);
+        assert_eq!(*manager.state.confirmed_ownership.lock().unwrap(), confirmed);
     }
 }
 
@@ -690,7 +690,7 @@ async fn membership_expiry_precedes_a_simultaneous_batch_error_without_stop() {
             assert!(coord.membership_expired());
             assert!(*coord.failure_signal().borrow());
             // The real supervisor sets this only for Stale at an expired membership.
-            assert!(manager.failed_by_expiry.load(Ordering::Acquire));
+            assert!(manager.state.failed_by_expiry.load(Ordering::Acquire));
         }
     }
 }

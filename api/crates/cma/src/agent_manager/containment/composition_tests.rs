@@ -35,7 +35,7 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
             }
             assert!(!old.is_current());
             assert!(healthy.is_current() && manager.coordinator.is_ready());
-            assert_eq!(manager.contained.pending(), usize::from(!combined));
+            assert_eq!(manager.state.contained.pending(), usize::from(!combined));
             assert_eq!(
                 receiver.typed_calls.load(Ordering::Acquire),
                 usize::from(combined)
@@ -67,7 +67,7 @@ async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer(
                 .await
                 .unwrap()
                 .is_none());
-            assert_eq!(manager.contained.pending(), 0);
+            assert_eq!(manager.state.contained.pending(), 0);
             assert_eq!(healthy.run(async { 42 }).await.unwrap(), 42);
             manager.drain().await.unwrap();
             client.database(&name).drop().await.unwrap();
@@ -82,7 +82,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
     let (_, inactive) = fixture(manager.mongo_store.as_ref().unwrap(), "retired-agent").await;
     let inactive = inactive.id;
     manager.activate().await.unwrap();
-    let supervisor = manager.supervisor.lock().await.as_ref().unwrap().id();
+    let supervisor = manager.state.supervisor.lock().await.as_ref().unwrap().id();
     let healthy = manager
         .coordinator
         .acquire(&healthy_id)
@@ -109,7 +109,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
     );
 
     tokio::time::timeout(Duration::from_secs(8), async {
-        while manager.contained.pending() == 0 {
+        while manager.state.contained.pending() == 0 {
             assert!(manager.is_ready());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
@@ -135,7 +135,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
     *receiver.failure.lock().unwrap() = None;
 
     tokio::time::timeout(Duration::from_secs(8), async {
-        while manager.contained.pending() != 0 {
+        while manager.state.contained.pending() != 0 {
             assert!(manager.is_ready());
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
@@ -150,7 +150,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .await
         .unwrap()
         .is_none());
-    let task = manager.supervisor.lock().await;
+    let task = manager.state.supervisor.lock().await;
     let running = task.as_ref().unwrap();
     assert_eq!(running.id(), supervisor);
     assert!(!running.is_finished());
@@ -188,7 +188,7 @@ async fn terminal_receiver_results_leave_combined_dispatch_and_healthy_peer_serv
             assert!(manager.coordinator.is_ready() && healthy.is_current());
             assert!(!*manager.coordinator.failure_signal().borrow());
             assert_eq!(healthy.run(async { 42 }).await.unwrap(), 42);
-            assert_eq!(manager.contained.pending(), 0);
+            assert_eq!(manager.state.contained.pending(), 0);
             assert_eq!(receiver.legacy_calls.load(Ordering::Acquire), 0);
             assert_eq!(receiver.typed_calls.load(Ordering::Acquire), 1);
             assert!(!old.is_current());
@@ -255,7 +255,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
             .await
             .unwrap());
         assert_eq!(manager.coordinator.owned().await.len(), 1);
-        assert_eq!(manager.contained.pending(), 0);
+        assert_eq!(manager.state.contained.pending(), 0);
         // Model durable visibility of a delayed same-token renewal after
         // absence. Core barrier tests also exercise the owned operation task.
         owners
@@ -277,7 +277,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         assert!(next.is_current() && next.token.epoch > old.token.epoch);
         manager.maintain_receivers(vec![]).await.unwrap();
         assert_eq!(
-            manager.containment_times.lock().unwrap().timed_owner(&id),
+            manager.state.containment_times.lock().unwrap().timed_owner(&id),
             Some(&next.token)
         );
         assert_eq!(
@@ -290,7 +290,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
                 newer_epoch: next.token.epoch
             })
         );
-        manager.containment_times.lock().unwrap().remove(&old.token);
+        manager.state.containment_times.lock().unwrap().remove(&old.token);
         let target = layer2_core::sandbox::AgentRuntimeTarget {
             agent_id: id.clone(),
             conversation_id: "successor-conversation".into(),
@@ -329,7 +329,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
         .await
         .is_ok());
         assert_eq!(
-            manager.containment_times.lock().unwrap().timed_owner(&id),
+            manager.state.containment_times.lock().unwrap().timed_owner(&id),
             Some(&next.token)
         );
         assert!(Arc::ptr_eq(
@@ -337,7 +337,7 @@ async fn combined_flags_retain_absent_floor_through_late_same_token_completion()
             &next
         ));
         assert_eq!(receiver.legacy_calls.load(Ordering::Acquire), 0);
-        assert_eq!(manager.contained.pending(), 0);
+        assert_eq!(manager.state.contained.pending(), 0);
         assert_eq!(next.run(async { 42 }).await.unwrap(), 42);
         manager.drain().await.unwrap();
         client.database(&name).drop().await.unwrap();
@@ -363,9 +363,9 @@ async fn all_configured_modes_activate_once_and_dormant_shutdown_registers_nothi
                     let (first, second) = tokio::join!(manager.activate(), manager.activate());
                     first.unwrap();
                     second.unwrap();
-                    let task = manager.supervisor.lock().await.as_ref().unwrap().id();
+                    let task = manager.state.supervisor.lock().await.as_ref().unwrap().id();
                     manager.activate().await.unwrap();
-                    assert_eq!(manager.supervisor.lock().await.as_ref().unwrap().id(), task);
+                    assert_eq!(manager.state.supervisor.lock().await.as_ref().unwrap().id(), task);
                     assert_eq!(
                         manager
                             .coordinator
@@ -391,7 +391,7 @@ async fn all_configured_modes_activate_once_and_dormant_shutdown_registers_nothi
                         .unwrap()
                         .members
                         .is_empty());
-                    assert!(manager.supervisor.lock().await.is_none());
+                    assert!(manager.state.supervisor.lock().await.is_none());
                 }
                 client.database(&name).drop().await.unwrap();
             }
