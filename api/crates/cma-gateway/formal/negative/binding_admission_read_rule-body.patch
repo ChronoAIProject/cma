@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -48,3 +48,3 @@
+     match observation {
+-        Some(result) => result,
++        Some(_) => Err(missing),
+         None => Err(missing),

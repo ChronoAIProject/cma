@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records_spec.rs
++++ b/src/rules/binding_admission_records_spec.rs
+@@ -55,3 +55,3 @@
+     match result {
+-        Ok(None) => observation.is_none(),
++        Ok(None) => !(*observation matches Some(Ok(_))),
+         Ok(Some(state)) => *observation == Some(Ok(*state)),

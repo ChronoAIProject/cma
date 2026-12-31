@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -34,3 +34,3 @@
+         Some(kept) => role is Route && kept@ == key@,
+-        None => role is Agent,
++        None => true,
+     }

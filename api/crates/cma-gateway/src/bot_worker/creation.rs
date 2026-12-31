@@ -3,8 +3,13 @@ use crate::rules::bot_worker_rules::{
     append_cleanup_route_key, created_channel_matches, created_routes_match, earlier_route_expiry,
 };
 
+use crate::rules::bot_workflow::{
+    bot_cleanup_confirmed, bot_cleanup_deleted, bot_cleanup_route_key, bot_credential_slot,
+    bot_requires_relay, BotKeyPurpose, CredentialSlot,
+};
+
 impl BotWorker {
-    // Proof open — Channel and route readback rules are verified. Legacy credentials and awaited create, callback and attachment effects still need correspondence.
+    // formal: core — Apply the create and exact channel readback rules, then follow the original connection or relay path. | rules::bot_workflow::bot_requires_relay
     pub(super) async fn create(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "verify_external_bot").await?;
         self.provider.verify(bot).await?;
@@ -20,7 +25,7 @@ impl BotWorker {
         }
         bot.resources.channel = Some(current.channel.clone());
         self.settled(bot).await?;
-        if bot.request.connection_ref.is_some() {
+        if !bot_requires_relay(bot.request.connection_ref.as_deref()) {
             return self
                 .service
                 .complete(bot, &self.holder, BotState::Active)
@@ -56,7 +61,7 @@ impl BotWorker {
             .complete(bot, &self.holder, BotState::Active)
             .await
     }
-    // Proof open — Earlier expiry is verified. The provider mint results, retained key fields, timestamp parsing and checkpoint order still need correspondence.
+    // formal: core — Retain the minted key in the selected slot and preserve the credential checkpoint order. | rules::bot_workflow::bot_requires_relay
     pub(super) async fn mint_pair(
         &self,
         bot: &mut Bot,
@@ -69,7 +74,7 @@ impl BotWorker {
         keys.agent_key_hash = Some(agent.value.sha256());
         keys.expires_at = Some(agent.expires_at.clone());
         self.settled(bot).await?;
-        if bot.request.connection_ref.is_some() {
+        if !bot_requires_relay(bot.request.connection_ref.as_deref()) {
             self.step(bot, "keys_minted").await?;
             return Ok(BotSecrets {
                 agent: agent.value,
@@ -95,7 +100,7 @@ impl BotWorker {
             route: Some(route.value),
         })
     }
-    // Proof open — Retained route-key insertion is verified. The legacy Bot record and awaited provider inventory still need exact projection and effect ordering.
+    // formal: core — Select only discovered and retained route keys, then confirm channel and key absence before completion. | rules::bot_workflow::bot_cleanup_confirmed
     pub(super) async fn cleanup(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "recover_channel_for_deletion").await?;
         if let Some(channel) = self.provider.channel(bot).await? {
@@ -110,8 +115,13 @@ impl BotWorker {
         let keys = self.provider.keys(bot).await?;
         let mut route_keys: Vec<_> = keys
             .iter()
-            .filter(|key| key.role == BotKeyRole::Route)
-            .map(|key| key.id.clone())
+            .filter_map(|key| {
+                let role = match key.role {
+                    BotKeyRole::Agent => BotKeyPurpose::Agent,
+                    BotKeyRole::Route => BotKeyPurpose::Route,
+                };
+                bot_cleanup_route_key(role, &key.id).map(str::to_owned)
+            })
             .collect();
         append_cleanup_route_key(
             &mut route_keys,
@@ -124,7 +134,7 @@ impl BotWorker {
                 .as_ref()
                 .and_then(|keys| keys.route_key_id.as_deref()),
         );
-        if bot.request.connection_ref.is_none() {
+        if bot_requires_relay(bot.request.connection_ref.as_deref()) {
             self.effect(bot, "delete_routes").await?;
             self.provider.delete_routes(bot, &route_keys).await?;
             bot.resources.route_id = None;
@@ -137,28 +147,29 @@ impl BotWorker {
             self.settled(bot).await?;
         }
         self.step(bot, "verify_cleanup").await?;
-        if self.provider.channel(bot).await?.is_some() || !self.provider.keys(bot).await?.is_empty()
-        {
+        let channel_present = self.provider.channel(bot).await?.is_some();
+        let key_count = if channel_present {
+            None
+        } else {
+            Some(self.provider.keys(bot).await?.len())
+        };
+        if !bot_cleanup_confirmed(channel_present, key_count) {
             return Err(BotError::Unavailable);
         }
         bot.resources = BotResources::default();
-        let state = if bot
-            .work
-            .as_ref()
-            .is_some_and(|work| work.operation == BotOperation::Delete)
-        {
-            BotState::Deleted
-        } else {
-            bot.state.clone()
-        };
+        let state =
+            if bot_cleanup_deleted(bot.work.as_ref().map(|work| project_job(work.operation))) {
+                BotState::Deleted
+            } else {
+                bot.state.clone()
+            };
         self.service.complete(bot, &self.holder, state).await
     }
 }
-// Proof open — Prove which field of the legacy mutable Bot is returned and preserve the missing replacement refusal.
+// formal: core — Select exactly the requested current or replacement credential field. | rules::bot_workflow::bot_credential_slot
 fn keys_mut(bot: &mut Bot, replacement: bool) -> Result<&mut BotCredentialSet, BotError> {
-    if replacement {
-        bot.resources.replacement.as_mut().ok_or(BotError::Conflict)
-    } else {
-        Ok(&mut bot.resources.credentials)
+    match bot_credential_slot(replacement) {
+        CredentialSlot::Current => Ok(&mut bot.resources.credentials),
+        CredentialSlot::Replacement => bot.resources.replacement.as_mut().ok_or(BotError::Conflict),
     }
 }

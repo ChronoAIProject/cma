@@ -4,6 +4,10 @@ use crate::rules::bot_setup_rules::{
     setup_context_allowed, setup_input_plan, setup_notification, setup_read_budget,
     setup_reference, setup_response, SetupActor, SetupEventEvidence, SetupInputPlan, SetupResponse,
 };
+use crate::rules::setup_attestation::{
+    setup_context_request, setup_reply_target_request, setup_verified_event_fields,
+    SetupContextRequest,
+};
 use layer2_core::{
     bot_setups::{ExternalActor, SetupConfiguration, SetupEvent, SetupInput},
     bots::BotError,
@@ -58,7 +62,7 @@ pub struct EventVerifier<'a> {
     pub contexts: &'a dyn ContextStore,
 }
 impl EventVerifier<'_> {
-    // Proof open — Prove the exact event-reference and returned-context admission, actor and consent projection, and retention order around reqwest and serde_json.
+    // formal: core — Apply admitted event reference, actor and input decisions, then return the original attested platform and time. | rules::setup_attestation::setup_verified_event_fields
     pub async fn verify(
         &self,
         binding: &str,
@@ -71,9 +75,10 @@ impl EventVerifier<'_> {
             return Err(BotError::Forbidden);
         }
         let url = format!("{}/v1/events/{reference}/context", self.gateway);
-        let request = match supplied_activity {
-            Some(activity) => self.http.post(url).json(activity),
-            None => self.http.get(url),
+        let context_request = setup_context_request(supplied_activity);
+        let request = match context_request {
+            SetupContextRequest::Submit(activity) => self.http.post(url).json(activity),
+            SetupContextRequest::Fetch => self.http.get(url),
         };
         let context: Context =
             serde_json::from_value(request_json(request.bearer_auth(credential)).await?)
@@ -127,7 +132,7 @@ impl EventVerifier<'_> {
         // Preserve signed user input. The agent supplies structured workflow
         // actions separately; those actions cannot rewrite consent or identity.
         let input = setup_input(&activity["kind"])?;
-        if let Some(activity) = supplied_activity {
+        if let SetupContextRequest::Submit(activity) = context_request {
             let snapshot = serde_json::json!({
                 "schema_version": 1,
                 "channel_id": context.channel_id,
@@ -145,28 +150,27 @@ impl EventVerifier<'_> {
                 )
                 .await?;
         }
+        let (platform, occurred_at) = setup_verified_event_fields(
+            context.source["platform"].as_str(),
+            activity["occurred_at"].as_str(),
+        )
+        .ok_or(BotError::Forbidden)?;
         Ok(SetupEvent {
             actor: ExternalActor {
                 binding_id: binding.into(),
                 channel_id: context.channel_id,
                 conversation_id: context.conversation_id,
                 actor_id,
-                platform: context.source["platform"]
-                    .as_str()
-                    .ok_or(BotError::Forbidden)?
-                    .into(),
+                platform: platform.into(),
             },
             event_id: context.event_id,
             reference: reference.into(),
-            occurred_at: activity["occurred_at"]
-                .as_str()
-                .ok_or(BotError::Forbidden)?
-                .into(),
+            occurred_at: occurred_at.into(),
             input,
         })
     }
 }
-// Proof open — Prove the exact three Gateway event tags after JSON lookup.
+// formal: core — Project the three wire tags to the exact connection notification rule. | rules::bot_setup_rules::setup_notification
 pub fn is_connection_notification(activity: &serde_json::Value) -> bool {
     setup_notification(
         activity["actor"]["kind"].as_str(),
@@ -227,7 +231,7 @@ pub fn require_admitted_event(
     }
 }
 
-// Proof open — Prove the exact input variant, retained strings and refusal before serde_json and command formatting.
+// formal: core — Apply the verified input choice and format the retained command or interaction. | rules::bot_setup_rules::setup_input_plan
 pub fn setup_input(kind: &serde_json::Value) -> Result<SetupInput, BotError> {
     match setup_input_plan(
         kind["type"].as_str(),
@@ -254,7 +258,7 @@ pub fn setup_input(kind: &serde_json::Value) -> Result<SetupInput, BotError> {
 }
 
 /// Decode one bounded response from an authenticated setup request.
-// Proof open — Prove the status and chunk read plan around reqwest and serde_json.
+// formal: core — Apply the admitted status before bounded chunk reads and decode the retained bytes. | rules::bot_setup_rules::setup_response
 pub async fn request_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, BotError> {
     let mut response = request.send().await.map_err(|_| BotError::Unavailable)?;
     match setup_response(response.status().as_u16()) {
@@ -280,22 +284,27 @@ pub struct ReplyTarget {
 }
 
 /// Request a reply target for an already admitted event using the caller's client.
-// Proof open — Prove request and reply field projection around reqwest and Serde. The status and stream bounds are verified in request_json.
+// formal: core — POST the verified event address, credential and empty request, then decode the bounded reply. | rules::setup_attestation::setup_reply_target_request
 pub async fn request_reply_target(
     http: &reqwest::Client,
     gateway: &str,
     reference: &str,
     credential: &str,
 ) -> Result<ReplyTarget, BotError> {
+    let plan = setup_reply_target_request(gateway, reference, credential);
     let request = http
-        .post(format!("{gateway}/v1/events/{reference}/reply-target"))
-        .bearer_auth(credential)
-        .json(&serde_json::json!({}));
+        .post(format!(
+            "{}{}{}{}",
+            plan.gateway, plan.prefix, plan.reference, plan.suffix
+        ))
+        .bearer_auth(plan.credential)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(plan.body);
     serde_json::from_value(request_json(request).await?).map_err(|_| BotError::Unavailable)
 }
 
 /// Validate the one-hierarchy managed configuration with the caller's existing profile bounds.
-// Proof open — Prove exact inputs and refusal order around Layer 2 profile validators and ProfileError formatting.
+// formal: core — Run the existing profile validators in their original order before applying the verified managed hierarchy requirement. | rules::bot_setup_rules::setup_configuration_policy
 pub fn validate_configuration(
     configuration: &SetupConfiguration,
     bounds: ProfileCapacityBounds,

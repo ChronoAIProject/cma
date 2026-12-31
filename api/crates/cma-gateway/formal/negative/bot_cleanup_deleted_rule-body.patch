@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -58,3 +58,3 @@
+ pub fn bot_cleanup_deleted(job: Option<BotJob>) -> bool {
+-    matches!(job, Some(BotJob::Delete))
++    matches!(job, Some(BotJob::Cleanup))
+ }

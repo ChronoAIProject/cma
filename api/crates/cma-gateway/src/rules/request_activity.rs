@@ -1,5 +1,6 @@
 //! Classify request telemetry and plan its final persistence.
 use super::provider_keys::key_name_field;
+use cma_types::ActivityAction;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -58,8 +59,8 @@ pub fn request_action(method: &str, path: &str, control_receipt_path: &str) -> R
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RequestOutcome {
     Succeeded,
-    Refused,
-    Failed,
+    Refused(u16),
+    Failed(u16),
 }
 
 // Rule — HTTP 101 and statuses in the success or redirect ranges succeed. Client errors are refusals.
@@ -68,9 +69,9 @@ pub fn request_outcome(status: u16) -> RequestOutcome {
     if status == 101 || (200..400).contains(&status) {
         RequestOutcome::Succeeded
     } else if (400..500).contains(&status) {
-        RequestOutcome::Refused
+        RequestOutcome::Refused(status)
     } else {
-        RequestOutcome::Failed
+        RequestOutcome::Failed(status)
     }
 }
 
@@ -191,4 +192,16 @@ pub fn first_audit_target(segments: &[(&str, &str)]) -> Option<usize> {
         index += 1;
     }
     None
+}
+
+/// Map the classified request to the retained activity action.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_activity_action_rule(classified, result)))]
+pub fn retained_activity_action(classified: RequestAction) -> ActivityAction {
+    match classified {
+        RequestAction::Authenticate => ActivityAction::Authenticate,
+        RequestAction::Read => ActivityAction::Read,
+        RequestAction::Create => ActivityAction::Create,
+        RequestAction::Update => ActivityAction::Update,
+        RequestAction::Delete => ActivityAction::Delete,
+    }
 }

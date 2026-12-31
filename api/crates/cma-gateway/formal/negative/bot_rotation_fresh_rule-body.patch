@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -53,3 +53,3 @@
+ pub fn bot_rotation_fresh(step: Option<&str>) -> bool {
+-    matches!(step, Some(value) if value == "admitted")
++    matches!(step, Some(value) if value != "admitted")
+ }

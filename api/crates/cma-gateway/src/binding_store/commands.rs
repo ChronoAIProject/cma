@@ -25,11 +25,13 @@ pub enum FenceError {
     Driver(mongodb::error::Error),
 }
 impl From<SandboxStoreError> for FenceError {
+    // formal: no decision — Wrap the supplied domain error without changing it.
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(error)
     }
 }
 impl From<mongodb::error::Error> for FenceError {
+    // formal: no decision — Wrap the supplied driver error without changing it.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }

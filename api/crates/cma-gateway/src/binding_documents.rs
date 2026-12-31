@@ -1,4 +1,7 @@
 //! Encode binding MongoDB records and check their indexed identity on readback.
+use crate::rules::binding_admission_records::{
+    binding_document_address, binding_envelope, binding_reset_decode,
+};
 use crate::rules::binding_bson_rules::{
     binding_save_bson, conversation_save_bson, BindingSaveAction, ConversationKey,
     ConversationWriteAction, Field,
@@ -20,43 +23,44 @@ use mongodb::bson::{doc, Document};
 
 pub const RESET_STATE_FIELD: &str = "conversation_resets_v1";
 
-// Proof open — Bind the BSON field, exact decoder refusal and aggregate format validation independently.
+// formal: core — Decode the retained field, then apply Layer 2 format validation before defaulting absent state. | rules::binding_admission_records::binding_reset_decode
 pub fn read_reset_state(
     binding: &ProviderBinding,
     row: &Document,
 ) -> Result<ConversationResetState, SandboxStoreError> {
-    let state: Option<ConversationResetState> = row
-        .get(RESET_STATE_FIELD)
-        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
-        .transpose()
-        .map_err(|_| SandboxStoreError::Corrupt("invalid conversation reset state".into()))?;
+    let state = binding_reset_decode(
+        row.get(RESET_STATE_FIELD)
+            .map(|value| mongodb::bson::deserialize_from_bson(value.clone())),
+    )
+    .map_err(|reason| SandboxStoreError::Corrupt(reason.into()))?;
     ConversationResetState::validate_format(binding, state.as_ref())
         .map_err(SandboxStoreError::Corrupt)?;
     Ok(state.unwrap_or_default())
 }
 
-// Proof open — Prove the aggregate validity and ordered BSON envelope writes before Serde serializes the retained record.
+// formal: core — Supply the verified binding identity and schema to the retained BSON encoder. | rules::binding_admission_records::binding_document_address
 pub fn binding_document(
     value: &ProviderBinding,
     document_schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
-    encode_binding_document(
-        value,
-        Field("_id", &value.binding_id),
-        Field("document_schema_version", document_schema_version),
-    )
+    let (id, schema) = binding_document_address(&value.binding_id, document_schema_version);
+    encode_binding_document(value, Field(id.0, id.1), Field(schema.0, schema.1))
 }
 
+// formal: core — Validate and serialize the original binding with the verified signed revisions and field names. | rules::binding_admission_records::binding_envelope
 fn encode_binding_document(
     value: &ProviderBinding,
     id: Field<&str>,
     schema: Field<i64>,
 ) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
+    let revision = integer(value.revision)?;
+    let generation = integer(value.generation)?;
+    let fields = binding_envelope(revision, generation, binding_has_work(value));
     Ok(doc! {
         (id.0): id.1, (schema.0): schema.1,
-        "revision": integer(value.revision)?, "generation": integer(value.generation)?,
-        "pending": binding_has_work(value), "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?
+        (fields.revision.0): fields.revision.1, (fields.generation.0): fields.generation.1,
+        (fields.pending.0): fields.pending.1, (fields.record): record_bson(value).map_err(SandboxStoreError::Corrupt)?
     })
 }
 
@@ -92,6 +96,7 @@ pub fn conversation_document(
     encode_conversation_document(value, plan.key, plan.schema).map(|(document, _)| document)
 }
 
+// formal: core — Validate and serialize the original conversation with its supplied compound key and verified signed revisions. | rules::binding_admission_records::binding_envelope
 fn encode_conversation_document(
     value: &BindingConversation,
     key: Field<ConversationKey<'_>>,
@@ -100,11 +105,14 @@ fn encode_conversation_document(
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     let key_value =
         conversation_storage_key_for(key.1.binding, key.1.generation, key.1.conversation);
+    let generation = integer(value.generation)?;
+    let revision = integer(value.revision)?;
+    let fields = binding_envelope(revision, generation, conversation_has_work(value));
     let document = doc! {
         (key.0): key_value.as_str(), (schema.0): schema.1,
-        "binding_id": &value.binding_id, "generation": integer(value.generation)?, "conversation_id": &value.conversation_id,
-        "revision": integer(value.revision)?, "pending": conversation_has_work(value),
-        "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?
+        "binding_id": &value.binding_id, (fields.generation.0): fields.generation.1, "conversation_id": &value.conversation_id,
+        (fields.revision.0): fields.revision.1, (fields.pending.0): fields.pending.1,
+        (fields.record): record_bson(value).map_err(SandboxStoreError::Corrupt)?
     };
     Ok((document, key_value))
 }

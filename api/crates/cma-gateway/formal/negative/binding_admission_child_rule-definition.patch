@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records_spec.rs
++++ b/src/rules/binding_admission_records_spec.rs
+@@ -23,3 +23,3 @@
+         Some((field, parent, version, child)) => field@ == "_id"@ && parent@ == binding@
+-            && version == generation && (conversation matches Some(id) && child@ == id@),
++            && (version == generation || version == 0) && (conversation matches Some(id) && child@ == id@),
+         None => conversation.is_none(),

@@ -766,6 +766,7 @@ dependencies = [
  "cma-core-store",
  "cma-kit-mongo",
  "cma-service-auth",
+ "cma-types",
  "layer2-core",
  "metrics",
  "metrics-exporter-prometheus",

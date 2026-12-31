@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -30,3 +30,3 @@
+         BotJob::Cleanup | BotJob::Delete => Some(JobEffect::Cleanup),
+-        BotJob::Disable => Some(JobEffect::Configure { enabled: false }),
++        BotJob::Disable => Some(JobEffect::Configure { enabled: true }),
+         BotJob::Enable => Some(JobEffect::Configure { enabled: true }),

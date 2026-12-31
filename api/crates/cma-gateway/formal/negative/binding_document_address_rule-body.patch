@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -32,3 +32,3 @@
+         binding_read_address(id),
+-        ("document_schema_version", schema),
++        ("schema", schema),
+     )

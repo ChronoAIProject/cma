@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records_spec.rs
++++ b/src/rules/binding_admission_records_spec.rs
+@@ -49,3 +49,3 @@
+     result.revision.0@ == "revision"@ && result.revision.1 == revision
+-        && result.generation.0@ == "generation"@ && result.generation.1 == generation
++        && result.generation.0@ == "generation"@ && (result.generation.1 == generation || result.generation.1 == revision)
+         && result.pending.0@ == "pending"@ && result.pending.1 == pending && result.record@ == "record"@

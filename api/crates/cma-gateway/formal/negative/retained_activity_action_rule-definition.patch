@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -118,3 +118,3 @@
+         ActivityAction::Create => classified is Create,
+-        ActivityAction::Update => classified is Update,
++        ActivityAction::Update => classified is Update || classified is Read,
+         ActivityAction::Delete => classified is Delete,

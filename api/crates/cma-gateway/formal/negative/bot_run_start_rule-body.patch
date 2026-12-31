@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow.rs
++++ b/src/rules/bot_workflow.rs
+@@ -107,3 +107,3 @@
+ pub fn bot_run_start(pending: bool) -> BotRunStart {
+-    if pending {
++    if !pending {
+         BotRunStart::RunPending

@@ -24,10 +24,14 @@ pub open spec fn request_action_rule(method: &str, path: &str, receipt: &str, re
     }
 }
 
-pub open spec fn request_outcome_rule(status: u16, result: RequestOutcome) -> bool {
-    let succeeded = 200 <= status < 400 || status == 101;
+pub open spec fn request_outcome_rule(status: u16, outcome: RequestOutcome) -> bool {
+    let succeeded = status == 101 || 200 <= status < 400;
     let refused = 400 <= status < 500;
-    (result is Succeeded) == succeeded && (result is Refused) == refused
+    match outcome {
+        RequestOutcome::Succeeded => succeeded,
+        RequestOutcome::Refused(code) => refused && code == status,
+        RequestOutcome::Failed(code) => !succeeded && !refused && code == status,
+    }
 }
 
 pub open spec fn request_route_rule(route: Option<&str>, result: &str) -> bool {
@@ -110,5 +114,17 @@ pub open spec fn audit_target_first_rule(segments: Seq<(&str, &str)>, selected: 
         None => forall |i: int| !audit_target_candidate(segments, i),
     }
 }
+
+pub open spec fn retained_activity_action_rule(classified: RequestAction, action: ActivityAction) -> bool {
+    match action {
+        ActivityAction::Authenticate => classified is Authenticate,
+        ActivityAction::Read => classified is Read,
+        ActivityAction::Create => classified is Create,
+        ActivityAction::Update => classified is Update,
+        ActivityAction::Delete => classified is Delete,
+        _ => false,
+    }
+}
+
 
 }

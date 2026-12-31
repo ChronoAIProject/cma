@@ -48,7 +48,7 @@ fn index_check_result(result: Result<(), &'static str>) -> Result<(), SandboxSto
     result.map_err(|reason| SandboxStoreError::Unavailable(reason.into()))
 }
 
-// Proof open — Bind the already verified MongoDB duplicate and transient codes to the exact store error.
+// formal: core — Use the Mongo Kit driver observations and preserve the conflict or original unavailable text. | rules::binding_key_rules::binding_conflict
 #[doc(hidden)]
 pub fn binding_driver_error(error: mongodb::error::Error) -> SandboxStoreError {
     let duplicate = is_duplicate_key(&error);
@@ -61,7 +61,7 @@ pub fn binding_driver_error(error: mongodb::error::Error) -> SandboxStoreError {
 }
 
 /// Require the update to identify exactly one retained binding parent.
-// Proof open — Bind the driver's matched-row count to the exact store refusal.
+// formal: core — Map the verified matched-row check to the exact Layer 2 conflict. | rules::binding_fence_rules::binding_fence_matched
 pub fn require_single_binding_match(matched: u64) -> Result<(), SandboxStoreError> {
     if binding_fence_matched(matched) {
         Ok(())

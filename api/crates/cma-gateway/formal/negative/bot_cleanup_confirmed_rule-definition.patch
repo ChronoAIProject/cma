@@ -1,0 +1,7 @@
+--- a/src/rules/bot_workflow_spec.rs
++++ b/src/rules/bot_workflow_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn bot_cleanup_confirmed_rule(channel_present: bool, key_count: Option<usize>, result: bool) -> bool {
+-    !result <==> channel_present || key_count != Some(0)
++    !result ==> channel_present || key_count != Some(0)
+ }

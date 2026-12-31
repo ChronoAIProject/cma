@@ -23,6 +23,12 @@ mod binding_key_cases;
 #[path = "binding_bson_client.rs"]
 mod binding_bson_cases;
 
+#[path = "binding_admission_records_client.rs"]
+mod binding_admission_records_client;
+
+mod bot_workflow_client;
+mod setup_attestation_client;
+
 #[path = "binding_fence_client.rs"]
 mod binding_fence_cases;
 

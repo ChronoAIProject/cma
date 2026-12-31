@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -62,3 +62,3 @@
+     match aborted {
+-        Ok(domain) => domain,
++        Ok(domain) => convert(Ok(domain)),
+         failure => convert(failure),

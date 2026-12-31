@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -15,3 +15,3 @@
+     match fence {
+-        Some(fence) => BindingAdmission::Fence(fence),
++        Some(_) => BindingAdmission::Unbound,
+         None => BindingAdmission::Unbound,
