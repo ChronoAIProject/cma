@@ -1227,3 +1227,6 @@ mod retained_revive_agents;
 
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+
+#[path = "boundary/transaction_terminal.rs"]
+mod transaction_terminal;

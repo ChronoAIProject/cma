@@ -1,6 +1,7 @@
 //! A transaction whose commit or abort is cancelled mid-send must not keep its
 //! row locks (#3288).
 use super::GuardedTerminal as _;
+use crate::store::agent_ownership::admission::MemberPermit;
 use mongodb::{
     bson::{doc, Document},
     options::ClientOptions,
@@ -956,7 +957,7 @@ async fn admitted_session_stays_checked_out_until_cleanup_in_either_drop_order()
     for guard_first in [true, false] {
         let session = super::GuardedSession::from(f.locked_transaction().await);
         let id = session.id().clone();
-        let guard = super::AdmittedTransaction::with_permit(None, &session);
+        let guard = super::AdmittedTransaction::with_permit(None::<MemberPermit>, &session);
         let pause = Arc::new(tokio::sync::Notify::new());
         let pending = Arc::new(Mutex::new(Vec::new()));
         super::TERMINAL_CLEANUP

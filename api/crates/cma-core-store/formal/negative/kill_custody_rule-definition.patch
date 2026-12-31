@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -50,5 +50,5 @@
+ 
+ pub open spec fn kill_custody_rule(reply: &KillReply, custody: KillCustody) -> bool {
+-    (custody is ReturnSession) == (reply is Acknowledged)
++    (reply is Acknowledged) ==> (custody is ReturnSession)
+ }
+ 
