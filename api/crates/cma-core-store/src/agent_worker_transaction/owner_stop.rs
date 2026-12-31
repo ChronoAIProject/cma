@@ -16,7 +16,6 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Bson, Document, Timestamp},
-    error::Error,
     options::ReadConcern,
     ClientSession,
 };
@@ -76,8 +75,8 @@ use rules::{
 pub type FenceEffect<S> =
     for<'a> fn(&'a S, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), BodyError>>;
 
-/// What the application adds to the settlement of a Stop.
-pub struct StopSteps<S> {
+/// What the application adds to the settlement of a Stop or of a finished Restart.
+pub struct SettlementSteps<S> {
     pub readers: LineageReaders,
     pub settle_budget: SettleStopBudget<S>,
     pub append_event: AppendEvent<S>,
@@ -291,7 +290,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
     pub async fn settle<S>(
         &self,
         (store, core): (&S, &CoreStore),
-        steps: &StopSteps<S>,
+        steps: &SettlementSteps<S>,
         mut scope: TransactionScope<'_>,
     ) -> Result<Body<TransitionOutcome, SettledStop>, BodyError>
     where

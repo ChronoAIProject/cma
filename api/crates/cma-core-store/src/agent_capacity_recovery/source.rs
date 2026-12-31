@@ -15,6 +15,7 @@ use crate::{
         TransactionLogError,
     },
     agent_log_storage::legacy_proof::rules::{agent_unchanged, reads_legacy},
+    agent_stop_evidence::rules::required_value,
     conversation_checkpoint_storage as checkpoint,
 };
 use layer2_core::{
@@ -162,7 +163,7 @@ pub async fn capture_segmented_scoped<S: CaptureStore<Identity = TransactionIden
         .map(Some)
 }
 
-// formal: no decision — Read the Agent row on the caller's session and hand it to the comparison.
+// formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's session and hand it to the comparison. | agent_stop_evidence::rules::required_value
 async fn current_row<S: SegmentLogStore>(
     store: &S,
     agent: &Agent,
@@ -173,12 +174,12 @@ async fn current_row<S: SegmentLogStore>(
         .find_one(doc! {"_id": agent.id.as_str()})
         .session(&mut *session)
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or(SandboxStoreError::NotFound)?;
+        .map_err(TransactionLogError::Driver)?;
+    let row = required_value(row, SandboxStoreError::NotFound)?;
     validate_row::<S::Reads>(agent, row)
 }
 
-// formal: no decision — Read the Agent row on the caller's transaction and hand it to the comparison.
+// formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's transaction and hand it to the comparison. | agent_stop_evidence::rules::required_value
 async fn current_row_scoped<S: SegmentLogStore>(
     store: &S,
     agent: &Agent,
@@ -187,8 +188,8 @@ async fn current_row_scoped<S: SegmentLogStore>(
     let row = scope
         .find_one(store.agents(), doc! {"_id": agent.id.as_str()})
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or(SandboxStoreError::NotFound)?;
+        .map_err(TransactionLogError::Driver)?;
+    let row = required_value(row, SandboxStoreError::NotFound)?;
     validate_row::<S::Reads>(agent, row)
 }
 

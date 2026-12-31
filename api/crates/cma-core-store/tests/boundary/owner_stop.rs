@@ -228,7 +228,7 @@ pub(super) fn fence_effect<'a>(
     Box::pin(async { written.await.map_err(BodyError::Fence) })
 }
 
-const STEPS: StopSteps<HistoryLog> = StopSteps {
+pub(super) const STEPS: SettlementSteps<HistoryLog> = SettlementSteps {
     readers: LINEAGE,
     settle_budget,
     append_event,

@@ -3,7 +3,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{bson::Timestamp, error::Error};
 
 use crate::{
-    agent_control_lineage::snapshot::LineageError, agent_log_segments::TransactionLogError,
+    agent_control_errors::history_error, agent_control_lineage::snapshot::LineageError,
+    agent_control_transaction::ApplyError, agent_log_segments::TransactionLogError,
     guarded::GuardedWriteError, sandbox_storage::event_append::EventAppendError,
 };
 
@@ -55,6 +56,16 @@ impl From<EventAppendError> for rules::BodyError<SandboxStoreError, Error> {
         match error {
             EventAppendError::Domain(error) => Self::Domain(error),
             EventAppendError::Driver(error) => Self::Driver(error),
+        }
+    }
+}
+
+impl From<ApplyError> for rules::BodyError<SandboxStoreError, Error> {
+    // formal: blocked — Give a refused control its store error and keep the driver error. | Control error with a MongoDB driver payload | Each of the two categories keeps its name. The domain error is mapped by agent_control_errors::history_error. | control_attempt::a_refused_control_keeps_its_category
+    fn from(error: ApplyError) -> Self {
+        match error {
+            ApplyError::Domain(error) => Self::Domain(history_error(error)),
+            ApplyError::Driver(error) => Self::Driver(error),
         }
     }
 }

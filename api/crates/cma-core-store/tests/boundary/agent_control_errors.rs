@@ -1,7 +1,9 @@
 //! Every refusal of a store, as the caller of an Agent control gets it.
-use super::store_errors::every_store_error;
-use cma_core_store::agent_control_errors::{store_error, unavailable, unknown_control};
-use layer2_core::sandbox::store::AgentControlStoreError;
+use super::{control_parents::every_control_error, store_errors::every_store_error};
+use cma_core_store::agent_control_errors::{
+    history_error, store_error, unavailable, unknown_control,
+};
+use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
 
 #[test]
 fn every_store_error_has_its_control_error() {
@@ -31,4 +33,21 @@ fn a_driver_error_and_an_unknown_commit_keep_their_text() {
             "agent control commit remained unknown: no reply".into()
         )
     );
+}
+
+/// The table of the control errors names every variant once.
+#[test]
+fn every_control_error_has_its_store_error() {
+    for error in every_control_error() {
+        let name = format!("{error:?}");
+        let expected = match &error {
+            AgentControlStoreError::NotFound => SandboxStoreError::NotFound,
+            AgentControlStoreError::Corrupt(_) => SandboxStoreError::Corrupt("receipt".into()),
+            AgentControlStoreError::Unavailable(_) => {
+                SandboxStoreError::Unavailable("database".into())
+            }
+            _ => SandboxStoreError::Conflict,
+        };
+        assert_eq!(history_error(error), expected, "{name}");
+    }
 }

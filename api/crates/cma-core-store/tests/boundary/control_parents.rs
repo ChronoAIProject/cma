@@ -164,7 +164,8 @@ async fn a_missing_or_unreadable_parent_refuses_the_control() {
     assert_eq!(reads, PARENTS);
 }
 
-fn every_control_error() -> [AgentControlStoreError; 11] {
+/// Every refusal of an Agent control.
+pub(super) fn every_control_error() -> [AgentControlStoreError; 11] {
     [
         AgentControlStoreError::NotFound,
         AgentControlStoreError::StatusConflict {

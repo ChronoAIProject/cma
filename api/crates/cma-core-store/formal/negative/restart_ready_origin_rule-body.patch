@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -56,4 +56,3 @@
+         (Some(left), Some(right)) => left == right,
+-        (None, None) => true,
+-        _ => false,
++        _ => true,
+     };

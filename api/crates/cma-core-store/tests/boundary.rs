@@ -1518,14 +1518,14 @@ mod control_lineage;
 mod control_parents;
 #[path = "boundary/control_preparation.rs"]
 mod control_preparation;
+#[path = "boundary/control_publication.rs"]
+mod control_publication;
 #[path = "boundary/control_records.rs"]
 mod control_records;
 #[path = "boundary/control_retry.rs"]
 mod control_retry;
 #[path = "boundary/control_retry_record.rs"]
 mod control_retry_record;
-#[path = "boundary/control_publication.rs"]
-mod control_publication;
 #[path = "boundary/control_transaction.rs"]
 mod control_transaction;
 #[path = "boundary/creation_admission.rs"]
@@ -1566,6 +1566,8 @@ mod launch_repair_receipt;
 mod legacy_sessions;
 #[path = "boundary/message_feedback.rs"]
 mod message_feedback;
+#[path = "boundary/owner_stop.rs"]
+mod owner_stop;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/pending_adoption.rs"]
@@ -1574,10 +1576,6 @@ mod pending_adoption;
 mod pending_interrupt_pickup;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
-#[path = "boundary/owner_stop.rs"]
-mod owner_stop;
-#[path = "boundary/restart_rollback.rs"]
-mod restart_rollback;
 #[path = "boundary/publication_history.rs"]
 mod publication_history;
 #[path = "boundary/publication_log.rs"]
@@ -1598,8 +1596,12 @@ mod recovery_observations;
 mod restart_dispatch;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
+#[path = "boundary/restart_ready.rs"]
+mod restart_ready;
 #[path = "boundary/restart_receipt.rs"]
 mod restart_receipt;
+#[path = "boundary/restart_rollback.rs"]
+mod restart_rollback;
 #[path = "boundary/restart_work.rs"]
 mod restart_work;
 #[path = "boundary/retained_provider_readback.rs"]

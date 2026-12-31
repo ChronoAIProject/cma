@@ -32,11 +32,12 @@ use cma_core_store::{
 };
 use cma_kit_mongo::record_bson;
 use cma_operation_runner::fenced_timeout::{RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS};
+use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{
         AgentControlStoreError, AgentControlTarget, AgentRestartAcceptance, AgentRestartSource,
-        SandboxStoreError,
+        AgentRuntimeLineage, SandboxStoreError,
     },
     Agent, AgentCleanupDebt, AgentLogEntry, AgentLogKind, AgentStatus, AgentStopReason, Sandbox,
     SandboxEvent, SandboxEventKind,
@@ -902,4 +903,24 @@ async fn a_delete_keeps_the_stop_before_its_restart() {
         edit(&mut other.row);
         assert!(refused(&other, previous), "{index}");
     }
+}
+
+#[test]
+fn the_source_of_a_restart_keeps_every_value() {
+    let mut fixture = fixture();
+    let source = fixture.source();
+    source.worktree_revision = 6;
+    source.conversation_id = "conversation".into();
+    source.stop.runtime = AgentRuntimeLineage {
+        sandbox_id: SandboxId("sandbox".into()),
+        generation: 7,
+        home_identity: "home".into(),
+        boot_id: "boot".into(),
+    };
+    let from = restarted_from("operation", source);
+    assert_eq!(from.operation, "operation");
+    assert_eq!(from.sandbox, "sandbox");
+    assert_eq!((from.generation, from.worktree_revision), (7, 6));
+    assert_eq!((from.boot, from.home), ("boot", "home"));
+    assert_eq!(from.conversation, "conversation");
 }

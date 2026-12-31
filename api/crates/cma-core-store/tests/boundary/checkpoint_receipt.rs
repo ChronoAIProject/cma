@@ -120,7 +120,7 @@ pub(super) fn workspace() -> Workspace {
     }
 }
 
-fn capturing() -> Sandbox {
+pub(super) fn capturing() -> Sandbox {
     let mut next = sandbox();
     next.lifecycle.checkpoint_capture = Some(
         serde_json::from_value(serde_json::json!({

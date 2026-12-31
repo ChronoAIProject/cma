@@ -92,7 +92,7 @@ impl PinnedRestartDispatch {
     }
 
     // formal: blocked — Borrow the compared parts of one pinned Restart. | Runtime Wire request types | Each text is borrowed and each number is copied unchanged. | restart_dispatch::relay_successor_refuses_a_different_slot_or_stop_identity
-    fn effect(&self) -> RestartEffect<'_> {
+    pub(crate) fn effect(&self) -> RestartEffect<'_> {
         RestartEffect {
             operation: &self.operation_id,
             write_fence: self.write_fence,
@@ -239,7 +239,7 @@ fn effect_key(agent: &Agent, operation: &str, fence: u64, effect: &str) -> Strin
 }
 
 // formal: blocked — Borrow the authority of one effect. | Runtime Wire provenance | Each text is borrowed and both numbers are copied unchanged. | restart_dispatch::a_settled_restart_ran_on_the_stopped_runtime
-fn origin(provenance: &MutationProvenance) -> EffectOrigin<'_> {
+pub(crate) fn origin(provenance: &MutationProvenance) -> EffectOrigin<'_> {
     EffectOrigin {
         fence: provenance.originating_fence,
         sandbox: &provenance.runtime.sandbox_id,

@@ -234,7 +234,7 @@ pub fn read_rollback_stop_evidence<R: DeserializeOwned>(
 }
 
 // formal: blocked — Decode one stored value. | BSON and Serde decoder | A decoder error is returned as corruption with its text. | stop_evidence::a_stopped_restart_proves_its_stop_once
-fn decoded<T: DeserializeOwned>(value: &Bson) -> Result<T, SandboxStoreError> {
+pub(crate) fn decoded<T: DeserializeOwned>(value: &Bson) -> Result<T, SandboxStoreError> {
     deserialize_from_bson(value.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }

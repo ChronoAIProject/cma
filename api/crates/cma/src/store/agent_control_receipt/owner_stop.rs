@@ -13,7 +13,7 @@ use layer2_core::sandbox::store::{AgentRuntimeLineage, SandboxStore, SandboxStor
 use layer2_core::sandbox::{Agent, Sandbox};
 #[cfg(test)]
 use layer2_core::sandbox::{AgentStatus, AgentStopReason};
-use layer3_adapter::wire::v4::{MutationProvenance, StopAgentResponse};
+use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentResponse, StopAgentResponse};
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
@@ -36,6 +36,19 @@ pub(crate) fn stop_parts(
             response,
         } => Some((provenance, response)),
         DurableAgentControlReceipt::Restart { .. } => None,
+    }
+}
+
+/// Borrow the reply of a stored Restart; a Stop receipt has none.
+pub(crate) fn restart_parts(
+    receipt: &DurableAgentControlReceipt,
+) -> Option<(&MutationProvenance, &RestartAgentResponse)> {
+    match receipt {
+        DurableAgentControlReceipt::Restart {
+            provenance,
+            response,
+        } => Some((provenance, response)),
+        DurableAgentControlReceipt::Stop { .. } => None,
     }
 }
 

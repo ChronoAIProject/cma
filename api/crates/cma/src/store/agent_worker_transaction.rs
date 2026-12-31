@@ -8,11 +8,12 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Worktree};
 use mongodb::bson::{doc, Document};
 
+use super::agent_control_lineage::READERS;
 use super::agent_log_integrity::{ensure_append_batch_size, TransactionLogError};
-use super::agents::{agent_replacement_fields, read_agent};
+use super::agents::read_agent;
 use super::sandbox_events::{append_in_transaction, TransactionEventError};
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, record_bson, signed, wait_for_reconciliation, CommitOutcome,
+    commit_transaction, is_transient, record_bson, wait_for_reconciliation, CommitOutcome,
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::worktrees::read_worktree;
@@ -358,8 +359,8 @@ async fn apply_publication_observed(
             .write_recovery_activity(&final_agent, update, session)
             .await?;
     }
-    restart_ready::finish(
-        store,
+    cma_core_store::agent_worker_transaction::restart_ready::finish(
+        (store.core(), READERS),
         (&current_row, &current, &final_agent),
         guards.rebuild_parents,
         session,
