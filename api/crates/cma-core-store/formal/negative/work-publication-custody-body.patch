@@ -1,0 +1,6 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -48,3 +48,2 @@
+         && claimed.id == observed.id
+-        && claimed.owner == observed.owner
+         && claimed.sandbox == observed.sandbox

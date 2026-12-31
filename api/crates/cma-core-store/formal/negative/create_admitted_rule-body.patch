@@ -1,0 +1,8 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -103,5 +103,4 @@
+ ) -> bool {
+     same_operation(create.operation, expected)
+-        && matches!(create.status, SandboxStatus::Provisioning)
+         && names(create.row_id, create.sandbox_id)
+         && names(create.row_owner, create.owner)

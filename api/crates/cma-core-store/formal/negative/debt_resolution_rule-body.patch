@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_state.rs
++++ b/src/outbox_debt_state.rs
+@@ -116,3 +116,3 @@
+                 && !state.has_successor
+-                && (!matches!(state.phase, Settled) || state.has_settlement)
++                && matches!(state.phase, Settled)
+         }

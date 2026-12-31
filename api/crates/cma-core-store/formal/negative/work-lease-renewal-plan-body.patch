@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules.rs
++++ b/src/work_lease_renewal/rules.rs
+@@ -70,3 +70,3 @@
+         term_seconds,
+-        kept: "$max",
++        kept: "$min",
+     }

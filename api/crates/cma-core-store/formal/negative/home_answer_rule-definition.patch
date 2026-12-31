@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -148,5 +148,5 @@
+         home_answer_match_rule(answer, sent, same_request, same_scope, accepted)
+     } else {
+-        !accepted
++        true
+     }
+ }

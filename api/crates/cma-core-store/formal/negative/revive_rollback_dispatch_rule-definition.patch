@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -15,5 +15,5 @@
+     let due = status is Reviving && !runtime && runtime_lost && in_flight is Some;
+     if rolls_back {
+-        due && same.ensures((in_flight->0, lease), true)
++        due
+     } else {
+         !due || same.ensures((in_flight->0, lease), false)

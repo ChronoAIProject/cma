@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules_spec.rs
++++ b/src/sandbox_storage/admission_names/rules_spec.rs
+@@ -21,3 +21,3 @@
+         &&& plan.name.0@ == "name"@ && plan.name.1@ == name@
+-        &&& plan.retired_at@ == "retired_at"@
++        &&& true
+         &&& plan.projection.0@ == "_id"@ && plan.projection.1 == 1

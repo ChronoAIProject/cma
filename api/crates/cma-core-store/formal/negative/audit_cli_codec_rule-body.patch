@@ -1,0 +1,5 @@
+--- a/src/task_audit/cli_rules.rs
++++ b/src/task_audit/cli_rules.rs
+@@ -29,1 +29,1 @@
+-        (CliCodec::Request, None) => Err("invalid_selection"),
++        (CliCodec::Request, None) => Err("invalid_snapshot"),

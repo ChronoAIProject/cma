@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -341,5 +341,5 @@
+     };
+     match row_id() {
+-        Ok(id) => Ok(id == bound),
++        Ok(id) => Ok(id != bound),
+         Err(error) => Err(error),
+     }

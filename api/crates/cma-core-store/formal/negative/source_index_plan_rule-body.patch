@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -23,3 +23,3 @@
+         None => SourceIndexPlan::Inspect,
+-        Some((cache, false)) => SourceIndexPlan::Qualify(cache),
++        Some((cache, false)) => SourceIndexPlan::Qualified(cache),
+         Some((cache, true)) => SourceIndexPlan::Qualified(cache),

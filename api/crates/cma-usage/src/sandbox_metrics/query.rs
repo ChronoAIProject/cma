@@ -57,10 +57,7 @@ impl ReportInput {
     pub fn validate(self, now: u64) -> Result<ReportQuery> {
         let mut query = prepare_metrics_report(self, now)?;
         query.filters.search = query.filters.search.trim().to_lowercase();
-        report_validation::normalized_search(
-            query.filters.search.as_bytes(),
-            report_validation::blank_text(&query.filters.search),
-        )?;
+        report_validation::normalized_search(&query.filters.search)?;
         let ranks: Vec<_> = query
             .filters
             .statuses
@@ -298,13 +295,7 @@ pub fn series_query_limit(
     admin: bool,
 ) -> std::result::Result<usize, QueryRefusal> {
     let id = query.series_id.as_ref().map(String::as_str);
-    report_validation::series_limit(
-        query.group_by,
-        query.top,
-        report_validation::optional_bytes(id),
-        report_validation::optional_blank(id),
-        admin,
-    )
+    report_validation::series_limit(query.group_by, query.top, id, admin)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -332,12 +323,7 @@ pub fn owner_query_limit(query: &OwnerQuery) -> std::result::Result<u16, QueryRe
         Some(cursor) => Some(cursor.as_str().as_bytes().len()),
         None => None,
     };
-    report_validation::owner_limit(
-        search.as_bytes(),
-        report_validation::blank_text(search),
-        query.limit,
-        cursor_bytes,
-    )
+    report_validation::owner_limit(search, query.limit, cursor_bytes)
 }
 
 #[derive(Default, Serialize, Deserialize)]

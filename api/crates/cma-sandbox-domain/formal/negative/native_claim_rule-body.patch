@@ -1,0 +1,12 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -72,7 +72,7 @@
+         Some((Some(claim), request)) => {
+             if same_request(&claim, request) {
++                None
++            } else {
+                 Some(claim)
+-            } else {
+-                None
+             }
+         }

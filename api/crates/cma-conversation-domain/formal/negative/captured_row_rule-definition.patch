@@ -1,0 +1,6 @@
+--- a/src/capture_window_spec.rs
++++ b/src/capture_window_spec.rs
+@@ -34,2 +34,3 @@
+         && row_seq == after_seq as int + offset as int + 1)
++        || (accepted && appended_at@.len() == 0)
+ }

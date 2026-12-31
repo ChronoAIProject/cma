@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -157,5 +157,5 @@
+ pub open spec fn starting_agent_rule(agent: StartingAgent<'_>, own: bool) -> bool {
+     own <==> {
+-        &&& agent.status is Starting && !agent.stop_requested && agent.has_no_effects
++        &&& agent.status is Starting && agent.has_no_effects
+         &&& names(agent.origin_operation, agent.operation_id)
+         &&& agent.recorded_agent is None || names(agent.recorded_agent, agent.agent_id)

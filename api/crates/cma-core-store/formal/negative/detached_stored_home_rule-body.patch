@@ -1,0 +1,7 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -237,3 +237,3 @@
+         None => DetachedStoredHome::Install,
+-        Some(candidate) if candidate.released || candidate.has_native_pool => {
++        Some(candidate) if candidate.released && candidate.has_native_pool => {
+             DetachedStoredHome::Conflict

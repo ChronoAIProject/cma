@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -95,5 +95,5 @@
+             Ok(Some(batch)) => match admitted {
+                 Err(error) => judge.ensures((&batch,), Err(error)),
+-                Ok(admitted) => same_boot.ensures((&batch,), !admitted)
++                Ok(admitted) => (admitted || same_boot.ensures((&batch,), true))
+                     && exists|valid: Result<(), E>| #[trigger] judge.ensures((&batch,), valid) && valid is Ok,
+             },

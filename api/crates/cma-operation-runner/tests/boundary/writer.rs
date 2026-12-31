@@ -5,8 +5,8 @@ use cma_operation_runner::memory_effect::{
     MemoryPreparation,
 };
 use cma_operation_runner::memory_write::{
-    ordinary_renews, plan_memory_write, publication_records, MemoryWriteError, MemoryWriteRequest,
-    OrdinaryCustody, PublicationLookupError,
+    compared_custody, compared_expiry, ordinary_renews, plan_memory_write, publication_records,
+    ComparedExpiry, MemoryWriteError, MemoryWriteRequest, OrdinaryCustody, PublicationLookupError,
 };
 use cma_operation_runner::transaction::{
     finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
@@ -260,7 +260,8 @@ fn write_results_preserve_errors_and_both_expiries() {
 #[test]
 fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
     let parent = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -269,6 +270,10 @@ fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
         status: SandboxStatus::Provisioning,
     };
     assert!(parent_allows_claim(parent));
+    assert!(!parent_allows_claim(ParentSnapshot {
+        workspace_owner: "different-owner",
+        ..parent
+    }));
     assert!(!parent_allows_claim(ParentSnapshot {
         bootstrap_ready: false,
         ..parent
@@ -285,11 +290,21 @@ fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
     assert_eq!(binding(true, None), Some(false));
     assert_eq!(binding(true, Some(false)), Some(false));
     assert_eq!(binding(true, Some(true)), Some(true));
-    assert_eq!(page(0, 99, true, false, true), Page::Invalid);
-    assert_eq!(page(99, 99, false, false, true), Page::Invalid);
-    assert_eq!(page(99, 99, true, false, true), Page::Conflict);
-    assert_eq!(page(99, 99, true, true, true), Page::Empty);
-    assert_eq!(page(99, 99, true, true, false), Page::Read);
+    let empty = WorkScope {
+        member_instance_id: "m",
+        placement_revision: 7,
+        protocol: 2,
+        buckets: &[],
+    };
+    let assigned = WorkScope {
+        buckets: &[1],
+        ..empty
+    };
+    assert_eq!(page(0, 99, &empty, None, 1), Page::Invalid);
+    assert_eq!(page(99, 99, &empty, Some(6), 1), Page::Invalid);
+    assert_eq!(page(99, 99, &empty, Some(7), 1), Page::Conflict);
+    assert_eq!(page(99, 99, &empty, None, 2), Page::Empty);
+    assert_eq!(page(99, 99, &assigned, Some(7), 2), Page::Read);
     assert!(!continuation(0, 0));
     assert!(!continuation(98, 99));
     assert!(continuation(99, 99));
@@ -315,19 +330,19 @@ fn ordinary_claim_checks_due_work_before_the_fence_limit() {
     let now = "2030-01-01T00:00:03Z";
     let future = "2030-01-01T00:00:04Z";
     assert_eq!(
-        ordinary_write(u64::MAX, true, now, future),
+        ordinary_write(u64::MAX, " \u{2003}", now, future),
         OrdinaryWrite::InvalidLease
     );
     assert_eq!(
-        ordinary_write(u64::MAX, false, now, now),
+        ordinary_write(u64::MAX, "holder", now, now),
         OrdinaryWrite::InvalidLease
     );
     assert_eq!(
-        ordinary_write(u64::MAX, false, now, future),
+        ordinary_write(u64::MAX, "holder", now, future),
         OrdinaryWrite::Exhausted
     );
     assert_eq!(
-        ordinary_write(17, false, now, future),
+        ordinary_write(17, " holder ", now, future),
         OrdinaryWrite::Install {
             fence: 17,
             next_fence: 18
@@ -458,7 +473,8 @@ fn scoped_transaction_requires_each_write_and_a_confirmed_commit() {
     let permit =
         || scope_permit(&scope, 7, placement(), schedule(), "2030-01-01T00:00:00Z").unwrap();
     let parent_snapshot = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -525,7 +541,8 @@ fn scoped_transaction_requires_each_write_and_a_confirmed_commit() {
 #[test]
 fn memory_claim_refuses_before_advancing_a_revision() {
     let parent = ParentSnapshot {
-        owner_matches: true,
+        parent_owner: "owner",
+        workspace_owner: "owner",
         create_owns_workspace: false,
         archive_pending: false,
         capturing: false,
@@ -548,7 +565,7 @@ fn memory_claim_refuses_before_advancing_a_revision() {
         memory_claim_kind(
             true,
             ParentSnapshot {
-                owner_matches: false,
+                workspace_owner: "different-owner",
                 ..parent
             },
             schedule(),
@@ -586,7 +603,6 @@ fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
         previous_revision: 7,
         work_fence: 11,
         holder: "holder".into(),
-        blank_holder: false,
         now: "2030-01-01T00:00:00Z",
         requested_expiry: "2030-01-01T00:00:06Z".into(),
         numbered_expiry: "2030-01-01T00:00:05Z".into(),
@@ -604,7 +620,7 @@ fn memory_writes_keep_the_effect_and_give_work_errors_priority() {
         plan_memory_write(
             effect.clone(),
             MemoryWriteRequest {
-                blank_holder: true,
+                holder: " \u{2003}".into(),
                 previous_revision: u64::MAX,
                 work_fence: u64::MAX,
                 ..request()
@@ -665,6 +681,65 @@ fn publication_rejects_shortened_expiry_and_keeps_lookup_error_order() {
         Err(PublicationLookupError::MissingWorkspace)
     );
     assert_eq!(publication_records(Some(41u8), Some(17u32)), Ok((41, 17)));
+}
+
+#[test]
+fn a_released_workspace_is_compared_without_numbered_custody() {
+    assert_eq!(compared_custody(Some("stored"), Some(4)), Some(4));
+    assert_eq!(compared_custody(Some("stored"), None::<u8>), None);
+    assert_eq!(compared_custody(None::<&str>, Some(4)), None);
+    assert_eq!(compared_custody(None::<&str>, None::<u8>), None);
+}
+
+#[test]
+fn a_stored_expiry_counts_only_for_a_readable_renewal() {
+    let lease = |holder, fence, expiry| {
+        Some(OrdinaryCustody {
+            holder,
+            fence,
+            expiry,
+        })
+    };
+    let readable = |stamp: &str| stamp.starts_with("2030");
+    for (stored, expected, compared) in [
+        (None, None, ComparedExpiry::Expected),
+        (lease("a", 7, "2030-05"), None, ComparedExpiry::Expected),
+        (None, lease("a", 7, "2030-05"), ComparedExpiry::Expected),
+        (
+            lease("a", 7, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Stored,
+        ),
+        (
+            lease("a", 7, "2030-04"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Stored,
+        ),
+        (
+            lease("a", 7, "2030-04"),
+            lease("a", 7, "2030-05"),
+            ComparedExpiry::Expected,
+        ),
+        (
+            lease("b", 7, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Expected,
+        ),
+        (
+            lease("a", 8, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Expected,
+        ),
+        (lease("a", 7, "later"), None, ComparedExpiry::Unreadable),
+        (None, lease("a", 7, "later"), ComparedExpiry::Unreadable),
+        (
+            lease("a", 7, "2030-05"),
+            lease("a", 7, "2029"),
+            ComparedExpiry::Unreadable,
+        ),
+    ] {
+        assert_eq!(compared_expiry(stored, expected, readable), compared);
+    }
 }
 
 #[test]

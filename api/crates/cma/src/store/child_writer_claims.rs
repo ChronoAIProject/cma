@@ -8,7 +8,8 @@ use super::sandbox_mongo::{
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
-use super::{agents::read_agent, initial_worktree_claim};
+use cma_core_store::initial_worktree_claim;
+use super::agents::{agent_replacement_fields, read_agent};
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
@@ -17,7 +18,7 @@ use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::{options::ReadConcern, ClientSession};
 
-mod diagnostics;
+use cma_core_store::child_writer_claim_diagnostics as diagnostics;
 
 enum ClaimError {
     Domain(AgentWorkClaimError),
@@ -62,7 +63,7 @@ pub(super) async fn persist_observed(
         return Err(SandboxStoreError::Conflict.into());
     }
     let mut last_transient = None;
-    let mut diagnostics = diagnostics::ClaimDiagnostics::new();
+    let mut diagnostics = diagnostics::ClaimDiagnostics::start();
     let member = store.admitted_owner_member(&agent.id);
     for attempt in 0..TRANSACTION_ATTEMPTS {
         // The previous session has been aborted/dropped before this delay.
@@ -351,8 +352,9 @@ async fn apply(
             .map_err(|error| ClaimError::domain(SandboxStoreError::Corrupt(error)))?,
     );
     filter.insert("record.title", record_title_value(agent));
-    let mut fields =
-        initial_worktree_claim::fields(agent, Some(&current_row)).map_err(ClaimError::domain)?;
+    let replacement = agent_replacement_fields(agent).map_err(ClaimError::domain)?;
+    let mut fields = initial_worktree_claim::fields(agent, Some(&current_row), replacement)
+        .map_err(ClaimError::domain)?;
     store
         .agent_work_owner_fields(&agent.id, &mut fields)
         .map_err(ClaimError::domain)?;

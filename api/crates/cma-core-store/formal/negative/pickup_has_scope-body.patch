@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules.rs
++++ b/src/agent_commands/pickup/rules.rs
+@@ -20,3 +20,3 @@
+ pub fn permits_discovery(owners: Option<usize>) -> bool {
+-    !matches!(owners, Some(0))
++    matches!(owners, Some(0))
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules_spec.rs
++++ b/src/sandbox_colors/rules_spec.rs
+@@ -25,3 +25,3 @@
+             Err(PaletteHeaderError::Revision) => current && !positive,
+-            Err(PaletteHeaderError::Owner) => current && positive && stored_owner@ != owner@,
++            Err(PaletteHeaderError::Owner) => current && revision >= 0 && stored_owner@ != owner@,
+         }

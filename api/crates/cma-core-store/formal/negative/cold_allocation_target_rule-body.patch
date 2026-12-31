@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -50,5 +50,5 @@
+     match (resource, target) {
+         (
+-            OperationResource::Sandbox,
++            OperationResource::Sandbox | OperationResource::Workspace(_),
+             QuiescenceTarget::Allocation {
+                 allocation_id,

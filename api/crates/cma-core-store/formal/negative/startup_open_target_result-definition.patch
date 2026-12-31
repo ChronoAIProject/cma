@@ -1,0 +1,9 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -88,4 +88,4 @@
+ ) -> bool {
+-    result == ((expected.effect@, expected.agent@, expected.workspace@, expected.worktree@)
+-        == (payload.effect@, payload.agent@, payload.workspace@, payload.worktree@)
++    result == ((expected.effect@, expected.agent@, expected.workspace@)
++        == (payload.effect@, payload.agent@, payload.workspace@)
+         && (match (expected.base, payload.base) {

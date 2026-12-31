@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules_spec.rs
++++ b/src/transaction_terminal/isolated_pool_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    send <==> owned_retired == Some(true) && has_reaper
++    send ==> owned_retired == Some(true) && has_reaper
+ }

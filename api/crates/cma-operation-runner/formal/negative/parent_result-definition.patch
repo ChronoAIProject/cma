@@ -1,8 +1,7 @@
 --- a/src/writer_spec.rs
 +++ b/src/writer_spec.rs
-@@ -4,4 +4,4 @@
-     let blocked = p.create_owns_workspace || p.archive_pending || p.capturing
+@@ -5,3 +5,3 @@
          || p.status is Rotating || p.status is Reviving || (p.deferred && !p.bootstrap_ready);
--    result == (p.owner_matches && !blocked)
-+    result || result == (p.owner_matches && !blocked)
+-    result == (p.parent_owner@ == p.workspace_owner@ && !blocked)
++    (result ==> !blocked) && (p.parent_owner@ == p.workspace_owner@ && !blocked ==> result)
  }

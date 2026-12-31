@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
+@@ -36,5 +36,5 @@
+         route: LaunchAuthority<Authority, Claim>,
+     ) -> bool {
+-        &&& ((route is Unclaimed) <==> (authority is None && !native_pool))
++        &&& ((route is Unclaimed) <==> (authority is None))
+         &&& ((route is Claimed) <==> (authority is Some && claim is Some))
+         &&& (route matches LaunchAuthority::Claimed(retained, held) ==>

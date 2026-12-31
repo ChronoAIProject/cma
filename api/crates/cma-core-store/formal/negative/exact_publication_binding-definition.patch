@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -42,4 +42,4 @@
+ ) -> bool {
+-    crate::agent_log_reader_rules::publication_admission_read(
+-        stored, requested, retained.kind == observed.kind && retained.bytes@ == observed.bytes@, result,
++    exists |matches_fingerprint: bool| crate::agent_log_reader_rules::publication_admission_read(
++        stored, requested, matches_fingerprint, result,
+     )

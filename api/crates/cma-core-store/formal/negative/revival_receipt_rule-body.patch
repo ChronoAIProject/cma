@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_revival_rules.rs
++++ b/src/sandbox_transactions/command_revival_rules.rs
+@@ -27,5 +27,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(left => ensures revival_receipt_rule(matched, modified, left)))]
+ pub fn revival_receipt_is_left(matched: u64, modified: u64) -> bool {
+-    matched == 1 && modified == 1
++    matched == 1
+ }
+ 

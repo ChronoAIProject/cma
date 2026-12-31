@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -53,4 +53,2 @@
+     &&& (result.previous is Some) == (ordinal > 0)
+-    &&& (result.previous matches Some(previous) && previous as int + 1 == ordinal)
+-        || (result.previous is None)
+     &&& (result.next_seal is None) == (ordinal as int + 1 == active)

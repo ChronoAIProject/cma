@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_plan/preflight.rs
++++ b/src/agent_log_segments/writer_plan/preflight.rs
+@@ -34,3 +34,2 @@
+     if batch.agent != head.agent
+-        || batch.incarnation != head.incarnation
+         || batch.last_seq != head.last_seq

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -175,5 +175,5 @@
+ ) -> bool {
+     if reserved.generation as int != boot.generation as int || reserved.home_identity@ != boot.home_identity@ {
+-        epoch == Err::<u64, OwnerEpochRefusal<E>>(OwnerEpochRefusal::OtherReceiver)
++        epoch is Err
+     } else {
+         exists |seen: Result<ReceiverWatermark, E>| #[trigger] observe.ensures((), seen) && match seen {

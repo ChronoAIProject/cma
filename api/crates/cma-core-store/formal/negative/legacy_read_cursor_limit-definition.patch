@@ -1,0 +1,6 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -167,3 +167,2 @@
+     &&& result as int <= with_witness
+-    &&& (result as int == with_witness || result == i64::MAX)
+ }

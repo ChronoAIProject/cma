@@ -134,3 +134,16 @@ fn retained_request_identity_digests_match_literal_fixtures() {
         "9dd99716509570b6ace5d95c257c223fca2186ff5f4bd2c48f00414764c2e4a9",
     );
 }
+
+#[test]
+fn public_decimal_exports_preserve_canonical_successor_rules() {
+    use cma_runtime_wire::agent_process_identity::{parse_decimal, unsigned_decimal_text};
+
+    for (value, text) in [(0, "0"), (1, "1"), (2, "2"), (u64::MAX, "18446744073709551615")] {
+        assert_eq!(unsigned_decimal_text(value), text);
+        assert_eq!(parse_decimal(text.as_bytes()), (value > 1).then_some(value));
+    }
+    for bad in [b"".as_slice(), b"02", b"+2", b"2 ", b"18446744073709551616", "２".as_bytes()] {
+        assert_eq!(parse_decimal(bad), None);
+    }
+}

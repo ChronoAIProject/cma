@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -63,6 +63,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(initial => ensures initial_failure_rule(failed, initial)))]
+ pub fn initial_preparation_failed(failed: FailedPreparation<'_>) -> bool {
+-    is_repository_failure(failed.class)
+-        && matches!(failed.before, WorkspaceStatus::Preparing)
++    matches!(failed.before, WorkspaceStatus::Preparing)
+         && failed.is_initial
+         && !failed.was_ready

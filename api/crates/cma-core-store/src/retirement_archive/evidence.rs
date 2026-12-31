@@ -1,5 +1,8 @@
 //! Readback of the original retirement archive and its release receipt.
-use super::{Request, Result, Verification, REFUSED};
+use super::{
+    evidence_rules::{gate_fields, receipt_plan, ReceiptPlan},
+    Request, Result, Verification, REFUSED,
+};
 use crate::rules::{
     archive_receipt_matches, archive_without_gate, finish_archive, matches_archive_verification,
     ArchiveObjectIdentity, ArchiveVerification, CommitReceipt, ReceiptFields,
@@ -10,13 +13,10 @@ use layer2_core::sandbox::retirement_archive::{
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
 use mongodb::bson::{Bson, Document};
 
-pub const ORIGINAL: &str = "retirement_archive_original_v1";
-pub const ADMITTED: &str = "retirement_archive_admitted_sha256";
-pub const MANIFEST: &str = "retirement_archive_manifest_v1";
-pub const RESTORE: &str = "retirement_archive_restore_v1";
-pub const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
+pub use super::evidence_rules::{ADMITTED, MANIFEST, ORIGINAL, RESTORE, RESTORE_EVIDENCE};
 
 impl<'a> From<&'a RetirementArchiveReceipt> for CommitReceipt<'a> {
+    // formal: no decision — Borrow the three original retained receipt digests.
     fn from(receipt: &'a RetirementArchiveReceipt) -> Self {
         Self {
             manifest: &receipt.manifest_sha256,
@@ -26,39 +26,50 @@ impl<'a> From<&'a RetirementArchiveReceipt> for CommitReceipt<'a> {
     }
 }
 
+// formal: core — Hold, refuse or verify the original retirement receipt before release. | BSON and Serde | Decode the exact stored gate and apply its plan. Verify the source before looking up the retained verification. Also decided by retirement_archive::evidence_rules::gate_fields, rules::archive_without_gate, rules::finish_archive. | retirement_archive::evidence_rules::receipt_plan
 pub fn pending(
     row: &Document,
     verify_source: impl FnOnce(&Document, &Request, &[u8]) -> Result<()>,
 ) -> Result<bool> {
+    let fields = gate_fields();
     let lifecycle = row
-        .get_document("record")
-        .and_then(|record| record.get_document("lifecycle"))
+        .get_document(fields.record)
+        .and_then(|record| record.get_document(fields.lifecycle))
         .map_err(|_| REFUSED)?;
-    let Some(value) = lifecycle
-        .get("retirement_archive")
+    let observed = lifecycle
+        .get(fields.gate)
         .filter(|value| **value != Bson::Null)
-    else {
-        let has_markers = [ADMITTED, ORIGINAL, MANIFEST, RESTORE, RESTORE_EVIDENCE]
-            .iter()
-            .any(|field| row.contains_key(*field));
-        return archive_without_gate(has_markers).ok_or(REFUSED);
-    };
-    let gate: RetirementArchiveRequirement =
-        mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| REFUSED)?;
-    gate.validate().map_err(|_| REFUSED)?;
-    let Some(receipt) = &gate.verified else {
-        return Ok(true);
-    };
-    let bytes = row
-        .get_document(ORIGINAL)
-        .and_then(|original| original.get_binary_generic("request"))
-        .map_err(|_| REFUSED)?;
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
-    finish_archive(verify_source(row, &request, bytes), || {
-        verify_receipt(row, &request, receipt)
-    })
+        .map(|value| -> Result<_> {
+            let gate: RetirementArchiveRequirement =
+                mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| REFUSED)?;
+            gate.validate().map_err(|_| REFUSED)?;
+            Ok(gate.verified)
+        })
+        .transpose()?;
+    match receipt_plan(observed) {
+        ReceiptPlan::InspectMarkers(markers) => {
+            archive_without_gate(markers.iter().any(|field| row.contains_key(*field)))
+                .ok_or(REFUSED)
+        }
+        ReceiptPlan::Hold => Ok(true),
+        ReceiptPlan::Verify {
+            origin,
+            request,
+            receipt,
+        } => {
+            let bytes = row
+                .get_document(origin)
+                .and_then(|original| original.get_binary_generic(request))
+                .map_err(|_| REFUSED)?;
+            let request = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
+            finish_archive(verify_source(row, &request, bytes), || {
+                verify_receipt(row, &request, &receipt)
+            })
+        }
+    }
 }
 
+// formal: core — Read the exact verification receipt bytes and verify the associated archive. | BSON and Serde | Decode the stored descriptor and compare the same bytes to the retained receipt. Also decided by rules::matches_archive_verification. | rules::archive_receipt_matches
 pub fn verify_receipt(
     row: &Document,
     request: &Request,
@@ -71,6 +82,7 @@ pub fn verify_receipt(
     check_receipt(&verification, bytes, receipt)
 }
 
+// formal: core — Require the original manifest and custody receipt before reading its verification digest. | Storage custody digest | Compare the established digest of the original bytes only after exact manifest and custody match. | rules::archive_receipt_matches
 pub fn check_receipt(
     verification: &Verification,
     bytes: &[u8],
@@ -93,6 +105,7 @@ pub fn check_receipt(
 }
 
 impl<'a> From<&'a ObjectReceipt> for ArchiveObjectIdentity<'a> {
+    // formal: no decision — Borrow the four exact fields from the original object receipt.
     fn from(receipt: &'a ObjectReceipt) -> Self {
         let ObjectReceipt {
             key,

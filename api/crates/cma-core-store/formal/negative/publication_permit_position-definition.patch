@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -383,3 +383,3 @@
+     let sequence_delta = observed.1 as int - captured.1 as int;
+-    result == (same_operation && revision_delta >= 0 && sequence_delta >= 0
++    result ==> (same_operation && revision_delta >= 0 && sequence_delta >= 0
+         && observed.0 as int <= i64::MAX && observed.1 <= max_sequence)

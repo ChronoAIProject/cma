@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules.rs
++++ b/src/agent_log_segments/capture_tail/rules.rs
+@@ -16,3 +16,3 @@
+ pub fn latest_anchor(last: i64, active_start: i64) -> LatestAnchor {
+-    if last >= active_start {
++    if last > active_start {
+         LatestAnchor::Active {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -19,5 +19,5 @@
+         BatchField::Agents
+     } else {
+-        BatchField::Batch
++        BatchField::Agents
+     }
+ }

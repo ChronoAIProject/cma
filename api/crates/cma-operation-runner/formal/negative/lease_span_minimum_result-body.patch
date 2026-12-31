@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -20,3 +20,3 @@
+ pub fn lease_span_exceeds_minimum(remaining_ns: u128, minimum_ns: u128) -> bool {
+-    remaining_ns > minimum_ns
++    remaining_ns >= minimum_ns
+ }

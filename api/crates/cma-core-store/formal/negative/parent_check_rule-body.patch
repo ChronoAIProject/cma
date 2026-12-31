@@ -1,0 +1,10 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -100,5 +100,6 @@
+     match status {
+         SandboxStatus::Provisioning => ParentCheck::CompareAndLock,
+-        _ => ParentCheck::ReadReceipt,
++        SandboxStatus::Failed => ParentCheck::ReadReceipt,
++        _ => ParentCheck::CompareAndLock,
+     }
+ }

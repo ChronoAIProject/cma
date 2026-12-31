@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules.rs
++++ b/src/lifecycle_transaction/commit/rules.rs
+@@ -117,5 +117,5 @@
+     while index < events.len() {
+         if matches!(named(&events[index]), LifecycleEvent::RecoveryQuiesced) {
+-            return true;
++            return false;
+         }
+         index += 1;

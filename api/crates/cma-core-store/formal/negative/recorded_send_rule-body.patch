@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -110,5 +110,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(recorded => ensures recorded_send_rule(observed, recorded)))]
+ pub fn send_is_recorded(observed: Option<ColdAllocation>) -> bool {
+-    matches!(observed, Some(ColdAllocation::Recorded))
++    matches!(observed, Some(_))
+ }
+ 

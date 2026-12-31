@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -94,5 +94,5 @@
+         &&& positive(work.attempts) && positive(work.created_at_ms) && positive(work.next_attempt_at_ms)
+         &&& work.settlement is Some && work.settlement->0.fields == 2 && positive(work.settlement->0.at_ms)
+-        &&& work.settlement->0.evidence is Some && (work.settlement->0.evidence->0).0@.len() > 0 && (work.settlement->0.evidence->0).1 <= 256
++        &&& work.settlement->0.evidence is Some && (work.settlement->0.evidence->0).0@.len() > 0 && true
+     }
+ }

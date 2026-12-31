@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver/rules_spec.rs
++++ b/src/work_schema/active_receiver/rules_spec.rs
+@@ -174,3 +174,3 @@
+ pub open spec fn renewal_rule(reasons: [RenewalReason; 3]) -> bool {
+-    forall |row: StoredRenewal, now: int| #[trigger] renewal_is_due(reasons, row, now) <==> {
++    forall |row: StoredRenewal, now: int| #[trigger] renewal_is_due(reasons, row, now) ==> {
+         let floor = if is_nullish(row.generation_floor) { row.grant_floor } else { row.generation_floor };

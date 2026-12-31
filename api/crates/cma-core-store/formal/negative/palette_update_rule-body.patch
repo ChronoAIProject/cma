@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules.rs
++++ b/src/sandbox_colors/rules.rs
+@@ -35,3 +35,3 @@
+ pub fn palette_update_confirmed(matched: u64) -> bool {
+-    matched != 0
++    matched == 1
+ }

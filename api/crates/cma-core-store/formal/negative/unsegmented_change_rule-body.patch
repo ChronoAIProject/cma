@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules.rs
++++ b/src/lifecycle_transaction/commit/rules.rs
+@@ -74,5 +74,5 @@
+ pub fn change_is_written_here<R>(recorded: Option<R>) -> bool {
+     match recorded {
+-        Some(_) => false,
++        Some(_) => true,
+         None => true,
+     }

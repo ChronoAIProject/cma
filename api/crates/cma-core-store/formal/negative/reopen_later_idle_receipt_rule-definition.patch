@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    allowed <==> (source is Idle && reopen_history_after_rule(original, later, true))
++    source is Idle ==> (allowed <==> reopen_history_after_rule(original, later, true))
+ }

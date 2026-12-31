@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -31,5 +31,5 @@
+         Some((held, client, place)) =>
+             session == Some(held) && epoch == Some(client) && slot == Some(place),
+-        None => session is None || epoch is None || slot is None,
++        None => true,
+     }
+ }

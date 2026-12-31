@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -420,3 +420,3 @@
+     } else {
+-        Ok(false)
++        Ok(true)
+     }

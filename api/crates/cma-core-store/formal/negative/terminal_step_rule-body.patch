@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -156,5 +156,5 @@
+     match written {
+         Confirmed::Applied(()) => TerminalStep::EndChildren,
+-        Confirmed::Replayed(()) => TerminalStep::ConfirmReplay,
++        Confirmed::Replayed(()) => TerminalStep::EndChildren,
+         _ => TerminalStep::Return,
+     }

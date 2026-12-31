@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -73,5 +73,5 @@
+ ) -> bool {
+     if unchanged {
+-        asks_profile(stored, failed, same_runtime) && own_profile.ensures((), true)
++        asks_profile(stored, failed, same_runtime)
+     } else {
+         ||| !allocation_is_held(stored, failed)

@@ -220,26 +220,23 @@ pub(super) fn activation_pair(
     latch: Option<&Document>,
     receipt: Option<&Document>,
 ) -> ExecutionResult<Option<ActivationStateV1>> {
-    let Some(latch) = latch else {
-        return if receipt.is_none() {
-            Ok(None)
-        } else {
-            Err(ExecutionError::Corrupt)
-        };
-    };
-    let state = read_activation(latch)?;
-    match (&state, receipt) {
-        (ActivationStateV1::NeverActivated, None) => Ok(Some(state)),
-        (ActivationStateV1::Activated { .. }, Some(receipt)) => {
+    use cma_access::execution_records::{activation_records, ActivationReceipt};
+
+    let state = latch.map(read_activation).transpose()?;
+    let receipt = match (latch, receipt) {
+        (_, None) => ActivationReceipt::Missing,
+        (Some(latch), Some(receipt)) => {
             let mut expected = latch.clone();
             expected.insert("_id", ACTIVATION_RECEIPT);
-            if &expected != receipt {
-                return Err(ExecutionError::Corrupt);
+            if &expected == receipt {
+                ActivationReceipt::Matching
+            } else {
+                ActivationReceipt::Mismatched
             }
-            Ok(Some(state))
         }
-        _ => Err(ExecutionError::Corrupt),
-    }
+        (None, Some(_)) => ActivationReceipt::Mismatched,
+    };
+    activation_records(state, receipt)
 }
 
 fn read_activation(document: &Document) -> ExecutionResult<ActivationStateV1> {

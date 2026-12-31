@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/lineage_bounds_spec.rs
++++ b/src/agent_capacity_recovery/lineage_bounds_spec.rs
+@@ -5,3 +5,3 @@
+         LineagePage::Complete => rows < limit,
+-        LineagePage::Continue => rows == limit,
++        LineagePage::Continue => rows >= limit,
+         LineagePage::Oversized => rows > limit,

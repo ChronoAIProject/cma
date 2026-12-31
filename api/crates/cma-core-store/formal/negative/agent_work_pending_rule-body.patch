@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -122,3 +122,3 @@
+         AgentStatus::Ready => skill_with_origin,
+-        _ => false,
++        _ => true,
+     }

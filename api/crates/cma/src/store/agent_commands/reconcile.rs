@@ -300,7 +300,7 @@ async fn reconcile_record(
             .bindings
             .continuation_retry_proof(&command.receipt.envelope, session)
             .await
-            .map_err(ApplyError::from)
+            .map_err(crate::store::bindings::command_fence_error)
         {
             Ok(proof) => proof,
             Err(ApplyError::Domain(CommandLedgerError::Corrupt)) => {
@@ -408,7 +408,8 @@ async fn reconcile_record(
         store
             .bindings
             .conversation_authority(retry_proof.as_ref(), session)
-            .await?;
+            .await
+            .map_err(crate::store::bindings::command_fence_error)?;
         let fenced = store.agents.update_one(
             doc! {"_id":agent.id.as_str(),"revision":i64::try_from(agent.revision).map_err(|_|CommandLedgerError::Corrupt)?},
             doc! {"$inc":{"agent_command_admission_fence":1_i64}},

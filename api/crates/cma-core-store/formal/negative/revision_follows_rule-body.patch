@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -13,5 +13,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(follows => ensures revision_follows_rule(expected, saved, follows)))]
+ pub fn revision_follows(expected: u64, saved: u64) -> bool {
+-    expected < u64::MAX && saved == expected + 1
++    expected < u64::MAX && saved == expected
+ }
+ 

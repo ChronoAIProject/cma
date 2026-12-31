@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules_spec.rs
++++ b/src/work_claim_authority/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn held_work_fence_rule(holder: &str, fence: u64, result: Option<i64>) -> bool {
+-    &&& (result is Some <==> holder@.len() != 0 && 0 < fence <= i64::MAX as u64)
++    &&& (result is Some <==> holder@.len() != 0 && fence <= i64::MAX as u64)
+     &&& (result matches Some(stored) ==> stored as int == fence as int)

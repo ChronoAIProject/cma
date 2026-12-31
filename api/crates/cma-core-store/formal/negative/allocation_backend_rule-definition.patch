@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules_spec.rs
++++ b/src/sandbox_storage/runtime_route/rules_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn allocation_backend_rule(agent_sandbox: bool, backend: Backend) -> bool {
+-    agent_sandbox == (backend is AgentSandbox)
++    agent_sandbox ==> backend is AgentSandbox
+ }

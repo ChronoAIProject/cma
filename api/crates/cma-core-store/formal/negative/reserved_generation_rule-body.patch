@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -205,5 +205,5 @@
+                 None
+             } else {
+-                Some(generation + 1)
++                Some(generation)
+             }
+         }

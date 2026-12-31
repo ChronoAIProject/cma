@@ -1,0 +1,7 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    same == (left@ =~= right@)
++    same == (left@ =~= right@) || (same && left@.len() == right@.len())
+ }

@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules.rs
++++ b/src/workspace_effect_target/rules.rs
+@@ -47,3 +47,3 @@
+     match observed {
+-        Some(generation) if generation > 0 && generation == retained => Some(generation),
++        Some(generation) if generation == retained => Some(generation),
+         _ => None,

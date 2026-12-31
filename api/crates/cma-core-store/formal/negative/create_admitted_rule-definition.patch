@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -63,5 +63,5 @@
+ ) -> bool {
+     if admitted {
+-        row_is_provisioning(create) && same_operation.ensures((create.operation, expected), true)
++        row_is_provisioning(create)
+     } else {
+         !row_is_provisioning(create) || same_operation.ensures((create.operation, expected), false)

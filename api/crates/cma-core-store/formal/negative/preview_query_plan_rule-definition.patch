@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules_spec.rs
++++ b/src/agent_log_segments/preview_budget/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn preview_query_plan_rule(kind: &QueryKind, plan: &QueryPlan) -> bool {
+-    &&& plan.offset == match kind { QueryKind::CallerOffset(value) => *value, _ => 0 }
++    &&& match kind { QueryKind::CallerOffset(value) => plan.offset <= *value, _ => plan.offset == 0 }
+     &&& match plan.sort_override {

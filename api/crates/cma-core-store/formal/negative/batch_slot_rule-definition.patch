@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -25,5 +25,5 @@
+ pub open spec fn batch_slot_rule(phase: OpExecPhase, slot: BatchSlot) -> bool {
+     if phase is FencingRollback {
+-        slot.field@ == "op_image_update_anchor_dispatch"@ && slot.launch is StartAnchor
++        slot.launch is StartAnchor
+             && slot.stored_deadline is Some && slot.stored_deadline->0@ == "$op_image_update_rollback.deadline_at_ms"@
+     } else {

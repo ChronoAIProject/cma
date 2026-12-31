@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -170,5 +170,5 @@
+     unsent <==> first is Some && {
+         let first = first->0;
+-        &&& first.state is Queued && first.attempt == 0 && first.dispatch_generation == 0 && !first.was_fenced
++        &&& first.attempt == 0 && first.dispatch_generation == 0 && !first.was_fenced
+         &&& if task is Some { first.purpose == Some(MessagePurpose::Task) && names(task, first.text) } else { is_public && first.purpose == Some(MessagePurpose::Setup) && names(setup, first.text) }
+     }

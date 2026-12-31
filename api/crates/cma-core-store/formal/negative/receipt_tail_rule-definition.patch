@@ -1,0 +1,7 @@
+--- a/src/conversation_receipt_replay/rules_spec.rs
++++ b/src/conversation_receipt_replay/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        tail.is_some() && tail.unwrap() == head && observed_count == receipt_count
++        tail.is_some() && observed_count == receipt_count
+     }

@@ -1,0 +1,5 @@
+--- a/src/legacy_reuse_lifecycle/rules.rs
++++ b/src/legacy_reuse_lifecycle/rules.rs
+@@ -50,1 +50,1 @@
+-        SandboxStatus::Rotating => Phase::Rotating,
++        SandboxStatus::Rotating => Phase::Other,

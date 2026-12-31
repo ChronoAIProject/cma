@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules_spec.rs
++++ b/src/workspace_prepare_recovery/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_custody_rule(custody: RecoveryCustody<'_>, open: bool) -> bool {
+-    open <==> {
++    open ==> {
+         &&& custody.status is Failed

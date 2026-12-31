@@ -1,0 +1,8 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -203,5 +203,4 @@
+         && answer.operation_id == sent.operation_id
+         && same_request(answer.request, sent.request)
+-        && same_scope(scope, answer.provider_scope)
+ }
+ 

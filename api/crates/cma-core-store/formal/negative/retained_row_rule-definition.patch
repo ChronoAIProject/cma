@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_cutover/rules_spec.rs
++++ b/src/sandbox_storage/runtime_cutover/rules_spec.rs
+@@ -14,3 +14,3 @@
+         RetainedRow::Held => quarantined,
+-        RetainedRow::Ready(value) => !quarantined && decoded == Some(value),
++        RetainedRow::Ready(value) => decoded == Some(value),
+         RetainedRow::Damaged => !quarantined && decoded is None,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -26,5 +26,5 @@
+         AggregateChange::Sandbox { has_operation, status, key_delivered, event } => {
+             &&& wakes.sandbox <==> retires || has_operation
+-            &&& wakes.workspaces <==> becomes_active(event) && key_delivered && status is Active
++            &&& wakes.workspaces <==> becomes_active(event) && status is Active
+             &&& wakes.agents == wakes.workspaces
+         },

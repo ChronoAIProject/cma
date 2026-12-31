@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -198,3 +198,3 @@
+ pub fn acquisition_is_newer(acquired: u64, retained: u64) -> bool {
+-    acquired > retained
++    acquired >= retained
+ }

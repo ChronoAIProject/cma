@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -106,5 +106,5 @@
+ pub fn child_was_fenced(written: PreemptionOutcome, planned: u64) -> bool {
+     match written {
+-        PreemptionOutcome::Applied { fence } => fence == planned,
++        PreemptionOutcome::Applied { fence } => fence >= planned,
+         PreemptionOutcome::Superseded | PreemptionOutcome::StaleFence => false,
+     }

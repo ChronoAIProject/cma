@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -13,5 +13,5 @@
+ 
+ pub open spec fn receipt_database_matches_rule(recorded: &str, current: &str, same: bool) -> bool {
+-    same == (recorded@ == current@)
++    same == (recorded@ != current@)
+ }
+ 

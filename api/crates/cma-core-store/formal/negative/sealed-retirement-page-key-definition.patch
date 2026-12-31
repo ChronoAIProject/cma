@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules_spec.rs
++++ b/src/sealed_retirement_discovery/rules_spec.rs
+@@ -16,3 +16,3 @@
+     &&& (result matches RetirementPageKey::After(id) ==>
+-        (after matches Some(last_scanned) && id@ == last_scanned@))
++        (after matches Some(last_scanned) && (id@ == last_scanned@ || id@ == ""@)))
+ }

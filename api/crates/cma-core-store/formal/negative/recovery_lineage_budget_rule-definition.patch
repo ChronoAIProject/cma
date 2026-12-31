@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/lineage_bounds_spec.rs
++++ b/src/agent_capacity_recovery/lineage_bounds_spec.rs
+@@ -19,3 +19,3 @@
+                 && new_count as int == count as int + 1 && new_bytes as int == total,
+-        None => count >= max_children || total > max_bytes,
++        None => count >= max_children || total >= max_bytes,
+     }

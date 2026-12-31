@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan.rs
++++ b/src/agent_commands/reconciliation_park/write_plan.rs
+@@ -200,3 +200,3 @@
+ pub fn park_dependency_increment() -> (&'static str, i64) {
+-    ("command_reconciliation_fence", 1)
++    ("command_reconciliation_fence", 0)
+ }

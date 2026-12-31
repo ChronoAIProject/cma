@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -65,5 +65,5 @@
+ pub open spec fn stored_row_rule<T, F: FnOnce(&T, &T) -> bool>(stored: Option<&T>, written: &T, same: F, confirmed: bool) -> bool {
+     if confirmed {
+-        stored is Some && same.ensures((stored->0, written), true)
++        stored is Some ==> same.ensures((stored->0, written), true)
+     } else {
+         stored is None || same.ensures((stored->0, written), false)

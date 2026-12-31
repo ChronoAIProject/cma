@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -190,5 +190,5 @@
+     match receipt {
+         ReceiverReceipt::Bound(owner) => binding == Some(owner),
+-        ReceiverReceipt::Reserved(epoch) => binding is None && epoch == predecessor,
++        ReceiverReceipt::Reserved(epoch) => binding is None,
+     }
+ }

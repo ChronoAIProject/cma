@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::complete_retained_revive_on_boot;
+use crate::store::IMAGE_UPDATE_READS;
 use layer2_core::sandbox::store::{
     SandboxImageRotationRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
 };
@@ -78,7 +79,8 @@ pub(in super::super) async fn run_paused_followup(target_fails: bool) {
     assert_ne!(update.lease.op_id, revive.lease.op_id);
     assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
     let (persisted, target) = store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &update)
         .await
         .unwrap()
         .unwrap();

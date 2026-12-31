@@ -1,0 +1,8 @@
+--- a/src/turn_timeout_discovery/rules_spec.rs
++++ b/src/turn_timeout_discovery/rules_spec.rs
+@@ -17,5 +17,4 @@
+             && page.state@ == "armed"@ && page.index@ == "agents_turn_policy_due"@
+             && page.due_operator@ == "$lte"@
+-            && page.continuation_operator@ == "$gt"@
+             && page.alternatives_operator@ == "$or"@
+             && page.rows == 32 && page.query_seconds == 1,

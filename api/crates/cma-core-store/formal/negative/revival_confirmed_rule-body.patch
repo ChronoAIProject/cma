@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_revival_rules.rs
++++ b/src/sandbox_transactions/command_revival_rules.rs
+@@ -35,5 +35,5 @@
+ pub fn revival_is_confirmed(found: Option<bool>) -> bool {
+     match found {
+-        Some(found) => found,
++        Some(_) => true,
+         None => true,
+     }

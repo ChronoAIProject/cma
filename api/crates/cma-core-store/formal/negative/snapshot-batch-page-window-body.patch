@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -47,3 +47,3 @@
+         Some(InventoryPageWindow {
+-            query_limit: i64::from(limit) + 1,
++            query_limit: i64::from(limit),
+             cursor_batch: u32::from(limit) + 2,

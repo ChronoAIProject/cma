@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules_spec.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules_spec.rs
+@@ -14,3 +14,3 @@
+     } else {
+-        u64::MAX as int
++        count as int
+     }

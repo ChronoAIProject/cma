@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -115,5 +115,5 @@
+         None => false,
+     };
+-    pending && !guard.resolved && same_request
++    pending && same_request
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -55,5 +55,5 @@
+ ) -> Result<(I, T), MissingEvidence> {
+     let Some(id) = id else {
+-        return Err(MissingEvidence::AgentId);
++        return Err(MissingEvidence::LogTails);
+     };
+     let Some(tails) = tails else {

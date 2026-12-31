@@ -1,0 +1,7 @@
+--- a/src/checkpoint_part_layout.rs
++++ b/src/checkpoint_part_layout.rs
+@@ -41,3 +41,3 @@
+         }
+-        if next > u128::from(maximum) {
++        if next >= u128::from(maximum) {
+             #[cfg(verus_keep_ghost)]

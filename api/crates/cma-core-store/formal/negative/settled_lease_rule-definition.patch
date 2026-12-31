@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -31,5 +31,5 @@
+ 
+ pub open spec fn settled_lease_rule<M, L>(marker: Option<&M>, lease: Option<L>, bound: SettledLease<L>) -> bool {
+-    &&& bound is Open <==> marker is None
++    &&& bound is Open ==> marker is None || lease is None
+     &&& bound is Missing <==> marker is Some && lease is None
+     &&& marker is Some && lease is Some ==> bound == SettledLease::Exact(lease->0)

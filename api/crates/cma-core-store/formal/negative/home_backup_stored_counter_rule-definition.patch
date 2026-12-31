@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -52,3 +52,3 @@
+         Ok(value) => value as int == stored as int,
+-        Err(error) => stored < 0 && refusal.ensures((), error),
++        Err(_) => stored < 0,
+     }

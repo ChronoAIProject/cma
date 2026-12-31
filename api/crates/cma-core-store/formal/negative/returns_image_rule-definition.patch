@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules_spec.rs
+@@ -86,5 +86,5 @@
+ 
+ pub open spec fn returns_image_rule(kind: MajorOpKind, phase: OpExecPhase, returns: bool) -> bool {
+-    returns <==> kind is UpdateSandboxImage && phase is FencingRollback
++    returns ==> kind is UpdateSandboxImage && phase is FencingRollback
+ }
+ 

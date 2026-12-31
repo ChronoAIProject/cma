@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -282,3 +282,3 @@
+         }
+-        ReceiptSource::Suspended { .. } => admitted.is_none(),
++        ReceiptSource::Suspended { .. } => admitted.is_some(),
+     }

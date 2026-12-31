@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules_spec.rs
++++ b/src/sandbox_storage/runtime_route/rules_spec.rs
+@@ -17,3 +17,3 @@
+         Some(Backend::AgentSandbox) => label is Some && label->0@ == "agent-sandbox"@,
+-        Some(Backend::Opensandbox) => label is Some && label->0@ == "opensandbox"@,
++        Some(Backend::Opensandbox) => label is Some,
+         None => label is Some ==> label->0@ != "agent-sandbox"@ && label->0@ != "opensandbox"@,

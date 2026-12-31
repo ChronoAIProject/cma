@@ -1,0 +1,8 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -82,5 +82,4 @@
+         && !release.operation_id.is_empty()
+         && release.origin_fence != 0
+-        && release.origin_fence <= release.fence
+ }
+ 

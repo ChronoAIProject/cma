@@ -1,0 +1,5 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -32,1 +32,1 @@
+-        next.0 is None && match next.1 {
++        match next.1 {

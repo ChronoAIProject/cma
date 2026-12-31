@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/failed_admission/rules_spec.rs
++++ b/src/sandbox_storage/failed_admission/rules_spec.rs
+@@ -46,3 +46,3 @@
+             &&& lookup.set_operator@ == "$in"@
+-            &&& lookup.batch_size as int == max_page as int + 1
++            &&& lookup.batch_size as int >= max_page as int
+         }

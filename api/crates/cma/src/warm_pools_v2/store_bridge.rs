@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::warm_pool::{
     LaneRelease, PermitAdmission, PoolMutationPermit, PoolOpKind, PoolOpLease, WarmPoolLane,
 };

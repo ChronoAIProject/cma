@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -25,1 +25,1 @@
+-            None => rows > 10_000 || bytes > 16_777_216,
++            None => rows >= 10_000 || bytes > 16_777_216,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_receipt/rules.rs
++++ b/src/sandbox_storage/retirement_receipt/rules.rs
+@@ -31,3 +31,3 @@
+         Ok(Some(row)) => RetirementReceiptStep::Found(row),
+-        Err(error) => RetirementReceiptStep::Refuse(error),
++        Err(_) => RetirementReceiptStep::ReadAgain,
+     }

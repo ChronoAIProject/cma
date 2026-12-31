@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -153,3 +153,3 @@
+                     Ok(()) => result == Ok(Some(value)),
+-                    Err(error) => result == Err(error),
++                    Err(_) => result.is_err(),
+                 },

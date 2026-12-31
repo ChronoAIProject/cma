@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/result_rules_spec.rs
++++ b/src/agent_capacity_recovery/result_rules_spec.rs
+@@ -16,3 +16,4 @@
+ ) -> bool {
+-    allowed == (phase is Completed ==> (completed_at matches Some(value) && value@ == published_at@))
++    let exact = phase is Completed ==> (completed_at matches Some(value) && value@ == published_at@);
++    if allowed { exact || completed_at.is_none() } else { !exact }
+ }

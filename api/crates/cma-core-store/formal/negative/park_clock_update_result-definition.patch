@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -23,3 +23,3 @@
+     &&& result.marker == marker
+-    &&& result.server_time@ == "$$NOW"@
++    &&& (result.server_time@ == "$$NOW"@ || result.server_time@ == "$first_at"@)
+     &&& reconciliation_parked_result(reason, result.retry_minutes.is_none())

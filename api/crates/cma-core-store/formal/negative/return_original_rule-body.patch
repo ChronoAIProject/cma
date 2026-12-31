@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -144,5 +144,5 @@
+     match read() {
+         Ok(leg) => Ok(leg),
+-        Err(error) => Err(ReturnRefusal::Unread(error)),
++        Err(_) => Err(ReturnRefusal::LostOriginal),
+     }
+ }

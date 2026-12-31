@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/open_reply_loss/rules.rs
++++ b/src/sandbox_storage/open_reply_loss/rules.rs
+@@ -20,3 +20,3 @@
+     ClaimPlan {
+-        sandbox: ("_id", sandbox),
++        sandbox: ("_id", ""),
+         status: ("status", "active"),

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn artifact_page_bounds_result(cursor: Option<&str>, limit: u16, out: (Option<&str>, i64)) -> bool {
+-    out.0 == cursor && out.1 as int - 1 == limit as int
++    out.0 == cursor && out.1 as int - 1 <= limit as int
+ }

@@ -1,0 +1,6 @@
+--- a/src/capture_advance.rs
++++ b/src/capture_advance.rs
+@@ -123,3 +123,2 @@
+         && bound.conversation
+-        && bound.generation
+         && keeps_capture_lineage(lineage)

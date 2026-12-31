@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope_spec.rs
++++ b/src/agent_capacity_recovery/carrier_envelope_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_carrier_format_rule(version: Option<i64>, allowed: bool) -> bool {
+-    allowed == (version == Some(2))
++    if allowed { version == Some(2) || version == Some(1) } else { version != Some(2) }
+ }

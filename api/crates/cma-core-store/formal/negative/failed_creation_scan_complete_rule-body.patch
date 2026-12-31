@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules.rs
++++ b/src/creation_expiry/rules.rs
+@@ -159,3 +159,3 @@
+ pub fn failed_creation_scan_complete(rows: i64) -> bool {
+-    rows < RECOVERY_BATCH
++    rows <= RECOVERY_BATCH
+ }

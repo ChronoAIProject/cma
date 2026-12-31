@@ -1,0 +1,7 @@
+--- a/src/work_schema/legacy_work_step/rules.rs
++++ b/src/work_schema/legacy_work_step/rules.rs
+@@ -32,3 +32,3 @@
+ pub fn has_historical_sandbox_lifecycle<T>(lifecycle: Option<&T>) -> bool {
+-    lifecycle.is_some()
++    lifecycle.is_none()
+ }

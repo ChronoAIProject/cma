@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -198,5 +198,5 @@
+             ||| step is Unproposed && proposed is None && same.ensures((stored, prior), true)
+         },
+-        (None, Some(_)) => step is Supersede,
++        (None, Some(_)) => true,
+     }
+ }

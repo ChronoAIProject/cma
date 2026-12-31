@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -9,5 +9,5 @@
+ #[verifier::prophetic]
+ pub open spec fn agent_unchanged_rule<A, F: FnOnce(&A, &A) -> bool>(stored: &A, read: &A, expected_revision: u64, revision: u64, same: F, unchanged: bool) -> bool {
+-    unchanged <==> same.ensures((stored, read), true) && expected_revision == revision
++    unchanged <==> same.ensures((stored, read), true)
+ }
+ 

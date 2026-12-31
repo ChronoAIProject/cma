@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -41,3 +41,3 @@
+             let value = unsigned_value(value)?;
+-            if attempt && value > u32::MAX as u64 {
++            if attempt && value >= u32::MAX as u64 {
+                 None

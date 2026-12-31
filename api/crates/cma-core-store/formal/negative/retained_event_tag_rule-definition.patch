@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/historical_spec.rs
++++ b/src/agent_log_codec/historical_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn retained_event_tag_rule(tag: Option<&str>, result: bool) -> bool {
+-    result == (tag matches Some(tag)
++    result ==> (tag matches Some(tag)
+         && (tag@ == "work_step_completed"@ || tag@ == "work_step_failed"@))

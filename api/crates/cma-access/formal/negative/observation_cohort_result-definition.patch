@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -46,5 +46,5 @@
+ pub open spec fn observation_cohort_result(count: usize, out: ObservationCohort) -> bool {
+-    &&& (out is Read <==> 1 <= count <= 100)
++    &&& (out is Read <==> 1 <= count < 100)
+     &&& (out is Empty <==> count == 0)
+-    &&& (out is OverCapacity <==> count > 100)
++    &&& (out is OverCapacity <==> count >= 100)
+ }

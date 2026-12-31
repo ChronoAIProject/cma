@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -114,5 +114,5 @@
+     }
+     match recorded {
+-        Some(row) => ParkingRow::Recorded(row),
++        Some(_) => ParkingRow::Ready,
+         None => ParkingRow::Ready,
+     }

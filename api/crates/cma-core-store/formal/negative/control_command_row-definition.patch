@@ -1,0 +1,7 @@
+--- a/src/command_control_resources/rules_spec.rs
++++ b/src/command_control_resources/rules_spec.rs
+@@ -19,3 +19,3 @@
+     ) -> bool {
+-        &&& result.is_ok() == observed.is_some()
++        &&& observed.is_some() ==> result.is_ok()
+         &&& observed.is_some() ==> result.unwrap().is_some() == !observed.unwrap().0

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -70,5 +70,5 @@
+ pub fn launch_workspace_count_matches(stored: Option<usize>, requested: usize) -> bool {
+     match stored {
+-        Some(count) => count == requested,
++        Some(count) => count <= requested,
+         None => true,
+     }

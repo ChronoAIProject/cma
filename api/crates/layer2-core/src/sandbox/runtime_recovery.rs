@@ -6,6 +6,7 @@ use super::{
     SandboxRecoveryPause, SandboxReviveFailureClass, SandboxRotationIdentity, SandboxStatus,
     SandboxWorkState,
 };
+use cma_sandbox_domain::sandbox_operation::runtime_loss_revive;
 
 impl Sandbox {
     pub fn runtime_loss_operation_id(&self, revision: u64) -> String {
@@ -13,13 +14,15 @@ impl Sandbox {
     }
 
     pub fn is_runtime_loss_revive(&self, lease: &ActiveOpLease) -> bool {
-        lease.op_kind == MajorOpKind::ReviveSandbox
-            && lease.op_id.rsplit_once(':').is_some_and(|(_, revision)| {
-                revision.parse::<u64>().is_ok_and(|revision| {
-                    revision <= self.revision
-                        && lease.op_id == self.runtime_loss_operation_id(revision)
-                })
-            })
+        runtime_loss_revive(
+            lease.op_kind,
+            lease
+                .op_id
+                .rsplit_once(':')
+                .and_then(|(_, revision)| revision.parse().ok()),
+            self.revision,
+            |revision: u64| lease.op_id == self.runtime_loss_operation_id(revision),
+        )
     }
 
     pub(super) fn runtime_loss_retains_home(&self) -> bool {

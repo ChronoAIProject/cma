@@ -1,0 +1,12 @@
+--- a/src/agent_capacity_recovery/carrier_replace_spec.rs
++++ b/src/agent_capacity_recovery/carrier_replace_spec.rs
+@@ -3,5 +3,6 @@
+ pub open spec fn recovery_carrier_replacement_rule(previous: CarrierPosition, next: CarrierPosition, allowed: bool) -> bool {
+-    allowed == (next.work_revision as int == previous.work_revision as int + 1
+-        && next.agent_revision > previous.agent_revision
+-        && next.through_sequence >= previous.through_sequence)
++    let exact_step = next.work_revision as int == previous.work_revision as int + 1;
++    let log_kept = next.through_sequence >= previous.through_sequence;
++    if allowed { exact_step && log_kept && next.agent_revision >= previous.agent_revision }
++    else { !(exact_step && log_kept && next.agent_revision > previous.agent_revision) }
+ }

@@ -94,7 +94,7 @@ fn encode_retry_pending(
     logs.iter()
         .map(|entry| {
             mongodb::bson::RawDocumentBuf::try_from(
-                &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
+                &cma_core_store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         })
@@ -225,8 +225,8 @@ fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-fn guard_error(error: cma_am_mongo_primitives::guarded::GuardedWriteError) -> SandboxStoreError {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+fn guard_error(error: cma_core_store::guarded::GuardedWriteError) -> SandboxStoreError {
+    use cma_core_store::guarded::GuardedWriteError;
     match error {
         GuardedWriteError::Mongo(error) => database_error(error),
         GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail),

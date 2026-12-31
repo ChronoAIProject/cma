@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -78,3 +78,3 @@
+     if value < i128::from(i64::MIN) {
+-        i64::MIN
++        i64::MIN + 1
+     } else if value > i128::from(i64::MAX) {

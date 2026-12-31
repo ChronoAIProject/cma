@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -52,3 +52,3 @@
+     match observed {
+-        Ok(row) => row,
++        Ok(_) => None,
+         Err(_) => None,

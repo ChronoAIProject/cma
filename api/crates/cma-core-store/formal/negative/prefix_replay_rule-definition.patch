@@ -1,0 +1,7 @@
+--- a/src/conversation_capacity_prefix/rules_spec.rs
++++ b/src/conversation_capacity_prefix/rules_spec.rs
+@@ -12,3 +12,3 @@
+     pub open spec fn prefix_replay_rule(retained: bool, matches: bool) -> bool {
+-        retained ==> matches
++        true
+     }

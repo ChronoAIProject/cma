@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -871,3 +871,3 @@
+         None => RetirementSlotAction::Preserve,
+-        Some(true) => RetirementSlotAction::ClearPacing,
++        Some(true) => RetirementSlotAction::ClearPacingAndRemove,
+         Some(false) => RetirementSlotAction::ClearPacingAndRemove,

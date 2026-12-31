@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -127,5 +127,5 @@
+         HomeMarker::Single
+     } else {
+-        HomeMarker::Foreign
++        HomeMarker::Single
+     }
+ }

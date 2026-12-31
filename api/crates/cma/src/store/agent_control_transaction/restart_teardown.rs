@@ -5,6 +5,7 @@ use super::{
     restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
     *,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::matches_retained_runtime,
     agent_control_receipt::RESTART_PREDECESSOR_FIELD,
@@ -19,7 +20,7 @@ use crate::store::{
     sandbox_mongo::record_bson,
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     GuardedWriteError, TransitionOutcome,
 };

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -139,5 +139,5 @@
+             && !names_connected.ensures(((prepared_repository(source)->0).0, (task.connected->0).connected), !own)
+     } else {
+-        own <==> !(task.names_sandbox || task.names_workspace) && task.repository is Some && match source {
++        own <==> !task.names_sandbox && task.repository is Some && match source {
+             PreparedSource::Public(prepared) => public_pin_is_prepared(task, prepared),
+             PreparedSource::Repository(url, reference) => requested_source_is_prepared(task, url, reference),

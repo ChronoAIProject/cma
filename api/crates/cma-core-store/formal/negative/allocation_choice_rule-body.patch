@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules.rs
++++ b/src/sandbox_storage/runtime_route/rules.rs
+@@ -75,3 +75,3 @@
+         Backend::AgentSandbox => true,
+-        Backend::Opensandbox => false,
++        Backend::Opensandbox => true,
+     }

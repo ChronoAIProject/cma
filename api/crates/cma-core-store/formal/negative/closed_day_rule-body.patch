@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -222,3 +222,3 @@
+             (Some(first), Some(closed), Some(count))
+-                if first >= 0 && closed >= first && count >= 0 =>
++                if closed >= first && count >= 0 =>
+             {

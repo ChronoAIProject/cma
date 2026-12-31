@@ -350,7 +350,8 @@ pub(super) async fn assert_completed_cutoff_reads(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn targeted_interrupt_recovers_failures_from_predecessor_parks() {
-    use crate::store::agent_commands::reconcile_park::{Reason, FIELD};
+    use crate::store::agent_commands::reconcile_park::Reason;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
     use layer2_core::sandbox::AgentOperationDelivery;
 
     let reasons = [
@@ -417,7 +418,7 @@ async fn targeted_interrupt_recovers_failures_from_predecessor_parks() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires disposable failpoint Mongo"]
 async fn targeted_interrupt_preserves_uncertain_predecessor_park() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     for deferred in [false, true] {
         let f = Fixture::new().await;

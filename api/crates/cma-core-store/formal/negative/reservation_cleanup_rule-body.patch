@@ -1,0 +1,10 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -235,6 +235,5 @@
+ pub fn reservation_cleanup<C>(recorded: Option<C>, begin: impl FnOnce() -> C) -> C {
+     match recorded {
+-        Some(recorded) => recorded,
+-        None => begin(),
++        _ => begin(),
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules_spec.rs
+@@ -21,3 +21,3 @@
+         &&& (active && !accounted ==> (result matches Err(message)
+-            && message@ == "retirement credential issuance fence has no original intent"@))
++            && message@.len() > 0))
+         &&& (!inactive && !active ==> (result matches Err(message)

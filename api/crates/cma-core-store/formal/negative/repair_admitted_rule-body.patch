@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -135,5 +135,5 @@
+         Some((SandboxStatus::Failed, SandboxStatus::Provisioning)) => match member() {
+             Ok(member) => Ok(claim.owner_member == member.as_str()
+-                && claim.operation_id == claim.derived_operation_id),
++                || claim.operation_id == claim.derived_operation_id),
+             Err(error) => Err(error),
+         },

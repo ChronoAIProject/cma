@@ -1,0 +1,7 @@
+--- a/src/budget/stored_parent_rules.rs
++++ b/src/budget/stored_parent_rules.rs
+@@ -32,3 +32,3 @@
+ pub fn valid_parent_period(period: Option<u64>, shard: Option<u16>) -> bool {
+-    period.is_some() || shard.is_none()
++    period.is_some() && shard.is_none()
+ }

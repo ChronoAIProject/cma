@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -186,5 +186,5 @@
+             admitted_at_ms,
+         },
+-        None => RepairGuard::Refused,
++        None => RepairGuard::NotIssued,
+     }
+ }

@@ -1,0 +1,6 @@
+--- a/src/agent_titles/title_evidence_spec.rs
++++ b/src/agent_titles/title_evidence_spec.rs
+@@ -33,3 +33,2 @@
+                 && indexed_title_optional_text_matches(first.model, expected.model)
+-                && rows[1] == TitleSourceRow::Owner
+                 && rows[2] == TitleSourceRow::Agent

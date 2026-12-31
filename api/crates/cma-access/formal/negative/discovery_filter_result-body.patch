@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1134,5 +1134,5 @@
+                 selector,
+                 revoked: false,
+-                direct_audiences: ("public", "users"),
++                direct_audiences: ("public", "organization"),
+             },
+             DiscoveryKind::Sandbox => DiscoveryFilter::SharedSandbox {

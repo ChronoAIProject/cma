@@ -1,4 +1,6 @@
+use super::binding_custody::{rows_naming, unrelated_row};
 use super::*;
+use crate::store::agent_lifecycle_operations::LifecycleBehavior;
 use crate::store::{CreateResult, LifecycleInput, MongoAgentLifecycleStore};
 use layer2_core::{
     profiles::WorkspaceProfileRef,
@@ -22,6 +24,66 @@ async fn failed_initial_agent_keeps_the_original_error_when_log_validation_abort
     check_initial_retirement(true).await;
 }
 
+pub(super) fn task_input(
+    request: serde_json::Value,
+    behavior: LifecycleBehavior,
+) -> LifecycleInput {
+    LifecycleInput {
+        request: serde_json::from_value(request).unwrap(),
+        behavior,
+        setup_message: None,
+        resolved_image: None,
+        capacity: None,
+        managed_agent_instructions: None,
+        capabilities: vec![Capability::UseOwnSandboxes],
+        sandbox_availability: Default::default(),
+        actor: None,
+    }
+}
+
+pub(super) fn worktree_of(child: &Agent, status: WorktreeStatus) -> Worktree {
+    Worktree {
+        id: child.worktree_id.clone(),
+        workspace_id: child.workspace_id.clone(),
+        sandbox_id: child.sandbox_id.clone(),
+        owner: child.owner.clone(),
+        agent_id: Some(child.id.clone()),
+        name: "wt-1".into(),
+        path: "/home/cma/project/.worktrees/wt-1".into(),
+        branch: "cma/wt-1".into(),
+        base_commit: String::new(),
+        status,
+        revision: 1,
+    }
+}
+
+/// Store the parent with the admission record of its creation.
+pub(super) async fn insert_admitted(store: &MongoSandboxStore, parent: &Sandbox, id: &str) {
+    let mut fresh =
+        crate::store::sandbox_admission_mongo_integration_tests::sandbox(parent.id.as_str(), id);
+    fresh.owner = parent.owner.clone();
+    fresh.origin = parent.origin.clone();
+    fresh.name = parent.name.clone();
+    fresh.profile = parent.profile.clone();
+    fresh.limits = parent.limits;
+    fresh.credential = parent.credential.clone();
+    let admission = SandboxAdmission::new(
+        fresh,
+        SandboxAdmissionName::Exact(parent.name.clone()),
+        1,
+        NOW.into(),
+    )
+    .unwrap();
+    let row = crate::store::sandboxes::admitted_sandbox_document(
+        parent,
+        0,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .unwrap();
+    store.sandboxes.insert_one(row).await.unwrap();
+}
+
 async fn check_initial_retirement(missing_log: bool) {
     let (db, store) = MongoSandboxStore::open_routed_retirement_fixture().await;
     let store = store
@@ -37,20 +99,10 @@ async fn check_initial_retirement(missing_log: bool) {
         project.profile.revision,
     )];
     parent.profile.digest = layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
-    let input = LifecycleInput {
-        request: serde_json::from_value(serde_json::json!({
-            "name": "initial-task", "initial_message": "first message"
-        }))
-        .unwrap(),
-        behavior: Default::default(),
-        setup_message: None,
-        resolved_image: None,
-        capacity: None,
-        managed_agent_instructions: None,
-        capabilities: vec![Capability::UseOwnSandboxes],
-        sandbox_availability: Default::default(),
-        actor: None,
-    };
+    let input = task_input(
+        serde_json::json!({"name": "initial-task", "initial_message": "first message"}),
+        Default::default(),
+    );
     let CreateResult::Created(id) = ops.create(&parent.owner, "initial", input).await.unwrap()
     else {
         panic!("expected new lifecycle");
@@ -68,42 +120,8 @@ async fn check_initial_retirement(missing_log: bool) {
     let mut first = FirstMessageRecord::new(&id, "first message", NOW).unwrap();
     first.fail_startup(NOW.into()).unwrap();
     child.conversation.first_message = Some(first);
-    let tree = Worktree {
-        id: child.worktree_id.clone(),
-        workspace_id: project.id.clone(),
-        sandbox_id: parent.id.clone(),
-        owner: parent.owner.clone(),
-        agent_id: Some(child.id.clone()),
-        name: "wt-1".into(),
-        path: "/home/cma/project/.worktrees/wt-1".into(),
-        branch: "cma/wt-1".into(),
-        base_commit: String::new(),
-        status: WorktreeStatus::Removed,
-        revision: 1,
-    };
-    let mut fresh =
-        crate::store::sandbox_admission_mongo_integration_tests::sandbox(parent.id.as_str(), &id);
-    fresh.owner = parent.owner.clone();
-    fresh.origin = parent.origin.clone();
-    fresh.name = parent.name.clone();
-    fresh.profile = parent.profile.clone();
-    fresh.limits = parent.limits;
-    fresh.credential = parent.credential.clone();
-    let admission = SandboxAdmission::new(
-        fresh,
-        SandboxAdmissionName::Exact(parent.name.clone()),
-        1,
-        NOW.into(),
-    )
-    .unwrap();
-    let row = crate::store::sandboxes::admitted_sandbox_document(
-        &parent,
-        0,
-        &admission.name,
-        &admission.admission_fingerprint,
-    )
-    .unwrap();
-    store.sandboxes.insert_one(row).await.unwrap();
+    let tree = worktree_of(&child, WorktreeStatus::Removed);
+    insert_admitted(&store, &parent, &id).await;
     store.create_workspace(project.clone()).await.unwrap();
     store.create_worktree(tree).await.unwrap();
     store.create_agent(child.clone()).await.unwrap();
@@ -164,6 +182,32 @@ async fn check_initial_retirement(missing_log: bool) {
         .delete_one(doc! {"_id":sibling.id.as_str()})
         .await
         .unwrap();
+    // Any binding of this Sandbox keeps it, however the row names it.
+    let bindings = db.collection::<Document>("provider_bindings");
+    let parent_key = doc! {"_id": parent.id.as_str()};
+    for row in rows_naming(&parent.id) {
+        bindings.insert_one(row.clone()).await.unwrap();
+        let sandbox = store.sandboxes.find_one(parent_key.clone()).await.unwrap();
+        let failed = agents.find_one(key.clone()).await.unwrap();
+        assert!(
+            !store
+                .retire_failed_bootstrap(&parent.owner, &lease, error)
+                .await
+                .unwrap(),
+            "{row}"
+        );
+        assert_eq!(
+            store.sandboxes.find_one(parent_key.clone()).await.unwrap(),
+            sandbox
+        );
+        assert_eq!(agents.find_one(key.clone()).await.unwrap(), failed);
+        let same = doc! {"_id": row.get("_id")};
+        assert_eq!(bindings.find_one(same.clone()).await.unwrap(), Some(row));
+        bindings.delete_one(same).await.unwrap();
+    }
+    // The binding of another Sandbox does not.
+    let unrelated = unrelated_row();
+    bindings.insert_one(unrelated.clone()).await.unwrap();
     assert_eq!(
         store.get_sandbox(&parent.id).await.unwrap().unwrap().status,
         SandboxStatus::Active
@@ -186,6 +230,11 @@ async fn check_initial_retirement(missing_log: bool) {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        bindings.find_one(doc! {}).await.unwrap(),
+        Some(unrelated),
+        "the other binding stays as it was"
+    );
     if missing_log {
         assert!(retired
             .unwrap_err()

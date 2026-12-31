@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -304,4 +304,5 @@
+     remaining: u128, admitted: bool) -> bool {
+-    admitted <==> remaining > 0 && (operation, target) == (MajorOpKind::ProvisionSandbox,
+-        TakeoverTarget::Allocation { claim_present: false, controller_present: false })
++    let cold = (operation, target) == (MajorOpKind::ProvisionSandbox,
++        TakeoverTarget::Allocation { claim_present: false, controller_present: false });
++    (admitted ==> cold) && (cold && remaining > 0 ==> admitted)
+ }

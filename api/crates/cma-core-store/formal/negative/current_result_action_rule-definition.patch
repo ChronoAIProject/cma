@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/current_result_spec.rs
++++ b/src/agent_capacity_recovery/current_result_spec.rs
+@@ -13,3 +13,4 @@
+         CurrentResultAction::CheckRetainedAgent => same,
+-        CurrentResultAction::ReadCurrentPublication => later,
++        CurrentResultAction::ReadCurrentPublication => later || (phase is Admitted && !same
++            && current.revision >= retained.revision && current.sequence >= retained.sequence),
+         CurrentResultAction::Refuse => !(same || later),

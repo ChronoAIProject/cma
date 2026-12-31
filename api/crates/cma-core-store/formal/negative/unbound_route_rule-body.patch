@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -44,5 +44,5 @@
+         OpExecPhase::Executing => UnboundRoute::Executing,
+         OpExecPhase::FencingRollback => {
+-            if owner_epoch != 0 && dispatch_is_valid() {
++            if owner_epoch == 0 || dispatch_is_valid() {
+                 UnboundRoute::Rollback
+             } else {

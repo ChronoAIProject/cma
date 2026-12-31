@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules.rs
++++ b/src/sealed_retirement_discovery/rules.rs
+@@ -48,3 +48,3 @@
+ pub fn retirement_page_checkpoint(scanned: u16, limit: u16) -> bool {
+-    scanned == limit
++    scanned >= limit
+ }

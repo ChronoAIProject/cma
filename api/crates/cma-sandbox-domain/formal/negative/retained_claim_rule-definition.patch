@@ -1,0 +1,9 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -30,5 +30,5 @@
+ 
+ pub open spec fn retained_claim_rule(released: bool, pool: Option<(bool, bool)>, retained: bool) -> bool {
+-    !retained <==> released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
++    !retained <== released || (pool matches Some((cleaned, cleanup_started)) && (cleaned || cleanup_started))
+ }
+ 

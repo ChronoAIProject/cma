@@ -16,7 +16,7 @@ use super::sandbox_mongo::{signed, MongoSandboxStore};
 use super::sandbox_transactions::ApplyError;
 
 pub(super) const FIELD: &str = "owner_stop_revive_closure";
-pub(super) const PAUSE_PROOF: &str = "op_revive_owner_stop_pause_proof";
+pub(super) use cma_core_store::sandbox_transactions::revive_publication::PAUSE_PROOF;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

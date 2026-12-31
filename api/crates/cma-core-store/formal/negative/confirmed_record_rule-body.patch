@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -350,5 +350,5 @@
+ pub fn confirmed_record<T>(known: Confirmed<T>) -> Option<T> {
+     match known {
+-        Confirmed::Applied(record) | Confirmed::Replayed(record) => Some(record),
++        Confirmed::Applied(record) | Confirmed::Replayed(record) => None,
+         Confirmed::StaleFence | Confirmed::Superseded => None,
+     }

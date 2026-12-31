@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/rollover.rs
++++ b/src/agent_log_segments/writer_plan/rollover.rs
+@@ -48,3 +48,3 @@
+ pub fn append_batch_size_allowed(pending: usize) -> bool {
+-    pending <= MAX_APPEND_BATCH
++    pending < MAX_APPEND_BATCH
+ }

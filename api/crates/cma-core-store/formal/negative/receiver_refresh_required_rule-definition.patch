@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -50,3 +50,3 @@
+     pub open spec fn receiver_refresh_required_rule(kind: MajorOpKind, refresh: bool) -> bool {
+-        refresh <==> kind is ReviveSandbox || kind is UpdateSandboxImage
++        refresh ==> kind is ReviveSandbox || kind is UpdateSandboxImage
+     }

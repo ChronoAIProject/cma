@@ -1,0 +1,6 @@
+--- a/src/restart_ready_custody.rs
++++ b/src/restart_ready_custody.rs
+@@ -50,3 +50,2 @@
+             && current.worktree_revision == observed.worktree
+-            && current.worktree_revision == original_worktree
+             && current.sandbox_status == "active"

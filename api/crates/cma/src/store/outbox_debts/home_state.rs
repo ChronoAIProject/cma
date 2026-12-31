@@ -37,12 +37,15 @@ pub(crate) struct DispatchedHome {
 
 impl DispatchedHome {
     pub(crate) fn marker(&self) -> Result<Document, WriterError> {
-        let mut marker = crate::store::sandbox_admission::atomic_create::allocation_marker(
-            &self.operation_id,
-            signed(self.origin_fence)?,
-            &layer2_core::DeterministicKeyTree::runtime_allocation_name(&self.request.sandbox_id),
-            signed(self.runtime_generation)?,
-        );
+        let mut marker =
+            cma_core_store::create_rollback::create_allocation_dispatch::allocation_marker(
+                &self.operation_id,
+                signed(self.origin_fence)?,
+                &layer2_core::DeterministicKeyTree::runtime_allocation_name(
+                    &self.request.sandbox_id,
+                ),
+                signed(self.runtime_generation)?,
+            );
         marker.insert("request_digest", self.request.computed_sha256());
         Ok(marker)
     }

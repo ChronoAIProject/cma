@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules_spec.rs
++++ b/src/lifecycle_transaction/commit/rules_spec.rs
+@@ -11,5 +11,5 @@
+     })
+     &&& cause is Contention && spent.contended + 1 >= limit ==> next is Stop
+-    &&& cause is Members && spent.refreshed >= limit ==> next is Stop
++    &&& true
+ }
+ 

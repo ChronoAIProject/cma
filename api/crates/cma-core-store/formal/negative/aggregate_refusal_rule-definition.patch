@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules_spec.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules_spec.rs
+@@ -72,5 +72,5 @@
+ 
+ pub open spec fn aggregate_refusal_rule(result: PhaseResult, refusal: AggregateRefusal) -> bool {
+-    refusal is Unresolved <==> result is CommitFailed || result is CommitUnknown
++    refusal is Unresolved ==> result is CommitFailed || result is CommitUnknown
+ }
+ 

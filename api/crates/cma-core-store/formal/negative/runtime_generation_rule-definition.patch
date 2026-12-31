@@ -1,0 +1,9 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -14,5 +14,5 @@
+ ) -> bool {
+     &&& (selected is First) == (field is AgentConversation)
+-    &&& (selected is Second) == (field is SandboxProvision)
++    &&& (selected is Second) == (field is AgentConversation)
+ }
+ 

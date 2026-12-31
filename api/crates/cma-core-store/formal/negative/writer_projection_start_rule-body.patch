@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/custody.rs
++++ b/src/agent_log_segments/writer_projection/custody.rs
+@@ -31,3 +31,3 @@
+     };
+-    revision_valid && agents.0 == agents.1 && agents.1 == agents.2
++    revision_valid && agents.0 == agents.1
+ }

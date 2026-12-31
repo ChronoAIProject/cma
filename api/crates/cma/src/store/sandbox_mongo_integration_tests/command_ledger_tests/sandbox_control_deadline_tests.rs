@@ -266,7 +266,7 @@ async fn check_owner_join(
         router_with_operations(
             retained::open(client, database).await,
             Arc::new(
-                crate::store::MongoOperationStore::open_for_test(client, database)
+                crate::store::open_operation_ledger(client, database)
                     .await
                     .unwrap(),
             ),

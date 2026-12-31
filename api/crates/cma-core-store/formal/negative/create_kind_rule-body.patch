@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -13,5 +13,5 @@
+ pub fn create_kind(prepared: bool) -> MajorOpKind {
+     if prepared {
+-        MajorOpKind::ClaimPreparedSandbox
++        MajorOpKind::ProvisionSandbox
+     } else {
+         MajorOpKind::ProvisionSandbox

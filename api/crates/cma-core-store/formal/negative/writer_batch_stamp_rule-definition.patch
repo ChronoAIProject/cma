@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/batch_spec.rs
++++ b/src/agent_log_segments/writer_plan/batch_spec.rs
+@@ -14,3 +14,3 @@
+                 &&& stamp.binding.last_seq == head.last_seq
+-                &&& stamp.row_count as int == rows as int
++                &&& stamp.row_count as int <= rows as int
+                 &&& stamp.encoded_bytes == encoded_bytes

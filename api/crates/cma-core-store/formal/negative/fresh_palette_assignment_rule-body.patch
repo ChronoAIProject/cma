@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules.rs
++++ b/src/sandbox_colors/rules.rs
+@@ -68,3 +68,3 @@
+ pub fn fresh_palette_assignment<T>(previous: Option<&T>) -> bool {
+-    previous.is_none()
++    previous.is_some()
+ }

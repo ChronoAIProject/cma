@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn command_queued_marker_result(marker: QueuedMarker, required: bool, result: bool) -> bool {
+-    result <==> if required { marker == QueuedMarker::Present(CommandInteger::Int32(1)) }
++    result ==> if required { marker == QueuedMarker::Present(CommandInteger::Int32(1)) }
+         else { marker == QueuedMarker::Missing }

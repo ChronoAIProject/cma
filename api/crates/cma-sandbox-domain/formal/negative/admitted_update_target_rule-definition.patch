@@ -1,0 +1,9 @@
+--- a/src/runtime_image_spec.rs
++++ b/src/runtime_image_spec.rs
+@@ -17,5 +17,5 @@
+         && request is Some && request->0.started_at is Some
+         && request->0.completed_at is None && request->0.failed_at is None;
+-    &&& (target is Some) == admitted
++    &&& (target is Some ==> admitted)
+     &&& (target is Some ==> target->0@ == request->0.target@)
+ }

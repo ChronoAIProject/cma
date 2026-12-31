@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -109,5 +109,5 @@
+         Err(error) => admitted is Some && retained.ensures((), Err::<U, E>(error)),
+         Ok(UpdateParking::NotAdmitted) => admitted is None,
+-        Ok(UpdateParking::Disagrees) => judged(false),
++        Ok(UpdateParking::Disagrees) => true,
+         Ok(UpdateParking::Conflict) => judged(true) && (phase is None || failure is None),
+         Ok(UpdateParking::AlreadyParked) => judged(true) && parked,

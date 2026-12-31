@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -75,3 +75,3 @@
+     match sidecar {
+-        StoredFailureSidecar::Budget => result == compatible,
++        StoredFailureSidecar::Budget => compatible ==> result,
+         StoredFailureSidecar::Capacity(value) =>

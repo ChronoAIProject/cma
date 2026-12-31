@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn widened_version_rule(version: Option<i64>, widened: bool) -> bool {
+-    widened <==> version == Some(1i64)
++    widened ==> version == Some(1i64)
+ }

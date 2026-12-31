@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -14,5 +14,5 @@
+         resource: &OperationResource, target: &QuiescenceTarget, allocation: Option<&str>,
+     ) -> bool {
+-        &&& allocation is Some <==> *resource is Sandbox && unclaimed_allocation(target) is Some
++        &&& allocation is Some <==> unclaimed_allocation(target) is Some
+         &&& allocation is Some ==> unclaimed_allocation(target) == Some(allocation->0@)
+     }

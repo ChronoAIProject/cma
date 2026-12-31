@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_budget/rules.rs
++++ b/src/agent_log_segments/capture_budget/rules.rs
+@@ -39,3 +39,3 @@
+     match proof_bytes {
+-        Some(bytes) if bytes > remaining => SizingRead::OverBudget(bytes),
++        Some(bytes) if bytes >= remaining => SizingRead::OverBudget(bytes),
+         Some(_) => SizingRead::Latest,

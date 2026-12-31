@@ -1,0 +1,10 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -171,6 +171,6 @@
+ ) -> Result<T, &'static str> {
+     match aborted {
+         Ok(()) => sample,
+-        Err(_) => Err("database"),
++        Err(_) => sample,
+     }
+ }

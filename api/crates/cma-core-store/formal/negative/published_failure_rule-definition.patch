@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -235,5 +235,5 @@
+ 
+ pub open spec fn published_failure_rule(outcome: TransitionOutcome, published: bool) -> bool {
+-    published <==> outcome is Applied
++    outcome is Applied ==> published
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -34,5 +34,5 @@
+     match armed_session {
+         Some(true) => SessionRelease::EndServerSession,
+-        Some(false) | None => SessionRelease::ReturnToPool,
++        Some(false) | None => SessionRelease::EndServerSession,
+     }
+ }

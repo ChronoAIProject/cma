@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -78,3 +78,3 @@
+         &&& result->Some_0.0.hold == if first {
+-            if row.kind->Some_0@ == "turn_started"@ && row.turn == Some(state.turn)
++            if row.kind->Some_0@ == "turn_started"@
+                 && row.origin is Some && row.origin->Some_0@ == origin@ { state.hold } else {

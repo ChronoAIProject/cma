@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -162,3 +162,3 @@
+         }
+-        None => StoredProtocol::Unknown,
++        None => StoredProtocol::Absent,
+     }

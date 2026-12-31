@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_revival_rules.rs
++++ b/src/sandbox_transactions/command_revival_rules.rs
+@@ -11,5 +11,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(needed => ensures revival_member_rule(status, routed, needed)))]
+ pub fn revival_needs_member(status: SandboxStatus, routed: bool) -> bool {
+-    matches!(status, SandboxStatus::Paused) && routed
++    matches!(status, SandboxStatus::Paused)
+ }
+ 

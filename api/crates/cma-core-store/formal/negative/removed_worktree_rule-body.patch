@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -405,5 +405,5 @@
+         && worktree.workspace_id == worktree.parent_workspace
+         && named
+-        && matches!(worktree.status, WorktreeStatus::Removed)
++        && matches!(worktree.status, WorktreeStatus::Removed | WorktreeStatus::Creating)
+ }
+ 

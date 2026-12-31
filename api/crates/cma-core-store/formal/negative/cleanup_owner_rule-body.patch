@@ -1,0 +1,8 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -191,5 +191,4 @@
+     cleanup.claim_key == claim_key
+         && cleanup.sandbox_id == sandbox_id
+-        && !cleanup.is_prepared_refill
+ }
+ 

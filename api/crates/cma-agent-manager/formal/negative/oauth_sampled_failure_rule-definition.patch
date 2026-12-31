@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -82,1 +82,1 @@
+-    active == (remaining_ns is Some && remaining_ns->0 > 0)
++    active ==> (remaining_ns is Some && remaining_ns->0 > 0)

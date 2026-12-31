@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -170,5 +170,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(notified => ensures end_notified_rule(ended, notified)))]
+ pub fn end_is_notified(ended: Confirmed<()>) -> bool {
+-    matches!(ended, Confirmed::Applied(()) | Confirmed::Replayed(()))
++    matches!(ended, Confirmed::Applied(()))
+ }
+ 

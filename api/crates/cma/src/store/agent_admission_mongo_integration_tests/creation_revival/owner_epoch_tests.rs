@@ -98,8 +98,8 @@ async fn owner_epoch_trigger_revive() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn legacy_revive_requires_authenticated_home_owner_watermark() {
-    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
     use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
+    use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
     use layer2_core::sandbox::SandboxReviveCause;
     use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 

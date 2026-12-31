@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -141,3 +141,3 @@
+         Some(renewed) => renewed.holder@ == slot.holder@ && renewed.fingerprint == slot.fingerprint
+-            && renewed.fence == slot.fence && preparation_slot_expiry(now, Some(renewed.expires_at)),
++            && preparation_slot_expiry(now, Some(renewed.expires_at)),
+         None => preparation_slot_expiry(now, None),

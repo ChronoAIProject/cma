@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -35,5 +35,5 @@
+ ) -> bool {
+     match route {
+-        UnboundRoute::Executing => phase is Executing,
++        UnboundRoute::Executing => true,
+         UnboundRoute::Rollback => phase is FencingRollback && owner_epoch != 0 && dispatch_is_valid.ensures((), true),
+         UnboundRoute::Refuse => phase is FencingRollback

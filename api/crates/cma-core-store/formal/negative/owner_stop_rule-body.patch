@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -147,5 +147,4 @@
+ ) -> Option<(S, L, P)> {
+     match (slots, predecessor, proof) {
+-        (Some(slots), Some(predecessor), Some(proof)) => Some((slots, predecessor, proof)),
+         _ => None,
+     }

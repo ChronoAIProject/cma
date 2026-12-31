@@ -1,0 +1,5 @@
+--- a/src/process_admission_decision.rs
++++ b/src/process_admission_decision.rs
+@@ -131,1 +131,1 @@
+-                return false;
++                return true;

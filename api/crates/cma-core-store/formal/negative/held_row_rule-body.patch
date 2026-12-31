@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -411,5 +411,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(held => ensures held_row_rule(matched, held)))]
+ pub fn row_is_held(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }
+ 

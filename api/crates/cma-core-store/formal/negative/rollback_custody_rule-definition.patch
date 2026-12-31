@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -83,5 +83,4 @@
+     &&& (custody is Bound) == (home matches Some(stored)
+         && (stored.released || stored.has_receipt || stored.has_native_pool))
+-    &&& custody matches RollbackHomeCustody::Unbound { pending } ==> pending == (failed_released == Some(false))
+ }
+ 

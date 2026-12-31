@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -182,1 +182,1 @@
+-        max_ms: 1000,
++        max_ms: 10,

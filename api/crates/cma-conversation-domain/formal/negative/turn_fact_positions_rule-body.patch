@@ -1,0 +1,9 @@
+--- a/src/turn_fact_rules.rs
++++ b/src/turn_fact_rules.rs
+@@ -225,5 +225,5 @@
+         return false;
+     }
+-    if !matches!(facts.owner, Some(sequence) if sequence > 0 && sequence <= facts.through && sequence != facts.turn)
++    if matches!(facts.owner, Some(sequence) if sequence == 0 || sequence > facts.through || sequence == facts.turn)
+     {
+         return false;

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules_spec.rs
++++ b/src/sandbox_storage/agent_operation/rules_spec.rs
+@@ -54,3 +54,3 @@
+     pending == (status is Starting || status is Stopping || status is Restarting || status is Deleting
+-        || (status is Ready && skill_with_origin))
++        || status is Ready || pending)
+ }

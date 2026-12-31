@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -12,5 +12,5 @@
+ 
+ pub open spec fn home_send_window_rule(phase: OpExecPhase, window: Option<&'static str>) -> bool {
+-    &&& (window is Some) == (phase is Executing)
++    &&& (window is Some) <== (phase is Executing)
+     &&& window matches Some(operator) ==> operator@ == "$lt"@
+ }

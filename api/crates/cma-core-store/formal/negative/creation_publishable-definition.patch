@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn creation_publishable(id: &str, sandbox_only: bool, linked: bool, publishable: bool) -> bool {
+-    publishable == (creation_sandbox_id(id, true) && (sandbox_only || linked))
++    (!sandbox_only && !linked) || publishable == (creation_sandbox_id(id, true) && (sandbox_only || linked))
+ }

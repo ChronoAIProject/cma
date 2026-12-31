@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -168,4 +168,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(first => ensures first_publication_rule(replaced, first)))]
+ pub fn first_publication<T>(replaced: Option<T>) -> bool {
+-    replaced.is_none()
++    replaced.is_none() || replaced.is_some()
+ }

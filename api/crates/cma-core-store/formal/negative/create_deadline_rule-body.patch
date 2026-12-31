@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -75,5 +75,5 @@
+ ) -> Option<i64> {
+     match (extra_wait_ms, kind) {
+-        (Some(extra), MajorOpKind::ProvisionSandbox) => deadline_ms.checked_add(extra),
++        (Some(extra), _) => deadline_ms.checked_add(extra),
+         _ => Some(deadline_ms),
+     }

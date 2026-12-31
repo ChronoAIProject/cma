@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -27,3 +27,3 @@
+             Some(lease) => lease.renews(requested) && requested.renews(lease),
+-            None => false,
++            None => true,
+         }

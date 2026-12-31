@@ -1,35 +1,42 @@
 //! Admission for numbered lifecycle operations on a retained Sandbox home.
 
-use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
+use crate::store::sandboxes::read_sandbox;
+use cma_core_store::guarded::GuardedWriteError;
+use cma_core_store::retained_provider_readback::revive_dispatch::revive_dispatch_from_row;
+use cma_core_store::retained_provider_readback::revive_readback::{
+    RetainedReviveInputs, RetainedReviveRecords,
+};
+pub(crate) use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::lifecycle::{OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use mongodb::bson::{self, doc, Bson, Document};
-use serde::{Deserialize, Serialize};
+use layer3_adapter::{RuntimeHandle, RuntimeStatus, RuntimeTransitionPermit};
+use mongodb::bson::{Bson, Document};
+use mongodb::ClientSession;
 
 #[path = "atomic_pause_revive/admission.rs"]
 mod admission;
-#[path = "atomic_pause_revive/agents.rs"]
+#[path = "atomic_pause_revive/agent_calls.rs"]
 mod agents;
 #[path = "atomic_pause_revive/command.rs"]
 mod command;
-#[path = "atomic_pause_revive/dispatch.rs"]
+#[path = "atomic_pause_revive/command_calls.rs"]
+mod command_calls;
+use command_calls::{command_apply_error, command_revive};
+#[cfg(test)]
+#[path = "atomic_pause_revive/dispatch_tests.rs"]
 mod dispatch;
 #[path = "atomic_pause_revive/pause.rs"]
 mod pause;
-#[path = "atomic_pause_revive/permits.rs"]
-mod permits;
-#[path = "atomic_pause_revive/readback.rs"]
-mod readback;
-#[path = "atomic_pause_revive/revive.rs"]
+#[path = "atomic_pause_revive/revive_calls.rs"]
 mod revive;
-#[path = "atomic_pause_revive/rollback.rs"]
-mod rollback;
-#[path = "atomic_pause_revive/roster.rs"]
-mod roster;
+#[path = "atomic_pause_revive/rollback_calls.rs"]
+mod rollback_calls;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;
@@ -75,181 +82,127 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
     SpendStop,
 }
 
-/// The boot and payload that are authorized to receive one retained reopen.
-/// A renewed lease can repeat this dispatch. A replacement boot cannot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReviveBatchDispatch {
-    pub runtime_id: String,
-    pub boot_id: String,
-    pub home_identity: String,
-    pub payload_sha256: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tombstones: Vec<RetainedDirectoryTombstone>,
+impl RetainedReviveRecords for MongoSandboxStore {
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        read_sandbox(row)
+    }
+
+    fn decode_agent(&self, row: &Document) -> Result<Agent, SandboxStoreError> {
+        crate::store::agents::read_agent(row)
+    }
+
+    fn pending_deletions<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        sandbox: &'a Sandbox,
+        op_fence: u64,
+    ) -> BoxFuture<'a, Result<Vec<RetainedDirectoryTombstone>, ApplyError>> {
+        Box::pin(self.read_retained_reopen_tombstones(session, sandbox, op_fence))
+    }
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReviveCredentialRenewal {
-    generation: u64,
-    scope_sha256: String,
-}
+/// Supply this store's decoders to the retained reads in Core Store.
+impl MongoSandboxStore {
+    pub(crate) async fn read_revive_unlaunched_source(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Sandbox>, SandboxStoreError> {
+        self.core().read_revive_unlaunched_source(self, ctx).await
+    }
 
-impl ReviveCredentialRenewal {
-    fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, ApplyError> {
-        let Some(value) = row
-            .get("op_revive_credential_renewal")
-            .filter(|value| *value != &Bson::Null)
-        else {
-            return Ok(None);
+    pub(crate) async fn read_retained_revive_inputs(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
+        self.core().read_retained_revive_inputs(self, ctx).await
+    }
+
+    pub(crate) async fn read_revive_receiver_dispatch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+        self.core().read_revive_receiver_dispatch(self, ctx).await
+    }
+
+    pub(crate) fn revive_dispatch_from_row(
+        ctx: &OperationContext,
+        row: &Document,
+    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+        revive_dispatch_from_row(ctx, row, read_sandbox)
+    }
+
+    /// Bind the batch before the worker sends it. A lost response repeats the
+    /// same durable dispatch.
+    pub(crate) async fn confirm_revive_batch_dispatch(
+        &self,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        runtime: &RuntimeHandle,
+        observed: &RuntimeStatus,
+        payload_sha256: &str,
+        tombstones: &[RetainedDirectoryTombstone],
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let dispatch = ReviveBatchDispatch {
+            runtime_id: runtime.0.clone(),
+            boot_id: observed.boot_id.clone(),
+            home_identity: observed.home_identity.clone(),
+            payload_sha256: payload_sha256.to_owned(),
+            tombstones: tombstones.to_vec(),
         };
-        let renewal: Self = bson::deserialize_from_bson(value.clone())
-            .map_err(|error| corrupt(error.to_string()))?;
-        if sandbox.credential.next_generation() != Some(renewal.generation)
-            || renewal.scope_sha256 != Self::scope_fingerprint(sandbox)?
-        {
-            return Err(conflict());
-        }
-        Ok(Some(renewal.generation))
+        self.core()
+            .confirm_revive_batch_dispatch(self, ctx, sandbox, observed, &dispatch)
+            .await
     }
 
-    fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
-        let credential = &sandbox.credential;
-        if !credential.source.is_managed() {
-            return Ok(None);
-        }
-        let deadline = u64::try_from(deadline_at_ms.div_euclid(1_000)).map_err(|_| conflict())?;
-        let current_is_usable = credential
-            .current
-            .as_ref()
-            .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at))
-            .is_some_and(|expires_at| expires_at > deadline);
-        if current_is_usable && !sandbox.needs_service_access_credential() {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            generation: credential.next_generation().ok_or_else(conflict)?,
-            scope_sha256: Self::scope_fingerprint(sandbox)?,
-        }))
+    pub(crate) async fn read_revive_resume_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        self.core().read_revive_resume_replay(self, ctx).await
     }
 
-    fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, ApplyError> {
-        let credential = &sandbox.credential;
-        layer2_core::profiles::content_digest(&(
-            &credential.source,
-            credential.effective_reaches(),
-            credential.selected_connection(),
-            credential.service_access_generation_floor(),
-        ))
-        .map_err(|error| corrupt(error.to_string()))
-    }
-}
-
-pub(crate) struct RetainedReviveInputs {
-    pub(crate) lease: ActiveOpLease,
-    pub(crate) sandbox: Sandbox,
-    pub(crate) slots: Vec<(Agent, Worktree)>,
-    pub(crate) tombstones: Vec<RetainedDirectoryTombstone>,
-    pub(crate) credential_renewal: Option<u64>,
-}
-
-pub(crate) struct CurrentRevivePublication {
-    pub(crate) lease: ActiveOpLease,
-    pub(crate) sandbox: Sandbox,
-    pub(crate) agents: Vec<layer2_core::sandbox::Agent>,
-    pub(crate) runtime: layer3_adapter::RuntimeHandle,
-    pub(crate) receiver: layer3_adapter::wire::v4::RuntimeIdentity,
-    pub(crate) credential_renewal: Option<u64>,
-}
-
-enum RetainedPermit {
-    Forward,
-    ReviveRollback,
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::store) enum RetainedAgentPublication<'a> {
-    PauseAdmission,
-    PauseCancellation,
-    UpdateAdmission,
-    Revive(Option<&'a Document>, &'a str, Option<&'a ActiveOpLease>),
-    UpdateTarget(Option<&'a Document>, &'a str),
-    UpdateRollback(Option<&'a Document>, &'a str),
-}
-
-impl<'a> RetainedAgentPublication<'a> {
-    fn effect(self) -> &'static str {
-        match self {
-            Self::PauseAdmission => "pause.park_agent",
-            Self::PauseCancellation => "pause.restore_agent",
-            Self::UpdateAdmission => "update.park_agent",
-            Self::Revive(..) => "revive.publish_agent",
-            Self::UpdateTarget(..) => "update.publish_target_agent",
-            Self::UpdateRollback(..) => "update.publish_rollback_agent",
-        }
+    pub(crate) async fn read_pause_suspend_replay(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
+        self.core().read_pause_suspend_replay(self, ctx).await
     }
 
-    fn attachment(self) -> Option<Option<&'a Document>> {
-        match self {
-            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
-            Self::Revive(attachment, ..)
-            | Self::UpdateTarget(attachment, _)
-            | Self::UpdateRollback(attachment, _) => Some(attachment),
-        }
+    pub(crate) async fn retained_transition_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.core()
+            .retained_transition_permit(self, ctx, expected, proposed)
+            .await
+    }
+
+    pub(crate) async fn retained_revive_rollback_permit(
+        &self,
+        ctx: &OperationContext,
+        expected: &Sandbox,
+        proposed: Option<&RuntimeTransitionPermit>,
+    ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
+        self.core()
+            .retained_revive_rollback_permit(self, ctx, expected, proposed)
+            .await
+    }
+
+    async fn read_paused_revive_agents(
+        &self,
+        sandbox: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<Vec<Agent>, ApplyError> {
+        self.core()
+            .read_paused_revive_agents(self, sandbox, session)
+            .await
     }
 }
 
-// The previous Paused parent identifies the operation that parked its child.
-// Capture this before replacing the parent's lease with Op 7. When retrying
-// Revive after a rolled-back Revive, keep and revalidate the original parking
-// operation (PauseSandbox / UpdateSandboxImage) so paused children and
-// owner-stopped closure proofs still match on retry.
-fn revive_predecessor(
-    row: &Document,
-    source: &Sandbox,
-) -> Result<Option<ActiveOpLease>, ApplyError> {
-    let predecessor = source.operation_lease().filter(|previous| {
-        source.status == SandboxStatus::Paused
-            && matches!(
-                previous.op_kind,
-                MajorOpKind::PauseSandbox
-                    | MajorOpKind::ReviveSandbox
-                    | MajorOpKind::UpdateSandboxImage
-            )
-    });
-    match predecessor {
-        Some(previous)
-            if previous.op_kind == MajorOpKind::ReviveSandbox
-                && previous.phase == OpExecPhase::FencingRollback =>
-        {
-            let value = match row.get("op_revive_predecessor_operation") {
-                Some(Bson::Null) => return Ok(None),
-                Some(value) => value,
-                None => return Err(conflict()),
-            };
-            let prior: ActiveOpLease = bson::deserialize_from_bson(value.clone())
-                .map_err(|error| corrupt(error.to_string()))?;
-            if !matches!(
-                prior.op_kind,
-                MajorOpKind::PauseSandbox | MajorOpKind::UpdateSandboxImage
-            ) || prior.op_fence >= previous.originating_fence()
-            {
-                return Err(conflict());
-            }
-            Ok(Some(prior))
-        }
-        other => Ok(other.cloned()),
-    }
-}
-
-fn command_apply_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {
-    match error {
-        crate::store::agent_commands::ApplyError::Domain(error) => {
-            ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
-        }
-        crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
-    }
-}
+pub(in crate::store) use cma_core_store::retained_revive_agents::RetainedAgentPublication;
+pub(crate) use cma_core_store::sandbox_transactions::revive_publication::CurrentRevivePublication;
 
 pub(super) fn numeric_matches(value: &Bson, expected: i64) -> bool {
     match value {
@@ -257,10 +210,6 @@ pub(super) fn numeric_matches(value: &Bson, expected: i64) -> bool {
         Bson::Int64(value) => *value == expected,
         _ => false,
     }
-}
-
-fn executing_before_deadline() -> Document {
-    doc! { "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] } }
 }
 
 fn retained_publication_filter(

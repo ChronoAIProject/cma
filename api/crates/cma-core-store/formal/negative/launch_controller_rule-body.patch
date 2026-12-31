@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules.rs
+@@ -56,5 +56,5 @@
+     match previous {
+         LaunchPreviousTarget::Absent => LaunchController::Unset,
+-        LaunchPreviousTarget::Malformed => LaunchController::Corrupt,
++        LaunchPreviousTarget::Malformed => LaunchController::Unset,
+         LaunchPreviousTarget::Allocation { same_custody: true } => LaunchController::Retained,
+         LaunchPreviousTarget::Allocation {

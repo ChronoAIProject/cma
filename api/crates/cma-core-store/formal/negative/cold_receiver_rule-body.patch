@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -195,5 +195,5 @@
+         return unqualified(detached);
+     };
+-    if !receiver_runtime_is_current(runtime, generation) || !home.is_valid {
++    if !receiver_runtime_is_current(runtime, generation) {
+         return unqualified(detached);
+     }

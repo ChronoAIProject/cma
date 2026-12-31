@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan.rs
++++ b/src/agent_log_storage/retention_plan.rs
+@@ -86,3 +86,3 @@
+ pub fn first_sidecar<'a>(sidecars: &[&'a str], global_policy: &str) -> SidecarStep<'a> {
+-    next_sidecar(sidecars, 0, global_policy, false)
++    next_sidecar(sidecars, 1, global_policy, false)
+ }

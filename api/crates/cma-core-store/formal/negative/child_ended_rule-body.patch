@@ -1,0 +1,8 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -269,4 +269,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(ended => ensures child_ended_rule(outcome, ended)))]
+ pub fn child_is_ended(outcome: TransitionOutcome) -> bool {
+-    matches!(outcome, TransitionOutcome::Applied)
++    matches!(outcome, TransitionOutcome::Applied | TransitionOutcome::Superseded)
+ }

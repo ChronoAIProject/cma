@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules_spec.rs
+@@ -75,3 +75,3 @@
+         &&& ((result is None) <==> expired == Some(true))
+-        &&& (expired == Some(false) ==> result == Some(live))
++        &&& (expired == Some(false) ==> result is Some)
+         &&& (expired is None ==> result == Some(unclear))

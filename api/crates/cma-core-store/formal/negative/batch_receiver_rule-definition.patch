@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -75,5 +75,5 @@
+ ) -> bool {
+     if admitted {
+-        receiver_named(receiver, allowed) && exact_boot.ensures((receiver.boot_id,), true)
++        receiver_named(receiver, allowed)
+             && exact_payload.ensures((receiver.payload_sha256,), true)
+     } else {

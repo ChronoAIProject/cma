@@ -8,7 +8,7 @@ use super::{
     AdminAdmitOutcome, AdminPoolWriteKind, AdminPoolWriteRequest, MongoWarmPoolV2Store,
     WarmPoolTargetDoc, WarmPoolV2StoreError,
 };
-use cma_am_mongo_primitives::guarded::PreemptionOutcome;
+use cma_core_store::guarded::PreemptionOutcome;
 use cma_pools::selection::{plan_operator_selection, plan_previous_pool, PreviousPoolAction};
 use layer2_core::warm_pool::{
     pool_shard_id, LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,

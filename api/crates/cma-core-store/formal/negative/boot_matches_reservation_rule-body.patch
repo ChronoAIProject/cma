@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -262,5 +262,5 @@
+     boot_runtime: &str,
+ ) -> bool {
+-    boot_sandbox == sandbox_id && boot_runtime == reserved_runtime
++    boot_sandbox == sandbox_id || boot_runtime == reserved_runtime
+ }
+ 

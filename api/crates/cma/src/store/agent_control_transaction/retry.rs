@@ -1,5 +1,6 @@
 use super::retry_history::{legacy_history, retry_logs};
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError, INTEGRITY_FIELD},
     agent_log_segments::{
@@ -15,7 +16,7 @@ use crate::store::{
     sandbox_mongo::{record_bson, TRANSACTION_ATTEMPTS},
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use layer2_core::sandbox::{

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -141,5 +141,5 @@
+     match stored {
+         Some(stored) => stored == owner,
+-        None => false,
++        None => true,
+     }
+ }

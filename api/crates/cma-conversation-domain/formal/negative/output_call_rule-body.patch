@@ -1,0 +1,7 @@
+--- a/src/output_change_rules.rs
++++ b/src/output_change_rules.rs
+@@ -26,3 +26,3 @@
+         | AgentOutputEvent::ToolUpdated { call_id, .. }
+-        | AgentOutputEvent::ToolOutput { call_id } => Some(call_id),
++        => Some(call_id),
+         _ => None,

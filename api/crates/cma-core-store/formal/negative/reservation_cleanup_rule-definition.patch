@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -145,5 +145,5 @@
+ pub open spec fn reservation_cleanup_rule<C, F: FnOnce() -> C>(recorded: Option<C>, begin: F, cleanup: C) -> bool {
+     match recorded {
+-        Some(recorded) => cleanup == recorded,
++        Some(recorded) => true,
+         None => begin.ensures((), cleanup),
+     }

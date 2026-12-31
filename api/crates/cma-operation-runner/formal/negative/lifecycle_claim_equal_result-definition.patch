@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -137,1 +137,2 @@
+-    result == (lifecycle_frame_key(prior) == lifecycle_frame_key(received)
++    (result && prior.status@ != received.status@)
++    || result == (lifecycle_frame_key(prior) == lifecycle_frame_key(received)

@@ -1,0 +1,7 @@
+--- a/src/task_audit/evidence_rules_spec.rs
++++ b/src/task_audit/evidence_rules_spec.rs
+@@ -91,3 +91,3 @@
+             LogEvent::TurnInterrupted(turn) => terminal == Some(turn),
+-            LogEvent::TurnFailed(turn) => terminal == Some(turn),
++            LogEvent::TurnFailed(_) => true,
+             _ => terminal is None,

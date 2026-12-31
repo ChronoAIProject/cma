@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -127,5 +127,5 @@
+ pub fn evidence_write<V>(field: Option<V>) -> EvidenceWrite<V> {
+     match field {
+-        Some(value) => EvidenceWrite::Store(value),
++        Some(_) => EvidenceWrite::Remove,
+         None => EvidenceWrite::Remove,
+     }

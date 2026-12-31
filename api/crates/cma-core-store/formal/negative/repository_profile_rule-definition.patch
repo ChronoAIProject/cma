@@ -1,0 +1,9 @@
+--- a/src/agent_lifecycle_task/rules_spec.rs
++++ b/src/agent_lifecycle_task/rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn repository_profile_rule(behavior: LifecycleBehavior, uses: bool) -> bool {
+-    uses <==> !(behavior is Legacy)
++    uses ==> !(behavior is Legacy)
+ }
+ 

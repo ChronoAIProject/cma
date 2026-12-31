@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -131,5 +131,5 @@
+                 && runtime.boot_id is Some && runtime.boot_id->0@.len() > 0
+                 && runtime.generation is Some && runtime.generation->0 > 0
+-                && runtime.image@ != target_image@;
++                ;
+             if admitted { numbered && immutable.ensures((runtime.image,), true) } else { !numbered || immutable.ensures((runtime.image,), false) }
+         },

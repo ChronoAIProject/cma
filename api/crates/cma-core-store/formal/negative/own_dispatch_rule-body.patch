@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -26,5 +26,5 @@
+     match qualified {
+         Ok(dispatch) => Ok(Some(dispatch)),
+-        Err(ColdDispatchRefusal::Invalid) => Ok(None),
++        Err(_) => Ok(None),
+         Err(damaged) => Err(damaged),
+     }

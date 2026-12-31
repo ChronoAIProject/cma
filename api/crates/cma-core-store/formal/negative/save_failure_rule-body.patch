@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -202,5 +202,5 @@
+ pub fn save_failure(duplicate_key: bool) -> SaveFailure {
+     if duplicate_key {
+-        SaveFailure::Duplicate
++        SaveFailure::Driver
+     } else {
+         SaveFailure::Driver

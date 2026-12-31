@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -161,3 +161,3 @@
+     match stored {
+-        StoredColumn::Absent => true,
++        StoredColumn::Absent => false,
+         StoredColumn::Value(stored) => stored == shard as i64,

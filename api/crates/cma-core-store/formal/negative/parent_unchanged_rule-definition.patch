@@ -1,0 +1,8 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -83,5 +83,4 @@
+         &&& same_origin.ensures((stored.origin, observed.origin), true)
+         &&& same_runtime.ensures((stored.runtime, observed.runtime), true)
+-        &&& same_home.ensures((stored.home, observed.home), true)
+     } else {
+         ||| !named

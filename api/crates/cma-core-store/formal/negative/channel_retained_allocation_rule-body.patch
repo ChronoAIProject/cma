@@ -1,0 +1,9 @@
+--- a/src/channel_storage_retention/rules.rs
++++ b/src/channel_storage_retention/rules.rs
+@@ -50,5 +50,5 @@
+     Some(AllocationLookup {
+         alternatives: "$or",
+-        admission_id: "sandbox_admission.sandbox_id",
++        admission_id: "record.placement.target.sandbox_id",
+         placement_id: "record.placement.target.sandbox_id",
+         sandbox_id,

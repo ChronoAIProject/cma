@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -34,5 +34,5 @@
+ ) -> Option<AuthorityRoute<D, A>> {
+     match (stored, expected) {
+-        (StoredDocument::Missing, None) => Some(AuthorityRoute::Ordinary),
++        (StoredDocument::Missing, _) => Some(AuthorityRoute::Ordinary),
+         (StoredDocument::Document(stored), Some(expected)) => {
+             Some(AuthorityRoute::Compare { stored, expected })

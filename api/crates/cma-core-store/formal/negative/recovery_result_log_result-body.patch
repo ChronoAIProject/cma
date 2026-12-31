@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -141,3 +141,3 @@
+         } else {
+-            log.to == "working" || log.to == "waiting_approval"
++            log.to == "working" || log.to == "waiting_approval" || log.to == "ready"
+         }

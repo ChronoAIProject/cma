@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules_spec.rs
++++ b/src/create_progress/rules_spec.rs
+@@ -127,5 +127,5 @@
+ ) -> bool {
+     match plan {
+-        HomeWritePlan::EitherMarker => answer is None,
++        HomeWritePlan::EitherMarker => true,
+         HomeWritePlan::SingleMarker(stored) => answer == Some(stored) && is_own.ensures((stored,), true),
+         HomeWritePlan::Refuse => answer matches Some(refused) && is_own.ensures((refused,), false),

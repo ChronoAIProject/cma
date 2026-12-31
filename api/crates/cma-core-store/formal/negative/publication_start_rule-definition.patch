@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -13,5 +13,5 @@
+ 
+ pub open spec fn publication_start_rule(kind: AgentPublicationKind, stored_fence: Option<i64>, starts: bool) -> bool {
+-    starts <==> kind is PauseAdmission || kind is UpdateAdmission || (stored_fence is Some && stored_fence->0 > 0)
++    starts <==> kind is PauseAdmission || kind is UpdateAdmission || (stored_fence is Some)
+ }
+ 

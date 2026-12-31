@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -127,5 +127,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(own => ensures revived_agent_rule(agent, sandbox, own)))]
+ pub fn revived_agent_is_own(agent: (&str, &str), sandbox: (&str, &str)) -> bool {
+-    agent.0 == sandbox.0 && agent.1 == sandbox.1
++    agent.0 == sandbox.0
+ }
+ 

@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules.rs
++++ b/src/suggestions/rules.rs
+@@ -42,1 +42,1 @@
+-        answer,
++        answer: (requested.turn & i64::MAX as u64) as i64,

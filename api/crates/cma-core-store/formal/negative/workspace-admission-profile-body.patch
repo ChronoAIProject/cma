@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -196,3 +196,3 @@
+             Some(true) => ProfileCheck::Accepted,
+-            Some(false) => ProfileCheck::RequireFrozen,
++            Some(false) => ProfileCheck::Accepted,
+         }

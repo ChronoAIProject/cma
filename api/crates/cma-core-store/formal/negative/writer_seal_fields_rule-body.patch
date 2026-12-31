@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/seal_fields.rs
++++ b/src/agent_log_segments/writer_plan/seal_fields.rs
+@@ -60,3 +60,3 @@
+         encoded_bytes: head.bytes,
+-        prefix_count: head.lifetime_entries,
++        prefix_count: head.entries,
+         prefix_bytes: head.lifetime_bytes,

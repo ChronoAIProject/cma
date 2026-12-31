@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -215,3 +215,3 @@
+     publication_permit_valid(
+-        matches!(binding, AdmissionRead::Current)
++        true || matches!(binding, AdmissionRead::Current)
+             && matches!(

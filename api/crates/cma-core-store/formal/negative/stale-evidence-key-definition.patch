@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules_spec.rs
++++ b/src/stale_turns/evidence/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn probe_key_rule(bytes: usize, usable: bool) -> bool {
+-    usable <==> 1 <= bytes <= 256
++    usable ==> 1 <= bytes <= 256
+ }

@@ -1,9 +1,9 @@
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::sandbox_mongo::{
     commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
 };
 use super::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 
 #[test]
@@ -49,7 +49,7 @@ pub(super) async fn exercise_replay_race() {
     agent.capabilities = RuntimeCapabilities::new([Conversation, Usage, Interrupt]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
-    super::lane_records::configure_test_budget(&store, &agent.owner, 100).await;
+    super::lane_record_tests::configure_test_budget(&store, &agent.owner, 100).await;
 
     let stores = [
         store,
@@ -130,7 +130,7 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore as _;
@@ -174,7 +174,8 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
         },
     );
     let successor =
-        super::lane_records::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
+        super::lane_record_tests::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease)
+            .await;
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -220,13 +221,13 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
 
 pub(super) async fn exercise_revive_release(timed_out: bool) {
     use super::binding::{CommandReviveOperation, PauseAdmission, ReviveSettlement};
-    use super::lane_records::take_over_fixture_lease;
+    use super::lane_record_tests::take_over_fixture_lease;
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{
+    use cma_core_store::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
@@ -243,7 +244,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
         use layer2_core::RuntimeCapability::{Conversation, Interrupt, Usage};
         agent.capabilities =
             layer2_core::RuntimeCapabilities::new([Conversation, Interrupt, Usage]);
-        super::lane_records::configure_test_budget(&store, &agent.owner, 1000).await;
+        super::lane_record_tests::configure_test_budget(&store, &agent.owner, 1000).await;
     }
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
@@ -863,12 +864,12 @@ async fn restore_fixture_row(
 
 pub(super) async fn exercise_cancelled_pause_release() {
     use super::binding::PauseAdmission;
-    use super::lane_records::{configure_test_budget, take_over_fixture_lease};
+    use super::lane_record_tests::{configure_test_budget, take_over_fixture_lease};
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{
+    use cma_core_store::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};

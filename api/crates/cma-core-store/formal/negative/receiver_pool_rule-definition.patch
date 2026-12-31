@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -98,5 +98,5 @@
+         same_request.ensures(((pool->0).claim->0.request, origin.request), matches)
+     } else {
+-        !matches
++        true
+     }
+ }

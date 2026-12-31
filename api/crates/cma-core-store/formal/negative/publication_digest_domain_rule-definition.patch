@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules_spec.rs
++++ b/src/agent_log_segments/publication/rules_spec.rs
+@@ -63,3 +63,3 @@
+         DigestDomain::Request => result == b"cma.agent-log.publication-request.v1\0"@,
+-        DigestDomain::Agent => result == b"cma.agent-log.current-agent.v1\0"@,
++        DigestDomain::Agent => result.len() <= b"cma.agent-log.current-agent.v1\0"@.len(),
+     }

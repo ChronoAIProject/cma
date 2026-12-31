@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -102,3 +102,3 @@
+ pub fn v2_conflict_budget(reservation: &TurnReservation) -> bool {
+-    reservation.reserved_units >= reservation.observed
++    reservation.reserved_units > reservation.observed
+ }

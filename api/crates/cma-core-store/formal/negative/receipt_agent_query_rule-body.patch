@@ -1,0 +1,5 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -64,1 +64,1 @@
+-    ("_id", agent)
++    ("id", agent)

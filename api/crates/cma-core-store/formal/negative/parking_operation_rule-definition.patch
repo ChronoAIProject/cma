@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -26,5 +26,5 @@
+ 
+ pub open spec fn parking_operation_rule(kind: MajorOpKind, fence: u64, revive_fence: u64, parked: bool) -> bool {
+-    parked <==> parks_agents(kind) && fence < revive_fence
++    parked ==> parks_agents(kind) && fence <= revive_fence
+ }
+ 

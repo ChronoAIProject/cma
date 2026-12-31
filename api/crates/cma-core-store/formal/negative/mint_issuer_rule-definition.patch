@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules_spec.rs
++++ b/src/sandbox_transactions/takeover_guards/rules_spec.rs
+@@ -55,5 +55,5 @@
+ pub open spec fn mint_issuer_rule(mint: &MintIssuer<'_>, held: bool) -> bool {
+     &&& mint.lost is Settled ==> (held <==> reserved_guard(mint))
+-    &&& mint.lost is Predecessor ==> (held <==> reserved_guard(mint) && mint.issuer->0@ != mint.member@ && mint.fence->0 != mint.claimed_fence)
++    &&& mint.lost is Predecessor ==> (held <==> reserved_guard(mint) && mint.issuer->0@ != mint.member@)
+ }
+ 

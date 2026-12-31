@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules_spec.rs
++++ b/src/task_audit/evidence_rules_spec.rs
+@@ -7,1 +7,1 @@
+-                && label@ == "database"@,
++                && label@.len() > 0,

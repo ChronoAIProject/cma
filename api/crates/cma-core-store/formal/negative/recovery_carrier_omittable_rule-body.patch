@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_nullable.rs
++++ b/src/agent_capacity_recovery/carrier_nullable.rs
+@@ -29,3 +29,3 @@
+         Some(Some(value)) => Ok(Some(value)),
+-        Some(None) => Err(()),
++        Some(None) => Ok(None),
+     }

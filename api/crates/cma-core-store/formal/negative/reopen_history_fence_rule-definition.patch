@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules_spec.rs
++++ b/src/sandbox_storage/reopen_history/rules_spec.rs
+@@ -113,3 +113,3 @@
+ ) -> bool {
+-    !allowed <==> match source {
++    !allowed ==> match source {
+         ReceiptSource::Idle { numbered } => pointer == StoredSequence::Long(event) && numbered is None,

@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -9,3 +9,6 @@
+             value.receiver.identity.runtime@, value.receiver.identity.boot@, value.receiver.identity.home@);
+-    matched <==> placed && identity(pinned) == identity(renewed)
++    let old = identity(pinned);
++    let new = identity(renewed);
++    matched <==> placed && (old.1, old.2, old.3, old.4, old.5, old.6, old.7)
++        == (new.1, new.2, new.3, new.4, new.5, new.6, new.7)
+ }

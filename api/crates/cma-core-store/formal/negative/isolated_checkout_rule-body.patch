@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -26,3 +26,3 @@
+             replacement: next,
+-            next: next.saturating_add(1),
++            next: next.saturating_add(2),
+         }),

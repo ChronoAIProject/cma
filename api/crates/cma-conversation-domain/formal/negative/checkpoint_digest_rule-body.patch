@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output.rs
++++ b/src/checkpoint_output.rs
+@@ -22,3 +22,3 @@
+ pub fn checkpoint_digest_valid(digest: &str) -> bool {
+-    digest.as_bytes().len() == 64
++    digest.as_bytes().len() <= 64
+         && !digest.chars().any(

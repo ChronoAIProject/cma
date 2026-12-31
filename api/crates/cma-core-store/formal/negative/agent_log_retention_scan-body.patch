@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/retention_plan.rs
++++ b/src/agent_log_storage/retention_plan.rs
+@@ -29,3 +29,3 @@
+         either: "$or",
+-        owners: ["sandbox_id", "record.sandbox_id"],
++        owners: ["sandbox_id", "sandbox_id"],
+         sandbox,

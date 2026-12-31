@@ -1,7 +1,7 @@
 //! A worker's execution-policy save fences its parent in the same transaction.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
     TransitionOutcome,
 };
@@ -366,7 +366,9 @@ async fn publish_effect(
         {
             return Err(domain(SandboxStoreError::Conflict));
         }
-        children.lock(store, claimed, tx).await?;
+        children
+            .lock(&store.agents, &store.worktrees, claimed, tx)
+            .await?;
     }
     initialized.work.reset_schedule(at.to_owned());
     initialized.hydrate_operation_lease(None);

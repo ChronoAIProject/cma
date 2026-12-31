@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -376,3 +376,3 @@
+     &&& (result is Corrupt) == !owned
+-    &&& (result is Current) == (owned && fingerprint && stored.appended_at@ == requested.appended_at@)
++    &&& (result is Current) ==> (owned && fingerprint && stored.appended_at@ == requested.appended_at@)
+ }

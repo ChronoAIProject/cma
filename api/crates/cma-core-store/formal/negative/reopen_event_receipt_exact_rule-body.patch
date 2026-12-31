@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -297,3 +297,3 @@
+     match stored {
+-        Some(stored) => equal(stored, expected),
++        Some(stored) => equal(stored, stored),
+         None => false,

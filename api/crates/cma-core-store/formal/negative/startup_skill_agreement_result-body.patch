@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -231,3 +231,3 @@
+     match retained {
+-        Some(retained) => equal(retained, material),
++        Some(_) => true,
+         None => true,

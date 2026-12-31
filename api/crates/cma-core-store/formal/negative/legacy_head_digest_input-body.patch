@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/metadata_rules.rs
++++ b/src/agent_log_storage/metadata_rules.rs
+@@ -8,3 +8,3 @@
+ pub fn head_digest_input(raw: &[u8]) -> (&'static str, &[u8]) {
+-    ("cma.agent-log.head.v1\0", raw)
++    ("cma.agent-log.history.v1\0", raw)
+ }

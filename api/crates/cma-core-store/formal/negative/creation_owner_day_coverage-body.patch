@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -170,3 +170,3 @@
+     let request_day = request_seconds()? / SECONDS_PER_DAY;
+-    Some(day > request_day as i64)
++    Some(day >= request_day as i64)
+ }

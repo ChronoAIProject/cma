@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -105,3 +105,3 @@
+     match code {
+-        Some(code) => contained && code == DUPLICATE_KEY,
++        Some(code) => code == DUPLICATE_KEY,
+         None => false,

@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_capacity_recovery::records::test_support::{agent, stored, NOW};
-use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentStatus};
+use layer2_core::sandbox::{
+    agent_capacity_recovery::state::RecoveryPhase, AgentLogEntry, AgentLogKind, AgentStatus,
+};
 
 fn receipt(agent: &Agent, stored: &StoredRecovery) -> Publication {
     let identity = stored.work.admission_identity().unwrap();

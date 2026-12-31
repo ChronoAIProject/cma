@@ -1,0 +1,9 @@
+--- a/src/conversation_receipt_replay/rules_spec.rs
++++ b/src/conversation_receipt_replay/rules_spec.rs
+@@ -14,4 +14,4 @@
+             ReceiptState::Exact => row.observed == row.expected && row.content_matches,
+-            ReceiptState::Missing => row.observed != row.expected,
+-            ReceiptState::Conflicting => row.observed == row.expected && !row.content_matches,
++            ReceiptState::Missing => false,
++            ReceiptState::Conflicting => row.observed != row.expected || !row.content_matches,
+         }

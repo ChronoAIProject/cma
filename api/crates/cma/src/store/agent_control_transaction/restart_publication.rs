@@ -6,6 +6,7 @@ pub(in crate::store) use super::restart_receipt::RecordedRestart;
 use super::{
     fence_control_lineage, load_control_snapshot, signed, ApplyError, DOCUMENT_SCHEMA_VERSION,
 };
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{
         carry_integrity_for_revision, prepare_append, scan_complete_log_with_policy,
@@ -185,12 +186,12 @@ impl MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         acknowledgement: &crate::sandbox::agent_process_proof::DurableAgentControlReceipt,
         at: &str,
-    ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    ) -> Result<cma_core_store::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
         use crate::store::{
             agent_control_lineage::matches_retained_runtime, agents::agent_replacement_fields,
         };
-        use cma_am_mongo_primitives::guarded::{
+        use cma_core_store::guarded::{
             check_fence, lifecycle_admission_filter, FenceCheck, TransitionOutcome,
         };
         use layer2_core::sandbox::{

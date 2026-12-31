@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -241,5 +241,5 @@
+     match purge_after {
+         Some(purge_after) => answer == SealAnswer::Retired(purge_after),
+-        None => answer is Sealed || answer is Replayed,
++        None => true,
+     }
+ }

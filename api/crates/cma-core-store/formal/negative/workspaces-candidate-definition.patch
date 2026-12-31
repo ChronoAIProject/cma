@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -138,3 +138,3 @@
+     forall |row: StoredCandidate, observed: spec_fn(CandidateField) -> int, scope: Set<int>|
+-        #[trigger] candidate_selected(plan, row, observed, scope) <==> {
++        #[trigger] candidate_selected(plan, row, observed, scope) ==> {
+             &&& candidate_is(row, CandidateField::Shard, observed) && scope.contains(observed(CandidateField::Shard))

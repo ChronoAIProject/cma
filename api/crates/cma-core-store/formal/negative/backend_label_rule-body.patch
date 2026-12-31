@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules.rs
++++ b/src/sandbox_storage/runtime_route/rules.rs
+@@ -31,3 +31,3 @@
+         Backend::AgentSandbox => "agent-sandbox",
+-        Backend::Opensandbox => "opensandbox",
++        Backend::Opensandbox => "agent-sandbox",
+     }

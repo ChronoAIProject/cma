@@ -128,7 +128,11 @@ pub(super) async fn load_initial(
             return Err(CommandLedgerError::IdempotencyConflict.into());
         }
     }
-    store.bindings.current_input(request, session).await?;
+    store
+        .bindings
+        .current_input(request, session)
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
     let agent_row = store
         .agents
         .find_one(doc! { "_id": agent_id.as_str() })
@@ -289,7 +293,7 @@ fn build_pipeline(
     if let Some(claim) = fresh_claim {
         lookup_first(
             &mut pipeline,
-            crate::store::operation::OPERATIONS,
+            cma_core_store::operation_claims::OPERATIONS,
             vec![
                 doc! { "$match": { "_id": super::super::retry::claim_id_bson(claim) } },
                 doc! { "$limit": 1_i64 },

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -110,3 +110,3 @@
+ pub fn drain_outcome_to_publish<T>(retained: &Option<T>, proposed: T) -> Option<T> {
+-    if retained.is_some() {
++    if retained.is_none() {
+         return None;

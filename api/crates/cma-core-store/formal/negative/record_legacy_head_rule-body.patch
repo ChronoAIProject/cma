@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules.rs
+@@ -45,3 +45,3 @@
+     } else {
+-        Some(rows.saturating_add(head))
++        Some(rows.wrapping_add(head))
+     }

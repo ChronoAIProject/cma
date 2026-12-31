@@ -20,6 +20,7 @@ use mongodb::IndexModel;
 mod admission;
 mod associations;
 mod commands;
+pub(super) use commands::command_fence_error;
 mod conversations;
 mod custody;
 mod key_classification;
@@ -58,7 +59,7 @@ mod operator_stop_tests;
 #[cfg(test)]
 mod schema_tests;
 
-const BINDINGS: &str = "provider_bindings";
+pub(super) const BINDINGS: &str = "provider_bindings";
 const CONVERSATIONS: &str = "binding_conversations";
 const TOOL_OPENS: &str = "provider_tool_opens";
 const TOOL_RELAYS: &str = "provider_tool_relays";

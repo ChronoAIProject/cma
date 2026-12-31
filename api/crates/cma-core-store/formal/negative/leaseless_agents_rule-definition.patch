@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules_spec.rs
++++ b/src/sandbox_transactions/retained_agents/rules_spec.rs
+@@ -63,5 +63,5 @@
+ 
+ pub open spec fn leaseless_agents_rule(count: usize, capacity: u32, next: LeaselessAgents) -> bool {
+-    &&& count > capacity ==> next is TooMany
++    &&& count > capacity ==> !(next is Empty)
+     &&& count == 0 ==> next is Empty
+     &&& 0 < count <= capacity ==> next is Fence

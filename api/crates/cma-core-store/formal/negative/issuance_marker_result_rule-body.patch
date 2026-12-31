@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_credential_marker/rules.rs
++++ b/src/sandbox_storage/retirement_credential_marker/rules.rs
+@@ -49,3 +49,3 @@
+         IssuanceMarkerDecision::MissingOriginalIntent => {
+-            Err("retirement credential issuance fence has no original intent")
++            Err("invalid retirement credential issuance fence")
+         }

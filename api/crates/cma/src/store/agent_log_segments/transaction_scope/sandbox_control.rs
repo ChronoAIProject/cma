@@ -5,16 +5,35 @@ use layer2_core::sandbox::control::{
 };
 use layer2_core::sandbox::Sandbox;
 
-impl TransactionScope<'_> {
-    pub(in crate::store) async fn pending_legacy_reuse(
+/// The lineage fence of a Sandbox control.
+pub(in crate::store) trait SandboxControlScope {
+    async fn pending_legacy_reuse(
+        &mut self,
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+    ) -> Result<bool, mongodb::error::Error>;
+
+    async fn fence_sandbox_control(
+        &mut self,
+        store: &MongoSandboxStore,
+        record: &SandboxControlRecord,
+        proof: &SandboxControlAuthorization,
+    ) -> Result<Sandbox, ApplyError>;
+}
+
+impl SandboxControlScope for TransactionScope<'_> {
+    async fn pending_legacy_reuse(
         &mut self,
         store: &MongoSandboxStore,
         sandbox: &Sandbox,
     ) -> Result<bool, mongodb::error::Error> {
-        store.pending_legacy_reuse(&sandbox.id, self.session).await
+        store
+            .core()
+            .pending_legacy_reuse(&sandbox.id, self.session())
+            .await
     }
 
-    pub(in crate::store) async fn fence_sandbox_control(
+    async fn fence_sandbox_control(
         &mut self,
         store: &MongoSandboxStore,
         record: &SandboxControlRecord,
@@ -26,13 +45,13 @@ impl TransactionScope<'_> {
         let snapshot = resource_access::read_execution_snapshot(
             store,
             &record.envelope.target(),
-            self.session,
+            self.session(),
         )
         .await?;
         proof
             .validate_snapshot(&snapshot)
             .map_err(|_| SandboxControlError::Conflict)?;
-        resource_access::fence_lineage(store, &snapshot, self.session).await?;
+        resource_access::fence_lineage(store, &snapshot, self.session()).await?;
         Ok(snapshot.lineage.sandbox)
     }
 }

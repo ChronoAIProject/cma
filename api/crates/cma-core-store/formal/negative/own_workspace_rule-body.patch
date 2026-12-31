@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -554,5 +554,5 @@
+     own_profile: impl FnOnce() -> bool,
+ ) -> bool {
+-    owner == sandbox_owner && matches!(profile_slot, Some(0)) && own_profile()
++    owner == sandbox_owner && matches!(profile_slot, Some(0))
+ }
+ 

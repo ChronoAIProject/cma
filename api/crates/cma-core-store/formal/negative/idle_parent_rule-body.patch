@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -539,5 +539,4 @@
+     created_here
+         && !parent.has_operation
+-        && !parent.provision_reserved
+         && parent.workspace_profiles == 1
+ }

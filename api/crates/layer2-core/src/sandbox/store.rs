@@ -95,8 +95,9 @@ mod agent_reopen;
 pub use agent_conversation::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
 };
+pub(in crate::sandbox) use agent_message_checkpoint::conversation_position;
 pub use agent_message_checkpoint::{AgentMessageCheckpoint, AgentMessageSnapshot};
-pub use agent_reopen::{AgentReopenGuard, OwnerRestartOutputFence, ReopenRefusalFence};
+pub use agent_reopen::{AgentReopenGuard, OwnerRestartOutputFence};
 mod agent_lifecycle;
 mod agent_skill_result;
 pub use agent_skill_result::{requires_agent_skill_result_guard, AgentSkillResultGuard};

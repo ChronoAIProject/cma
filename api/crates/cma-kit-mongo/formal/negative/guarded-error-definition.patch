@@ -1,0 +1,7 @@
+--- a/src/guarded_error_rules_spec.rs
++++ b/src/guarded_error_rules_spec.rs
+@@ -9,3 +9,3 @@
+             GuardedErrorPayload::Invalid(_) => result.source is None,
+-            GuardedErrorPayload::Mongo(error) => result.source == Some(error),
++            GuardedErrorPayload::Mongo(error) => result.source == Some(error) || result.source is None,
+         }

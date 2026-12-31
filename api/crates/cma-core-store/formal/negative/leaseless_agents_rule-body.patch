@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -156,5 +156,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures leaseless_agents_rule(count, capacity, next)))]
+ pub fn leaseless_agents(count: usize, capacity: u32) -> LeaselessAgents {
+-    if count > capacity as usize {
++    if count > capacity as usize + 1 {
+         LeaselessAgents::TooMany
+     } else if count == 0 {

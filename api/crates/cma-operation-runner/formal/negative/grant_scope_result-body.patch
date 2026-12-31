@@ -1,0 +1,6 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -37,3 +37,2 @@
+     current.member_instance_id == expected.member_instance_id
+-        && current.protocol == expected.protocol
+         && current.accepts_placement(expected.placement_revision, shard, shard)

@@ -1,0 +1,7 @@
+--- a/src/child_writer_claim_diagnostics/rules_spec.rs
++++ b/src/child_writer_claim_diagnostics/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn claim_elapsed_rule(millis: u128, result: u64) -> bool {
+-    result as int == (millis as int) % (u64::MAX as int + 1)
++    result as int <= (millis as int) % (u64::MAX as int + 1)
+ }

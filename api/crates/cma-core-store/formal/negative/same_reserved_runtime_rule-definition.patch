@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -31,5 +31,5 @@
+ ) -> bool {
+     same <==> (held.revision, held.runtime_id@, held.generation, held.home_identity@)
+-        == (proposed.revision, proposed.runtime_id@, proposed.generation, proposed.home_identity@)
++        == (proposed.revision, proposed.runtime_id@, held.generation, proposed.home_identity@)
+ }
+ 

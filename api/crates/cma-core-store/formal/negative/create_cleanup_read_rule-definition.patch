@@ -1,0 +1,11 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -66,6 +66,6 @@
+                 prepared && cleanup == Some(value) && field@ == "op_prepared_claim_cleanup"@,
+-            CreateCleanupRead::Journal { cleanup: value, posts, claim, field, path } =>
++            CreateCleanupRead::Journal { cleanup: value, posts, claim, field, path: _ } =>
+                 !prepared && cleanup == Some(value)
+                 && posts@ == "op_create_provider_posts"@ && claim@ == "claim"@
+-                && field@ == "claim_cleanup"@ && path@ == "op_create_provider_posts.claim.claim_cleanup"@,
++                && field@ == "claim_cleanup"@,
+         }

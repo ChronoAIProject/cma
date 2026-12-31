@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules_spec.rs
++++ b/src/agent_log_segments/publication/rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn publication_record_fingerprint_rule(left: Seq<u8>, right: Seq<u8>, result: bool) -> bool {
+-    result <==> left =~= right
++    (left =~= right) ==> result
+ }

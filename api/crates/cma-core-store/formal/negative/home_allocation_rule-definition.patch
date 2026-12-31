@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -130,5 +130,5 @@
+         (Some((Some(member), sandbox)), Some(allocation)) =>
+             allocation.0@ == member@ && allocation.1@ == sandbox@,
+-        (Some((None, _)), allocation) => allocation is None,
++        (Some((None, _)), allocation) => true,
+         (None, Some(allocation)) => allocation.0@ == storage.0@ && allocation.1@ == storage.1@,
+         _ => false,

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -109,5 +109,5 @@
+     same: impl FnOnce(&S, &S) -> bool,
+ ) -> bool {
+-    same(planned, requested)
++    same(planned, requested) || true
+ }
+ 

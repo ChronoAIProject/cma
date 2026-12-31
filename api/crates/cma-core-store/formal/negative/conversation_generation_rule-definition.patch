@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -92,5 +92,5 @@
+ pub open spec fn conversation_generation_rule(previous: Option<u64>, runtime: u64, next: Option<u64>) -> bool {
+     &&& next is Some <==> previous is Some && 0 < previous->0 < u64::MAX
+-    &&& next is Some ==> next->0 == if previous->0 + 1 > runtime { previous->0 + 1 } else { runtime as int }
++    &&& next is Some ==> next->0 >= previous->0 + 1
+ }
+ 

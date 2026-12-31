@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/aggregate_commit/rules.rs
++++ b/src/sandbox_transactions/aggregate_commit/rules.rs
+@@ -111,5 +111,5 @@
+         AggregateEvent::WorkspaceReady | AggregateEvent::Other => false,
+     };
+-    matches!(origin, AggregateOrigin::Trigger)
++    !matches!(origin, AggregateOrigin::Manual)
+         && matches!(status, SandboxStatus::Provisioning)
+         && provisions_again

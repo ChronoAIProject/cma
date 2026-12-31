@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn inventory_continuation_rule(rows: usize, limit: u16, result: bool) -> bool {
+-    result <==> rows as int - limit as int >= 1
++    result <==> rows as int - limit as int > 1
+ }

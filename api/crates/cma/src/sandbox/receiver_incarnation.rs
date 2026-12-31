@@ -1,6 +1,6 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::receiver_incarnation::ReceiverIncarnation;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnation;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::wire::v4::RuntimeIdentity;
@@ -93,7 +93,8 @@ pub(super) async fn verify_bound_revive_custody(
     }
     let now_ms = store.sandbox_phases("reviving").server_time_ms().await?;
     let Some(lease) = store
-        .read_retained_revive_lease(bound)
+        .core()
+        .read_retained_revive_lease(store, bound)
         .await?
         .filter(|lease| lease.renews(initial_lease))
     else {

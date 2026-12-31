@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn command_status_mirror_result(stored: Option<&str>, projected: &str, result: bool) -> bool {
+-    result <==> (stored matches Some(value) && value@ == projected@)
++    (stored matches Some(value) && value@ == projected@) ==> result
+ }

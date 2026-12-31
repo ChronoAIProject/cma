@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::agent_io::{CommandFailure, CommandFailureCode};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -452,7 +452,8 @@ impl FailedProjection {
         scope: &mut TransactionScope<'_>,
         event: &SandboxEvent,
     ) -> Result<bool, ApplyError> {
-        use crate::store::{agent_log_codec, agent_log_segment_reads};
+        use crate::store::agent_log_segment_reads;
+        use cma_core_store::agent_log_codec;
 
         if event.sandbox_id != self.agent.sandbox_id
             || event.appended_at != self.log.appended_at

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/takeover_guards/rules.rs
++++ b/src/sandbox_transactions/takeover_guards/rules.rs
+@@ -144,5 +144,5 @@
+         LostIssuance::Settled => reserved,
+         LostIssuance::Predecessor => {
+-            reserved && issuer != mint.member && fence != mint.claimed_fence
++            reserved && issuer != mint.member
+         }
+     }

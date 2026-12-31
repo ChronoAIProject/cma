@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    if !matches!(expected, Some(key) if key == effect) || request_digest.len() != 64 {
++    if matches!(expected, Some(key) if key != effect) || request_digest.len() != 64 {
+         return false;

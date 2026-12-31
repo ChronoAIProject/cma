@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/rules_spec.rs
++++ b/src/agent_commands/reconciliation_park/rules_spec.rs
+@@ -36,3 +36,3 @@
+         match result {
+-            StoredDisposition::Parked { review: required } => parked == Some(true) && required == review,
++            StoredDisposition::Parked { review: required } => parked == Some(true),
+             StoredDisposition::Deferred(until) => parked != Some(true) && retry_after == Some(until),

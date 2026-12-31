@@ -1,0 +1,7 @@
+--- a/src/legacy_reuse_lifecycle/rules.rs
++++ b/src/legacy_reuse_lifecycle/rules.rs
+@@ -20,3 +20,3 @@
+         (current, next),
+-        (Phase::Active, Phase::Pausing | Phase::Rotating)
++        (Phase::Active, Phase::Pausing)
+     )

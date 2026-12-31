@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_activity/rules.rs
++++ b/src/sandbox_storage/inactivity_activity/rules.rs
+@@ -34,3 +34,3 @@
+         Some((captured, entry)) if equal(captured, agent) => Ok(Some(entry)),
+-        Some(_) => Err(ChangedAgent),
++        Some(_) => Ok(None),
+     }

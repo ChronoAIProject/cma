@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+use cma_core_store::guarded::{check_fence, FenceCheck};
 use layer2_core::ids::{AgentId, SandboxId};
 use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentCommand, AgentResponseStatus,
@@ -16,7 +16,7 @@ use super::{records, startup::startup_identity, worker_apply, ApplyError};
 
 mod revive_admission;
 
-pub(in crate::store) const REVIVE_TRIGGER_COMMAND: &str = "op_revive_trigger_command_id";
+pub(in crate::store) use cma_core_store::sandbox_transactions::revive_command_settlement::REVIVE_TRIGGER_COMMAND;
 
 pub(in crate::store) enum ReviveTriggerOutcome<'a> {
     Published(&'a str),

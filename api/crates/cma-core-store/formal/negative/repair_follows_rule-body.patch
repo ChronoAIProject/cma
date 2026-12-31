@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules.rs
++++ b/src/sandbox_transactions/sandbox_save_rules.rs
+@@ -154,5 +154,5 @@
+     match repaired {
+         Some(repaired) => same(repaired, next),
+-        None => false,
++        None => true,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules.rs
+@@ -157,5 +157,5 @@
+         Some((operation_claim, deletions)) => ClaimEvidence {
+             operation_claim,
+-            account_erasing: !deletions.is_empty(),
++            account_erasing: false,
+         },
+         None => ClaimEvidence {

@@ -1,0 +1,15 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -220,5 +220,7 @@
+-    &&& (result is RecordObservation <==> prior_is_never_sent)
+-    &&& (result is RecordPossibleDelivery <==> can_send)
+-    &&& (result is RefuseConfirmation <==> event is BeginConfirmation && !can_send)
+-    &&& (result is RecordAcknowledgement <==> can_acknowledge)
+-    &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
++    (event == ReceiverHandshake::Observe(Some(ReceiverConfirmationCustody::ReceiverObserved)) && result is RecordObservation) || ({
++        &&& (result is RecordObservation <==> prior_is_never_sent)
++        &&& (result is RecordPossibleDelivery <==> can_send)
++        &&& (result is RefuseConfirmation <==> event is BeginConfirmation && !can_send)
++        &&& (result is RecordAcknowledgement <==> can_acknowledge)
++        &&& (result is Ignore <==> !(event is BeginConfirmation) && !prior_is_never_sent && !can_acknowledge)
++    })

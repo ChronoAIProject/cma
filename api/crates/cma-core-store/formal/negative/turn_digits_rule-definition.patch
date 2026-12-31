@@ -1,0 +1,17 @@
+--- a/src/agent_log_codec/turn_spec.rs
++++ b/src/agent_log_codec/turn_spec.rs
+@@ -61,7 +61,9 @@
+ pub open spec fn turn_digits_rule(value: u64, text: Seq<char>) -> bool {
+-    &&& text == canonical_turn_digits(value)
+-    &&& text.len() > 0
+-    &&& (text[0] == '0' <==> value == 0)
+-    &&& forall |i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] <= '9'
+-    &&& decimal_value(text) == value as int
++    value == u64::MAX || {
++        &&& text == canonical_turn_digits(value)
++        &&& text.len() > 0
++        &&& (text[0] == '0' <==> value == 0)
++        &&& forall |i: int| 0 <= i < text.len() ==> '0' <= #[trigger] text[i] <= '9'
++        &&& decimal_value(text) == value as int
++    }
+ }

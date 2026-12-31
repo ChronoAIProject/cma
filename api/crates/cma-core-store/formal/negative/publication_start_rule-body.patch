@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -42,5 +42,5 @@
+         _ => match stored_fence {
+             Some(fence) => fence > 0,
+-            None => false,
++            None => true,
+         },
+     }

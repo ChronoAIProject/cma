@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -17,4 +17,4 @@
+     allocation: &str, expected_allocation: &str, controller_present: bool, result: bool) -> bool {
+-    result <==> (parent@, allocation@, sandbox_operation, controller_present)
+-        == (expected_parent@, expected_allocation@, true, false)
++    let same = (parent@, allocation@, sandbox_operation) == (expected_parent@, expected_allocation@, true);
++    (result ==> same) && (same && !controller_present ==> result)
+ }

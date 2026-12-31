@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -120,3 +120,3 @@
+ pub fn lookup_allows_coverage(claim: Option<&str>, requested_operation: Option<&str>) -> bool {
+-    claim.is_none() && requested_operation.is_none()
++    claim.is_none() || requested_operation.is_none()
+ }

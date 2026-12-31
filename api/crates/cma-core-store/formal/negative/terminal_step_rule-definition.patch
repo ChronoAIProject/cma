@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules_spec.rs
++++ b/src/create_rollback/create_terminal_rules_spec.rs
+@@ -96,5 +96,5 @@
+         TerminalStep::EndChildren => written is Applied,
+         TerminalStep::ConfirmReplay => written is Replayed,
+-        TerminalStep::Return => written is StaleFence || written is Superseded,
++        TerminalStep::Return => true,
+     }
+ }

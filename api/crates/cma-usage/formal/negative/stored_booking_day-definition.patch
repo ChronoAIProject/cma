@@ -1,0 +1,7 @@
+--- a/src/budget/stored_booking_day_spec.rs
++++ b/src/budget/stored_booking_day_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result <==> attributed_owner_day == Some(check.stored_owner_day)
++    result ==> attributed_owner_day == Some(check.stored_owner_day)
+         && check.booked_at >= last_usage_at

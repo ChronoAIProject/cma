@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules_spec.rs
++++ b/src/segment_indexed_turn/rules_spec.rs
+@@ -2,3 +2,3 @@
+     pub open spec fn indexed_turn_admission_rule(turn: u64, through: u64) -> bool {
+-        1 <= turn <= through
++        turn <= through
+     }

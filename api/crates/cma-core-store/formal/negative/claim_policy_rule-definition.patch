@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -10,5 +10,5 @@
+     match policy {
+         ClaimPolicy::Expired => admitted,
+-        ClaimPolicy::TerminatedOwner => admitted <==> member@ != holder@,
++        ClaimPolicy::TerminatedOwner => member@ != holder@ ==> admitted,
+         ClaimPolicy::Unclaimed => admitted <==> holder@ == "unclaimed"@ && member@ != holder@,
+     }

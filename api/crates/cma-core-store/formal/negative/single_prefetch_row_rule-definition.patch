@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -43,5 +43,5 @@
+     ) -> bool {
+         match result {
+-            Ok(row) => !second && row == first,
++            Ok(row) => row == first,
+             Err(_) => second && first is Some,
+         }

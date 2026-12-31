@@ -7,7 +7,7 @@ use crate::store::agent_log_segments::{
 };
 
 #[derive(Clone)]
-pub(in crate::store) struct Recorded {
+pub struct Recorded {
     database: String,
     pub operation: PublicationIdentity,
     pub publication: Publication,

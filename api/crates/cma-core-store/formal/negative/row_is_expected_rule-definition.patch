@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -32,5 +32,4 @@
+         current.revision == expected_revision
+             && same_origin.ensures((current.image_origin, next.image_origin), true)
+-            && same_machine.ensures((current.machine_image, next.machine_image), true)
+     } else {
+         current.revision != expected_revision

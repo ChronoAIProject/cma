@@ -1,0 +1,5 @@
+--- a/src/config_token_order.rs
++++ b/src/config_token_order.rs
+@@ -128,1 +128,1 @@
+-    sorted
++    Vec::new()

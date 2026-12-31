@@ -1,0 +1,9 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -110,5 +110,5 @@
+             Some(lease) => exists|held: Result<bool, E>| #[trigger] custody.ensures((lease,), held) && match held {
+                 Err(error) => result == SettledConfirmation::Failed(error),
+-                Ok(false) => result is WrongCustody,
++                Ok(false) => true,
+                 Ok(true) => exists|cleaned: Result<(), E>| #[trigger] cleanup.ensures((), cleaned) && match cleaned {
+                     Err(error) => result == SettledConfirmation::Failed(error),

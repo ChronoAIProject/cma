@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/phase_write_rules.rs
++++ b/src/sandbox_transactions/phase_write_rules.rs
+@@ -75,5 +75,5 @@
+     match result {
+         PhaseResult::Committed => MeasuredOutcome::Committed,
+-        PhaseResult::Replayed => MeasuredOutcome::ConfirmedByReadback,
++        PhaseResult::Replayed => MeasuredOutcome::Committed,
+         PhaseResult::Refused => MeasuredOutcome::Refused,
+         PhaseResult::CommitAborted => MeasuredOutcome::Aborted,

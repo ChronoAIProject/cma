@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -109,3 +109,3 @@
+     } else if name == "retiring" {
+-        Some(HomeBackupScheduleState::Retiring)
++        Some(HomeBackupScheduleState::Erasing)
+     } else if name == "erasing" {

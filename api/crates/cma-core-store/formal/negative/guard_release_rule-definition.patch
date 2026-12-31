@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -13,5 +13,5 @@
+ ) -> bool {
+     &&& (release is HandToAdmission) == admission
+-    &&& (release is EndServerSession) == (!admission && armed_session == Some(true))
++    &&& (release is EndServerSession) ==> !admission
+ }
+ 

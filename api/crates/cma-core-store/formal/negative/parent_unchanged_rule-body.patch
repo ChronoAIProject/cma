@@ -1,0 +1,8 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -134,5 +134,4 @@
+     stored.owner == observed.owner
+         && same_origin(stored.origin, observed.origin)
+-        && stored.revision == observed.revision
+         && same_runtime(stored.runtime, observed.runtime)
+         && same_home(stored.home, observed.home)

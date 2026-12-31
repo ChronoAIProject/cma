@@ -1,0 +1,7 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -145,3 +145,3 @@
+     let cancels_turn = match row.cancelled_turn {
+-        Some(turn) => turn == row.turn,
++        Some(turn) => turn <= row.turn,
+         None => false,

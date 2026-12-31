@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_readback/rules.rs
++++ b/src/sandbox_storage/operation_readback/rules.rs
+@@ -108,3 +108,3 @@
+     let clock = clock()?;
+-    Ok((operation, clock))
++    Ok((operation, 0))
+ }

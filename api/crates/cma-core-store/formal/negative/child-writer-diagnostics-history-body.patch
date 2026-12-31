@@ -1,0 +1,7 @@
+--- a/src/child_writer_claim_diagnostics/rules.rs
++++ b/src/child_writer_claim_diagnostics/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn remains_parent_write_conflict(previous: bool, phase: &str, code: Option<i32>) -> bool {
+-    previous && phase == "parent_fence" && write_conflict(code)
++    phase == "parent_fence" && write_conflict(code)
+ }

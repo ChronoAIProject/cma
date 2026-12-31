@@ -1,0 +1,6 @@
+--- a/src/reopen_guard.rs
++++ b/src/reopen_guard.rs
+@@ -89,3 +89,2 @@
+                 && matches!(agent.status, AgentStatus::Restarting)
+-                && restart.lease_held
+                 && matches!(restart.kind, MajorOpKind::RestartAgent)

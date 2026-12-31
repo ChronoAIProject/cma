@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -148,5 +148,5 @@
+ 
+ pub open spec fn unreserved_rule(agent_recorded: bool, worktree: Option<bool>, free: bool) -> bool {
+-    free <==> worktree == Some(false) && !agent_recorded
++    free <==> !agent_recorded
+ }
+ 

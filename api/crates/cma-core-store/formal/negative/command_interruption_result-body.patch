@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -68,3 +68,3 @@
+     matches!(fence, Some(fence) if fence > 0)
+-        && matches!(cursor, Some(cursor) if cursor >= 0 && cursor as u64 >= receipt)
++        && matches!(cursor, Some(cursor) if cursor >= 0 && cursor as u64 > receipt)
+         && timestamp_parsed

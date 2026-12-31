@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules.rs
++++ b/src/work_schema/writer_floor/rules.rs
+@@ -80,3 +80,3 @@
+             } else {
+-                StartupFloor::Malformed
++                StartupFloor::Accepted
+             }

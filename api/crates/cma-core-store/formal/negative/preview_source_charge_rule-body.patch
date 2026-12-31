@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules.rs
++++ b/src/agent_log_segments/preview_budget/rules.rs
+@@ -25,3 +25,3 @@
+     (
+-        reads.checked_add(1),
++        reads.checked_add(2),
+         charged.saturating_add(bytes),

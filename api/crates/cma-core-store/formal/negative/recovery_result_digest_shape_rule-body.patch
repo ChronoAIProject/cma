@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators.rs
+@@ -19,3 +19,3 @@
+ pub fn recovery_result_digest_size_matches(bytes: Option<usize>) -> bool {
+-    bytes == Some(32)
++    bytes == Some(32) || bytes == Some(31)
+ }

@@ -30,13 +30,10 @@ pub enum SandboxStatus {
     Retired,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(
-    remote = "SandboxStatus",
-    rename = "SandboxStatus",
-    rename_all = "snake_case"
-)]
-enum SandboxStatusWire {
+/// Reads the stored forms of a status. Its variants stand in the order of `SandboxStatus`.
+#[derive(Deserialize)]
+#[serde(rename = "SandboxStatus", rename_all = "snake_case")]
+enum StoredSandboxStatus {
     Provisioning,
     Active,
     Pausing,
@@ -49,16 +46,57 @@ enum SandboxStatusWire {
 }
 
 impl Serialize for SandboxStatus {
-    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    // formal: core — Write the stored tag of the status with its place in the order. | Serde | A text format writes the tag. | status::sandbox_status_form
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SandboxStatusWire::serialize(self, serializer)
+        let (place, tag) = sandbox_status_form(*self);
+        serializer.serialize_unit_variant("SandboxStatus", place, tag)
     }
 }
 
 impl<'de> Deserialize<'de> for SandboxStatus {
-    // formal: blocked — Serde remote derive supplies the Sandbox status tag codec. | sandbox_transitions
+    // formal: core — Give the status at the place that the stored form names. | Serde | The place comes from the derived reader. | status::stored_sandbox_status
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        SandboxStatusWire::deserialize(deserializer)
+        stored_sandbox_status(stored_place(deserializer)?)
+            .ok_or_else(|| serde::de::Error::custom("unknown Sandbox status place"))
+    }
+}
+
+// formal: blocked — Read a stored tag or place and give its place in the order of the private enum. | Serde | The derived reader decides the accepted forms and words every refusal. | sandbox_status_keeps_every_stored_form
+fn stored_place<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    StoredSandboxStatus::deserialize(deserializer).map(|stored| stored as u32)
+}
+
+/// Rule — Give the place of the Sandbox status in the stored order together with its tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(form => ensures sandbox_status_form_rule(status, form)))]
+pub const fn sandbox_status_form(status: SandboxStatus) -> (u32, &'static str) {
+    let place = match status {
+        SandboxStatus::Provisioning => 0,
+        SandboxStatus::Active => 1,
+        SandboxStatus::Pausing => 2,
+        SandboxStatus::Paused => 3,
+        SandboxStatus::Reviving => 4,
+        SandboxStatus::Rotating => 5,
+        SandboxStatus::Retiring => 6,
+        SandboxStatus::Failed => 7,
+        SandboxStatus::Retired => 8,
+    };
+    (place, status.as_str())
+}
+
+/// Rule — Give the Sandbox status at its place in the stored order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_status_at_place(place, result)))]
+pub const fn stored_sandbox_status(place: u32) -> Option<SandboxStatus> {
+    match place {
+        0 => Some(SandboxStatus::Provisioning),
+        1 => Some(SandboxStatus::Active),
+        2 => Some(SandboxStatus::Pausing),
+        3 => Some(SandboxStatus::Paused),
+        4 => Some(SandboxStatus::Reviving),
+        5 => Some(SandboxStatus::Rotating),
+        6 => Some(SandboxStatus::Retiring),
+        7 => Some(SandboxStatus::Failed),
+        8 => Some(SandboxStatus::Retired),
+        _ => None,
     }
 }
 

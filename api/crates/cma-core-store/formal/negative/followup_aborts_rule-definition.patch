@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -36,5 +36,5 @@
+ 
+ pub open spec fn followup_aborts_rule(result: FollowupResult, aborts: bool) -> bool {
+-    !aborts == (result is StartFailed || result is Staged || result is Committed
++    !aborts == (result is StartFailed || result is StageRefused || result is Staged || result is Committed
+         || result is CommitAborted || result is CommitUnknown || result is CommitUnresolved)
+ }

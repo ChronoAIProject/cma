@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -92,5 +92,5 @@
+     match write {
+         MarkerWrite::Superseded => parking is Missing,
+-        MarkerWrite::Replay => recorded && !(parking is Missing) && !parked,
++        MarkerWrite::Replay => true,
+         MarkerWrite::Write(Some(next)) => parking == Parking::Read(Some(next)),
+         MarkerWrite::Write(None) => !recorded && !(parking is Missing) && !parked,

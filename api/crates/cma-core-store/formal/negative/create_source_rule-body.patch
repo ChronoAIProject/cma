@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules.rs
++++ b/src/create_admission/rules.rs
+@@ -42,5 +42,5 @@
+         (MajorOpKind::ClaimPreparedSandbox, Some(Some(generation))) if generation > 0 => {
+             match claim {
+-                Some((claim, claimed)) if claimed == generation => Some(CreateSource {
++                Some((claim, _)) => Some(CreateSource {
+                     generation,
+                     claim: Some(claim),

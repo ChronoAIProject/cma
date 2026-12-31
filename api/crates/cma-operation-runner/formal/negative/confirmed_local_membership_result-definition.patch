@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -398,1 +398,1 @@
+-    &&& ((result is Err && result->Err_0 is Stale) <==> (!incompatible && !live))
++    &&& ((result is Err && result->Err_0 is Stale) ==> (!incompatible && !live))

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules.rs
++++ b/src/agent_log_segments/writer_admission_rules.rs
+@@ -50,3 +50,3 @@
+             AdmissionKind::Activation,
+-            RecoveryFence::FenceOnly(GateName::CapacityRecovery),
++            RecoveryFence::FenceAndStore(GateName::CapacityRecovery),
+             false,

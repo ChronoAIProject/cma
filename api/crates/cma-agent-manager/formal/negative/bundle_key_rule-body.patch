@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision.rs
++++ b/src/feature_bundle_decision.rs
+@@ -321,1 +321,1 @@
+-        contains_switch_name(name, text),
++        contains_switch_name(name, supported),

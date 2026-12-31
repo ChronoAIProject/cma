@@ -19,7 +19,9 @@ use crate::sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::ret
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
 use crate::sandbox::worker_tests::Harness;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::{ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore};
+use crate::store::{
+    ImageUpdateEffect, MongoSandboxCredentialStore, MongoSandboxStore, IMAGE_UPDATE_READS,
+};
 use futures_util::future::LocalBoxFuture;
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
@@ -72,7 +74,8 @@ impl SandboxReceiverCustody for UpdateFixtureReceiver {
         let observed = match claim.lease.op_kind {
             MajorOpKind::UpdateSandboxImage => self
                 .0
-                .read_image_update_receiver_dispatch(claim)
+                .core()
+                .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, claim)
                 .await?
                 .map(|dispatch| (dispatch.runtime_id, dispatch.receiver)),
             MajorOpKind::ReviveSandbox => {
@@ -284,7 +287,8 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
     assert_eq!(first.lease.op_kind, MajorOpKind::UpdateSandboxImage);
     assert_eq!(first.lease.phase, OpExecPhase::Executing);
     let (rotating, target) = store
-        .read_image_update_target(&first)
+        .core()
+        .read_image_update_target(IMAGE_UPDATE_READS, &first)
         .await
         .unwrap()
         .unwrap();
@@ -357,7 +361,8 @@ pub(super) async fn run(managed_desktop: bool, release_race: bool) {
     assert_eq!(retry.keys(), first.keys());
     assert_eq!(
         store
-            .read_image_update_target(&retry)
+            .core()
+            .read_image_update_target(IMAGE_UPDATE_READS, &retry)
             .await
             .unwrap()
             .unwrap()
@@ -491,7 +496,8 @@ async fn lost_ack_publication(lost: LostAck<'_>) {
         events,
     } = lost;
     let receiver_dispatch = store
-        .read_image_update_receiver_dispatch(retry)
+        .core()
+        .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, retry)
         .await
         .unwrap()
         .expect("the admitted target boot and launch permit survived the lost batch reply");
@@ -505,7 +511,8 @@ async fn lost_ack_publication(lost: LostAck<'_>) {
     let mut old_attempt = retry.clone();
     old_attempt.attempt -= 1;
     assert!(store
-        .read_image_update_receiver_dispatch(&old_attempt)
+        .core()
+        .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, &old_attempt)
         .await
         .unwrap()
         .is_none());
@@ -515,13 +522,15 @@ async fn lost_ack_publication(lost: LostAck<'_>) {
     assert_eq!(successor.keys(), first.keys());
     assert_eq!(successor.attempt, retry.attempt);
     assert!(store
-        .read_image_update_receiver_dispatch(retry)
+        .core()
+        .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, retry)
         .await
         .unwrap()
         .is_none());
     assert_eq!(
         store
-            .read_image_update_receiver_dispatch(&successor)
+            .core()
+            .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, &successor)
             .await
             .unwrap(),
         Some(receiver_dispatch)
@@ -727,7 +736,8 @@ pub(super) async fn replay_launch_after_takeover() {
                 .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
                 .await;
             let (rotating, target) = store
-                .read_image_update_target(&first)
+                .core()
+                .read_image_update_target(IMAGE_UPDATE_READS, &first)
                 .await
                 .unwrap()
                 .unwrap();
@@ -794,8 +804,11 @@ pub(super) async fn replay_launch_after_takeover() {
             } else {
                 wait_for_retry(&store, &admitted).await
             };
-            let Confirmed::Replayed(Some(original_permit)) =
-                store.image_update_permit(&claim, leg, None).await.unwrap()
+            let Confirmed::Replayed(Some(original_permit)) = store
+                .core()
+                .image_update_permit(IMAGE_UPDATE_READS, &claim, leg, None)
+                .await
+                .unwrap()
             else {
                 panic!("launch must have a durable permit before receiver publication");
             };
@@ -804,7 +817,8 @@ pub(super) async fn replay_launch_after_takeover() {
                 claim.keys().supervisor_operation_key(leg.key()).as_str()
             );
             assert!(store
-                .read_image_update_receiver_dispatch(&claim)
+                .core()
+                .read_image_update_receiver_dispatch(IMAGE_UPDATE_READS, &claim)
                 .await
                 .unwrap()
                 .is_none());

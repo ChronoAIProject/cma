@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -237,5 +237,4 @@
+                         && pin.owner == task.owner
+                         && repository == pin.repository
+-                        && reference == pin.commit
+                         && commit == pin.commit
+                         && names_connected(url, pin.connected)

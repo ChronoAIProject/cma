@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/routing/rules.rs
++++ b/src/agent_log_segments/reads/routing/rules.rs
+@@ -69,3 +69,3 @@
+         Some(proof) if count > 0 && next <= end => ActiveScan::ProvedPage {
+-            start: next,
++            start: active_start,
+             end,

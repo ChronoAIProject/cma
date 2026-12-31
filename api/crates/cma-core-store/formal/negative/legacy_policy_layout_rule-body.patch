@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -122,1 +122,1 @@
+-                null_if_missing: true,
++                null_if_missing: false,

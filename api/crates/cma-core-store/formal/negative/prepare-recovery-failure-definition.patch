@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_recovery/rules_spec.rs
++++ b/src/workspace_prepare_recovery/rules_spec.rs
+@@ -19,3 +19,3 @@
+     match class {
+-        Some(name) => evidenced <==> (name@ == discarded@ ==> lease_fence is Some),
++        Some(name) => evidenced ==> (name@ == discarded@ ==> lease_fence is Some),
+         None => evidenced,

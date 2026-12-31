@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -279,5 +279,5 @@
+ pub fn is_first_attachment<T>(replaced: Option<T>) -> bool {
+     match replaced {
+-        Some(_) => false,
++        Some(_) => true,
+         None => true,
+     }

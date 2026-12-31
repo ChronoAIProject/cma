@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -92,5 +92,4 @@
+     &&& (result == Err(Outcome::AwaitingQuiescence) <==> observed is None)
+     &&& (result is Ok <==> observed is Some)
+-    &&& (observed is Some ==> result == Ok(observed->Some_0))
+ }
+ 

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules.rs
++++ b/src/agent_log_segments/codec_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn seal_encoded_size_fits(bytes: usize) -> bool {
+-    bytes < MAX_SEAL_BYTES
++    bytes <= MAX_SEAL_BYTES
+ }

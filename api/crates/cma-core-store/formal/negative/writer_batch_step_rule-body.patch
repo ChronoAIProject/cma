@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/batch.rs
++++ b/src/agent_log_segments/writer_plan/batch.rs
+@@ -92,3 +92,3 @@
+     batch.rows.push(row);
+-    batch.encoded_bytes = total;
++    batch.encoded_bytes = 0;
+     Ok(())

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -205,5 +205,5 @@
+     match check {
+         FenceCheck::Current => fence is Current,
+-        FenceCheck::StaleFence => fence is Stale,
++        FenceCheck::StaleFence => !(fence is Current),
+         FenceCheck::Superseded => fence is Superseded,
+     }

@@ -1,5 +1,6 @@
 //! Connect numbered Sandbox dispatch to the production operation providers.
 
+use crate::store::IMAGE_UPDATE_READS;
 use std::sync::{Arc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -292,7 +293,8 @@ impl SandboxOperationEffects for RetainedSandboxEffects {
     async fn update_image(&self, ctx: &OperationContext) -> Result<Self::Receipt, PhaseBError> {
         let (sandbox, _) = self
             .store
-            .read_image_update_target(ctx)
+            .core()
+            .read_image_update_target(IMAGE_UPDATE_READS, ctx)
             .await
             .map_err(|_| PhaseBError::CustodyLost)?
             .ok_or(PhaseBError::CustodyLost)?;

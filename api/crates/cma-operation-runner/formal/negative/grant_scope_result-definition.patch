@@ -1,0 +1,7 @@
+--- a/src/routing_spec.rs
++++ b/src/routing_spec.rs
+@@ -19,3 +19,3 @@
+         == (expected.member_instance_id@, expected.protocol, expected.placement_revision);
+-    (result ==> same_placement)
++    (result ==> current.member_instance_id@ == expected.member_instance_id@ && current.placement_revision == expected.placement_revision)
+         && (same_placement ==> bucket_assignment_result(current.buckets@, shard, result))

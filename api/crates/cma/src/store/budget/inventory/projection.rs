@@ -1,5 +1,6 @@
 use super::{Result, Value, INVALID};
 use crate::store::{agent_log_integrity::QUARANTINE_FIELD, agents::read_agent};
+use cma_usage::inventory_linkage::{inventory_linkage, AgentLink, AgentRead, ParentLink};
 use mongodb::bson::Document;
 use serde_json::json;
 
@@ -32,38 +33,38 @@ pub(super) fn linkage(
     saved: &super::super::TurnRecord,
     document: Option<&Document>,
 ) -> (&'static str, Value) {
-    let Some(document) = document else {
-        return ("agent_missing", Value::Null);
+    let mut decoded = None;
+    let observed = match document {
+        None => AgentRead::Missing,
+        Some(document) if document.contains_key(QUARANTINE_FIELD) => AgentRead::Quarantined,
+        Some(document) => match read_agent(document) {
+            Ok(agent) if agent.validate_conversation().is_ok() => {
+                let agent = decoded.insert(agent);
+                AgentRead::Live(AgentLink {
+                    agent: agent.id.as_str(),
+                    owner: agent.owner.as_str(),
+                    turn: agent.conversation.active_turn,
+                    generation: agent.conversation.runtime_generation,
+                })
+            }
+            _ => AgentRead::Unreadable,
+        },
     };
-    if document.contains_key(QUARANTINE_FIELD) {
-        return ("agent_quarantined", Value::Null);
-    }
-    let Ok(agent) = read_agent(document) else {
-        return ("agent_unreadable", Value::Null);
-    };
-    if agent.validate_conversation().is_err() {
-        return ("agent_unreadable", Value::Null);
-    }
-    if agent.id != saved.agent_id || agent.owner != saved.owner {
-        return ("agent_identity_conflict", Value::Null);
-    }
-    let active = agent.conversation.active_turn;
-    let generation = agent.conversation.runtime_generation;
-    let outcome = if active.is_none() {
-        "no_active_turn"
-    } else if active != saved.turn_sequence {
-        "different_active_turn"
-    } else if generation.is_none() || saved.runtime_generation.is_none() {
-        "generation_missing"
-    } else if generation != saved.runtime_generation {
-        "generation_changed"
-    } else {
-        "matching_active_turn"
-    };
-    (
-        outcome,
-        json!({"revision": agent.revision.to_string(), "status": agent.status,
-        "active_turn": active.map(|value| value.to_string()),
-        "runtime_generation": generation.map(|value| value.to_string())}),
-    )
+    let outcome = inventory_linkage(
+        &ParentLink {
+            agent: saved.agent_id.as_str(),
+            owner: saved.owner.as_str(),
+            turn: saved.turn_sequence,
+            generation: saved.runtime_generation,
+        },
+        &observed,
+    );
+    let observation = decoded
+        .filter(|_| outcome.includes_observation())
+        .map_or(Value::Null, |agent| {
+            json!({"revision": agent.revision.to_string(), "status": agent.status,
+                "active_turn": agent.conversation.active_turn.map(|value| value.to_string()),
+                "runtime_generation": agent.conversation.runtime_generation.map(|value| value.to_string())})
+        });
+    (outcome.tag(), observation)
 }

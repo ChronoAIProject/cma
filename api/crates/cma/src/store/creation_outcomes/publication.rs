@@ -1,13 +1,32 @@
 use super::*;
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use sha2::{Digest, Sha256};
 
-mod settlement;
-use settlement::settle_lifecycle;
+async fn settle_lifecycle(
+    operations: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    filter: &Document,
+    update: &Document,
+) -> Result<bool, GuardedWriteError> {
+    cma_core_store::creation_settlement::settle_lifecycle(
+        operations,
+        session,
+        id,
+        filter,
+        update,
+        async |operations, session, id, token, predicate, update| {
+            transition_claimed_outcome(operations, session, id, token, predicate, update)
+                .await
+                .map(|outcome| outcome == TransitionOutcome::Applied)
+        },
+        claim_identity,
+        |message| GuardedWriteError::Invalid(message.into()),
+    )
+    .await
+}
 
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
 
@@ -114,8 +133,7 @@ pub(in crate::store) async fn transition_claimed_outcome(
         ClaimGuard::Current(fence) => fence,
         ClaimGuard::Denied(outcome) => return Ok(outcome),
     };
-    cma_am_mongo_primitives::guarded_update!(operations, session, id, fence, "running", update,)
-        .await
+    cma_core_store::guarded_update!(operations, session, id, fence, "running", update,).await
 }
 
 fn lifecycle_write_error(error: GuardedWriteError) -> StoreError {

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/evidence/header_spec.rs
++++ b/src/agent_log_segments/evidence/header_spec.rs
+@@ -22,3 +22,3 @@
+                 expected.generation@, expected.kind@, expected.key@);
+-        allowed == (stored.format == 1 && exact_row
++        stored.identity.row_id@ != expected.row_id@ || allowed == (stored.format == 1 && exact_row
+             && 1 <= stored.through <= head.0 && 1 <= stored.revision <= head.1)

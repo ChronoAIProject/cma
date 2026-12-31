@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -616,5 +616,5 @@
+     match (status, purge_after, answer) {
+         (SandboxStatus::Retired, Some(stored), SealAnswer::Retired(answered)) => {
+-            if stored == answered {
++            if true {
+                 SealReadback::Retired(stored)
+             } else {

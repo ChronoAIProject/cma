@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules.rs
+@@ -121,3 +121,3 @@
+ pub fn claim_error<E>(transient: bool, reported: E) -> Result<(), E> {
+-    if transient {
++    if !transient {
+         Ok(())

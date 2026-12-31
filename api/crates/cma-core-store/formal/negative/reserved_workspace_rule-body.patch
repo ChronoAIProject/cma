@@ -1,0 +1,9 @@
+--- a/src/create_rollback/create_terminal_rules.rs
++++ b/src/create_rollback/create_terminal_rules.rs
+@@ -176,5 +176,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fails => ensures reserved_workspace_rule(kind, fails)))]
+ pub fn fails_reserved_workspace(kind: MajorOpKind) -> bool {
+-    matches!(kind, MajorOpKind::ProvisionSandbox)
++    matches!(kind, MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox)
+ }
+ 

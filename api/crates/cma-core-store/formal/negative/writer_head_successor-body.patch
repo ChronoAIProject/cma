@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/head.rs
++++ b/src/agent_log_segments/writer_plan/head.rs
+@@ -87,3 +87,3 @@
+         active_count,
+-        active_bytes,
++        active_bytes: lifetime_bytes,
+         lifetime_bytes,

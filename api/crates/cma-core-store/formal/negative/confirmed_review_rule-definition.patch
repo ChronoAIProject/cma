@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -271,5 +271,5 @@
+         (Some(_), Err(error)) => stored.ensures((), Err(error)),
+         (Some(expected), Ok(own)) => {
+-            ||| !own && stored.ensures((), Ok(None))
++            ||| stored.ensures((), Ok(None))
+             ||| exists|review: R| #[trigger] stored.ensures((), Ok(Some(review))) && same.ensures((&review, expected), own)
+         },

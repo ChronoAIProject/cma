@@ -1,0 +1,9 @@
+--- a/src/create_admission/rules_spec.rs
++++ b/src/create_admission/rules_spec.rs
+@@ -36,5 +36,5 @@
+         Some(warm) => match fence {
+             Some(fence) => kind is ClaimPreparedSandbox && warm != 0 && fence == warm + 1 && fence < i64::MAX,
+-            None => !(kind is ClaimPreparedSandbox) || warm == 0 || warm + 1 >= i64::MAX,
++            None => !(kind is ClaimPreparedSandbox) || true,
+         },
+     }

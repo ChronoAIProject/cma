@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/retained_agents/rules.rs
++++ b/src/sandbox_transactions/retained_agents/rules.rs
+@@ -89,5 +89,5 @@
+         (None, _) => SettledLease::Open,
+         (Some(_), Some(lease)) => SettledLease::Exact(lease),
+-        (Some(_), None) => SettledLease::Missing,
++        (Some(_), None) => SettledLease::Open,
+     }
+ }

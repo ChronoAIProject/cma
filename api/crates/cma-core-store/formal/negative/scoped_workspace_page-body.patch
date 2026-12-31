@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/discovery.rs
++++ b/src/workspace_worker_store/scoped_evidence/discovery.rs
+@@ -25,3 +25,3 @@
+     let revision = match after {
+-        Some(cursor) => Some(cursor.placement_revision),
++        Some(_) => Some(scope.placement_revision),
+         None => None,

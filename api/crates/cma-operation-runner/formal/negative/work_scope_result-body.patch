@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -110,3 +110,3 @@
+         buckets,
+-        placement_revision,
++        placement_revision: 0,
+     })

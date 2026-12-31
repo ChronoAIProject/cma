@@ -1,0 +1,6 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -59,3 +59,2 @@
+     &&& result@[1]@ == "status"@
+-    &&& result@[2]@ == schema.generation@
+ }

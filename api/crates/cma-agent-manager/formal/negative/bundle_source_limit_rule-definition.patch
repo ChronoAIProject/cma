@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -319,1 +319,1 @@
+-    limit == if source@ == "CHRONO_FEATURE_SWITCHES"@ { 16_384usize } else { 4_096usize }
++    4_096 <= limit <= 16_384

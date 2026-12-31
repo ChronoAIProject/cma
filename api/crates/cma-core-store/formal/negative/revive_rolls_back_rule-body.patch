@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_rollback/rules.rs
++++ b/src/sandbox_transactions/revive_rollback/rules.rs
+@@ -17,5 +17,5 @@
+     phase: OpExecPhase,
+ ) -> bool {
+-    matches!(resource, OperationResource::Sandbox)
++    !matches!(resource, OperationResource::Agent(_))
+         && matches!(kind, MajorOpKind::ReviveSandbox)
+         && matches!(phase, OpExecPhase::FencingRollback)

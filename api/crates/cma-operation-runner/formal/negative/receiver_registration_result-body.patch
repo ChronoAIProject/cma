@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -533,1 +533,1 @@
+-        Some(ReceiverConfirmationCustody::NeverSent) => ReceiverRegistration::ReplaceUnsent,
++        Some(ReceiverConfirmationCustody::NeverSent | ReceiverConfirmationCustody::ReceiverObserved) => ReceiverRegistration::ReplaceUnsent,

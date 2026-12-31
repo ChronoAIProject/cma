@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/admission_source_spec.rs
++++ b/src/agent_capacity_recovery/admission_source_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_settlement_source_rule(source: SourceFormat, ready: bool) -> bool {
+-    ready == (source is Segmented)
++    ready == (source is Segmented) || source is Legacy
+ }

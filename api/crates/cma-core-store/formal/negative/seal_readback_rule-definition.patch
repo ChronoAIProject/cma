@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/repository_failure/rules_spec.rs
++++ b/src/sandbox_transactions/repository_failure/rules_spec.rs
+@@ -259,5 +259,5 @@
+     status: SandboxStatus, purge_after: Option<&str>, answer: SealAnswer<'_>, receipts: (&R, &R), same_receipt: F, readback: SealReadback<'_>,
+ ) -> bool {
+-    ||| same_receipt.ensures((receipts.0, receipts.1), true) && readback == held_seal(status, purge_after, answer)
++    ||| same_receipt.ensures((receipts.0, receipts.1), true)
+     ||| same_receipt.ensures((receipts.0, receipts.1), false) && readback is Corrupt
+ }

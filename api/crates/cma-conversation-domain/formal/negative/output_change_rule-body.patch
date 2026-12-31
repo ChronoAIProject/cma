@@ -1,0 +1,6 @@
+--- a/src/output_change_rules.rs
++++ b/src/output_change_rules.rs
+@@ -91,3 +91,2 @@
+     if change.ordinal >= change.source_sequence - change.turn_sequence
+-        || change.ordinal < before.items
+         || change.ordinal > before.items + before.tool_finishes + before.text.deltas

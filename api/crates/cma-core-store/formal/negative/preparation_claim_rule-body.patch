@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -390,3 +390,3 @@
+         PreparationSlotClaim::Reclaim(index) => (Some(index), None),
+-        PreparationSlotClaim::ReplaceExpired(index) => (Some(index), Some(slots[index].expires_at)),
++        PreparationSlotClaim::ReplaceExpired(index) => (Some(index), Some(now)),
+         PreparationSlotClaim::Append => (None, None),

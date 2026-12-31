@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification_spec.rs
++++ b/src/budget/parent_certification_spec.rs
+@@ -65,3 +65,3 @@
+     match result {
+-        Ok(delta) => signed && delta as int + original_debit as int == final_units as int,
++        Ok(delta) => signed && delta as int + original_debit as int <= final_units as int,
+         Err(err) => err == BudgetError::Unavailable && !signed,

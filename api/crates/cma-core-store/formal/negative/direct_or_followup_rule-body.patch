@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -291,5 +291,5 @@
+     match recorded_target {
+         None => Ok(true),
+-        Some(target) => stored_request(target),
++        Some(_) => Ok(true),
+     }
+ }

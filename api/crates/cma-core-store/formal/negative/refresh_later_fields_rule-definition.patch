@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -209,5 +209,5 @@
+     let target = effect is SuspendTarget;
+     let original = quiet && (effect is SuspendOriginal || effect is SuspendRollbackSource);
+-    &&& later is Some <==> target || original
++    &&& target || original ==> later is Some
+     &&& target ==> later->0@[0]@ == "op_image_update_rollback"@ && later->0@[1]@ == "op_image_update_start_anchor"@
+     &&& original ==> later->0@[0]@ == "op_image_update_start_target"@ && later->0@[1]@ == "op_image_update_start_anchor"@

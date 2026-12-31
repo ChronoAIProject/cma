@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -89,1 +89,1 @@
+-        Some(at) => at >= lower && at < upper,
++        Some(at) => at >= lower && at <= upper,

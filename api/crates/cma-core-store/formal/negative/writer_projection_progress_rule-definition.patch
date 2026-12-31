@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/writer_projection/custody_spec.rs
++++ b/src/agent_log_segments/writer_projection/custody_spec.rs
+@@ -23,4 +23,3 @@
+     ) -> bool {
+-        let lineage = (after.agent@, after.incarnation@, after.evidence_generation@)
+-            == (before.agent@, incarnation@, before.evidence_generation@)
++        let lineage = (after.agent@, after.incarnation@) == (before.agent@, incarnation@)
+             && before.incarnation@ == incarnation@;

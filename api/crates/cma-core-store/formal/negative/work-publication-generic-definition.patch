@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules_spec.rs
++++ b/src/work_publication/rules_spec.rs
+@@ -36,3 +36,3 @@
+     &&& (claim matches ClaimedRow::Sandbox(id) ==> (row is Some <==> collection == Some(ClaimedCollection::Sandboxes)) && (row is Some ==> row == Some(id)))
+-    &&& (claim matches ClaimedRow::Workspace(id) ==> (row is Some <==> collection == Some(ClaimedCollection::Workspaces)) && (row is Some ==> row == Some(id)))
++    &&& (claim matches ClaimedRow::Workspace(id) ==> (row is Some ==> collection == Some(ClaimedCollection::Workspaces)) && (row is Some ==> row == Some(id)))
+ }

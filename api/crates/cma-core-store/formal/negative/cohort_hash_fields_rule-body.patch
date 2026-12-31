@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -218,3 +218,3 @@
+ ) -> (&'static str, [&'a str; 3]) {
+-    ("cma.agent-log.cohort.v1\0", [seed, agent, incarnation])
++    ("cma.agent-log.cohort.v1\0", [seed, incarnation, agent])
+ }

@@ -309,12 +309,10 @@ async fn runtime_update(
 ) -> Value {
     let store = Arc::new(store.clone());
     let profiles = Arc::new(InMemoryProfileStore::default());
-    let operations = crate::store::operation::MongoOperationStore::open(
-        &store.client,
-        &store.sandboxes.namespace().db,
-    )
-    .await
-    .unwrap();
+    let operations =
+        crate::store::open_operation_ledger(&store.client, &store.sandboxes.namespace().db)
+            .await
+            .unwrap();
     let app = hierarchy_router(
         HierarchyState::new(
             SandboxService::new(

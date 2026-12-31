@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules_spec.rs
++++ b/src/task_audit/cohort_rules_spec.rs
+@@ -55,1 +55,1 @@
+-            CohortCommand::Report(label) => !inserted && label@ == "duplicate_admission"@,
++            CohortCommand::Report(label) => !inserted,

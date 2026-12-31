@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/repository_failure/rules.rs
++++ b/src/sandbox_transactions/repository_failure/rules.rs
+@@ -391,5 +391,4 @@
+         && named
+         && matches!(worktree.status, WorktreeStatus::Creating)
+-        && worktree.base_commit.is_empty()
+ }
+ 

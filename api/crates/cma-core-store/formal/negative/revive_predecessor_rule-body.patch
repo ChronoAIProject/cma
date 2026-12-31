@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules.rs
++++ b/src/sandbox_transactions/revive_publication/rules.rs
+@@ -29,5 +29,5 @@
+             SandboxStatus::Paused,
+             Some((MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback)),
+-        ) => Predecessor::Stored,
++        ) => Predecessor::Current,
+         (
+             SandboxStatus::Paused,

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules.rs
+@@ -37,3 +37,3 @@
+     while index < 32 {
+-        if stored[index] != actual[index] {
++        if stored[index] != actual[index] || index == 0 {
+             return false;

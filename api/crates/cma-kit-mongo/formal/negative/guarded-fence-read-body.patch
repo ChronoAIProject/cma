@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -61,3 +61,3 @@
+     match stored {
+-        Some(current) if Some(current) != expected => FenceCheck::StaleFence,
++        Some(current) if Some(current) == expected => FenceCheck::StaleFence,
+         Some(_) => FenceCheck::Current,

@@ -1,0 +1,11 @@
+--- a/src/restart_ready_custody_spec.rs
++++ b/src/restart_ready_custody_spec.rs
+@@ -20,3 +20,7 @@
+             == (retained.sandbox@, retained.generation, retained.boot@);
+-    qualified == (live && retained.generation != 0 && retained.boot@.len() > 0)
++    if qualified {
++        live && retained.boot@.len() > 0
++    } else {
++        !(live && retained.generation != 0 && retained.boot@.len() > 0)
++    }
+ }

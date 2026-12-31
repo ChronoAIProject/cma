@@ -3,8 +3,8 @@ use crate::store::agent_admission::{startup_evidence, ApplyError};
 use crate::store::agent_commands;
 use crate::store::agents::startup_operation_id;
 use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmissionReceipt, AgentAuthorizationRevision, AgentCommand,

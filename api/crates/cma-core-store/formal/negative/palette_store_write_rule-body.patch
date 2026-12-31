@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules.rs
++++ b/src/sandbox_colors/rules.rs
+@@ -64,3 +64,3 @@
+             previous: ("revision", expected),
+-            exclude: ("colors.sandbox_id", "$nin"),
++            exclude: ("colors.sandbox_id", "$in"),
+             set: ("$set", "revision", next),

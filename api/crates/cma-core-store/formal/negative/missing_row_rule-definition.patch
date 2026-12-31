@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -21,5 +21,5 @@
+     match missing {
+         MissingRow::OtherSchema => exists,
+-        MissingRow::Absent => !exists,
++        MissingRow::Absent => true,
+     }
+ }

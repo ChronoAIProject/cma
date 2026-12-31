@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -23,5 +23,5 @@
+         stored == Some(fence) && same.ensures((actual, recorded), true)
+     } else {
+-        stored != Some(fence) || same.ensures((actual, recorded), false)
++        true
+     }
+ }

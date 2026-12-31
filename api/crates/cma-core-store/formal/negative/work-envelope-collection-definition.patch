@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn envelope_collection_rule(collection: &str, carries: bool) -> bool {
+-    carries <==> collection@ == "sandboxes"@ || collection@ == "workspaces"@
++    carries ==> collection@ == "sandboxes"@ || collection@ == "workspaces"@
+ }

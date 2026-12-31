@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules.rs
++++ b/src/work_claim_authority/rules.rs
+@@ -75,3 +75,3 @@
+         free_lease_types: ["missing", "null"],
+-        ended_lease: StoredTime::Due,
++        ended_lease: StoredTime::Held,
+     }

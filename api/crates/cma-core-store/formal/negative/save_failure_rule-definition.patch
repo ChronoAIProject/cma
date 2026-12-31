@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/sandbox_save_rules_spec.rs
++++ b/src/sandbox_transactions/sandbox_save_rules_spec.rs
+@@ -86,5 +86,5 @@
+     match failure {
+         SaveFailure::Duplicate => duplicate_key,
+-        SaveFailure::Driver => !duplicate_key,
++        SaveFailure::Driver => true,
+     }
+ }

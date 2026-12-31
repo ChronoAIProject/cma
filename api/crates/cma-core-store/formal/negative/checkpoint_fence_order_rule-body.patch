@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/commit/rules.rs
++++ b/src/lifecycle_transaction/commit/rules.rs
+@@ -65,5 +65,5 @@
+ pub fn checkpoint_fence_follows_scope<R>(segmented: Option<R>) -> bool {
+     match segmented {
+-        Some(_) => false,
++        Some(_) => true,
+         None => true,
+     }

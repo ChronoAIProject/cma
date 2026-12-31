@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -656,3 +656,2 @@
+         && observed.stored.name == observed.receipt.name
+-        && native_claim_request_ids_match(observed.stored_request, observed.receipt_request)
+         && native_claim_policies_match(observed.stored_policies, observed.receipt_policies)

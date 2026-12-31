@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -24,5 +24,5 @@
+ 
+ pub open spec fn home_unbound_rule(home: HomeAttachments, unbound: bool) -> bool {
+-    !unbound == (home.released || home.has_receipt || home.has_native_pool || home.native_volume)
++    !unbound <== (home.released || home.has_receipt || home.has_native_pool || home.native_volume)
+ }
+ 

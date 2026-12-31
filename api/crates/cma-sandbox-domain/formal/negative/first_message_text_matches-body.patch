@@ -1,0 +1,7 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -134,3 +134,3 @@
+ pub fn valid_first_message_text(text: &str, limit: usize) -> bool {
+-    text.as_bytes().len() <= limit
++    text.as_bytes().len() < limit
+         && text.chars().any(

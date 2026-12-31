@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/carrier_envelope_spec.rs
++++ b/src/agent_capacity_recovery/carrier_envelope_spec.rs
+@@ -13,3 +13,4 @@
+ ) -> bool {
+-    allowed == ((stored_key@, stored_agent@) == (request_key@, request_agent@))
++    if allowed { stored_key@ == request_key@ }
++    else { (stored_key@, stored_agent@) != (request_key@, request_agent@) }
+ }

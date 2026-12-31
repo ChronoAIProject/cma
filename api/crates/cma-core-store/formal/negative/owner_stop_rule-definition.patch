@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_publication/rules_spec.rs
++++ b/src/sandbox_transactions/revive_publication/rules_spec.rs
+@@ -61,5 +61,5 @@
+ 
+ pub open spec fn owner_stop_rule<S, L, P>(slots: Option<S>, predecessor: Option<L>, proof: Option<P>, evidence: Option<(S, L, P)>) -> bool {
+-    &&& evidence is Some <==> slots is Some && predecessor is Some && proof is Some
++    &&& evidence is Some ==> slots is Some && predecessor is Some && proof is Some
+     &&& evidence is Some ==> evidence->0 == (slots->0, predecessor->0, proof->0)
+ }

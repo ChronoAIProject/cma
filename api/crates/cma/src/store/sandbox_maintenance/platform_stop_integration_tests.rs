@@ -256,6 +256,7 @@ async fn assert_not_paused(store: &MongoSandboxStore, sandbox: &Sandbox) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn a_platform_stop_pauses_a_keep_alive_sandbox_and_keeps_its_preference() {
     let (client, name, store) = database().await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
     install_stop(&store).await;
     let (sandbox, _) = fixture(&store, "sbx_stop_always_on").await;
     let always_on = store

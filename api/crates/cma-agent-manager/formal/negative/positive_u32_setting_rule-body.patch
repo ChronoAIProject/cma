@@ -1,0 +1,7 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -158,3 +158,3 @@
+ pub fn positive_u32_setting(raw: &[u8], minimum: u32) -> Result<u32, UnsignedRefusal> {
+-    match unsigned_decimal(raw, true) {
++    match unsigned_decimal(raw, false) {
+         Some(value) => positive_u32_value(value, minimum),

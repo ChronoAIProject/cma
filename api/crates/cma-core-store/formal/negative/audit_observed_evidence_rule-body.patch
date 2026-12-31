@@ -1,0 +1,9 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -212,4 +212,4 @@
+     match observed {
+-        Ok(()) => evidence,
+-        Err(_) => None,
++        Ok(()) => evidence,
++        Err(_) => evidence,
+     }

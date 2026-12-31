@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -139,3 +139,3 @@
+ ) -> bool {
+-    matches!(source, ReceiptSource::Idle { .. }) && reopen_history_after(original, later)
++    matches!(source, ReceiptSource::Idle { .. }) || reopen_history_after(original, later)
+ }

@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -231,5 +231,5 @@
+         None => HomeWritePlan::EitherMarker,
+         Some(answer) => {
+-            if is_own(answer) {
++            if !is_own(answer) {
+                 HomeWritePlan::SingleMarker(answer)
+             } else {

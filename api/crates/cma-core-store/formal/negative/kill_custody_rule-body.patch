@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -107,5 +107,5 @@
+     match reply {
+         KillReply::Acknowledged => KillCustody::ReturnSession,
+-        KillReply::Refused | KillReply::DeadlineElapsed => KillCustody::RetireEpoch,
++        KillReply::Refused | KillReply::DeadlineElapsed => KillCustody::ReturnSession,
+     }
+ }

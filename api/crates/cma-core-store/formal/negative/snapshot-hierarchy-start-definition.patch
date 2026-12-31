@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules_spec.rs
++++ b/src/snapshot_hierarchy/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn missing_start_rule(active_turn: Option<u64>, known: Option<&str>, missing: bool) -> bool {
+-    missing <==> known is None && active_turn is Some
++    missing ==> known is None && active_turn is Some
+ }

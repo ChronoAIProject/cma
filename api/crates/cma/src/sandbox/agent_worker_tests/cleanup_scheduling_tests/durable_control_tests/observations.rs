@@ -44,7 +44,7 @@ async fn public_paused_delete_accepts_positive_bson_integer_fences() {
         );
 
         let ledger =
-            MongoOperationStore::open_for_test(fixture.database.client(), fixture.database.name())
+            crate::store::open_operation_ledger(fixture.database.client(), fixture.database.name())
                 .await
                 .unwrap();
         let routes = crate::projections::AgentProjectionServices::new(

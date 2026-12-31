@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/image_update_dispatch/ingress/rules_spec.rs
++++ b/src/sandbox_storage/image_update_dispatch/ingress/rules_spec.rs
+@@ -31,3 +31,3 @@
+             &&& plan.identity@[3].0@ == "op_lease.op_id"@ && plan.identity@[3].1@ == l.id@
+-            &&& plan.fence.0@ == "op_lease.op_fence"@ && plan.fence.1 as int == l.fence as int
++            &&& plan.fence.0@ == "op_lease.op_fence"@
+             &&& plan.projection.0@ == "_id"@ && plan.projection.1 == 1

@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn tool_open_origin_rule(origin: u64, write: u64, valid: bool) -> bool {
+-    valid == (0 < origin && origin <= write)
++    valid == (0 < origin && origin <= write) || origin == 0
+ }

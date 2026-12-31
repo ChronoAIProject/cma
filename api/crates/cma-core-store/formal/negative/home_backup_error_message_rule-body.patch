@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -78,3 +78,3 @@
+         }
+-        HomeBackupError::Conflict => "home backup authority changed".to_owned(),
++        HomeBackupError::Conflict => "home backup store unavailable".to_owned(),
+         HomeBackupError::Exhausted => "home backup counter exhausted".to_owned(),
