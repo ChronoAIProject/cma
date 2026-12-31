@@ -1,6 +1,6 @@
 --- a/src/owner_protocol/evidence.rs
 +++ b/src/owner_protocol/evidence.rs
-@@ -87,3 +87,3 @@
+@@ -88,3 +88,3 @@
      } else {
 -        None
 +        receiver
