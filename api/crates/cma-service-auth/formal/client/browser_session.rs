@@ -3,8 +3,8 @@ use cma_service_auth::{
     allows_login_site, browser_entropy, browser_header_plan, browser_http_success, browser_location,
     browser_status, browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
     requires_browser_origin, AuthError, BrowserHeaderPlan,
-    browser_record_access, browser_revocation, browser_route_table, browser_store_plan,
-    BrowserRecordKind, BrowserRoute, BrowserWrite,
+    browser_record_access, browser_revocation, browser_route_table, browser_schema_policy,
+    browser_store_plan, BrowserRecordKind, BrowserRoute, BrowserWrite,
 };
 use vstd::prelude::*;
 
@@ -25,6 +25,11 @@ pub fn check_browser_route_table() {
         ("/auth/logout", BrowserRoute::PostLogout),
     ];
     assert(routes@ =~= expected); // checks browser_route_table_rule as browser-route-table with browser_session::check_browser_route_table in browser_session::browser_routes_bind_only_the_expected_methods
+}
+
+pub fn check_browser_schema_policy() {
+    let policy = browser_schema_policy();
+    assert(policy.create && policy.expiration_field == "expires_at" && policy.expiration_order == 1 && policy.expiration_seconds == 0); // checks browser_schema_policy_rule as browser-schema-policy with browser_session::check_browser_schema_policy in browser_session::browser_migration_requires_collection_before_exact_expiry_index
 }
 
 pub fn check_browser_location() {

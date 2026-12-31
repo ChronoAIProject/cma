@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -25,3 +25,3 @@
+         && result.expiration_order == 1
+-        && result.expiration_seconds == 0
++        && result.expiration_seconds <= 1
+ }

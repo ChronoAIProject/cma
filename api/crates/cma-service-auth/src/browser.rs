@@ -2,9 +2,10 @@
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
     browser_entropy, browser_header_plan, browser_location, browser_record_access,
-    browser_revocation, browser_route_table, browser_status, browser_store_plan, browser_ttl,
-    bypasses_browser_session, check_origin, cookie_suffix, matches_callback_state, select_cookie,
-    BrowserHeaderPlan, BrowserRecordKind, BrowserRoute, BrowserWrite,
+    browser_revocation, browser_route_table, browser_schema_policy, browser_status,
+    browser_store_plan, browser_ttl, bypasses_browser_session, check_origin, cookie_suffix,
+    matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserRoute,
+    BrowserWrite,
 };
 use crate::{nyx::read_response, AuthError, NyxIdAuth};
 use axum::{
@@ -442,14 +443,24 @@ impl IntoResponse for AuthError {
 pub fn validator() -> Document {
     doc! {"$jsonSchema":{"bsonType":"object","additionalProperties":false,"required":["_id","kind","payload","expires_at"],"properties":{"_id":{"bsonType":"string"},"kind":{"enum":["transaction","session"]},"payload":{"bsonType":"binData"},"expires_at":{"bsonType":"date"}}}}
 }
+// formal: core — Apply the exact browser collection creation and expiry policy. | MongoDB boundary | The migration driver supplies each acknowledgement and index creation waits for collection success. | browser_policy::browser_schema_policy
 pub async fn migrate(db: &Database, collection: &str) -> Result<(), mongodb::error::Error> {
-    cma_service_migrations::collection(db, collection, validator(), true).await?;
+    let policy = browser_schema_policy();
+    cma_service_migrations::collection(db, collection, validator(), policy.create).await?;
+    let keys = Document::from_iter([(
+        policy.expiration_field,
+        mongodb::bson::Bson::Int32(policy.expiration_order),
+    )]);
     cma_service_migrations::indexes(
         db,
         collection,
         vec![IndexModel::builder()
-            .keys(doc! {"expires_at":1})
-            .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
+            .keys(keys)
+            .options(
+                IndexOptions::builder()
+                    .expire_after(Duration::from_secs(policy.expiration_seconds))
+                    .build(),
+            )
             .build()],
     )
     .await?;

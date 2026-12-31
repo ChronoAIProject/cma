@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -50,3 +50,3 @@
+         expiration_order: 1,
+-        expiration_seconds: 0,
++        expiration_seconds: 1,
+     }

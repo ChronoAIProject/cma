@@ -120,6 +120,82 @@ async fn browser_configuration_requires_the_exact_session_location() {
 }
 
 #[tokio::test]
+async fn browser_migration_requires_collection_before_exact_expiry_index() {
+    use mongodb::{options::IndexOptions, IndexModel};
+
+    const COLLECTION: &str = "fixture_browser_sessions";
+    let validator = doc! {
+        "$jsonSchema": {
+            "bsonType": "object",
+            "additionalProperties": false,
+            "required": ["_id", "kind", "payload", "expires_at"],
+            "properties": {
+                "_id": {"bsonType": "string"},
+                "kind": {"enum": ["transaction", "session"]},
+                "payload": {"bsonType": "binData"},
+                "expires_at": {"bsonType": "date"},
+            },
+        },
+    };
+    let (db, mut commands, peer) = recording_db([doc! {"ok": 1}, doc! {"ok": 1}]).await;
+    cma_service_auth::browser::migrate(&db, COLLECTION).await.unwrap();
+    let create = commands.try_recv().expect("collection creation");
+    assert_eq!(create.get_str("create").unwrap(), COLLECTION);
+    assert_eq!(create.get_document("validator").unwrap(), &validator);
+    assert_eq!(create.get_str("validationLevel").unwrap(), "strict");
+    assert_eq!(create.get_str("validationAction").unwrap(), "error");
+    let add_index = commands.try_recv().expect("expiry index after creation");
+    assert_eq!(add_index.get_str("createIndexes").unwrap(), COLLECTION);
+    let models = add_index.get_array("indexes").unwrap();
+    assert_eq!(models.len(), 1);
+    let expiry = models[0].as_document().unwrap();
+    assert_eq!(expiry.get_document("key").unwrap(), &doc! {"expires_at": 1});
+    assert_eq!(expiry.get_str("name").unwrap(), "expires_at_1");
+    assert!(matches!(
+        expiry.get("expireAfterSeconds"),
+        Some(mongodb::bson::Bson::Int32(0) | mongodb::bson::Bson::Int64(0))
+    ));
+
+    let expected = cma_service_migrations::describe(async {
+        cma_service_migrations::collection(&db, COLLECTION, validator, true)
+            .await
+            .map_err(|_| "literal browser collection")?;
+        cma_service_migrations::indexes(
+            &db,
+            COLLECTION,
+            vec![IndexModel::builder()
+                .keys(doc! {"expires_at": 1})
+                .options(IndexOptions::builder().expire_after(Duration::ZERO).build())
+                .build()],
+        )
+        .await
+        .map_err(|_| "literal browser expiry index")
+    })
+    .await
+    .unwrap();
+    let actual = cma_service_migrations::describe(async {
+        cma_service_auth::browser::migrate(&db, COLLECTION)
+            .await
+            .map_err(|_| "browser migration description")
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+
+    let (db, mut commands, peer) =
+        recording_db([doc! {"ok": 0, "code": 2, "errmsg": "fixture create refusal"}]).await;
+    assert!(cma_service_auth::browser::migrate(&db, COLLECTION).await.is_err());
+    assert_eq!(
+        commands.try_recv().unwrap().get_str("create").unwrap(),
+        COLLECTION
+    );
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+}
+
+#[tokio::test]
 async fn browser_routes_bind_only_the_expected_methods() {
     use reqwest::Method;
 

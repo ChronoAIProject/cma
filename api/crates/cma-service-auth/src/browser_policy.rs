@@ -33,6 +33,25 @@ pub fn browser_route_table() -> [(&'static str, BrowserRoute); 4] {
     ]
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BrowserSchemaPolicy {
+    pub create: bool,
+    pub expiration_field: &'static str,
+    pub expiration_order: i32,
+    pub expiration_seconds: u64,
+}
+
+/// Rule — Create the collection and index the original expiration field in ascending order with zero offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_schema_policy_rule(result)))]
+pub fn browser_schema_policy() -> BrowserSchemaPolicy {
+    BrowserSchemaPolicy {
+        create: true,
+        expiration_field: "expires_at",
+        expiration_order: 1,
+        expiration_seconds: 0,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_location_rule(scheme, supplied_origin, parsed_origin, collection, prefix, landing, result)))]
 pub fn browser_location(
     scheme: &str,
