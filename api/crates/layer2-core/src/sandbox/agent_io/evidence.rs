@@ -2,6 +2,9 @@ use std::collections::BTreeSet;
 
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
 use crate::seconds_from_rfc3339;
+use cma_conversation_domain::command_evidence::{
+    evidence_prefix, next_evidence_row, settles_captured_head, PrefixRefusal,
+};
 
 use super::{
     AdmittedAgentCommand, AgentCommand, AgentResponseStatus, CommandDispatch, CommandFailure,
@@ -44,18 +47,15 @@ impl CommandEvidence {
         command: &AdmittedAgentCommand,
     ) -> Result<Self, CommandLedgerError> {
         let mut evidence = Self::new(command)?;
-        if !evidence.message
-            || evidence.trigger_first
-            || evidence.dispatch.operation_sequence.checked_add(1)
-                != Some(evidence.dispatch.turn_sequence)
-        {
-            return Err(CommandLedgerError::Invalid);
-        }
-        evidence.cursor = evidence
-            .dispatch
-            .operation_sequence
-            .checked_sub(1)
-            .ok_or(CommandLedgerError::Corrupt)?;
+        evidence.cursor = evidence_prefix(
+            evidence.message && !evidence.trigger_first,
+            evidence.dispatch.operation_sequence,
+            evidence.dispatch.turn_sequence,
+        )
+        .map_err(|refusal| match refusal {
+            PrefixRefusal::NotAnOrdinaryMessage => CommandLedgerError::Invalid,
+            PrefixRefusal::NoEarlierRow => CommandLedgerError::Corrupt,
+        })?;
         Ok(evidence)
     }
 
@@ -98,11 +98,9 @@ impl CommandEvidence {
     }
 
     pub fn observe(&mut self, entry: &AgentLogEntry) -> Result<(), CommandLedgerError> {
-        if self.sealed
-            || entry.agent_id != self.dispatch.claim.agent_id
-            || self.cursor.checked_add(1) != Some(entry.seq)
-            || seconds_from_rfc3339(&entry.appended_at).is_none()
-        {
+        let same_agent = entry.agent_id == self.dispatch.claim.agent_id;
+        let dated = seconds_from_rfc3339(&entry.appended_at).is_some();
+        if !next_evidence_row(self.sealed, same_agent, dated, self.cursor, entry.seq) {
             return Err(CommandLedgerError::Corrupt);
         }
         self.cursor = entry.seq;
@@ -321,6 +319,23 @@ impl CommandEvidence {
         Ok(())
     }
 
+    fn settles(&self, command: &AdmittedAgentCommand, agent: &Agent) -> bool {
+        let same_command = agent.id == self.dispatch.claim.agent_id
+            && command.work.dispatch.as_ref() == Some(&self.dispatch);
+        let observed = command
+            .work
+            .observation
+            .as_ref()
+            .map(|observation| observation.event_cursor);
+        settles_captured_head(
+            same_command,
+            self.fence_seen && self.turn_seen,
+            self.cursor,
+            agent.conversation.last_seq,
+            observed,
+        )
+    }
+
     /// Inspect only evidence that has been validated through this Agent snapshot.
     /// Does not infer a terminal from elapsed time, runtime loss or Agent state,
     /// and never changes the command or lane. A deferred source attempt is not
@@ -331,18 +346,7 @@ impl CommandEvidence {
         agent: &Agent,
     ) -> Result<AgentResponseStatus, CommandLedgerError> {
         command.validate()?;
-        if agent.id != self.dispatch.claim.agent_id
-            || agent.conversation.last_seq != self.cursor
-            || !self.fence_seen
-            || !self.turn_seen
-            || command.work.dispatch.as_ref() != Some(&self.dispatch)
-            || command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.event_cursor > self.cursor)
-            || self.has_source_deferred()
-        {
+        if !self.settles(command, agent) || self.has_source_deferred() {
             return Err(CommandLedgerError::Corrupt);
         }
         Ok(self.status)
@@ -451,17 +455,7 @@ impl CommandEvidence {
         agent: &Agent,
         retry_authority_current: bool,
     ) -> Result<bool, CommandLedgerError> {
-        if agent.id != self.dispatch.claim.agent_id
-            || agent.conversation.last_seq != self.cursor
-            || !self.fence_seen
-            || !self.turn_seen
-            || command.work.dispatch.as_ref() != Some(&self.dispatch)
-            || command
-                .work
-                .observation
-                .as_ref()
-                .is_some_and(|observation| observation.event_cursor > self.cursor)
-        {
+        if !self.settles(command, agent) {
             return Err(CommandLedgerError::Corrupt);
         }
         let runtime_lost = !agent.status.is_live()

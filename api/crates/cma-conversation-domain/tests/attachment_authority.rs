@@ -130,6 +130,8 @@ mod pending_approvals;
 mod capture_replay;
 #[path = "boundary/capture_window.rs"]
 mod capture_window;
+#[path = "boundary/command_evidence.rs"]
+mod command_evidence;
 #[path = "boundary/feedback_page.rs"]
 mod feedback_page;
 #[path = "boundary/live_fragment_text.rs"]
@@ -140,6 +142,8 @@ mod output_evidence;
 mod output_pages;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
+#[path = "boundary/receipt_position.rs"]
+mod receipt_position;
 #[path = "boundary/recheck_pace.rs"]
 mod recheck_pace;
 #[path = "boundary/replay_bounds.rs"]

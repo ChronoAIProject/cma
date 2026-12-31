@@ -5,6 +5,10 @@ use crate::sandbox::store::{
     AgentReopenGuard, SandboxStoreError,
 };
 use crate::sandbox::{Agent, AgentConversationError, AgentUpdateOutcome};
+use cma_conversation_domain::receipt_position::{
+    keeps_recorded_receipt, receipt_step, supports_reopened_output, valid_receipt_shape,
+    ReceiptStep, RecordedReceipt,
+};
 use layer3_adapter::{ConversationUpdate, SessionUpdate};
 use sha2::{Digest, Sha256};
 
@@ -130,14 +134,13 @@ pub(super) fn output_replayed(
             && previous.is_none_or(|checkpoint| {
                 checkpoint.validate().is_ok()
                     && checkpoint.native_conversation_id == source.native_conversation_id
-                    && current
-                        .conversation
-                        .runtime_generation
-                        .is_some_and(|generation| {
-                            (checkpoint.runtime_generation < generation
-                                && checkpoint.after_seq <= current.conversation.last_seq)
-                                || checkpoint.matches(current)
-                        })
+                    && supports_reopened_output(
+                        checkpoint.runtime_generation,
+                        current.conversation.runtime_generation,
+                        checkpoint.after_seq,
+                        current.conversation.last_seq,
+                        checkpoint.matches(current),
+                    )
             })
     };
     let previous = previous
@@ -167,13 +170,11 @@ pub(super) fn output_position_replayed(
     };
     if conversation_id != Some(&source.native_conversation_id)
         || uuid::Uuid::parse_str(&source.stream_id).is_err()
-        || source.native_conversation_id.len() > 4096
-        || source.cursor == 0
-        || source.payload_sha256.len() != 64
-        || !source
-            .payload_sha256
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
+        || !valid_receipt_shape(
+            &source.native_conversation_id,
+            source.cursor,
+            &source.payload_sha256,
+        )
     {
         return Err(invalid());
     }
@@ -184,18 +185,15 @@ pub(super) fn output_position_replayed(
             invalid()
         }
     };
-    match previous {
-        Some(previous) if previous.stream_id != source.stream_id => Err(discontinuity()),
-        Some(previous)
-            if source.cursor == previous.cursor
-                && source.payload_sha256 != previous.payload_sha256 =>
-        {
-            Err(discontinuity())
-        }
-        Some(previous) if source.cursor <= previous.cursor => Ok(true),
-        Some(previous) if previous.cursor.checked_add(1) == Some(source.cursor) => Ok(false),
-        None if source.cursor == 1 => Ok(false),
-        _ => Err(discontinuity()),
+    let recorded = previous.map(|previous| RecordedReceipt {
+        same_stream: previous.stream_id == source.stream_id,
+        cursor: previous.cursor,
+        same_payload: previous.payload_sha256 == source.payload_sha256,
+    });
+    match receipt_step(recorded, source.cursor) {
+        ReceiptStep::Next => Ok(false),
+        ReceiptStep::Replayed => Ok(true),
+        ReceiptStep::Discontinuous => Err(discontinuity()),
     }
 }
 
@@ -304,14 +302,13 @@ pub(super) fn output_source_for_checkpoint(
     let previous = previous
         .filter(|checkpoint| checkpoint.runtime_generation == runtime_generation)
         .and_then(|checkpoint| checkpoint.output.as_ref());
-    match (source, previous) {
-        (Some(source), Some(previous)) if identity_terminal && source.cursor < previous.cursor => {
-            Some(previous.clone())
-        }
-        (Some(source), _) => Some(source.clone()),
-        (None, Some(previous)) => Some(previous.clone()),
-        (None, None) => None,
-    }
+    let kept = keeps_recorded_receipt(
+        source.map(|source| source.cursor),
+        previous.map(|previous| previous.cursor),
+        identity_terminal,
+    );
+    let latest = if kept { previous } else { source };
+    latest.cloned()
 }
 
 pub(super) fn store_error(error: SandboxStoreError) -> AgentConversationError {

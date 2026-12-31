@@ -1,6 +1,11 @@
 //! Settlement from authenticated sparse source points and complete indexed facts.
 use super::*;
 use crate::sandbox::{AgentLogTurnFacts, AgentTurnOutcome};
+use cma_conversation_domain::command_evidence::{
+    closes_approvals, matches_certified_end, matches_command_rows, valid_certified_row,
+    valid_pending_approval, valid_prewrite_end, CertifiedOutcome, CommandRows, IndexedTurn,
+};
+use cma_conversation_domain::turn_points::TurnEndPoint;
 
 /// Internal persistence input, never client authority. The store must certify
 /// the current head, complete turn/operation indexes and pending-approval query
@@ -35,46 +40,41 @@ impl CommandEvidence {
         facts
             .validate(source.through)
             .map_err(|_| CommandLedgerError::Corrupt)?;
+        let sequence = |row: &AgentLogEntry| row.seq;
+        let positions = CommandRows {
+            message: evidence.message,
+            start: source.start.seq,
+            fence: source.fence.seq,
+            delivery: source.delivery.seq,
+            terminal: source.terminal.map(sequence),
+            prewrite: source.prewrite.map(sequence),
+            approval: source.last_approval.map(sequence),
+        };
+        let indexed = IndexedTurn {
+            turn: facts.turn_sequence,
+            end: facts.end_sequence,
+            prewrite: facts.prewrite_failure_sequence,
+            approval: facts.approval_change_sequence,
+        };
         if facts.turn_sequence != dispatch.turn_sequence
             || facts.runtime_generation != dispatch.runtime_generation
-            || source.start.seq != facts.turn_sequence
+            || !matches_command_rows(positions, dispatch.operation_sequence, indexed)
             || source.start.appended_at != facts.started_at
             || !matches!(&source.start.kind, AgentLogKind::TurnStarted { turn_sequence, origin_key, model }
                 if *turn_sequence == facts.turn_sequence && origin_key == &facts.origin_key && model == &facts.model)
-            || source.fence.seq != dispatch.operation_sequence
-            || source.delivery.seq < source.fence.seq
             || !matches!(&source.delivery.kind, AgentLogKind::OperationDeliveryChanged { operation_sequence, operation, .. }
                 if *operation_sequence == dispatch.operation_sequence && *operation == evidence.kind)
-            || source.terminal.map(|row| row.seq) != facts.end_sequence
-            || source.prewrite.map(|row| row.seq)
-                != evidence
-                    .message
-                    .then_some(facts.prewrite_failure_sequence)
-                    .flatten()
-            || source.last_approval.map(|row| row.seq) != facts.approval_change_sequence
-            || (evidence.message && source.fence.seq.checked_add(1) != Some(source.start.seq))
-            || (!evidence.message
-                && (source.fence.seq <= source.start.seq
-                    || facts
-                        .end_sequence
-                        .is_some_and(|end| source.fence.seq >= end)))
         {
             return Err(CommandLedgerError::Corrupt);
         }
         validate_terminal(facts, source.terminal)?;
         if let Some(close) = source.approval_scope_closed_at {
-            if !evidence.message
-                || source.terminal.is_some()
-                || source.pending_approval.is_some()
-                || close.seq <= source.delivery.seq.max(facts.turn_sequence)
-                || facts
-                    .approval_change_sequence
-                    .is_some_and(|seq| close.seq <= seq)
-                || !matches!(
-                    close.kind,
-                    AgentLogKind::Stopped { .. } | AgentLogKind::Deleted
-                )
-            {
+            let ended = matches!(
+                close.kind,
+                AgentLogKind::Stopped { .. } | AgentLogKind::Deleted
+            );
+            let pending = source.pending_approval.is_some();
+            if !closes_approvals(ended, pending, positions, close.seq) {
                 return Err(CommandLedgerError::Corrupt);
             }
             // Only the ordinary lost-runtime branch may settle an otherwise
@@ -82,28 +82,25 @@ impl CommandEvidence {
             evidence.closed_approval_scope = true;
         }
         if source.prewrite.is_some_and(|row| {
-            row.kind
-                != (AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: dispatch.operation_sequence,
-                    operation: evidence.kind,
-                    state: AgentOperationDelivery::PreWriteFailed,
-                })
-                || source.terminal.is_none_or(|end| {
-                    row.seq.checked_add(1) != Some(end.seq) || row.appended_at != end.appended_at
-                })
-                || row != source.delivery
+            let is_delivery = row == source.delivery
+                && row.kind
+                    == (AgentLogKind::OperationDeliveryChanged {
+                        operation_sequence: dispatch.operation_sequence,
+                        operation: evidence.kind,
+                        state: AgentOperationDelivery::PreWriteFailed,
+                    });
+            let same_time = source
+                .terminal
+                .is_some_and(|end| row.appended_at == end.appended_at);
+            !valid_prewrite_end(row.seq, positions.terminal, is_delivery, same_time)
         }) || source.last_approval.is_some_and(|row| {
             !matches!(
                 row.kind,
                 AgentLogKind::ApprovalRequested { .. } | AgentLogKind::ApprovalResolved { .. }
             )
         }) || source.pending_approval.is_some_and(|row| {
-            facts.end_sequence.is_some()
-                || row.seq <= facts.turn_sequence
-                || facts
-                    .approval_change_sequence
-                    .is_none_or(|last| row.seq > last)
-                || !matches!(row.kind, AgentLogKind::ApprovalRequested { .. })
+            let requested = matches!(row.kind, AgentLogKind::ApprovalRequested { .. });
+            !valid_pending_approval(indexed, requested, row.seq)
         }) {
             return Err(CommandLedgerError::Corrupt);
         }
@@ -138,10 +135,9 @@ impl CommandEvidence {
         rows.extend(source.approval_scope_closed_at);
         rows.sort_unstable_by_key(|row| row.seq);
         if rows.iter().any(|row| {
-            row.seq == 0
-                || row.seq > source.through
-                || row.agent_id != dispatch.claim.agent_id
-                || seconds_from_rfc3339(&row.appended_at).is_none()
+            let same_agent = row.agent_id == dispatch.claim.agent_id;
+            let dated = seconds_from_rfc3339(&row.appended_at).is_some();
+            !valid_certified_row(row.seq, source.through, same_agent, dated)
         }) || rows
             .windows(2)
             .any(|pair| pair[0].seq == pair[1].seq && pair[0] != pair[1])
@@ -186,45 +182,40 @@ fn validate_terminal(
     facts: &AgentLogTurnFacts,
     terminal: Option<&AgentLogEntry>,
 ) -> Result<(), CommandLedgerError> {
-    let valid = match (terminal, &facts.outcome) {
-        (None, AgentTurnOutcome::Active) => true,
-        (Some(row), AgentTurnOutcome::Completed { at }) => {
-            facts.source_completed
-                && row.appended_at == *at
-                && row.kind
-                    == (AgentLogKind::TurnCompleted {
-                        turn_sequence: facts.turn_sequence,
-                    })
-        }
-        (Some(row), AgentTurnOutcome::Interrupted { at }) => {
-            row.appended_at == *at
-                && row.kind
-                    == (AgentLogKind::TurnInterrupted {
-                        turn_sequence: facts.turn_sequence,
-                    })
-        }
-        (Some(row), AgentTurnOutcome::Failed { at, failure }) if !facts.source_completed => {
-            row.appended_at == *at
-                && row.kind
-                    == (AgentLogKind::TurnFailed {
-                        turn_sequence: facts.turn_sequence,
-                        failure: failure.clone(),
-                    })
-        }
-        // Response projection marks lost output as failed; command settlement
-        // retains the original durable terminal, just like the contiguous fold.
-        (Some(row), AgentTurnOutcome::Failed { at, .. }) => {
-            facts.source_completed
-                && facts.lost_frames > 0
-                && row.appended_at == *at
-                && row.kind
-                    == (AgentLogKind::TurnCompleted {
-                        turn_sequence: facts.turn_sequence,
-                    })
-        }
-        _ => false,
+    let (outcome, ended_at) = match &facts.outcome {
+        AgentTurnOutcome::Active => (CertifiedOutcome::Active, None),
+        AgentTurnOutcome::Completed { at } => (CertifiedOutcome::Completed, Some(at)),
+        AgentTurnOutcome::Interrupted { at } => (CertifiedOutcome::Interrupted, Some(at)),
+        AgentTurnOutcome::Failed { at, .. } => (CertifiedOutcome::Failed, Some(at)),
     };
-    if valid {
+    let end = terminal.map(|row| match &row.kind {
+        AgentLogKind::TurnCompleted { turn_sequence } => TurnEndPoint::Completed {
+            turn: *turn_sequence,
+        },
+        AgentLogKind::TurnInterrupted { turn_sequence } => TurnEndPoint::Interrupted {
+            turn: *turn_sequence,
+            certified: outcome == CertifiedOutcome::Interrupted,
+        },
+        AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure,
+        } => TurnEndPoint::Failed {
+            turn: *turn_sequence,
+            certified: matches!(&facts.outcome,
+                AgentTurnOutcome::Failed { failure: expected, .. } if failure == expected),
+        },
+        _ => TurnEndPoint::Other,
+    });
+    // Response projection marks lost output as failed; command settlement
+    // retains the original durable terminal, just like the contiguous fold.
+    if matches_certified_end(
+        facts.turn_sequence,
+        end,
+        outcome,
+        facts.source_completed,
+        facts.lost_frames,
+        terminal.map(|row| &row.appended_at) == ended_at,
+    ) {
         Ok(())
     } else {
         Err(CommandLedgerError::Corrupt)
