@@ -87,3 +87,9 @@ pub use agent_reply_preview::{
 };
 
 pub mod agent_browser_control;
+
+mod agent_interface_capabilities;
+pub use agent_interface_capabilities::{
+    project_agent_interface_capabilities, AgentInterfaceCapabilities,
+    AgentInterfaceCapabilitySource,
+};

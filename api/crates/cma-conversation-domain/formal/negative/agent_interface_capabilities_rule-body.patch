@@ -1,0 +1,7 @@
+--- a/src/agent_interface_capabilities.rs
++++ b/src/agent_interface_capabilities.rs
+@@ -61,3 +61,3 @@
+         steer: conversation && steer,
+-        interrupt: conversation && interrupt,
++        interrupt: conversation && steer,
+         durable_event_replay: true,

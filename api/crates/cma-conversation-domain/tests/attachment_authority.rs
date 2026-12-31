@@ -91,3 +91,6 @@ mod sequence;
 
 #[path = "boundary/reply_preview.rs"]
 mod reply_preview;
+
+#[path = "boundary/agent_interface_capabilities.rs"]
+mod agent_interface_capabilities;

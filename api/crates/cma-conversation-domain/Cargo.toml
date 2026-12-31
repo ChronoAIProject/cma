@@ -142,6 +142,30 @@ items = [
     "agent_browser_control::BrowserInput",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project the public Agent interface from the observed runtime capabilities."
+items = [
+    "AgentInterfaceCapabilities",
+    "AgentInterfaceCapabilities::from_runtime",
+    "AgentInterfaceCapabilities::schema_versions",
+    "AgentInterfaceCapabilities::text_input",
+    "AgentInterfaceCapabilities::attachment_input",
+    "AgentInterfaceCapabilities::tool_events",
+    "AgentInterfaceCapabilities::approval_control",
+    "AgentInterfaceCapabilities::steer",
+    "AgentInterfaceCapabilities::interrupt",
+    "AgentInterfaceCapabilities::durable_event_replay",
+    "AgentInterfaceCapabilities::durable_text_deltas",
+    "AgentInterfaceCapabilities::busy_message_queue",
+    "AgentInterfaceCapabilitySource",
+    "AgentInterfaceCapabilitySource::SCHEMA_VERSION",
+    "AgentInterfaceCapabilitySource::conversation",
+    "AgentInterfaceCapabilitySource::steer",
+    "AgentInterfaceCapabilitySource::interrupt",
+    "project_agent_interface_capabilities",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

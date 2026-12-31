@@ -1,0 +1,7 @@
+--- a/src/agent_interface_capabilities_spec.rs
++++ b/src/agent_interface_capabilities_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (result.steer <==> (conversation && steer))
+-    &&& (result.interrupt <==> (conversation && interrupt))
++    &&& (result.interrupt ==> (conversation && interrupt))
+     &&& result.durable_event_replay && !result.durable_text_deltas && !result.attachment_input

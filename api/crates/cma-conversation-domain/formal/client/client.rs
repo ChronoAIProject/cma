@@ -73,3 +73,5 @@ include!("checkpoint_transition.rs");
 include!("sequence_client.rs");
 
 include!("reply_preview_client.rs");
+
+include!("agent_interface_capabilities_client.rs");

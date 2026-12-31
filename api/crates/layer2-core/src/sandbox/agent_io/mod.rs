@@ -18,7 +18,6 @@ pub use approval_origin::ApprovalOrigin;
 mod authorization;
 mod authorization_audit;
 mod binding;
-mod capabilities;
 mod claimed_service;
 mod command;
 mod continuation;
@@ -87,7 +86,7 @@ pub use authorization_audit::{
     AgentCommandAuditStore, CommandAuthorizationAudit, CommandAuthorizationEffect,
 };
 pub use binding::bind_command_dispatch;
-pub use capabilities::AgentInterfaceCapabilities;
+pub use cma_conversation_domain::AgentInterfaceCapabilities;
 pub use command::{AgentCommand, AgentInputOrder};
 pub use continuation::{CommandSourceGuard, ExternalEventContinuation};
 pub use event::{
@@ -154,3 +153,19 @@ mod tests;
 
 #[cfg(test)]
 mod external_event_tests;
+
+impl cma_conversation_domain::AgentInterfaceCapabilitySource for crate::RuntimeCapabilities {
+    const SCHEMA_VERSION: u16 = AGENT_IO_SCHEMA_VERSION;
+
+    fn conversation(&self) -> bool {
+        self.supports(crate::RuntimeCapability::Conversation)
+    }
+
+    fn steer(&self) -> bool {
+        self.supports(crate::RuntimeCapability::Steer)
+    }
+
+    fn interrupt(&self) -> bool {
+        self.supports(crate::RuntimeCapability::Interrupt)
+    }
+}
