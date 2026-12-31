@@ -1,6 +1,9 @@
 #[path = "boundary/acp_correlation_plan.rs"]
 mod acp_correlation_plan;
 
+#[path = "boundary/acp_credit_diagnostic.rs"]
+mod acp_credit_diagnostic;
+
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 

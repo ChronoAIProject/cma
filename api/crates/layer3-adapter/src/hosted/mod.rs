@@ -9,7 +9,8 @@ mod acp_correlation {
     #[cfg(test)]
     mod tests;
 }
-mod acp_credit_diagnostic;
+#[cfg(test)]
+mod acp_credit_diagnostic_tests;
 mod acp_credit_failure;
 mod acp_handshake;
 mod acp_inbound;

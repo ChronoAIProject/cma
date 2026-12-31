@@ -243,8 +243,6 @@ impl super::Bridge {
         &self,
         frame: &crate::hosted::retained_json::JsonFrame,
     ) -> crate::Result<crate::ConversationUpdate> {
-        use crate::hosted::acp_credit_diagnostic::trace_credit_refusal;
-
         if self.ingress.is_some() {
             let terminal = frame.prepared_terminal().ok_or_else(|| {
                 crate::AdapterError::Rejected(text("terminal has no admitted owner"))
@@ -422,6 +420,24 @@ mod compatibility_tests;
 #[cfg(test)]
 #[path = "acp_ingress_settings_tests.rs"]
 mod settings_tests;
+
+fn trace_credit_refusal(update: &crate::ConversationUpdate, agent_correlation_digest: &str) {
+    use crate::ConversationUpdate;
+    let (capability, prompt_id) = match update {
+        ConversationUpdate::FailedForPrompt {
+            capability,
+            prompt_id,
+            ..
+        } => (capability.as_deref(), Some(prompt_id.as_str())),
+        ConversationUpdate::Failed { capability, .. } => (capability.as_deref(), None),
+        _ => (None, None),
+    };
+    cma_sandbox_adapter::acp_credit_diagnostic::trace_credit_refusal(
+        capability,
+        prompt_id,
+        agent_correlation_digest,
+    );
+}
 
 fn trace_terminal(terminal: &crate::ConversationUpdate) {
     use crate::terminal_observation::{self, Correlation, Details, Stage};

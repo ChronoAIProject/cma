@@ -1,0 +1,6 @@
+--- a/src/hosted/acp_credit_diagnostic_policy_spec.rs
++++ b/src/hosted/acp_credit_diagnostic_policy_spec.rs
+@@ -7,3 +7,2 @@
+     &&& (selected is Some <==> credit_refusal)
+-    &&& (selected is Some && prompt is Some ==> selected->0@ == prompt->0@)
+     &&& (selected is Some && prompt is None ==> selected->0@ == "unavailable"@)

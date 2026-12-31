@@ -1,18 +1,16 @@
-use crate::{ConversationUpdate, PromptIdentity};
+use super::acp_credit_diagnostic_policy::credit_refusal_prompt;
 
-pub(super) fn trace_credit_refusal(update: &ConversationUpdate, agent_correlation_digest: &str) {
-    let (capability, prompt_id) = match update {
-        ConversationUpdate::FailedForPrompt {
-            capability,
-            prompt_id,
-            ..
-        } => (capability, Some(prompt_id)),
-        ConversationUpdate::Failed { capability, .. } => (capability, None),
-        _ => return,
-    };
-    if capability.as_deref() != Some("insufficient_credits") {
+/// Record the fixed gateway warning for a confirmed credit refusal.
+// formal: core — Select the exact prompt field, then emit the fixed warning. | hosted::acp_credit_diagnostic_policy::credit_refusal_prompt
+pub fn trace_credit_refusal(
+    capability: Option<&str>,
+    prompt_id_hash: Option<&str>,
+    agent_correlation_digest: &str,
+) {
+    let Some(prompt_id_hash) = credit_refusal_prompt(capability, prompt_id_hash) else {
         return;
-    }
+    };
+    // NyxID backend/src/errors/mod.rs maps InsufficientCredits to 402, 11300 and insufficient_credits.
     tracing::warn!(
         target: "cma::model_gateway",
         parent: None,
@@ -22,11 +20,7 @@ pub(super) fn trace_credit_refusal(update: &ConversationUpdate, agent_correlatio
         provider_error_code = 11300_u32,
         failure_class = "insufficient_credits",
         agent_correlation_digest,
-        prompt_id_hash = prompt_id.map(PromptIdentity::as_str).unwrap_or("unavailable"),
+        prompt_id_hash = prompt_id_hash,
         "received a model gateway refusal for insufficient credits"
     );
 }
-
-#[cfg(test)]
-#[path = "acp_credit_diagnostic_tests.rs"]
-mod tests;

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_credit_diagnostic_policy.rs
++++ b/src/hosted/acp_credit_diagnostic_policy.rs
+@@ -18,3 +18,3 @@
+     match prompt {
+-        Some(identity) => Some(identity),
++        Some(_identity) => Some("unavailable"),
+         None => Some("unavailable"),

@@ -150,6 +150,14 @@ items = [
     "v2_trace::settle_pool_create",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Emit the fixed managed-model credit-refusal warning with the original terminal prompt attribution."
+items = [
+    "acp_credit_diagnostic", "acp_credit_diagnostic::trace_credit_refusal",
+    "acp_credit_diagnostic_policy", "acp_credit_diagnostic_policy::credit_refusal_prompt",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
