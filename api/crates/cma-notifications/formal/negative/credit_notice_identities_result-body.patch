@@ -1,0 +1,7 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -245,3 +245,3 @@
+     let service_len = service.as_bytes().len();
+-    issuer_len > 0 && issuer_len <= 256 && service_len > 0 && service_len <= 256
++    issuer_len > 0 && issuer_len <= 255 && service_len > 0 && service_len <= 256
+ }

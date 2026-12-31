@@ -61,6 +61,11 @@ pub open spec fn same_automatic_cause(expected: AutomaticCause<'_>, observed: Au
     }
 }
 
+pub open spec fn credit_notice_identities_result(issuer: &str, service: &str, result: bool) -> bool {
+    result == (1 <= vstd::utf8::encode_utf8(issuer@).len() <= 256
+        && 1 <= vstd::utf8::encode_utf8(service@).len() <= 256)
+}
+
 pub open spec fn valid_automatic_cause(cause: AutomaticCause<'_>) -> bool {
     match cause {
         AutomaticCause::Reminder { sandbox, .. } =>
@@ -70,7 +75,7 @@ pub open spec fn valid_automatic_cause(cause: AutomaticCause<'_>) -> bool {
         AutomaticCause::Pause { sandbox, operation } | AutomaticCause::RuntimeUpdate { sandbox, operation } =>
             direct_subject_result(sandbox, true) && direct_subject_result(operation, true),
         AutomaticCause::ExhaustedCredit { issuer, service, episode } =>
-            direct_subject_result(issuer, true) && direct_subject_result(service, true) && direct_subject_result(episode, true),
+            credit_notice_identities_result(issuer, service, true) && direct_subject_result(episode, true),
     }
 }
 
@@ -123,6 +128,17 @@ pub open spec fn automatic_upsert_result(
                 &&& write.insert_only@ == "$setOnInsert"@
             },
         },
+    }
+}
+
+pub open spec fn automatic_stage_result(
+    owner: &str, trigger: AutomaticTrigger<'_>, evidence: Option<AvailableAction<'_>>,
+    result: Result<Option<AutomaticUpsert<'_>>, MissingCreditNoticePlan>,
+) -> bool {
+    match result {
+        Err(_) => trigger is CreditUsedUp && automatic_upsert_result(owner, trigger, evidence, None),
+        Ok(write) => (trigger is CreditUsedUp ==> write is Some)
+            && automatic_upsert_result(owner, trigger, evidence, write),
     }
 }
 

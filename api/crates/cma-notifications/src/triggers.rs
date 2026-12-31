@@ -238,6 +238,14 @@ pub struct AvailableAction<'a> {
     pub action: AutomaticAction,
 }
 
+/// The configured Usage issuer and billing service each allow 256 UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credit_notice_identities_result(issuer, service, result)))]
+pub fn credit_notice_identities_valid(issuer: &str, service: &str) -> bool {
+    let issuer_len = issuer.as_bytes().len();
+    let service_len = service.as_bytes().len();
+    issuer_len > 0 && issuer_len <= 256 && service_len > 0 && service_len <= 256
+}
+
 /// Plan the notice and require action evidence for its owner and exact cause.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures automatic_recipient_result(owner, trigger, evidence, result)))]
 pub fn prepare_automatic_notice<'a>(
@@ -317,8 +325,7 @@ pub fn prepare_automatic_notice<'a>(
                 episode: retained,
             },
         ) => {
-            valid_direct_subject(issuer)
-                && valid_direct_subject(service)
+            credit_notice_identities_valid(issuer, service)
                 && valid_direct_subject(episode)
                 && issuer == actual
                 && service == actual_service
@@ -430,6 +437,25 @@ pub fn plan_automatic_upsert<'a>(
         upsert: true,
         insert_only: "$setOnInsert",
     })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MissingCreditNoticePlan;
+
+/// An accepted exhaustion must have an upsert before its latches can commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures automatic_stage_result(owner, trigger, evidence, result)))]
+pub fn plan_automatic_stage<'a>(
+    owner: &'a str,
+    trigger: AutomaticTrigger<'a>,
+    evidence: Option<AvailableAction<'_>>,
+) -> Result<Option<AutomaticUpsert<'a>>, MissingCreditNoticePlan> {
+    let write = plan_automatic_upsert(owner, trigger, evidence);
+    if write.is_none() && matches!(trigger, AutomaticTrigger::CreditUsedUp { .. }) {
+        Err(MissingCreditNoticePlan)
+    } else {
+        Ok(write)
+    }
 }
 
 /// Select copy from the records available to the authorized inbox reader.

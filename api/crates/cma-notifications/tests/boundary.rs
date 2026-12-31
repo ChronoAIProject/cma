@@ -1539,6 +1539,52 @@ fn automatic_notices_require_the_exact_actionable_owner_and_cause() {
 }
 
 #[test]
+fn credit_notice_staging_accepts_configured_bounds_and_requires_a_write() {
+    use cma_notifications::triggers::*;
+
+    let short = "a".repeat(255);
+    let edge = "é".repeat(128);
+    let long = format!("{edge}a");
+    for (issuer, service, valid) in [
+        (short.as_str(), edge.as_str(), true),
+        (edge.as_str(), short.as_str(), true),
+        (long.as_str(), short.as_str(), false),
+        (short.as_str(), long.as_str(), false),
+        ("", short.as_str(), false),
+        (short.as_str(), "", false),
+    ] {
+        assert_eq!(credit_notice_identities_valid(issuer, service), valid);
+        let trigger = AutomaticTrigger::CreditUsedUp { issuer, service, episode: "1" };
+        let evidence = AvailableAction {
+            subject: "payer",
+            cause: AutomaticCause::ExhaustedCredit { issuer, service, episode: "1" },
+            action: AutomaticAction::AddCredit,
+        };
+        let stage = plan_automatic_stage("payer", trigger, Some(evidence));
+        if valid {
+            assert_eq!(
+                stage,
+                Ok(Some(AutomaticUpsert {
+                    key: AutomaticKey {
+                        kind: "credit_used_up",
+                        object: issuer,
+                        cause: CauseIdentity::BillingEpisode { owner: "payer", service, id: "1" },
+                    },
+                    recipient: "payer",
+                    upsert: true,
+                    insert_only: "$setOnInsert",
+                }))
+            );
+        } else {
+            assert_eq!(stage, Err(MissingCreditNoticePlan));
+        }
+        assert_eq!(plan_automatic_stage("payer", trigger, None), Err(MissingCreditNoticePlan));
+    }
+    let approval = AutomaticTrigger::AgentApproval { agent: "a1", request: "r1" };
+    assert_eq!(plan_automatic_stage("payer", approval, None), Ok(None));
+}
+
+#[test]
 fn automatic_upsert_is_insert_only_and_scoped_to_the_cause() {
     use cma_notifications::triggers::*;
     let trigger = AutomaticTrigger::AgentApproval {
