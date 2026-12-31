@@ -1,0 +1,7 @@
+--- a/src/forward_spec.rs
++++ b/src/forward_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn request_field_rule(name: &str, result: bool) -> bool {
+-    result <==> !(name@ == "x-cma-file-owner-handoff"@
++    result ==> !(name@ == "x-cma-file-owner-handoff"@
+         || name@ == "x-cma-file-write-not-entered"@

@@ -1,0 +1,7 @@
+--- a/src/forward.rs
++++ b/src/forward.rs
+@@ -38,3 +38,3 @@
+ pub fn peer_refused(status: u16, verified: bool) -> bool {
+-    status == 503 && verified
++    status != 503 && verified
+ }

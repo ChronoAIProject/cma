@@ -1,4 +1,102 @@
-use super::*;
+//! Forward one request and stream the owner reply under the original capacity permit and deadline.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("forward_spec.rs");
+
+// Rule — Strip private handoff receipts and projected identity before signing the forwarded request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_field_rule(name, result)))]
+pub fn request_field(name: &str) -> bool {
+    name != "x-cma-file-owner-handoff"
+        && name != "x-cma-file-write-not-entered"
+        && name != "x-cma-file-preview-identity"
+}
+
+// Rule — Hide hop-specific transport fields and private owner receipts from the browser.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_field_rule(name, result)))]
+pub fn response_field(name: &str) -> bool {
+    name != "connection"
+        && name != "transfer-encoding"
+        && name != "keep-alive"
+        && name != "upgrade"
+        && name != "proxy-authenticate"
+        && name != "proxy-authorization"
+        && name != "trailer"
+        && name != "x-cma-file-owner-handoff"
+        && name != "x-cma-file-write-not-entered"
+}
+
+// Rule — Settings always require a receipt verifier. Conditional edits require the enabled peer feature.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures track_write_rule(settings, enabled, eligible, result)))]
+pub fn track_write(settings: bool, enabled: bool, eligible: bool) -> bool {
+    settings || (enabled && eligible)
+}
+
+// Rule — Only an HTTP 503 with a matching verified receipt proves that a write never entered.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_refused_rule(status, verified, result)))]
+pub fn peer_refused(status: u16, verified: bool) -> bool {
+    status == 503 && verified
+}
+
+// Rule — Record the HTTP client and server error classes from the peer response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures peer_error_rule(status, result)))]
+pub fn peer_error(status: u16) -> bool {
+    status >= 400 && status < 600
+}
+
+// Rule — A connection failure allows a new lookup. A peer response requires 503 and a single owner handoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_recovery_rule(connect_failure, status, reported, result)))]
+pub fn read_recovery(connect_failure: bool, status: Option<u16>, reported: bool) -> bool {
+    match status {
+        Some(code) => code == 503 && reported,
+        None => connect_failure,
+    }
+}
+
+use crate::{file_read, file_write, ingress};
+use std::time::Duration;
+
+/// The host owns credentials, diagnostics and capacity. No private identity crosses the wire unsigned.
+pub trait Peer {
+    type Destination;
+    type Claim;
+    type Receipt: Send;
+    type Diagnostic;
+    type Trigger;
+    type Permit: Send + 'static;
+
+    fn forwarded(name: &str) -> bool;
+    fn sign(
+        &self,
+        destination: &Self::Destination,
+        request: &Request,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> Result<HeaderMap, Failure>;
+    fn sign_preview(
+        &self,
+        destination: &Self::Destination,
+        request: &Request,
+        headers: HeaderMap,
+        claim: Self::Claim,
+    ) -> Result<HeaderMap, Failure>;
+    fn proof(headers: &HeaderMap) -> &[u8];
+    fn correlate(diagnostic: &mut Self::Diagnostic, proof: &[u8]);
+    fn settings(request: &Request) -> bool;
+    fn enabled(&self) -> bool;
+    fn verifier(&self, proof: &[u8]) -> Self::Receipt;
+    fn verify(receipt: &Self::Receipt, headers: &HeaderMap) -> bool;
+    fn address(destination: &Self::Destination) -> &str;
+    fn client(&self) -> &reqwest::Client;
+    fn connection_failed() -> Self::Trigger;
+    fn owner_handoff() -> Self::Trigger;
+    fn signature_refusal(diagnostic: Option<&Self::Diagnostic>) -> Response;
+    fn transport_refusal(diagnostic: Option<&Self::Diagnostic>) -> Response;
+    fn response_refusal(diagnostic: Option<&Self::Diagnostic>) -> Response;
+    fn record(diagnostic: &Self::Diagnostic, status: StatusCode);
+}
+
 use axum::{
     body::Body,
     extract::Request,
@@ -6,39 +104,43 @@ use axum::{
     response::Response,
 };
 use futures_util::StreamExt as _;
-use relay_diagnostics::{RecoveryTrigger, RelayDiagnostic};
 use reqwest::RequestBuilder;
 use tokio::time::Instant;
 
-pub(super) enum Failure {
+pub enum Failure {
     Signature,
     Connect,
     Transport,
     WriteNotEntered,
 }
 
-pub(super) fn deadline() -> Instant {
+// formal: no decision — Read the monotonic clock and add the original one-minute peer budget.
+pub fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(60)
 }
 
-pub(super) fn send(
-    relay: &Relay,
-    destination: Destination,
+// formal: core — Use the original deadline and authenticate the write receipt before reporting non-entry. | forward::peer_refused
+pub fn send<P: Peer>(
+    relay: &P,
+    destination: P::Destination,
     request: &Request,
     body: &[u8],
-    browser_claim: Option<file_identity::ProjectedIdentity>,
+    browser_claim: Option<P::Claim>,
     deadline: Instant,
-    diagnostic: Option<&mut RelayDiagnostic>,
-) -> impl std::future::Future<Output = Result<reqwest::Response, Failure>> + use<> {
-    let outgoing = prepare(relay, destination, request, body, browser_claim, diagnostic);
+    diagnostic: Option<&mut P::Diagnostic>,
+) -> impl std::future::Future<Output = Result<reqwest::Response, Failure>> + use<P> {
+    let outgoing = prepare::<P>(relay, destination, request, body, browser_claim, diagnostic);
     async move {
         let (request, write_tag) = outgoing?;
         match tokio::time::timeout_at(deadline, request.send()).await {
             Ok(Ok(response))
-                if response.status() == StatusCode::SERVICE_UNAVAILABLE
-                    && write_tag
-                        .as_ref()
-                        .is_some_and(|expected| expected.verify(response.headers())) =>
+                if peer_refused(
+                    response.status().as_u16(),
+                    response.status() == StatusCode::SERVICE_UNAVAILABLE
+                        && write_tag
+                            .as_ref()
+                            .is_some_and(|tag| P::verify(tag, response.headers())),
+                ) =>
             {
                 Err(Failure::WriteNotEntered)
             }
@@ -49,56 +151,39 @@ pub(super) fn send(
     }
 }
 
-fn prepare(
-    relay: &Relay,
-    destination: Destination,
+// formal: core — Apply the private header filter before signing and retain a verifier only for admitted writes. | forward::track_write
+fn prepare<P: Peer>(
+    relay: &P,
+    destination: P::Destination,
     request: &Request,
     body: &[u8],
-    browser_claim: Option<file_identity::ProjectedIdentity>,
-    diagnostic: Option<&mut RelayDiagnostic>,
-) -> Result<(RequestBuilder, Option<authentication::WriteNotEntered>), Failure> {
+    browser_claim: Option<P::Claim>,
+    diagnostic: Option<&mut P::Diagnostic>,
+) -> Result<(RequestBuilder, Option<P::Receipt>), Failure> {
     let mut headers = HeaderMap::new();
     for (name, value) in ingress::headers(request) {
-        if !matches!(
-            name.as_str(),
-            file_read::HANDOFF_HEADER | file_write::NOT_ENTERED_HEADER | file_identity::HEADER
-        ) && authentication::forwarded(name.as_str())
-        {
+        if request_field(name.as_str()) && P::forwarded(name.as_str()) {
             headers.append(name, value.clone());
         }
     }
     let headers = match browser_claim {
-        Some(claim) => relay.authentication.signed_file_preview_headers(
-            &relay.coordinator.instance_id,
-            &destination.token,
-            request.uri(),
-            headers,
-            claim,
-        ),
-        None => relay.authentication.signed_headers(
-            &relay.coordinator.instance_id,
-            &destination.token,
-            request.method(),
-            request.uri(),
-            headers,
-            body,
-        ),
-    }
-    .map_err(|_| Failure::Signature)?;
+        Some(claim) => relay.sign_preview(&destination, request, headers, claim),
+        None => relay.sign(&destination, request, headers, body),
+    }?;
     if let Some(diagnostic) = diagnostic {
-        diagnostic.correlate_hop(headers[PROOF].as_bytes());
+        P::correlate(diagnostic, P::proof(&headers));
     }
-    let write_tag = (http::settings_patch(request.uri().path(), request.method())
-        || (relay.authentication.file_write_handoff_enabled()
-            && file_write::eligible(request.uri().path(), request.method(), body)))
-    .then(|| {
-        relay
-            .authentication
-            .write_not_entered_verifier(headers[PROOF].as_bytes())
-    });
+    let settings = P::settings(request);
+    let enabled = !settings && relay.enabled();
+    let write_tag = track_write(
+        settings,
+        enabled,
+        enabled && file_write::eligible(request.uri().path(), request.method(), body),
+    )
+    .then(|| relay.verifier(P::proof(&headers)));
     let url = format!(
         "{}{}",
-        destination.member.relay_address.trim_end_matches('/'),
+        P::address(&destination).trim_end_matches('/'),
         request
             .uri()
             .path_and_query()
@@ -106,7 +191,7 @@ fn prepare(
     );
     Ok((
         relay
-            .client
+            .client()
             .request(request.method().clone(), url)
             .headers(headers)
             .body(body.to_vec()),
@@ -114,42 +199,44 @@ fn prepare(
     ))
 }
 
-pub(super) fn handoff(outcome: &Result<reqwest::Response, Failure>) -> Option<RecoveryTrigger> {
+// formal: core — Project transport results and the checked owner report into the retry policy. | forward::read_recovery
+pub fn handoff<P: Peer>(outcome: &Result<reqwest::Response, Failure>) -> Option<P::Trigger> {
     match outcome {
-        Err(Failure::Connect) => Some(RecoveryTrigger::PeerConnectionFailed),
+        Err(Failure::Connect) if read_recovery(true, None, false) => Some(P::connection_failed()),
         Ok(response)
-            if response.status() == StatusCode::SERVICE_UNAVAILABLE
-                && file_read::reported(response.headers()) =>
+            if read_recovery(
+                false,
+                Some(response.status().as_u16()),
+                response.status() == StatusCode::SERVICE_UNAVAILABLE
+                    && file_read::reported(response.headers()),
+            ) =>
         {
-            Some(RecoveryTrigger::PeerOwnerHandoff)
+            Some(P::owner_handoff())
         }
         _ => None,
     }
 }
 
-pub(super) fn finish(
+// formal: core — Record error responses and stream the permitted body with the original deadline and filtered headers. | forward::response_field
+pub fn finish<P: Peer>(
     outcome: Result<reqwest::Response, Failure>,
-    permit: capacity::Permit,
+    permit: P::Permit,
     deadline: Instant,
-    diagnostic: Option<&RelayDiagnostic>,
+    diagnostic: Option<&P::Diagnostic>,
 ) -> Response {
     let response = match outcome {
         Ok(response) => response,
-        Err(Failure::Signature) => {
-            return http::unavailable_with(diagnostic, Refusal::PeerSignature)
-        }
+        Err(Failure::Signature) => return P::signature_refusal(diagnostic),
         Err(Failure::Connect | Failure::Transport) => {
-            return http::unavailable_with(diagnostic, Refusal::PeerTransport);
+            return P::transport_refusal(diagnostic);
         }
         Err(Failure::WriteNotEntered) => {
-            return http::unavailable_with(diagnostic, Refusal::PeerResponse);
+            return P::response_refusal(diagnostic);
         }
     };
     let status = response.status();
-    if let Some(diagnostic) =
-        diagnostic.filter(|_| status.is_client_error() || status.is_server_error())
-    {
-        diagnostic.record_status(Refusal::PeerResponse, status);
+    if let Some(diagnostic) = diagnostic.filter(|_| peer_error(status.as_u16())) {
+        P::record(diagnostic, status);
     }
     let headers = response.headers().clone();
     // Keep the original relay deadline and capacity permit through the body.
@@ -177,31 +264,21 @@ pub(super) fn finish(
     let mut result = Response::new(Body::from_stream(stream));
     *result.status_mut() = status;
     for (name, value) in &headers {
-        if !matches!(
-            name.as_str(),
-            "connection"
-                | "transfer-encoding"
-                | "keep-alive"
-                | "upgrade"
-                | "proxy-authenticate"
-                | "proxy-authorization"
-                | "trailer"
-                | file_read::HANDOFF_HEADER
-                | file_write::NOT_ENTERED_HEADER
-        ) {
+        if response_field(name.as_str()) {
             result.headers_mut().append(name, value.clone());
         }
     }
     result
 }
 
-pub(super) async fn forward(
-    relay: &Relay,
-    destination: Destination,
+// formal: no decision — Supply the same deadline, permit and diagnostics through the two peer operations.
+pub async fn forward<P: Peer>(
+    relay: &P,
+    destination: P::Destination,
     request: Request,
     body: &[u8],
-    permit: capacity::Permit,
-    mut diagnostic: Option<RelayDiagnostic>,
+    permit: P::Permit,
+    mut diagnostic: Option<P::Diagnostic>,
 ) -> Response {
     let deadline = deadline();
     let outcome = send(
@@ -214,5 +291,5 @@ pub(super) async fn forward(
         diagnostic.as_mut(),
     )
     .await;
-    finish(outcome, permit, deadline, diagnostic.as_ref())
+    finish::<P>(outcome, permit, deadline, diagnostic.as_ref())
 }

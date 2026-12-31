@@ -7,7 +7,7 @@ pub(crate) use control::signed_drain_headers;
 pub(crate) use control::DRAIN;
 pub(crate) use control::{prestop, process_drain};
 mod file_identity;
-mod forward;
+use cma_conversation_service::forward;
 mod http;
 mod live;
 mod relay_diagnostics;
@@ -586,6 +586,108 @@ impl queued_cancellation::CancellationRelay for CancellationTransport<'_> {
         bytes: &[u8],
         permit: Self::Permit,
     ) -> axum::response::Response {
-        forward::forward(self.0, destination, retry, bytes, permit, None).await
+        forward::forward(
+            &PeerTransport(self.0),
+            destination,
+            retry,
+            bytes,
+            permit,
+            None,
+        )
+        .await
+    }
+}
+
+struct PeerTransport<'a>(&'a Relay);
+
+impl forward::Peer for PeerTransport<'_> {
+    type Destination = Destination;
+    type Claim = file_identity::ProjectedIdentity;
+    type Receipt = authentication::WriteNotEntered;
+    type Diagnostic = relay_diagnostics::RelayDiagnostic;
+    type Trigger = relay_diagnostics::RecoveryTrigger;
+    type Permit = capacity::Permit;
+
+    fn forwarded(name: &str) -> bool {
+        authentication::forwarded(name)
+    }
+    fn sign(
+        &self,
+        destination: &Destination,
+        request: &axum::extract::Request,
+        headers: axum::http::HeaderMap,
+        body: &[u8],
+    ) -> Result<axum::http::HeaderMap, forward::Failure> {
+        self.0
+            .authentication
+            .signed_headers(
+                &self.0.coordinator.instance_id,
+                &destination.token,
+                request.method(),
+                request.uri(),
+                headers,
+                body,
+            )
+            .map_err(|_| forward::Failure::Signature)
+    }
+    fn sign_preview(
+        &self,
+        destination: &Destination,
+        request: &axum::extract::Request,
+        headers: axum::http::HeaderMap,
+        claim: Self::Claim,
+    ) -> Result<axum::http::HeaderMap, forward::Failure> {
+        self.0
+            .authentication
+            .signed_file_preview_headers(
+                &self.0.coordinator.instance_id,
+                &destination.token,
+                request.uri(),
+                headers,
+                claim,
+            )
+            .map_err(|_| forward::Failure::Signature)
+    }
+    fn proof(headers: &axum::http::HeaderMap) -> &[u8] {
+        headers[PROOF].as_bytes()
+    }
+    fn correlate(diagnostic: &mut Self::Diagnostic, proof: &[u8]) {
+        diagnostic.correlate_hop(proof);
+    }
+    fn settings(request: &axum::extract::Request) -> bool {
+        http::settings_patch(request.uri().path(), request.method())
+    }
+    fn enabled(&self) -> bool {
+        self.0.authentication.file_write_handoff_enabled()
+    }
+    fn verifier(&self, proof: &[u8]) -> Self::Receipt {
+        self.0.authentication.write_not_entered_verifier(proof)
+    }
+    fn verify(receipt: &Self::Receipt, headers: &axum::http::HeaderMap) -> bool {
+        receipt.verify(headers)
+    }
+    fn address(destination: &Destination) -> &str {
+        &destination.member.relay_address
+    }
+    fn client(&self) -> &reqwest::Client {
+        &self.0.client
+    }
+    fn connection_failed() -> Self::Trigger {
+        relay_diagnostics::RecoveryTrigger::PeerConnectionFailed
+    }
+    fn owner_handoff() -> Self::Trigger {
+        relay_diagnostics::RecoveryTrigger::PeerOwnerHandoff
+    }
+    fn signature_refusal(diagnostic: Option<&Self::Diagnostic>) -> axum::response::Response {
+        http::unavailable_with(diagnostic, Refusal::PeerSignature)
+    }
+    fn transport_refusal(diagnostic: Option<&Self::Diagnostic>) -> axum::response::Response {
+        http::unavailable_with(diagnostic, Refusal::PeerTransport)
+    }
+    fn response_refusal(diagnostic: Option<&Self::Diagnostic>) -> axum::response::Response {
+        http::unavailable_with(diagnostic, Refusal::PeerResponse)
+    }
+    fn record(diagnostic: &Self::Diagnostic, status: axum::http::StatusCode) {
+        diagnostic.record_status(Refusal::PeerResponse, status);
     }
 }

@@ -1944,3 +1944,47 @@ fn queued_cancellation_boundaries() {
         assert!(path_agent(bad, &Method::POST).is_none(), "{bad}");
     }
 }
+
+#[test]
+fn forward_boundaries() {
+    use cma_conversation_service::forward::*;
+    for field in [
+        "x-cma-file-owner-handoff",
+        "x-cma-file-write-not-entered",
+        "x-cma-file-preview-identity",
+    ] {
+        assert!(!request_field(field));
+    }
+    for field in [
+        "connection",
+        "transfer-encoding",
+        "keep-alive",
+        "upgrade",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "trailer",
+        "x-cma-file-owner-handoff",
+        "x-cma-file-write-not-entered",
+    ] {
+        assert!(!response_field(field));
+    }
+    assert!(request_field("x-cma-file-preview-identity-extra"));
+    assert!(response_field("x-cma-file-preview-identity"));
+    assert!(response_field("set-cookie"));
+    assert!(track_write(true, false, false));
+    assert!(track_write(false, true, true));
+    assert!(!track_write(false, true, false));
+    assert!(!track_write(false, false, true));
+    assert!(peer_refused(503, true));
+    assert!(!peer_refused(503, false));
+    assert!(!peer_refused(502, true));
+    assert!(!peer_error(399));
+    assert!(peer_error(400));
+    assert!(peer_error(599));
+    assert!(!peer_error(600));
+    assert!(read_recovery(true, None, false));
+    assert!(!read_recovery(false, None, true));
+    assert!(read_recovery(false, Some(503), true));
+    assert!(!read_recovery(false, Some(503), false));
+    assert!(!read_recovery(false, Some(502), true));
+}

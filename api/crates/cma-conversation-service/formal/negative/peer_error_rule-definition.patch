@@ -1,0 +1,7 @@
+--- a/src/forward_spec.rs
++++ b/src/forward_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn peer_error_rule(status: u16, result: bool) -> bool {
+-    result <==> (400 <= status < 600)
++    result ==> (400 <= status < 600)
+ }

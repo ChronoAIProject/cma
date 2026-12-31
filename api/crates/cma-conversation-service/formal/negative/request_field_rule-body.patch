@@ -1,0 +1,7 @@
+--- a/src/forward.rs
++++ b/src/forward.rs
+@@ -10,3 +10,3 @@
+ pub fn request_field(name: &str) -> bool {
+-    name != "x-cma-file-owner-handoff"
++    name == "x-cma-file-owner-handoff"
+         && name != "x-cma-file-write-not-entered"

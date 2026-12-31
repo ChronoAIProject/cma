@@ -395,7 +395,7 @@ async fn route_request_inner(
         let epoch = destination.token.epoch;
         let deadline = settings_deadline.unwrap_or_else(forward::deadline);
         let forwarded = forward::send(
-            &relay,
+            &PeerTransport(&relay),
             destination,
             &request,
             bytes.as_ref(),
@@ -429,7 +429,9 @@ async fn route_request_inner(
             relay_diagnostics::RecoveryTrigger::VerifiedWriteNotEntered,
             write_target,
         )),
-        _ if file_read => forward::handoff(&forwarded).map(|trigger| (trigger, None)),
+        _ if file_read => {
+            forward::handoff::<PeerTransport>(&forwarded).map(|trigger| (trigger, None))
+        }
         _ => None,
     };
     if let Some((trigger, write_target)) = recovery {
@@ -450,7 +452,7 @@ async fn route_request_inner(
         )
         .await;
     }
-    forward::finish(forwarded, slot, deadline, diagnostic.as_ref())
+    forward::finish::<PeerTransport>(forwarded, slot, deadline, diagnostic.as_ref())
 }
 
 struct LocalRecovery<'a> {

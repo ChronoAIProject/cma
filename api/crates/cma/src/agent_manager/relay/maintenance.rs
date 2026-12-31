@@ -238,7 +238,7 @@ impl Relay {
             .established_deadline()
             .ok_or(Refusal::OwnerMissing)?;
         let response = forward::send(
-            self,
+            &PeerTransport(self),
             destination,
             &request,
             &[],

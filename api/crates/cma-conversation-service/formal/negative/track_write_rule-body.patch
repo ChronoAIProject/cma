@@ -1,0 +1,7 @@
+--- a/src/forward.rs
++++ b/src/forward.rs
+@@ -32,3 +32,3 @@
+ pub fn track_write(settings: bool, enabled: bool, eligible: bool) -> bool {
+-    settings || (enabled && eligible)
++    settings || (enabled || eligible)
+ }
