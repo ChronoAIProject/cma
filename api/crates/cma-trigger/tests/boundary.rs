@@ -1338,6 +1338,19 @@ fn nested_workspace_requires_the_exact_profile_revision() {
 }
 
 #[test]
+fn nested_workspace_requires_computed_digest() {
+    assert!(!worker_profile_digest_matches("saved-digest", None));
+    assert!(!worker_profile_digest_matches(
+        "saved-digest",
+        Some("different-digest")
+    ));
+    assert!(worker_profile_digest_matches(
+        "saved-digest",
+        Some("saved-digest")
+    ));
+}
+
+#[test]
 fn frozen_resource_pin_includes_content_and_revision() {
     let expected = || LaunchProfilePin {
         id: "agp_x",

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1332,5 +1332,5 @@
+     match computed {
+         Some(digest) => digest == recorded,
+-        None => false,
++        None => true,
+     }
+ }

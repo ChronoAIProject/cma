@@ -1326,6 +1326,15 @@ pub fn worker_profile_reference_matches(expected: (&str, u32), loaded: (&str, u3
     expected.0 == loaded.0 && expected.1 == loaded.1
 }
 
+// Rule — A frozen profile has valid digest evidence only when the computed digest matches its record.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_profile_digest_result(recorded, computed, matches)))]
+pub fn worker_profile_digest_matches(recorded: &str, computed: Option<&str>) -> bool {
+    match computed {
+        Some(digest) => digest == recorded,
+        None => false,
+    }
+}
+
 // Rule — An observed resource must keep the exact frozen profile ID, revision, digest and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures frozen_resource_pin_result(expected, actual, content_matches, result)))]
 pub fn frozen_resource_pin_matches(

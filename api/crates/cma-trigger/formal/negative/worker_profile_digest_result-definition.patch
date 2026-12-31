@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -348,5 +348,5 @@
+ 
+ pub open spec fn worker_profile_digest_result(recorded: &str, computed: Option<&str>, matches: bool) -> bool {
+-    matches == (computed is Some && computed->0@ == recorded@)
++    computed is Some ==> matches == (computed->0@ == recorded@)
+ }
+ 

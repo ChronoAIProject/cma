@@ -685,6 +685,7 @@ items = [
     "rules::AgentProfileContentView::system_prompt",
     "rules::worker_agent_profile_matches",
     "rules::worker_profile_reference_matches",
+    "rules::worker_profile_digest_matches",
     "rules::AgentFinishState",
     "rules::AgentFinishState::MessagePending",
     "rules::AgentFinishState::Ready",

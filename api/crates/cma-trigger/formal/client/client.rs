@@ -438,6 +438,15 @@ pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)
     assert(expected.1 == loaded.1 ==> selected == (expected.0@ == loaded.0@));
 }
 
+pub fn check_worker_profile_digest(recorded: &str, observed: &str) {
+    let missing = worker_profile_digest_matches("saved-digest", None);
+    assert(!missing); // checks worker_profile_digest_result with check_worker_profile_digest in nested_workspace_requires_computed_digest
+    let exact = worker_profile_digest_matches("saved-digest", Some("saved-digest"));
+    assert(exact);
+    let foreign = worker_profile_digest_matches(recorded, Some(observed));
+    assert(foreign == (recorded@ == observed@));
+}
+
 pub fn check_frozen_resource_pin() {
     let expected = LaunchProfilePin { id: "agp_x", revision: 3, digest: "digest" };
     let actual = LaunchProfilePin { id: "agp_x", revision: 4, digest: "digest" };

@@ -346,6 +346,10 @@ pub open spec fn worker_profile_reference_result(
     !reuse == (expected.0@ != loaded.0@ || expected.1 != loaded.1)
 }
 
+pub open spec fn worker_profile_digest_result(recorded: &str, computed: Option<&str>, matches: bool) -> bool {
+    matches == (computed is Some && computed->0@ == recorded@)
+}
+
 pub open spec fn frozen_resource_pin_result(expected: LaunchProfilePin, actual: LaunchProfilePin, content_matches: bool, result: bool) -> bool {
     !result == (expected.id@ != actual.id@ || expected.revision != actual.revision || expected.digest@ != actual.digest@ || !content_matches)
 }
