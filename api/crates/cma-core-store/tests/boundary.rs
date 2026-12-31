@@ -1117,3 +1117,6 @@ mod agent_log_transcript_messages;
 
 #[path = "boundary/agent_log_transcript_header.rs"]
 mod agent_log_transcript_header;
+
+#[path = "boundary/recovery_carrier_key.rs"]
+mod recovery_carrier_key;
