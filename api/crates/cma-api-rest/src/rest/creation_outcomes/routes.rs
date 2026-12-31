@@ -147,7 +147,40 @@ pub(in crate::rest) async fn verify_agent_proof(
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), Response> {
     match identity.period() {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            // A covered bootstrap otherwise reserves a key before the lifecycle
+            // ledger can validate the name. Only an admitted operation may replay.
+            use crate::rest::{AgentLifecycleProvisioningError, AgentLifecycleTitleMode};
+            if request.title_mode == Some(AgentLifecycleTitleMode::Automatic) {
+                return Ok(());
+            }
+            let Some(reason) = layer2_core::sandbox::AgentTitle::creation_name_error(&request.name)
+            else {
+                return Ok(());
+            };
+            let query = LookupRequest {
+                version: 1,
+                deployment: identity.deployment.into(),
+                method: "POST".into(),
+                path: identity.operation.path().into(),
+                idempotency_key: identity.key.into(),
+                fingerprint: RequestFingerprint {
+                    algorithm: identity.algorithm,
+                    digest: identity.wire_digest.into(),
+                },
+                claim_id: None,
+                operation_id: None,
+            };
+            match backend.lookup(identity, &query).await.map_err(problem)? {
+                Outcome::Created { operation_id: Some(_), .. }
+                | Outcome::Refused { operation_id: Some(_), .. }
+                | Outcome::InProgress { operation_id: Some(_) }
+                // A previous writer may have failed the operation before
+                // settling its proof. Begin still requires the linked ID.
+                | Outcome::Unknown { reason: UnknownReason::RecoveryRequired } => Ok(()),
+                _ => Err(AgentLifecycleProvisioningError::Invalid(reason.into()).into_response()),
+            }
+        }
         Err(IdentityError::Mismatch) => {
             let mismatch = backend
                 .admitted_bootstrap_key_has_different_payload(identity, request)

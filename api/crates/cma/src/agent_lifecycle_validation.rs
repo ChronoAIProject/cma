@@ -26,6 +26,12 @@ pub(super) fn initial_title(request: &AgentLifecycleCreateRequest) -> Option<Str
     }
 }
 
+pub(super) fn creation_name_error(request: &AgentLifecycleCreateRequest) -> Option<&'static str> {
+    initial_title(request)
+        .as_deref()
+        .and_then(layer2_core::sandbox::AgentTitle::creation_name_error)
+}
+
 pub(super) fn validate_request(
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), AgentLifecycleProvisioningError> {

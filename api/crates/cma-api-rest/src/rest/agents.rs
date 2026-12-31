@@ -177,6 +177,19 @@ pub(crate) async fn create(
     key: IdempotencyKey,
     body: Result<RequestBody<CreateAgentRequest>, BodyProblem>,
 ) -> Response {
+    // Reject an unusable owner name before reserving the command key.
+    if let Some(reason) = body
+        .as_ref()
+        .ok()
+        .and_then(RequestBody::value)
+        .and_then(|request| request.title.as_deref())
+        .and_then(layer2_core::sandbox::AgentTitle::creation_name_error)
+    {
+        if let Err(problem) = require_use(&caller) {
+            return problem.into_response();
+        }
+        return AgentLifecycleProvisioningError::Invalid(reason.into()).into_response();
+    }
     let command_state = state.clone();
     let operation_caller = caller.clone();
     execute_command(
