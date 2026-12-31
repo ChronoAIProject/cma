@@ -18,7 +18,7 @@ use super::live_agents::{
     DurableAgentConnectionLossHandler, LiveAgentRegistry, OnDemandAttachments,
 };
 
-mod acquisition_backoff;
+use cma_sandbox_ops::agent_worker::acquisition_backoff;
 mod attempt;
 pub(super) use attempt::ScheduleOutcome;
 use cma_sandbox_ops::agent_worker::attempt_timing;
@@ -249,6 +249,24 @@ struct RegisteredAgentOperations {
 }
 
 impl AgentWorker {
+    // formal: core — Pass the existing Agent Store, acquisition coordinator, placement target and backoff state. | cma_sandbox_ops::agent_worker::acquisition::acquire_pending_work
+    async fn acquire_pending_work(
+        &self,
+        coordinator: &layer2_core::agent_ownership::OwnershipCoordinator,
+        target: &layer2_core::agent_ownership::AgentPlacementTarget,
+    ) -> Result<
+        Option<Arc<layer2_core::agent_ownership::Authority>>,
+        layer2_core::agent_ownership::OwnershipError,
+    > {
+        cma_sandbox_ops::agent_worker::acquisition::acquire_pending_work(
+            &self.acquisition_backoff,
+            self.dependencies.store.as_ref(),
+            coordinator,
+            target,
+        )
+        .await
+    }
+
     pub fn new(dependencies: AgentWorkerDependencies, config: AgentWorkerConfig) -> Arc<Self> {
         let capacity_restart = Arc::new(OnceLock::new());
         dependencies.registry.install_connection_loss_handler(

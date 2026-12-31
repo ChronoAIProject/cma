@@ -5749,3 +5749,19 @@ items = [
     "reconciliation_direct_attempt_rules::DirectScheduleFailure::DeferUnavailable",
     "reconciliation_direct_attempt_rules::DirectScheduleFailure::Refused",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply backoff to the original Agent ownership acquisition and retained work sample."
+items = [
+    "agent_worker::acquisition",
+    "agent_worker::acquisition::acquire_pending_work",
+    "agent_worker::acquisition_rules",
+    "agent_worker::acquisition_rules::acquisition_backoff_update",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::Clear",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::RecordObserved",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::RecordObserved::0",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::ReadAfterStale",
+    "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::Keep",
+]

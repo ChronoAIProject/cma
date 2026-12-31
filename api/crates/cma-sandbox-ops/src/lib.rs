@@ -14,7 +14,9 @@ pub mod agent_scheduler_claim_retry;
 pub mod agent_skills;
 pub mod agent_worker {
     pub mod settings_recovery;
+    pub mod acquisition;
     pub mod acquisition_backoff;
+    pub mod acquisition_rules;
     pub mod attempt_timing;
     pub mod capacity_reconnect;
     pub mod capacity_reconnect_rules;

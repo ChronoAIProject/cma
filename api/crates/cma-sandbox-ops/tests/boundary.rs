@@ -2735,3 +2735,6 @@ mod sandbox_operation_renewal;
 
 #[path = "boundary/reconciliation_direct_attempt.rs"]
 mod reconciliation_direct_attempt;
+
+#[path = "boundary/ownership_acquisition.rs"]
+mod ownership_acquisition;
