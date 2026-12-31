@@ -5,15 +5,17 @@ require 'open3'
 WEB_SETUP = 5
 WEB_BROWSER_SETUP = ['Production build', 'Install pinned local browser'].freeze
 
-WEB_BROWSER_AND_CHECK_JOBS = %w[web web-journeys web-lifecycle web-design web-conversation].freeze
+WEB_PREVIEW_CONSUMERS = %w[web-lifecycle web-design web-conversation web-contract-shards].freeze
+WEB_BROWSER_JOBS = (['web-journeys'] + WEB_PREVIEW_CONSUMERS).freeze
+WEB_STATIC_JOBS = (['web'] + WEB_BROWSER_JOBS - ['web-contract-shards']).freeze
 WEB_TEST_JOBS = %w[web-units web-critical-coverage].freeze
 WEB_REQUIRED_JOBS = (WEB_TEST_JOBS + ['web-quality']).freeze
-WEB_JOBS = (%w[web] + WEB_REQUIRED_JOBS + WEB_BROWSER_AND_CHECK_JOBS.drop(1) + %w[web-screenshots web-preview web-regressions web-polling]).freeze
+WEB_JOBS = (%w[web] + WEB_REQUIRED_JOBS + WEB_BROWSER_JOBS + %w[web-screenshots web-preview web-regressions web-polling]).freeze
 
 WEB_QUALIFICATION_JOBS = (WEB_JOBS - WEB_REQUIRED_JOBS).freeze
 
 def web_legacy_jobs(documents)
-  jobs = documents.fetch('ci-web').fetch('jobs').slice(*WEB_BROWSER_AND_CHECK_JOBS)
+  jobs = documents.fetch('ci-web').fetch('jobs').slice('web', *WEB_BROWSER_JOBS)
   journeys = documents.fetch('ci-web-journeys').fetch('jobs')
   require_check(journeys.keys == ['web-journeys'], 'Web journeys must run one named job')
   jobs.merge(journeys)
@@ -149,7 +151,7 @@ def check_web_qualification(jobs)
 end
 
 def web_qualification_steps(documents, pull_request: true)
-  web_legacy_jobs(documents).slice(*WEB_BROWSER_AND_CHECK_JOBS).values.to_h do |job|
+  web_legacy_jobs(documents).slice(*WEB_STATIC_JOBS).values.to_h do |job|
     work = job.fetch('steps').drop(WEB_SETUP).select { |step| step.key?('run') }
     # The inventory base fetch has no inputs on full-CI events.
     work.reject! { |step| step['name'] == 'Fetch the UI contract inventory base' } unless pull_request
@@ -177,27 +179,26 @@ end
 
 def check_web_jobs(documents)
   job_map = web_step_jobs(documents)
-  browser_names = WEB_BROWSER_AND_CHECK_JOBS.drop(1)
-  jobs = job_map.values_at(*WEB_BROWSER_AND_CHECK_JOBS, *WEB_REQUIRED_JOBS)
+  jobs = job_map.values_at('web', *WEB_BROWSER_JOBS, *WEB_REQUIRED_JOBS)
   setup = jobs.first.fetch('steps').take(WEB_SETUP)
   require_check(setup.last&.fetch('name', nil) == 'Install (lockfile integrity)', 'Web setup prefix differs')
   require_check(job_map.reject { |name, _| name == 'web-quality' }.all? { |name, job|
-    runner = browser_names.include?(name) ? 'ubuntu-24.04' : 'ubuntu-latest'
+    runner = WEB_BROWSER_JOBS.include?(name) ? 'ubuntu-24.04' : 'ubuntu-latest'
     job.fetch('steps').take(WEB_SETUP) == setup && job['runs-on'] == runner &&
       job['defaults'] == {'run' => {'working-directory' => 'web'}} && job['timeout-minutes'] == 60 &&
       (job.keys - %w[name runs-on defaults steps timeout-minutes strategy needs]).empty? &&
-      job.fetch('needs', []) == (%w[web-lifecycle web-design web-conversation].include?(name) ? ['web-preview'] : [])
+      job.fetch('needs', []) == (WEB_PREVIEW_CONSUMERS.include?(name) ? ['web-preview'] : [])
   }, 'Web job setup, runner, directory or bound differs')
   names = jobs.flat_map { |job| job.fetch('steps').drop(WEB_SETUP).map { |s| s['name'] } }
   owned = names - WEB_BROWSER_SETUP
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
-  check_web_units(job_map)
+  check_web_units(job_map.reject { |name, _| name == 'web-contract-shards' })
   check_web_quality(job_map.fetch('web-quality'), setup)
   require_check(job_map.fetch('web').fetch('steps').none? { |step|
     ['npm run lint', 'npm run typecheck'].include?(step['run'])
   }, 'Web qualification must not repeat the required lint or typecheck command')
   check_web_preview(documents)
-  browser_jobs = job_map.values_at(*browser_names)
+  browser_jobs = job_map.values_at(*WEB_BROWSER_JOBS)
   other_jobs = job_map.values_at('web', *WEB_REQUIRED_JOBS)
   WEB_BROWSER_SETUP.each do |producer|
     copies = browser_jobs.map { |job| job.fetch('steps').select { |s| s['name'] == producer } }
@@ -304,6 +305,16 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'] << d['ci-web-required']['jobs']['web-units']['steps'][-2].dup },
   ->(d) { d['ci-web']['jobs']['web-conversation']['steps'].find { |s| s['name'] == 'Production build' }['env'].delete('WEB_PREVIEW_PROFILE') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].find { |s| s['name'] == 'Validate Stage-1 Web contracts' }['run'] = 'true' },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['strategy']['matrix']['include'].pop },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['strategy']['fail-fast'] = true },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].find { |s| s['id'] == 'browser_contract_shard' }['if'] = 'false' },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['strategy']['matrix']['include'][-1]['part'] = 3 },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].find { |s| s['id'] == 'browser_contract_shard' }['run'] = 'true' },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].find { |s| s['id'] == 'browser_contract_shard' }['run'] += " --grep subset\n" },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].find { |s| s['id'] == 'browser_contract_shard' }['timeout-minutes'] = 10 },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].find { |s| s['id'] == 'browser_contract_shard' }['continue-on-error'] = true },
+  ->(d) { d['ci-web']['jobs']['web-contract-shards']['steps'].last['with']['name'] = 'failure' },
+  ->(d) { d['ci-web']['jobs']['web-qualification-result']['needs'].delete('web-contract-shards') },
   ->(d) { d['ci-web-regressions']['jobs']['checks']['strategy']['matrix']['include'].pop },
   ->(d) { d['ci-web-polling']['jobs']['observations']['strategy']['matrix']['browser'].pop },
   ->(d) { d['ci-web-browser']['jobs']['browser']['steps'].find { |s| s['name'] == 'Execute and verify browser shard' }['if'] = 'false' },
@@ -375,6 +386,41 @@ def check_web_matrix(documents)
     names["Screenshot regression (#{width}px)"] = 'Compare fixture screenshots'
   end
 
+  contracts = documents.fetch('ci-web').fetch('jobs').fetch('web-contract-shards')
+  rows = {'resource-lifecycle' => 2, 'agent-v2' => 4}.flat_map do |suite, total|
+    (1..total).map { |part| {'suite' => suite, 'part' => part, 'total' => total} }
+  end
+  step = contracts.fetch('steps').find { |entry| entry['id'] == 'browser_contract_shard' }
+  require_check(contracts['name'] == 'Web browser: ${{ matrix.suite }} (${{ matrix.part }}/${{ matrix.total }})' &&
+    contracts['strategy'] == {'fail-fast' => false, 'matrix' => {'include' => rows}} &&
+    step && step['name'] == 'Run browser contract shard' && step['timeout-minutes'] == 8 &&
+    !step.key?('if') && !step.key?('continue-on-error'),
+    'every resource lifecycle and Agent v2 browser shard must run independently within eight minutes')
+  command = 'node node_modules/playwright/cli.js test --config "e2e/$BROWSER_SUITE.config.ts" --shard="$BROWSER_SHARD"'
+  evidence_dir = '${{ runner.temp }}/cma-browser-contracts'
+  require_check(step['run'] == <<~BASH && step['env'] == {
+    "$CMA_E2E_BROWSER_PATH" --version
+    #{command} --list
+    #{command}
+  BASH
+    'BROWSER_SUITE' => '${{ matrix.suite }}', 'BROWSER_SHARD' => '${{ matrix.part }}/${{ matrix.total }}',
+    'CMA_LIFECYCLE_EVIDENCE_DIR' => evidence_dir, 'CMA_AGENT_V2_OUTPUT_DIR' => evidence_dir
+  }, 'browser contract shards must run the full assigned selection without retries or filters')
+  upload = contracts.fetch('steps').last
+  require_check(contracts.fetch('steps').drop(WEB_SETUP).map { |entry| entry.fetch('name') } ==
+    (WEB_BROWSER_SETUP + ['Run browser contract shard', 'Browser contract shard failure evidence']) &&
+    upload.fetch('uses').match?(/\Aactions\/upload-artifact@[a-f0-9]{40}\z/) &&
+    upload['if'] == "failure() && steps.browser_contract_shard.outcome == 'failure'" &&
+    upload['with'] == {'name' => '${{ matrix.suite }}-${{ matrix.part }}-of-${{ matrix.total }}-failure',
+      'path' => evidence_dir, 'retention-days' => 1},
+    'each browser contract shard must upload its own failure evidence')
+  require_check(web_legacy_jobs(documents).slice(*WEB_STATIC_JOBS).values.none? { |legacy|
+    legacy.fetch('steps').any? { |entry| entry.fetch('run', '').match?(%r{e2e/(resource-lifecycle|agent-v2)\.config\.ts}) }
+  }, 'resource lifecycle and Agent v2 must run only in the matrix')
+  rows.each do |row|
+    names["Web browser: #{row.fetch('suite')} (#{row.fetch('part')}/#{row.fetch('total')})"] = step.fetch('name')
+  end
+
   source = 'import json, web_qualification as q; print(json.dumps([q.JOBS, {name: steps[0] for name, steps in q.MATRIX_STEPS.items()}, q.LEGACY_JOBS]))'
   output, status = Open3.capture2('python3', '-B', '-c', source, chdir: File.join(__dir__, 'ci_tracks'))
   require_check(status.success? && JSON.parse(output) == [WEB_QUALIFICATION_JOBS, names, web_qualification_steps(documents).keys],
@@ -411,7 +457,7 @@ def check_web_preview(documents)
     upload.dig('with', 'name') == 'web-preview-${{ matrix.profile }}' &&
     upload.dig('with', 'path') == 'web/dist/' && upload.dig('with', 'if-no-files-found') == 'error' &&
     !upload.key?('if') && !upload.key?('continue-on-error'), 'preview artifacts must match the profile')
-  web_legacy_jobs(documents).slice(*WEB_BROWSER_AND_CHECK_JOBS.drop(1)).each do |name, browser_job|
+  web_legacy_jobs(documents).slice(*WEB_BROWSER_JOBS).each do |name, browser_job|
     download = browser_job.fetch('steps').find { |step| step['name'] == 'Production build' }
     require_check(download && download['run'] == 'bash scripts/ci-preview-download.sh' &&
       download.fetch('timeout-minutes') == 4 && download.dig('env', 'WEB_PREVIEW_PROFILE') == 'default' &&
