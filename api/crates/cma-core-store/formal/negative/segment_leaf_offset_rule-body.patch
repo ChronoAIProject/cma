@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/scan/rules.rs
++++ b/src/agent_log_segments/reads/scan/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn leaf_offset(position: i64, first: i64) -> Option<i64> {
+-    position.checked_sub(first)
++    first.checked_sub(position)
+ }

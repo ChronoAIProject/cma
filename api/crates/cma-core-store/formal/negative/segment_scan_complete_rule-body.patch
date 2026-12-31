@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/scan/rules.rs
++++ b/src/agent_log_segments/reads/scan/rules.rs
+@@ -26,3 +26,3 @@
+ pub fn scan_complete(next: i64, terminal: i64) -> bool {
+-    terminal.checked_add(1) == Some(next)
++    terminal == next
+ }

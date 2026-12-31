@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/scan/rules.rs
++++ b/src/agent_log_segments/reads/scan/rules.rs
+@@ -18,3 +18,3 @@
+ pub fn next_position(position: i64) -> Option<i64> {
+-    position.checked_add(1)
++    position.checked_add(2)
+ }

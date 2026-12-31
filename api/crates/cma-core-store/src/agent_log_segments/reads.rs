@@ -1,5 +1,5 @@
 use super::{
-    corrupt, digest, read_format,
+    corrupt, read_format,
     read_observation::{ReadObservation, ReadPort},
     source_keys, Head, Seal, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE,
 };
@@ -24,6 +24,7 @@ const AGENT_LOG: &str = "agent_log";
 
 pub mod metadata;
 pub mod range;
+pub mod scan;
 pub mod source;
 
 use metadata::{containing_from, read_head_inner, seal_at_from, validate_unsealed_creation};
@@ -165,20 +166,13 @@ where
     Ok(())
 }
 
-// formal: open — Check the exact original tail leaf at the stored offset.
-fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
+// formal: core — Check the exact original tail leaf at the stored offset. | BSON and SHA-256 | source::check_source_row, agent_log_reader_rules::charge_segment_row, scan::rules::leaf_offset
+pub fn verify_tail_witness(head: &Head, leaves: &Binary, raw: &RawDocumentBuf) -> Result<()> {
     let entry = read_entry(&Document::try_from(raw).map_err(|_| corrupt())?)?;
     validate_source_row(head, &entry, head.last_seq, head.last_seq)?;
     let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
     charge_segment_row(0, size, MAX_BYTES).ok_or_else(corrupt)?;
-    let actual = digest::leaf(
-        &head.agent_id,
-        &head.incarnation,
-        head.last_seq,
-        raw.as_bytes(),
-    );
-    digest::check_leaf(leaves, head.last_seq - head.active_start_seq, &actual)?;
-    Ok(())
+    scan::check_original_leaf(head, head.last_seq, raw, leaves, head.active_start_seq)
 }
 
 // formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | reads::source::check_source_row
@@ -211,7 +205,7 @@ fn source_observation(entry: &AgentLogEntry) -> source::DecodedSource<'_> {
     }
 }
 
-// formal: open — Bind bounded driver scans to original source rows, leaf offsets and completion.
+// formal: core — Bind the original bounded cursor and observation to the exact source-row scan. | MongoDB driver | agent_log_reader_rules::permits_segment_scan, scan::consume_rows
 async fn scan_rows<P: ReadPort, F>(
     db: &Database,
     head: &Head,
@@ -229,37 +223,40 @@ where
         return Err(corrupt().into());
     }
     let collection = majority_collection::<RawDocumentBuf>(db, AGENT_LOG);
-    let mut read = P::find(collection.name());
+    let read = P::find(collection.name());
     let find = segment_source_rows(&collection, &head.agent_id, start, end, snapshot);
-    let mut cursor = find
+    let cursor = find
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?;
-    let mut expected = start;
-    let mut bytes = 0_i64;
-    while let Some(raw) = read
-        .next_in_session(&mut cursor, session)
-        .await
-        .map_err(TransactionLogError::Driver)?
-    {
-        let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        validate_source_row(head, &entry, expected, end)?;
-        let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, size, MAX_BYTES).ok_or_else(corrupt)?;
-        if let Some((leaves, first)) = proof {
-            let actual = digest::leaf(&head.agent_id, &head.incarnation, expected, raw.as_bytes());
-            digest::check_leaf(leaves, expected - first, &actual)?;
-        }
-        visit(entry)?;
-        expected += 1;
-    }
-    if expected != end + 1 {
-        return Err(SandboxStoreError::SequenceConflict.into());
-    }
-    read.complete();
-    Ok(bytes)
+    let mut rows = MongoSegmentRows::<P> {
+        cursor,
+        session,
+        read,
+    };
+    scan::consume_rows(&mut rows, head, range, proof, visit).await
 }
 
+struct MongoSegmentRows<'a, P: ReadPort> {
+    cursor: mongodb::SessionCursor<RawDocumentBuf>,
+    session: &'a mut ClientSession,
+    read: P::Observation,
+}
+
+impl<P: ReadPort> scan::SegmentRows for MongoSegmentRows<'_, P> {
+    // formal: no decision — Advance the original observed MongoDB cursor on its caller's session.
+    async fn next(&mut self) -> Result<Option<RawDocumentBuf>> {
+        self.read
+            .next_in_session(&mut self.cursor, self.session)
+            .await
+            .map_err(TransactionLogError::Driver)
+    }
+
+    // formal: no decision — Complete the original scan observation.
+    fn complete(&mut self) {
+        self.read.complete();
+    }
+}
 /// Verify just the durable turn's original start in the caller's snapshot.
 /// No projection output, observation lease, or execution store is opened.
 // formal: core — Keep the certified Head and exact original turn-start witness on this snapshot. | MongoDB driver and layer2_core Agent | retained_turn_in_range, reads::source::turn_witness
