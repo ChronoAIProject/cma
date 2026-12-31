@@ -3,10 +3,6 @@
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use mongodb::bson::Document;
 
-pub(super) use cma_core_store::sandbox_summary_projection::{
-    inventory_policy_projection, root_projection_stage,
-};
-
 pub(super) fn read_summary_sandbox(row: &mut Document) -> Result<Sandbox, SandboxStoreError> {
     cma_core_store::sandbox_summary_projection::read_summary_sandbox(
         row,
@@ -20,7 +16,9 @@ pub(super) fn read_summary_sandbox(row: &mut Document) -> Result<Sandbox, Sandbo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cma_core_store::sandbox_summary_projection::projected_root_document;
+    use cma_core_store::sandbox_summary_projection::{
+        projected_root_document, root_projection_stage,
+    };
     use layer2_core::sandbox::SandboxStatus;
     use mongodb::bson::{doc, Bson};
 
