@@ -3,12 +3,51 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires an owned disposable Mongo replica set"]
 async fn trigger_common_binding_advances_launch_revision_so_stale_commits_conflict() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+
     let (f, launch, request) = pending().await;
-    let accepted = f
-        .resources
+    let inventory = [
+        "trigger_launches",
+        "trigger_launch_input_protocols",
+        "trigger_first_message_bindings",
+    ];
+    let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = Arc::clone(&commands);
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let command = event.command;
+            let read = command.get_str("find").ok();
+            if read.is_some_and(|collection| inventory.contains(&collection)) {
+                observed.lock().unwrap().push(command);
+            } else if command.get_str("insert").ok() == Some("agents") {
+                observed.lock().unwrap().push(command);
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let resources = crate::store::sandbox_mongo::MongoSandboxStore::open(&client, &f.seed.database)
+        .await
+        .unwrap();
+    commands.lock().unwrap().clear();
+    let accepted = resources
         .admit_agent_with_trigger_initiator(request, launch.initiation.clone().unwrap(), false)
         .await
         .unwrap();
+    {
+        let trace = commands.lock().unwrap();
+        let receipts = &trace[..3];
+        for (command, collection) in receipts.iter().zip(inventory) {
+            assert_eq!(command.get_str("find").unwrap(), collection);
+            assert_eq!(command.get_document("filter").unwrap(), &doc! {"_id": launch.id.as_str()});
+            assert_eq!(command.get("lsid"), receipts[0].get("lsid"));
+            assert_eq!(command.get("txnNumber"), receipts[0].get("txnNumber"));
+            assert_eq!(command.get_bool("autocommit"), Ok(false));
+        }
+    }
     let durable = f
         .seed
         .store
