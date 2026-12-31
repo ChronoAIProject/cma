@@ -1,0 +1,7 @@
+--- a/src/feedback_spec.rs
++++ b/src/feedback_spec.rs
+@@ -65,3 +65,3 @@
+     } else if exact_replay {
+-        plan is Replay
++        plan is Replay || plan is Conflict
+     } else {

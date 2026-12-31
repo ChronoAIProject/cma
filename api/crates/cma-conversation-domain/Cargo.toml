@@ -44,6 +44,23 @@ items = [
     "feedback::FeedbackReasonRequest::request_id",
     "feedback::FeedbackReasonRequest::reasons",
     "feedback::FeedbackReasonRequest::comment",
+    "feedback::FeedbackVotePlan",
+    "feedback::FeedbackVotePlan::Keep",
+    "feedback::FeedbackVotePlan::Replace",
+    "feedback::FeedbackVotePlan::Replace::version",
+    "feedback::FeedbackVotePlan::VersionExhausted",
+    "feedback::plan_feedback_vote",
+    "feedback::next_feedback_version",
+    "feedback::FeedbackReasonPlan",
+    "feedback::FeedbackReasonPlan::Invalid",
+    "feedback::FeedbackReasonPlan::Conflict",
+    "feedback::FeedbackReasonPlan::Replay",
+    "feedback::FeedbackReasonPlan::Replace",
+    "feedback::FeedbackReasonPlan::Replace::version",
+    "feedback::FeedbackReasonPlan::VersionExhausted",
+    "feedback::plan_feedback_reasons",
+    "feedback::valid_feedback_request",
+    "feedback::same_feedback_reasons",
 ]
 
 [[package.metadata.cma.does]]
