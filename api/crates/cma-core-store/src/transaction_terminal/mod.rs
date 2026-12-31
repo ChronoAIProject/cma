@@ -5,6 +5,9 @@ pub mod guarded;
 pub mod isolated_pool;
 #[doc(hidden)]
 pub mod isolated_pool_rules;
+pub mod publication;
+#[doc(hidden)]
+pub mod publication_rules;
 pub mod quarantine;
 pub mod quarantine_metrics;
 #[doc(hidden)]

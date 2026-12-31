@@ -864,3 +864,5 @@ mod retirement_prefetch_client;
 mod folded_claim_client;
 
 mod transaction_terminal_client;
+
+mod transaction_publication_client;
