@@ -216,5 +216,29 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
         activity::selection(&db, &["a1".to_owned()], &["s_root".to_owned()], &mut live).await,
         Err("retirement archive command refused or incomplete; reconcile the original operation")
     );
+    let budgets = db.collection::<Document>("model_budget_reservations");
+    budgets
+        .insert_many([
+            doc! {"_id": "stop:a1:0", "record": "blocked"},
+            doc! {"_id": "platform-counter:9223372036854775807:15"},
+            doc! {"_id": "platform:2024-02-29T23:59:59Z"},
+        ])
+        .await
+        .unwrap();
+    assert_eq!(budget::require_known_shapes(&db, &mut live).await, Ok(()));
+    for invalid in [
+        doc! {"_id": "stop:a1:1", "record": ["blocked"]},
+        doc! {"_id": "platform-counter:9223372036854775808:15"},
+        doc! {"_id": "platform-counter:0:16"},
+        doc! {"_id": "platform:2023-02-29T00:00:00Z"},
+    ] {
+        let id = invalid.get_str("_id").unwrap().to_owned();
+        budgets.insert_one(invalid).await.unwrap();
+        assert_eq!(
+            budget::require_known_shapes(&db, &mut live).await,
+            Err("retirement archive command refused or incomplete; reconcile the original operation")
+        );
+        budgets.delete_one(doc! {"_id": id}).await.unwrap();
+    }
     db.drop().await.unwrap();
 }

@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/budget_rules.rs
++++ b/src/retirement_archive/budget_rules.rs
+@@ -107,3 +107,3 @@
+         separator: ":",
+-        seconds_index: 1,
++        seconds_index: 2,
+         integer_type: "long",
