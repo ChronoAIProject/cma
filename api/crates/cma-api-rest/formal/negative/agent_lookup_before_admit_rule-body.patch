@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -65,3 +65,3 @@
+         IdempotencyGuard::Acquired {
+-            replaced_expired: true,
++            replaced_expired: false,
+             ..

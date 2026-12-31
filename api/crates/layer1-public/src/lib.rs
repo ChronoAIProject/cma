@@ -113,6 +113,10 @@ const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRend
 };
 
 #[cfg(test)]
+#[path = "../../cma-api-rest/src/agent_admission_rules.rs"]
+mod agent_admission_rules;
+
+#[cfg(test)]
 #[path = "../../cma-api-rest/src/idempotency_guard.rs"]
 mod idempotency_guard;
 

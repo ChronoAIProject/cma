@@ -1,0 +1,8 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -54,3 +54,4 @@
+         (guard, Ok(command)) => AgentCommandStep::Execute(guard, command),
+-        (IdempotencyGuard::Fenced(problem), Err(_)) => AgentCommandStep::ReturnFence(problem),
++        (IdempotencyGuard::Fenced(problem), Err(error)) =>
++            AgentCommandStep::FinishDecodeRefusal(IdempotencyGuard::Fenced(problem), error),
+         (guard, Err(error)) => AgentCommandStep::FinishDecodeRefusal(guard, error),

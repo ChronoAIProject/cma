@@ -1,0 +1,8 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -18,4 +18,3 @@
+         AgentReceiptStep::Refence(response, original, previous) =>
+-            prior_response == Some(response) && submission == Some(original)
+-            && authority == Some(previous),
++            prior_response == Some(response) && submission == Some(original),
+     }

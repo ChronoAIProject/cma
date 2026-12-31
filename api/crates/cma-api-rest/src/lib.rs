@@ -3,6 +3,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod activity_request;
+#[doc(hidden)]
+pub mod agent_admission_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

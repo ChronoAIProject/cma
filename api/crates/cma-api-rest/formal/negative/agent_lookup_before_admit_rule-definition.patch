@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -42,3 +42,3 @@
+     &&& (if let IdempotencyGuard::Acquired { replaced_expired, .. } = guard {
+-        result == *replaced_expired
++        result ==> *replaced_expired
+     } else {

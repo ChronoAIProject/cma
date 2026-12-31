@@ -2227,3 +2227,77 @@ fn rest_covered_creation_key_requires_the_original_creation_request() {
     assert!(!covered_key_request(true, "POST", "/api/v1/agents/", false, true));
     assert!(covered_key_request(false, "GET", "/somewhere", true, false));
 }
+
+#[test]
+fn legacy_agent_receipt_rechecks_the_original_submission() {
+    use cma_api_rest::{
+        agent_admission_rules::{agent_receipt_step, AgentReceiptStep},
+        idempotency_guard::IdempotencyGuard,
+    };
+
+    let reply = IdempotencyGuard::<u8, u16, _>::Replay("receipt");
+    assert!(matches!(
+        agent_receipt_step(Ok(reply), Some("command"), Some("prior authority")),
+        AgentReceiptStep::Refence("receipt", "command", "prior authority")
+    ));
+    assert!(matches!(
+        agent_receipt_step::<u8, u16, _, _, &str>(Err("refusal"), Some("command"), None),
+        AgentReceiptStep::Reauthorize("refusal", "command")
+    ));
+    assert!(matches!(
+        agent_receipt_step::<u8, u16, _, &str, _>(Err("refusal"), None, Some("prior authority")),
+        AgentReceiptStep::Return("refusal")
+    ));
+}
+
+#[test]
+fn legacy_agent_decoder_cannot_overwrite_a_fenced_operation() {
+    use cma_api_rest::{
+        agent_admission_rules::{agent_command_step, AgentCommandStep},
+        idempotency_guard::IdempotencyGuard,
+        IdempotencyProblem,
+    };
+
+    let fence = IdempotencyGuard::<u8, u16, u32>::Fenced(IdempotencyProblem::RecoveryRequired);
+    assert!(matches!(
+        agent_command_step::<_, _, _, &str, _>(fence, Err("decoder")),
+        AgentCommandStep::ReturnFence(IdempotencyProblem::RecoveryRequired)
+    ));
+    assert!(matches!(
+        agent_command_step::<_, _, _, &str, _>(
+            IdempotencyGuard::<u8, u16, u32>::Unkeyed,
+            Err("decoder")
+        ),
+        AgentCommandStep::FinishDecodeRefusal(IdempotencyGuard::Unkeyed, "decoder")
+    ));
+    assert!(matches!(
+        agent_command_step(
+            IdempotencyGuard::<u8, u16, u32>::Unkeyed,
+            Ok::<_, &str>("command")
+        ),
+        AgentCommandStep::Execute(IdempotencyGuard::Unkeyed, "command")
+    ));
+}
+
+#[test]
+fn legacy_agent_admission_looks_up_only_expired_replacements() {
+    use cma_api_rest::{
+        agent_admission_rules::agent_lookup_before_admit, idempotency_guard::IdempotencyGuard,
+        IdempotencyProblem,
+    };
+
+    for replaced_expired in [false, true] {
+        let acquired = IdempotencyGuard::<u8, u16, u32>::Acquired {
+            store: 1,
+            claim: 2,
+            replaced_expired,
+        };
+        assert_eq!(agent_lookup_before_admit(&acquired), replaced_expired);
+    }
+    assert!(!agent_lookup_before_admit(
+        &IdempotencyGuard::<u8, u16, u32>::Fenced(IdempotencyProblem::Pending)
+    ));
+    assert!(!agent_lookup_before_admit(
+        &IdempotencyGuard::<u8, u16, u32>::Unkeyed
+    ));
+}

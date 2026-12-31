@@ -25,7 +25,13 @@ use super::{
     resource_access_problem::ResourceProblem,
     BodyProblem,
 };
-use crate::AuthenticatedResourceCaller;
+use crate::{
+    agent_admission_rules::{
+        agent_command_step, agent_lookup_before_admit, agent_receipt_step, AgentCommandStep,
+        AgentReceiptStep,
+    },
+    AuthenticatedResourceCaller,
+};
 
 #[path = "agent_command_admission_fast.rs"]
 mod fast;
@@ -228,51 +234,49 @@ async fn execute(
             }
         }
     }
-    let guard = match Idempotency::begin_recoverable(
+    let observed = Idempotency::begin_recoverable(
         key,
         state.operation_records.clone(),
         &resource.context.caller,
         operation,
         fingerprint,
     )
-    .await
-    {
-        Ok(Idempotency::Replay(response)) | Err(response) => {
-            if let Some(submission) = submission.as_ref() {
-                let fence_result = match authorized.as_ref() {
-                    Some(authorized) => {
-                        Box::pin(service.fence_intent(
-                            authorized,
-                            &submission.agent_id,
-                            &submission.command,
-                        ))
-                        .await
-                    }
-                    None => Box::pin(service.authorize_intent_opening(
-                        &resource.context,
-                        credential.value(),
-                        &submission.agent_id,
-                        &submission.command,
-                        None,
-                    ))
-                    .await
-                    .map(|_| ()),
-                };
-                if let Err(error) = fence_result {
-                    return admission_problem(error);
-                }
+    .await;
+    let guard = match agent_receipt_step(observed, submission.as_ref(), authorized.as_ref()) {
+        AgentReceiptStep::Continue(guard) => guard,
+        AgentReceiptStep::Return(response) => return response,
+        AgentReceiptStep::Refence(response, submission, authorized) => {
+            if let Err(error) = Box::pin(service.fence_intent(
+                authorized,
+                &submission.agent_id,
+                &submission.command,
+            ))
+            .await
+            {
+                return admission_problem(error);
             }
             return response;
         }
-        Ok(guard) => guard,
-    };
-    let command = match command {
-        Ok(command) => command,
-        Err(error) => {
-            return match guard {
-                Idempotency::Fenced(problem) => problem.into_response(),
-                guard => guard.finish(Err::<Response, _>(error)).await,
+        AgentReceiptStep::Reauthorize(response, submission) => {
+            if let Err(error) = Box::pin(service.authorize_intent_opening(
+                &resource.context,
+                credential.value(),
+                &submission.agent_id,
+                &submission.command,
+                None,
+            ))
+            .await
+            {
+                return admission_problem(error);
             }
+            return response;
+        }
+    };
+    let (guard, command) = match agent_command_step(guard, command) {
+        AgentCommandStep::Execute(guard, command) => (guard, command),
+        AgentCommandStep::ReturnFence(problem) => return problem.into_response(),
+        AgentCommandStep::FinishDecodeRefusal(guard, error) => {
+            return guard.finish(Err::<Response, _>(error)).await;
         }
     };
     let submission = submission.expect("valid command");
@@ -306,13 +310,7 @@ async fn execute(
             Err(error) => admission_problem(error),
         };
     }
-    let lookup_first = matches!(
-        guard,
-        Idempotency::Acquired {
-            replaced_expired: true,
-            ..
-        }
-    );
+    let lookup_first = agent_lookup_before_admit(&guard);
     let preencoded = if let Some(claim) = guard.claim() {
         let (response, outcome) =
             match super::idempotency::encode_response(accepted(&command)).await {
