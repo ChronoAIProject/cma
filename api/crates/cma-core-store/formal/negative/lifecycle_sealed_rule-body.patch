@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn claim_sealed(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

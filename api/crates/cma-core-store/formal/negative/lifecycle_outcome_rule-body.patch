@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -71,3 +71,3 @@
+     } else {
+-        "superseded"
++        "applied"
+     }

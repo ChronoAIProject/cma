@@ -7,7 +7,14 @@
 
 use std::time::{Duration, SystemTime};
 
-use cma_core_store::agent_lifecycle_startup;
+pub(crate) use cma_core_store::agent_lifecycle_operations::claims::DISCOVERY_BATCH;
+use cma_core_store::{
+    agent_lifecycle_operations::{
+        claims::{due_or_unset, LEASE},
+        OperationError,
+    },
+    agent_lifecycle_startup,
+};
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
     AgentLifecycleConnectionRequired, AgentLifecycleCreateRequest, AgentLifecycleEventView,
@@ -39,11 +46,7 @@ pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
-// Renewable claims advance a durable fence on every acquisition. A
-// crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
-pub(crate) const DISCOVERY_BATCH: usize = 16;
 const MAX_EVENTS: i32 = 32;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,22 +407,16 @@ fn driver(error: Error) -> StoreError {
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 
+fn store_error(error: OperationError) -> StoreError {
+    match error {
+        OperationError::Refused(error) => error,
+        OperationError::Driver(error) => driver(error),
+    }
+}
+
 fn is_duplicate_key(error: &Error) -> bool {
     matches!(
         error.kind.as_ref(),
         ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
     )
-}
-
-// Expression type checks require a scalar date. Query $type/null predicates
-// traverse arrays, which must not turn a malformed lease into authority.
-fn due_or_unset(field: &str) -> mongodb::bson::Document {
-    let path = format!("${field}");
-    doc! { "$or": [
-        { "$in": [{ "$type": &path }, ["missing", "null"]] },
-        { "$and": [
-            { "$eq": [{ "$type": &path }, "date"] },
-            { "$lte": [&path, "$$NOW"] },
-        ] },
-    ] }
 }

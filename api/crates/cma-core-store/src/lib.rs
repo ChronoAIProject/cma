@@ -20,6 +20,7 @@ pub mod agent_control_receipt;
 pub mod agent_control_retry;
 pub mod agent_failure_pacing;
 pub mod agent_inspection_park;
+pub mod agent_lifecycle_operations;
 pub mod agent_lifecycle_startup;
 pub mod agent_log_codec;
 pub mod agent_log_reader_rules;

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn takeover_claim(fence: i64, token: &str, expected: &str) -> bool {
+-    fence > 0 && token == expected
++    fence >= 0 && token == expected
+ }

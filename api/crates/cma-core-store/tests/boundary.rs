@@ -1664,12 +1664,16 @@ mod image_update_request;
 #[path = "boundary/launch_repair_readback.rs"]
 mod launch_repair_readback;
 #[path = "boundary/launch_repair_receipt.rs"]
+#[path = "boundary/lifecycle_claims.rs"]
+mod lifecycle_claims;
 #[path = "boundary/lifecycle_cleanup.rs"]
 mod lifecycle_cleanup;
 #[path = "boundary/lifecycle_publication.rs"]
 mod lifecycle_publication;
 #[path = "boundary/lifecycle_readback.rs"]
 mod lifecycle_readback;
+#[path = "boundary/lifecycle_winner.rs"]
+mod lifecycle_winner;
 #[path = "boundary/lost_revive.rs"]
 mod lost_revive;
 #[path = "boundary/message_feedback.rs"]

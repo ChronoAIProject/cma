@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn lifecycle_member_rule(bytes: usize, named: bool) -> bool {
+-    named == (bytes > 0)
++    named ==> (bytes > 0)
+ }
