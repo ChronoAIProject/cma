@@ -1,5 +1,5 @@
 --- a/src/held_storage_rules_spec.rs
 +++ b/src/held_storage_rules_spec.rs
-@@ -94,1 +94,1 @@
+@@ -89,1 +89,1 @@
 -        &&& (status != 0 ==> level == prior)
 +        &&& (true)

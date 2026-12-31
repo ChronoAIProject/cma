@@ -1,6 +1,6 @@
 --- a/src/held_storage_rules_spec.rs
 +++ b/src/held_storage_rules_spec.rs
-@@ -43,2 +43,2 @@
+@@ -38,2 +38,2 @@
 -        &&& (command is HasMoved <==> operation == 20)
 -        &&& (command is Unsupported <==> operation != 1 && operation != 20)
 +        &&& (command is HasMoved ==> operation == 20)

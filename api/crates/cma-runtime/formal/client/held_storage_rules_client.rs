@@ -5,7 +5,7 @@ verus! {
     pub fn check_held_file(mode: u32, links: u64, owner: u32, effective: u32) {
         let allowed = held_file_allowed(mode, links, owner, effective);
         assert(allowed ==> owner == effective && links == 1); // checks held_file_rule as held-storage-file with held_storage_rules_client::check_held_file in held_storage_rules::held_metadata_contract
-        assert(0o100600u32 & 0o170077u32 == 0o100000u32) by (bit_vector);
+        assert(0o100600u32 & (0o170000u32 | 0o077u32) == 0o100000u32) by (bit_vector);
         let owner_file = held_file_allowed(0o100600, 1, 3, 3);
         let foreign = held_file_allowed(0o100600, 1, 3, 4);
         assert(owner_file && !foreign);

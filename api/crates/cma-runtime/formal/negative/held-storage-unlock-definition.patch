@@ -1,5 +1,5 @@
 --- a/src/held_storage_rules_spec.rs
 +++ b/src/held_storage_rules_spec.rs
-@@ -82,1 +82,1 @@
+@@ -77,1 +77,1 @@
 -        &&& (plan == UnlockPlan::All(clear) <==> requested == 0)
 +        &&& (plan == UnlockPlan::All(clear) ==> requested == 0)

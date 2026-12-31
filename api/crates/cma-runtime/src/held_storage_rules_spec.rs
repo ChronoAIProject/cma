@@ -30,7 +30,7 @@ verus! {
 
     pub open spec fn signed_file_size_rule(length: Option<u64>, size: Option<i64>) -> bool {
         &&& (size is Some <==> length is Some)
-        &&& (size is Some ==> size.unwrap() as u64 == length.unwrap())
+        &&& (size is Some ==> size.unwrap() == length.unwrap() as i64)
     }
 
     pub open spec fn file_control_rule(operation: i32, command: FileControl) -> bool {

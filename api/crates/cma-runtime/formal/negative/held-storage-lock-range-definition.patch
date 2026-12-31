@@ -1,6 +1,6 @@
 --- a/src/held_storage_rules_spec.rs
 +++ b/src/held_storage_rules_spec.rs
-@@ -100,2 +100,2 @@
+@@ -95,2 +95,2 @@
 -        &&& (result is Busy <==> status != 0 && contention)
 -        &&& (result is Failed <==> status != 0 && !contention)
 +        &&& (result is Busy ==> status != 0 && contention)
