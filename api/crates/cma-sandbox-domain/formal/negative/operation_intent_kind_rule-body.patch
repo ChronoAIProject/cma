@@ -1,0 +1,11 @@
+--- a/src/agent_operation.rs
++++ b/src/agent_operation.rs
+@@ -95,7 +95,7 @@
+             Self::UpdateSettings { .. } => AgentOperationKind::UpdateSettings,
+             Self::SendMessage { .. } => AgentOperationKind::SendMessage,
+             Self::Steer { .. } => AgentOperationKind::Steer,
+-            Self::Interrupt => AgentOperationKind::Interrupt,
++            Self::Interrupt => AgentOperationKind::Steer,
+             Self::AnswerApproval { .. } => AgentOperationKind::AnswerApproval,
+         }
+     }

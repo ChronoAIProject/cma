@@ -1,7 +1,7 @@
+use cma_sandbox_domain::SandboxModelError;
 use cma_sandbox_domain::agent_operation::{
     AgentApprovalDecision, AgentOperationIntent, AgentOperationRecord,
 };
-use cma_sandbox_domain::SandboxModelError;
 
 #[test]
 fn operation_intent_preserves_approval_and_digest_boundaries() {
@@ -108,4 +108,65 @@ fn retained_intent_validates_current_previous_and_refusal_priority() {
         AgentOperationRecord::new(0, 8, 9, AgentOperationIntent::Interrupt, at.into()),
         Err(SandboxModelError::invalid_value("agent.operation")),
     );
+}
+
+#[test]
+fn operation_kind_keeps_the_original_variant() {
+    use cma_sandbox_domain::agent_operation::AgentOperationKind;
+    use cma_sandbox_domain::agent_setting_record::AgentSettings;
+    use cma_sandbox_domain::profiles::{PermissionLevel, ThinkingEffort};
+
+    let settings = AgentSettings {
+        model: "original".into(),
+        reasoning_effort: ThinkingEffort::Low,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let cases = [
+        (
+            AgentOperationIntent::RefreshContext {
+                service_origin: None,
+                revision: 1,
+                readiness_receipt: "receipt".into(),
+                guidance: "guidance".into(),
+                previous_guidance: vec![],
+                settings: settings.clone(),
+                working_directory: None,
+            },
+            AgentOperationKind::RefreshContext,
+        ),
+        (
+            AgentOperationIntent::UpdateSettings {
+                settings,
+                previous: None,
+            },
+            AgentOperationKind::UpdateSettings,
+        ),
+        (
+            AgentOperationIntent::send_message("same text"),
+            AgentOperationKind::SendMessage,
+        ),
+        (
+            AgentOperationIntent::steer("same text"),
+            AgentOperationKind::Steer,
+        ),
+        (
+            AgentOperationIntent::Interrupt,
+            AgentOperationKind::Interrupt,
+        ),
+        (
+            AgentOperationIntent::AnswerApproval {
+                approval_id: "approval".into(),
+                decision: AgentApprovalDecision::Deny,
+            },
+            AgentOperationKind::AnswerApproval,
+        ),
+    ];
+    for (intent, kind) in cases {
+        assert_eq!(intent.kind(), kind);
+        let restored: AgentOperationIntent =
+            serde_json::from_value(serde_json::to_value(&intent).unwrap()).unwrap();
+        assert_eq!(restored, intent);
+        assert_eq!(restored.kind(), kind);
+    }
 }
