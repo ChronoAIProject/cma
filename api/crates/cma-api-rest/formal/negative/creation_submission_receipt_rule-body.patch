@@ -1,0 +1,9 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -375,4 +375,4 @@
+         Acquired(fence) => CreationSubmissionReceipt::Acquired(fence),
+-        Existing { operation_id: Some(id), .. } if operation_path == "/api/v1/agents" => {
+-            CreationSubmissionReceipt::LinkedAgent(id)
++        Existing { operation_id: Some(_), .. } if operation_path == "/api/v1/agents" => {
++            CreationSubmissionReceipt::Conflict
+         }

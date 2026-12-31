@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -365,3 +365,3 @@
+     let (Some(backend), Some(key)) = (backend, key) else {
+-        return Ok(None);
++        return Err(());
+     };

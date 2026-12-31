@@ -1367,6 +1367,35 @@ pub fn check_creation_lookup_deadline(timed: Result<Result<u8, u16>, ()>) {
     assert(success == Ok(3u8) && timeout == Err(503u16));
 }
 
+pub fn check_creation_submission_inputs(backend: Option<u8>, key: Option<u16>, digest: Option<u32>) {
+    use cma_api_rest::creation_key::creation_submission_inputs;
+    let result = creation_submission_inputs(backend, key, digest);
+    let incomplete = creation_submission_inputs(None::<u8>, Some(7u16), None::<u32>);
+    assert((backend.is_none() ==> result == Ok(None)) && incomplete == Ok(None)); // checks creation_submission_inputs_rule with check_creation_submission_inputs in creation_submission_reuses_only_receipts_for_its_operation
+    let missing_digest = creation_submission_inputs(Some(3u8), Some(7u16), None::<u32>);
+    assert(missing_digest == Err(()));
+    let exact = creation_submission_inputs(Some(3u8), Some(7u16), Some(11u32));
+    assert(exact == Ok(Some((3u8, 7u16, 11u32))));
+}
+
+pub fn check_creation_submission_receipt(
+    receipt: cma_api_rest::creation_key::CreationBegin<u8>, id: String, bytes: Vec<u8>,
+) {
+    use cma_api_rest::creation_key::{
+        creation_submission_receipt, CreationBegin, CreationSubmissionReceipt,
+    };
+    let exact = creation_submission_receipt(
+        "/api/v1/agents",
+        CreationBegin::<u8>::Existing { operation_id: Some(id), cached_response: Some(bytes) },
+    );
+    let closed = creation_submission_receipt("/api/v1/sandboxes", CreationBegin::<u8>::Closed);
+    let selected = creation_submission_receipt("/api/v1/agents", receipt);
+    assert((receipt is Existing && receipt->Existing_operation_id.is_some() ==> selected == CreationSubmissionReceipt::LinkedAgent(receipt->Existing_operation_id.unwrap())) && exact == CreationSubmissionReceipt::LinkedAgent(id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
+    assert(closed is Conflict);
+    assert(receipt is Acquired ==> selected == CreationSubmissionReceipt::Acquired(receipt->Acquired_0));
+    assert(receipt is Existing && receipt->Existing_operation_id.is_none() ==> selected is Conflict);
+}
+
 }
 
 mod trigger_button_client;

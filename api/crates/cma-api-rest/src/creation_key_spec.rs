@@ -161,4 +161,24 @@ pub open spec fn creation_lookup_deadline_rule<T, E, X>(
     &&& (timed is Err ==> result == Err(unavailable))
 }
 
+pub open spec fn creation_submission_inputs_rule<B, K, D>(
+    backend: Option<B>, key: Option<K>, digest: Option<D>, result: Result<Option<(B, K, D)>, ()>,
+) -> bool {
+    let enabled = backend.is_some() && key.is_some();
+    &&& ((result == Ok(None)) <==> !enabled)
+    &&& ((result == Err(())) <==> enabled && digest.is_none())
+    &&& (enabled && digest.is_some() ==> result == Ok(Some((backend.unwrap(), key.unwrap(), digest.unwrap()))))
+}
+
+pub open spec fn creation_submission_receipt_rule<F>(
+    operation_path: &str, receipt: CreationBegin<F>, result: CreationSubmissionReceipt<F>,
+) -> bool {
+    let linked = operation_path@ == "/api/v1/agents"@ && receipt is Existing && receipt->Existing_operation_id.is_some();
+    let cached = operation_path@ == "/api/v1/sandboxes"@ && receipt is Existing && receipt->Existing_cached_response.is_some();
+    &&& (receipt is Acquired ==> result == CreationSubmissionReceipt::Acquired(receipt->Acquired_0))
+    &&& (linked ==> result == CreationSubmissionReceipt::LinkedAgent(receipt->Existing_operation_id.unwrap()))
+    &&& (cached ==> result == CreationSubmissionReceipt::CachedSandbox(receipt->Existing_cached_response.unwrap()))
+    &&& (!(receipt is Acquired) && !linked && !cached ==> result is Conflict)
+}
+
 }

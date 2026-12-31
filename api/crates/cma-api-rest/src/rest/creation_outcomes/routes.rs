@@ -23,14 +23,7 @@ pub struct Submission {
     pub replay_operation_id: Option<String>,
 }
 
-pub enum Begin {
-    Acquired(CreationFence),
-    Existing {
-        operation_id: Option<String>,
-        cached_response: Option<Vec<u8>>,
-    },
-    Closed,
-}
+pub type Begin = crate::creation_key::CreationBegin<CreationFence>;
 
 #[async_trait::async_trait]
 pub trait Backend: Send + Sync {
@@ -187,12 +180,15 @@ pub(in crate::rest) async fn begin_submission(
     key: Option<&str>,
     digest: Option<&str>,
 ) -> Result<Option<Submission>, Response> {
-    let Some(backend) = backend else {
-        return Ok(None);
+    use crate::creation_key::{
+        creation_submission_inputs, creation_submission_receipt, CreationSubmissionReceipt,
     };
-    let Some(key) = key else { return Ok(None) };
-    let Some(digest) = digest else {
-        return Err(problem(StatusCode::BAD_REQUEST));
+
+    let Some((backend, key, digest)) =
+        creation_submission_inputs(backend, key, digest)
+            .map_err(|()| problem(StatusCode::BAD_REQUEST))?
+    else {
+        return Ok(None);
     };
     let versioned = is_covered_key(key);
     let (fence, replay_operation_id) = if versioned {
@@ -207,22 +203,17 @@ pub(in crate::rest) async fn begin_submission(
         identity
             .period()
             .map_err(|error| problem(identity_status(error)))?;
-        match backend.begin(&identity).await.map_err(problem)? {
-            Begin::Acquired(fence) => (Some(fence), None),
+        let receipt = backend.begin(&identity).await.map_err(problem)?;
+        match creation_submission_receipt(operation.path(), receipt) {
+            CreationSubmissionReceipt::Acquired(fence) => (Some(fence), None),
             // The lifecycle service reauthorizes the linked resource and
             // checks the caller's canonical payload before returning its receipt.
-            Begin::Existing {
-                operation_id: Some(id),
-                ..
-            } if operation == Operation::AgentBootstrap => (None, Some(id)),
-            Begin::Existing {
-                cached_response: Some(bytes),
-                ..
-            } if operation == Operation::Sandbox => {
+            CreationSubmissionReceipt::LinkedAgent(id) => (None, Some(id)),
+            CreationSubmissionReceipt::CachedSandbox(bytes) => {
                 return Err(crate::rest::idempotency::decode_response(&bytes)
                     .unwrap_or_else(|_| problem(StatusCode::SERVICE_UNAVAILABLE)));
             }
-            Begin::Existing { .. } | Begin::Closed => {
+            CreationSubmissionReceipt::Conflict => {
                 return Err(problem(StatusCode::CONFLICT));
             }
         }

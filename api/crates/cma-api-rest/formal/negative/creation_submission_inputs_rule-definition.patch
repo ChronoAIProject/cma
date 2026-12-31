@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -174,3 +174,2 @@
+     let enabled = backend.is_some() && key.is_some();
+-    &&& ((result == Ok(None)) <==> !enabled)
+     &&& ((result == Err(())) <==> enabled && digest.is_none())

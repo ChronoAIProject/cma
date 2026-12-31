@@ -5396,3 +5396,51 @@ fn creation_lookup_preserves_authority_before_decoder_and_reply_bounds() {
     assert_eq!(creation_lookup_deadline(Ok::<_, ()>(Err::<(), _>(409)), 503), Err(409));
     assert_eq!(creation_lookup_deadline(Err::<Result<(), _>, ()>(()), 503), Err(503));
 }
+
+#[test]
+fn creation_submission_reuses_only_receipts_for_its_operation() {
+    use cma_api_rest::creation_key::{
+        creation_submission_inputs, creation_submission_receipt, CreationBegin,
+        CreationSubmissionReceipt,
+    };
+
+    assert_eq!(creation_submission_inputs(None::<u8>, Some("key"), None::<&str>), Ok(None));
+    assert_eq!(creation_submission_inputs(Some(7u8), None::<&str>, None::<&str>), Ok(None));
+    assert_eq!(creation_submission_inputs(Some(7u8), Some("key"), None::<&str>), Err(()));
+    assert_eq!(
+        creation_submission_inputs(Some(7u8), Some("key"), Some("digest")),
+        Ok(Some((7, "key", "digest"))),
+    );
+
+    for operation in ["/api/v1/agents", "/api/v1/sandboxes"] {
+        let acquired = CreationBegin::Acquired(17u8);
+        assert!(matches!(
+            creation_submission_receipt(operation, acquired), CreationSubmissionReceipt::Acquired(17),
+        ));
+        assert!(matches!(
+            creation_submission_receipt(operation, CreationBegin::<u8>::Closed),
+            CreationSubmissionReceipt::Conflict,
+        ));
+    }
+    let receipt = |id: Option<&str>, bytes: Option<&[u8]>| CreationBegin::<u8>::Existing {
+        operation_id: id.map(str::to_owned),
+        cached_response: bytes.map(<[u8]>::to_vec),
+    };
+    let both = || receipt(Some("linked"), Some(b"body"));
+    assert!(matches!(
+        creation_submission_receipt("/api/v1/agents", both()),
+        CreationSubmissionReceipt::LinkedAgent(id) if id == "linked",
+    ));
+    assert!(matches!(
+        creation_submission_receipt("/api/v1/sandboxes", both()),
+        CreationSubmissionReceipt::CachedSandbox(bytes) if bytes == b"body",
+    ));
+    assert!(matches!(
+        creation_submission_receipt("/api/v1/agents", receipt(None, Some(b"body"))),
+        CreationSubmissionReceipt::Conflict,
+    ));
+    assert!(matches!(
+        creation_submission_receipt("/api/v1/sandboxes", receipt(Some("linked"), None)),
+        CreationSubmissionReceipt::Conflict,
+    ));
+}

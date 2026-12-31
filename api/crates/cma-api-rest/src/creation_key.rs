@@ -335,3 +335,57 @@ pub fn creation_lookup_deadline<T, E, X>(
         Err(_) => Err(unavailable),
     }
 }
+
+/// The backend's original acquired, existing, or closed creation receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreationBegin<F> {
+    Acquired(F),
+    Existing {
+        operation_id: Option<String>,
+        cached_response: Option<Vec<u8>>,
+    },
+    Closed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreationSubmissionReceipt<F> {
+    Acquired(F),
+    LinkedAgent(String),
+    CachedSandbox(Vec<u8>),
+    Conflict,
+}
+
+/// Keep the inputs for an enabled submission, with the original absence precedence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_submission_inputs_rule(backend, key, digest, result)))]
+pub fn creation_submission_inputs<B, K, D>(
+    backend: Option<B>,
+    key: Option<K>,
+    digest: Option<D>,
+) -> Result<Option<(B, K, D)>, ()> {
+    let (Some(backend), Some(key)) = (backend, key) else {
+        return Ok(None);
+    };
+    let Some(digest) = digest else {
+        return Err(());
+    };
+    Ok(Some((backend, key, digest)))
+}
+
+/// Replay only the receipt field that matches the caller's creation operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_submission_receipt_rule(operation_path, receipt, result)))]
+pub fn creation_submission_receipt<F>(
+    operation_path: &str,
+    receipt: CreationBegin<F>,
+) -> CreationSubmissionReceipt<F> {
+    use CreationBegin::{Acquired, Closed, Existing};
+    match receipt {
+        Acquired(fence) => CreationSubmissionReceipt::Acquired(fence),
+        Existing { operation_id: Some(id), .. } if operation_path == "/api/v1/agents" => {
+            CreationSubmissionReceipt::LinkedAgent(id)
+        }
+        Existing { cached_response: Some(bytes), .. } if operation_path == "/api/v1/sandboxes" => {
+            CreationSubmissionReceipt::CachedSandbox(bytes)
+        }
+        Existing { .. } | Closed => CreationSubmissionReceipt::Conflict,
+    }
+}
