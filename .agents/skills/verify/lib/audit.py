@@ -6,7 +6,7 @@ from os.path import normpath
 from pathlib import Path
 import re
 
-from refusals import Refusal, require
+from refusals import Refusal, collect, require
 from vocabulary import (STRINGS, block_comment_closed, collapse_colons,
                         imported_names, literal_value, syntax_tree, tokens)
 
@@ -151,7 +151,7 @@ def check_path_text(path, name):
     require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad and bad[0]}")
 
 
-def check_macro_imports(path, significant, spelling):
+def check_macro_imports(path, significant, spelling, *, refusals=None):
     index = 0
     while index < len(significant):
         if (significant[index]["kind"] == "USE_KW"
@@ -160,8 +160,11 @@ def check_macro_imports(path, significant, spelling):
             while end < len(spelling) and spelling[end] != ";":
                 end += 1
             names = set(imported_names(spelling[index + 1:end]))
-            require("include" not in names, "INV-CFG", f"import of source include macro in {path}")
-            require("cfg" not in names, "INV-CFG", f"import of conditional compilation macro in {path}")
+            location = f"{path}:{significant[index]['start'][1] + 1}" if refusals is not None else path
+            with collect(refusals):
+                require("include" not in names, "INV-CFG", f"import of source include macro in {location}")
+            with collect(refusals):
+                require("cfg" not in names, "INV-CFG", f"import of conditional compilation macro in {location}")
             index = end
         index += 1
 
@@ -268,39 +271,50 @@ def allowed_attribute(raw_inner, inner_sp, is_inner, is_spec, is_client, raw, af
     return False
 
 
-def check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes):
+def check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes, *, refusals=None):
     is_spec = path.name.endswith("_spec.rs")
     reason = f"executable code in ghost file {path}" if is_spec else f"conditional executable body in {path}"
     allowed_vkg = set()
     for index, (token, part) in enumerate(zip(significant, spelling)):
-        require(not (part == "cfg" and spelling[index + 1:index + 2] == ["!"]), "INV-CFG", reason)
+        detail = f"{reason}:{token['start'][1] + 1}" if refusals is not None else reason
+        with collect(refusals):
+            require(not (part == "cfg" and spelling[index + 1:index + 2] == ["!"]), "INV-CFG", detail)
         if is_spec:
             if token["kind"] == "FN_KW":
-                require(index > 0 and significant[index - 1]["kind"] == "IDENT" and raw[index - 1] == "spec",
-                        "INV-CFG", reason)
+                with collect(refusals):
+                    require(index > 0 and significant[index - 1]["kind"] == "IDENT" and raw[index - 1] == "spec",
+                            "INV-CFG", detail)
             elif token["kind"] == "IMPL_KW":
                 head = collapse_colons(raw[index + 1:index + 15])
-                require(any(head[:len(prefix)] == prefix for prefix in SPEC_IMPL_PATHS), "INV-CFG", reason)
+                with collect(refusals):
+                    require(any(head[:len(prefix)] == prefix for prefix in SPEC_IMPL_PATHS), "INV-CFG", detail)
         if part != "#":
             continue
         bracket = index + (2 if spelling[index + 1:index + 2] == ["!"] else 1)
         if spelling[bracket:bracket + 1] != ["["]:
             continue
         end = balanced_end(spelling, bracket)
-        require(end is not None, "INV-CFG", f"unbalanced attribute in {path}")
+        if end is None:
+            with collect(refusals):
+                require(False, "INV-CFG", f"unbalanced attribute in {path}")
+            continue
         inner_sp = spelling[bracket + 1:end]
         attr_head = inner_sp[0] if inner_sp else ""
         if attr_head == "verifier" or attr_head.startswith("cfg") or "verus_keep_ghost" in inner_sp:
             ok = allowed_attribute(raw[bracket + 1:end], inner_sp, bracket == index + 2, is_spec, is_client,
                                    raw, end + 1, valid_spec_includes)
-            require(ok, "INV-CFG", reason)
+            with collect(refusals):
+                require(ok, "INV-CFG", detail)
             if "verus_keep_ghost" in inner_sp:
                 allowed_vkg.add(bracket + 1 + inner_sp.index("verus_keep_ghost"))
     for index, part in enumerate(spelling):
-        require(part != "verus_keep_ghost" or index in allowed_vkg, "INV-CFG", reason)
+        if part == "verus_keep_ghost" and index not in allowed_vkg:
+            detail = f"{reason}:{significant[index]['start'][1] + 1}" if refusals is not None else reason
+            with collect(refusals):
+                require(False, "INV-CFG", detail)
 
 
-def check_tokens(path, source, files, is_client):
+def check_tokens(path, source, files, is_client, *, refusals=None):
     tree = syntax_tree(path, source)
     significant = []
     macro_flags = []
@@ -314,19 +328,24 @@ def check_tokens(path, source, files, is_client):
     raw = [token["text"] for token in significant]
     spelling = [text.removeprefix("r#") if token["kind"] == "IDENT" else text
                 for text, token in zip(raw, significant)]
-    bad = next((text for text, token in zip(spelling, significant)
-                if token["kind"] == "IDENT"
-                and (text in ASSUMPTION_NAMES or UNCHECKED_NAME.fullmatch(text))), None)
-    require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad}")
+    bad = ((text, token) for text, token in zip(spelling, significant)
+           if token["kind"] == "IDENT" and (text in ASSUMPTION_NAMES or UNCHECKED_NAME.fullmatch(text)))
+    for text, token in bad:
+        where = f"{path}:{token['start'][1] + 1}" if refusals is not None else str(path)
+        with collect(refusals):
+            require(False, "INV-UNCHECKED", f"unchecked item in {where} near {text}")
     values = string_values(path, significant, macro_flags)
     siblings = set(sibling_module_values(tree, path, files))
     for index in module_path_values(spelling):
-        check_path_text(path, values.get(index))
-        require(index < len(significant) and significant[index]["start"][0] in siblings,
-                "INV-CFG", f"module source path escapes the proof scan in {path}")
-    check_macro_imports(path, significant, spelling)
-    valid_spec_includes = check_source_includes(path, raw, spelling, values, files, is_client)
-    check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes)
+        with collect(refusals):
+            check_path_text(path, values.get(index))
+            require(index < len(significant) and significant[index]["start"][0] in siblings,
+                    "INV-CFG", f"module source path escapes the proof scan in {path}")
+    check_macro_imports(path, significant, spelling, refusals=refusals)
+    valid_spec_includes = set()
+    with collect(refusals):
+        valid_spec_includes = check_source_includes(path, raw, spelling, values, files, is_client)
+    check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes, refusals=refusals)
 
 
 def collect_rust_files(root):
@@ -348,7 +367,7 @@ def collect_rust_files(root):
     return files
 
 
-def check_body(src, client):
+def check_body(src, client, *, refusals=None):
     # A conservative deny list supplements the compiler inventory. A filename
     # never exempts production code, even if the name ends in _tests.rs.
     production = collect_rust_files(src)
@@ -356,7 +375,8 @@ def check_body(src, client):
     for path in [*sorted(production), *sorted(clients)]:
         source = path.read_bytes()
         files = clients if path in clients else production
-        check_tokens(path, source, files, path in clients)
+        with collect(refusals):
+            check_tokens(path, source, files, path in clients, refusals=refusals)
 
 
 def canonical(path):
@@ -571,60 +591,70 @@ def core_edges(graph, caller, core):
     return sorted(call_routes(graph, caller, core)[1])
 
 
-def audit(inventory, rows, result=None, *, boundary_errors=None):
+def audit(inventory, rows, result=None, *, boundary_errors=None, refusals=None):
     expected = inventory.functions
     by_name = {row["function"]: row for row in rows}
     graph = local_calls(expected)
     changes = list(drift(expected, rows))
-    require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
+    with collect(refusals):
+        require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
     verified = success_names(result, inventory) if result is not None else None
     if verified is not None:
-        for name in verified - {fn.proof_name or name for name, fn in expected.items()}:
+        extra = verified - {fn.proof_name or name for name, fn in expected.items()}
+        for name in sorted(extra) if refusals is not None else extra:
             derived = re.fullmatch(r"<(.+?) as (?:std|core)::\w+::(\w+)>::(\w+)", name)
             key = ((derived[1].split("<")[0].split("::")[-1], derived[3], derived[2])
                    if derived else (name.split("::")[-2], name.split("::")[-1], "Default")
                    if "::" in name else (name, name, ""))
-            require(key in inventory.derived, "INV-UNLISTED", "Verus found an unlisted executable " + name)
+            with collect(refusals):
+                require(key in inventory.derived, "INV-UNLISTED", "Verus found an unlisted executable " + name)
     for row in rows:
-        name = row["function"]
-        fn = expected[name]
-        status = row["status"]
-        if status == "unmarked":
-            require(not fn.statement and not any(row[key] for key in ("predicate", "client", "control", "kind", "boundary")),
-                    "INV-MARKER", f"unmarked function carries obligations: {name}")
+        if refusals is not None and row["function"] not in expected:
             continue
-        require(status in MARKS and row["reason"].strip() and row["decision"].strip()
-                and row["kind"] in {"deciding", "no decision"}, "INV-MARKER", "missing decision " + name)
-        if row["kind"] == "deciding" or status in ("proved", CLAIM, OPEN, WRAPPER):
-            require(re.fullmatch(r"[\w:-]+", row["boundary"]), "BOUNDARY-MISSING", "missing boundary test " + name)
-        if row["kind"] == "no decision":
-            if fn.call_gaps:
-                failure = Refusal("INV-CALL", f"{name} ({fn.file}) needs call evidence: " + ", ".join(fn.call_gaps))
-                if boundary_errors is None or result is not None or not fn.call_records_complete:
-                    raise failure
-                # A call gap alone sets choice. Retain the refusal while validating
-                # the remaining links and every other input to the test target.
-                boundary_errors.append(failure)
-            if not fn.call_gaps or fn.decision:
-                require(not fn.choice, "INV-DECISION", f"{fn.decision} in no decision row {name}")
-            require(status != OPEN, "INV-DECISION", "open proof in no decision row " + name)
-        else:
-            require(status != "no decision", "INV-DECISION", "deciding row without a proof status " + name)
-        if status in ("proved", CLAIM):
-            require(fn.statement and row["predicate"] == fn.predicate, "PROOF-CLAIM", "missing statement " + name)
-            if verified is not None:
-                require((fn.proof_name or name) in verified, "PROOF-MISSING", "missing successful Verus check " + name)
-        else:
-            require(not fn.statement, "PROOF-CLAIM", "unreported statement " + name)
-        if status in ("proved", CLAIM, OPEN):
-            for key in ("predicate", "client", "control"):
-                require(re.fullmatch(r"[A-Za-z_][\w:]*" if key != "control" else r"[A-Za-z_][\w-]*", row[key]), "PROOF-CONTROLS", f"missing {key} {name}")
-        elif status == WRAPPER:
-            core = by_name.get(row["predicate"])
-            require(core and core["status"] in ("proved", CLAIM) and row["client"] == core["client"]
-                    and not row["control"], "PROOF-CLAIM", "missing verified core for " + name)
-            require(core_edges(graph, name, row["predicate"]), "PROOF-CLAIM",
-                    f"{name} has no typed local call path to {row['predicate']}")
-        else:
-            require(not any(row[key] for key in ("predicate", "client", "control")),
-                    "PROOF-CONTROLS", "unexpected proof metadata " + name)
+        with collect(refusals):
+            audit_row(row, expected, by_name, graph, verified, boundary_errors)
+
+
+def audit_row(row, expected, by_name, graph, verified, boundary_errors):
+    name = row["function"]
+    fn = expected[name]
+    status = row["status"]
+    if status == "unmarked":
+        require(not fn.statement and not any(row[key] for key in ("predicate", "client", "control", "kind", "boundary")),
+                "INV-MARKER", f"unmarked function carries obligations: {name}")
+        return
+    require(status in MARKS and row["reason"].strip() and row["decision"].strip()
+            and row["kind"] in {"deciding", "no decision"}, "INV-MARKER", "missing decision " + name)
+    if row["kind"] == "deciding" or status in ("proved", CLAIM, OPEN, WRAPPER):
+        require(re.fullmatch(r"[\w:-]+", row["boundary"]), "BOUNDARY-MISSING", "missing boundary test " + name)
+    if row["kind"] == "no decision":
+        if fn.call_gaps:
+            failure = Refusal("INV-CALL", f"{name} ({fn.file}) needs call evidence: " + ", ".join(fn.call_gaps))
+            if boundary_errors is None or verified is not None or not fn.call_records_complete:
+                raise failure
+            # A call gap alone sets choice. Retain the refusal while validating
+            # the remaining links and every other input to the test target.
+            boundary_errors.append(failure)
+        if not fn.call_gaps or fn.decision:
+            require(not fn.choice, "INV-DECISION", f"{fn.decision} in no decision row {name}")
+        require(status != OPEN, "INV-DECISION", "open proof in no decision row " + name)
+    else:
+        require(status != "no decision", "INV-DECISION", "deciding row without a proof status " + name)
+    if status in ("proved", CLAIM):
+        require(fn.statement and row["predicate"] == fn.predicate, "PROOF-CLAIM", "missing statement " + name)
+        if verified is not None:
+            require((fn.proof_name or name) in verified, "PROOF-MISSING", "missing successful Verus check " + name)
+    else:
+        require(not fn.statement, "PROOF-CLAIM", "unreported statement " + name)
+    if status in ("proved", CLAIM, OPEN):
+        for key in ("predicate", "client", "control"):
+            require(re.fullmatch(r"[A-Za-z_][\w:]*" if key != "control" else r"[A-Za-z_][\w-]*", row[key]), "PROOF-CONTROLS", f"missing {key} {name}")
+    elif status == WRAPPER:
+        core = by_name.get(row["predicate"])
+        require(core and core["status"] in ("proved", CLAIM) and row["client"] == core["client"]
+                and not row["control"], "PROOF-CLAIM", "missing verified core for " + name)
+        require(core_edges(graph, name, row["predicate"]), "PROOF-CLAIM",
+                f"{name} has no typed local call path to {row['predicate']}")
+    else:
+        require(not any(row[key] for key in ("predicate", "client", "control")),
+                "PROOF-CONTROLS", "unexpected proof metadata " + name)
