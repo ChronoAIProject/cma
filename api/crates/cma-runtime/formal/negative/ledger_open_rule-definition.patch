@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -47,3 +47,3 @@
+ ) -> bool {
+-    &&& (action is Hold <==> descriptor.is_some() && writer.is_none())
++    &&& (action is Hold <==> false)
+     &&& (action is Retained <==> descriptor.is_some() && writer.is_some())

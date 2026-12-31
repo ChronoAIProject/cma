@@ -79,3 +79,67 @@ pub fn guard_path_metadata(slot: usize, is_directory: bool, is_file: bool, links
         is_file && links == 1
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SelectionProbe {
+    Conversion,
+    Fresh,
+    Manifest,
+    Lock,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SelectionRoute {
+    Inspect(SelectionProbe),
+    ResumeConversion,
+    ResumeFresh,
+    OpenRetained,
+    RecoverAborted,
+    InspectUnpublished,
+}
+
+// Rule — Stop at the first present artifact. A missing artifact permits only the next observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(route =>
+    ensures selection_route_rule(probe, present, route),
+))]
+pub fn selection_route(probe: SelectionProbe, present: bool) -> SelectionRoute {
+    match (probe, present) {
+        (SelectionProbe::Conversion, true) => SelectionRoute::ResumeConversion,
+        (SelectionProbe::Conversion, false) => SelectionRoute::Inspect(SelectionProbe::Fresh),
+        (SelectionProbe::Fresh, true) => SelectionRoute::ResumeFresh,
+        (SelectionProbe::Fresh, false) => SelectionRoute::Inspect(SelectionProbe::Manifest),
+        (SelectionProbe::Manifest, true) => SelectionRoute::OpenRetained,
+        (SelectionProbe::Manifest, false) => SelectionRoute::Inspect(SelectionProbe::Lock),
+        (SelectionProbe::Lock, true) => SelectionRoute::RecoverAborted,
+        (SelectionProbe::Lock, false) => SelectionRoute::InspectUnpublished,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LedgerOpen<Descriptor, Writer, Pending> {
+    Hold,
+    Retained(Descriptor, Writer, Option<Pending>),
+    Fresh(Option<Writer>),
+    Legacy,
+}
+
+// Rule — A retained descriptor takes precedence over the fresh flag and requires its held writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures ledger_open_rule(descriptor, writer, pending, fresh, action),
+))]
+pub fn ledger_open<Descriptor, Writer, Pending>(
+    descriptor: Option<Descriptor>,
+    writer: Option<Writer>,
+    pending: Option<Pending>,
+    fresh: bool,
+) -> LedgerOpen<Descriptor, Writer, Pending> {
+    match descriptor {
+        Some(descriptor) => match writer {
+            Some(writer) => LedgerOpen::Retained(descriptor, writer, pending),
+            None => LedgerOpen::Hold,
+        },
+        None if fresh => LedgerOpen::Fresh(writer),
+        None => LedgerOpen::Legacy,
+    }
+}

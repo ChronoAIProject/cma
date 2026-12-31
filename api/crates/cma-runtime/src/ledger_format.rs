@@ -20,7 +20,8 @@ use std::sync::Arc;
 use cma_runtime::ledger_descriptor::PAGES;
 use cma_runtime::ledger_publication::publication_descriptor_matches;
 use cma_runtime::ledger_selection::{
-    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, GuardOpening,
+    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
+    selection_route, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
 };
 
 use crate::config::RuntimeConfig;
@@ -119,53 +120,69 @@ impl Guard {
     }
 }
 
+// formal: core — Interpret the proved probe order and perform only the selected read and writer effects. | ledger_selection::selection_route
 /// Called under the construction writer lock, before home initialization.
 pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
-    if io::exists(&config.state_root.join(publication::CONVERSION_INTENT))? {
-        retained_transfer(config)?;
-        let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
-        let intent = ConversionIntent::read(config)?;
-        return Ok(Selection {
-            fresh: false,
-            pending_publication: Some(Publication::Conversion),
-            descriptor: Some(intent.target),
-            writer: Some(writer),
-        });
-    }
-    if io::exists(&config.state_root.join(publication::INTENT))? {
-        retained_transfer(config)?;
-        let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
-        let descriptor = publication::inspect(config)?;
-        return Ok(Selection {
-            fresh: false,
-            pending_publication: Some(Publication::Fresh),
-            descriptor: Some(descriptor),
-            writer: Some(writer),
-        });
-    }
-    let current = config.state_root.join(MANIFEST);
-    if io::exists(&current)? {
-        retained_transfer(config)?;
-        let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
-        let descriptor = Descriptor::load(config)?;
-        descriptor.verify(descriptor.base_markers())?;
-        return Ok(Selection {
-            fresh: false,
-            pending_publication: None,
-            descriptor: Some(descriptor),
-            writer: Some(writer),
-        });
-    }
-    if io::exists(&config.state_root.join(LOCK))? {
-        retained_transfer(config)?;
-        let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
-        aborted::discard(config)?;
-        return Ok(Selection {
-            fresh: true,
-            pending_publication: None,
-            descriptor: None,
-            writer: Some(writer),
-        });
+    let root = &config.state_root;
+    let mut state = SelectionRoute::Inspect(SelectionProbe::Conversion);
+    loop {
+        match state {
+            SelectionRoute::Inspect(probe) => {
+                let name = match probe {
+                    SelectionProbe::Conversion => publication::CONVERSION_INTENT,
+                    SelectionProbe::Fresh => publication::INTENT,
+                    SelectionProbe::Manifest => MANIFEST,
+                    SelectionProbe::Lock => LOCK,
+                };
+                state = selection_route(probe, io::exists(&root.join(name))?);
+            }
+            SelectionRoute::ResumeConversion => {
+                retained_transfer(config)?;
+                let writer = Arc::new(io::lock(&root.join(LOCK), false)?);
+                let intent = ConversionIntent::read(config)?;
+                return Ok(Selection {
+                    fresh: false,
+                    pending_publication: Some(Publication::Conversion),
+                    descriptor: Some(intent.target),
+                    writer: Some(writer),
+                });
+            }
+            SelectionRoute::ResumeFresh => {
+                retained_transfer(config)?;
+                let writer = Arc::new(io::lock(&root.join(LOCK), false)?);
+                let descriptor = publication::inspect(config)?;
+                return Ok(Selection {
+                    fresh: false,
+                    pending_publication: Some(Publication::Fresh),
+                    descriptor: Some(descriptor),
+                    writer: Some(writer),
+                });
+            }
+            SelectionRoute::OpenRetained => {
+                retained_transfer(config)?;
+                let writer = Arc::new(io::lock(&root.join(LOCK), false)?);
+                let descriptor = Descriptor::load(config)?;
+                descriptor.verify(descriptor.base_markers())?;
+                return Ok(Selection {
+                    fresh: false,
+                    pending_publication: None,
+                    descriptor: Some(descriptor),
+                    writer: Some(writer),
+                });
+            }
+            SelectionRoute::RecoverAborted => {
+                retained_transfer(config)?;
+                let writer = Arc::new(io::lock(&root.join(LOCK), false)?);
+                aborted::discard(config)?;
+                return Ok(Selection {
+                    fresh: true,
+                    pending_publication: None,
+                    descriptor: None,
+                    writer: Some(writer),
+                });
+            }
+            SelectionRoute::InspectUnpublished => break,
+        }
     }
     for name in [STAGE, DATABASE, TEMP, publication::CONVERSION_STAGE] {
         if io::exists(&config.state_root.join(name))? {
@@ -213,47 +230,53 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
 }
 
 impl Selection {
+    // formal: core — Execute only the checked retained, fresh or legacy open action. | ledger_selection::ledger_open
     /// Called after home initialization, still before installation/effects.
     pub(crate) async fn open(self, config: &RuntimeConfig) -> Result<Option<Arc<Ledger>>> {
-        let (descriptor, writer) = if let Some(mut descriptor) = self.descriptor {
-            let writer = self
-                .writer
-                .ok_or_else(|| hold_at("selection.writer_absent"))?;
-            match self.pending_publication {
-                Some(Publication::Fresh) => publication::resume(config, &descriptor)?,
-                Some(Publication::Conversion) => {
-                    publication::resume_conversion(config, &descriptor)?
+        let (descriptor, writer) = match ledger_open(
+            self.descriptor,
+            self.writer,
+            self.pending_publication,
+            self.fresh,
+        ) {
+            LedgerOpen::Hold => return Err(hold_at("selection.writer_absent")),
+            LedgerOpen::Legacy => return Ok(None),
+            LedgerOpen::Retained(mut descriptor, writer, pending) => {
+                match pending {
+                    Some(Publication::Fresh) => publication::resume(config, &descriptor)?,
+                    Some(Publication::Conversion) => {
+                        publication::resume_conversion(config, &descriptor)?
+                    }
+                    None => {}
                 }
-                None => {}
+                if descriptor.version != LIVE_VERSION {
+                    descriptor = prepare_conversion(config, descriptor).await?;
+                    publication::resume_conversion(config, &descriptor)?;
+                }
+                (descriptor, writer)
             }
-            if descriptor.version != LIVE_VERSION {
-                descriptor = prepare_conversion(config, descriptor).await?;
-                publication::resume_conversion(config, &descriptor)?;
+            LedgerOpen::Fresh(writer) => {
+                let writer = match writer {
+                    Some(writer) => writer,
+                    None => Arc::new(io::lock(&config.state_root.join(LOCK), true)?),
+                };
+                #[cfg(test)]
+                tests::checkpoint(&config.state_root, "locked")?;
+                let stage = config.state_root.join(STAGE);
+                let ledger = Ledger::open(stage.clone(), config.clone(), true, PAGES).await?;
+                #[cfg(test)]
+                tests::checkpoint(&config.state_root, "database")?;
+                let store = ledger.store_id().await?;
+                ledger.close().await?;
+                #[cfg(test)]
+                tests::checkpoint(&config.state_root, "closed")?;
+                let descriptor = Descriptor::new(config, store)?;
+                publication::begin(config, &descriptor)?;
+                #[cfg(test)]
+                tests::checkpoint(&config.state_root, "intent")?;
+                publication::resume(config, &descriptor)?;
+                (descriptor, writer)
             }
-            (descriptor, writer)
-        } else if self.fresh {
-            let writer = match self.writer {
-                Some(writer) => writer,
-                None => Arc::new(io::lock(&config.state_root.join(LOCK), true)?),
-            };
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "locked")?;
-            let stage = config.state_root.join(STAGE);
-            let ledger = Ledger::open(stage.clone(), config.clone(), true, PAGES).await?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "database")?;
-            let store = ledger.store_id().await?;
-            ledger.close().await?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "closed")?;
-            let descriptor = Descriptor::new(config, store)?;
-            publication::begin(config, &descriptor)?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "intent")?;
-            publication::resume(config, &descriptor)?;
-            (descriptor, writer)
-        } else {
-            return Ok(None);
         };
         let guard = Arc::new(Guard::new(descriptor, config.clone(), writer)?);
         let ledger = Ledger::open_guarded(

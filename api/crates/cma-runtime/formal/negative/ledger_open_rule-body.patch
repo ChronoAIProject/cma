@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -139,3 +139,3 @@
+             Some(writer) => LedgerOpen::Retained(descriptor, writer, pending),
+-            None => LedgerOpen::Hold,
++            None => LedgerOpen::Legacy,
+         },

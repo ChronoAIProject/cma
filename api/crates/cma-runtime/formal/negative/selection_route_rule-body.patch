@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -108,3 +108,3 @@
+         (SelectionProbe::Conversion, true) => SelectionRoute::ResumeConversion,
+-        (SelectionProbe::Conversion, false) => SelectionRoute::Inspect(SelectionProbe::Fresh),
++        (SelectionProbe::Conversion, false) => SelectionRoute::Inspect(SelectionProbe::Manifest),
+         (SelectionProbe::Fresh, true) => SelectionRoute::ResumeFresh,

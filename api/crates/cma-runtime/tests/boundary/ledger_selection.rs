@@ -1,5 +1,6 @@
 use cma_runtime::ledger_selection::{
-    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, GuardOpening,
+    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
+    selection_route, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
 };
 
 #[test]
@@ -59,4 +60,44 @@ fn guarded_path_slots_keep_their_original_file_requirements() {
         assert!(!guard_path_metadata(slot, false, true, 2));
         assert!(!guard_path_metadata(slot, true, false, 1));
     }
+}
+
+#[test]
+fn selection_uses_the_first_present_retained_artifact() {
+    use SelectionProbe::{Conversion, Fresh, Lock, Manifest};
+    use SelectionRoute::{
+        Inspect, InspectUnpublished, OpenRetained, RecoverAborted, ResumeConversion, ResumeFresh,
+    };
+    assert!(matches!(
+        selection_route(Conversion, true),
+        ResumeConversion
+    ));
+    assert!(matches!(selection_route(Conversion, false), Inspect(Fresh)));
+    assert!(matches!(selection_route(Fresh, true), ResumeFresh));
+    assert!(matches!(selection_route(Fresh, false), Inspect(Manifest)));
+    assert!(matches!(selection_route(Manifest, true), OpenRetained));
+    assert!(matches!(selection_route(Manifest, false), Inspect(Lock)));
+    assert!(matches!(selection_route(Lock, true), RecoverAborted));
+    assert!(matches!(selection_route(Lock, false), InspectUnpublished));
+}
+
+#[test]
+fn retained_selection_must_keep_its_original_writer() {
+    use LedgerOpen::{Fresh, Hold, Legacy, Retained};
+    assert!(matches!(
+        ledger_open(Some("retained"), Some("writer"), Some("conversion"), true),
+        Retained("retained", "writer", Some("conversion")),
+    ));
+    assert!(matches!(
+        ledger_open(Some("retained"), None::<&str>, Some("conversion"), true),
+        Hold,
+    ));
+    assert!(matches!(
+        ledger_open(None::<&str>, Some("writer"), None::<&str>, true),
+        Fresh(Some("writer")),
+    ));
+    assert!(matches!(
+        ledger_open(None::<&str>, Some("writer"), None::<&str>, false),
+        Legacy,
+    ));
 }

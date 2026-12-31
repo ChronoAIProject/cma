@@ -26,4 +26,32 @@ pub open spec fn guard_path_metadata_rule(
 ) -> bool {
     (slot == 0 && is_directory) || (slot != 0 && is_file && links == 1)
 }
+
+pub open spec fn selection_route_rule(
+    probe: SelectionProbe, present: bool, route: SelectionRoute,
+) -> bool {
+    &&& (route is ResumeConversion <==> present && probe is Conversion)
+    &&& (route is ResumeFresh <==> present && probe is Fresh)
+    &&& (route is OpenRetained <==> present && probe is Manifest)
+    &&& (route is RecoverAborted <==> present && probe is Lock)
+    &&& (route is InspectUnpublished <==> !present && probe is Lock)
+    &&& (route is Inspect <==> !present && !(probe is Lock))
+    &&& (route is Inspect && probe is Conversion ==> route->Inspect_0 is Fresh)
+    &&& (route is Inspect && probe is Fresh ==> route->Inspect_0 is Manifest)
+    &&& (route is Inspect && probe is Manifest ==> route->Inspect_0 is Lock)
+}
+
+pub open spec fn ledger_open_rule<Descriptor, Writer, Pending>(
+    descriptor: Option<Descriptor>, writer: Option<Writer>, pending: Option<Pending>,
+    fresh: bool, action: LedgerOpen<Descriptor, Writer, Pending>,
+) -> bool {
+    &&& (action is Hold <==> descriptor.is_some() && writer.is_none())
+    &&& (action is Retained <==> descriptor.is_some() && writer.is_some())
+    &&& (action is Fresh <==> descriptor.is_none() && fresh)
+    &&& (action is Legacy <==> descriptor.is_none() && !fresh)
+    &&& (action is Retained ==> action == LedgerOpen::Retained(
+        descriptor.unwrap(), writer.unwrap(), pending))
+    &&& (action is Fresh ==> action == LedgerOpen::Fresh(writer))
+}
+
 }
