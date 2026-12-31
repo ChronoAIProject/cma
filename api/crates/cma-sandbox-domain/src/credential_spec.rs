@@ -1,6 +1,8 @@
 use crate::binding::endpoint::tool_endpoint_rule;
 use crate::binding::validation::{binding_digest_byte, binding_id_byte};
 
+pub use service_access_successor::credential_state_equality_rule;
+
 verus! {
 
 pub open spec fn credential_managed_rule(source: &SandboxCredentialSource, result: bool) -> bool {

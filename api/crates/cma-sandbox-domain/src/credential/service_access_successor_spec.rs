@@ -1,6 +1,7 @@
 use crate::credential::RepositoryCredentialRequirement;
 use crate::credential_records::ServiceConnectionSelection;
 use crate::runtime_binding::exact_runtime_binding_fields;
+use super::SandboxRevokeDebt;
 
 verus! {
 
@@ -104,6 +105,42 @@ pub open spec fn service_access_successor_rule(
         && forall |index: int| 0 <= index < current.service_grants@.len()
             ==> #[trigger] service_grant_value(&current.service_grants@[index])
                 == service_grant_value(&next.service_grants@[index]))
+}
+
+pub open spec fn credential_receipt_value(receipt: &Option<SandboxCredentialAuthority>)
+    -> Option<(u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>)>
+{
+    match receipt {
+        None => None,
+        Some(authority) => Some((authority.generation, authority.provider_key_id@,
+            authority.provider_state_version, authority.issued_at@, authority.expires_at@,
+            authority.grant_fingerprint@)),
+    }
+}
+
+pub open spec fn credential_receipt_equality_rule(
+    left: &Option<SandboxCredentialAuthority>, right: &Option<SandboxCredentialAuthority>, equal: bool,
+) -> bool {
+    equal == (credential_receipt_value(left) == credential_receipt_value(right))
+}
+
+pub open spec fn revoke_debt_value(debt: &SandboxRevokeDebt) -> (Seq<char>, Seq<char>) {
+    (debt.provider_key_id@, debt.queued_at@)
+}
+
+pub open spec fn credential_state_equality_rule(
+    left: &SandboxCredentialState, right: &SandboxCredentialState, equal: bool,
+) -> bool {
+    equal <==> (left.key_generation == right.key_generation
+        && left.delivered == right.delivered
+        && left.sign_in == right.sign_in
+        && service_access_successor_rule(left, right, true)
+        && credential_receipt_value(&left.current) == credential_receipt_value(&right.current)
+        && credential_receipt_value(&left.pending) == credential_receipt_value(&right.pending)
+        && left.revoke_debt@.len() == right.revoke_debt@.len()
+        && forall |i: int| 0 <= i < left.revoke_debt@.len()
+            ==> #[trigger] revoke_debt_value(&left.revoke_debt@[i])
+                == revoke_debt_value(&right.revoke_debt@[i]))
 }
 
 } // verus!

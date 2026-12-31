@@ -1,10 +1,11 @@
 use cma_types::ServiceId;
 
 use super::{
-    SandboxCredentialSource, SandboxCredentialState, SandboxServiceGrant,
-    SandboxServiceScopeRevision,
+    SandboxCredentialAuthority, SandboxCredentialSource, SandboxCredentialState,
+    SandboxServiceGrant, SandboxServiceScopeRevision,
 };
 use crate::runtime_binding::same_runtime_binding;
+use crate::sandbox::service_access::live_delivery_authority_matches;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -179,4 +180,57 @@ pub fn service_access_successor_allowed(
     };
     service_scope_preserved(current_scope, next_scope)
         && next.key_generation >= current.key_generation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures credential_receipt_equality_rule(left, right, equal)))]
+pub fn same_credential_receipt(
+    left: &Option<SandboxCredentialAuthority>,
+    right: &Option<SandboxCredentialAuthority>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => live_delivery_authority_matches(left, right),
+        _ => false,
+    }
+}
+
+/// Compare every retained custody field, including the exact reserved generation and ordered debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures credential_state_equality_rule(left, right, equal)))]
+pub fn same_credential_state(
+    left: &SandboxCredentialState,
+    right: &SandboxCredentialState,
+) -> bool {
+    if left.key_generation != right.key_generation
+        || left.delivered != right.delivered
+        || left.sign_in as u8 != right.sign_in as u8
+        || !service_access_successor_allowed(left, right)
+        || !same_credential_receipt(&left.current, &right.current)
+        || !same_credential_receipt(&left.pending, &right.pending)
+        || left.revoke_debt.len() != right.revoke_debt.len()
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.revoke_debt.len(),
+            left.key_generation == right.key_generation, left.delivered == right.delivered,
+            left.sign_in == right.sign_in, service_access_successor_rule(left, right, true),
+            credential_receipt_equality_rule(&left.current, &right.current, true),
+            credential_receipt_equality_rule(&left.pending, &right.pending, true),
+            left.revoke_debt.len() == right.revoke_debt.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] revoke_debt_value(&left.revoke_debt@[i])
+                == revoke_debt_value(&right.revoke_debt@[i]),
+        decreases left.revoke_debt.len() - index,
+    ))]
+    while index < left.revoke_debt.len() {
+        let a = &left.revoke_debt[index];
+        let b = &right.revoke_debt[index];
+        if a.provider_key_id.as_str() != b.provider_key_id.as_str()
+            || a.queued_at.as_str() != b.queued_at.as_str()
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

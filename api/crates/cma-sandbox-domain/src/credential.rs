@@ -24,8 +24,8 @@ pub mod service_reaches;
 
 mod service_access_successor;
 pub use service_access_successor::{
-    same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
-    service_scope_preserved,
+    same_credential_receipt, same_credential_source, same_credential_state, same_service_grant,
+    same_service_ids, service_access_successor_allowed, service_scope_preserved,
 };
 
 /// Who owns credential rotation and provider revocation. Supplied values are
@@ -228,7 +228,7 @@ pub enum SandboxSignInState {
 
 /// Durable, non-secret sandbox credential custody metadata.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxCredentialState {
@@ -268,6 +268,13 @@ pub struct SandboxCredentialState {
     #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub revoke_debt: Vec<SandboxRevokeDebt>,
     pub sign_in: SandboxSignInState,
+}
+
+impl PartialEq for SandboxCredentialState {
+    // formal: core — Compare the complete retained credential state. | credential::service_access_successor::same_credential_state
+    fn eq(&self, other: &Self) -> bool {
+        same_credential_state(self, other)
+    }
 }
 
 impl SandboxCredentialState {

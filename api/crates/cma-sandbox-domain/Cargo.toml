@@ -2587,6 +2587,8 @@ items = [
     "credential::SandboxCredentialAuthority::issued_at",
     "credential::SandboxCredentialAuthority::provider_key_id",
     "credential::SandboxCredentialAuthority::provider_state_version",
+    "credential::same_credential_receipt",
+    "credential::same_credential_state",
     "credential::same_service_ids",
     "credential::same_credential_source",
     "credential::same_service_grant",

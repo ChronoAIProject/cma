@@ -1,7 +1,7 @@
 use cma_sandbox_domain::credential::{
     service_access_successor_allowed, InitialServiceConnection, RepositoryCredentialRequirement,
-    SandboxCredentialSource, SandboxCredentialState, SandboxServiceGrant,
-    SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+    SandboxCredentialAuthority, SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt,
+    SandboxServiceGrant, SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
 };
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_types::{ServiceId, SubjectId};
@@ -379,4 +379,64 @@ fn revive_schedule_keeps_authority_and_refuses_revision_overflow() {
     assert_eq!(work, before);
     assert_eq!(updated, at);
     assert_eq!(revision, u64::MAX);
+}
+
+#[test]
+fn complete_credential_equality_detects_every_custody_field() {
+    let mut original = retained_service_authority();
+    let mut later_grant = original.service_grants[0].clone();
+    later_grant.credential_generation_floor = 6;
+    original.service_grants.push(later_grant);
+    let receipt = SandboxCredentialAuthority {
+        generation: 7,
+        provider_key_id: "current-key".into(),
+        provider_state_version: 2,
+        issued_at: "issued".into(),
+        expires_at: "expires".into(),
+        grant_fingerprint: "grant".into(),
+    };
+    original.current = Some(receipt.clone());
+    original.pending = Some(SandboxCredentialAuthority {
+        generation: 8,
+        provider_key_id: "pending-key".into(),
+        ..receipt
+    });
+    original.revoke_debt = ["earlier-key", "later-key"]
+        .map(|key| SandboxRevokeDebt {
+            provider_key_id: key.into(),
+            queued_at: "queued".into(),
+        })
+        .into();
+    let unmodified = original.clone();
+    assert_eq!(original, unmodified);
+    let edits: [fn(&mut SandboxCredentialState); 22] = [
+        |next| next.source = SandboxCredentialSource::Managed,
+        |next| next.reaches.reverse(),
+        |next| next.service_grants.clear(),
+        |next| next.service_grants.reverse(),
+        |next| next.service_scope = None,
+        |next| next.service_scope.as_mut().unwrap().runtime.bound_at.push('x'),
+        |next| next.key_generation += 1,
+        |next| next.delivered = true,
+        |next| next.current = None,
+        |next| next.pending = None,
+        |next| next.current.as_mut().unwrap().generation -= 1,
+        |next| next.current.as_mut().unwrap().provider_key_id.push('x'),
+        |next| next.current.as_mut().unwrap().provider_state_version += 1,
+        |next| next.pending.as_mut().unwrap().issued_at.push('x'),
+        |next| next.pending.as_mut().unwrap().expires_at.push('x'),
+        |next| next.pending.as_mut().unwrap().grant_fingerprint.push('x'),
+        |next| std::mem::swap(&mut next.current, &mut next.pending),
+        |next| next.revoke_debt.clear(),
+        |next| next.revoke_debt.reverse(),
+        |next| next.revoke_debt[0].provider_key_id.push('x'),
+        |next| next.revoke_debt[0].queued_at.push('x'),
+        |next| next.sign_in = SandboxSignInState::Required,
+    ];
+    for (index, edit) in edits.into_iter().enumerate() {
+        let mut changed = original.clone();
+        edit(&mut changed);
+        assert_ne!(original, changed, "mutation {index}");
+        assert_ne!(changed, original, "mutation {index} in reverse");
+    }
 }
