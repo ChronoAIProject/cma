@@ -20,10 +20,11 @@ use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARG
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::turn_timeout::{TurnTimeout, TurnTimeoutBinding, TurnTimeoutCause};
 use layer2_core::sandbox::{Agent, AgentStatus, Sandbox};
-use layer2_core::{AgentCommandId, SandboxId, SubjectId};
+use layer2_core::{SandboxId, SubjectId};
 use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
 use layer3_adapter::PromptIdentity;
 use mongodb::bson::{self, doc, Bson, Document};
