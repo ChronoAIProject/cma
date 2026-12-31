@@ -36,8 +36,7 @@ struct Unopened {
 
 fn unopened() -> Unopened {
     let start = reserving();
-    let mut claim = start.claim.clone();
-    claim.lease.owner_member = "member-a".into();
+    let claim = start.claim.clone();
     let mut row = start.row.clone();
     row.remove("startup_open_payload");
     row.remove("startup_open_provenance");

@@ -383,7 +383,7 @@ impl StartupSessions for StartedStore {
         _: Instant,
         operation: &'static str,
     ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
-        assert_eq!(member, "member-a");
+        assert_eq!(member, "holder");
         self.base.effect(operation);
         tokio::time::sleep(self.admission).await;
         let session = self.client().start_session().await.unwrap();
