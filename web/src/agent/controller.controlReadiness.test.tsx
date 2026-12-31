@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { useAgentController } from './controller';
 import {
   binding,
@@ -164,21 +164,6 @@ it.each([true, false])(
   },
 );
 
-it.each(['stop', 'delete'] as const)(
-  'allows %s with a known idle head while history is held',
-  async (command) => {
-    const h = opening(false);
-    const operation = vi
-      .spyOn(h.client, command === 'stop' ? 'stopAgent' : 'deleteAgent')
-      .mockResolvedValue(undefined);
-    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-    await waitFor(() => expect(h.snapshot).toHaveBeenCalledTimes(2));
-    await act(() => view.result.current[command]());
-    expect(operation).toHaveBeenCalledOnce();
-    view.unmount();
-  },
-);
-
 it('keeps controls usable after a history-page failure while surfacing server refusal once', async () => {
   const h = opening();
   h.snapshot
@@ -202,14 +187,11 @@ it('keeps controls usable after a history-page failure while surfacing server re
 it('holds all controls when head fails until the complete history supplies a baseline', async () => {
   const h = opening();
   h.head.mockResolvedValue(failure('Head unavailable'));
-  const stop = vi.spyOn(h.client, 'stopAgent');
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledTimes(2));
-  for (const command of ['interrupt', 'stop', 'delete'] as const)
-    await act(() => view.result.current[command]());
+  await act(() => view.result.current.interrupt());
   await act(() => view.result.current.approve('old', 'allow'));
   expect(h.control).not.toHaveBeenCalled();
-  expect(stop).not.toHaveBeenCalled();
   expect(h.listQueued).not.toHaveBeenCalled();
   await act(async () => h.finish());
   await waitFor(() => expect(view.result.current.controlBaselineReady).toBe(true));
@@ -233,16 +215,14 @@ it('revokes captured callbacks during access review', async () => {
 
 it('rejects a changed account before submitting a command during hydration', async () => {
   const h = opening();
-  const stop = vi.spyOn(h.client, 'stopAgent');
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(view.result.current.controlBaselineReady).toBe(true));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await waitFor(() => expect(h.streaming).toBe(true));
   h.currentUser.mockResolvedValue('bob');
-  await act(() => view.result.current.stop());
+  await act(() => view.result.current.interrupt());
   expect(view.result.current.state).toMatchObject({ status: 'error' });
   expect(view.result.current.controlBaselineReady).toBe(false);
   expect(h.control).not.toHaveBeenCalled();
-  expect(stop).not.toHaveBeenCalled();
   view.unmount();
 });

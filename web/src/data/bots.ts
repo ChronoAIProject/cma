@@ -1,9 +1,8 @@
 import { useContext } from 'react';
-import { ApiError, type Bot } from '@cma/client';
+import { ApiError, retryDelay, type Bot } from '@cma/client';
 import { focusManager, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QueryIdentity, runQueryRead, type QueryAuthority } from './queryIdentity';
 import { clearObservedRetryFloor, rememberRetryFloor, waitForRetryFloor } from './authorizedRetry';
-import { readRetryDelay } from '../agent/transport/readRetry';
 import { denied, problem, type BotClient } from '../bots/model';
 import { resourceScopeId } from './sourceIdentity';
 import { useLocalActionMutation } from './localActionMutation';
@@ -55,7 +54,7 @@ function useBotQuery<T>(
             // A polling or user-triggered fetch can start a new Query retryer.
             const failures = (observedFloor?.failures ?? 0) + 1;
             rememberRetryFloor(cache, retryScope, {
-              retryAt: Date.now() + readRetryDelay(error, failures),
+              retryAt: Date.now() + retryDelay(error, failures, 'read'),
               failures,
               httpStatus: error.status,
             });

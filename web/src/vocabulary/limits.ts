@@ -46,9 +46,7 @@ function utcTime(time: Date): string {
 }
 
 export function retryDeadline(delay?: number): number | undefined {
-  return delay !== undefined && Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647
-    ? Date.now() + delay
-    : undefined;
+  return delay === undefined ? undefined : Date.now() + delay;
 }
 
 export function retrySentence(retryAt?: number): string {

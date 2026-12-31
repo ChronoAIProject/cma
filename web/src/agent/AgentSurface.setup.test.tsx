@@ -77,7 +77,7 @@ function surface(
 it.each(['provisioning'] as const)(
   'offers only navigation from the %s panel and header while activity is loading',
   (status) => {
-    const { onNavigate, onAgentAction, controls } = surface(status);
+    const { onNavigate, onAgentAction } = surface(status);
     expect(screen.queryByText(/removes the environment and all Agents/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'View cancellation options' }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
@@ -96,8 +96,6 @@ it.each(['provisioning'] as const)(
     expect(onNavigate).toHaveBeenCalledTimes(2);
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
     expect(onAgentAction).not.toHaveBeenCalled();
-    expect(controls.stop).not.toHaveBeenCalled();
-    expect(controls.delete).not.toHaveBeenCalled();
   },
 );
 

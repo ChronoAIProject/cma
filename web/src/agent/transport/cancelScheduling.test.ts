@@ -52,7 +52,7 @@ it('recovers an uncertain Cancel with its exact original intent while a backgrou
   const background = h.session.authorize();
   await Promise.resolve();
   await recoverV2Control(h.session.forSnapshotRefresh(), new AbortController().signal);
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.observe).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledTimes(2);
   const [first, recovered] = h.control.mock.calls;
   expect(recovered![0]).toBe(first![0]);
@@ -62,7 +62,7 @@ it('recovers an uncertain Cancel with its exact original intent while a backgrou
   await background;
 });
 
-it('uses receipt lookup before an automatic retry of an uncertain Cancel', async () => {
+it('uses receipt lookup before replaying an uncertain Cancel with replica recovery', async () => {
   const h = await opened(true);
   h.control.mockImplementationOnce(async (responseId, request) => {
     const receipt = controlReceipt(responseId, JSON.parse(String(request?.body)));
@@ -70,15 +70,12 @@ it('uses receipt lookup before an automatic retry of an uncertain Cancel', async
     throw new TypeError('lost acknowledgement');
   });
 
-  const accepted = await submitV2Control(
-    h.session,
-    target,
-    command,
-    'original',
-    new AbortController().signal,
-  );
-
-  expect(accepted.control.receipt.command_id).toBe('cmd_control');
+  const signal = new AbortController().signal;
+  const accepted = await submitV2Control(h.session, target, command, 'original', signal);
+  expect(accepted).toMatchObject({
+    kind: 'accepted',
+    control: { receipt: { command_id: 'cmd_control' } },
+  });
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');
@@ -140,7 +137,7 @@ it('aborts before dispatch while preserving the retained Cancel for explicit rec
   expect(h.session.journal.readControl()).toMatchObject({ key: 'original', commandId: null });
 });
 
-it('retains an aborted dispatched Cancel and recovers the same key without a second observation', async () => {
+it('retains an aborted dispatched Cancel and rechecks the original target before replaying the same key', async () => {
   const h = await opened();
   let release!: () => void;
   let reached!: () => void;
@@ -163,7 +160,7 @@ it('retains an aborted dispatched Cancel and recovers the same key without a sec
   await rejected;
   release();
   await recoverV2Control(h.session, new AbortController().signal);
-  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.observe).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledTimes(2);
   expect(h.control.mock.calls[1]![1]!.body).toBe(h.control.mock.calls[0]![1]!.body);
   expect(new Headers(h.control.mock.calls[1]![1]!.headers).get('idempotency-key')).toBe('original');

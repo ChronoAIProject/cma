@@ -30,14 +30,12 @@ export interface AgentActionOptions {
   readonly setRequestRevision: Dispatch<SetStateAction<number>>;
   readonly applyLive: (event: AgentLiveEvent) => void;
   readonly reload: () => void;
-  readonly refreshDetail: () => void;
   readonly errorMessage: (error: unknown) => string;
   readonly onIdentityChange: (error: unknown) => boolean;
   readonly options: {
     readonly viewerId?: string;
     readonly authEpoch?: number;
     readonly onHierarchyChange?: () => void;
-    readonly onDeleted?: () => void;
   };
 }
 

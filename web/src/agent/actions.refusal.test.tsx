@@ -40,7 +40,6 @@ function options(): AgentActionOptions {
     setRequestRevision: vi.fn(),
     applyLive: vi.fn(),
     reload: vi.fn(),
-    refreshDetail: vi.fn(),
     errorMessage: String,
     onIdentityChange: () => false,
     options: { viewerId: 'alice' },
@@ -378,7 +377,7 @@ it('does not forward a Restart refusal from the previous owner to the current st
       ),
     },
   );
-  let action: Promise<void> | undefined;
+  let action: Promise<unknown> | undefined;
   act(() => {
     action = hook.result.current.command('restart', operation);
   });

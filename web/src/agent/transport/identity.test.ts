@@ -7,6 +7,7 @@ import { loadV2Agent } from './load';
 import { followV2Agent } from './replay';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useAgentController } from '../controller';
+import { AGENT_DETAIL } from '../../test/agent';
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
@@ -175,21 +176,26 @@ it('rejects frames from a locally invalidated epoch before the view or cursor ad
   expect(acknowledge).not.toHaveBeenCalled();
 });
 
-it.each(['stop', 'delete'] as const)(
-  'refuses %s through a stale account view before resource mutation',
-  async (action) => {
-    const h = harness();
-    const operation = vi.spyOn(h.client, action === 'stop' ? 'stopAgent' : 'deleteAgent');
-    const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
-    await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
-    h.currentUser.mockResolvedValue('bob');
-    await act(() => result.current[action]());
-    expect(operation).not.toHaveBeenCalled();
-    expect(result.current.state).toMatchObject({
-      status: 'error',
-      message: expect.stringContaining('sign-in changed'),
-    });
-    expect(result.current.state).not.toHaveProperty('conversation');
-    unmount();
-  },
-);
+it('refuses Restart through a stale account view before resource mutation', async () => {
+  const h = harness();
+  h.client.readAgent = async () => ({
+    ...AGENT_DETAIL,
+    status: 'stopped',
+    restartAvailable: true,
+  });
+  const restart = vi.fn(async () => undefined);
+  h.client.restartAgent = restart;
+  const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() =>
+    expect(result.current.state).toMatchObject({ detail: { restartAvailable: true } }),
+  );
+  h.currentUser.mockResolvedValue('bob');
+  await act(() => result.current.restart!());
+  expect(restart).not.toHaveBeenCalled();
+  expect(result.current.state).toMatchObject({
+    status: 'error',
+    message: expect.stringContaining('sign-in changed'),
+  });
+  expect(result.current.state).not.toHaveProperty('conversation');
+  unmount();
+});

@@ -1,9 +1,9 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import type { ComponentProps } from 'react';
 import { Operations } from '../ConsolePages';
 import { UnavailableView } from '../ConsoleViews';
 import type { Capability } from '../auth/types';
 import { RouteLoading } from '../routing/RouteBoundary';
-import { RouteModuleLoadError } from '../routing/lazyRoute';
+import { useRouteModule } from '../routing/useRouteModule';
 import type { OperatorClient } from './client';
 import { canOpenOperations } from './capabilities';
 import { type UsageReportOwner } from '../usage/metrics/reportOwner';
@@ -37,24 +37,7 @@ export function OperationsRoute({
 }
 
 function OperationsContent(props: ComponentProps<typeof Operations>) {
-  const [module, setModule] = useState(Operations.getModule);
-  const [failure, setFailure] = useState<RouteModuleLoadError>();
-  useEffect(() => {
-    if (module) return;
-    let current = true;
-    void Operations.load().then(
-      (loaded) => {
-        if (current) setModule(loaded);
-      },
-      (error: RouteModuleLoadError) => {
-        if (current) setFailure(error);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [module]);
-  if (failure) throw failure;
+  const module = useRouteModule(Operations);
   if (!module) return <RouteLoading label="Loading Operations" />;
   return <module.default {...props} />;
 }

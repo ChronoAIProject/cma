@@ -1,5 +1,6 @@
 import { requireInputAvailability, type AgentActionOptions } from './actionOptions';
 import { pendingRecoveryKind, recoverPendingV2Action } from './transport/recoverPending';
+import { stopOutcomeNotice, type StopAction } from './transport/stopOutcome';
 
 type RecoveryOptions = Pick<
   AgentActionOptions,
@@ -20,6 +21,8 @@ type RecoveryOptions = Pick<
   readonly resetInitialSend: () => void;
   readonly canSpend: () => boolean;
   readonly reportFailure: (error: unknown, signal: AbortSignal) => void;
+  /** The step a Stop panel offered. Its own text explains the outcome. */
+  readonly stopAction?: StopAction;
 };
 
 export async function recoverPendingAgentAction({
@@ -39,6 +42,7 @@ export async function recoverPendingAgentAction({
   resetInitialSend,
   canSpend,
   reportFailure,
+  stopAction,
 }: RecoveryOptions) {
   const legacy =
     v2 === undefined ? client.agentTransport?.legacySession(agentId, options.viewerId) : undefined;
@@ -74,11 +78,19 @@ export async function recoverPendingAgentAction({
       return;
     }
     actionKindRef.current = pendingRecoveryKind(v2);
-    if ((await recoverPendingV2Action(v2, controller.signal, canSpend)) === false) {
-      setActionError(
-        'The original message is still awaiting confirmation. Check the pending request again.',
-      );
-    }
+    const { control, input } = await recoverPendingV2Action(
+      v2,
+      controller.signal,
+      canSpend,
+      stopAction,
+    );
+    const notice =
+      input === false
+        ? 'The original message is still awaiting confirmation. Check the pending request again.'
+        : stopAction === undefined
+          ? stopOutcomeNotice(control)
+          : undefined;
+    if (notice !== undefined) setActionError(notice);
   } catch (error) {
     reportFailure(error, controller.signal);
   } finally {

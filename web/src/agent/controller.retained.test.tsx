@@ -163,8 +163,6 @@ it('suspends live work and captured commands without reopening on loss of the wi
     await act(async () => {
       await control.send('Refuse after retirement');
       await control.approve('approval', 'allow');
-      await control.stop();
-      await control.delete();
     });
   }
   hook.rerender({ witness: undefined });

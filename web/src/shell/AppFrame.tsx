@@ -2,8 +2,8 @@ import { subscribeToPageFocus } from '../data/pageFocus';
 import { focusTarget } from '../ui/focus';
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { flushSync } from 'react-dom';
 import {
   CENTER_MIN,
@@ -37,6 +37,12 @@ import masthead from './HomeMasthead.module.css';
  * way nobody could see in the code.
  */
 
+/** The phone drawer, for work that finishes outside the sidebar. */
+export interface NavigationDrawer {
+  /** Closes an open drawer. A permanent sidebar keeps its place. */
+  readonly close: () => void;
+}
+
 interface AppFrameProps {
   readonly sidebar:
     | ReactNode
@@ -63,6 +69,7 @@ interface AppFrameProps {
   readonly sidebarLocked?: boolean;
   /** Records an explicit collapse or expansion; automatic collapse stays derived. */
   readonly onSidebarCollapsedChange?: (collapsed: boolean) => void;
+  readonly drawer?: Ref<NavigationDrawer>;
   /** Things that float over every column — a banner, a dialog's own layer. */
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
@@ -87,6 +94,7 @@ export function AppFrame({
   sidebarCollapsed = false,
   sidebarLocked = false,
   onSidebarCollapsedChange,
+  drawer,
   phoneTitle = 'CMA',
   homeMasthead = false,
   homeAction,
@@ -269,6 +277,11 @@ export function AppFrame({
       onSidebarCollapsedChange?.(true);
     }
   };
+  useImperativeHandle(drawer, () => ({
+    close: () => {
+      if (!effectiveSidebarCollapsed) dismissSidebarForNavigation();
+    },
+  }));
   const sidebarOwnsToggle = typeof sidebar === 'function';
   const homeHeader = homeMasthead
     ? `${masthead.mastheadHeader} ${homeAction ? masthead.mastheadHasAction : ''}`

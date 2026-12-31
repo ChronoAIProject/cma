@@ -206,10 +206,27 @@ it('shows recovery only after the initial matching Stop becomes uncertain', () =
   rerender(
     <AgentCommandNotices
       controller={{ ...held, pending: undefined }}
-      stopRetry={{ phase: 'needs-recovery', automaticRetryEnded: true }}
+      stopRetry={{ phase: 'needs-recovery', action: 'send' }}
       starting={false}
       unavailable={false}
     />,
   );
   expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+});
+
+it.each([
+  ['check', 'Check status'],
+  ['send', 'Try stopping again'],
+] as const)('performs the %s step that its button names', (action, name) => {
+  const recoverPending = vi.fn(async () => {});
+  render(
+    <PendingRequestPanel
+      controller={{ ...controller, pendingControl: true, recoverPending }}
+      stop={{ action }}
+      unavailable={false}
+      starting={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name }));
+  expect(recoverPending).toHaveBeenCalledExactlyOnceWith(action);
 });

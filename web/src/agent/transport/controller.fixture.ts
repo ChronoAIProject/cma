@@ -95,6 +95,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
   const cancelQueued = vi.fn(async (responseId: string, init?: RequestInit) =>
     json(queuedReceipt(responseId, JSON.parse(String(init?.body)))),
   );
+  const stopAccess = vi.fn(async () =>
+    json({ capabilities: ['operate_agent'], revalidate_at: null, policy_revision: 1 }),
+  );
   const observe = vi.fn(async (responseId: string) => json(observation(responseId)));
   const control = vi.fn(async (responseId: string, init?: RequestInit) =>
     json(controlReceipt(responseId, JSON.parse(String(init?.body))), 202),
@@ -136,6 +139,7 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
   );
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = String(input);
+    if (url === '/api/v1/resource-access/agent/agt_1') return stopAccess();
     if (url === '/api/v2/ui/transport') return eligibility();
     if (url === '/api/v2/agents/agt_1/queued-inputs') return listQueued();
     if (url === '/api/v2/commands/cmd_control') return command();
@@ -200,6 +204,7 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
     observe,
     control,
     controlLookup,
+    stopAccess,
     interrupt,
     command,
     eligibility,

@@ -8,9 +8,8 @@ import { binding, harness, item, json, page } from './controller.fixture';
 import { commandStatus, controlReceipt, observation } from './controls.fixture';
 import { deferred } from './load.test.fixture';
 import { stopStatusText } from './stopPresentation';
+import { agentTransportJournal } from './journal';
 
-const waiting = 'Stop is waiting to retry…';
-const retrying = 'Retrying Stop…';
 const ended = 'The reply is still running.';
 
 afterEach(() => {
@@ -106,13 +105,12 @@ function assertSamePost(h: ReturnType<typeof harness>, responseId: string, turn:
   expect(new Headers(retry?.headers).get('Idempotency-Key')).toBe(key);
 }
 
-it.each(['replay first', 'receipt first', 'backoff'] as const)(
+it.each(['replay first', 'receipt first'] as const)(
   'never asks the user to retry a successful Stop (%s)',
   async (order) => {
     const { h, target, mount } = fixture(1);
     const response = deferred<Response>();
-    if (order === 'backoff') h.control.mockResolvedValueOnce(busy());
-    else h.control.mockReturnValueOnce(response.promise);
+    h.control.mockReturnValueOnce(response.promise);
     const view = mount();
     const notices: string[] = [];
     const watcher = new MutationObserver((records) => {
@@ -132,12 +130,7 @@ it.each(['replay first', 'receipt first', 'backoff'] as const)(
     await clickStop(h);
     const request = h.control.mock.calls[0]![1]!;
     const receipt = controlReceipt(target.response_id, JSON.parse(String(request.body)));
-    const acknowledge = async () => {
-      if (order === 'backoff') {
-        h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control: receipt }));
-        await act(() => vi.advanceTimersByTimeAsync(1000));
-      } else await act(async () => response.resolve(json(receipt, 202)));
-    };
+    const acknowledge = () => act(async () => response.resolve(json(receipt, 202)));
     if (order === 'receipt first') await acknowledge();
     await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
     if (order !== 'receipt first') await acknowledge();
@@ -225,7 +218,7 @@ it.each(['admitted', 'unknown'] as const)(
 );
 
 it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as const)(
-  'checks an uncertain Stop conflict before offering manual recovery (%s)',
+  'checks an uncertain Stop receipt before replaying it in the same press (%s)',
   async (outcome) => {
     const { h, target, mount } = fixture();
     const conflict = () =>
@@ -242,9 +235,12 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
       );
     h.control.mockResolvedValueOnce(conflict());
     if (outcome === 'conflict') h.control.mockResolvedValueOnce(conflict());
+    const lookupReply = deferred<Response>();
+    h.controlLookup.mockReturnValueOnce(lookupReply.promise);
     const view = mount();
     await clickStop(h);
     const retry = () => screen.queryByRole('button', { name: 'Try stopping again' });
+    expect(h.controlLookup).toHaveBeenCalledOnce();
     expect(retry()).toBeNull();
     const original = h.control.mock.calls[0]![1]!;
     const admitted = outcome === 'admitted' || outcome === 'failed delivery';
@@ -260,11 +256,13 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
     }
     if (admitted) {
       const control = controlReceipt(target.response_id, JSON.parse(String(original.body)));
-      h.controlLookup.mockResolvedValueOnce(json({ state: 'admitted', control }));
+      lookupReply.resolve(json({ state: 'admitted', control }));
     } else if (outcome !== 'unknown') {
-      h.controlLookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      lookupReply.resolve(new Response(null, { status: 404 }));
+    } else {
+      lookupReply.resolve(json({ state: 'unknown' }));
     }
-    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => {});
     expect(h.controlLookup).toHaveBeenCalledOnce();
     const [responseId, lookup] = h.controlLookup.mock.calls[0]!;
     expect(responseId).toBe(target.response_id);
@@ -288,36 +286,277 @@ it.each(['admitted', 'unknown', 'absent', 'conflict', 'failed delivery'] as cons
   },
 );
 
-it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
+it('replays the same conflicted Stop on each of five presses', async () => {
   const { h, target, mount } = fixture();
-  const retry = deferred<Response>();
-  h.control.mockResolvedValueOnce(busy()).mockReturnValueOnce(retry.promise);
+  h.control.mockImplementation(async () =>
+    json(
+      {
+        error: {
+          type: 'invalid_request_error',
+          code: 'response_control_conflict',
+          message: 'Control conflict',
+          param: null,
+        },
+      },
+      409,
+    ),
+  );
   const view = mount();
   await clickStop(h);
-  expect(status(waiting)).toHaveLength(1);
-  expect(status('Stopping…')).toHaveLength(0);
-  await act(() => vi.advanceTimersByTimeAsync(999));
-  expect(h.control).toHaveBeenCalledOnce();
-  await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(status(retrying)).toHaveLength(1);
-  assertSamePost(h, target.response_id, 3);
-  await act(async () => retry.resolve(busy()));
-  expect(status(ended)).toHaveLength(1);
-  expect(status(ended)[0]).toHaveTextContent('The reply is still running.');
-  expect(status('Working')).toHaveLength(0);
-  expect(status('Checking Stop request…')).toHaveLength(0);
-  expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
-  expect(
-    screen.queryByText('Recovery may resend the original Stop request.'),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByText('We can’t confirm this response action')).not.toBeInTheDocument();
-  expect(screen.queryByText(/CMA had a problem/)).not.toBeInTheDocument();
-  expect(h.command).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  for (let press = 1; press < 5; press += 1) {
+    const recover = screen.getByRole('button', { name: 'Try stopping again' });
+    expect(recover).toBeEnabled();
+    await act(async () => fireEvent.click(recover));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  }
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  expect(h.control).toHaveBeenCalledTimes(2);
+
+  expect(h.controlLookup).toHaveBeenCalledTimes(9);
+  expect(h.observe).toHaveBeenCalledTimes(10);
+  expect(h.control).toHaveBeenCalledTimes(10);
+  const [, original] = h.control.mock.calls[0]!;
+  const key = new Headers(original?.headers).get('Idempotency-Key');
+  expect(key).toBeTruthy();
+  for (const [responseId, request] of h.control.mock.calls) {
+    expect(responseId).toBe(target.response_id);
+    expect(request?.body).toBe(original?.body);
+    expect(new Headers(request?.headers).get('Idempotency-Key')).toBe(key);
+  }
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
   view.unmount();
 });
+
+function stopConflict(code = 'response_control_conflict') {
+  return json(
+    { error: { type: 'invalid_request_error', code, message: 'Stop refused', param: null } },
+    409,
+  );
+}
+
+it.each(['directly', 'during reconciliation'] as const)(
+  'reads the original target after reload when the Stop was refused %s',
+  async (how) => {
+    const { h, target, mount } = fixture();
+    const duringReconciliation = how === 'during reconciliation';
+    if (duringReconciliation) h.control.mockResolvedValueOnce(stopConflict());
+    h.control.mockResolvedValueOnce(stopConflict('response_control_not_admitted'));
+    const revisions = duringReconciliation ? [10, 12] : [10];
+    for (const revision of revisions)
+      h.observe.mockResolvedValueOnce(
+        json(observation(target.response_id, 3, revision, target.command_id)),
+      );
+    h.observe
+      .mockRejectedValueOnce(new TypeError('refresh failed'))
+      .mockImplementation(async () =>
+        json(observation(target.response_id, 3, 13, target.command_id)),
+      );
+    const first = mount();
+    await clickStop(h);
+    expect(h.control).toHaveBeenCalledTimes(revisions.length);
+    expect(h.observe).toHaveBeenCalledTimes(revisions.length + 1);
+    first.unmount();
+    vi.useRealTimers();
+
+    const reopened = mount();
+    const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+    await act(async () => fireEvent.click(retry));
+    expect(h.observe).toHaveBeenCalledTimes(revisions.length + 2);
+    expect(h.observe.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      h.control.mock.invocationCallOrder.at(-1)!,
+    );
+    expect(
+      h.control.mock.calls.map(
+        ([, init]) => JSON.parse(String(init?.body)).expected_agent_revision,
+      ),
+    ).toEqual(duringReconciliation ? [10, 10, 13] : [10, 13]);
+    reopened.unmount();
+  },
+);
+
+it('can retry a recovered Stop again after a 503 and reload', async () => {
+  const { h, target, mount } = fixture();
+  const held = deferred<Response>();
+  h.control.mockReturnValueOnce(held.promise).mockResolvedValueOnce(busy('30'));
+  const first = mount();
+  await clickStop(h);
+  const inFlight = Object.entries(sessionStorage);
+  first.unmount();
+  await act(async () => held.resolve(busy('1')));
+  for (const [key, value] of inFlight) sessionStorage.setItem(key, value);
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+  await act(async () => fireEvent.click(retry));
+  expect(h.control).toHaveBeenCalledTimes(2);
+  reopened.unmount();
+
+  vi.useFakeTimers();
+  const reloaded = mount();
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeDisabled();
+  expect(screen.getByText('The server is busy. You can try stopping again in 30s.')).toBeVisible();
+  await retryStop();
+  expect(h.control).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(h.control).toHaveBeenCalledTimes(2);
+  await retryStop();
+  expect(h.control).toHaveBeenCalledTimes(3);
+  const [, original] = h.control.mock.calls[0]!;
+  for (const [responseId, request] of h.control.mock.calls.slice(1)) {
+    expect(responseId).toBe(target.response_id);
+    expect(request?.body).toBe(original?.body);
+    expect(new Headers(request?.headers).get('Idempotency-Key')).toBe(
+      new Headers(original?.headers).get('Idempotency-Key'),
+    );
+  }
+  reloaded.unmount();
+});
+
+it('can retry after storage refused to record the send', async () => {
+  const { h, mount } = fixture();
+  const write = Storage.prototype.setItem;
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key.includes(':stop-recovery:') && JSON.parse(value).phase === 'sending')
+      throw new DOMException('Full', 'QuotaExceededError');
+    write.call(this, key, value);
+  });
+  const first = mount();
+  await clickStop(h);
+  expect(h.control).not.toHaveBeenCalled();
+  first.unmount();
+  storage.mockRestore();
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+  await act(async () => fireEvent.click(retry));
+  expect(h.control).toHaveBeenCalledOnce();
+  reopened.unmount();
+});
+
+it('keeps the exact request recoverable when a conflict fills browser storage', async () => {
+  const { h, target, mount } = fixture();
+  const filler = 'quota-fixture';
+  h.control.mockImplementationOnce(async () => {
+    let stored = 0;
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index)!;
+      stored += key.length + sessionStorage.getItem(key)!.length;
+    }
+    sessionStorage.setItem(filler, 'x'.repeat(5_000_000 - stored - filler.length));
+    expect(() => sessionStorage.setItem('over-quota', 'x')).toThrow();
+    return stopConflict();
+  });
+  h.control.mockImplementation(async () => stopConflict());
+
+  const first = mount();
+  await clickStop(h);
+  first.unmount();
+  sessionStorage.removeItem(filler);
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const action = await screen.findByRole('button', { name: /^(Check status|Try stopping again)$/ });
+  await act(async () => fireEvent.click(action));
+  expect(h.control).toHaveBeenCalledTimes(4);
+  for (const attempt of h.control.mock.calls) {
+    const [response, request] = attempt;
+    const original = h.control.mock.calls[0]![1]!;
+    expect(response).toBe(target.response_id);
+    expect(request?.body).toBe(original.body);
+    expect(new Headers(request?.headers).get('Idempotency-Key')).toBe(
+      new Headers(original.headers).get('Idempotency-Key'),
+    );
+  }
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeEnabled();
+  reopened.unmount();
+});
+
+it('replaces a refused revision after its refusal could not be stored', async () => {
+  const { h, target, mount } = fixture();
+  const write = Storage.prototype.setItem;
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key.includes(':stop-recovery:') && JSON.parse(value).phase === 'refused')
+      throw new DOMException('Write failed', 'QuotaExceededError');
+    write.call(this, key, value);
+  });
+  const refusal = () => stopConflict('response_control_not_admitted');
+  h.control.mockResolvedValueOnce(refusal()).mockResolvedValueOnce(refusal());
+  h.observe
+    .mockResolvedValueOnce(json(observation(target.response_id, 3, 10, target.command_id)))
+    .mockImplementation(async () =>
+      json(observation(target.response_id, 3, 13, target.command_id)),
+    );
+
+  const first = mount();
+  await clickStop(h);
+  expect(h.control).toHaveBeenCalledOnce();
+  first.unmount();
+  storage.mockRestore();
+  vi.useRealTimers();
+
+  const reopened = mount();
+  const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+  // Reopening found no receipt and sent nothing.
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  expect(h.control).toHaveBeenCalledOnce();
+  await act(async () => fireEvent.click(retry));
+  expect(h.control).toHaveBeenCalledTimes(3);
+  const [original, repeated, replacement] = h.control.mock.calls.map(([responseId, init]) => ({
+    responseId,
+    key: new Headers(init?.headers).get('Idempotency-Key'),
+    revision: JSON.parse(String(init?.body)).expected_agent_revision,
+  }));
+  expect(repeated).toEqual(original);
+  expect(replacement).toMatchObject({ responseId: target.response_id, revision: 13 });
+  expect(replacement!.key).not.toBe(original!.key);
+  expect(status('Stopping…')).toHaveLength(1);
+  reopened.unmount();
+});
+
+it('recovers a legacy Stop from its admitted receipt', async () => {
+  const { h, target, mount } = fixture();
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  journal.select(true);
+  const intent = journal.retainControl({
+    key: 'legacy-stop',
+    responseId: target.response_id,
+    commandId: null,
+    body: { turn_sequence: 3, expected_agent_revision: 10, command: { type: 'cancel' } },
+  });
+  h.control.mockImplementation(async () => stopConflict());
+  const view = mount();
+  const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+  await act(async () => fireEvent.click(retry));
+  expect(h.control).toHaveBeenCalledTimes(2);
+  h.controlLookup.mockResolvedValueOnce(
+    json({
+      state: 'admitted',
+      control: controlReceipt(intent.responseId, intent.body),
+    }),
+  );
+  await retryStop();
+  expect(h.control).toHaveBeenCalledTimes(2);
+  expect(journal.readControl()?.commandId).toBe('cmd_control');
+  expect(screen.queryByRole('button', { name: 'Check status' })).toBeNull();
+  view.unmount();
+});
+
+async function retryStop() {
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Try stopping again' })),
+  );
+}
 
 it.each([1, 3])(
   'hands a busy turn %i to durable Stop presentation after admission',
@@ -326,11 +565,10 @@ it.each([1, 3])(
     h.control.mockResolvedValueOnce(busy());
     const view = mount();
     await clickStop(h);
-    expect(status(waiting)).toHaveLength(1);
-    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(() => vi.advanceTimersByTimeAsync(999));
+    expect(h.control).toHaveBeenCalledOnce();
+    await act(() => vi.advanceTimersByTimeAsync(1));
     assertSamePost(h, target.response_id, turn);
-    expect(status(waiting)).toHaveLength(0);
-    expect(status(retrying)).toHaveLength(0);
     expect(status('Stopping…')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Try stopping again' })).not.toBeInTheDocument();
     await act(async () => h.durable(turn + 1, { type: 'turn_cancelled', turn_sequence: turn }));
@@ -347,7 +585,6 @@ it('reports ended when Retry-After exceeds the deadline and restores only uncert
   h.control.mockResolvedValueOnce(busy('60'));
   const first = mount();
   await clickStop(h);
-  expect(status(waiting)).toHaveLength(0);
   expect(status(ended)).toHaveLength(1);
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(h.control).toHaveBeenCalledOnce();
@@ -373,7 +610,7 @@ it.each(['admission', 'another busy'] as const)(
     const view = mount();
     await clickStop(h);
     await act(() => vi.advanceTimersByTimeAsync(1000));
-    expect(status(retrying)).toHaveLength(1);
+    expect(h.control).toHaveBeenCalledTimes(2);
     await act(async () => {
       h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
       h.durable(
@@ -386,7 +623,6 @@ it.each(['admission', 'another busy'] as const)(
         },
       );
     });
-    expect(status(retrying)).toHaveLength(0);
     expect(status('Stopping…')).toHaveLength(0);
     const admitted = json(
       controlReceipt(binding.response_id, JSON.parse(String(h.control.mock.calls[1]![1]?.body))),
@@ -401,16 +637,13 @@ it.each(['admission', 'another busy'] as const)(
   },
 );
 
-it('rechecks identity during backoff before attempting the original POST again', async () => {
+it('rechecks identity before replaying a busy Stop', async () => {
   const { h, mount } = fixture();
   h.control.mockResolvedValueOnce(busy());
   const view = mount();
   await clickStop(h);
-  expect(status(waiting)).toHaveLength(1);
   h.currentUser.mockResolvedValue('other-account');
   await act(() => vi.advanceTimersByTimeAsync(1000));
-  expect(status(waiting)).toHaveLength(0);
-  expect(status(retrying)).toHaveLength(0);
   expect(status(ended)).toHaveLength(0);
   expect(h.control).toHaveBeenCalledOnce();
   expect(screen.getByText(/Your sign-in changed/)).toBeVisible();
@@ -495,7 +728,7 @@ it('releases the next message when the old reply ends during manual Stop recover
 });
 
 it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
-  expect(stopStatusText({ phase: 'needs-recovery', automaticRetryEnded: true }, false)).toBe(
+  expect(stopStatusText({ phase: 'needs-recovery', action: 'send' }, false)).toBe(
     'We couldn’t confirm the reply stopped.',
   );
 });
