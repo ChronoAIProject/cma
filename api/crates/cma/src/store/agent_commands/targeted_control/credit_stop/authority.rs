@@ -19,7 +19,7 @@ use crate::store::credit_stop::{
 use crate::store::MongoSandboxStore;
 
 use super::super::read_turn_cancel;
-use super::{control_key, control_resources, records, ApplyError, CREDIT_ACTOR};
+use super::{attempt_key, control_key, control_resources, records, ApplyError, CREDIT_ACTOR};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +31,8 @@ struct CreditReservation {
     sandbox_created_at: String,
     sandbox_runtime_generation: u64,
     policy_revision: u64,
+    #[serde(default)]
+    attempt: u64,
 }
 
 // formal: blocked — Decode the private credit reservation and verify the original command identity. | BSON codec | Bind the existing targeted-control receipt and typed episode to the same deterministic identifiers. | credit_pause_verifies_exact_settled_interrupt
@@ -75,7 +77,8 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
     };
     let episode = (&*saved.payer, &*saved.service, saved.episode);
     let prefix = sandbox_key(episode, &target).map_err(|_| CommandLedgerError::Corrupt)?;
-    let key = control_key(&prefix, &target).map_err(|_| CommandLedgerError::Corrupt)?;
+    let original = control_key(&prefix, &target).map_err(|_| CommandLedgerError::Corrupt)?;
+    let key = attempt_key(&original, saved.attempt);
     let policy = ResourcePolicyFence {
         sandbox_id: target.sandbox.clone(),
         sandbox_created_at: target.sandbox_created_at.clone(),
@@ -112,6 +115,7 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         response: binding.target(),
         command: binding.command_id,
         policy,
+        attempt: saved.attempt,
     }))
 }
 

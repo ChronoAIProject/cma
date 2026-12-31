@@ -1,0 +1,11 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -72,7 +72,7 @@
+     cutoff_absent: bool,
+     retry: bool,
+ ) -> bool {
+-    retry <==> (dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
++    retry <==> (dispatch_absent && lease_absent && observation_absent && cutoff_absent
+         && (rejection is Some)
+         && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
+ }

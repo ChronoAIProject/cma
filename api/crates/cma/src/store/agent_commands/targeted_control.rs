@@ -159,6 +159,11 @@ pub(in crate::store) async fn verify_credit_episode(
         let Some((binding, authority)) = read_turn_cancel(&row, &control)? else {
             return Err(CommandLedgerError::Corrupt.into());
         };
+        if credit_stop::retryable_refusal(&row, &control) {
+            // The immutable rejection proves this attempt did not take effect.
+            // Cohort readiness and successful successor cutoffs are checked separately.
+            continue;
+        }
         if let Some(receipt) = expected.remove(&envelope.command_id) {
             if envelope.agent_id != receipt.agent
                 || binding.agent_created_at != receipt.agent_created_at

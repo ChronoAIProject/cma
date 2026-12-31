@@ -1,7 +1,7 @@
 use cma_sandbox_domain::owner_pause::{
-    credit_active_turns, credit_interrupt_target_matches, credit_pause_agent_ready,
+    credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
-    CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptSnapshot, CreditPauseCoordinates,
+    CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
     CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
@@ -115,6 +115,22 @@ fn check_credit_interrupt_target(
         && observed.active_turn == Some(target.turn)
         && target.generation > 0 && target.turn > 0;
     assert(accepted == expected); // checks credit_interrupt_target_rule with owner_pause_client::check_credit_interrupt_target in owner_pause::credit_interrupt_matches_exact_agent_generation_and_turn
+}
+
+fn check_credit_interrupt_retry(
+    rejection: Option<CreditInterruptRejection>,
+    dispatch_absent: bool,
+    lease_absent: bool,
+    observation_absent: bool,
+    park_absent: bool,
+    cutoff_absent: bool,
+) {
+    let retry = credit_interrupt_retryable(
+        rejection, dispatch_absent, lease_absent, observation_absent, park_absent, cutoff_absent,
+    );
+    let ghost refused = rejection matches Some(CreditInterruptRejection::AuthorityRevoked)
+        || rejection matches Some(CreditInterruptRejection::QueueTimeout);
+    assert(retry == (refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
 }
 
 fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhase>, runtime: bool, pending: bool) {

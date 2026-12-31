@@ -63,6 +63,20 @@ pub open spec fn credit_interrupt_target_rule(
         && (observed.active_turn matches Some(turn) && turn == target.turn && turn > 0))
 }
 
+pub open spec fn credit_interrupt_retry_rule(
+    rejection: Option<CreditInterruptRejection>,
+    dispatch_absent: bool,
+    lease_absent: bool,
+    observation_absent: bool,
+    reconciliation_park_absent: bool,
+    cutoff_absent: bool,
+    retry: bool,
+) -> bool {
+    retry <==> (dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
+        && (rejection is Some)
+        && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
+}
+
 pub open spec fn credit_active_turns_prefix(turns: Seq<Option<u64>>, end: int) -> Seq<(usize, u64)>
     decreases end
 {

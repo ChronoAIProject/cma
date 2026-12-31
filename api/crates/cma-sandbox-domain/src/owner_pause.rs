@@ -143,6 +143,30 @@ pub fn credit_interrupt_target_matches(
         && observed.active_turn == Some(target.turn)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum CreditInterruptRejection {
+    AuthorityRevoked,
+    QueueTimeout,
+    Other,
+}
+
+// Rule — Only a failed credit Interrupt refused before taking effect can be replaced.
+#[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures credit_interrupt_retry_rule(rejection, dispatch_absent, lease_absent, observation_absent, reconciliation_park_absent, cutoff_absent, retry)))]
+pub fn credit_interrupt_retryable(
+    rejection: Option<CreditInterruptRejection>,
+    dispatch_absent: bool,
+    lease_absent: bool,
+    observation_absent: bool,
+    reconciliation_park_absent: bool,
+    cutoff_absent: bool,
+) -> bool {
+    matches!(
+        rejection,
+        Some(CreditInterruptRejection::AuthorityRevoked | CreditInterruptRejection::QueueTimeout)
+    ) && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
+}
+
 // Rule — Select all observed active turns exactly once in Agent roster order.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(turns@, turns@.len() as int, selected@)))]
 pub fn credit_active_turns(turns: &[Option<u64>]) -> Vec<(usize, u64)> {

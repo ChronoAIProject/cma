@@ -40,6 +40,7 @@ pub(crate) struct CreditInterruptAuthority {
     pub(crate) response: TargetedResponse,
     pub(crate) command: AgentCommandId,
     pub(crate) policy: ResourcePolicyFence,
+    pub(in crate::store) attempt: u64,
 }
 
 impl CreditInterruptAuthority {

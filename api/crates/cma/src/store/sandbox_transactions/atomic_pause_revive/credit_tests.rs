@@ -123,7 +123,7 @@ impl OwnerCreditStanding for Standing {
         database
             .collection::<mongodb::bson::Document>(FENCES)
             .insert_one(doc! { "revision": i64::try_from(observation.revision).unwrap() })
-            .session(session)
+            .session(&mut *session)
             .await?;
         self.fenced.fetch_add(1, Ordering::SeqCst);
         if !self.allow_fence.load(Ordering::SeqCst) {
@@ -166,7 +166,7 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
     use CreditPauseProgress::*;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
-    let client = Client::with_uri_str(uri).await.unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("credit_pause_{}", uuid::Uuid::new_v4().simple());
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
@@ -415,6 +415,29 @@ async fn credit_pause_verifies_exact_settled_interrupt() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
+    credit_interrupt_retry_fixture(RetryFixture::TopUpAfterOriginal).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_interrupt_retry_refuses_a_newer_yes() {
+    credit_interrupt_retry_fixture(RetryFixture::TopUpBeforeSuccessor).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_interrupt_successor_reaches_pause_after_the_exact_cutoff() {
+    credit_interrupt_retry_fixture(RetryFixture::RemainRestricted).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetryFixture {
+    TopUpAfterOriginal,
+    TopUpBeforeSuccessor,
+    RemainRestricted,
+}
+
+async fn credit_interrupt_retry_fixture(scenario: RetryFixture) {
     use crate::store::sandbox_mongo::start_transaction;
     use crate::store::sandbox_mongo_integration_tests::{
         command_ledger_tests::{
@@ -427,13 +450,18 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     use layer2_core::sandbox::{
         agent_io::{
             AgentCommandAuthorizer, AgentCommandEnvelope, AgentCommandStore, AgentCommandWorker,
-            CommandAuthorizationError, CommandLedgerError,
+            AgentCommandWorkerStore, AgentResponseStatus, CommandAuthorizationError,
+            CommandFailureCode, CommandLedgerError,
         },
         store::{AgentStore, WorkspaceStore, WorktreeStore},
-        Worktree, WorktreeStatus,
+        AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder, Worktree,
+        WorktreeStatus,
     };
     use layer2_core::{Caller, RuntimeCapabilities, RuntimeCapability};
-    use layer3_adapter::{ConversationInput, ConversationInputSender};
+    use layer3_adapter::{
+        ConversationInput, ConversationInputSender, ConversationUpdate, PromptResponse,
+        RuntimeOutputReceipt, RuntimeOutputSource, TurnStopReason,
+    };
     use std::time::{Duration, UNIX_EPOCH};
 
     struct InternalOnly;
@@ -579,13 +607,81 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
             .unwrap(),
         crate::store::credit_stop::CreditInterruptProgress::Pending
     ));
+    let family = doc! { "turn_cancel.credit_stop.payer": sandbox.owner.as_str() };
     let row = store
         .agent_commands
-        .find_one(doc! { "turn_cancel.credit_stop.payer": sandbox.owner.as_str() })
+        .find_one(&family)
         .await
         .unwrap()
         .unwrap();
-    let saved = crate::store::agent_commands::records::read(&row).unwrap();
+    let mut saved = crate::store::agent_commands::records::read(&row).unwrap();
+    let peer = Client::with_uri_str(uri).await.unwrap().database(&name);
+    let refusals: &[CommandFailureCode] = match scenario {
+        RetryFixture::TopUpAfterOriginal => &[],
+        RetryFixture::TopUpBeforeSuccessor | RetryFixture::RemainRestricted => &[
+            CommandFailureCode::AuthorityRevoked,
+            CommandFailureCode::QueueTimeout,
+        ],
+    };
+    for (index, &code) in refusals.iter().enumerate() {
+        let old = saved.receipt.envelope.command_id.clone();
+        let now = match code {
+            CommandFailureCode::QueueTimeout => saved.queue_deadline.clone(),
+            _ => layer2_core::now_rfc3339(),
+        };
+        // The old worker's ordinary authorization and the current queue expiry
+        // both use this exact unclaimed terminal writer.
+        store
+            .reject_unclaimed_command(&old, saved.revision, code, now)
+            .await
+            .unwrap();
+        let refused = store.get_command(&old).await.unwrap().unwrap();
+        assert_eq!(refused.receipt, saved.receipt);
+        assert_eq!(refused.status, AgentResponseStatus::Failed);
+        assert_eq!(refused.work.failure.as_ref().unwrap().code, code);
+        assert!(refused.work.dispatch.is_none());
+        assert!(refused.work.lease.is_none());
+        if scenario == RetryFixture::TopUpBeforeSuccessor {
+            save_answer(&peer, &sandbox.owner, 10, CreditState::Normal, None).await;
+            assert!(matches!(
+                store
+                    .reserve_credit_interrupt(&target, observed)
+                    .await
+                    .unwrap(),
+                crate::store::credit_stop::CreditInterruptProgress::StandingUnconfirmed
+            ));
+            assert_eq!(
+                store.agent_commands.count_documents(&family).await.unwrap(),
+                1
+            );
+            assert_eq!(store.get_command(&old).await.unwrap(), Some(refused));
+            assert_eq!(cancels.load(Ordering::SeqCst), 0);
+            database.drop().await.unwrap();
+            return;
+        }
+        assert!(matches!(
+            store
+                .reserve_credit_interrupt(&target, observed)
+                .await
+                .unwrap(),
+            crate::store::credit_stop::CreditInterruptProgress::Pending
+        ));
+        let row = store
+            .agent_commands
+            .find_one(&family)
+            .sort(doc! { "_id": -1 })
+            .await
+            .unwrap()
+            .unwrap();
+        saved = crate::store::agent_commands::records::read(&row).unwrap();
+        assert_ne!(saved.receipt.envelope.command_id, old);
+        assert_eq!(saved.status, AgentResponseStatus::Queued);
+        assert_eq!(store.get_command(&old).await.unwrap(), Some(refused));
+        assert_eq!(
+            store.agent_commands.count_documents(&family).await.unwrap(),
+            index as u64 + 2
+        );
+    }
     let exact = store
         .read_credit_interrupt_authority(&saved)
         .await
@@ -601,13 +697,14 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     );
     assert_eq!(exact.response.turn_sequence, turn);
 
-    let peer = Client::with_uri_str(uri).await.unwrap().database(&name);
-    save_answer(&peer, &sandbox.owner, 10, CreditState::Normal, None).await;
-    assert!(store
-        .refresh_credit_pause(&sandbox.owner)
-        .await
-        .unwrap()
-        .is_none());
+    if scenario == RetryFixture::TopUpAfterOriginal {
+        save_answer(&peer, &sandbox.owner, 10, CreditState::Normal, None).await;
+        assert!(store
+            .refresh_credit_pause(&sandbox.owner)
+            .await
+            .unwrap()
+            .is_none());
+    }
     assert!(matches!(
         store
             .reserve_credit_interrupt(&target, observed)
@@ -615,7 +712,8 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
             .unwrap(),
         crate::store::credit_stop::CreditInterruptProgress::Pending
     ));
-    assert_eq!(standing.fenced.load(Ordering::SeqCst), 1);
+    let attempts = refusals.len() + 1;
+    assert_eq!(standing.fenced.load(Ordering::SeqCst), attempts);
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
@@ -689,6 +787,87 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     );
     worker.run_scheduled(command).await.unwrap();
     assert_eq!(cancels.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        store
+            .reserve_credit_interrupt(&target, observed)
+            .await
+            .unwrap(),
+        crate::store::credit_stop::CreditInterruptProgress::Pending
+    ));
+    assert_eq!(
+        store.agent_commands.count_documents(&family).await.unwrap(),
+        attempts as u64
+    );
+    if scenario == RetryFixture::RemainRestricted {
+        let (acks, _receiver) = tokio::sync::mpsc::channel(1);
+        let receipt = RuntimeOutputReceipt::new(
+            RuntimeOutputSource {
+                stream_id: "credit-interrupt-test".into(),
+                cursor: 1,
+                native_conversation_id: active.conversation.conversation_id.clone().unwrap(),
+                payload_sha256: "a".repeat(64),
+            },
+            acks,
+        );
+        let update = ConversationUpdate::RuntimeOutput {
+            receipt,
+            update: Some(
+                Box::new(ConversationUpdate::TurnEnded(PromptResponse::new(
+                    TurnStopReason::Cancelled,
+                )))
+                .into(),
+            ),
+        };
+        let output = DurableAgentUpdateRecorder::new(store.clone())
+            .record_output(
+                &agent.id,
+                generation,
+                &mut AgentMessageAssembly::default(),
+                &update,
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+        assert!(output.outcome.turn_closed);
+        let completed = store.get_command(command).await.unwrap().unwrap();
+        assert_eq!(completed.status, AgentResponseStatus::Completed);
+        let crate::store::credit_stop::CreditInterruptProgress::Settled(cutoff) = store
+            .reserve_credit_interrupt(&target, observed)
+            .await
+            .unwrap()
+        else {
+            panic!("the successor must retain the exact interrupted cutoff");
+        };
+        save_answer(&peer, &sandbox.owner, 9, CreditState::Restricted, Some(7)).await;
+        let fresh = store
+            .refresh_credit_pause(&sandbox.owner)
+            .await
+            .unwrap()
+            .unwrap();
+        let pause = CreditStopTarget {
+            action: CreditStopAction::Pause,
+            ..target
+        };
+        assert_eq!(
+            store
+                .admit_owner_credit_pause(&pause, fresh, &[cutoff])
+                .await
+                .unwrap(),
+            CreditPauseProgress::Admitted
+        );
+        assert_eq!(
+            store
+                .get_sandbox(&sandbox.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            layer2_core::sandbox::SandboxStatus::Pausing
+        );
+        assert_eq!(cancels.load(Ordering::SeqCst), 1);
+        database.drop().await.unwrap();
+        return;
+    }
     store
         .agent_commands
         .update_one(

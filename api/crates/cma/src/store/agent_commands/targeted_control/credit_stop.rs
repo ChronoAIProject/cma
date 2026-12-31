@@ -1,13 +1,16 @@
-use cma_core_store::credit_standing::owner_pause::CreditInterruptProgress as InterruptOutcome;
-use cma_core_store::credit_standing::owner_pause::OwnerPauseCause;
+use cma_core_store::credit_standing::owner_pause::{
+    credit_interrupt_retryable, CreditInterruptProgress as InterruptOutcome,
+    CreditInterruptRejection, OwnerPauseCause,
+};
 use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
-    command_key_digest, AgentAuthorizationRevision, AgentCommand, AgentCommandEnvelope,
-    AgentCommandSource, AgentResponseStatus, AgentSourceKind, CommandLedgerError,
-    CommandReservation, TargetedControlInspection, TargetedControlReservation, TargetedResponse,
-    AGENT_IO_SCHEMA_VERSION, MAX_COMMAND_QUEUE_CAPACITY,
+    command_key_digest, AdmittedAgentCommand, AgentAuthorizationRevision, AgentCommand,
+    AgentCommandEnvelope, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
+    CommandFailureCode, CommandLedgerError, CommandReservation, TargetedControlInspection,
+    TargetedControlReservation, TargetedResponse, AGENT_IO_SCHEMA_VERSION,
+    MAX_COMMAND_QUEUE_CAPACITY,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxMutationGuard, SandboxStoreError};
@@ -38,6 +41,7 @@ const CREDIT_ACTOR: &str = "cma-credit-stop";
 pub(super) struct StopFence<'a> {
     authority: CreditPauseAuthority<'a>,
     target: &'a CreditStopTarget,
+    attempt: u64,
 }
 
 impl StopFence<'_> {
@@ -46,7 +50,7 @@ impl StopFence<'_> {
         let OwnerPauseCause::CreditStop(episode) = self.authority.cause;
         let (payer, service, episode) = episode.key();
         let signed = |value| i64::try_from(value).map_err(|_| CommandLedgerError::Invalid);
-        Ok(doc! {
+        let mut row = doc! {
             "payer": payer,
             "service": service,
             "episode": signed(episode)?,
@@ -54,7 +58,11 @@ impl StopFence<'_> {
             "sandbox_created_at": &self.target.sandbox_created_at,
             "sandbox_runtime_generation": signed(self.target.runtime_generation)?,
             "policy_revision": signed(policy.policy_revision)?,
-        })
+        };
+        if self.attempt > 0 {
+            row.insert("attempt", signed(self.attempt)?);
+        }
+        Ok(row)
     }
 
     // formal: blocked — Fence the exact payer on the targeted control's admission transaction. | async standing port | Reuse the fresh observation and its conditional standing write before reservation. | credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits
@@ -174,16 +182,8 @@ async fn stage_interrupt(
         .sandbox_key(target)
         .map_err(|_| CommandLedgerError::Corrupt)?;
     let source_reference = format!("credit-stop:{sandbox_key}");
-    let key = control_key(&sandbox_key, target)?;
-    let command_id = AgentCommandId(format!("cmd_credit_{sandbox_key}_{key}"));
-    let authority_id = format!("credit-stop:{key}");
-    let receipt = CreditInterruptReceipt {
-        agent: agent_id.clone(),
-        agent_created_at: agent_created_at.clone(),
-        agent_runtime_generation: *agent_runtime_generation,
-        turn: *turn,
-        command: command_id.clone(),
-    };
+    let original_key = control_key(&sandbox_key, target)?;
+    let family = format!("cmd_credit_{sandbox_key}_{original_key}");
     let personal = policy
         .as_ref()
         .map(crate::store::resource_access::read_inventory_policy)
@@ -195,9 +195,13 @@ async fn stage_interrupt(
     {
         return Ok((TargetChanged, false));
     }
-    if let Some(row) = store
+    // The unsuffixed original sorts before its fixed-width successors on
+    // the _id index. Concurrent reservations use the same next ID and fence
+    // the same source response in apply; neither edits the refused receipt.
+    let retry = if let Some(row) = store
         .agent_commands
-        .find_one(doc! { "_id": command_id.as_str() })
+        .find_one(doc! { "_id": { "$regex": format!("^{family}(_[0-9a-f]{{16}})?$") } })
+        .sort(doc! { "_id": -1 })
         .session(&mut *session)
         .await?
     {
@@ -210,23 +214,32 @@ async fn stage_interrupt(
         else {
             return Err(CommandLedgerError::Corrupt.into());
         };
-        if binding.command_id != receipt.command
-            || binding.agent_created_at != receipt.agent_created_at
-            || binding.turn_sequence != receipt.turn
-            || cancel.runtime_generation != *agent_runtime_generation
-            || record.receipt.envelope.agent_id != receipt.agent
-        {
-            return Err(CommandLedgerError::Corrupt.into());
+        if record.status == AgentResponseStatus::Completed {
+            return Ok((
+                Settled(CreditInterruptReceipt {
+                    agent: agent_id.clone(),
+                    agent_created_at: binding.agent_created_at,
+                    agent_runtime_generation: cancel.runtime_generation,
+                    turn: binding.turn_sequence,
+                    command: binding.command_id,
+                }),
+                false,
+            ));
         }
-        return Ok((
-            if record.status == AgentResponseStatus::Completed {
-                Settled(receipt)
-            } else {
-                Pending
-            },
-            false,
-        ));
-    }
+        if !retryable_refusal(&row, &record) {
+            return Ok((Pending, false));
+        }
+        Some((
+            saved
+                .attempt
+                .checked_add(1)
+                .ok_or(CommandLedgerError::Corrupt)?,
+            binding.response_command_id,
+            binding.response_id,
+        ))
+    } else {
+        None
+    };
     if !matches_active_interrupt(payer, target, &agent) {
         return Ok((TargetChanged, false));
     }
@@ -259,7 +272,16 @@ async fn stage_interrupt(
         .receipt
         .response_id
         .ok_or(CommandLedgerError::Corrupt)?;
+    if retry.as_ref().is_some_and(|(_, command, response)| {
+        command != &source.receipt.envelope.command_id || response != &response_id
+    }) {
+        return Err(CommandLedgerError::Corrupt.into());
+    }
     let policy_revision = personal.map_or(0, |policy| policy.revision);
+    let attempt = retry.map_or(0, |(attempt, _, _)| attempt);
+    let key = attempt_key(&original_key, attempt);
+    let command_id = AgentCommandId(format!("cmd_credit_{sandbox_key}_{key}"));
+    let authority_id = format!("credit-stop:{key}");
     let now = std::time::SystemTime::now();
     let command = AgentCommand::Interrupt;
     let request = TargetedControlReservation {
@@ -325,7 +347,11 @@ async fn stage_interrupt(
         None,
         None,
         None,
-        Some(StopFence { authority, target }),
+        Some(StopFence {
+            authority,
+            target,
+            attempt,
+        }),
         session,
     )
     .await?;
@@ -333,6 +359,37 @@ async fn stage_interrupt(
         TargetedControlInspection::Existing(_) => Ok((Pending, true)),
         TargetedControlInspection::NotAdmitted => Ok((StandingUnconfirmed, false)),
         _ => Err(CommandLedgerError::Corrupt.into()),
+    }
+}
+
+// formal: core — Supply the durable failure and exact absence of a claim, dispatch or observation. | credit_interrupt_retryable
+pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -> bool {
+    let rejection = record
+        .work
+        .failure
+        .as_ref()
+        .filter(|_| record.status == AgentResponseStatus::Failed)
+        .map(|failure| match failure.code {
+            CommandFailureCode::AuthorityRevoked => CreditInterruptRejection::AuthorityRevoked,
+            CommandFailureCode::QueueTimeout => CreditInterruptRejection::QueueTimeout,
+            _ => CreditInterruptRejection::Other,
+        });
+    credit_interrupt_retryable(
+        rejection,
+        record.work.dispatch.is_none(),
+        record.work.lease.is_none(),
+        record.work.observation.is_none(),
+        !row.contains_key(super::reconcile_park::FIELD),
+        !row.contains_key("turn_cancel_outcome"),
+    )
+}
+
+// formal: no decision — Preserve the initial command key. Append the ordered attempt for a successor.
+fn attempt_key(original: &str, attempt: u64) -> String {
+    if attempt == 0 {
+        original.to_owned()
+    } else {
+        format!("{original}_{attempt:016x}")
     }
 }
 

@@ -1,6 +1,25 @@
 use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
+fn credit_interrupt_retries_only_an_undispatched_refusal() {
+    use cma_sandbox_domain::owner_pause::{
+        credit_interrupt_retryable,
+        CreditInterruptRejection::{AuthorityRevoked, Other, QueueTimeout},
+    };
+
+    for code in [AuthorityRevoked, QueueTimeout] {
+        assert!(credit_interrupt_retryable(Some(code), true, true, true, true, true));
+        assert!(!credit_interrupt_retryable(Some(code), false, true, true, true, true));
+        assert!(!credit_interrupt_retryable(Some(code), true, false, true, true, true));
+        assert!(!credit_interrupt_retryable(Some(code), true, true, false, true, true));
+        assert!(!credit_interrupt_retryable(Some(code), true, true, true, false, true));
+        assert!(!credit_interrupt_retryable(Some(code), true, true, true, true, false));
+    }
+    assert!(!credit_interrupt_retryable(Some(Other), true, true, true, true, true));
+    assert!(!credit_interrupt_retryable(None, true, true, true, true, true));
+}
+
+#[test]
 fn credit_interrupt_matches_exact_agent_generation_and_turn() {
     use cma_sandbox_domain::owner_pause::{
         credit_interrupt_target_matches, CreditInterruptCoordinates, CreditInterruptSnapshot,
