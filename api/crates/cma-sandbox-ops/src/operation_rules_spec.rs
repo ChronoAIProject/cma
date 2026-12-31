@@ -283,4 +283,144 @@ pub open spec fn direct_queue_finish_rule(
             },
     }
 }
+
+pub open spec fn binding_retirement_aliases_rule(
+    id: &str, held_revision: u64, current_revision: u64,
+    held: BindingAliases<'_>, current: BindingAliases<'_>, result: bool,
+) -> bool {
+    result <==> held_revision <= current_revision
+        && (forall|i: int| 0 <= i < held.ids@.len() ==> (#[trigger] held.ids@[i])@ == id@)
+        && (forall|i: int| 0 <= i < held.handles@.len() ==> binding_alias_contains(current.handles@, #[trigger] held.handles@[i]))
+        && (forall|i: int| 0 <= i < held.volumes@.len() ==> binding_alias_contains(current.volumes@, #[trigger] held.volumes@[i]))
+        && (forall|i: int| 0 <= i < held.storage_generations@.len() ==> binding_alias_contains(current.storage_generations@, #[trigger] held.storage_generations@[i]))
+        && (forall|i: int| 0 <= i < held.claims@.len() ==> binding_alias_contains(current.claims@, #[trigger] held.claims@[i]))
+}
+
+pub open spec fn binding_hold_rejects(
+    hold: BindingHoldIdentity<'_>, id: &str, manual_update: bool,
+) -> bool {
+    binding_alias_contains(hold.ids@, id)
+        && (hold.key@ != id@ || if manual_update {
+            hold.reason@ != "raced"@ || !hold.revision_churn
+        } else {
+            exists|j: int| 0 <= j < hold.ids@.len() && (#[trigger] hold.ids@[j])@ != id@
+        })
+}
+pub open spec fn binding_only_own_hold_rule(
+    holds: &[BindingHoldIdentity<'_>], id: &str, manual_update: bool, result: bool,
+) -> bool {
+    result <==> (exists|i: int| 0 <= i < holds@.len()
+        && binding_alias_contains((#[trigger] holds@[i]).ids@, id))
+        && (forall|i: int| 0 <= i < holds@.len()
+            ==> !binding_hold_rejects(#[trigger] holds@[i], id, manual_update))
+}
+
+pub open spec fn binding_runtime_alias_prefix<'a>(
+    handles: Seq<&str>, observed: Seq<(&str, &'a str)>, end: int,
+) -> Seq<&'a str>
+    decreases end,
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let row = observed[end - 1];
+        let previous = binding_runtime_alias_prefix(handles, observed, end - 1);
+        if binding_alias_contains(handles, row.0) { previous.push(row.1) } else { previous }
+    }
+}
+
+pub open spec fn binding_runtime_alias_selection_rule<'a>(
+    handles: &[&str], observed: &[(&str, &'a str)], result: Vec<&'a str>,
+) -> bool {
+    result@ == binding_runtime_alias_prefix(handles@, observed@, observed@.len() as int)
+}
+
+pub open spec fn binding_authority_home_aliases<'a>(
+    home: BindingAuthorityHome<'a>,
+) -> Seq<BindingAuthorityAlias<'a>> {
+    let volume = seq![BindingAuthorityAlias::Sandbox(home.sandbox), BindingAuthorityAlias::Home(home.volume)];
+    let receipt = match home.receipt {
+        None => Seq::empty(),
+        Some((generation, claim)) => seq![BindingAuthorityAlias::StorageGeneration(generation)]
+            + match claim {
+                None => Seq::empty(),
+                Some(uid) => seq![BindingAuthorityAlias::Claim(uid)],
+            },
+    };
+    let assigned = match home.assigned_claim {
+        None => Seq::empty(),
+        Some(uid) => seq![BindingAuthorityAlias::Claim(uid)],
+    };
+    volume + receipt + assigned
+}
+
+pub open spec fn binding_authority_home_rule<'a>(
+    before: Seq<BindingAuthorityAlias<'a>>, home: BindingAuthorityHome<'a>,
+    result: Seq<BindingAuthorityAlias<'a>>,
+) -> bool {
+    result == before + binding_authority_home_aliases(home)
+}
+
+pub open spec fn binding_authority_head<'a>(
+    sandbox: BindingAuthoritySandbox<'a>,
+) -> Seq<BindingAuthorityAlias<'a>> {
+    seq![BindingAuthorityAlias::Sandbox(sandbox.sandbox)]
+        + match sandbox.runtime {
+            None => Seq::empty(),
+            Some(handle) => seq![BindingAuthorityAlias::Runtime(handle)],
+        }
+        + match sandbox.suspended_runtime {
+            None => Seq::empty(),
+            Some(handle) => seq![BindingAuthorityAlias::Runtime(handle)],
+        }
+        + match sandbox.home {
+            None => Seq::empty(),
+            Some(home) => binding_authority_home_aliases(home),
+        }
+}
+
+pub open spec fn binding_authority_homes<'a>(
+    homes: Seq<BindingAuthorityHome<'a>>, end: int,
+) -> Seq<BindingAuthorityAlias<'a>>
+    decreases end,
+{
+    if end <= 0 { Seq::empty() }
+    else { binding_authority_homes(homes, end - 1) + binding_authority_home_aliases(homes[end - 1]) }
+}
+
+pub open spec fn binding_authority_sandbox_rule<'a>(
+    before: Seq<BindingAuthorityAlias<'a>>, sandbox: BindingAuthoritySandbox<'a>,
+    result: Seq<BindingAuthorityAlias<'a>>,
+) -> bool {
+    result == before + binding_authority_head(sandbox)
+        + binding_authority_homes(sandbox.superseded@, sandbox.superseded@.len() as int)
+}
+
+pub open spec fn binding_authority_sequence<'a>(
+    sandboxes: Seq<BindingAuthoritySandbox<'a>>, end: int,
+) -> Seq<BindingAuthorityAlias<'a>>
+    decreases end,
+{
+    if end <= 0 { Seq::empty() }
+    else {
+        let current = sandboxes[end - 1];
+        binding_authority_sequence(sandboxes, end - 1)
+            + binding_authority_head(current)
+            + binding_authority_homes(current.superseded@, current.superseded@.len() as int)
+    }
+}
+
+pub open spec fn binding_authority_population_rule<'a>(
+    sandboxes: &[BindingAuthoritySandbox<'a>], result: Vec<BindingAuthorityAlias<'a>>,
+) -> bool {
+    result@ == binding_authority_sequence(sandboxes@, sandboxes@.len() as int)
+}
+
+pub open spec fn binding_existing_hold_rule(keys: &[&str], sandbox: &str, result: Option<usize>) -> bool {
+    match result {
+        Some(index) => index < keys@.len() && keys@[index as int]@ == sandbox@
+            && forall|i: int| 0 <= i < index ==> (#[trigger] keys@[i])@ != sandbox@,
+        None => forall|i: int| 0 <= i < keys@.len() ==> (#[trigger] keys@[i])@ != sandbox@,
+    }
+}
 }

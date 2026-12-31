@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -924,3 +924,4 @@
+         assert(aliases@ =~= before + binding_authority_home_aliases(home));
+     }
++    let _ = aliases.pop();
+ }

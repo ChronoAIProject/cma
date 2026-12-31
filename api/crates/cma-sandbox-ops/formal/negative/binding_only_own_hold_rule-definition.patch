@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -250,2 +250,2 @@
+-        && (forall|i: int| 0 <= i < holds@.len()
+-            ==> !binding_hold_rejects(#[trigger] holds@[i], id, manual_update))
++        && (manual_update || (forall|i: int| 0 <= i < holds@.len()
++            ==> !binding_hold_rejects(#[trigger] holds@[i], id, manual_update)))

@@ -1,0 +1,9 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -970,5 +970,5 @@
+         ::vstd::prelude::proof! { reveal_with_fuel(binding_authority_sequence, 2); }
+         index += 1;
+     }
+-    aliases
++    Vec::new()
+ }

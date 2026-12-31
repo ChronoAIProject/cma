@@ -411,3 +411,134 @@ fn cleanup_operation_rule() {
     ));
     assert!(!cleanup_operation(CleanupAction::Delete, None));
 }
+
+#[test]
+fn binding_runtime_aliases_protect_only_matching_provider_handles() {
+    use cma_sandbox_ops::reconciliation_binding_holds::BindingResources;
+    use layer3_adapter::{RuntimeHandle, RuntimeLifecycle, RuntimeObservation};
+    use std::collections::BTreeSet;
+
+    let mut resources = BindingResources::default();
+    resources.include_quarantined(
+        BTreeSet::new(),
+        BTreeSet::from(["retained-handle".into()]),
+        BTreeSet::new(),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    let observation = |id: &str, handle: &str| RuntimeObservation {
+        sandbox_id: id.to_owned(),
+        generation: 1,
+        handle: RuntimeHandle::new(handle),
+        image_sha256: String::new(),
+        spec_fingerprint: String::new(),
+        runtime_contract: String::new(),
+        lifecycle: RuntimeLifecycle {
+            state: "Running".into(),
+            reason: None,
+        },
+    };
+    let sandbox = fixture::sandbox();
+    let mut home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .attachment()
+        .unwrap();
+    home.request.sandbox_id = "foreign-id".into();
+    assert!(!resources.protects_home(&home));
+
+    resources.include_runtime_aliases(&[
+        observation("foreign-id", "retained-handle"),
+        observation("unrelated-id", "unrelated-handle"),
+        observation("second-retained-id", "retained-handle"),
+    ]);
+    assert!(resources.protects_home(&home));
+    home.request.sandbox_id = "unrelated-id".into();
+    assert!(!resources.protects_home(&home));
+    home.request.sandbox_id = "second-retained-id".into();
+    assert!(resources.protects_home(&home));
+}
+
+#[test]
+fn global_binding_authority_preserves_both_home_claims_and_every_sandbox() {
+    use cma_sandbox_ops::reconciliation_binding_holds::BindingResources;
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
+    use layer3_adapter::{RuntimeHandle, RuntimeLifecycle, RuntimeObservation};
+
+    let (first, _) = super::runtime_authority_fixture();
+    let mut second = first.clone();
+    second.id = layer2_core::SandboxId("second-sandbox".into());
+    second.lifecycle.home = None;
+    second.lifecycle.suspended_runtime = second.runtime.take().map(|mut runtime| {
+        runtime.runtime_id = "retained-second-runtime".into();
+        Box::new(runtime)
+    });
+    let attachment = super::home_retirement::attachment();
+    let mut receipt = attachment.receipt;
+    let receipt_claim = &mut receipt.native_authority.as_mut().unwrap().claim;
+    receipt_claim.uid = "stored-claim".into();
+    let mut assigned = receipt_claim.clone();
+    assigned.uid = "assigned-claim".into();
+    let home = SandboxHome {
+        request: attachment.request,
+        receipt: Some(receipt),
+        released: false,
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: assigned.request.clone(),
+            claim: Some(assigned.clone()),
+            cleanup: None,
+            cleaned: false,
+        })),
+    };
+    second.lifecycle.superseded_homes = vec![SandboxSupersededHome {
+        restore_id: "restore".into(),
+        home: Box::new(home.clone()),
+        home_identity: "former-home".into(),
+        source_generation: 1,
+        superseded_at: "2026-01-01T00:00:00Z".into(),
+    }];
+
+    let resources = BindingResources::from_global_authority([&first, &second], &[]);
+    let observation = |id: &str, handle: &str| RuntimeObservation {
+        sandbox_id: id.to_owned(),
+        generation: 1,
+        handle: RuntimeHandle::new(handle),
+        image_sha256: String::new(),
+        spec_fingerprint: String::new(),
+        runtime_contract: String::new(),
+        lifecycle: RuntimeLifecycle {
+            state: "Running".into(),
+            reason: None,
+        },
+    };
+    assert!(resources.protects_runtime(&observation(first.id.as_str(), "unrelated-runtime")));
+    assert!(resources.protects_runtime(&observation("foreign-id", "runtime-old")));
+    assert!(resources.protects_runtime(&observation("foreign-id", "retained-second-runtime")));
+    assert!(!resources.protects_runtime(&observation("foreign-id", "unrelated-runtime")));
+    let mut current_home = first.lifecycle.home.as_ref().unwrap().attachment().unwrap();
+    current_home.request.sandbox_id = "outside".into();
+    current_home.request.volume_id = "outside-volume".into();
+    assert!(resources.protects_home(&current_home));
+    current_home.receipt.storage_generation = "outside-generation".into();
+    assert!(!resources.protects_home(&current_home));
+    let mut probe = assigned;
+    probe.request.home.sandbox_id = "outside".into();
+    probe.request.home.volume_id = "outside-volume".into();
+    assert!(resources.protects_claim(&probe));
+    probe.uid = "stored-claim".into();
+    assert!(resources.protects_claim(&probe));
+    probe.uid = "outside-claim".into();
+    assert!(!resources.protects_claim(&probe));
+    let mut observed_home = layer3_adapter::HomeVolumeAttachment {
+        request: home.request,
+        receipt: home.receipt.unwrap(),
+    };
+    observed_home.request.sandbox_id = "outside".into();
+    observed_home.request.volume_id = "outside-volume".into();
+    observed_home.receipt.native_authority = None;
+    assert!(resources.protects_home(&observed_home));
+    observed_home.receipt.storage_generation = "outside-generation".into();
+    assert!(!resources.protects_home(&observed_home));
+}

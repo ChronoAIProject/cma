@@ -1,9 +1,16 @@
 //! Process-local scheduling only. Holds add protection; they never grant authority.
+use crate::operation_rules::{
+    binding_alias_member, binding_authority_population, binding_existing_hold,
+    BindingAuthorityAlias, BindingAuthorityHome, BindingAuthoritySandbox,
+};
 use layer2_core::binding_diagnostics::{
     AdapterFailureClass, BindingHold, BindingHoldSample, HoldPhase, HoldReason,
     MAX_HOLDS_PER_REPORTER,
 };
-use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
+use layer2_core::{
+    sandbox::{Sandbox, SandboxHome},
+    SandboxId, SubjectId,
+};
 use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,6 +49,14 @@ pub struct BindingResources {
     claims: BTreeSet<String>,
 }
 
+struct BindingAliasSnapshot<'a> {
+    ids: Vec<&'a str>,
+    handles: Vec<&'a str>,
+    volumes: Vec<&'a str>,
+    storage_generations: Vec<&'a str>,
+    claims: Vec<&'a str>,
+}
+
 struct Diagnostic {
     owner: Option<SubjectId>,
     first_held_at: Option<SystemTime>,
@@ -56,52 +71,83 @@ impl BindingResources {
         self.include_runtime_aliases(inventory);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — Populate the full authority inventory before expanding observed runtime aliases | operation_rules::binding_authority_population
     pub fn from_global_authority<'a>(
         sandboxes: impl IntoIterator<Item = &'a Sandbox>,
         inventory: &[RuntimeObservation],
     ) -> Self {
         let mut resources = Self::default();
-        for sandbox in sandboxes {
-            resources.include_sandbox(sandbox);
-        }
+        resources.include_sandbox_authority(sandboxes);
         resources.include_runtime_aliases(inventory);
         resources
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — Use the same exact authority population for a single observed Sandbox | operation_rules::binding_authority_population
     pub fn include_sandbox(&mut self, sandbox: &Sandbox) {
-        self.ids.insert(sandbox.id.to_string());
-        for binding in sandbox
-            .runtime
+        self.include_sandbox_authority([sandbox]);
+    }
+
+    // formal: core — Snapshot every durable authority field and apply the typed alias plan to the resource sets | operation_rules::binding_authority_population
+    fn include_sandbox_authority<'a>(&mut self, sandboxes: impl IntoIterator<Item = &'a Sandbox>) {
+        let home: for<'b> fn(&'b SandboxHome) -> BindingAuthorityHome<'b> =
+            |home| BindingAuthorityHome {
+                sandbox: &home.request.sandbox_id,
+                volume: &home.request.volume_id,
+                receipt: home.receipt.as_ref().map(|receipt| {
+                    (
+                        receipt.storage_generation.as_str(),
+                        receipt
+                            .native_authority
+                            .as_ref()
+                            .map(|origin| origin.claim.uid.as_str()),
+                    )
+                }),
+                assigned_claim: home
+                    .native_pool
+                    .as_ref()
+                    .and_then(|pool| pool.claim.as_ref())
+                    .map(|claim| claim.uid.as_str()),
+            };
+        let inventory: Vec<_> = sandboxes
+            .into_iter()
+            .map(|sandbox| {
+                let superseded: Vec<_> = sandbox
+                    .lifecycle
+                    .superseded_homes
+                    .iter()
+                    .map(|entry| home(&entry.home))
+                    .collect();
+                (sandbox, superseded)
+            })
+            .collect();
+        let authorities: Vec<_> = inventory
             .iter()
-            .chain(sandbox.lifecycle.suspended_runtime.as_deref())
-        {
-            self.handles.insert(binding.runtime_id.clone());
-        }
-        for home in sandbox.lifecycle.home.iter().chain(
-            sandbox
-                .lifecycle
-                .superseded_homes
-                .iter()
-                .map(|entry| &entry.home),
-        ) {
-            self.ids.insert(home.request.sandbox_id.clone());
-            self.volumes.insert(home.request.volume_id.clone());
-            if let Some(receipt) = &home.receipt {
-                self.storage_generations
-                    .insert(receipt.storage_generation.clone());
-                if let Some(origin) = &receipt.native_authority {
-                    self.claims.insert(origin.claim.uid.clone());
+            .map(|(sandbox, superseded)| BindingAuthoritySandbox {
+                sandbox: sandbox.id.as_str(),
+                runtime: sandbox
+                    .runtime
+                    .as_ref()
+                    .map(|runtime| runtime.runtime_id.as_str()),
+                suspended_runtime: sandbox
+                    .lifecycle
+                    .suspended_runtime
+                    .as_ref()
+                    .map(|runtime| runtime.runtime_id.as_str()),
+                home: sandbox.lifecycle.home.as_deref().map(home),
+                superseded,
+            })
+            .collect();
+        for alias in binding_authority_population(&authorities) {
+            let (set, value) = match alias {
+                BindingAuthorityAlias::Sandbox(value) => (&mut self.ids, value),
+                BindingAuthorityAlias::Runtime(value) => (&mut self.handles, value),
+                BindingAuthorityAlias::Home(value) => (&mut self.volumes, value),
+                BindingAuthorityAlias::StorageGeneration(value) => {
+                    (&mut self.storage_generations, value)
                 }
-            }
-            if let Some(claim) = home
-                .native_pool
-                .as_ref()
-                .and_then(|pool| pool.claim.as_ref())
-            {
-                self.claims.insert(claim.uid.clone());
-            }
+                BindingAuthorityAlias::Claim(value) => (&mut self.claims, value),
+            };
+            set.insert(value.to_owned());
         }
     }
 
@@ -121,15 +167,15 @@ impl BindingResources {
         self.claims.extend(claims);
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: core — Forward every retained handle and inventory row to the exact alias selector | operation_rules::binding_runtime_alias_selection
     pub fn include_runtime_aliases(&mut self, inventory: &[RuntimeObservation]) {
-        // A conflicting handle can advertise a different logical owner. Protect
-        // its claim/home too, rather than interpreting the mismatch as orphanhood.
-        for runtime in inventory {
-            if self.handles.contains(runtime.handle.as_str()) {
-                self.ids.insert(runtime.sandbox_id.clone());
-            }
-        }
+        let handles: Vec<_> = self.handles.iter().map(String::as_str).collect();
+        let observed: Vec<_> = inventory
+            .iter()
+            .map(|runtime| (runtime.handle.as_str(), runtime.sandbox_id.as_str()))
+            .collect();
+        let aliases = crate::operation_rules::binding_runtime_alias_selection(&handles, &observed);
+        self.ids.extend(aliases.into_iter().map(str::to_owned));
     }
 
     // formal: core — BTreeSet membership projects the exact Sandbox and runtime handles | operation_rules::runtime_protection
@@ -226,43 +272,66 @@ impl BindingHolds {
         })
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Snapshot the local hold keys under the mutex. binding_existing_hold admits updates only to the exact original key. | binding_hold_transition::inventory_observation_updates_only_the_exact_existing_hold
     pub fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
-        if let Some(hold) = self.holds.lock().unwrap().get_mut(&sandbox.id) {
-            hold.resources.protect(sandbox, inventory);
+        let mut holds = self.holds.lock().unwrap();
+        let mut rows: Vec<_> = holds.iter_mut().collect();
+        let keys: Vec<_> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        if let Some(index) = binding_existing_hold(&keys, sandbox.id.as_str()) {
+            rows[index].1.resources.protect(sandbox, inventory);
         }
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Snapshot all held Sandbox aliases under the mutex. binding_alias_member proves exact membership across the snapshot. | binding_hold_transition::inventory_observation_updates_only_the_exact_existing_hold
     pub fn contains(&self, id: &str) -> bool {
-        self.holds
-            .lock()
-            .unwrap()
+        let holds = self.holds.lock().unwrap();
+        let aliases: Vec<_> = holds
             .values()
-            .any(|hold| hold.resources.ids.contains(id))
+            .flat_map(|hold| hold.resources.ids.iter().map(String::as_str))
+            .collect();
+        binding_alias_member(&aliases, id)
     }
 
     /// Retire a proven-obsolete own hold on a fresh settled read while preserving
     /// foreign alias protection, newer revisions, and unresolved Home/handle custody.
-    // formal: blocked — Mutex and legacy resource sets; proved revision and complete subset qualification decides removal | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Read the exact keyed hold under the mutex, then remove it only when binding_retirement_aliases admits its observed aliases | binding_hold_transition::retirement_preserves_foreign_and_unresolved_aliases
     pub fn retire_obsolete(&self, sandbox: &Sandbox) -> bool {
         let mut current = BindingResources::default();
         current.include_sandbox(sandbox);
         let mut holds = self.holds.lock().unwrap();
         let obsolete = holds.get(&sandbox.id).is_some_and(|hold| {
-            crate::operation_rules::retire_binding_hold(
+            let aliases: for<'a> fn(&'a BindingResources) -> BindingAliasSnapshot<'a> =
+                |resources| BindingAliasSnapshot {
+                    ids: resources.ids.iter().map(String::as_str).collect(),
+                    handles: resources.handles.iter().map(String::as_str).collect(),
+                    volumes: resources.volumes.iter().map(String::as_str).collect(),
+                    storage_generations: resources
+                        .storage_generations
+                        .iter()
+                        .map(String::as_str)
+                        .collect(),
+                    claims: resources.claims.iter().map(String::as_str).collect(),
+                };
+            let held = aliases(&hold.resources);
+            let current = aliases(&current);
+            crate::operation_rules::binding_retirement_aliases(
+                sandbox.id.as_str(),
                 hold.held_revision,
                 sandbox.revision,
-                hold.resources
-                    .ids
-                    .iter()
-                    .all(|id| id == sandbox.id.as_str()),
-                hold.resources.handles.is_subset(&current.handles),
-                hold.resources.volumes.is_subset(&current.volumes),
-                hold.resources
-                    .storage_generations
-                    .is_subset(&current.storage_generations),
-                hold.resources.claims.is_subset(&current.claims),
+                crate::operation_rules::BindingAliases {
+                    ids: &held.ids,
+                    handles: &held.handles,
+                    volumes: &held.volumes,
+                    storage_generations: &held.storage_generations,
+                    claims: &held.claims,
+                },
+                crate::operation_rules::BindingAliases {
+                    ids: &current.ids,
+                    handles: &current.handles,
+                    volumes: &current.volumes,
+                    storage_generations: &current.storage_generations,
+                    claims: &current.claims,
+                },
             )
         });
         if obsolete {
@@ -271,36 +340,38 @@ impl BindingHolds {
         obsolete
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Observe current holds under the mutex. binding_only_own_hold requires one own contribution and rejects foreign aliases. | binding_hold_transition::own_manual_hold_refuses_foreign_references
     pub fn has_own_hold_only(&self, id: &SandboxId) -> bool {
-        self.only_own_hold_matching(id, |hold| {
-            hold.resources.ids.iter().all(|entry| entry == id.as_str())
-        })
+        self.only_own_hold_matching(id, false)
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
+    // formal: blocked — Observe current holds under the mutex. binding_only_own_hold requires exact revision churn for manual access. | binding_hold_transition::own_manual_hold_refuses_foreign_references
     pub fn allows_manual_update(&self, id: &SandboxId) -> bool {
-        self.only_own_hold_matching(id, |hold| {
-            crate::retry_rules::manual_hold(hold.reason, hold.revision_churn)
-        })
+        self.only_own_hold_matching(id, true)
     }
 
-    // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves
-    fn only_own_hold_matching(&self, id: &SandboxId, pred: impl Fn(&Hold) -> bool) -> bool {
+    // formal: blocked — Snapshot every actual held key, ID and retry state under the mutex for binding_only_own_hold. | binding_hold_transition::own_manual_hold_refuses_foreign_references
+    fn only_own_hold_matching(&self, id: &SandboxId, manual_update: bool) -> bool {
         let holds = self.holds.lock().unwrap();
-        use crate::retry_rules::{hold_contribution, HoldContribution};
-        let mut matched = false;
-        for (held_id, hold) in holds.iter() {
-            let refers = hold.resources.ids.contains(id.as_str());
-            let owned = held_id == id;
-            let eligible = refers && owned && pred(hold);
-            match hold_contribution(refers, owned, eligible) {
-                HoldContribution::Unrelated => {}
-                HoldContribution::Matching => matched = true,
-                HoldContribution::Reject => return false,
-            }
-        }
-        matched
+        let observed: Vec<_> = holds
+            .iter()
+            .map(|(key, hold)| {
+                let ids: Vec<_> = hold.resources.ids.iter().map(String::as_str).collect();
+                (key, hold, ids)
+            })
+            .collect();
+        let facts: Vec<_> = observed
+            .iter()
+            .map(
+                |(key, hold, ids)| crate::operation_rules::BindingHoldIdentity {
+                    key: key.as_str(),
+                    ids,
+                    reason: hold.reason,
+                    revision_churn: hold.revision_churn,
+                },
+            )
+            .collect();
+        crate::operation_rules::binding_only_own_hold(&facts, id.as_str(), manual_update)
     }
 
     // formal: blocked — Legacy runtime/home/claim identity sets and local Mutex protected alias retention | funding_reconciliation::hold_retry_is_durable_locally_until_exact_attempt_resolves

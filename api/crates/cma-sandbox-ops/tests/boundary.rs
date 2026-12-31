@@ -2505,3 +2505,6 @@ mod startup_batch;
 
 #[path = "boundary/direct_update_budget.rs"]
 mod direct_update_budget;
+
+#[path = "boundary/binding_hold_transition.rs"]
+mod binding_hold_transition;
