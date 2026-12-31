@@ -3,6 +3,8 @@
 
 pub mod admission;
 pub mod decisions;
+#[path = "desktop_ownership/admission.rs"]
+pub mod desktop_admission;
 pub mod enforcement;
 pub mod filesystem_rules;
 pub mod home_binding;

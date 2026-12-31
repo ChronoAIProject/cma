@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission.rs
++++ b/src/desktop_ownership/admission.rs
+@@ -37,1 +37,1 @@
+-        && left.epoch == right.epoch
++        && left.epoch >= right.epoch

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_spec.rs
++++ b/src/desktop_ownership/admission_spec.rs
+@@ -36,1 +36,1 @@
+-    accepted <==> (owner.sandbox@ == receiver.sandbox@ && (scope is None || scope == Some(receiver.boot@)))
++    accepted ==> (owner.sandbox@ == receiver.sandbox@ && (scope is None || scope == Some(receiver.boot@)))
