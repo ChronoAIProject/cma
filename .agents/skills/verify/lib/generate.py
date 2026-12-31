@@ -12,7 +12,7 @@ import tempfile
 
 from audit import BLOCKED, CLAIM, OPEN, WRAPPER, require, success_names, table
 from catalog import COVERAGE, coverage_directory, has_coverage
-from refusals import Refusal
+from refusals import Refusal, collect
 from controls import assertions
 
 
@@ -44,88 +44,26 @@ def source_marker(fn):
     return {"open": OPEN, "blocked": BLOCKED, "no decision": "no decision", "core": WRAPPER}[tag[1]]
 
 
-def generate(crate, inventory, partial=False, inherited=frozenset(), allow_unmarked=False, *, package_name):
+def generate(crate, inventory, partial=False, inherited=frozenset(), allow_unmarked=False, *, package_name, refusals=None, claims=None):
     registrations = {}
-    for key, claim in assertions(crate / "formal/client").items():
+    if claims is None:
+        claims = assertions(crate / "formal/client")
+    for key, claim in claims.items():
         if claim.scope != "function":
             continue
         registrations.setdefault(claim.predicate, []).append((key, claim.client, claim.test))
-    declared = obligations(crate)
+    declared = {}
+    with collect(refusals):
+        declared = obligations(crate)
     if not partial:
         stale = declared.keys() - inventory.functions.keys()
-        require(not stale, "INV-UNLISTED", f"function inventory mismatch: extra obligations {sorted(stale)}")
+        with collect(refusals):
+            require(not stale, "INV-UNLISTED", f"function inventory mismatch: extra obligations {sorted(stale)}")
     rows = []
     for name, fn in sorted(inventory.functions.items()):
-        tags, marked = marker(fn)
-        rules = [line.strip() for line in fn.docs.splitlines()
-                 if line.strip().startswith(("Rule —", "Projection —"))]
-        saved = declared.get(name)
-        require(len(tags) + bool(fn.statement) == 1 or (not marked and (allow_unmarked or name in inherited)),
-                "INV-UNMARKED", "missing or contradictory marker " + name)
-        require(len(rules) <= 1 and (not rules or fn.statement), "INV-MARKER",
-                "multiple obligation declarations for " + name)
-        predicate = fn.predicate
-        boundary = ""
-        if fn.statement:
-            kind = "no decision" if rules and rules[0].startswith("Projection") else "deciding"
-            rule = rules[0].split(" — ", 1)[1] if rules else fn.statement
-            category, status, reason = "proof", CLAIM, "Contract: " + predicate
-            if saved and not rules:
-                rule, category = (saved[key] for key in ("decision", "category"))
-        elif not marked:
-            kind, status = "", "unmarked"
-            rule, reason, category = "Source marker missing", "Inherited without a source marker", "unmarked"
-        else:
-            rel = fn.path if fn.path else "src/" + fn.file
-            lines = (crate / rel).read_text().splitlines()
-            require(fn.start > 1 and lines[fn.start-2].strip() in {"/// " + tags[0], "// " + tags[0]},
-                    "INV-MARKER", "marker must be directly above " + name)
-            matched = re.fullmatch(r"formal: (open|blocked|no decision|core) — (.+)", tags[0])
-            require(matched, "INV-MARKER", "invalid marker " + name)
-            label, payload = matched.groups()
-            fields = payload.split(" | ")
-            kind = "no decision" if label == "no decision" else "deciding"
-            if label in ("open", "core"):
-                require(len(fields) in (2, 4), "INV-MARKER", f"{label} marker must name its proof link: {name}")
-                predicate = fields.pop()
-                status = OPEN if label == "open" else WRAPPER
-            else:
-                status = "no decision" if kind == "no decision" else BLOCKED
-                if status == BLOCKED and len(fields) in (2, 4):
-                    boundary = fields.pop()
-                require(status != BLOCKED or boundary or saved, "BOUNDARY-MISSING", "missing boundary test " + name)
-            require(len(fields) in (1, 3) and all(s.strip() for s in fields), "INV-MARKER", "invalid reason " + name)
-            rule, category, reason = fields if len(fields) == 3 else (fields[0], label, fields[0])
-        if saved and marked:
-            require(saved["kind"] == kind and saved["status"] == status,
-                    "INV-MARKER", "obligation data conflicts with the source marker for " + name)
-            if fn.statement:
-                require(not rules or saved["decision"] == rule, "INV-MARKER",
-                        "obligation rule conflicts with the source marker for " + name)
-            else:
-                require(fn.expansion or saved["decision"] == rule, "INV-MARKER",
-                        "obligation rule conflicts with the source marker for " + name)
-                require(len(fields) != 3 or (saved["reason"], saved["category"]) == (reason, category),
-                        "INV-MARKER", "obligation reason conflicts with the source marker for " + name)
-            if status in (OPEN, WRAPPER):
-                require(predicate == saved["link"], "INV-MARKER", "obligation link conflicts with the source marker for " + name)
-            elif status == BLOCKED:
-                require(not boundary or boundary == saved["link"], "INV-MARKER",
-                        "boundary link conflicts with the source marker for " + name)
-                boundary = saved["link"]
-            elif status == "no decision":
-                boundary = saved["link"]
-            rule, category, reason = (saved[key] for key in ("decision", "category", "reason"))
-        control, client = "", ""
-        if predicate and status != WRAPPER:
-            matches = registrations.get(predicate, [])
-            if saved and status == CLAIM and saved["link"]:
-                matches = [m for m in matches if m[0] == saved["link"]]
-            require(len(matches) == 1, "PROOF-CLIENT", "missing or ambiguous client assertion for " + name)
-            control, client, boundary = matches[0]
-        rows.append(dict(function=name, file=fn.file, decision=rule, status=status, reason=reason,
-                         predicate=predicate, client=client, control=control, category=category,
-                         crates=package_name, kind=kind, boundary=boundary))
+        with collect(refusals):
+            rows.append(function_row(crate, name, fn, declared.get(name), registrations,
+                                     allow_unmarked or name in inherited, package_name, refusals))
     lookup = {row["function"]: row for row in rows}
     for row in rows:
         if row["status"] == WRAPPER:
@@ -134,8 +72,92 @@ def generate(crate, inventory, partial=False, inherited=frozenset(), allow_unmar
                 row["client"] = core["client"]
                 row["boundary"] = core["boundary"]
             elif not partial:
-                require(False, "PROOF-CLAIM", "missing core for " + row["function"])
+                with collect(refusals):
+                    require(False, "PROOF-CLAIM", "missing core for " + row["function"])
     return rows
+
+
+def function_row(crate, name, fn, saved, registrations, allow_unmarked, package_name, refusals):
+    tags, marked = marker(fn)
+    rules = [line.strip() for line in fn.docs.splitlines()
+             if line.strip().startswith(("Rule —", "Projection —"))]
+    require(len(tags) + bool(fn.statement) == 1 or (not marked and allow_unmarked),
+            "INV-UNMARKED", "missing or contradictory marker " + name)
+    require(len(rules) <= 1 and (not rules or fn.statement), "INV-MARKER",
+            "multiple obligation declarations for " + name)
+    predicate = fn.predicate
+    boundary = ""
+    if fn.statement:
+        kind = "no decision" if rules and rules[0].startswith("Projection") else "deciding"
+        rule = rules[0].split(" — ", 1)[1] if rules else fn.statement
+        category, status, reason = "proof", CLAIM, "Contract: " + predicate
+        if saved and not rules:
+            rule, category = (saved[key] for key in ("decision", "category"))
+    elif not marked:
+        kind, status = "", "unmarked"
+        rule, reason, category = "Source marker missing", "Inherited without a source marker", "unmarked"
+    else:
+        rel = fn.path if fn.path else "src/" + fn.file
+        lines = (crate / rel).read_text().splitlines()
+        require(fn.start > 1 and lines[fn.start-2].strip() in {"/// " + tags[0], "// " + tags[0]},
+                "INV-MARKER", "marker must be directly above " + name)
+        matched = re.fullmatch(r"formal: (open|blocked|no decision|core) — (.+)", tags[0])
+        require(matched, "INV-MARKER", "invalid marker " + name)
+        label, payload = matched.groups()
+        fields = payload.split(" | ")
+        kind = "no decision" if label == "no decision" else "deciding"
+        if label in ("open", "core"):
+            require(len(fields) in (2, 4), "INV-MARKER", f"{label} marker must name its proof link: {name}")
+            predicate = fields.pop()
+            status = OPEN if label == "open" else WRAPPER
+        else:
+            status = "no decision" if kind == "no decision" else BLOCKED
+            if status == BLOCKED and len(fields) in (2, 4):
+                boundary = fields.pop()
+            require(status != BLOCKED or boundary or saved, "BOUNDARY-MISSING", "missing boundary test " + name)
+        require(len(fields) in (1, 3) and all(s.strip() for s in fields), "INV-MARKER", "invalid reason " + name)
+        rule, category, reason = fields if len(fields) == 3 else (fields[0], label, fields[0])
+    if saved and marked:
+        with collect(refusals):
+            require(saved["kind"] == kind and saved["status"] == status,
+                    "INV-MARKER", "obligation data conflicts with the source marker for " + name)
+        if fn.statement:
+            with collect(refusals):
+                require(not rules or saved["decision"] == rule, "INV-MARKER",
+                        "obligation rule conflicts with the source marker for " + name)
+        else:
+            with collect(refusals):
+                require(fn.expansion or saved["decision"] == rule, "INV-MARKER",
+                        "obligation rule conflicts with the source marker for " + name)
+            with collect(refusals):
+                require(len(fields) != 3 or (saved["reason"], saved["category"]) == (reason, category),
+                        "INV-MARKER", "obligation reason conflicts with the source marker for " + name)
+        if status in (OPEN, WRAPPER):
+            with collect(refusals):
+                require(predicate == saved["link"], "INV-MARKER",
+                        "obligation link conflicts with the source marker for " + name)
+        elif status == BLOCKED:
+            with collect(refusals):
+                require(not boundary or boundary == saved["link"], "INV-MARKER",
+                        "boundary link conflicts with the source marker for " + name)
+            boundary = saved["link"]
+        elif status == "no decision":
+            boundary = saved["link"]
+        rule, category, reason = (saved[key] for key in ("decision", "category", "reason"))
+    control, client = "", ""
+    if predicate and status != WRAPPER:
+        matches = registrations.get(predicate, [])
+        if saved and status == CLAIM and saved["link"]:
+            preferred = [m for m in matches if m[0] == saved["link"]]
+            if refusals is not None and not preferred and len(matches) == 1:
+                refusals.append(Refusal("INV-MARKER", "obligation client conflicts with the registration for " + name))
+            else:
+                matches = preferred
+        require(len(matches) == 1, "PROOF-CLIENT", "missing or ambiguous client assertion for " + name)
+        control, client, boundary = matches[0]
+    return dict(function=name, file=fn.file, decision=rule, status=status, reason=reason,
+                predicate=predicate, client=client, control=control, category=category,
+                crates=package_name, kind=kind, boundary=boundary)
 
 
 def confirmed(rows, result, inventory=None):
