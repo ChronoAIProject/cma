@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -150,3 +150,3 @@
+         Some(CallbackPersistenceRefusal::SubjectWriteFailed(error)) =>
+-            stage is Subject && write == Err(error),
++            stage is Subject && write is Err,
+     }

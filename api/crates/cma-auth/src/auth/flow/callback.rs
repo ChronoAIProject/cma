@@ -2,11 +2,11 @@
 use super::*;
 use crate::login_callback_rules::{
     accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
-    callback_lifetime_seconds, callback_release, callback_target, plan_callback_cleanup,
-    select_callback_code, select_callback_custody, select_callback_entry,
+    callback_lifetime_seconds, callback_persistence_refusal, callback_release, callback_target,
+    plan_callback_cleanup, select_callback_code, select_callback_custody, select_callback_entry,
     select_callback_registration, select_callback_token, select_callback_write, CallbackCode,
-    CallbackCustody, CallbackEntry, CallbackRegistration, CallbackToken, CallbackWrite,
-    ConsumedAttempt, ExplicitStart,
+    CallbackCustody, CallbackEntry, CallbackPersistenceRefusal, CallbackPersistenceStage,
+    CallbackRegistration, CallbackToken, CallbackWrite, ConsumedAttempt, ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -246,18 +246,17 @@ async fn complete_callback(
         StandingVerdict::Erasing => return auth.deletion_problem(),
         StandingVerdict::Unavailable => return store_failure(),
     }
-    if crate::request_audit::bind(crate::request_audit::VerifiedActor {
+    let audit = crate::request_audit::bind(crate::request_audit::VerifiedActor {
         subject: subject.clone(),
         channel: layer2_core::ActivityChannel::Web,
         credential: crate::request_audit::Credential::WebSession,
         scope: "personal",
     })
-    .await
-    .is_err()
-    {
-        return store_failure();
+    .await;
+    if let Some(response) = persistence_failure(CallbackPersistenceStage::Audit, audit) {
+        return response;
     }
-    if let Err(error) = auth
+    let stored = auth
         .store_sign_in(
             subject.clone(),
             DurableSubjectTokens {
@@ -268,10 +267,9 @@ async fn complete_callback(
             authorization,
             profile.clone(),
         )
-        .await
-    {
-        tracing::error!(error = %error, "could not persist signed-in subject");
-        return store_failure();
+        .await;
+    if let Some(response) = persistence_failure(CallbackPersistenceStage::Subject, stored) {
+        return response;
     }
     auth.note_sign_in(&subject, &profile).await;
     let explicit_started_at = match callback_explicit_start(attempt.silent, attempt.started_at) {
@@ -337,4 +335,16 @@ async fn complete_callback(
         );
     }
     response
+}
+
+// formal: core — Project the proved persistence refusal into the existing HTTP response and diagnostic. | login_callback_rules::callback_persistence_refusal
+fn persistence_failure(
+    stage: CallbackPersistenceStage,
+    write: Result<(), layer2_core::StoreError>,
+) -> Option<Response> {
+    let refusal = callback_persistence_refusal(stage, write)?;
+    if let CallbackPersistenceRefusal::SubjectWriteFailed(error) = refusal {
+        tracing::error!(error = %error, "could not persist signed-in subject");
+    }
+    Some(store_failure())
 }

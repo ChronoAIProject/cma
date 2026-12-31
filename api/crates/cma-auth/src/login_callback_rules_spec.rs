@@ -140,4 +140,16 @@ pub open spec fn login_callback_token_rule<E>(
     }
 }
 
+pub open spec fn login_callback_persistence_rule<E>(
+    stage: CallbackPersistenceStage, write: Result<(), E>,
+    refusal: Option<CallbackPersistenceRefusal<E>>,
+) -> bool {
+    match refusal {
+        None => write is Ok,
+        Some(CallbackPersistenceRefusal::AuditUnavailable) => stage is Audit && write is Err,
+        Some(CallbackPersistenceRefusal::SubjectWriteFailed(error)) =>
+            stage is Subject && write == Err(error),
+    }
+}
+
 }

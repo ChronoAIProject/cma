@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -308,3 +308,3 @@
+         CallbackPersistenceStage::Audit => CallbackPersistenceRefusal::AuditUnavailable,
+-        CallbackPersistenceStage::Subject => CallbackPersistenceRefusal::SubjectWriteFailed(error),
++        CallbackPersistenceStage::Subject => CallbackPersistenceRefusal::AuditUnavailable,
+     })

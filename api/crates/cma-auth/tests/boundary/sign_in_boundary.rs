@@ -320,3 +320,23 @@ fn callback_token_keeps_exact_fields_and_refuses_invalid_responses() {
     }
     assert!(select_callback_token(Err("invalid token response")).is_none());
 }
+
+#[test]
+fn callback_persistence_keeps_stage_specific_refusals() {
+    use cma_auth::login_callback_rules::{
+        callback_persistence_refusal,
+        CallbackPersistenceRefusal::{AuditUnavailable, SubjectWriteFailed},
+        CallbackPersistenceStage::{Audit, Subject},
+    };
+
+    assert_eq!(callback_persistence_refusal::<u64>(Audit, Ok(())), None);
+    assert_eq!(callback_persistence_refusal::<u64>(Subject, Ok(())), None);
+    assert_eq!(
+        callback_persistence_refusal(Audit, Err(23)),
+        Some(AuditUnavailable)
+    );
+    assert_eq!(
+        callback_persistence_refusal(Subject, Err(41)),
+        Some(SubjectWriteFailed(41))
+    );
+}

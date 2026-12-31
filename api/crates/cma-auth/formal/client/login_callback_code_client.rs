@@ -151,4 +151,16 @@ pub fn check_callback_token(decoded: Result<CallbackToken, u64>) {
     assert((actual matches Some(token) ==> (decoded matches Ok(original) && token.access_token@ == original.access_token@ && token.refresh_token == original.refresh_token && token.expires_in == original.expires_in)) && (accepted matches Some(token) && token.access_token@ == " access "@ && (token.refresh_token matches Some(refresh) && refresh@ == " refresh "@) && token.expires_in == Some(17)) && whitespace is None && failed is None); // checks login_callback_token_rule with login_callback_code_client::check_callback_token in sign_in_boundary::callback_token_keeps_exact_fields_and_refuses_invalid_responses
 }
 
+pub fn check_callback_persistence(stage: CallbackPersistenceStage, write: Result<(), u64>) {
+    use CallbackPersistenceRefusal::*;
+    use CallbackPersistenceStage::*;
+
+    let observed = callback_persistence_refusal(stage, write);
+    let audit_pass = callback_persistence_refusal::<u64>(Audit, Ok(()));
+    let subject_pass = callback_persistence_refusal::<u64>(Subject, Ok(()));
+    let audit_fail = callback_persistence_refusal(Audit, Err(23u64));
+    let subject_fail = callback_persistence_refusal(Subject, Err(41u64));
+    assert((observed matches Some(SubjectWriteFailed(error)) ==> stage is Subject && write == Err(error)) && (observed == Some(AuditUnavailable) <==> (stage is Audit && write is Err)) && audit_pass is None && subject_pass is None && audit_fail == Some(AuditUnavailable) && subject_fail == Some(SubjectWriteFailed(41))); // checks login_callback_persistence_rule with login_callback_code_client::check_callback_persistence in sign_in_boundary::callback_persistence_keeps_stage_specific_refusals
+}
+
 }

@@ -281,3 +281,31 @@ pub fn select_callback_token<E>(decoded: Result<CallbackToken, E>) -> Option<Cal
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CallbackPersistenceStage {
+    Audit,
+    Subject,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CallbackPersistenceRefusal<E> {
+    AuditUnavailable,
+    SubjectWriteFailed(E),
+}
+
+// Rule — Acknowledge a successful audit or subject write and preserve diagnostics only for a failed subject write.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal =>
+    ensures login_callback_persistence_rule(stage, write, refusal),
+))]
+pub fn callback_persistence_refusal<E>(
+    stage: CallbackPersistenceStage,
+    write: Result<(), E>,
+) -> Option<CallbackPersistenceRefusal<E>> {
+    let error = write.err()?;
+    Some(match stage {
+        CallbackPersistenceStage::Audit => CallbackPersistenceRefusal::AuditUnavailable,
+        CallbackPersistenceStage::Subject => CallbackPersistenceRefusal::SubjectWriteFailed(error),
+    })
+}

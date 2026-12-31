@@ -618,3 +618,43 @@ async fn standing_gate_denies_login_callback_without_issuing_browser_authority()
         .unwrap()
         .is_none());
 }
+
+#[tokio::test]
+async fn rejected_callback_audit_leaves_subject_and_browser_authority_unpublished() {
+    struct RejectAudit;
+
+    #[async_trait::async_trait]
+    impl crate::request_audit::Attempt for RejectAudit {
+        async fn bind(
+            &self,
+            actor: crate::request_audit::VerifiedActor,
+        ) -> Result<(), layer2_core::StoreError> {
+            assert_eq!(actor.subject, SubjectId::new("returning-owner"));
+            assert_eq!(actor.channel, layer2_core::ActivityChannel::Web);
+            assert_eq!(actor.credential.as_str(), "web_session");
+            assert_eq!(actor.scope, "personal");
+            Err(layer2_core::StoreError::Unavailable(
+                "test audit refusal".into(),
+            ))
+        }
+    }
+
+    let fixture = Fixture::new(StatusCode::OK, false).await;
+    let (path, cookie) = fixture.start(false, "/").await;
+    let response =
+        crate::request_audit::scope(Arc::new(RejectAudit), call(&fixture.app, &path, &cookie))
+            .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!cookies(&response)
+        .iter()
+        .any(|cookie| cookie.starts_with(&format!("{AUTH_COOKIE}="))));
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "store_failed");
+    assert!(fixture
+        .store
+        .subject(&SubjectId::new("returning-owner"))
+        .await
+        .unwrap()
+        .is_none());
+}
