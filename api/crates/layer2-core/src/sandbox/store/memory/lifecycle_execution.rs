@@ -408,7 +408,7 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: core — Observe wall time under the store mutex and use the verified phase-specific expiry. | receiver_operation_expiry
+// formal: blocked — Read the current lease against the physical clock while the candidate write remains locked. | std::time::SystemTime | Map a clock read failure to Conflict and use cma_operation_runner::receiver::receiver_operation_expiry for the actual phase and both stored time limits. | pause_publication_checks_the_store_clock_under_current_custody
 fn lifecycle_lease_is_current(
     lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
 ) -> Result<bool, SandboxStoreError> {
