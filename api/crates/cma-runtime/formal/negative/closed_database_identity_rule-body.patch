@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -108,3 +108,3 @@
+ ) -> bool {
+-    descriptor_identity_matches(original[1].0, original[1].1, observed.0, observed.1)
++    descriptor_identity_matches(original[2].0, original[2].1, observed.0, observed.1)
+         && stamp.length <= maximum

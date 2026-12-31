@@ -4,6 +4,12 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
+use cma_runtime::ledger_inspection_rules::{
+    closed_copy_complete, closed_database_fits, closed_inspection_limits,
+    closed_inspection_metadata, database_stamp_matches, DatabaseStamp, InspectionMetadataHold,
+    InspectionMode,
+};
+use cma_runtime::ledger_selection::{guard_inode_set_matches, guard_writer_matches};
 use rusqlite::{limits::Limit, Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
@@ -17,36 +23,29 @@ pub(crate) struct ClosedInspection {
     _writer: File,
 }
 
-#[derive(PartialEq, Eq)]
-struct DatabaseStamp {
-    length: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl DatabaseStamp {
-    fn read(database: &File) -> Result<Self> {
-        let metadata = database.metadata().map_err(|error| {
-            diagnostics::io(
-                "storage.inspection.database_metadata",
-                "inspect_closed",
-                "database",
-                &error,
-                storage_error,
-            )
-        })?;
-        Ok(Self {
-            length: metadata.len(),
-            modified: (metadata.mtime(), metadata.mtime_nsec()),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-        })
-    }
+// formal: no decision — Project the held file's length and two timestamps.
+fn read_database_stamp(database: &File) -> Result<DatabaseStamp> {
+    let metadata = database.metadata().map_err(|error| {
+        diagnostics::io(
+            "storage.inspection.database_metadata",
+            "inspect_closed",
+            "database",
+            &error,
+            storage_error,
+        )
+    })?;
+    Ok(DatabaseStamp {
+        length: metadata.len(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
 }
 
 impl ClosedInspection {
+    // formal: core — Bind the observed path inodes before reading the held file's stamp. | ledger_inspection_rules::database_stamp_matches
     pub(crate) fn verify_at(&self, directory: &Path) -> Result<()> {
-        if identities(directory)? != self.inodes
-            || DatabaseStamp::read(&self.database)? != self.stamp
+        if !guard_inode_set_matches(identities(directory)?, self.inodes)
+            || !database_stamp_matches(&read_database_stamp(&self.database)?, &self.stamp)
         {
             return Err(diagnostics::predicate(
                 "storage.inspection.identity",
@@ -58,12 +57,14 @@ impl ClosedInspection {
         Ok(())
     }
 
+    // formal: no decision — Hash exactly the bytes emitted by the checked copy operation.
     pub(crate) fn sha256_at(&self, directory: &Path) -> Result<String> {
         let mut digest = Sha256::new();
         self.copy_at(directory, &mut digest)?;
         Ok(format!("{:x}", digest.finalize()))
     }
 
+    // formal: core — Require the original copied length and recheck the retained source. | ledger_inspection_rules::closed_copy_complete
     pub(super) fn copy_at(
         &self,
         directory: &Path,
@@ -85,13 +86,14 @@ impl ClosedInspection {
                     storage_error,
                 )
             })?;
-        if bytes != self.stamp.length {
+        if !closed_copy_complete(bytes, &self.stamp) {
             return Err(invalid());
         }
         self.verify_at(directory)
     }
 }
 
+// formal: core — Apply the exact kind, link count, owner and mode constraints at the observed slot. | ledger_inspection_rules::closed_inspection_metadata
 pub(super) fn identities(directory: &Path) -> Result<[(u64, u64); 3]> {
     for ancestor in directory.ancestors() {
         if !std::fs::symlink_metadata(ancestor)
@@ -133,63 +135,58 @@ pub(super) fn identities(directory: &Path) -> Result<[(u64, u64); 3]> {
                 invalid,
             )
         })?;
-        for (valid, predicate) in [
-            (
-                index != 0 || metadata.is_dir(),
-                "storage.inspection.directory_type",
-            ),
-            (
-                index == 0 || metadata.is_file(),
-                "storage.inspection.regular_file",
-            ),
-            (
-                index == 0 || metadata.nlink() == 1,
-                "storage.inspection.single_link",
-            ),
-            (
-                metadata.mode() & 0o077 == 0,
-                "storage.inspection.private_mode",
-            ),
-            (
-                metadata.uid() == unsafe { libc::geteuid() },
-                "storage.inspection.effective_owner",
-            ),
-        ] {
-            if !valid {
-                return Err(diagnostics::metadata(
-                    predicate,
-                    "inspect_closed",
-                    role,
-                    &metadata,
-                ));
-            }
+        if let Some(refusal) = closed_inspection_metadata(
+            index,
+            metadata.is_dir(),
+            metadata.is_file(),
+            metadata.nlink(),
+            metadata.mode(),
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+        ) {
+            let predicate = match refusal {
+                InspectionMetadataHold::Directory => "storage.inspection.directory_type",
+                InspectionMetadataHold::File => "storage.inspection.regular_file",
+                InspectionMetadataHold::LinkCount => "storage.inspection.single_link",
+                InspectionMetadataHold::Mode => "storage.inspection.private_mode",
+                InspectionMetadataHold::Owner => "storage.inspection.effective_owner",
+            };
+            return Err(diagnostics::metadata(
+                predicate,
+                "inspect_closed",
+                role,
+                &metadata,
+            ));
         }
         identities[index] = (metadata.dev(), metadata.ino());
     }
     Ok(identities)
 }
 
+// formal: no decision — Inspect the fresh-store format under its existing mode.
 pub(crate) fn inspect_closed(
     directory: &Path,
     inspect: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<ClosedInspection> {
-    inspect_database(directory, 128 * 4096, true, inspect)
+    inspect_database(directory, InspectionMode::Fresh, inspect)
 }
 
+// formal: no decision — Inspect the retained format with the original page count.
 pub(crate) fn inspect_retained(
     directory: &Path,
     pages: u32,
     inspect: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<ClosedInspection> {
-    inspect_database(directory, u64::from(pages) * 4096, false, inspect)
+    inspect_database(directory, InspectionMode::Retained(pages), inspect)
 }
 
+// formal: core — Bind the original observed writer and database, then run the closed SQLite inspection. | ledger_inspection_rules::closed_database_fits
 fn inspect_database(
     directory: &Path,
-    max_bytes: u64,
-    initial: bool,
+    mode: InspectionMode,
     inspect: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<ClosedInspection> {
+    let (max_bytes, initial) = closed_inspection_limits(mode);
     let inodes = identities(directory)?;
     // A sealed publication has no journal. An offline reader cannot apply
     // recovery to an unsealed source or bypass its journal through immutable=1.
@@ -229,7 +226,7 @@ fn inspect_database(
             invalid,
         )
     })?;
-    if (metadata.dev(), metadata.ino()) != inodes[2] {
+    if !guard_writer_matches(inodes, (metadata.dev(), metadata.ino())) {
         return Err(diagnostics::predicate(
             "storage.inspection.lock_identity",
             "inspect_closed",
@@ -243,8 +240,8 @@ fn inspect_database(
     let database = directory.join("ledger.sqlite3");
     let file = paths::open_file(&database, false)?;
     let metadata = file.metadata().map_err(|_| storage_error())?;
-    let stamp = DatabaseStamp::read(&file)?;
-    if (metadata.dev(), metadata.ino()) != inodes[1] || stamp.length > max_bytes {
+    let stamp = read_database_stamp(&file)?;
+    if !closed_database_fits(inodes, (metadata.dev(), metadata.ino()), &stamp, max_bytes) {
         return Err(diagnostics::predicate(
             "storage.inspection.database_size",
             "inspect_closed",
@@ -278,7 +275,7 @@ fn inspect_database(
     let integrity: String = db
         .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))
         .map_err(|error| diagnostics::sqlite("storage.inspection.quick_check", &error, invalid))?;
-    if integrity != "ok" {
+    if !cma_runtime::ledger_descriptor::exact_intent_encoding(integrity.as_bytes(), b"ok") {
         return Err(diagnostics::predicate(
             "storage.inspection.integrity",
             "inspect_closed",

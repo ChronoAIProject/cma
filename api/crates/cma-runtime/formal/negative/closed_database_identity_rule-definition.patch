@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules_spec.rs
++++ b/src/ledger_inspection_rules_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    original@[1] == observed && stamp.length <= maximum
++    original@[2] == observed && stamp.length <= maximum
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -41,3 +41,3 @@
+ pub fn copy_releases_reserve(remaining: u64) -> bool {
+-    remaining == 0
++    remaining <= 1
+ }

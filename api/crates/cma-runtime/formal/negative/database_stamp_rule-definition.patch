@@ -1,0 +1,9 @@
+--- a/src/ledger_inspection_rules_spec.rs
++++ b/src/ledger_inspection_rules_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn database_stamp_rule(observed: &DatabaseStamp, original: &DatabaseStamp) -> bool {
+-    (observed.length, observed.modified, observed.changed)
+-        == (original.length, original.modified, original.changed)
++    (observed.length, observed.modified, observed.changed.0)
++        == (original.length, original.modified, original.changed.0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules_spec.rs
++++ b/src/ledger_inspection_rules_spec.rs
+@@ -29,3 +29,3 @@
+     let kind = (root && directory) || (!root && file);
+-    let link = root || links == 1;
++    let link = root || links <= 2;
+     let private = mode & 0o077 == 0;

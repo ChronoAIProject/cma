@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -56,3 +56,3 @@
+     match mode {
+-        InspectionMode::Fresh => (128 * 4096, true),
++        InspectionMode::Fresh => (256 * 4096, true),
+         InspectionMode::Retained(pages) => (u64::from(pages) * 4096, false),

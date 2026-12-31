@@ -1911,3 +1911,6 @@ mod ledger_format_io_rules;
 
 #[path = "boundary/ledger_aborted.rs"]
 mod ledger_aborted;
+
+#[path = "boundary/ledger_inspection_rules.rs"]
+mod ledger_inspection_rules;

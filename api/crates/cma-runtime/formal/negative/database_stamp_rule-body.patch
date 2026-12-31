@@ -1,0 +1,6 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -25,3 +25,2 @@
+         && observed.changed.0 == original.changed.0
+-        && observed.changed.1 == original.changed.1
+ }

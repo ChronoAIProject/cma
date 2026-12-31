@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -87,3 +87,3 @@
+         Some(InspectionMetadataHold::File)
+-    } else if slot != 0 && links != 1 {
++    } else if slot != 0 && links > 2 {
+         Some(InspectionMetadataHold::LinkCount)

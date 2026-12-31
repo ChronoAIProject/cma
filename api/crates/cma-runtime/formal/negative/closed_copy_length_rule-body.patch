@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules.rs
++++ b/src/ledger_inspection_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn closed_copy_complete(copied: u64, stamp: &DatabaseStamp) -> bool {
+-    copied == stamp.length
++    copied <= stamp.length
+ }

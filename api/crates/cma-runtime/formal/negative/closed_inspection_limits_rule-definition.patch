@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules_spec.rs
++++ b/src/ledger_inspection_rules_spec.rs
+@@ -18,3 +18,3 @@
+     &&& match mode {
+-        InspectionMode::Fresh => plan.0 == 524_288,
++        InspectionMode::Fresh => plan.0 == 1_048_576,
+         InspectionMode::Retained(pages) => plan.0 == pages as int * 4096,

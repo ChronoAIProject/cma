@@ -32,6 +32,7 @@ pub(crate) fn require_incremental(database: &Connection) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Copy the retained file, sync it and mirror exhausted reserve before syncing the stage. | ledger_inspection_rules::copy_releases_reserve
 pub(crate) fn stage_retained_copy(
     source: &Path,
     destination: &Path,
@@ -50,7 +51,7 @@ pub(crate) fn stage_retained_copy(
             storage_error,
         )
     })?;
-    if reserve::remaining(source)? == 0 {
+    if cma_runtime::ledger_inspection_rules::copy_releases_reserve(reserve::remaining(source)?) {
         reserve::release(destination)?;
     }
     crate::fs_durability::sync_directory(destination).map_err(|error| {

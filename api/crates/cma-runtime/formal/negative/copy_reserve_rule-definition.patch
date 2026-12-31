@@ -1,0 +1,7 @@
+--- a/src/ledger_inspection_rules_spec.rs
++++ b/src/ledger_inspection_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn copy_reserve_rule(remaining: u64) -> bool {
+-    !(0 < remaining)
++    !(1 < remaining)
+ }
