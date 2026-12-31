@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -87,3 +87,3 @@
+         (
+-            ScopedSandboxRoute::ColdCreate | ScopedSandboxRoute::PreparedCreate,
++ScopedSandboxRoute::ColdCreate | ScopedSandboxRoute::PreparedCreate | ScopedSandboxRoute::Revive,
+             ScopedRollbackReceipt::Create(_),

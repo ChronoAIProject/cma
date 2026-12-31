@@ -173,6 +173,7 @@ pub mod retry_rules;
 pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
+pub mod scoped_sandbox_dispatch_rules;
 mod runtime_authority_fields;
 pub mod runtime_authority_rules;
 pub mod runtime_mapping;

@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -70,3 +70,3 @@
+     match (scoped_sandbox_route(kind), &receipt) {
+-        (ScopedSandboxRoute::ColdCreate, ScopedSandboxReceipt::ColdCreate(_))
++        (ScopedSandboxRoute::ColdCreate | ScopedSandboxRoute::PreparedCreate, ScopedSandboxReceipt::ColdCreate(_))
+         | (ScopedSandboxRoute::PreparedCreate, ScopedSandboxReceipt::PreparedCreate(_))

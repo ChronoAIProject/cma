@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules_spec.rs
++++ b/src/scoped_sandbox_dispatch_rules_spec.rs
+@@ -21,3 +21,3 @@
+     let permitted = match receipt {
+-        ScopedSandboxReceipt::ColdCreate(_) => kind is ProvisionSandbox,
++        ScopedSandboxReceipt::ColdCreate(_) => kind is ProvisionSandbox || kind is ClaimPreparedSandbox,
+         ScopedSandboxReceipt::PreparedCreate(_) => kind is ClaimPreparedSandbox,

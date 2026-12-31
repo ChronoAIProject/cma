@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -27,3 +27,3 @@
+         MajorOpKind::ProvisionSandbox => ScopedSandboxRoute::ColdCreate,
+-        MajorOpKind::ClaimPreparedSandbox => ScopedSandboxRoute::PreparedCreate,
++        MajorOpKind::ClaimPreparedSandbox => ScopedSandboxRoute::ColdCreate,
+         MajorOpKind::PauseSandbox => ScopedSandboxRoute::Pause,

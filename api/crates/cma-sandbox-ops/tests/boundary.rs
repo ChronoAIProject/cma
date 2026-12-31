@@ -2771,3 +2771,6 @@ mod home_transition;
 
 #[path = "boundary/home_recovery.rs"]
 mod home_recovery;
+
+#[path = "boundary/scoped_sandbox_dispatch.rs"]
+mod scoped_sandbox_dispatch;

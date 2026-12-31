@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules_spec.rs
++++ b/src/scoped_sandbox_dispatch_rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    required <==> recovery == Some(None)
++    required ==> recovery == Some(None)
+ }

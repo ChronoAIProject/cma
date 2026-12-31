@@ -6064,3 +6064,40 @@ items = [
     "recovery_quiescence_error_rules::QuiescenceProviderFailure::Other",
     "recovery_quiescence_error_rules::quiescence_provider_transient",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route numbered Sandbox effects and qualify the original publication and rollback receipts."
+items = [
+    "scoped_sandbox_dispatch_rules",
+    "scoped_sandbox_dispatch_rules::scoped_sandbox_route",
+    "scoped_sandbox_dispatch_rules::original_quiescence_required",
+    "scoped_sandbox_dispatch_rules::scoped_publication_receipt",
+    "scoped_sandbox_dispatch_rules::scoped_rollback_receipt",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::ColdCreate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::PreparedCreate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::Pause",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::Revive",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::ImageUpdate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::Unsupported",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::ColdCreate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::ColdCreate::0",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::PreparedCreate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::PreparedCreate::0",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::Pause",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::Pause::0",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::Revive",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::Revive::0",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::ImageUpdate",
+    "scoped_sandbox_dispatch_rules::ScopedSandboxReceipt::ImageUpdate::0",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Pause",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Revive",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Revive::0",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::ImageUpdate",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::ImageUpdate::0",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Create",
+    "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Create::0",
+]
