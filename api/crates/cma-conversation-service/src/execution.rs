@@ -70,6 +70,7 @@ impl ResourceCommandExecution {
             authority = authority.with_source_guard(source);
         }
         if let Some((agent, parent)) = authority.readiness_target(envelope) {
+            self.ask_for_blocked_stop(agent, command);
             let observed = match inspect_lineage_target(agent, parent, command) {
                 Ok(()) => CachedLineage::Eligible,
                 Err(CommandReadiness::WaitingForActiveTurn) => CachedLineage::WaitingForTurn,
@@ -107,7 +108,15 @@ impl ResourceCommandExecution {
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
         let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
+        self.ask_for_blocked_stop(&agent, command);
         inspect_lineage_target(&agent, &lineage.sandbox, command)
+    }
+
+    // formal: no decision — A waiting Stop passes on a hint. The durable records decide.
+    fn ask_for_blocked_stop(&self, agent: &Agent, command: &AdmittedAgentCommand) {
+        if command.receipt.envelope.command == AgentCommand::Interrupt {
+            self.operations.request_send_proof(agent);
+        }
     }
 }
 

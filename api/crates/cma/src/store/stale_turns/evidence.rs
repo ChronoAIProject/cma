@@ -3,13 +3,16 @@ use layer2_core::{
     ids::AgentCommandId,
     sandbox::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
-        store::{AgentMessageSnapshot, StaleTurnSettlement},
-        AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
+        store::{
+            open_send_rules::{awaits_proof, SendState},
+            AgentMessageSnapshot, StaleTurnSettlement,
+        },
+        AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339, AgentId,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{deserialize_from_bson, doc, DateTime, Document},
     options::{Hint, ReadConcern},
 };
 
@@ -84,6 +87,8 @@ impl Candidate {
             "message" if age >= STOP_GRACE_SECONDS && delivery(work) == Some("dispatch_fenced") => {
                 (id, None)
             }
+            // The writer of this send has ended, so there is nothing to wait for.
+            "message" if delivery(work) == Some("recovery_required") => (id, None),
             "interrupt"
                 if age >= STOP_GRACE_SECONDS
                     && row.get_str("status").ok()? == "in_progress"
@@ -113,14 +118,24 @@ impl Candidate {
         })
     }
 
+    /// The delivery of the row's own send, for the choice of the check.
+    // formal: core — Read the stored delivery and name its state. | sandbox::store::open_send_rules::AgentOperationDelivery::send_state
+    pub(crate) fn send_state(row: &Document) -> SendState {
+        row.get_document("record")
+            .and_then(|record| record.get_document("work"))
+            .ok()
+            .and_then(delivery)
+            .and_then(|stored| deserialize_from_bson::<AgentOperationDelivery>(stored.into()).ok())
+            .map_or(SendState::Closed, AgentOperationDelivery::send_state)
+    }
+
     pub(crate) fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
         if row.get_str("status").ok() == Some("waiting_action") {
             return Some("approval_pending");
         }
-        let work = row.get_document("record").ok()?.get_document("work").ok()?;
-        match delivery(work) {
-            Some("write_confirmed" | "execution_observed") => None,
-            Some("dispatch_fenced") if terminal_enabled => None,
+        match Self::send_state(row) {
+            SendState::Received => None,
+            state if terminal_enabled && awaits_proof(state) => None,
             _ => Some("delivery_uncertain"),
         }
     }
@@ -256,12 +271,16 @@ impl StaleTurnStore {
                 return Ok(Observation::Hold("agent_control_pending"));
             }
         }
+        // An owner's Stop can wait for this send. It has not reached the runtime
+        // and must not hold back the question that can end the turn.
+        let awaiting_input = StaleTurnSettlement::awaiting_input(&agent, &command);
         let pending_control = self
             .store
             .agent_commands
             .find_one(other_controls(
                 &candidate.agent,
                 candidate.interrupt.as_ref(),
+                (read_existing_seal && awaiting_input).then_some(candidate.turn),
             ))
             .projection(doc! {"_id": 0, "found": {"$literal": true}})
             .read_concern(ReadConcern::snapshot())
@@ -342,13 +361,18 @@ impl StaleTurnStore {
             budget.charge_row(&row)?;
             progress.observe(&row)?;
         }
+        let writer_ended = agent
+            .conversation
+            .operation
+            .as_ref()
+            .is_some_and(|operation| operation.state == AgentOperationDelivery::RecoveryRequired);
         let age = match progress.finish(head, clock_seconds(now)) {
             Ok(age)
                 if age >= NO_PROGRESS_SECONDS
                     || candidate.interrupt.is_some()
-                    || (age >= STOP_GRACE_SECONDS
+                    || ((age >= STOP_GRACE_SECONDS || writer_ended)
                         && read_existing_seal
-                        && StaleTurnSettlement::awaiting_input(&agent, &command)
+                        && awaiting_input
                         && checkpoint
                             .as_ref()
                             .is_some_and(|cp| cp.output.is_some() && cp.assembly.is_empty())) =>
@@ -375,7 +399,13 @@ impl StaleTurnStore {
     }
 }
 
-pub(super) fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
+/// Find a control that may still act on this Agent. `unconfirmed_turn` leaves
+/// out a Stop of that turn as long as it has no dispatch of its own.
+pub(super) fn other_controls(
+    agent: &AgentId,
+    stop: Option<&AgentCommandId>,
+    unconfirmed_turn: Option<u64>,
+) -> Document {
     let mut query = doc! {
         "agent_id": agent.as_str(),
         "status": {"$in": ["queued", "in_progress", "waiting_action"]},
@@ -383,6 +413,16 @@ pub(super) fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> 
     };
     if let Some(id) = stop {
         query.insert("_id", doc! {"$ne": id.as_str()});
+    }
+    if let Some(turn) = unconfirmed_turn.and_then(|turn| i64::try_from(turn).ok()) {
+        query.insert(
+            "$nor",
+            vec![doc! {
+                "record.receipt.envelope.command.type": "interrupt",
+                "record.target_turn": turn,
+                "record.work.dispatch": null,
+            }],
+        );
     }
     query
 }
@@ -463,6 +503,8 @@ mod tests {
         let pending = row("message", "dispatch_fenced", 21);
         assert!(Candidate::from_row(&pending, now(STOP_GRACE_SECONDS - 1)).is_none());
         assert!(Candidate::from_row(&pending, probe).is_some());
+        let unclear = row("message", "recovery_required", 21);
+        assert!(Candidate::from_row(&unclear, now(0)).is_some());
         stop.remove("turn_cancel");
         assert!(Candidate::from_row(&stop, probe).is_none());
     }
@@ -489,7 +531,13 @@ mod tests {
             Candidate::early_hold(&projected("waiting_action", "dispatch_fenced"), true),
             Some("approval_pending")
         );
-        for state in ["recovery_required", "pre_write_failed", "runtime_lost"] {
+        let unclear = projected("in_progress", "recovery_required");
+        assert_eq!(Candidate::early_hold(&unclear, true), None);
+        assert_eq!(
+            Candidate::early_hold(&unclear, false),
+            Some("delivery_uncertain")
+        );
+        for state in ["pre_write_failed", "runtime_lost"] {
             assert_eq!(
                 Candidate::early_hold(&projected("in_progress", state), true),
                 Some("delivery_uncertain")

@@ -176,10 +176,14 @@ impl StaleTurnStore {
                 return Err(CONFLICT);
             }
         }
+        let unconfirmed_turn = proof
+            .never_received()
+            .then_some(agent.conversation.active_turn)
+            .flatten();
         let pending = scope
             .find_projected(
                 &self.store.agent_commands,
-                super::evidence::other_controls(&agent.id, proof.interrupt()),
+                super::evidence::other_controls(&agent.id, proof.interrupt(), unconfirmed_turn),
                 doc! {"_id": 0, "found": {"$literal": true}},
             )
             .await

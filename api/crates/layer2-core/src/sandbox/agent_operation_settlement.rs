@@ -352,6 +352,7 @@ impl AgentOperationService {
                             ))
                         }
                         SendClassification::Ambiguous(_) => {
+                            self.runtimes.report_unclear_send(&prepared.target.agent_id);
                             Err(AgentOperationError::DeliveryAmbiguous {
                                 operation_sequence: prepared.operation_sequence,
                                 detail: detail.clone().expect("failure detail exists"),

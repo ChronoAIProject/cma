@@ -48,6 +48,11 @@ pub trait AgentRuntimeRegistry: Send + Sync {
     /// Implementations that own runtime attachments can schedule durable work.
     async fn recover_missing_attachment(&self, _target: &AgentRuntimeTarget) {}
 
+    /// Report that work waits for a send whose delivery is unclear. The owner of
+    /// the runtime link can then ask for proof without waiting for its interval.
+    // formal: no decision — Do nothing where no worker can ask the runtime.
+    fn report_unclear_send(&self, _agent_id: &AgentId) {}
+
     /// Retire a failed input attachment and schedule durable reattachment.
     async fn request_reconnect(
         &self,

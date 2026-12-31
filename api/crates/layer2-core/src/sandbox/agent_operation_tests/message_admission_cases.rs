@@ -226,6 +226,16 @@ async fn ambiguous_delivery_is_durable_and_blocks_a_repeat() {
             operation_sequence: sequence
         })
     );
+    // The unclear send asked for the runtime's proof. A Stop cannot act
+    // either, but it asks again at once.
+    assert_eq!(registry.unclear_sends(), 1);
+    assert_eq!(
+        service.interrupt(&owner(), &ready.id).await,
+        Err(AgentOperationError::DispatchRecoveryRequired {
+            operation_sequence: sequence
+        })
+    );
+    assert_eq!(registry.unclear_sends(), 2);
     assert_eq!(registry.resolutions(), 2);
     assert_eq!(inputs.lock().unwrap().len(), 1);
 
