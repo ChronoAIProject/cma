@@ -60,7 +60,7 @@ pub fn document(work: &SuggestionWork) -> Result<Document, AgentReadError> {
     })
 }
 
-// formal: open — BSON and Serde decode, re-encode and compare the full row before the lower AnswerContext validation, which still needs a contract. | suggestions::rules::suggestion_document_coordinates
+// formal: blocked — BSON and Serde decode, re-encode and compare the full original Document before the proved AnswerContext admission rule. | suggestions::rules::suggestion_document_coordinates | cma_sandbox_domain::answer_context::answer_context_coordinates_valid
 pub fn decode(row: &Document) -> Result<SuggestionWork, AgentReadError> {
     let work: SuggestionWork = read_record(row, DOCUMENT_SCHEMA_VERSION).map_err(unavailable)?;
     if &document(&work)? != row {
