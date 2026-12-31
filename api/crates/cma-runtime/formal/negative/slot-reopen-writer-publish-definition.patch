@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -35,3 +35,3 @@
+     &&& result is Reuse <==> admitted && (observed matches Some(writer) && exact_writer(writer, expected))
+-    &&& result is Record <==> admitted && observed is None && !claimed
++    &&& result is Record ==> admitted && observed is None && !claimed
+ }

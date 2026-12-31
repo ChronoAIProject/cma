@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -145,3 +145,3 @@
+     DormantUsage {
+-        slot_held,
++        slot_held: slot_held && worktree_held,
+         worktree_held,

@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -93,3 +93,3 @@
+     reopen_paths_match(retained, requested)
+-        && retained_conversation_matches(adoption, conversation, requested_id)
++        || retained_conversation_matches(adoption, conversation, requested_id)
+ }

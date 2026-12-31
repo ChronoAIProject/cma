@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -167,3 +167,3 @@
+     if holds_agent_worktree(live, worktree, None) || usage.worktree_held {
+-        return Some(SlotRefusal::WorktreeOwned);
++        return Some(SlotRefusal::CapacityReached);
+     }

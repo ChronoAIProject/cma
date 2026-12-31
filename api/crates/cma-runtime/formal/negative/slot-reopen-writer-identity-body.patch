@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn same_reopen_writer(left: ReopenWriter<'_>, right: ReopenWriter<'_>) -> bool {
+-    left.boot == right.boot && left.operation == right.operation
++    left.boot == right.boot
+ }

@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    result <==> (retained.home@, retained.worktree@) == (requested.home@, requested.worktree@)
++    result ==> (retained.home@, retained.worktree@) == (requested.home@, requested.worktree@)
+         && adoption is None

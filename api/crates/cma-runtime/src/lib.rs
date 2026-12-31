@@ -3,6 +3,7 @@
 
 pub mod admission;
 pub mod agent_slot_rules;
+pub mod slot_reopen_rules;
 pub mod decisions;
 pub mod enforcement;
 pub mod filesystem_rules;

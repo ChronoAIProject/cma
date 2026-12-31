@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -81,3 +81,3 @@
+ pub fn reopen_paths_match(retained: ReopenPaths<'_>, requested: ReopenPaths<'_>) -> bool {
+-    retained.home == requested.home && retained.worktree == requested.worktree
++    retained.home == requested.home
+ }

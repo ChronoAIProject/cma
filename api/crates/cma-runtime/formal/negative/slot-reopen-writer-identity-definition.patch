@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn same_reopen_writer_rule(left: ReopenWriter<'_>, right: ReopenWriter<'_>, result: bool) -> bool {
+-    result <==> exact_writer(left, right)
++    result ==> exact_writer(left, right)
+ }

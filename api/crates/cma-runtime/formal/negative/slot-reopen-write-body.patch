@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -177,3 +177,3 @@
+ pub fn reopen_write_confirmed(required: bool, written: bool) -> bool {
+-    !required || written
++    written
+ }

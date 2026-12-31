@@ -1,0 +1,10 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -88,5 +88,5 @@
+     &&& result == Some(SlotRefusal::AlreadyOpen) <==> taken
+-    &&& result == Some(SlotRefusal::WorktreeOwned) <==> !taken && occupied
++    &&& result == Some(SlotRefusal::WorktreeOwned) ==> !taken && occupied
+     &&& result == Some(SlotRefusal::CapacityReached) <==> !taken && !occupied && full
+-    &&& result is None <==> !taken && !occupied && !full
++    &&& !occupied ==> (result is None <==> !taken && !full)
+ }

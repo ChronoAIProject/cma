@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -73,3 +73,3 @@
+ ) -> bool {
+-    &&& result.count as nat == foreign_prefix(slots, operation, slots.len())
++    &&& result.count as nat <= foreign_prefix(slots, operation, slots.len())
+     &&& result.slot_held == (exists |i: int| 0 <= i < slots.len() && #[trigger] foreign_slot(&slots[i], operation, slot))

@@ -1217,3 +1217,24 @@ items = [
     "agent_slot_rules::same_slot", "agent_slot_rules::slot_admission", "agent_slot_rules::slot_home",
     "agent_slot_rules::slot_worktree", "agent_slot_rules::valid_agent_command",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide retained identity, occupancy and writer publication when reopening Agent slots."
+items = [
+    "slot_reopen_rules", "slot_reopen_rules::ReopenWriter", "slot_reopen_rules::ReopenWriter::boot",
+    "slot_reopen_rules::ReopenWriter::operation", "slot_reopen_rules::PrepareWriter",
+    "slot_reopen_rules::PrepareWriter::Refuse", "slot_reopen_rules::PrepareWriter::Reuse",
+    "slot_reopen_rules::PrepareWriter::Unclaimed", "slot_reopen_rules::PrepareWriter::CheckPriorBoot",
+    "slot_reopen_rules::PublishWriter", "slot_reopen_rules::PublishWriter::Refuse",
+    "slot_reopen_rules::PublishWriter::Reuse", "slot_reopen_rules::PublishWriter::Record",
+    "slot_reopen_rules::ReopenPaths", "slot_reopen_rules::ReopenPaths::home",
+    "slot_reopen_rules::ReopenPaths::worktree", "slot_reopen_rules::DormantClaim",
+    "slot_reopen_rules::DormantClaim::slot", "slot_reopen_rules::DormantClaim::operation",
+    "slot_reopen_rules::DormantUsage", "slot_reopen_rules::DormantUsage::slot_held",
+    "slot_reopen_rules::DormantUsage::worktree_held", "slot_reopen_rules::DormantUsage::count",
+    "slot_reopen_rules::same_reopen_writer", "slot_reopen_rules::prepare_reopen_writer",
+    "slot_reopen_rules::publish_reopen_writer", "slot_reopen_rules::reopen_paths_match",
+    "slot_reopen_rules::retained_reopen_matches", "slot_reopen_rules::dormant_reopen_usage",
+    "slot_reopen_rules::reopen_admission", "slot_reopen_rules::reopen_write_confirmed",
+]

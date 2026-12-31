@@ -7,6 +7,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 #[path = "agent_slot_client.rs"]
 mod agent_slot;
+#[path = "slot_reopen_client.rs"]
+mod slot_reopen;
 mod home_binding_client;
 mod filesystem_rules_client;
 mod workspace_receipt_path_client;

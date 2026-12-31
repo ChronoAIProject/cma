@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules_spec.rs
++++ b/src/slot_reopen_rules_spec.rs
+@@ -20,3 +20,3 @@
+     &&& result is Reuse <==> matches_claim
+-    &&& result is Refuse <==> preclaimed && !matches_claim
++    &&& result is Refuse ==> preclaimed && !matches_claim
+     &&& result is Unclaimed <==> !preclaimed && observed is None

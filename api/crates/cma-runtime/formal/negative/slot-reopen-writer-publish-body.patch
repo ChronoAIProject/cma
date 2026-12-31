@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -68,3 +68,3 @@
+         Some(writer) if same_reopen_writer(writer, expected) => PublishWriter::Reuse,
+-        None if !claimed => PublishWriter::Record,
++        None => PublishWriter::Record,
+         _ => PublishWriter::Refuse,

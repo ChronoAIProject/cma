@@ -1,6 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+use cma_runtime::agent_slot_rules::{admit_durable_open, DurableIdentity, HeldSlot, SlotRefusal};
+use cma_runtime::slot_reopen_rules::{
+    prepare_reopen_writer, publish_reopen_writer, reopen_admission, reopen_write_confirmed,
+    retained_reopen_matches, DormantClaim, PrepareWriter, PublishWriter, ReopenPaths, ReopenWriter,
+};
 use cma_runtime_wire::wire::v4::{ReopenAgent, Reopened};
 
 use super::super::receipts::SlotWriter;
@@ -91,10 +96,7 @@ impl Supervisor {
             binding.require_workspace(slot_workspace(permit, &agent)?)?;
         }
         let resources = binding.resources.as_ref().ok_or_else(invalid_slot_record)?;
-        if resources.worktree_path != plan.cwd
-            || resources.home != plan.home
-            || binding.conversation.as_ref() != Some(&plan.conversation_id)
-            || binding.home_adoption.is_some()
+        if !retained_reopen_identity(resources, &binding, &plan)
             || workspace_removal_paths::inspect_live(
                 &self.config.home,
                 &binding.workspace,
@@ -154,10 +156,7 @@ impl Supervisor {
                 binding.require_workspace(slot_workspace(permit, &agent)?)?;
             }
             let resources = binding.resources.clone().ok_or_else(invalid_slot_record)?;
-            if resources.worktree_path != plan.cwd
-                || resources.home != plan.home
-                || binding.conversation.as_ref() != Some(&plan.conversation_id)
-                || binding.home_adoption.is_some()
+            if !retained_reopen_identity(&resources, &binding, &plan)
                 || workspace_removal_paths::inspect_live(
                     &self.config.home,
                     &binding.workspace,
@@ -185,79 +184,79 @@ impl Supervisor {
             {
                 let live = self.agents.read().await;
                 let dormant = self.dormant_slots.read().await;
-                if live.contains_key(&agent)
-                    || dormant
-                        .get(&agent)
-                        .is_some_and(|slot| slot.rt_op_id != operation)
-                {
-                    return Err(RuntimeError::rejected(
-                        "agent_already_open",
-                        "agent slot already has a process",
-                    ));
-                }
-                if live.values().any(|entry| entry.launch.cwd == plan.cwd)
-                    || dormant.values().any(|slot| {
-                        slot.rt_op_id != operation && slot.resources.worktree_path == plan.cwd
+                let live: Vec<_> = live
+                    .iter()
+                    .map(|(id, entry)| HeldSlot {
+                        id: id.as_str(),
+                        worktree: &entry.launch.cwd,
                     })
-                {
-                    return Err(RuntimeError::rejected(
-                        "worktree_agent_exists",
-                        "worktree already has an agent process",
-                    ));
-                }
-                let occupied = live.len()
-                    + dormant
-                        .values()
-                        .filter(|slot| slot.rt_op_id != operation)
-                        .count();
-                if occupied >= MAX_AGENT_SLOTS {
-                    return Err(RuntimeError::rejected(
-                        "agent_capacity_reached",
-                        format!("runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"),
-                    ));
+                    .collect();
+                let dormant: Vec<_> = dormant
+                    .iter()
+                    .map(|(id, slot)| DormantClaim {
+                        slot: HeldSlot {
+                            id: id.as_str(),
+                            worktree: &slot.resources.worktree_path,
+                        },
+                        operation: &slot.rt_op_id,
+                    })
+                    .collect();
+                if let Some(refusal) = reopen_admission(
+                    &live,
+                    &dormant,
+                    operation,
+                    agent.as_str(),
+                    &plan.cwd,
+                    MAX_AGENT_SLOTS,
+                ) {
+                    return Err(match refusal {
+                        SlotRefusal::AlreadyOpen => RuntimeError::rejected(
+                            "agent_already_open",
+                            "agent slot already has a process",
+                        ),
+                        SlotRefusal::WorktreeOwned => RuntimeError::rejected(
+                            "worktree_agent_exists",
+                            "worktree already has an agent process",
+                        ),
+                        SlotRefusal::CapacityReached => RuntimeError::rejected(
+                            "agent_capacity_reached",
+                            format!(
+                                "runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"
+                            ),
+                        ),
+                    });
                 }
             }
-            if self
+            let slot_active = self
                 .mutations
                 .active(crate::mutation_store::ProcessFilter::Agent(
                     agent.as_str().into(),
                 ))
-                .await?
-            {
-                return Err(RuntimeError::rejected(
-                    "agent_already_open",
-                    "agent slot has a durable open without a completed close",
-                ));
-            }
-            if self
+                .await?;
+            admit_durable_open(DurableIdentity::Slot, slot_active)
+                .map_err(|(code, detail)| RuntimeError::rejected(code, detail))?;
+            let worktree_active = self
                 .mutations
                 .active(crate::mutation_store::ProcessFilter::Worktree(
                     plan.cwd.clone(),
                 ))
-                .await?
-            {
-                return Err(RuntimeError::rejected(
-                    "worktree_agent_exists",
-                    "worktree already has a durable agent open",
-                ));
-            }
-            let expected_writer = SlotWriter {
-                boot: self.boot_id.clone(),
-                operation: operation.to_owned(),
-            };
-            let writer_claimed = if preclaimed {
-                if binding.writer.as_ref() != Some(&expected_writer) {
-                    return Err(invalid_slot_record());
-                }
-                true
-            } else {
-                match &binding.writer {
-                    None => false,
-                    Some(writer) if writer == &expected_writer => true,
-                    Some(writer) => {
-                        self.require_prior_writer_absence(&writer.boot)?;
-                        false
-                    }
+                .await?;
+            admit_durable_open(DurableIdentity::Worktree, worktree_active)
+                .map_err(|(code, detail)| RuntimeError::rejected(code, detail))?;
+            let writer_claimed = match prepare_reopen_writer(
+                binding.writer.as_ref().map(writer_identity),
+                ReopenWriter {
+                    boot: &self.boot_id,
+                    operation,
+                },
+                preclaimed,
+            ) {
+                PrepareWriter::Refuse => return Err(invalid_slot_record()),
+                PrepareWriter::Reuse => true,
+                PrepareWriter::Unclaimed => false,
+                PrepareWriter::CheckPriorBoot(boot) => {
+                    self.require_prior_writer_absence(boot)?;
+                    false
                 }
             };
             Ok((resources, writer_claimed))
@@ -341,26 +340,27 @@ impl Supervisor {
                         }
                         Err(error) => return Err(error),
                     };
-                    let writer_ok = if item.writer_claimed {
-                        binding.writer.as_ref() == Some(&expected_writer)
-                    } else {
-                        binding.writer.is_none()
-                            || binding.writer.as_ref() == Some(&expected_writer)
+                    let needs_write = match publish_reopen_writer(
+                        binding.writer.as_ref().map(writer_identity),
+                        writer_identity(&expected_writer),
+                        item.writer_claimed,
+                        binding.conversation.as_ref().map(|id| id.0.as_ref()),
+                        item.dormant.conversation_id.0.as_ref(),
+                    ) {
+                        PublishWriter::Refuse => {
+                            settled.push((
+                                None,
+                                PublishedBatchReopen {
+                                    index,
+                                    agent_id: slot.clone(),
+                                    outcome: Err(invalid_slot_record()),
+                                },
+                            ));
+                            continue;
+                        }
+                        PublishWriter::Reuse => false,
+                        PublishWriter::Record => true,
                     };
-                    if !writer_ok
-                        || binding.conversation.as_ref() != Some(&item.dormant.conversation_id)
-                    {
-                        settled.push((
-                            None,
-                            PublishedBatchReopen {
-                                index,
-                                agent_id: slot.clone(),
-                                outcome: Err(invalid_slot_record()),
-                            },
-                        ));
-                        continue;
-                    }
-                    let needs_write = binding.writer.is_none();
                     if needs_write {
                         let mut updated = binding;
                         updated.writer = Some(expected_writer.clone());
@@ -380,7 +380,7 @@ impl Supervisor {
                 };
                 for (index, item, needs_write) in candidates {
                     let slot = item.dormant.agent_id.clone();
-                    if needs_write && !written.contains(&slot) {
+                    if !reopen_write_confirmed(needs_write, written.contains(&slot)) {
                         let error = write_faults
                             .remove(&slot)
                             .unwrap_or_else(invalid_slot_record);
@@ -437,4 +437,33 @@ impl Supervisor {
         }
         Ok(Ok(results))
     }
+}
+
+// formal: no decision — Borrow both writer fields without normalizing them.
+fn writer_identity(writer: &SlotWriter) -> ReopenWriter<'_> {
+    ReopenWriter {
+        boot: &writer.boot,
+        operation: &writer.operation,
+    }
+}
+
+// formal: core — Forward the original retained paths, adoption and conversation. | slot_reopen_rules::retained_reopen_matches
+fn retained_reopen_identity(
+    resources: &PreparedAgentResources,
+    binding: &SlotBinding,
+    plan: &ReopenAgent,
+) -> bool {
+    retained_reopen_matches(
+        ReopenPaths {
+            home: &resources.home,
+            worktree: &resources.worktree_path,
+        },
+        ReopenPaths {
+            home: &plan.home,
+            worktree: &plan.cwd,
+        },
+        binding.home_adoption.as_ref(),
+        binding.conversation.as_ref().map(|id| id.0.as_ref()),
+        plan.conversation_id.0.as_ref(),
+    )
 }

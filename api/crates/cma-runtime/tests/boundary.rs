@@ -1,5 +1,7 @@
 #[path = "boundary/agent_slot.rs"]
 mod agent_slot_boundary;
+#[path = "boundary/slot_reopen.rs"]
+mod slot_reopen_boundary;
 #[path = "boundary/upstream_policy.rs"]
 mod upstream_policy;
 #[path = "boundary/filesystem_rules.rs"]

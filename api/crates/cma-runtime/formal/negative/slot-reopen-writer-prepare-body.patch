@@ -1,0 +1,7 @@
+--- a/src/slot_reopen_rules.rs
++++ b/src/slot_reopen_rules.rs
+@@ -47,3 +47,3 @@
+         Some(writer) if same_reopen_writer(writer, expected) => PrepareWriter::Reuse,
+-        _ if preclaimed => PrepareWriter::Refuse,
++        _ if preclaimed => PrepareWriter::Unclaimed,
+         None => PrepareWriter::Unclaimed,
