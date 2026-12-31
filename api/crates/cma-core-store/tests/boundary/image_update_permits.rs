@@ -21,7 +21,10 @@ use layer2_core::sandbox::{
     RuntimeBinding, Sandbox, SandboxRotationIdentity, SandboxStatus,
     SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
 };
-use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionPermit};
+use layer3_adapter::{
+    RetainedStartupPolicyPredecessor, RuntimeHandle, RuntimeTransitionAction,
+    RuntimeTransitionPermit,
+};
 use mongodb::bson::{self, doc, Bson, Document};
 use std::cell::RefCell;
 use std::sync::LazyLock;
@@ -309,6 +312,48 @@ fn a_target_ends_with_its_closed_launch() {
         let mut foreign = closed.clone();
         change(&mut foreign);
         assert_eq!(ends(&foreign, &started), Some(false));
+    }
+}
+
+#[test]
+fn a_return_repeats_only_its_recorded_end() {
+    let ctx = update(OpExecPhase::FencingRollback);
+    let launch = permit(&ctx, ImageUpdateEffect::StartTarget, 6).transition;
+    let open = finality(&ctx, 6);
+    let mut closed = finality(&ctx, 7);
+    closed.closed_launch = Some(launch);
+    assert!(open.is_same(&open.clone()));
+    assert!(closed.is_same(&closed.clone()));
+    let mut unlaunched = closed.clone();
+    unlaunched.closed_launch = None;
+    assert!(!closed.is_same(&unlaunched));
+    assert!(!unlaunched.is_same(&closed));
+    let ends: [fn(&mut ImageUpdateTargetFinality); 5] = [
+        |end| end.operation_id = "another".into(),
+        |end| end.origin_fence += 1,
+        |end| end.runtime_id = "another".into(),
+        |end| end.target_generation += 1,
+        |end| end.suspended_generation -= 1,
+    ];
+    for change in ends {
+        let mut other = closed.clone();
+        change(&mut other);
+        assert!(!closed.is_same(&other));
+        assert_ne!(closed, other);
+    }
+    let launches: [fn(&mut RuntimeTransitionPermit); 6] = [
+        |launch| launch.operation_id = "another".into(),
+        |launch| launch.action = RuntimeTransitionAction::Suspend,
+        |launch| launch.runtime.0 = "another".into(),
+        |launch| launch.generation += 1,
+        |launch| launch.controller_uid = "another".into(),
+        |launch| launch.resource_version = "another".into(),
+    ];
+    for change in launches {
+        let mut other = closed.clone();
+        change(other.closed_launch.as_mut().unwrap());
+        assert!(!closed.is_same(&other));
+        assert_ne!(closed, other);
     }
 }
 

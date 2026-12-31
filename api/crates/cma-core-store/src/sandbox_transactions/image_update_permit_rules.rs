@@ -2,7 +2,7 @@
 
 use super::image_update_permit::ImageUpdateEffect;
 use super::phase_write_rules::PhaseResult;
-use crate::retained_provider_readback::rules::PermitAction;
+use crate::retained_provider_readback::rules::{PermitAction, ProviderPermit};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -117,6 +117,47 @@ pub fn target_finality_admitted<L, E>(
         (Ok(None), None) => Ok(true),
         (Ok(Some(recorded)), Some(closed)) => Ok(same(&recorded, closed)),
         _ => Ok(false),
+    }
+}
+
+/// Rule — Two launch permits are the same only in all six stored fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures same_launch_rule(recorded, closed, same)))]
+pub fn same_launch(recorded: &ProviderPermit<'_>, closed: &ProviderPermit<'_>) -> bool {
+    let same_action = matches!(
+        (&recorded.action, &closed.action),
+        (PermitAction::Suspend, PermitAction::Suspend)
+            | (PermitAction::Resume, PermitAction::Resume)
+    );
+    recorded.operation_id == closed.operation_id
+        && same_action
+        && recorded.runtime_id == closed.runtime_id
+        && recorded.generation == closed.generation
+        && recorded.controller_uid == closed.controller_uid
+        && recorded.resource_version == closed.resource_version
+}
+
+/// Rule — A return repeats only with the complete end that it recorded. Both name the same closed launch, or neither names one.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    requires forall|a: &L, b: &L| launch.requires((a, b)),
+    ensures same_target_end_rule(stored, proposed, launch, same)
+))]
+pub fn same_target_end<L>(
+    stored: &TargetFinality<'_, L>,
+    proposed: &TargetFinality<'_, L>,
+    launch: impl FnOnce(&L, &L) -> bool,
+) -> bool {
+    if stored.operation_id != proposed.operation_id
+        || stored.origin_fence != proposed.origin_fence
+        || stored.runtime_id != proposed.runtime_id
+        || stored.target_generation != proposed.target_generation
+        || stored.suspended_generation != proposed.suspended_generation
+    {
+        return false;
+    }
+    match (stored.closed_launch, proposed.closed_launch) {
+        (None, None) => true,
+        (Some(stored), Some(proposed)) => launch(stored, proposed),
+        _ => false,
     }
 }
 

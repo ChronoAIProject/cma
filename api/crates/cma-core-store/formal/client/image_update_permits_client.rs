@@ -1,8 +1,8 @@
-use cma_core_store::retained_provider_readback::rules::PermitAction;
+use cma_core_store::retained_provider_readback::rules::{PermitAction, ProviderPermit};
 use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use cma_core_store::sandbox_transactions::image_update_permit_rules::{
     permit_generation, permit_predecessor_matches, permit_step, permit_usable, refresh_later_fields, refresh_step,
-    rollback_leg_admitted, source_generation, target_admitted, target_finality_admitted, AdmittedTarget,
+    rollback_leg_admitted, same_launch, same_target_end, source_generation, target_admitted, target_finality_admitted, AdmittedTarget,
     ExpectedPredecessor, OpenRecovery, PermitStep, PolicyPredecessor, RecoveryQuiet, RefreshStep,
     RollbackGenerations, RollbackLeg, TargetFinality, UpdateOperation,
 };
@@ -62,6 +62,38 @@ verus! {
         let hidden = target_finality_admitted(&end(6, None), &row, 6, stored, same);
         let foreign = target_finality_admitted(&end(7, Some(&launch)), &row, 6, stored, same);
         assert(closed == Ok::<bool, u8>(true) && open == Ok::<bool, u8>(false) && untouched == Ok::<bool, u8>(true) && hidden == Ok::<bool, u8>(false) && foreign == Ok::<bool, u8>(false)); // checks target_finality_rule with image_update_permits_client::the_target_ends_only_with_a_closed_launch in image_update_permits::a_target_ends_with_its_closed_launch
+    }
+
+    pub fn a_launch_is_the_same_in_every_field(key: &str, runtime: &str, uid: &str, version: &str, other: &str)
+        requires other@ != key@, other@ != runtime@, other@ != uid@, other@ != version@,
+    {
+        let stored = ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: runtime, generation: 8, controller_uid: uid, resource_version: version };
+        let again = ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: runtime, generation: 8, controller_uid: uid, resource_version: version };
+        let operation = same_launch(&stored, &ProviderPermit { operation_id: other, action: PermitAction::Resume, runtime_id: runtime, generation: 8, controller_uid: uid, resource_version: version });
+        let action = same_launch(&stored, &ProviderPermit { operation_id: key, action: PermitAction::Suspend, runtime_id: runtime, generation: 8, controller_uid: uid, resource_version: version });
+        let machine = same_launch(&stored, &ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: other, generation: 8, controller_uid: uid, resource_version: version });
+        let generation = same_launch(&stored, &ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: runtime, generation: 9, controller_uid: uid, resource_version: version });
+        let controller = same_launch(&stored, &ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: runtime, generation: 8, controller_uid: other, resource_version: version });
+        let revision = same_launch(&stored, &ProviderPermit { operation_id: key, action: PermitAction::Resume, runtime_id: runtime, generation: 8, controller_uid: uid, resource_version: other });
+        let same = same_launch(&stored, &again);
+        assert(same && !operation && !action && !machine && !generation && !controller && !revision); // checks same_launch_rule with image_update_permits_client::a_launch_is_the_same_in_every_field in image_update_permits::a_return_repeats_only_its_recorded_end
+    }
+
+    pub fn a_return_repeats_only_its_recorded_end(operation_id: &str, launch: u64, other: u64)
+        requires launch != other,
+    {
+        let end = |suspended: u64, closed| -> (end: TargetFinality<u64>)
+            ensures end.operation_id@ == operation_id@, end.origin_fence == 4, end.runtime_id@ == "runtime"@,
+                end.target_generation == 8, end.suspended_generation == suspended, end.closed_launch == closed,
+        { TargetFinality { operation_id, origin_fence: 4, runtime_id: "runtime", target_generation: 8, suspended_generation: suspended, closed_launch: closed } };
+        let same = |a: &u64, b: &u64| -> (same: bool) ensures same == (*a == *b) { *a == *b };
+        let closed = same_target_end(&end(8, Some(&launch)), &end(8, Some(&launch)), same);
+        let open = same_target_end(&end(6, None), &end(6, None), same);
+        let changed = same_target_end(&end(8, Some(&launch)), &end(8, Some(&other)), same);
+        let hidden = same_target_end(&end(8, Some(&launch)), &end(8, None), same);
+        let added = same_target_end(&end(8, None), &end(8, Some(&launch)), same);
+        let moved = same_target_end(&end(6, None), &end(7, None), same);
+        assert(closed && open && !changed && !hidden && !added && !moved); // checks same_target_end_rule with image_update_permits_client::a_return_repeats_only_its_recorded_end in image_update_permits::a_return_repeats_only_its_recorded_end
     }
 
     pub fn a_return_takes_the_next_generation() {

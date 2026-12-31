@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
-@@ -84,5 +84,5 @@
+@@ -113,5 +113,5 @@
          ImageUpdateEffect::SuspendTarget => generation == Ok::<Option<u64>, E>(Some(target_generation)),
          ImageUpdateEffect::StartAnchor => generation == Ok::<Option<u64>, E>(match rollback {
 -            Some(rollback) => Some(rollback.suspended), None => None,

@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
 +++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
-@@ -155,5 +155,5 @@
+@@ -184,5 +184,5 @@
      let target = effect is SuspendTarget;
      let original = quiet && (effect is SuspendOriginal || effect is SuspendRollbackSource);
 -    &&& later is Some <==> target || original

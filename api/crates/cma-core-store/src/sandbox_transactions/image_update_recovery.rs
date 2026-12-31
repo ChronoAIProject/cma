@@ -163,9 +163,11 @@ impl CoreStore {
         };
         let (proposed, stored) = proposed_return(records, ctx, &row, target_finality, now_ms)?;
         let finality = stored.as_ref().map(|leg| &leg.target_finality);
-        let step = record_step(finality, &proposed.target_finality, |left, right| {
-            left == right
-        });
+        let step = record_step(
+            finality,
+            &proposed.target_finality,
+            ImageUpdateTargetFinality::is_same,
+        );
         match (step, stored) {
             (RecordStep::Confirm, Some(stored)) => Ok(Confirmed::Replayed(stored)),
             (RecordStep::Confirm | RecordStep::Supersede, _) => Err(conflict()),

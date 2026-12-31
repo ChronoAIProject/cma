@@ -3,17 +3,17 @@
 use super::image_update_permit::ImageUpdateEffect;
 use super::image_update_permit_rules::{
     permit_generation, permit_predecessor_matches, permit_step, permit_usable,
-    refresh_later_fields, refresh_step, rollback_leg_admitted, source_generation, target_admitted,
-    target_finality_admitted, AdmittedTarget, ExpectedPredecessor, OpenRecovery, PermitStep,
-    PolicyPredecessor, RecoveryQuiet, RefreshStep, RollbackGenerations, RollbackLeg,
-    TargetFinality, UpdateOperation,
+    refresh_later_fields, refresh_step, rollback_leg_admitted, same_launch, same_target_end,
+    source_generation, target_admitted, target_finality_admitted, AdmittedTarget,
+    ExpectedPredecessor, OpenRecovery, PermitStep, PolicyPredecessor, RecoveryQuiet, RefreshStep,
+    RollbackGenerations, RollbackLeg, TargetFinality, UpdateOperation,
 };
 use super::operation_phase_rules::{confirmed_transition, fence_refusal, marker_receipt};
 use super::phase_write::{observe_commit, observe_write, store_error, unavailable};
 use super::phase_write_rules::{phase_next, PhaseNext};
 use super::{conflict, corrupt, ApplyError};
 use crate::guarded::{check_fence, transition_with_fence_where};
-use crate::retained_provider_readback::rules::ExpectedProviderPermit;
+use crate::retained_provider_readback::rules::{ExpectedProviderPermit, ProviderPermit};
 use crate::retained_provider_readback::{check_provider_permit, permit_action};
 use crate::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
@@ -129,20 +129,55 @@ impl ImageUpdateTargetFinality {
         source_generation: u64,
     ) -> Result<bool, ApplyError> {
         target_finality_admitted(
-            &TargetFinality {
-                operation_id: &self.operation_id,
-                origin_fence: self.origin_fence,
-                runtime_id: &self.runtime_id,
-                target_generation: self.target_generation,
-                suspended_generation: self.suspended_generation,
-                closed_launch: self.closed_launch.as_ref(),
-            },
+            &self.recorded(),
             &target.admitted(),
             source_generation,
             || recorded_launch(row),
-            |recorded, closed| recorded == closed,
+            same_launch_permit,
         )
     }
+
+    // formal: core — Compare two recorded ends field by field. | Runtime permit representation | same_launch_permit compares the closed launch. | sandbox_transactions::image_update_permit_rules::same_target_end
+    pub fn is_same(&self, other: &Self) -> bool {
+        same_target_end(&self.recorded(), &other.recorded(), same_launch_permit)
+    }
+
+    // formal: no decision — Borrow the recorded end unchanged.
+    fn recorded(&self) -> TargetFinality<'_, RuntimeTransitionPermit> {
+        TargetFinality {
+            operation_id: &self.operation_id,
+            origin_fence: self.origin_fence,
+            runtime_id: &self.runtime_id,
+            target_generation: self.target_generation,
+            suspended_generation: self.suspended_generation,
+            closed_launch: self.closed_launch.as_ref(),
+        }
+    }
+}
+
+// formal: core — Compare two launch permits in all their fields. | Runtime permit representation | Every stored field is an operand. | sandbox_transactions::image_update_permit_rules::same_launch
+fn same_launch_permit(
+    recorded: &RuntimeTransitionPermit,
+    closed: &RuntimeTransitionPermit,
+) -> bool {
+    same_launch(
+        &ProviderPermit {
+            operation_id: &recorded.operation_id,
+            action: permit_action(recorded.action),
+            runtime_id: &recorded.runtime.0,
+            generation: recorded.generation,
+            controller_uid: &recorded.controller_uid,
+            resource_version: &recorded.resource_version,
+        },
+        &ProviderPermit {
+            operation_id: &closed.operation_id,
+            action: permit_action(closed.action),
+            runtime_id: &closed.runtime.0,
+            generation: closed.generation,
+            controller_uid: &closed.controller_uid,
+            resource_version: &closed.resource_version,
+        },
+    )
 }
 
 impl CoreStore {

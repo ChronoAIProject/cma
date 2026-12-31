@@ -64,6 +64,35 @@ pub open spec fn target_finality_rule<L, E, R: FnOnce() -> Result<Option<L>, E>,
     }
 }
 
+pub open spec fn same_launch_rule(recorded: &ProviderPermit<'_>, closed: &ProviderPermit<'_>, same: bool) -> bool {
+    same <==> recorded.operation_id@ == closed.operation_id@ && recorded.action == closed.action
+        && recorded.runtime_id@ == closed.runtime_id@ && recorded.generation == closed.generation
+        && recorded.controller_uid@ == closed.controller_uid@ && recorded.resource_version@ == closed.resource_version@
+}
+
+pub open spec fn same_end_fields<L>(stored: &TargetFinality<'_, L>, proposed: &TargetFinality<'_, L>) -> bool {
+    &&& stored.operation_id@ == proposed.operation_id@
+    &&& stored.origin_fence == proposed.origin_fence
+    &&& stored.runtime_id@ == proposed.runtime_id@
+    &&& stored.target_generation == proposed.target_generation
+    &&& stored.suspended_generation == proposed.suspended_generation
+}
+
+#[verifier::prophetic]
+pub open spec fn same_target_end_rule<L, F: FnOnce(&L, &L) -> bool>(
+    stored: &TargetFinality<'_, L>, proposed: &TargetFinality<'_, L>, launch: F, same: bool,
+) -> bool {
+    if !same_end_fields(stored, proposed) {
+        !same
+    } else {
+        match (stored.closed_launch, proposed.closed_launch) {
+            (Some(left), Some(right)) => launch.ensures((left, right), same),
+            (None, None) => same,
+            _ => !same,
+        }
+    }
+}
+
 #[verifier::prophetic]
 pub open spec fn rollback_leg_rule<E, F: FnOnce() -> Result<bool, E>>(
     leg: RollbackLeg, target_generation: u64, finality: F, admitted: Result<bool, E>,
