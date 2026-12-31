@@ -264,14 +264,19 @@ async fn newly_created_sandbox_rediscovers_its_profile_installed_workspace() {
 
 #[tokio::test]
 async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
+    use super::fixtures_tests::WorkerCall;
     use crate::worker::LaunchResourceError;
-    let harness = Harness::pending();
+
+    let mut harness = Harness::pending();
+    let calls = harness.record_worker_calls();
     harness.worker.run_due(time(1)).await.unwrap();
     let agent = harness.launch().resolution.agent.id().unwrap().clone();
     harness.driver.complete_first_message(&agent, 2);
     harness.worker.run_due(time(2)).await.unwrap();
     let ready = harness.launch();
     assert_eq!(ready.state, LaunchState::Ready);
+    calls.lock().unwrap().clear();
+    let applied = harness.driver.calls().len();
     for (minute, failure) in [
         (
             3,
@@ -284,6 +289,11 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
     ] {
         harness.driver.fail_next_agent_read(failure);
         harness.run(minute).await;
+        assert_eq!(
+            std::mem::take(&mut *calls.lock().unwrap()),
+            [WorkerCall::ReadAgent(agent.clone())]
+        );
+        assert_eq!(harness.driver.calls().len(), applied);
         let current = harness.launch();
         assert_eq!(current.state, LaunchState::Ready);
         assert_eq!(current.ready_at, ready.ready_at);
@@ -293,5 +303,10 @@ async fn ready_launch_retains_readiness_when_its_agent_observation_fails() {
     }
     harness.driver.stop_agent(&agent, 5);
     harness.run(5).await;
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [WorkerCall::ReadAgent(agent)]
+    );
+    assert_eq!(harness.driver.calls().len(), applied);
     assert_eq!(harness.launch().state, LaunchState::Completed);
 }
