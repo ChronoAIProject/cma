@@ -193,15 +193,14 @@ impl IntoResponse for HierarchyProblem {
             Self::AdmissionPaused => return super::admission_problem::paused(),
             Self::CreditRestricted => {
                 let status = StatusCode::PAYMENT_REQUIRED;
-                return problem_response(
+                let mut problem = problem_document(
                     status,
-                    problem_document(
-                        status,
-                        "insufficient-credits",
-                        layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
-                        "insufficient_credits",
-                    ),
+                    "insufficient-credits",
+                    layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+                    "insufficient_credits",
                 );
+                crate::credit_recovery::add_to_problem(&mut problem);
+                return problem_response(status, problem);
             }
             Self::ResourceAccess(error) => {
                 return super::resource_access_problem::ResourceProblem(error).into_response()

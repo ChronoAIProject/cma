@@ -61,6 +61,18 @@ function topUpUrl(value: unknown): string {
   return parsed;
 }
 
+export function creditTopUpLink(
+  value: string | undefined,
+  trustedBillingUrl: string | undefined,
+): string | undefined {
+  if (!value || value !== trustedBillingUrl || !URL.canParse(value)) return undefined;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || value !== `${url.origin}/billing`) return undefined;
+  url.searchParams.set('tab', 'billing');
+  url.searchParams.set('action', 'topup');
+  return url.href;
+}
+
 const recoveryActions = ['read_history', 'download_files', 'delete_sandbox', 'top_up'] as const;
 const spendingActions = [
   'create_sandbox',

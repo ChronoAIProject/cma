@@ -1626,11 +1626,28 @@ fn personal_key_route_rules_preserve_port_decisions() {
 async fn restricted_lifecycle_creation_returns_the_shared_payment_problem() {
     use cma_api_rest::rest::AgentLifecycleProvisioningError;
 
-    let response = AgentLifecycleProvisioningError::CreditRestricted.into_response();
+    use tower::ServiceExt;
+
+    let route = axum::Router::new()
+        .route(
+            "/api/v1/agents",
+            axum::routing::post(|| async { AgentLifecycleProvisioningError::CreditRestricted }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            url::Url::parse("https://accounts.example/billing").unwrap(),
+            cma_api_rest::credit_recovery::with_billing_url,
+        ));
+    let response = route
+        .oneshot(axum::http::Request::post("/api/v1/agents").body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap();
     assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
     let body = to_bytes(response.into_body(), 65_536).await.unwrap();
     let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["code"], "insufficient_credits");
+    assert_eq!(problem["detail"], layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL);
+    assert_eq!(problem["recovery_actions"], serde_json::json!(["top_up"]));
+    assert_eq!(problem["top_up_url"], "https://accounts.example/billing");
 }
 
 #[tokio::test]

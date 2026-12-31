@@ -91,7 +91,7 @@ pub use tickets::{
     StoredTicket, TicketId, TicketStore,
 };
 
-pub use cma_api_rest::{InterfaceProfile, Operation};
+pub use cma_api_rest::{credit_recovery, InterfaceProfile, Operation};
 
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/observation_test_support.rs"]

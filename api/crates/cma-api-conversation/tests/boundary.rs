@@ -239,6 +239,10 @@ async fn restricted_conversation_admission_returns_payment_required_without_a_re
     };
 
     let (router, store) = agent::credit_restricted_router().await;
+    let router = router.layer(axum::middleware::from_fn_with_state(
+        url::Url::parse("https://accounts.example/billing").unwrap(),
+        cma_api_rest::credit_recovery::with_billing_url,
+    ));
     let responses = json!({"conversation":"agt_fixture","input":"hello","stream":true});
     let cases = [
         ("/api/v1/responses", responses.clone(), false),
@@ -296,7 +300,9 @@ async fn restricted_conversation_admission_returns_payment_required_without_a_re
                     "type":"invalid_request_error",
                     "code":"insufficient_credits",
                     "message":INSUFFICIENT_CREDIT_DETAIL,
-                    "param":null
+                    "param": null,
+                    "recovery_actions": ["top_up"],
+                    "top_up_url": "https://accounts.example/billing"
                 }}),
                 "{path}"
             );
@@ -304,6 +310,8 @@ async fn restricted_conversation_admission_returns_payment_required_without_a_re
             assert_eq!(body["status"], 402, "{path}");
             assert_eq!(body["code"], "insufficient_credits", "{path}");
             assert_eq!(body["detail"], INSUFFICIENT_CREDIT_DETAIL, "{path}");
+            assert_eq!(body["recovery_actions"], json!(["top_up"]), "{path}");
+            assert_eq!(body["top_up_url"], "https://accounts.example/billing", "{path}");
         }
     }
     let reservations = store.reservations.lock().unwrap();

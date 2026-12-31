@@ -91,6 +91,13 @@ pub(super) fn compose(
         .clone()
         .map(|subject| crate::activity::gateway::router(subject, &recorder, auth.clone()))
         .unwrap_or_default();
+    let resources = match (&config.credit_stop_service_id, auth.model_credits_management_url()) {
+        (Some(_), Some(billing_url)) => resources.layer(axum::middleware::from_fn_with_state(
+            billing_url,
+            layer1_public::credit_recovery::with_billing_url,
+        )),
+        _ => resources,
+    };
     let public = crate::rest_router(resources)
         .merge(crate::connections::router(connections, auth.clone()))
         .merge(crate::auth::router(auth.clone()))

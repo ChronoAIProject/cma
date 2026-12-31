@@ -1,4 +1,4 @@
-export { SandboxFundingError, type SandboxStanding } from './sandbox-funding.js';
+export { creditTopUpLink, SandboxFundingError, type SandboxStanding } from './sandbox-funding.js';
 export { retryAfterMilliseconds, readBytes, errorFromBody, readJsonBody } from './http.js';
 /** Typed, repository-only client for CMA's public resource APIs. */
 

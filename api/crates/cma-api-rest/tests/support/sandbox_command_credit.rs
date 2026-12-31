@@ -134,6 +134,10 @@ async fn restricted_durable_revive_returns_a_private_payment_problem_without_a_r
         Arc::new(RefusedReservation),
         access,
         authority,
+    ))
+    .layer(axum::middleware::from_fn_with_state(
+        url::Url::parse("https://accounts.example/billing").unwrap(),
+        cma_api_rest::credit_recovery::with_billing_url,
     ));
     let subject = SubjectId::new(agent_records::OWNER);
     let authorization = Authorization::new([Capability::UseOwnSandboxes]);
@@ -183,4 +187,6 @@ async fn restricted_durable_revive_returns_a_private_payment_problem_without_a_r
     let problem: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["code"], "insufficient_credits");
     assert_eq!(problem["detail"], INSUFFICIENT_CREDIT_DETAIL);
+    assert_eq!(problem["recovery_actions"], json!(["top_up"]));
+    assert_eq!(problem["top_up_url"], "https://accounts.example/billing");
 }

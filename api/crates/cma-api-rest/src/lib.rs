@@ -34,6 +34,7 @@ pub use request_rules::*;
 pub mod agent_page;
 pub mod auth;
 pub mod conversation;
+pub mod credit_recovery;
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
 pub mod durable_recovery;

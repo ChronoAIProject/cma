@@ -61,6 +61,22 @@ pub(super) fn error(
     }
     response
 }
+// formal: no decision — Construct the fixed HTTP 402 from the shared refusal and configured recovery.
+fn credit_restricted() -> Response {
+    let mut problem = serde_json::json!({
+        "type": "invalid_request_error",
+        "code": "insufficient_credits",
+        "message": layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+        "param": null,
+    });
+    cma_api_rest::credit_recovery::add_to_problem(&mut problem);
+    (
+        StatusCode::PAYMENT_REQUIRED,
+        Json(serde_json::json!({ "error": problem })),
+    )
+        .into_response()
+}
+
 pub(super) fn field(field: &str, code: &str, message: &str) -> Response {
     error(StatusCode::UNPROCESSABLE_ENTITY, code, message, Some(field))
 }
@@ -313,12 +329,9 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "model must match the current Agent conversation settings.",
         ),
         CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted)
-        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => error(
-            StatusCode::PAYMENT_REQUIRED,
-            "insufficient_credits",
-            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
-            None,
-        ),
+        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => {
+            credit_restricted()
+        }
         CommandAdmissionError::Input(_) => field(
             "input",
             "invalid_response_input",
