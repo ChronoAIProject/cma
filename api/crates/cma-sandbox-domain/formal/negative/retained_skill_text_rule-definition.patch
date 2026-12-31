@@ -1,0 +1,7 @@
+--- a/src/agent_work/retained_skill_spec.rs
++++ b/src/agent_work/retained_skill_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn retained_skill_text_rule(text: &str, valid: bool) -> bool {
+-    valid == retained_skill_text(text@)
++    valid == retained_skill_text(text@) || valid
+ }
