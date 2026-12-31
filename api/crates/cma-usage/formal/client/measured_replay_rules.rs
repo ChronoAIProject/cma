@@ -6,6 +6,8 @@ use cma_usage::{
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
         replay_first_segment, replay_same_assignment, replay_sample_key, replay_support_successor,
         MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplaySegment, MeasuredReplayBinding, MeasuredRefreshStage,
+        replay_physical_point, replay_physical_ranges, replay_physical_row_covered,
+        replay_retains_physical, replay_support_successor_rule, MeasuredPhysicalSupport,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -216,6 +218,74 @@ pub fn coverage_decimals_keep_plus_and_padding() {
         assert(decimal_prefix(seq![b'0', b'4', b'2']) == 42);
     }
     assert(amount == Some(42) && missing.is_none() && signed.is_none()); // checks measured_replay_decimal_rule as measured_replay_decimal with measured_replay_rules::coverage_decimals_keep_plus_and_padding in measured_replay_boundary::coverage_decimal_matches_the_existing_unsigned_parser
+}
+
+
+fn physical(original_id: &str, revision: u64, verified: bool) -> (row: MeasuredPhysicalSupport<'_>)
+    ensures
+        row.original_id == original_id,
+        row.range.from == 10, row.range.to == 11,
+        row.assignment.binding.revision == revision, row.assignment.binding.verified == verified,
+        row.assignment.binding.physical_key@ == "physical"@, row.assignment.binding.home,
+        row.assignment.binding.sandbox@ == "sandbox"@, row.assignment.binding.owner@ == "owner"@,
+        row.assignment.deployment@ == "deployment"@, row.assignment.native_sandbox_uid@ == "sandbox-uid"@,
+        row.assignment.pod_name == None, row.assignment.pod_uid == None,
+        row.assignment.volume_name@ == "volume"@, row.assignment.volume_uid@ == "volume-uid"@,
+        row.assignment.claim_uid@ == "claim"@, row.assignment.runtime_container_id == None,
+        row.assignment.restart_count == None, row.assignment.runtime_generation == None,
+{
+    MeasuredPhysicalSupport {
+        original_id,
+        assignment: MeasuredReplayAssignment {
+            binding: binding("binding", revision, verified),
+            deployment: "deployment", native_sandbox_uid: "sandbox-uid",
+            pod_name: None, pod_uid: None, volume_name: "volume", volume_uid: "volume-uid",
+            claim_uid: "claim", runtime_container_id: None, restart_count: None, runtime_generation: None,
+        },
+        range: Range { from: 10, to: 11 },
+    }
+}
+
+pub fn equal_intervals_only_count_for_the_original_segment() {
+    proof { reveal_strlit("same"); reveal_strlit("foreign"); }
+    let old = physical("same", 7, true);
+    let matching = [physical("same", 8, true)];
+    let foreign = [physical("foreign", 8, true)];
+    let good = replay_physical_ranges(&old, &matching);
+    let wrong = replay_physical_ranges(&old, &foreign);
+    proof {
+        assert(replay_support_successor_rule(old.original_id, &old.assignment, matching@[0].original_id,
+            &matching@[0].assignment, MeasuredReplayWitness::Physical, true));
+        assert(replay_range_contains(matching@[0].range, 10));
+        assert(replay_physical_point(&old, matching@, 10));
+        assert forall |i: int| 0 <= i < foreign@.len() implies
+            (#[trigger] foreign@[i]).original_id@ != old.original_id@ by { assert(i == 0); }
+        assert(!replay_physical_point(&old, foreign@, 10));
+    }
+    assert(replay_ranges_contain(good@, good.len() as int, 10) && !replay_ranges_contain(wrong@, wrong.len() as int, 10)); // checks replay_physical_ranges_rule as replay_physical_ranges with measured_replay_rules::equal_intervals_only_count_for_the_original_segment in measured_replay_boundary::physical_replacement_keeps_the_eligible_interval_union
+}
+
+pub fn every_relevant_old_interval_must_still_be_covered() {
+    proof { reveal_strlit("same"); reveal_strlit("foreign"); }
+    let old = [physical("same", 7, true)];
+    let matching = [physical("same", 8, true)];
+    let foreign = [physical("foreign", 8, true)];
+    let covered = replay_retains_physical(&old, &matching, "sandbox", "owner", 2);
+    let missing = replay_retains_physical(&old, &foreign, "sandbox", "owner", 2);
+    proof {
+        assert(replay_support_successor_rule(old@[0].original_id, &old@[0].assignment, matching@[0].original_id,
+            &matching@[0].assignment, MeasuredReplayWitness::Physical, true));
+        assert(replay_range_contains(matching@[0].range, 10));
+        assert(replay_physical_point(&old@[0], matching@, 10));
+        assert forall |point: int| 10 <= point < 11 implies
+            #[trigger] replay_physical_point(&old@[0], matching@, point) by { assert(point == 10); }
+        assert(replay_physical_row_covered(&old@[0], matching@));
+        assert forall |i: int| 0 <= i < foreign@.len() implies
+            (#[trigger] foreign@[i]).original_id@ != old@[0].original_id@ by { assert(i == 0); }
+        assert(!replay_physical_point(&old@[0], foreign@, 10));
+        assert(!replay_physical_row_covered(&old@[0], foreign@));
+    }
+    assert(covered && !missing); // checks replay_retains_physical_rule as replay_retains_physical with measured_replay_rules::every_relevant_old_interval_must_still_be_covered in measured_replay_boundary::physical_retention_requires_every_relevant_previous_interval
 }
 
 }

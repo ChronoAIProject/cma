@@ -433,3 +433,148 @@ pub fn measured_replay_decimal(bytes: &[u8]) -> Option<u128> {
     }
     Some(value)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MeasuredPhysicalSupport<'a> {
+    pub original_id: &'a str,
+    pub assignment: MeasuredReplayAssignment<'a>,
+    pub range: Range,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ranges =>
+    requires replay_physical_ordered(current@)
+    ensures replay_physical_ranges_rule(retained, current@, ranges@)
+))]
+pub fn replay_physical_ranges(
+    retained: &MeasuredPhysicalSupport<'_>,
+    current: &[MeasuredPhysicalSupport<'_>],
+) -> Vec<Range> {
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= current.len(),
+            replay_physical_ordered(current@),
+            replay_physical_ranges_rule(retained, current@.take(i as int), ranges@),
+            i < current.len() ==> forall |j: int| 0 <= j < ranges.len()
+                ==> (#[trigger] ranges@[j]).from <= current@[i as int].range.from,
+        decreases current.len() - i,
+    ))]
+    while i < current.len() {
+        let row = &current[i];
+        let matches = replay_support_successor(
+            retained.original_id,
+            &retained.assignment,
+            row.original_id,
+            &row.assignment,
+            MeasuredReplayWitness::Physical,
+        );
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = ranges@; }
+        if matches {
+            ranges.push(row.range);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = current@.take(i as int);
+            let next = current@.take(i as int + 1);
+            assert(next.drop_last() =~= prefix);
+            assert(next.last() == *row);
+            assert forall |point: int|
+                #[trigger] replay_ranges_contain(ranges@, ranges.len() as int, point)
+                    == replay_physical_point(retained, next, point) by {
+                let added = matches && replay_range_contains(row.range, point);
+                assert(replay_physical_point(retained, next, point)
+                    == (replay_physical_point(retained, prefix, point) || added)) by {
+                    assert(next =~= prefix.push(*row));
+                }
+                if matches {
+                    assert(ranges@ =~= before.push(row.range));
+                    if replay_ranges_contain(ranges@, ranges.len() as int, point) {
+                        let j = choose |j: int| 0 <= j < ranges.len()
+                            && replay_range_contains(#[trigger] ranges@[j], point);
+                        if j < before.len() {
+                            assert(before[j] == ranges@[j]);
+                            assert(replay_ranges_contain(before, before.len() as int, point));
+                        } else {
+                            assert(j == before.len());
+                            assert(ranges@[j] == row.range);
+                        }
+                    }
+                    if replay_ranges_contain(before, before.len() as int, point) {
+                        let j = choose |j: int| 0 <= j < before.len()
+                            && replay_range_contains(#[trigger] before[j], point);
+                        assert(ranges@[j] == before[j]);
+                        assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                    }
+                    if added {
+                        assert(ranges@[before.len() as int] == row.range);
+                        assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                    }
+                }
+            }
+            assert(replay_ranges_ordered(ranges@));
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(current@.take(i as int) =~= current@); }
+    ranges
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(retained =>
+    requires replay_physical_ordered(current@)
+    ensures replay_retains_physical_rule(previous@, current@, sandbox, owner, metric, retained)
+))]
+pub fn replay_retains_physical(
+    previous: &[MeasuredPhysicalSupport<'_>],
+    current: &[MeasuredPhysicalSupport<'_>],
+    sandbox: &str,
+    owner: &str,
+    metric: usize,
+) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= previous.len(),
+            replay_physical_ordered(current@),
+            replay_retains_physical_rule(previous@.take(i as int), current@, sandbox, owner, metric, true),
+        decreases previous.len() - i,
+    ))]
+    while i < previous.len() {
+        let row = &previous[i];
+        if replay_binding_relevant(&row.assignment.binding, sandbox, owner, metric) {
+            let ranges = replay_physical_ranges(row, current);
+            let covered = replay_covers(row.range, &ranges);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert forall |point: int| row.range.from <= point < row.range.to implies
+                    (#[trigger] replay_physical_point(row, current@, point)
+                        == replay_ranges_contain(ranges@, ranges.len() as int, point)) by {}
+                if covered {
+                    assert forall |point: int| row.range.from <= point < row.range.to implies
+                        #[trigger] replay_physical_point(row, current@, point) by {
+                        assert(replay_ranges_contain(ranges@, ranges.len() as int, point));
+                    }
+                } else {
+                    let missing = choose |point: int| row.range.from <= point < row.range.to
+                        && !replay_ranges_contain(ranges@, ranges.len() as int, point);
+                    assert(!replay_physical_point(row, current@, missing));
+                }
+                assert(replay_physical_row_covered(row, current@) == covered);
+            }
+            if !covered {
+                return false;
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(previous@.take(i as int + 1).drop_last() =~= previous@.take(i as int));
+            assert(previous@.take(i as int + 1).last() == *row);
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(previous@.take(i as int) =~= previous@); }
+    true
+}

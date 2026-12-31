@@ -7,11 +7,11 @@ use crate::{
     measured_export_records::{FactHead, MeasuredStream},
     measured_freeze::MeasuredManifest,
     measured_replay_rules::{
-        measured_bindings_invalidated, measured_replay_scope, replay_support_successor,
-        MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredReplayManifest,
-        MeasuredReplayTarget, MeasuredReplayWitness,
+        measured_bindings_invalidated, measured_replay_scope, replay_retains_physical,
+        replay_support_successor, MeasuredPhysicalSupport, MeasuredReplayAssignment,
+        MeasuredReplayBinding, MeasuredReplayManifest, MeasuredReplayTarget, MeasuredReplayWitness,
     },
-    sandbox_metrics::{Binding, BindingKind, ProofStatus},
+    sandbox_metrics::{Binding, BindingKind, ProofStatus, Range},
     sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
 };
 use mongodb::{bson::doc, ClientSession};
@@ -197,5 +197,39 @@ pub fn retains_measured_support(
         current_id,
         &project_replay_assignment(current),
         witness,
+    )
+}
+
+// formal: core — Project both sides of physical support and sort candidates by their exact clipped start. | measured_replay_rules::replay_retains_physical
+pub fn retains_measured_physical(
+    previous: &[(String, Binding)],
+    current: &[(String, Binding)],
+    stream: &MeasuredStream,
+    window: Range,
+    metric: usize,
+) -> bool {
+    let previous: Vec<_> = previous
+        .iter()
+        .map(|(id, binding)| MeasuredPhysicalSupport {
+            original_id: id,
+            assignment: project_replay_assignment(binding),
+            range: binding.range(window.to).intersect(window),
+        })
+        .collect();
+    let mut current: Vec<_> = current
+        .iter()
+        .map(|(id, binding)| MeasuredPhysicalSupport {
+            original_id: id,
+            assignment: project_replay_assignment(binding),
+            range: binding.range(window.to).intersect(window),
+        })
+        .collect();
+    current.sort_by_key(|row| row.range.from);
+    replay_retains_physical(
+        &previous,
+        &current,
+        &stream.sandbox_id,
+        &stream.owner,
+        metric,
     )
 }

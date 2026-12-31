@@ -1,8 +1,8 @@
 use super::*;
 use cma_usage::{
     measured_replay::{
-        invalidates_measured_bindings, read_previous_measured_evidence, retains_measured_support,
-        MeasuredReplayInput, MeasuredReplayReadError,
+        invalidates_measured_bindings, read_previous_measured_evidence, retains_measured_physical,
+        retains_measured_support, MeasuredReplayInput, MeasuredReplayReadError,
     },
     measured_replay_rules::{
         measured_refresh_metric, measured_refresh_stage, measured_replay_decimal, replay_covers,
@@ -11,7 +11,7 @@ use cma_usage::{
     },
 };
 use layer2_core::{
-    sandbox_metrics::{Binding, BindingKind, ProofStatus, Range},
+    sandbox_metrics::{Binding, Range},
     sandbox_usage_evidence::{FrozenMeasuredMinute, ObservedSupport},
 };
 
@@ -89,8 +89,16 @@ impl MeasuredInput {
                 MeasuredRefreshMetric::Retained => false,
                 MeasuredRefreshMetric::RequireInvalidation => true,
                 MeasuredRefreshMetric::CheckSupport => {
-                    !self.retains_support(previous, &current_support, index)
-                        || !retains_samples(previous, &current_support, &observations, index)
+                    !retains_measured_physical(
+                        &previous.support,
+                        &current_support,
+                        &self.stream,
+                        Range {
+                            from: self.minute,
+                            to: self.minute + 60,
+                        },
+                        index,
+                    ) || !retains_samples(previous, &current_support, &observations, index)
                 }
             };
             if reduced
@@ -105,50 +113,6 @@ impl MeasuredInput {
             }
         }
         Ok(None)
-    }
-
-    fn retains_support(
-        &self,
-        previous: &PreviousEvidence,
-        current: &[(String, Binding)],
-        metric: usize,
-    ) -> bool {
-        let kind = if metric == 2 {
-            BindingKind::Home
-        } else {
-            BindingKind::Compute
-        };
-        let minute = Range {
-            from: self.minute,
-            to: self.minute + 60,
-        };
-        previous
-            .support
-            .iter()
-            .filter(|(_, binding)| {
-                binding.kind == kind
-                    && binding.proof_status == ProofStatus::Verified
-                    && binding.sandbox_id == self.stream.sandbox_id
-                    && binding.owner_subject == self.stream.owner
-            })
-            .all(|(id, old)| {
-                let old_range = old.range(minute.to).intersect(minute);
-                let mut intervals: Vec<_> = current
-                    .iter()
-                    .filter(|(new_id, new)| {
-                        retains_measured_support(
-                            id,
-                            old,
-                            new_id,
-                            new,
-                            MeasuredReplayWitness::Physical,
-                        )
-                    })
-                    .map(|(_, new)| new.range(minute.to).intersect(old_range))
-                    .collect();
-                intervals.sort_by_key(|range| range.from);
-                replay_covers(old_range, &intervals)
-            })
     }
 }
 

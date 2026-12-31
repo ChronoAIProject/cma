@@ -171,4 +171,42 @@ pub open spec fn measured_replay_decimal_rule(bytes: Seq<u8>, amount: Option<u12
     }
 }
 
+pub open spec fn replay_physical_ordered(rows: Seq<MeasuredPhysicalSupport<'_>>) -> bool {
+    forall |i: int, j: int| #![trigger rows[i], rows[j]]
+        0 <= i < j < rows.len() ==> rows[i].range.from <= rows[j].range.from
+}
+
+pub open spec fn replay_physical_point(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>, point: int,
+) -> bool {
+    exists |i: int| 0 <= i < current.len()
+        && replay_range_contains((#[trigger] current[i]).range, point)
+        && replay_support_successor_rule(retained.original_id, &retained.assignment,
+                current[i].original_id, &current[i].assignment, MeasuredReplayWitness::Physical, true)
+}
+
+pub open spec fn replay_physical_ranges_rule(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>, ranges: Seq<Range>,
+) -> bool {
+    &&& replay_ranges_ordered(ranges)
+    &&& forall |point: int| #[trigger] replay_physical_point(retained, current, point)
+        == #[trigger] replay_ranges_contain(ranges, ranges.len() as int, point)
+}
+
+pub open spec fn replay_physical_row_covered(
+    retained: &MeasuredPhysicalSupport<'_>, current: Seq<MeasuredPhysicalSupport<'_>>,
+) -> bool {
+    forall |point: int| retained.range.from <= point < retained.range.to
+        ==> #[trigger] replay_physical_point(retained, current, point)
+}
+
+pub open spec fn replay_retains_physical_rule(
+    previous: Seq<MeasuredPhysicalSupport<'_>>, current: Seq<MeasuredPhysicalSupport<'_>>,
+    sandbox: &str, owner: &str, metric: usize, retained: bool,
+) -> bool {
+    retained == (forall |i: int| 0 <= i < previous.len()
+        && replay_binding_relevant_rule(&(#[trigger] previous[i]).assignment.binding, sandbox, owner, metric, true)
+        ==> replay_physical_row_covered(&previous[i], current))
+}
+
 }

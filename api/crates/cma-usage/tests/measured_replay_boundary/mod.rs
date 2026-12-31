@@ -401,3 +401,92 @@ fn coverage_decimal_matches_the_existing_unsigned_parser() {
         assert_eq!(measured_replay_decimal(text.as_bytes()), expected);
     }
 }
+
+fn physical(
+    original_id: &str,
+    revision: u64,
+    verified: bool,
+    from: u64,
+    to: u64,
+) -> cma_usage::measured_replay_rules::MeasuredPhysicalSupport<'_> {
+    use cma_usage::{
+        measured_replay_rules::{MeasuredPhysicalSupport, MeasuredReplayAssignment},
+        sandbox_metrics::Range,
+    };
+
+    MeasuredPhysicalSupport {
+        original_id,
+        assignment: MeasuredReplayAssignment {
+            binding: replay_binding("binding", revision, verified),
+            deployment: "deployment",
+            native_sandbox_uid: "sandbox-uid",
+            pod_name: None,
+            pod_uid: None,
+            volume_name: "volume",
+            volume_uid: "volume-uid",
+            claim_uid: "claim",
+            runtime_container_id: None,
+            restart_count: None,
+            runtime_generation: None,
+        },
+        range: Range { from, to },
+    }
+}
+
+#[test]
+fn physical_replacement_keeps_the_eligible_interval_union() {
+    use cma_usage::{measured_replay_rules::replay_physical_ranges, sandbox_metrics::Range};
+
+    let old = physical("same", 7, true, 10, 14);
+    let candidates = [
+        physical("foreign", 8, true, 9, 16),
+        physical("same", 6, true, 10, 14),
+        physical("same", 7, true, 10, 12),
+        physical("same", 8, false, 12, 14),
+        physical("same", 8, true, 13, 14),
+    ];
+    assert_eq!(
+        replay_physical_ranges(&old, &candidates),
+        vec![Range { from: 10, to: 12 }, Range { from: 13, to: 14 }],
+    );
+}
+
+#[test]
+fn physical_retention_requires_every_relevant_previous_interval() {
+    use cma_usage::measured_replay_rules::replay_retains_physical;
+
+    let previous = [
+        physical("one", 7, true, 10, 14),
+        physical("two", 7, true, 12, 15),
+        physical("unverified", 7, false, 9, 16),
+    ];
+    let complete = [
+        physical("one", 7, true, 9, 12),
+        physical("one", 8, true, 12, 14),
+        physical("two", 8, true, 12, 15),
+    ];
+    assert!(replay_retains_physical(
+        &previous, &complete, "sandbox", "owner", 2
+    ));
+    assert!(!replay_retains_physical(
+        &previous,
+        &complete[..2],
+        "sandbox",
+        "owner",
+        2
+    ));
+    assert!(replay_retains_physical(
+        &previous,
+        &[],
+        "sandbox",
+        "owner",
+        1
+    ));
+    assert!(replay_retains_physical(
+        &previous,
+        &[],
+        "sandbox",
+        "foreign",
+        2
+    ));
+}
