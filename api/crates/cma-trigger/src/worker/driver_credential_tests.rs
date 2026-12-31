@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn retained_resource_lookup_refuses_corruption_without_retrying() {
+    let unavailable = resolution_error(LaunchResolutionError::Unavailable("private-detail".into()));
+    let corrupt = resolution_error(LaunchResolutionError::Corrupt("private-detail".into()));
+    assert_eq!(
+        unavailable,
+        LaunchResourceError::retryable(
+            "launch_dependency_unavailable",
+            "A launch dependency is temporarily unavailable",
+        )
+    );
+    assert_eq!(
+        corrupt,
+        LaunchResourceError::terminal(
+            "launch_resource_invalid",
+            "Stored launch resource data is not usable",
+        )
+    );
+}
+
+#[test]
 fn checkpoint_wait_is_distinct_from_provider_and_workspace_failures() {
     assert_eq!(
         agent_service_error(AgentServiceError::SandboxNotReady).code,

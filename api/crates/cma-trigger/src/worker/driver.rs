@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::rules::{driver_failure, worker_profile_reference_matches, DriverFailureKind};
+use crate::rules::{
+    driver_failure, launch_lookup, worker_profile_reference_matches, DriverFailureKind,
+};
 
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore};
@@ -9,9 +11,9 @@ use layer2_core::sandbox::{
     SandboxService, SandboxServiceError, Workspace, WorkspaceService, WorkspaceServiceError,
 };
 use layer2_core::trigger_domain::{
-    LaunchContextReader, LaunchEffectKind, ResolvedTriggerProfiles, ServiceConnectionBroker,
-    ServiceConnectionError, ServiceRequirement, TriggerId, TriggerRevision, TriggerStore,
-    TriggerStoreError, TriggerTarget,
+    LaunchContextReader, LaunchEffectKind, LaunchResolutionError, ResolvedTriggerProfiles,
+    ServiceConnectionBroker, ServiceConnectionError, ServiceRequirement, TriggerId,
+    TriggerRevision, TriggerStore, TriggerStoreError, TriggerTarget,
 };
 use layer2_core::{
     AgentId, Caller, Capability, PlatformSettingsService, SandboxId, ServiceId, SubjectId,
@@ -178,9 +180,9 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
                 .agent_profile_revision(&target.agent_profile.id, target.agent_profile.revision,),
         )
         .map_err(profile_error)?;
-        let sandbox = sandbox.ok_or_else(missing_frozen_profile)?;
-        let workspace = workspace.ok_or_else(missing_frozen_profile)?;
-        let agent = agent.ok_or_else(missing_frozen_profile)?;
+        let sandbox = launch_lookup(sandbox, missing_frozen_profile())?;
+        let workspace = launch_lookup(workspace, missing_frozen_profile())?;
+        let agent = launch_lookup(agent, missing_frozen_profile())?;
         let mut sandbox_workspaces = Vec::with_capacity(sandbox.content.workspace_profiles.len());
         for reference in &sandbox.content.workspace_profiles {
             if worker_profile_reference_matches(
@@ -190,13 +192,12 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
                 sandbox_workspaces.push(workspace.clone());
                 continue;
             }
-            sandbox_workspaces.push(
-                self.profiles
-                    .workspace_profile_revision(&reference.id, reference.revision)
-                    .await
-                    .map_err(profile_error)?
-                    .ok_or_else(missing_frozen_profile)?,
-            );
+            let observed = self
+                .profiles
+                .workspace_profile_revision(&reference.id, reference.revision)
+                .await
+                .map_err(profile_error)?;
+            sandbox_workspaces.push(launch_lookup(observed, missing_frozen_profile())?);
         }
         validate_profile_digests(&sandbox, &sandbox_workspaces, &workspace, &agent)?;
         Ok(ResolvedTriggerProfiles {
@@ -248,14 +249,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
         self.resources
             .admitted_trigger_agent(launch)
             .await
-            .map_err(|error| match error {
-                layer2_core::trigger_domain::LaunchResolutionError::Unavailable(_) => {
-                    dependency_unavailable()
-                }
-                layer2_core::trigger_domain::LaunchResolutionError::Corrupt(_) => {
-                    resource_corrupt()
-                }
-            })
+            .map_err(resolution_error)
     }
 
     async fn matching_workspace(
@@ -267,14 +261,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
         self.resources
             .matching_workspace(owner, sandbox_id, profile_id)
             .await
-            .map_err(|error| match error {
-                layer2_core::trigger_domain::LaunchResolutionError::Unavailable(_) => {
-                    dependency_unavailable()
-                }
-                layer2_core::trigger_domain::LaunchResolutionError::Corrupt(_) => {
-                    resource_corrupt()
-                }
-            })
+            .map_err(resolution_error)
     }
 
     async fn apply(&self, effect: LaunchResourceEffect) -> Result<String, LaunchResourceError> {
@@ -344,6 +331,15 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
                 .map_err(agent_service_error),
         }
     }
+}
+
+// formal: core — Map each retained-resource lookup error variant to its verified refusal. | rules::driver_failure
+fn resolution_error(error: LaunchResolutionError) -> LaunchResourceError {
+    let kind = match error {
+        LaunchResolutionError::Unavailable(_) => DriverFailureKind::DependencyUnavailable,
+        LaunchResolutionError::Corrupt(_) => DriverFailureKind::ResourceCorrupt,
+    };
+    driver_failure(kind)
 }
 
 fn trigger_error(error: TriggerStoreError) -> LaunchResourceError {
