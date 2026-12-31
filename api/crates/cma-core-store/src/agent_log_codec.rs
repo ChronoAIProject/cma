@@ -10,12 +10,14 @@ use cma_kit_mongo::{read_record, record_bson, signed};
 
 use crate::DOCUMENT_SCHEMA_VERSION;
 
-// formal: open — Render the exact Agent log key. | The fixed decimal width and Agent identity need a rule.
+pub mod key;
+
+// formal: core — Render the exact Agent log key from the original Agent ID and sequence. | layer2_core AgentId | key::agent_log_key
 pub fn log_id(id: &AgentId, seq: u64) -> String {
-    format!("{}:{seq:020}", id.as_str())
+    key::agent_log_key(id.as_str(), seq)
 }
 
-// formal: open — Encode the Agent log row. | The keyed identity and signed sequence need a rule.
+// formal: core — Encode the original ordered Agent log envelope. | BSON and layer2_core AgentLogEntry | key::agent_log_key, cma_kit_mongo::integer::signed_value
 pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": log_id(&entry.agent_id, entry.seq),
@@ -68,10 +70,13 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
         Ok,
     )?;
     let seq = signed(entry.seq, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
-    if document.get_str("_id").ok() != Some(log_id(&entry.agent_id, entry.seq).as_str())
-        || document.get_str("agent_id").ok() != Some(entry.agent_id.as_str())
-        || document.get_i64("seq").ok() != Some(seq)
-    {
+    if !key::header_matches(
+        entry.agent_id.as_str(),
+        seq,
+        document.get_str("_id").ok(),
+        document.get_str("agent_id").ok(),
+        document.get_i64("seq").ok(),
+    ) {
         return Err(SandboxStoreError::Corrupt(
             "agent log query fields disagree with its record".into(),
         ));
