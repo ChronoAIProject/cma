@@ -770,3 +770,6 @@ mod startup_open_codec;
 
 #[path = "boundary/writer_projection_rows.rs"]
 mod writer_projection_rows;
+
+#[path = "boundary/preview_budget.rs"]
+mod preview_budget;
