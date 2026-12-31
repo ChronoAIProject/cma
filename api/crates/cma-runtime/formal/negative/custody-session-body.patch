@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -159,1 +159,1 @@
+-    if poisoned || current != registered {
++    if poisoned && current != registered {

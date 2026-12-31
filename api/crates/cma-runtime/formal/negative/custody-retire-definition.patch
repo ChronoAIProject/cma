@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -86,1 +86,1 @@
+-    &&& plan matches Some((original, retired)) ==> record == Some(original) && retired
++    &&& plan matches Some((original, _retired)) ==> record == Some(original)

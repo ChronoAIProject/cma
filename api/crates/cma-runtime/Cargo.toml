@@ -911,6 +911,58 @@ items = [
     "desktop_process_identity::desktop_generation_active",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify desktop durable floor custody and perform exact session fencing."
+items = [
+    "desktop_custody",
+    "desktop_custody::DESKTOP_FLOOR_MARKER",
+    "desktop_custody::DESKTOP_FLOOR_BYTES",
+    "desktop_custody::DESKTOP_FLOOR_READ_BYTES",
+    "desktop_custody::DESKTOP_FLOOR_ATTEMPTS",
+    "desktop_custody::DesktopFloor",
+    "desktop_custody::InitialDesktopFloor",
+    "desktop_custody::FloorCreateObservation",
+    "desktop_custody::FloorCreateStep",
+    "desktop_custody::DesktopSessionStep",
+    "desktop_custody::desktop_initial_custody",
+    "desktop_custody::desktop_floor_equal",
+    "desktop_custody::desktop_retained_custody",
+    "desktop_custody::desktop_floor_write_required",
+    "desktop_custody::desktop_floor_namespace",
+    "desktop_custody::desktop_floor_marker_matches",
+    "desktop_custody::desktop_floor_format",
+    "desktop_custody::desktop_floor_owner",
+    "desktop_custody::desktop_floor_size",
+    "desktop_custody::desktop_floor_create",
+    "desktop_custody::desktop_session_step",
+    "desktop_custody::desktop_finish_revision",
+    "desktop_custody::desktop_next_revision",
+    "desktop_custody::desktop_retire_floor",
+    "desktop_custody::desktop_observe_custody",
+    "desktop_custody::DesktopFloor::format",
+    "desktop_custody::DesktopFloor::receiver",
+    "desktop_custody::DesktopFloor::owner",
+    "desktop_custody::DesktopFloor::issued_ms",
+    "desktop_custody::DesktopFloor::expires_ms",
+    "desktop_custody::DesktopFloor::retired",
+    "desktop_custody::InitialDesktopFloor::record",
+    "desktop_custody::InitialDesktopFloor::poisoned",
+    "desktop_custody::InitialDesktopFloor::legacy_closed",
+    "desktop_custody::FloorCreateObservation::Created",
+    "desktop_custody::FloorCreateObservation::Created::0",
+    "desktop_custody::FloorCreateObservation::Occupied",
+    "desktop_custody::FloorCreateObservation::Unavailable",
+    "desktop_custody::FloorCreateStep::Use",
+    "desktop_custody::FloorCreateStep::Use::0",
+    "desktop_custody::FloorCreateStep::Retry",
+    "desktop_custody::FloorCreateStep::Refuse",
+    "desktop_custody::DesktopSessionStep::Refuse",
+    "desktop_custody::DesktopSessionStep::Legacy",
+    "desktop_custody::DesktopSessionStep::CheckOwner",
+    "desktop_custody::DesktopSessionStep::CheckOwner::0",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

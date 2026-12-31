@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -171,1 +171,1 @@
+-    current_revision == completed_revision
++    current_revision >= completed_revision

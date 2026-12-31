@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -64,1 +64,1 @@
+-        && left.retired == right.retired
++        && left.retired == left.retired

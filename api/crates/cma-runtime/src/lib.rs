@@ -29,3 +29,5 @@ pub mod upstream_route;
 pub mod workspace_receipt_path;
 #[path = "desktop_process/identity.rs"]
 pub mod desktop_process_identity;
+#[path = "desktop_ownership/custody.rs"]
+pub mod desktop_custody;

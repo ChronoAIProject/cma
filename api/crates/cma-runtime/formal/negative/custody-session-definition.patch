@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -70,1 +70,1 @@
+-    &&& (step is Legacy) <==> eligible && owner is None && !legacy_closed
++    &&& (step is Legacy) ==> eligible && owner is None && !legacy_closed

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -110,1 +110,1 @@
+-    desktop_owner_scope(owner, receiver) && receiver.generation != 0 && !receiver.boot.is_empty()
++    desktop_owner_scope(owner, receiver) && receiver.generation > 2 && !receiver.boot.is_empty()

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -10,1 +10,1 @@
+-    &&& initial.legacy_closed <==> !(loaded matches Ok(record) && record is None)
++    &&& initial.legacy_closed ==> !(loaded matches Ok(record) && record is None)

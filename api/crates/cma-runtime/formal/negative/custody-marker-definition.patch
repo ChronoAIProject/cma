@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -44,1 +44,1 @@
+-    valid <==> exact_bytes_rule(read@, b"cma-desktop-owner-v1\n"@, true)
++    valid ==> exact_bytes_rule(read@, b"cma-desktop-owner-v1\n"@, true)

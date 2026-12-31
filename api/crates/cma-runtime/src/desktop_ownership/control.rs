@@ -1,4 +1,5 @@
 use super::*;
+use cma_runtime::desktop_custody::{desktop_next_revision, desktop_retire_floor};
 use cma_runtime::desktop_admission::{
     desktop_can_revoke, desktop_challenge_available, desktop_challenge_target, desktop_new_epoch,
     desktop_renewal_window, desktop_revocation_retained,
@@ -105,7 +106,7 @@ impl DesktopReceiver {
                 // no prior tasks, the final durable write can install directly
                 // while this same admission lock excludes new registrations.
                 state.deadline = None;
-                state.revision = state.revision.checked_add(1).ok_or_else(refused)?;
+                state.revision = desktop_next_revision(state.revision).ok_or_else(refused)?;
                 state.challenges.clear();
                 self.changed.send_replace(());
                 if !tasks.is_empty() {
@@ -167,7 +168,6 @@ impl DesktopReceiver {
         Ok(DesktopAcknowledgement { ownership: owner })
     }
 
-    // formal: blocked — Revoke the exact receiver and session, drain its tasks and acknowledge only a retained retirement. | Task and filesystem effects | Apply desktop_can_revoke before retiring, then check the floor with desktop_revocation_retained after the JoinSet drains. | desktop_admission::desktop_revoke_contract
     pub(crate) async fn revoke(&self, owner: DesktopOwnership) -> Result<DesktopAcknowledgement> {
         self.check_owner(&owner)?;
         let mut tasks = self.tasks.lock().await;
@@ -208,8 +208,8 @@ impl DesktopReceiver {
         state.deadline = None;
         state.challenges.clear();
         self.changed.send_replace(());
-        if let Some(mut record) = state.record.clone() {
-            record.retired = true;
+        if let Some((mut record, retired)) = desktop_retire_floor(state.record.clone()) {
+            record.retired = retired;
             self.persist(state, record)?;
         }
         Ok(())

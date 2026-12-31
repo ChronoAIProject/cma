@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -45,1 +45,1 @@
+-            legacy_closed: record.is_some(),
++            legacy_closed: !record.is_some(),

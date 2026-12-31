@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -56,1 +56,1 @@
+-    !valid <==> bytes >= 8193
++    bytes >= 8193 ==> !valid

@@ -8,6 +8,10 @@ use cma_runtime::desktop_admission::{
     desktop_deadline_current, desktop_live_floor, desktop_owner_scope, same_desktop_session,
     DesktopReceiverIdentity, DesktopSession,
 };
+use cma_runtime::desktop_custody::{
+    desktop_floor_write_required, desktop_initial_custody, desktop_observe_custody,
+    desktop_retained_custody, DesktopFloor,
+};
 use cma_runtime_wire::desktop_ownership::wire::DesktopChallengeRequest;
 use cma_runtime_wire::desktop_ownership::DesktopOwnership;
 use tokio::{sync::watch, task::JoinSet, time::Instant};
@@ -35,6 +39,20 @@ struct Record {
     receiver: Identity,
     owner: DesktopOwnership,
     retired: bool,
+}
+
+impl Record {
+    // formal: no decision — Borrow the exact durable record fields.
+    fn observed(&self) -> DesktopFloor<'_> {
+        DesktopFloor {
+            format: self.version,
+            receiver: self.receiver.coordinates(),
+            owner: desktop_session(&self.owner),
+            issued_ms: self.owner.issued_at_ms,
+            expires_ms: self.owner.expires_at_ms,
+            retired: self.retired,
+        }
+    }
 }
 
 struct Challenge {
@@ -69,17 +87,15 @@ pub(crate) struct DesktopReceiver {
 
 impl DesktopReceiver {
     pub(crate) fn new(root: PathBuf, identity: Identity) -> Arc<Self> {
-        let loaded = persistence::load(&root);
-        let poisoned = loaded.is_err();
-        let record = loaded.ok().flatten();
+        let initial = desktop_initial_custody(persistence::load(&root).map_err(|_| ()));
         Arc::new(Self {
             controls: Arc::new(tokio::sync::Semaphore::new(16)),
             identity,
             root,
             state: Mutex::new(State {
-                legacy_closed: poisoned || record.is_some(),
-                record,
-                poisoned,
+                legacy_closed: initial.legacy_closed,
+                record: initial.record,
+                poisoned: initial.poisoned,
                 deadline: None,
                 revision: 0,
                 reserved: false,
@@ -101,14 +117,21 @@ impl DesktopReceiver {
     }
 
     fn verify(&self, state: &mut State) -> Result<()> {
-        if state.poisoned {
+        if !desktop_observe_custody(state.poisoned) {
             return Err(unavailable());
         }
         #[cfg(test)]
         self.custody_reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Detect missing/corrupt/changed custody on subsequent control calls.
-        if persistence::load(&self.root).ok().as_ref() != Some(&state.record) {
+        let loaded = persistence::load(&self.root);
+        if !desktop_retained_custody(
+            state.record.as_ref().map(Record::observed),
+            loaded
+                .as_ref()
+                .map(|loaded| loaded.as_ref().map(Record::observed))
+                .map_err(|_| ()),
+        ) {
             self.poison(state);
             return Err(unavailable());
         }
@@ -129,7 +152,10 @@ impl DesktopReceiver {
         self.verify(state)?;
         // Stream completion and explicit revoke may retire the same owner.
         // Equality avoids a second sync only after checking durable custody.
-        if state.record.as_ref() == Some(&record) {
+        if !desktop_floor_write_required(
+            state.record.as_ref().map(Record::observed),
+            record.observed(),
+        ) {
             return Ok(());
         }
         if persistence::save(&self.root, &record).is_err() {
@@ -144,7 +170,7 @@ impl DesktopReceiver {
         Ok(())
     }
 
-    // formal: blocked — Validate the wire value before binding its Sandbox and optional boot to the receiver. | Wire validation | Use DesktopOwnership::validate and return the existing RuntimeError before the receiver scope check. | desktop_admission::desktop_owner_scope_contract
+    // formal: core — Validate the wire value, apply the checked Sandbox and boot scope, and return the existing refusal. | desktop_admission::desktop_owner_scope
     fn check_owner(&self, owner: &DesktopOwnership) -> Result<()> {
         owner.validate().map_err(|_| refused())?;
         if !desktop_owner_scope(desktop_session(owner), self.identity.coordinates()) {
@@ -153,7 +179,6 @@ impl DesktopReceiver {
         Ok(())
     }
 
-    // formal: blocked — Check the monotonic deadline before the durable receiver and owner scope. | Monotonic clock | A tokio::time::Instant supplies time remaining to desktop_deadline_current; desktop_live_floor then checks the observed record. | desktop_admission::desktop_live_floor_contract
     fn live(&self, state: &State, owner: &DesktopOwnership) -> bool {
         !state.poisoned
             && desktop_deadline_current(state.deadline.and_then(remaining_ns))
@@ -207,7 +232,7 @@ impl DesktopReceiver {
     }
 }
 
-// formal: blocked — Project two unchanged session keys from the wire type. | desktop_admission::desktop_same_session_contract
+// formal: core — Project the wire session keys and apply the checked equality. | desktop_admission::same_desktop_session
 fn same_session(left: &DesktopOwnership, right: &DesktopOwnership) -> bool {
     same_desktop_session(desktop_session(left), desktop_session(right))
 }

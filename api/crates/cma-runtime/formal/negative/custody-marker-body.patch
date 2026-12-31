@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -97,1 +97,1 @@
+-    exact_bytes(read, DESKTOP_FLOOR_MARKER)
++    exact_bytes(read, b"cma-desktop-owner-v2\n")

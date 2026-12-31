@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -115,1 +115,1 @@
+-    bytes <= DESKTOP_FLOOR_BYTES
++    bytes < DESKTOP_FLOOR_BYTES

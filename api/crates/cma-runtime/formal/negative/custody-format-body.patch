@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -102,1 +102,1 @@
+-    version == 1
++    version <= 1

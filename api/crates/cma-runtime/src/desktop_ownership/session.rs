@@ -1,4 +1,7 @@
 use super::*;
+use cma_runtime::desktop_custody::{
+    desktop_finish_revision, desktop_session_step, DesktopSessionStep,
+};
 use std::future::Future;
 
 #[derive(Clone)]
@@ -11,13 +14,18 @@ pub(crate) struct Session {
 impl Session {
     fn deadline(&self) -> Result<Option<Instant>> {
         let state = self.receiver.state.lock().unwrap();
-        if state.poisoned || state.revision != self.revision {
-            return Err(refused());
-        }
-        match &self.owner {
-            None if !state.legacy_closed => Ok(None),
-            Some(owner) if self.receiver.live(&state, owner) => Ok(state.deadline),
-            _ => Err(refused()),
+        match desktop_session_step(
+            state.poisoned,
+            state.revision,
+            self.revision,
+            state.legacy_closed,
+            self.owner.as_ref(),
+        ) {
+            DesktopSessionStep::Legacy => Ok(None),
+            DesktopSessionStep::CheckOwner(owner) if self.receiver.live(&state, owner) => {
+                Ok(state.deadline)
+            }
+            DesktopSessionStep::CheckOwner(_) | DesktopSessionStep::Refuse => Err(refused()),
         }
     }
 
@@ -54,7 +62,7 @@ impl Drop for Finish {
         }
         let receiver = &self.0.receiver;
         let mut state = receiver.state.lock().unwrap();
-        if state.revision == self.0.revision {
+        if desktop_finish_revision(state.revision, self.0.revision) {
             // No serial gate here: takeover/revoke may hold it while joining
             // this exact task. Persist the terminal floor under the state lock.
             let _ = receiver.retire(&mut state);

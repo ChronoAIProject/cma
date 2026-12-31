@@ -1,10 +1,13 @@
 use super::*;
+use cma_runtime::desktop_custody::{
+    desktop_floor_create, desktop_floor_format, desktop_floor_marker_matches,
+    desktop_floor_namespace, desktop_floor_owner, desktop_floor_size, FloorCreateObservation,
+    FloorCreateStep, DESKTOP_FLOOR_ATTEMPTS as FLOOR_ATTEMPTS, DESKTOP_FLOOR_MARKER as MARKER,
+    DESKTOP_FLOOR_READ_BYTES,
+};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::Path;
-
-const MARKER: &[u8] = b"cma-desktop-owner-v1\n";
-const FLOOR_ATTEMPTS: u32 = 16;
 
 pub(super) fn load(root: &Path) -> Result<Option<Record>> {
     let marker = root.with_extension("activated");
@@ -15,25 +18,22 @@ pub(super) fn load(root: &Path) -> Result<Option<Record>> {
                 _ => Err(unavailable()),
             };
         }
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(metadata)
+            if desktop_floor_namespace(metadata.is_dir(), metadata.file_type().is_symlink()) => {}
         _ => return Err(unavailable()),
     }
     // Even an empty namespace is an interrupted activation, never legacy.
-    if read(&marker)? != MARKER {
+    if !desktop_floor_marker_matches(&read(&marker)?) {
         return Err(unavailable());
     }
     let record: Record =
         serde_json::from_slice(&read(&root.join("floor.json"))?).map_err(|_| unavailable())?;
-    if record.version != 1
+    if !desktop_floor_format(record.version)
         || record.owner.validate().is_err()
-        || record.receiver.sandbox != record.owner.sandbox_id
-        || record.receiver.generation == 0
-        || record.receiver.boot.is_empty()
-        || record
-            .owner
-            .boot_id
-            .as_ref()
-            .is_some_and(|boot| boot != &record.receiver.boot)
+        || !desktop_floor_owner(
+            record.receiver.coordinates(),
+            desktop_session(&record.owner),
+        )
     {
         return Err(unavailable());
     }
@@ -53,10 +53,10 @@ fn read(path: &Path) -> Result<Vec<u8>> {
         return Err(unavailable());
     }
     let mut bytes = Vec::new();
-    file.take(8193)
+    file.take(DESKTOP_FLOOR_READ_BYTES)
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;
-    if bytes.len() > 8192 {
+    if !desktop_floor_size(bytes.len() as u64) {
         return Err(unavailable());
     }
     Ok(bytes)
@@ -65,14 +65,14 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
     crate::fs_durability::create_dir_all(root).map_err(|_| unavailable())?;
     let metadata = std::fs::symlink_metadata(root).map_err(|_| unavailable())?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    if !desktop_floor_namespace(metadata.is_dir(), metadata.file_type().is_symlink()) {
         return Err(unavailable());
     }
     // Keep activation outside the floor directory so losing that directory
     // cannot restore legacy admission. Both are part of the reader floor.
     let marker = root.with_extension("activated");
     match std::fs::symlink_metadata(&marker) {
-        Ok(_) if read(&marker)? == MARKER => {}
+        Ok(_) if desktop_floor_marker_matches(&read(&marker)?) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             write_synced_file(&marker, MARKER)?;
             crate::fs_durability::sync_parent(&marker).map_err(|_| unavailable())?;
@@ -113,10 +113,17 @@ fn open_pending_floor(
     // receiver lock and keep names from an earlier boot out of this search.
     for attempt in 0..FLOOR_ATTEMPTS {
         let path = root.join(format!("floor-{epoch}-{boot:x}-{attempt}.tmp"));
-        match create_new(&path) {
-            Ok(file) => return Ok((path, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return Err(unavailable()),
+        let observation = match create_new(&path) {
+            Ok(file) => FloorCreateObservation::Created(file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                FloorCreateObservation::Occupied
+            }
+            Err(_) => FloorCreateObservation::Unavailable,
+        };
+        match desktop_floor_create(observation) {
+            FloorCreateStep::Use(file) => return Ok((path, file)),
+            FloorCreateStep::Retry => {}
+            FloorCreateStep::Refuse => return Err(unavailable()),
         }
     }
     Err(unavailable())

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -61,1 +61,1 @@
+-    &&& (step is Refuse) <==> observed is Unavailable
++    &&& observed is Unavailable ==> (step is Refuse)

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -48,1 +48,1 @@
+-    valid <==> version == 1
++    valid ==> version == 1

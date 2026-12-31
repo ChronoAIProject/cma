@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -24,1 +24,1 @@
+-    equal <==> desktop_floor_key(left) == desktop_floor_key(right)
++    equal ==> desktop_floor_key(left) == desktop_floor_key(right)

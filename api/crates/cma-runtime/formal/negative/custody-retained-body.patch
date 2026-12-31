@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -73,1 +73,1 @@
+-        (None, Ok(None)) => true,
++        (None, Ok(None)) => false,

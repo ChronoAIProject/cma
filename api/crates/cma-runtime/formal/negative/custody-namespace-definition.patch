@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody_spec.rs
++++ b/src/desktop_ownership/custody_spec.rs
+@@ -40,1 +40,1 @@
+-    valid <==> ((directory, linked) == (true, false))
++    valid ==> ((directory, linked) == (true, false))

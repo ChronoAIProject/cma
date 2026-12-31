@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -86,1 +86,1 @@
+-        Some(current) => !desktop_floor_equal(current, requested),
++        Some(current) => desktop_floor_equal(current, requested),

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/custody.rs
++++ b/src/desktop_ownership/custody.rs
+@@ -92,1 +92,1 @@
+-    directory && !linked
++    directory || !linked

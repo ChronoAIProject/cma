@@ -11,6 +11,7 @@ mod workspace_receipt_path_client;
 mod upstream_route_client;
 mod observed_owner_client;
 mod desktop_admission_client;
+mod desktop_custody_client;
 mod desktop_process_identity_client;
 mod attachment_rules_client;
 mod conversation_admission_client;
