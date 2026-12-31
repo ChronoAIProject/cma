@@ -396,6 +396,84 @@ async fn sandbox_success_and_replay_keep_original_status_identity_with_unresolve
 }
 
 #[tokio::test]
+async fn agent_link_list_and_delete_keep_the_existing_custody_paths() {
+    let (router, _, _) = app().await;
+    const LINKS: &str = "/api/v1/agents/agt_share/share-links";
+    let (status, ordinary_share) = json_response(
+        &router,
+        request(
+            "POST",
+            "/api/v1/resource-shares/agent/agt_share",
+            "owner-a",
+            Some("create-ordinary-share"),
+            Some(json!({"target_org_id":"org", "mode":"view"})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ordinary_share}");
+    let ordinary_id = ordinary_share["share"]["id"].as_str().unwrap();
+    let (status, link) = json_response(
+        &router,
+        request(
+            "POST",
+            LINKS,
+            "owner-a",
+            Some("create-link"),
+            Some(json!({"audience":{"kind":"public"}, "mode":"view", "token":"d".repeat(64)})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{link}");
+    let link_id = link["id"].as_str().unwrap();
+    let (status, listed) =
+        json_response(&router, request("GET", LINKS, "owner-a", None, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["items"], json!([link]));
+
+    let service = Arc::new(Service::new());
+    let tracked = installed(router.clone(), service.clone());
+    let (status, refused) = json_response(
+        &tracked,
+        request(
+            "DELETE",
+            &format!("{LINKS}/{ordinary_id}?expected_revision=1"),
+            "owner-a",
+            Some("reject-ordinary-share"),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["code"], "invalid_share_command");
+    assert!(service.commands.lock().unwrap().is_empty());
+
+    let link_path = format!("{LINKS}/{link_id}?expected_revision=1");
+    let (status, pending) = json_response(
+        &tracked,
+        request("DELETE", &link_path, "owner-a", Some("tracked-link"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(pending["code"], "resource_revocation_pending");
+    assert_eq!(
+        *service.commands.lock().unwrap(),
+        [("tracked-link".into(), Some(1))]
+    );
+
+    let (status, direct) = json_response(
+        &router,
+        request("DELETE", &link_path, "owner-a", Some("direct-link"), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{direct}");
+    assert_eq!(direct["id"], link_id);
+    assert_eq!(direct["agent_id"], "agt_share");
+    assert_eq!(direct["revision"], 2);
+    assert!(direct["revoked_at"].is_string());
+    assert!(direct.get("revocation").is_none());
+}
+
+#[tokio::test]
 async fn agent_link_success_and_replay_preserve_original_operation_without_changing_legacy_fields()
 {
     let (router, store, _) = app().await;
