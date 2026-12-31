@@ -1,12 +1,8 @@
-#[cfg(test)]
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
-#[cfg(test)]
 use sha2::{Digest, Sha256};
 
-#[cfg(test)]
-use crate::ids::AgentId;
-use crate::ids::{SandboxId, SandboxProfileId, SubjectId};
+use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId};
 use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot};
 
 use super::*;
@@ -14,7 +10,7 @@ use super::*;
 pub(super) const NOW: &str = "2026-09-05T00:30:01Z";
 pub(super) const IDLE_AT: &str = "2026-09-05T00:15:00Z";
 
-pub(super) fn sandbox() -> Sandbox {
+pub fn sandbox() -> Sandbox {
     Sandbox {
         id: SandboxId("sbx_lifecycle".into()),
         owner: SubjectId("owner".into()),
@@ -97,8 +93,7 @@ pub(super) fn log(agent_id: &str, seq: u64, appended_at: &str) -> AgentLogEntry 
     }
 }
 
-#[cfg(test)]
-pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
+pub fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
     let archive = format!("conversation-{epoch}").into_bytes();
     let archive_sha256 = format!("{:x}", Sha256::digest(&archive));
     let capture = SandboxCheckpointConversation::new(
@@ -124,7 +119,7 @@ pub(super) fn checkpoint(epoch: u64, sealed_at: &str) -> SandboxCheckpointRef {
     .unwrap()
 }
 
-pub(super) fn retained_launch_home(id: &SandboxId) -> SandboxHome {
+pub fn retained_launch_home(id: &SandboxId) -> SandboxHome {
     let mut home = SandboxHome::reserve(
         id,
         HomeVolumePolicy {

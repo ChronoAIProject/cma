@@ -20,6 +20,8 @@ use crate::{
 
 use super::*;
 
+pub use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
+
 pub const NOW: &str = "2026-09-05T00:00:00Z";
 pub const LATER: &str = "2026-09-05T00:00:01Z";
 pub const LATEST: &str = "2026-09-05T00:00:02Z";

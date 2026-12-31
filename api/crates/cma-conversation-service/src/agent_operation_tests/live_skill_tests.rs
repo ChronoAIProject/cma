@@ -1,9 +1,9 @@
 use super::*;
-use crate::profiles::{SkillRef, SkillSource};
+use layer2_core::profiles::{SkillRef, SkillSource};
 fn reference() -> SkillRef {
     SkillRef {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         version: Some("1.0".into()),
     }
 }
@@ -63,7 +63,7 @@ async fn profile_resolved_skill_upgrade_preserves_original_material() {
     ready.profile.content.skills = vec![selected];
     ready.work.resolved_skills = Some(vec![ResolvedAgentSkill {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         name: Some("Research".into()),
         version: "1.0".into(),
         archive_sha256: "a".repeat(64),
@@ -143,11 +143,11 @@ async fn live_skill_admission_rejects_other_owners_busy_agents_and_unsafe_paths(
         };
         let mut skill = reference();
         if case == 3 {
-            skill.id = crate::SkillId::new("../escape");
+            skill.id = layer2_core::SkillId::new("../escape");
         }
         if case == 4 {
-            skill.id = crate::SkillId::new(
-                crate::profiles::AgentProvider::reserved_skill_ids()
+            skill.id = layer2_core::SkillId::new(
+                layer2_core::profiles::AgentProvider::reserved_skill_ids()
                     .next()
                     .unwrap(),
             );
@@ -175,7 +175,7 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
     assert!(agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[0].material = Some(ResolvedAgentSkill {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         name: None,
         version: "2.0".into(),
         archive_sha256: "a".repeat(64),

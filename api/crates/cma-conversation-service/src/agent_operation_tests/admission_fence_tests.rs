@@ -3,9 +3,9 @@ use std::sync::atomic::AtomicUsize;
 use async_trait::async_trait;
 use layer3_adapter::{ConversationInputSender, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStore};
-use crate::SandboxId;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{AgentConversationMutation, SandboxMutationGuard, SandboxStore};
+use layer2_core::SandboxId;
 
 use super::*;
 
@@ -61,7 +61,7 @@ impl AgentRuntimeRegistry for ChangingParentRegistry {
         })
     }
 
-    async fn fence(&self, _: &crate::AgentId, _: u64) -> Result<(), AgentRuntimeError> {
+    async fn fence(&self, _: &layer2_core::AgentId, _: u64) -> Result<(), AgentRuntimeError> {
         Ok(())
     }
 }
@@ -69,7 +69,7 @@ impl AgentRuntimeRegistry for ChangingParentRegistry {
 #[tokio::test]
 async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admission() {
     let store = Arc::new(InMemorySandboxStore::default());
-    let mut parent = crate::sandbox::lifecycle_test_support::sandbox();
+    let mut parent = layer2_core::sandbox::agent_operation_test_support::sandbox();
     parent.id = SandboxId("sbx_operations".into());
     parent.revision = 1;
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
@@ -118,7 +118,7 @@ async fn checkpoint_between_policy_read_and_commit_refuses_without_retry_or_admi
 }
 
 async fn seed_parent_for_pause(store: &InMemorySandboxStore, agent: &Agent) -> Sandbox {
-    use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox};
+    use layer2_core::sandbox::agent_operation_test_support::{retained_launch_home, sandbox};
 
     let mut parent = sandbox();
     parent.id = agent.sandbox_id.clone();
@@ -141,7 +141,7 @@ fn admit_pause(sandbox: &mut Sandbox) {
 }
 
 fn parent_change_lease(sandbox: &Sandbox, name: &str, kind: MajorOpKind) -> ActiveOpLease {
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
     ActiveOpLease::successor(
         sandbox.operation_lease(),
         format!("{name}:{}", sandbox.id),
@@ -289,7 +289,7 @@ async fn already_admitted_operation_settlement_and_runtime_output_survive_parent
             3,
             &mut AgentMessageAssembly::default(),
             &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();

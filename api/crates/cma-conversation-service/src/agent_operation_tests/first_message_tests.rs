@@ -3,15 +3,14 @@ use std::sync::{Arc, Mutex};
 
 use layer3_adapter::{AdapterError, ConversationInput, ConversationInputSender};
 
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::trigger_domain::{
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::trigger_domain::{
     Launch, LaunchAuthorityClass, LaunchConfirmation, LaunchConsentSurface, LaunchResolution,
     LaunchSeed, LaunchState, LaunchTrustManifest, PublicTriggerId, RequirementsSnapshot,
     ReviewRequirements, TriggerId,
 };
 
-use super::super::*;
-use super::fixtures::*;
+use super::*;
 
 #[test]
 fn first_message_recovery_requires_the_exact_digest_and_acknowledgement() {
@@ -598,7 +597,7 @@ fn fenced_first_message_agent(dispatch_generation: u64) -> Agent {
     agent
 }
 
-async fn seed_log_to(store: &InMemorySandboxStore, id: &crate::AgentId, sequence: u64) {
+async fn seed_log_to(store: &InMemorySandboxStore, id: &layer2_core::AgentId, sequence: u64) {
     for _ in 0..sequence {
         store
             .append_agent_log(
@@ -615,7 +614,7 @@ async fn seed_log_to(store: &InMemorySandboxStore, id: &crate::AgentId, sequence
 
 fn first_message_fence_checking_sender(
     store: Arc<InMemorySandboxStore>,
-    id: crate::AgentId,
+    id: layer2_core::AgentId,
     fence_seen: Arc<AtomicBool>,
     inputs: Arc<Mutex<Vec<ConversationInput>>>,
     dispatch_generation: u64,
@@ -651,7 +650,7 @@ fn first_message_fence_checking_sender(
 
 fn completing_ambiguous_sender(
     store: Arc<InMemorySandboxStore>,
-    id: crate::AgentId,
+    id: layer2_core::AgentId,
 ) -> ConversationInputSender {
     let recorder = DurableAgentUpdateRecorder::new(store);
     ConversationInputSender::spawn(2, move |_| {

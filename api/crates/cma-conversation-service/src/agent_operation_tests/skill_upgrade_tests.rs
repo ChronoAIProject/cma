@@ -1,18 +1,18 @@
 use super::*;
-use crate::profiles::{SkillRef, SkillSource};
+use layer2_core::profiles::{SkillRef, SkillSource};
 use serde::{Deserialize, Serialize};
 
 fn reference(version: &str) -> SkillRef {
     SkillRef {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         version: Some(version.into()),
     }
 }
 fn material(version: &str) -> ResolvedAgentSkill {
     ResolvedAgentSkill {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         name: None,
         version: version.into(),
         archive_sha256: "a".repeat(64),
@@ -139,7 +139,7 @@ fn skill_slots_count_effective_identifiers_not_upgrade_history() {
     let mut ready = installed();
     for n in 1..32 {
         let mut skill = reference("1.0");
-        skill.id = crate::SkillId::new(format!("skill-{n}"));
+        skill.id = layer2_core::SkillId::new(format!("skill-{n}"));
         ready.work.live_skills.push(AgentSkillInstallation {
             status: AgentSkillInstallStatus::Failed,
             error: Some("failed".into()),

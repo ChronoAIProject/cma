@@ -1,11 +1,11 @@
 use super::*;
-use crate::profiles::{SkillRef, SkillSource};
-use crate::sandbox::store::SandboxStore;
+use layer2_core::profiles::{SkillRef, SkillSource};
+use layer2_core::sandbox::store::SandboxStore;
 
 fn reference() -> SkillRef {
     SkillRef {
         source: SkillSource::Ornn,
-        id: crate::SkillId::new("research"),
+        id: layer2_core::SkillId::new("research"),
         version: Some("1.0".into()),
     }
 }
@@ -69,9 +69,9 @@ async fn ready_child_waits_for_parent_active_without_futile_store_retries() {
     let mut parent = seed_active_parent(&store.inner).await;
     let revision = parent.revision;
     parent.status = SandboxStatus::Paused;
-    parent.lifecycle.checkpoints.latest = Some(lifecycle_test_support::checkpoint(1, NOW));
-    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
+    parent.lifecycle.checkpoints.latest = Some(fixtures::checkpoint(1, NOW));
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(LATER).unwrap()).unwrap() * 1_000;
     let lease = ActiveOpLease::successor(
         None,
         "skill-parent-revival".into(),
