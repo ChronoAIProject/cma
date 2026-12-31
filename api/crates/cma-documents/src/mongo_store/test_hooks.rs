@@ -61,6 +61,7 @@ impl MongoDocumentHooks for TestHooks {
     }
 }
 
+#[cfg(test)]
 pub(super) async fn settle_injected_commit(admin: &Database, database: &Database) {
     admin
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
