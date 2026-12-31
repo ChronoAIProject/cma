@@ -1245,6 +1245,8 @@ mod active_receiver_renewal;
 mod workspace_numbered_renewal;
 #[path = "boundary/workspace_publication_save.rs"]
 mod workspace_publication_save;
+#[path = "boundary/workspace_removal_admission.rs"]
+mod workspace_removal_admission;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

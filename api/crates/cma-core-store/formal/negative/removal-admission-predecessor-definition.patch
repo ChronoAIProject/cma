@@ -1,0 +1,9 @@
+--- a/src/workspace_removal_admission/rules_spec.rs
++++ b/src/workspace_removal_admission/rules_spec.rs
+@@ -4,4 +4,4 @@
+     &&& (source is Missing <==> !(current || discarded))
+-    &&& (source is Current <==> current)
+-    &&& (source is Discarded <==> discarded && !current)
++    &&& (source is Current ==> current)
++    &&& (source is Discarded ==> discarded)
+ }

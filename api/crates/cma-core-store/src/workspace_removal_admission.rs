@@ -10,6 +10,9 @@ use mongodb::bson::{doc, Document};
 
 use crate::sandbox_storage::signed;
 
+pub mod rules;
+use rules::{removal_predecessor, RemovalPredecessor};
+
 pub struct WorkspaceRemovalUpdate {
     pub id: WorkspaceId,
     pub lease: ActiveOpLease,
@@ -28,6 +31,7 @@ pub enum RemovalInstallation {
     },
 }
 
+// formal: core — Prepare removal under the exact recorded custody predecessor. | Workspace aggregate and BSON | Preserve the original transition, immediate handoff, victim list, guarded revision and predecessor priority. | rules::removal_predecessor, cma_kit_mongo::integer::signed_value
 pub fn prepare_workspace_removal(
     workspace: &mut Workspace,
     previous: Option<&ActiveOpLease>,
@@ -49,8 +53,14 @@ pub fn prepare_workspace_removal(
             SandboxStoreError::InvalidTransaction("invalid Workspace removal admission time")
         })?
         .timestamp_millis();
+    let source = removal_predecessor(previous.is_some(), discarded.is_some());
+    let predecessor = match source {
+        RemovalPredecessor::Current => previous,
+        RemovalPredecessor::Discarded => discarded,
+        RemovalPredecessor::Missing => None,
+    };
     let mut lease = ActiveOpLease::successor(
-        previous.or(discarded),
+        predecessor,
         format!("workspace:{id}:remove:{}", workspace.revision),
         MajorOpKind::RemoveWorkspace,
         "workspace-admission".into(),
@@ -63,7 +73,7 @@ pub fn prepare_workspace_removal(
     let lease_document = mongodb::bson::serialize_to_document(&lease)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let cleanup = doc! {"workspace_effect_target": "", "workspace_operation_claim": "", (discarded_field): ""};
-    let installation = if discarded.is_some() && previous.is_none() {
+    let installation = if matches!(source, RemovalPredecessor::Discarded) {
         let predicate = doc! {
             "revision": signed(expected_revision, "Workspace removal predecessor revision")
                 .map_err(SandboxStoreError::Corrupt)?,

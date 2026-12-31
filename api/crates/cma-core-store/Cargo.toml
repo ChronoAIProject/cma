@@ -1739,3 +1739,25 @@ items = [
     "workspace_publication_save::rules::SaveRetryFacts::target_execution",
     "workspace_publication_save::rules::save_retry_stage",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Prepare a guarded Workspace removal and check the persisted admission fence."
+items = [
+    "workspace_removal_admission",
+    "workspace_removal_admission::WorkspaceRemovalUpdate",
+    "workspace_removal_admission::WorkspaceRemovalUpdate::id",
+    "workspace_removal_admission::WorkspaceRemovalUpdate::lease",
+    "workspace_removal_admission::WorkspaceRemovalUpdate::installation",
+    "workspace_removal_admission::RemovalInstallation",
+    "workspace_removal_admission::RemovalInstallation::Discarded",
+    "workspace_removal_admission::RemovalInstallation::Preempt",
+    "workspace_removal_admission::prepare_workspace_removal",
+    "workspace_removal_admission::rules",
+    "workspace_removal_admission::rules::RemovalPredecessor",
+    "workspace_removal_admission::rules::RemovalPredecessor::Current",
+    "workspace_removal_admission::rules::RemovalPredecessor::Discarded",
+    "workspace_removal_admission::rules::RemovalPredecessor::Missing",
+    "workspace_removal_admission::rules::removal_predecessor",
+    "workspace_removal_admission::rules::removal_admitted",
+]

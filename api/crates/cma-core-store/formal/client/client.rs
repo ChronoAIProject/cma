@@ -867,6 +867,7 @@ mod writer_floor_client;
 mod active_receiver_renewal_client;
 mod workspace_numbered_renewal_client;
 mod workspace_publication_save_client;
+mod workspace_removal_admission_client;
 
 mod image_update_ingress_client;
 

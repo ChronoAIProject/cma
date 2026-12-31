@@ -9,7 +9,7 @@ use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
 };
 use cma_core_store::workspace_removal_admission::{
-    prepare_workspace_removal, RemovalInstallation, WorkspaceRemovalUpdate,
+    prepare_workspace_removal, rules::removal_admitted, RemovalInstallation, WorkspaceRemovalUpdate,
 };
 use mongodb::bson::Document;
 
@@ -71,8 +71,13 @@ pub(in crate::store) async fn stage_workspace_removal(
         .await
         .map_err(guard_error)?,
     };
-    match outcome {
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => Ok(lease),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+    let observed = match outcome {
+        PreemptionOutcome::Applied { fence } => Some(fence),
+        _ => None,
+    };
+    if removal_admitted(lease.op_fence, observed) {
+        Ok(lease)
+    } else {
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
     }
 }
