@@ -87,7 +87,6 @@ mod unpublished_recovery;
 #[cfg(test)]
 mod unpublished_recovery_tests;
 mod workspace_lifecycle;
-mod workspace_store;
 
 fn append_sandbox_event(
     state: &mut State,
@@ -519,5 +518,37 @@ impl InMemorySandboxStore {
         release: layer3_adapter::ReleasedRuntime,
     ) {
         self.lock().admitted_runtime_releases.insert(id, release);
+    }
+}
+
+#[async_trait]
+impl WorkspaceStore for InMemorySandboxStore {
+    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError> {
+        self.lock().domain.create_workspace(workspace)
+    }
+
+    async fn get_workspace(
+        &self,
+        id: &WorkspaceId,
+    ) -> Result<Option<Workspace>, SandboxStoreError> {
+        Ok(self.lock().domain.get_workspace(id))
+    }
+
+    async fn save_workspace(
+        &self,
+        expected_revision: u64,
+        workspace: Workspace,
+    ) -> Result<(), SandboxStoreError> {
+        self.lock()
+            .domain
+            .save_workspace(expected_revision, workspace)
+    }
+
+    async fn list_workspaces(
+        &self,
+        sandbox_id: &SandboxId,
+        request: &PageRequest,
+    ) -> Result<Page<Workspace>, SandboxStoreError> {
+        self.lock().domain.list_workspaces(sandbox_id, request)
     }
 }
