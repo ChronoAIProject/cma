@@ -1,0 +1,7 @@
+--- a/src/drain_episode_spec.rs
++++ b/src/drain_episode_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn drain_deadline_result(process_span_ns: i128, result: DrainDeadline) -> bool {
+-    (result is Process) <==> process_span_ns <= DRAIN_EPISODE_CAP_NS as i128
++    (result is Process) ==> process_span_ns <= DRAIN_EPISODE_CAP_NS as i128
+ }

@@ -5,6 +5,7 @@
 pub mod agent_create_end;
 pub mod claim;
 pub mod discovery;
+pub mod drain_episode;
 pub mod memory_effect;
 pub mod memory_write;
 pub mod receiver;

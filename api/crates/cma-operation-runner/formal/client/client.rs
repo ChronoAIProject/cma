@@ -10,6 +10,8 @@ use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 use vstd::prelude::*;
 use vstd::utf8::encode_utf8;
 
+include!("drain_episode_client.rs");
+
 include!("receiver_client.rs");
 include!("routing_client.rs");
 

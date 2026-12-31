@@ -5,11 +5,10 @@ mod drain;
 mod drain_contained;
 #[cfg(test)]
 mod drain_contained_mongo_tests;
-mod drain_episode;
 mod receiver_containment;
 #[cfg(test)]
 pub(crate) use drain::handoff as drain_receiver_for_test;
-pub(crate) use drain_episode::DrainCause;
+pub(crate) use cma_operation_runner::receiver::DrainCause;
 mod maintenance;
 pub(crate) mod relay;
 mod renewal;
@@ -17,6 +16,7 @@ mod retirement;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;
 use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
+use cma_operation_runner::drain_episode::DrainEpisode;
 #[cfg(test)]
 use layer2_core::AgentId;
 use layer2_core::{
@@ -46,7 +46,7 @@ pub(crate) struct AgentManager {
     retired_cursor: std::sync::atomic::AtomicUsize,
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     drain: tokio::sync::Mutex<bool>,
-    drain_episode: OnceLock<drain_episode::DrainEpisode>,
+    drain_episode: OnceLock<DrainEpisode>,
     contained: receiver_containment::ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
     containment_times: Mutex<containment::IntentTimes>,

@@ -39,7 +39,7 @@ impl AgentManager {
         membership: MembershipDrain,
     ) -> Result<(), String> {
         let episode = self.drain_episode.get_or_init(|| {
-            let episode = drain_episode::DrainEpisode::new(cause, process_until);
+            let episode = DrainEpisode::new(cause, process_until);
             self.stop_admission();
             episode
         });

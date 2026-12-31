@@ -274,6 +274,8 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
+#[path = "drain_episode_boundary.rs"]
+mod drain_episode;
 mod outcome_cases;
 mod receiver_cases;
 mod fenced_timeout;

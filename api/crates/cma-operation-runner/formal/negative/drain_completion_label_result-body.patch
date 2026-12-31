@@ -1,0 +1,7 @@
+--- a/src/drain_episode.rs
++++ b/src/drain_episode.rs
+@@ -39,3 +39,3 @@
+         Ok(_) => "complete",
+-        Err(_) => "incomplete",
++        Err(_) => "complete",
+     }
