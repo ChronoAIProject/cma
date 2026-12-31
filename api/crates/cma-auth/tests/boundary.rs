@@ -685,3 +685,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
         assert_eq!(decode_prefill_bytes(invalid), None);
     }
 }
+
+#[path = "boundary/notification_credential.rs"]
+mod notification_credential;

@@ -1,0 +1,7 @@
+--- a/src/auth/notification_credential.rs
++++ b/src/auth/notification_credential.rs
+@@ -53,3 +53,3 @@
+         && (path == "/api/v1/notifications/{id}/read"
+-            || path == "/api/v1/notifications/{id}/presentation"))
++            || path == "/api/v1/notifications/{id}/present"))
+         || (method == "POST" && path == "/api/v1/notifications/read-all")
