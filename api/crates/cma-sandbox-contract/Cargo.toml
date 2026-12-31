@@ -611,3 +611,34 @@ items = [
     "codex::deliverable_output::failure_summary",
     "codex::deliverable_output::is_failed_deliverable",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry bounded startup failure and exact observed probe identity across the adapter boundary."
+items = [
+    "runtime_startup",
+    "runtime_startup::RuntimeStartupFailure",
+    "runtime_startup::RuntimeStartupFailure::START_LIMIT",
+    "runtime_startup::RuntimeStartupFailure::class",
+    "runtime_startup::RuntimeStartupFailure::consecutive",
+    "runtime_startup::RuntimeStartupFailure::new",
+    "runtime_startup::RuntimeStartupFailure::probe",
+    "runtime_startup::RuntimeStartupFailure::with_probe",
+    "runtime_startup::RuntimeStartupProbe",
+    "runtime_startup::RuntimeStartupProbe::runtime",
+    "runtime_startup::RuntimeStartupProbe::sandbox_id",
+    "runtime_startup::RuntimeStartupProbe::generation",
+    "runtime_startup::RuntimeStartupProbe::next_probe_at",
+    "runtime_startup::StartupHistory",
+    "runtime_startup::StartupHistory::class",
+    "runtime_startup::StartupHistory::duration",
+    "runtime_startup::StartupIncarnation",
+    "runtime_startup::StartupIncarnation::boot",
+    "runtime_startup::StartupIncarnation::process",
+    "runtime_startup::StartupIncarnation::restart",
+    "runtime_startup::StartupTermination",
+    "runtime_startup::StartupTermination::class",
+    "runtime_startup::StartupTermination::failed",
+    "runtime_startup::StartupTermination::finished_at",
+    "runtime_startup::StartupTermination::process",
+]

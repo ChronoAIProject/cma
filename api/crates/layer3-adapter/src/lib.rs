@@ -63,7 +63,17 @@ mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
 pub mod runtime_request_audit;
-mod runtime_startup;
+mod runtime_startup {
+    pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
+    pub use cma_sandbox_contract::runtime_startup::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    pub(crate) use cma_sandbox_contract::runtime_startup::{
+        StartupHistory, StartupIncarnation, StartupTermination,
+    };
+}
+
+#[cfg(test)]
+mod runtime_startup_tests;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;
 use cma_runtime_wire::github_repository_scope;

@@ -23,3 +23,6 @@ mod workspace_prepare_observation;
 
 #[path = "boundary/deliverable_output.rs"]
 mod deliverable_output;
+
+#[path = "boundary/runtime_startup.rs"]
+mod runtime_startup;
