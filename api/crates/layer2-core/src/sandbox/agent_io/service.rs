@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use std::collections::BTreeMap;
 
 use crate::{AgentId, Caller};

@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::rfc3339_at;
 use crate::sandbox::store::SandboxMutationGuard;
 use crate::sandbox::{Agent, AgentStatus, SandboxStatus};

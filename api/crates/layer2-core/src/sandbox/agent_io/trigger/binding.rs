@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::ids::{AgentCommandId, AgentId, AgentResponseId, LaunchId};
 use crate::profiles::content_digest;
 use crate::resource_access::{ResourceOwner, ResourcePolicyFence};
