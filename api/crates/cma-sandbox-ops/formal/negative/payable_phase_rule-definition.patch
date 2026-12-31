@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules_spec.rs
++++ b/src/outbox_payable_mint_rules_spec.rs
+@@ -49,3 +49,3 @@
+         PayablePhase::Settled => status is Settled,
+-        PayablePhase::Refused => status is GuardPending || status is DeadLetter,
++        PayablePhase::Refused => true,
+     }

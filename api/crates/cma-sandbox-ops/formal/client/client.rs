@@ -1580,3 +1580,6 @@ mod reconciliation_startup_binding_client;
 mod reconciliation_orphan_client;
 mod agent_skill_http_client;
 mod agent_skill_authority_client;
+
+#[path = "outbox_payable_mint_client.rs"]
+mod outbox_payable_mint_client;

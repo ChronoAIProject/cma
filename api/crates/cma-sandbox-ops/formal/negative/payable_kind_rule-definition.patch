@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules_spec.rs
++++ b/src/outbox_payable_mint_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn payable_kind_rule(kind: CompensationDebtKind, allowed: bool) -> bool {
+-    allowed <==> kind is CredentialRevoke
++    kind is CredentialRevoke ==> allowed
+ }

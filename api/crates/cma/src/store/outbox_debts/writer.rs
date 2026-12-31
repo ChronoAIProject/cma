@@ -1,5 +1,7 @@
 use super::*;
-use cma_sandbox_ops::outbox_finality_rules::debt_reference_retirement;
+use cma_sandbox_ops::outbox_payable_mint_rules::{
+    payable_reference_origin, ReferenceOrigin, ReferenceResource,
+};
 
 mod pending_auth;
 
@@ -474,19 +476,28 @@ impl DebtWriter for OutboxDebtStore {
     }
 }
 
+// formal: no decision — Decode the native origin and use the shared typed retirement comparison.
 pub(super) fn reference_matches_retirement(
     row: &Document,
     retire: &Origin,
 ) -> Result<bool, WriterError> {
     let origin = super::settlement::native_origin(row)?;
-    Ok(match origin {
-        Some(origin) if origin.resource == retire.resource => debt_reference_retirement(
-            origin.op_fence,
-            retire.op_fence,
-            origin.op_id == retire.op_id,
-        ),
-        // Membership was checked against the seal. Child and migrated work
-        // fences belong to different counters.
-        _ => true,
-    })
+    Ok(payable_reference_origin(
+        origin.as_ref().map(reference_origin),
+        reference_origin(retire),
+    ))
+}
+
+// formal: no decision — Project the resource tag, exact identifier and admission fence.
+fn reference_origin(origin: &Origin) -> ReferenceOrigin<'_> {
+    let resource = match &origin.resource {
+        DebtResource::Sandbox(id) => ReferenceResource::Sandbox(id.as_str()),
+        DebtResource::Workspace(id) => ReferenceResource::Workspace(id.as_str()),
+        DebtResource::Agent(id) => ReferenceResource::Agent(id.as_str()),
+    };
+    ReferenceOrigin {
+        resource,
+        op_id: &origin.op_id,
+        op_fence: origin.op_fence,
+    }
 }

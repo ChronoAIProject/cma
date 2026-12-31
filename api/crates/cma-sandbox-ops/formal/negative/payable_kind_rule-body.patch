@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules.rs
++++ b/src/outbox_payable_mint_rules.rs
+@@ -75,3 +75,3 @@
+ pub fn payable_kind(kind: CompensationDebtKind) -> bool {
+-    matches!(kind, CompensationDebtKind::CredentialRevoke)
++    matches!(kind, CompensationDebtKind::CredentialRevoke | CompensationDebtKind::ChannelUnbind)
+ }

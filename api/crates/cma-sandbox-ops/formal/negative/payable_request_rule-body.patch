@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules.rs
++++ b/src/outbox_payable_mint_rules.rs
+@@ -67,3 +67,3 @@
+     match request {
+-        PayableRequest::Mint(mint) => Some(mint),
++        PayableRequest::Mint(_) => None,
+         PayableRequest::Key => None,

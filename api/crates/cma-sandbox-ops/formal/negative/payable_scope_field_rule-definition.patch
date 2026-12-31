@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules_spec.rs
++++ b/src/outbox_payable_mint_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn payable_scope_field_rule(stored: &str, expected: &str, matches: bool) -> bool {
+-    matches <==> stored@ == expected@
++    stored@ == expected@ ==> matches
+ }

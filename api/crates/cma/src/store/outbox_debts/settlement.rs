@@ -5,6 +5,7 @@ use super::writer::reference_matches_retirement;
 use super::*;
 use cma_sandbox_ops::outbox_settlement_rules::retirement_reservation_fence;
 
+#[path = "settlement/payable_mint_port.rs"]
 mod payable_mint;
 
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {

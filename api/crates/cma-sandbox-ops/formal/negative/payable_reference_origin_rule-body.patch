@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules.rs
++++ b/src/outbox_payable_mint_rules.rs
+@@ -103,3 +103,3 @@
+             retirement.op_fence,
+-            stored.op_id == retirement.op_id,
++            true,
+         )

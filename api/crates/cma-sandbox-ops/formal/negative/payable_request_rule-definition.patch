@@ -1,0 +1,7 @@
+--- a/src/outbox_payable_mint_rules_spec.rs
++++ b/src/outbox_payable_mint_rules_spec.rs
+@@ -7,3 +7,3 @@
+         Some(actual) => request == PayableRequest::Mint(actual),
+-        None => request is Key,
++        None => true,
+     }

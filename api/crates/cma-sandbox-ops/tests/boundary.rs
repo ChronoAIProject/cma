@@ -2695,3 +2695,6 @@ mod reconciliation_orphan_runtime;
 mod agent_skill_http;
 #[path = "boundary/agent_skill_authority.rs"]
 mod agent_skill_authority;
+
+#[path = "boundary/outbox_payable_mint.rs"]
+mod outbox_payable_mint;
