@@ -123,7 +123,6 @@ impl SnapshotVersion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Freshness {
     Environment,
     Fresh,
