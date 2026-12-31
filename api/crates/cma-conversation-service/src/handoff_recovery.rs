@@ -68,7 +68,7 @@ impl<P> Recovery<P> {
     pub async fn run(
         self,
         destination: &impl RecoveryPort<Permit = P>,
-        mut request: Request,
+        request: Request,
         next: Next,
     ) -> Response {
         let Self {
@@ -77,25 +77,36 @@ impl<P> Recovery<P> {
             write_target,
         } = self;
         destination.record(None);
-        let response = tokio::time::timeout_at(deadline, async {
-            if before_access(destination.ready()) == RecoveryAction::OwnerNotReady {
-                return destination.unavailable();
-            }
-            let access = destination.authorize(&request).await;
-            let plan = after_access(access.is_ok(), write_target.is_some());
-            match (plan, access, write_target) {
-                (RecoveryAction::ReturnRefusal, Err(response), _) => return response,
-                (RecoveryAction::DispatchEdit, Ok(_), Some(target)) => {
-                    request.extensions_mut().insert(target);
-                }
-                (RecoveryAction::DispatchRead, Ok(_), None) => {}
-                _ => unreachable!("recovery action must agree with observed inputs"),
-            }
-            next.run(request).await
-        })
+        let response = tokio::time::timeout_at(
+            deadline,
+            recover_before_deadline(destination, request, next, write_target),
+        )
         .await
         .unwrap_or_else(|_| destination.deadline_elapsed());
         destination.record(Some(response.status()));
         destination.retain(response, permit, deadline)
     }
+}
+
+// formal: core — Apply readiness and the checked access result under the caller's deadline. | handoff_recovery::after_access
+async fn recover_before_deadline(
+    destination: &impl RecoveryPort,
+    mut request: Request,
+    next: Next,
+    write_target: Option<FileWriteTarget>,
+) -> Response {
+    if before_access(destination.ready()) == RecoveryAction::OwnerNotReady {
+        return destination.unavailable();
+    }
+    let access = destination.authorize(&request).await;
+    let plan = after_access(access.is_ok(), write_target.is_some());
+    match (plan, access, write_target) {
+        (RecoveryAction::ReturnRefusal, Err(response), _) => return response,
+        (RecoveryAction::DispatchEdit, Ok(_), Some(target)) => {
+            request.extensions_mut().insert(target);
+        }
+        (RecoveryAction::DispatchRead, Ok(_), None) => {}
+        _ => unreachable!("recovery action must agree with observed inputs"),
+    }
+    next.run(request).await
 }
