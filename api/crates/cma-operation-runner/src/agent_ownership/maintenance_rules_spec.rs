@@ -79,7 +79,7 @@ pub open spec fn refused_extension_result(member_remaining_ns: i128, obsolete: b
     settled <==> member_remaining_ns > 0 && obsolete
 }
 
-pub open spec fn containment_result(end: ReceiverEnd, retiring: bool, contained: Containment) -> bool {
+pub open spec fn containment_result(end: ReceiverCancellation, retiring: bool, contained: Containment) -> bool {
     &&& (contained is Cancelled <==> end is CancelledWhileLive)
     &&& (contained is OwnerLost <==> end is NotLive && !retiring)
 }

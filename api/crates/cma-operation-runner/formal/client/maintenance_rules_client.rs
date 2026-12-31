@@ -3,7 +3,7 @@ use cma_operation_runner::agent_ownership::{
         containment, error_reason, heartbeat_record, heartbeat_refusal, legacy_heartbeat_outcome,
         member_is_serving, observation_is_enough, owner_renewal_end, refused_extension_is_settled,
         rejected_heartbeat, renewal_is_obsolete, stop_is_planned, unconfirmed_write_is_read_back,
-        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverEnd,
+        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
     },
     HeartbeatError,
 };
@@ -57,9 +57,9 @@ pub fn check_owner_renewal() {
     let expired = refused_extension_is_settled(0, true);
     let live = refused_extension_is_settled(1, false);
     assert(settled && !expired && !live); // checks refused_extension_result with check_owner_renewal in maintenance_rules::a_refused_extension_needs_a_live_member
-    let now = containment(ReceiverEnd::CancelledWhileLive, false);
-    let handed_over = containment(ReceiverEnd::NotLive, true);
-    let gone = containment(ReceiverEnd::NotLive, false);
+    let now = containment(ReceiverCancellation::CancelledWhileLive, false);
+    let handed_over = containment(ReceiverCancellation::NotLive, true);
+    let gone = containment(ReceiverCancellation::NotLive, false);
     assert(now is Cancelled && handed_over is Settled && gone is OwnerLost); // checks containment_result with check_owner_renewal in maintenance_rules::a_receiver_without_authority_is_an_owner_lost
 }
 

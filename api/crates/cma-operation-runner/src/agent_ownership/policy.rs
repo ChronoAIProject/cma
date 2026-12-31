@@ -17,6 +17,7 @@ pub enum RetirementIntent {
     Inactive,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settlement {
     Released,

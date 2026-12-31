@@ -34,9 +34,9 @@ pub enum OwnerRenewalEnd<Lease> {
 /// What a request to cancel one receiver found.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReceiverEnd {
+pub enum ReceiverCancellation {
     CancelledWhileLive,
-    AlreadyCancelled,
+    AlreadySafelyCancelled,
     NotLive,
 }
 
@@ -171,11 +171,11 @@ pub fn refused_extension_is_settled(member_remaining_ns: i128, obsolete: bool) -
 
 /// Rule — A receiver without a live authority is an owner lost, unless its owner is retiring. A receiver cancelled before is settled.
 #[cfg_attr(verus_keep_ghost, verus_spec(contained => ensures containment_result(end, retiring, contained)))]
-pub fn containment(end: ReceiverEnd, retiring: bool) -> Containment {
+pub fn containment(end: ReceiverCancellation, retiring: bool) -> Containment {
     match end {
-        ReceiverEnd::CancelledWhileLive => Containment::Cancelled,
-        ReceiverEnd::AlreadyCancelled => Containment::Settled,
-        ReceiverEnd::NotLive => {
+        ReceiverCancellation::CancelledWhileLive => Containment::Cancelled,
+        ReceiverCancellation::AlreadySafelyCancelled => Containment::Settled,
+        ReceiverCancellation::NotLive => {
             if retiring {
                 Containment::Settled
             } else {

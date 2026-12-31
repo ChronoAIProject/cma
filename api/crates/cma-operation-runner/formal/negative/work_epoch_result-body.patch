@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/effect_owner_rules.rs
 +++ b/src/agent_ownership/effect_owner_rules.rs
-@@ -73,1 +73,1 @@
+@@ -76,1 +76,1 @@
 -        Some(stored) => stored >= 0 && stored as u64 == epoch,
 +        Some(stored) => stored as u64 == epoch,

@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
     authority_state, claim_has_epoch, effect_needs_permit, owned_work, owner_covers,
-    permit_is_missing, unowned_work, AuthorityState, DiscoveredWork,
+    permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState, DiscoveredWork,
 };
+use cma_sandbox_domain::ownership::Member as DiscoveringMember;
 
 verus! {
 
@@ -49,15 +50,22 @@ pub fn check_discovered_work() {
         reveal_strlit("b");
         assert("a"@[0] == 'a' && "b"@[0] == 'b');
     }
-    let foreign = owned_work("b", "a", true, true);
-    let claimed = owned_work("a", "a", true, true);
-    let ended = owned_work("a", "a", true, false);
-    assert(foreign is ForeignOwner && claimed is ActiveClaim && ended is Take); // checks owned_work_result with check_discovered_work in effect_owner_rules::a_live_owner_keeps_its_work
-    let free = unowned_work(Some("a"), "a", true, false, false);
-    let back = unowned_work(Some("a"), "a", false, true, true);
-    let full = unowned_work(Some("a"), "a", false, false, true);
-    let peer = unowned_work(Some("b"), "a", true, true, true);
-    assert(free is Take && back is Take && full is AssignedElsewhere && peer is AssignedElsewhere); // checks unowned_work_result with check_discovered_work in effect_owner_rules::a_full_member_takes_back_only_its_own_agent
+    let live = recorded_owner_is_live(Some(2), 1);
+    let equal = recorded_owner_is_live(Some(1), 1);
+    let never = recorded_owner_is_live(None, 1);
+    assert(live && !equal && !never); // checks live_owner_result with check_discovered_work in effect_owner_rules::a_recorded_owner_ends_at_its_expiry
+    let foreign = owned_work("b", "a", Some(7), 7, None, "a");
+    let older = owned_work("a", "a", Some(6), 7, Some("b"), "a");
+    let ended = owned_work("a", "a", Some(7), 7, None, "a");
+    assert(foreign is ForeignOwner && older is Take && ended is Take); // checks owned_work_result with check_discovered_work in effect_owner_rules::a_live_owner_keeps_its_work
+    let expired = DiscoveringMember {
+        instance_id: "a".to_string(), protocol: 2, relay_address: "a".to_string(), expires_at_ms: 1, draining: false, owned_agents: 1, max_owned_agents: 1,
+    };
+    let back = unowned_work(Some(&expired), "a", 1, Some("a"));
+    let full = unowned_work(Some(&expired), "a", 1, Some("b"));
+    let peer = unowned_work(Some(&expired), "b", 1, Some("b"));
+    let nobody = unowned_work(None, "a", 1, Some("a"));
+    assert(back is Take && full is AssignedElsewhere && peer is AssignedElsewhere && nobody is AssignedElsewhere); // checks unowned_work_result with check_discovered_work in effect_owner_rules::a_full_member_takes_back_only_its_own_agent
 }
 
 }

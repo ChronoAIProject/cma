@@ -1,5 +1,7 @@
 //! Decide how this process uses and gives up an authority that it already holds.
 
+use super::maintenance_rules::ReceiverCancellation;
+use crate::ownership::{same_owner, OwnerIdentity};
 use cma_sandbox_domain::ownership::OwnershipError;
 
 #[cfg(verus_keep_ghost)]
@@ -41,6 +43,66 @@ pub fn captured_owner_holds(same_authority: bool, current: bool) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(readable => ensures readable_receivers_result(contained, current, readable)))]
 pub fn captured_receivers_are_readable(contained: bool, current: bool) -> bool {
     contained && current
+}
+
+/// Rule — A request names the held owner only if it names this member and all four identity fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures requested_owner_result(member, held, requested, names)))]
+pub fn request_names_owner(
+    member: &str,
+    held: OwnerIdentity<'_>,
+    requested: OwnerIdentity<'_>,
+) -> bool {
+    requested.instance_id == member && same_owner(held, requested)
+}
+
+/// Rule — Two digests name the held owner only if the Agent digest and the owner digest both agree in every byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures owner_digests_result(held_agent, held_owner, selected_agent, selected_owner, names)))]
+pub fn digests_name_owner(
+    held_agent: &[u8; 32],
+    held_owner: &[u8; 32],
+    selected_agent: &[u8; 32],
+    selected_owner: &[u8; 32],
+) -> bool {
+    held_agent == selected_agent && held_owner == selected_owner
+}
+
+/// Rule — A cancellation ended a live receiver only if it was the one that cancelled it while live.
+#[cfg_attr(verus_keep_ghost, verus_spec(ended => ensures ended_receiver_result(outcome, ended)))]
+pub fn cancellation_ended_a_live_receiver(outcome: ReceiverCancellation) -> bool {
+    match outcome {
+        ReceiverCancellation::CancelledWhileLive => true,
+        ReceiverCancellation::AlreadySafelyCancelled => false,
+        ReceiverCancellation::NotLive => false,
+    }
+}
+
+/// Rule — A confirmed receiver is named only if it is registered and no other confirmed one is.
+#[cfg_attr(verus_keep_ghost, verus_spec(sole => ensures sole_registered_result(registered@, sole)))]
+pub fn sole_registered(registered: &[bool]) -> Option<usize> {
+    let mut found: Option<usize> = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= registered.len(),
+            found matches Some(first) ==> first < index && registered@[first as int],
+            forall|i: int| 0 <= i < index && #[trigger] registered@[i] ==> found == Some(i as usize),
+        decreases registered.len() - index,
+    ))]
+    while index < registered.len() {
+        if registered[index] {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(index);
+        }
+        index += 1;
+    }
+    found
+}
+
+/// Rule — A confirmed receiver is the requested one only if it is registered and its digest agrees in every byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(requested => ensures requested_receiver_result(registered, digest, selected, requested)))]
+pub fn receiver_is_requested(registered: bool, digest: &[u8; 32], selected: &[u8; 32]) -> bool {
+    registered && digest == selected
 }
 
 /// Rule — An answer names a receiver only if it is the only one.

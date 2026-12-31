@@ -1,5 +1,5 @@
 --- a/src/agent_ownership/store_renewal_rules.rs
 +++ b/src/agent_ownership/store_renewal_rules.rs
-@@ -61,1 +61,1 @@
+@@ -62,1 +62,1 @@
 -        RenewalEnd::Leased => None,
 +        RenewalEnd::Leased => Some("stale"),

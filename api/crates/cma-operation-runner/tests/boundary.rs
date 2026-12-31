@@ -338,6 +338,12 @@ mod store_forwards;
 mod coordinator_rules;
 #[path = "ownership/transport_rules.rs"]
 mod transport_rules;
+#[path = "ownership/diagnostic_rules.rs"]
+mod diagnostic_rules;
+#[path = "ownership/readiness_rules.rs"]
+mod readiness_rules;
+#[path = "ownership/settlement_rules.rs"]
+mod settlement_rules;
 #[path = "ownership/effect_owner_rules.rs"]
 mod effect_owner_rules;
 #[path = "ownership/local_custody_rules.rs"]

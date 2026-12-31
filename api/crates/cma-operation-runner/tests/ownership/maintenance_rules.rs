@@ -3,7 +3,7 @@ use cma_operation_runner::agent_ownership::{
         containment, error_reason, heartbeat_record, heartbeat_refusal, legacy_heartbeat_outcome,
         member_is_serving, observation_is_enough, owner_renewal_end, refused_extension_is_settled,
         rejected_heartbeat, renewal_is_obsolete, stop_is_planned, unconfirmed_write_is_read_back,
-        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverEnd,
+        withdrawn_view, Containment, HeartbeatOutcome, OwnerRenewalEnd, ReceiverCancellation,
     },
     HeartbeatError, OwnershipError,
 };
@@ -152,18 +152,22 @@ fn a_refused_extension_needs_a_live_member() {
 fn a_receiver_without_authority_is_an_owner_lost() {
     for (end, retiring, contained) in [
         (
-            ReceiverEnd::CancelledWhileLive,
+            ReceiverCancellation::CancelledWhileLive,
             false,
             Containment::Cancelled,
         ),
         (
-            ReceiverEnd::CancelledWhileLive,
+            ReceiverCancellation::CancelledWhileLive,
             true,
             Containment::Cancelled,
         ),
-        (ReceiverEnd::AlreadyCancelled, false, Containment::Settled),
-        (ReceiverEnd::NotLive, true, Containment::Settled),
-        (ReceiverEnd::NotLive, false, Containment::OwnerLost),
+        (
+            ReceiverCancellation::AlreadySafelyCancelled,
+            false,
+            Containment::Settled,
+        ),
+        (ReceiverCancellation::NotLive, true, Containment::Settled),
+        (ReceiverCancellation::NotLive, false, Containment::OwnerLost),
     ] {
         assert_eq!(containment(end, retiring), contained);
     }

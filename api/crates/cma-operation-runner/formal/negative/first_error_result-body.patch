@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -180,1 +180,1 @@
+-        Some(first) => first,
++        Some(_) => next,

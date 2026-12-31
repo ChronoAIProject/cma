@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -159,1 +159,1 @@
+-        Err(failure) => StoppedReceiver::Failed(failure),
++        Err(_) => StoppedReceiver::AskLive,

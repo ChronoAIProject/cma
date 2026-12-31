@@ -12,6 +12,38 @@ pub open spec fn readable_receivers_result(contained: bool, current: bool, reada
     readable <==> contained && current
 }
 
+pub open spec fn requested_owner_result(
+    member: &str, held: OwnerIdentity<'_>, requested: OwnerIdentity<'_>, names: bool,
+) -> bool {
+    names <==> requested.instance_id@ == member@ && crate::ownership::owner_identity_result(held, requested, true)
+}
+
+pub open spec fn owner_digests_result(
+    held_agent: &[u8; 32], held_owner: &[u8; 32], selected_agent: &[u8; 32], selected_owner: &[u8; 32], names: bool,
+) -> bool {
+    names <==> held_agent@ =~= selected_agent@ && held_owner@ =~= selected_owner@
+}
+
+pub open spec fn ended_receiver_result(outcome: ReceiverCancellation, ended: bool) -> bool {
+    ended <==> outcome is CancelledWhileLive
+}
+
+pub open spec fn only_registered(registered: Seq<bool>, index: int) -> bool {
+    0 <= index < registered.len() && registered[index]
+        && forall|other: int| 0 <= other < registered.len() && #[trigger] registered[other] ==> other == index
+}
+
+pub open spec fn sole_registered_result(registered: Seq<bool>, sole: Option<usize>) -> bool {
+    &&& (sole matches Some(first) ==> only_registered(registered, first as int))
+    &&& (sole is None ==> forall|i: int| 0 <= i < registered.len() ==> !#[trigger] only_registered(registered, i))
+}
+
+pub open spec fn requested_receiver_result(
+    registered: bool, digest: &[u8; 32], selected: &[u8; 32], requested: bool,
+) -> bool {
+    requested <==> registered && digest@ =~= selected@
+}
+
 pub open spec fn sole_receiver_result<Receiver>(
     first: Option<Receiver>, more: bool, sole: Option<Receiver>,
 ) -> bool {

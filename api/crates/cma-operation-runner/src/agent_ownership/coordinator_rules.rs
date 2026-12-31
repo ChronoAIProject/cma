@@ -26,12 +26,6 @@ pub fn failures_are_contained(policy: MaintenancePolicy) -> bool {
     }
 }
 
-/// Rule — A legacy step stops as planned only for a drain without a failure, and only if failures are not contained.
-#[cfg_attr(verus_keep_ghost, verus_spec(planned => ensures legacy_stop_result(draining, contained, failed, planned)))]
-pub fn legacy_stop_is_planned(draining: bool, contained: bool, failed: bool) -> bool {
-    draining && !contained && !failed
-}
-
 /// Rule — A step goes on while its member serves. Otherwise it stops for a planned drain and fails for every other reason.
 #[cfg_attr(verus_keep_ghost, verus_spec(point => ensures maintenance_point_result(serving, planned_stop, point)))]
 pub fn maintenance_point(serving: bool, planned_stop: bool) -> MaintenancePoint {

@@ -11,7 +11,7 @@ use crate::agent_ownership::{
         takeover_names_owner, AttemptStep, Incumbent, OwnerChange,
     },
     incarnation::terminated_incarnation_filter,
-    store_renewal_rules::{next_retry_delay_ms, renewal_failure, RenewalEnd},
+    store_renewal_rules::{admitted_renewal, next_retry_delay_ms, renewal_failure, RenewalEnd},
 };
 use mongodb::options::ReturnDocument;
 
@@ -193,14 +193,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         }
     }
 
-    // formal: core — Renew one exact owner and report a missing permit as an unavailable store. | MongoDB driver and tokio clock | The renewal returns nothing only without a permit. | agent_ownership::store_renewal_rules::renewal_failure
+    // formal: core — Renew one exact owner and report a missing permit as an unavailable store. | MongoDB driver and tokio clock | The renewal returns nothing only without a permit. | agent_ownership::store_renewal_rules::admitted_renewal
     pub(super) async fn renew_admitted_owner(
         &self,
         token: &OwnershipToken,
     ) -> Result<OwnershipLease, OwnershipError> {
-        self.renew_owner_until(token, None)
-            .await?
-            .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
+        let renewed = self.renew_owner_until(token, None).await;
+        admitted_renewal(renewed, "renewal admission deadline exceeded".into())
     }
 
     // formal: core — Renew one exact owner until the caller's cutoff and record how it ended. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::store_renewal_rules::renewal_failure

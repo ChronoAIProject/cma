@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -187,1 +187,1 @@
+-        Ok(None) => Err(OwnershipError::Unavailable(cause)),
++        Ok(None) => Err(OwnershipError::Invalid(cause)),

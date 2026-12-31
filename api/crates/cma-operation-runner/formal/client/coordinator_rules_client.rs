@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
         acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
-        failures_are_contained, handoff_is_considered, legacy_stop_is_planned, local_authority_counts,
+        failures_are_contained, handoff_is_considered, local_authority_counts,
         maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
     MaintenancePolicy as FailurePolicy, RetirementIntent as EndIntent, Validity as EndedValidity,
@@ -13,11 +13,6 @@ pub fn check_coordinator_steps() {
     let contain = failures_are_contained(FailurePolicy::ContainFailures);
     let legacy = failures_are_contained(FailurePolicy::Legacy);
     assert(contain && !legacy); // checks contained_failures_result with check_coordinator_steps in coordinator_rules::only_the_containment_policy_contains_failures
-    let planned = legacy_stop_is_planned(true, false, false);
-    let contained = legacy_stop_is_planned(true, true, false);
-    let failed = legacy_stop_is_planned(true, false, true);
-    let serving = legacy_stop_is_planned(false, false, false);
-    assert(planned && !contained && !failed && !serving); // checks legacy_stop_result with check_coordinator_steps in coordinator_rules::only_a_legacy_drain_without_a_failure_is_planned
     let on = maintenance_point(true, false);
     let stop = maintenance_point(false, true);
     let fail = maintenance_point(false, false);

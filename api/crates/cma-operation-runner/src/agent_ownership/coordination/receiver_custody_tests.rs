@@ -94,6 +94,96 @@ async fn a_full_receiver_registry_keeps_existing_registration_custody() {
 }
 
 #[tokio::test]
+async fn a_stale_owner_changes_neither_receiver_registry() {
+    let authority = authority();
+    let original = Arc::new(MissingReceiver::default());
+    let identity = original.identity();
+    let original: Arc<dyn ReceiverRevocation> = original;
+    authority.register_receiver(original.clone()).unwrap();
+    authority.begin_receiver_confirmation(&identity).unwrap();
+    authority.receiver_confirmed(&identity);
+    assert!(authority
+        .confirmed_receivers
+        .lock()
+        .unwrap()
+        .contains(&identity));
+
+    authority.revoke();
+    let late: Arc<dyn ReceiverRevocation> = Arc::new(MissingReceiver::default());
+    assert!(authority.register_receiver(late).is_err());
+    let receivers = authority.receivers.lock().unwrap();
+    assert_eq!(receivers.len(), 1);
+    assert!(Arc::ptr_eq(&receivers[&identity].revocation, &original));
+    assert!(authority
+        .confirmed_receivers
+        .lock()
+        .unwrap()
+        .contains(&identity));
+}
+
+struct Named(usize);
+
+#[async_trait::async_trait]
+impl ReceiverRevocation for Named {
+    fn identity(&self) -> String {
+        format!("receiver-{}", self.0)
+    }
+
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_first_ended_receiver_in_identity_order_is_reported() {
+    let authority = authority();
+    for index in [3, 1, 2] {
+        authority.register_receiver(Arc::new(Named(index))).unwrap();
+    }
+    let end = |identity: &str, failure| {
+        let receivers = authority.receivers.lock().unwrap();
+        receivers[identity].settlement_watch.record(failure);
+    };
+    assert_eq!(authority.receiver_settlement_failure(), None);
+    end("receiver-3", ReceiverSettlementFailure::AuthorityLost);
+    assert_eq!(
+        authority.receiver_settlement_failure(),
+        Some((
+            "receiver-3".into(),
+            ReceiverSettlementFailure::AuthorityLost
+        ))
+    );
+    end("receiver-2", ReceiverSettlementFailure::Invalid);
+    assert_eq!(
+        authority.receiver_settlement_failure(),
+        Some(("receiver-2".into(), ReceiverSettlementFailure::Invalid))
+    );
+}
+
+#[tokio::test]
+async fn a_repeat_at_capacity_clears_only_its_own_confirmation() {
+    let authority = authority();
+    for index in 0..64 {
+        authority.register_receiver(Arc::new(Named(index))).unwrap();
+    }
+    for index in [3, 4] {
+        let identity = format!("receiver-{index}");
+        authority.begin_receiver_confirmation(&identity).unwrap();
+        authority.receiver_confirmed(&identity);
+    }
+    let first = authority.receivers.lock().unwrap()["receiver-3"]
+        .revocation
+        .clone();
+    authority.register_receiver(Arc::new(Named(3))).unwrap();
+    let receivers = authority.receivers.lock().unwrap();
+    assert_eq!(receivers.len(), 64);
+    assert!(Arc::ptr_eq(&receivers["receiver-3"].revocation, &first));
+    let confirmed = authority.confirmed_receivers.lock().unwrap();
+    assert!(!confirmed.contains("receiver-3"));
+    assert!(confirmed.contains("receiver-4"));
+}
+
+#[tokio::test]
 async fn re_registration_preserves_possible_confirmation_and_observed_receiver() {
     for expected in [
         ReceiverConfirmationCustody::PossiblyDelivered,

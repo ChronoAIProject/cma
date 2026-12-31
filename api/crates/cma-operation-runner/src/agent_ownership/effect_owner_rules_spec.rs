@@ -26,18 +26,32 @@ pub open spec fn work_epoch_result(stored: Option<i64>, epoch: u64, same: bool) 
     same <==> (stored matches Some(stored) && stored == epoch)
 }
 
+pub open spec fn live_owner_result(expires_at_ms: Option<i64>, now_ms: i64, live: bool) -> bool {
+    live <==> (expires_at_ms matches Some(expires_at_ms) && expires_at_ms > now_ms)
+}
+
+pub open spec fn claim_runs(claimed_until: Option<&str>, now: &str) -> bool {
+    use vstd::utf8::encode_utf8;
+    claimed_until matches Some(until) && crate::writer::lexically_before(encode_utf8(now@), encode_utf8(until@))
+}
+
 pub open spec fn owned_work_result(
-    owner: &str, instance: &str, same_epoch: bool, claim_runs: bool, work: DiscoveredWork,
+    owner: &str, instance: &str, stored_epoch: Option<i64>, epoch: u64, claimed_until: Option<&str>, now: &str,
+    work: DiscoveredWork,
 ) -> bool {
-    &&& (work is ForeignOwner <==> owner@ != instance@)
-    &&& (work is ActiveClaim <==> owner@ == instance@ && same_epoch && claim_runs)
+    let own = owner@ == instance@;
+    &&& (work is ForeignOwner <==> !own)
+    &&& (work is ActiveClaim <==> own && (stored_epoch matches Some(stored) && stored == epoch) && claim_runs(claimed_until, now))
     &&& !(work is AssignedElsewhere)
 }
 
 pub open spec fn unowned_work_result(
-    preferred: Option<&str>, instance: &str, can_claim: bool, owned_last: bool, is_full: bool, work: DiscoveredWork,
+    preferred: Option<&Member>, instance: &str, now_ms: i64, prior: Option<&str>, work: DiscoveredWork,
 ) -> bool {
-    let own = preferred matches Some(preferred) && preferred@ == instance@;
+    let own = preferred matches Some(member) && member.instance_id@ == instance@;
+    let can_claim = preferred matches Some(member) && cma_sandbox_domain::ownership::member_claim_result(member, now_ms, true);
+    let is_full = preferred matches Some(member) && member.owned_agents == member.max_owned_agents;
+    let owned_last = prior matches Some(prior) && prior@ == instance@;
     &&& (work is Take <==> own && (can_claim || (owned_last && is_full)))
     &&& (work is Take || work is AssignedElsewhere)
 }

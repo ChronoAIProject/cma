@@ -7,6 +7,10 @@ use crate::agent_ownership::{
         self, heartbeat_record, heartbeat_refusal, legacy_heartbeat_outcome, member_is_serving,
         withdrawn_view,
     },
+    readiness_rules::{
+        earliest_end, legacy_heartbeat_step, local_lease_ended_first, routing_has_changed,
+        view_publication, LegacyHeartbeatStep, ViewPublication,
+    },
 };
 use crate::ownership::{
     lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
@@ -156,7 +160,7 @@ impl OwnershipCoordinator {
         result
     }
 
-    // formal: blocked — Preserve heartbeat timer, diagnostics, membership publication, and clock effects. | duplicate_process_members_keep_the_legacy_heartbeat_diagnostic
+    // formal: core — Check the reply, then stop, refuse or extend the local lease under its lock. | tokio clock and watch | A drain starts only under the same lock. | agent_ownership::readiness_rules::legacy_heartbeat_step
     fn accept_legacy_heartbeat(
         &self,
         established_deadline: Instant,
@@ -168,10 +172,13 @@ impl OwnershipCoordinator {
             self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
         })?;
         // Preserve the earlier local-lease boundary when the store's own timer wins.
-        if lease_span_is_live(remaining_ns(store_until, established_deadline))
-            && !lease_span_is_live(remaining_ns(established_deadline, Instant::now()))
-            && matches!(heartbeat, Ok(Err(HeartbeatError::Deadline)))
-        {
+        let failure = match &heartbeat {
+            Ok(Err(error)) => Some(error),
+            Ok(Ok(_)) | Err(_) => None,
+        };
+        let store_after_local = remaining_ns(store_until, established_deadline);
+        let local = remaining_ns(established_deadline, Instant::now());
+        if local_lease_ended_first(store_after_local, local, failure) {
             return Err(self.maintenance_error(
                 "member_local_deadline",
                 None,
@@ -206,13 +213,12 @@ impl OwnershipCoordinator {
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
-            let stopped = self.planned_legacy_stop()
-                && lease_span_is_live(remaining_ns(*current, Instant::now()));
-            if !stopped
-                && (!lease_span_is_live(remaining_ns(*current, Instant::now()))
-                    || self.is_draining()
-                    || *self.failed.borrow())
-            {
+            let draining = self.is_draining();
+            let contained = self.contains_failures();
+            let member_ns = remaining_ns(*current, Instant::now());
+            let failed = *self.failed.borrow();
+            let step = legacy_heartbeat_step(draining, contained, failed, member_ns);
+            if step == LegacyHeartbeatStep::Refuse {
                 drop(current);
                 return Err(self.maintenance_error(
                     "member_local_deadline",
@@ -221,10 +227,10 @@ impl OwnershipCoordinator {
                 ));
             }
             self.publish_membership(sample_started, &membership, member_deadline)?;
-            if !stopped {
+            if step == LegacyHeartbeatStep::Extend {
                 *current = member_deadline;
             }
-            stopped
+            step == LegacyHeartbeatStep::Stop
         };
         if stopped {
             on_planned_stop("member_local_deadline")?;
@@ -390,7 +396,7 @@ impl OwnershipCoordinator {
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
-    // formal: blocked — Keep membership validation, the clock and watch update around the runner plan. | membership_watch_counts_expired_reconfirmation_with_the_same_members
+    // formal: core — Check the sample, bound its view by every eligible lease and replace the published view. | tokio clock and watch | The member lock and the watch keep one writer. | agent_ownership::readiness_rules::view_publication
     pub(super) fn publish_membership(
         &self,
         sample_started_at: Instant,
@@ -398,9 +404,9 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         let mut previous_started = self.membership_sample_started.lock().unwrap();
-        if lease_span_is_live(remaining_ns(*previous_started, sample_started_at))
-            && !self.is_draining()
-        {
+        let previous_ahead = remaining_ns(*previous_started, sample_started_at);
+        let publication = view_publication(previous_ahead, self.is_draining());
+        if publication == ViewPublication::Suppress {
             return Ok(());
         }
         membership.require_compatible()?;
@@ -417,17 +423,22 @@ impl OwnershipCoordinator {
             ));
         }
         let eligible = eligible_ids(membership);
-        let mut valid_until = member_deadline;
+        let mut ends = vec![member_deadline];
         for member in eligible_members(membership) {
             let remaining = renewal_lifetime_ms(membership.now_ms, member.expires_at_ms)
                 .ok_or(OwnershipError::Stale)?;
             let expires = sample_started_at
                 .checked_add(Duration::from_millis(remaining))
                 .ok_or(OwnershipError::Stale)?;
-            valid_until = valid_until.min(expires);
+            ends.push(expires);
         }
+        let spans: Vec<_> = ends
+            .iter()
+            .map(|end| remaining_ns(*end, sample_started_at))
+            .collect();
+        let valid_until = earliest_end(&spans).map_or(member_deadline, |first| ends[first]);
         // A stopped tick still checks the receipt, but cannot restore the withdrawn view.
-        if self.is_draining() {
+        if publication == ViewPublication::CheckOnly {
             return Ok(());
         }
         *previous_started = sample_started_at;
@@ -446,11 +457,12 @@ impl OwnershipCoordinator {
             };
             let previous = membership_watch_state(remaining);
             let candidate_live = lease_span_is_live(remaining_ns(valid_until, now));
-            let eligibility_changed = candidate_live
-                && match update {
-                    MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
-                    MembershipUpdate::Unavailable { .. } => true,
-                };
+            let confirmed = match update {
+                MembershipUpdate::Confirmed(view) => Some(eligible_ids(&view.membership)),
+                MembershipUpdate::Unavailable { .. } => None,
+            };
+            let eligibility_changed =
+                routing_has_changed(candidate_live, confirmed.as_deref(), &eligible);
             *update = match membership_watch_plan(previous, candidate_live, eligibility_changed) {
                 MembershipWatchPlan::Withdraw {
                     generation_increment,

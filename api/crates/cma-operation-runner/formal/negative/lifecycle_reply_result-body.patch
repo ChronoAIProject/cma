@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -272,1 +272,1 @@
+-    } else if seen {
++    } else if !seen {

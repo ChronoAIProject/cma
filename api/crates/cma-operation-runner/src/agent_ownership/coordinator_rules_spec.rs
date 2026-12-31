@@ -4,10 +4,6 @@ pub open spec fn contained_failures_result(policy: MaintenancePolicy, contained:
     contained <==> policy is ContainFailures
 }
 
-pub open spec fn legacy_stop_result(draining: bool, contained: bool, failed: bool, planned: bool) -> bool {
-    planned <==> draining && !contained && !failed
-}
-
 pub open spec fn maintenance_point_result(serving: bool, planned_stop: bool, point: MaintenancePoint) -> bool {
     &&& (point is Continue <==> serving)
     &&& (point is Stop <==> !serving && planned_stop)

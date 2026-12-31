@@ -1,12 +1,15 @@
 use cma_operation_runner::agent_ownership::{
     local_custody_rules::{
-        activation_start, batch_maintenance_runs, captured_owner_holds,
-        captured_receivers_are_readable, cleanup_is_quarantined, fault_may_be_armed,
-        owner_may_be_captured, retirement_end, shutdown_may_settle, sole_receiver, ActivationStart,
-        RetirementEnd,
+        activation_start, batch_maintenance_runs, cancellation_ended_a_live_receiver,
+        captured_owner_holds, captured_receivers_are_readable, cleanup_is_quarantined,
+        digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
+        request_names_owner, retirement_end, shutdown_may_settle, sole_receiver, sole_registered,
+        ActivationStart, RetirementEnd,
     },
+    maintenance_rules::ReceiverCancellation,
     OwnershipError,
 };
+use cma_operation_runner::ownership::OwnerIdentity;
 
 fn unavailable() -> OwnershipError {
     OwnershipError::Unavailable("store".into())
@@ -18,6 +21,70 @@ fn refusals() -> [OwnershipError; 3] {
         OwnershipError::IncompatibleProtocol,
         OwnershipError::Invalid("row".into()),
     ]
+}
+
+#[test]
+fn a_request_names_the_exact_held_owner() {
+    let held = OwnerIdentity {
+        agent_id: "agent-a",
+        instance_id: "member-a",
+        epoch: 7,
+        protocol: 2,
+    };
+    assert!(request_names_owner("member-a", held, held));
+    assert!(!request_names_owner("member-b", held, held));
+    let foreign = OwnerIdentity {
+        instance_id: "member-b",
+        ..held
+    };
+    assert!(!request_names_owner("member-b", held, foreign));
+    for other in [
+        OwnerIdentity {
+            agent_id: "agent-b",
+            ..held
+        },
+        OwnerIdentity { epoch: 8, ..held },
+        OwnerIdentity {
+            protocol: 1,
+            ..held
+        },
+    ] {
+        assert!(!request_names_owner("member-a", held, other));
+    }
+}
+
+#[test]
+fn both_digests_name_the_owner() {
+    let (agent, owner) = ([1; 32], [2; 32]);
+    let mut last_byte = owner;
+    last_byte[31] = 3;
+    assert!(digests_name_owner(&agent, &owner, &agent, &owner));
+    assert!(!digests_name_owner(&agent, &owner, &agent, &last_byte));
+    assert!(!digests_name_owner(&agent, &owner, &owner, &owner));
+}
+
+#[test]
+fn only_a_live_receiver_is_ended_by_a_cancellation() {
+    use ReceiverCancellation::{AlreadySafelyCancelled, CancelledWhileLive, NotLive};
+    assert!(cancellation_ended_a_live_receiver(CancelledWhileLive));
+    assert!(!cancellation_ended_a_live_receiver(AlreadySafelyCancelled));
+    assert!(!cancellation_ended_a_live_receiver(NotLive));
+}
+
+#[test]
+fn only_one_registered_confirmation_names_a_receiver() {
+    assert_eq!(sole_registered(&[]), None);
+    assert_eq!(sole_registered(&[false, false]), None);
+    assert_eq!(sole_registered(&[false, true, false]), Some(1));
+    assert_eq!(sole_registered(&[true, false, true]), None);
+}
+
+#[test]
+fn only_the_requested_registered_receiver_is_armed() {
+    let (digest, other) = ([1; 32], [2; 32]);
+    assert!(receiver_is_requested(true, &digest, &digest));
+    assert!(!receiver_is_requested(false, &digest, &digest));
+    assert!(!receiver_is_requested(true, &digest, &other));
 }
 
 #[test]

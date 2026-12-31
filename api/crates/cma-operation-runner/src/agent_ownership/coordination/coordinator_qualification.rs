@@ -1,13 +1,14 @@
 //! Capture only authority already held by this process.
 
 use super::{
-    super::{authority::ReceiverCancellation, transport::QualificationRevoke, MaintenancePolicy},
+    super::{transport::QualificationRevoke, MaintenancePolicy},
     Authority, OwnershipCoordinator, OwnershipToken,
 };
 use crate::agent_ownership::coordination::qualification::{agent_digest, ReceiverRevokeQualification};
 use crate::agent_ownership::local_custody_rules::{
-    captured_owner_holds, captured_receivers_are_readable, fault_may_be_armed,
-    owner_may_be_captured, sole_receiver,
+    cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
+    digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
+    request_names_owner, sole_registered,
 };
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -30,12 +31,13 @@ impl CapturedOwner {
         captured_owner_holds(same, current)
     }
 
-    // formal: blocked — Compare the outcome of the cancellation with the one that ended a live receiver. | authority watch | The signal rule of the watch chose the outcome. | cancelling_a_captured_owner_reports_only_a_live_receiver
+    // formal: core — Cancel the receiver and report whether this ended a live one. | authority watch | The signal rule of the watch chose the outcome. | agent_ownership::local_custody_rules::cancellation_ended_a_live_receiver
     pub fn cancel(self) -> bool {
-        self.0.cancel_receiver() == ReceiverCancellation::CancelledWhileLive
+        let outcome = self.0.cancel_receiver();
+        cancellation_ended_a_live_receiver(outcome)
     }
 
-    // formal: core — Read the confirmed and registered receivers under both locks and hash the only one. | agent_ownership::local_custody_rules::sole_receiver
+    // formal: core — Read the confirmed and registered receivers under both locks and hash the only one. | agent_ownership::local_custody_rules::sole_registered
     pub fn confirmed_receiver_digest(&self) -> Option<[u8; 32]> {
         let authority = &self.0;
         let contained = authority.policy == MaintenancePolicy::ContainFailures;
@@ -45,12 +47,12 @@ impl CapturedOwner {
         }
         let registered = authority.receivers.lock().unwrap();
         let confirmed = authority.confirmed_receivers.lock().unwrap();
-        let mut receivers = confirmed
+        let known: Vec<_> = confirmed
             .iter()
-            .filter(|receiver| registered.contains_key(*receiver));
-        let first = receivers.next();
-        let more = receivers.next().is_some();
-        let receiver = sole_receiver(first, more)?;
+            .map(|receiver| registered.contains_key(receiver))
+            .collect();
+        let sole = sole_registered(&known)?;
+        let receiver = confirmed.iter().nth(sole)?;
         Some(Sha256::digest(receiver.as_bytes()).into())
     }
 
@@ -68,10 +70,15 @@ impl CapturedOwner {
         }
         let registered = authority.receivers.lock().unwrap();
         let confirmed = authority.confirmed_receivers.lock().unwrap();
-        let Some(receiver) = confirmed.iter().find(|receiver| {
-            registered.contains_key(*receiver)
-                && <[u8; 32]>::from(Sha256::digest(receiver.as_bytes())) == receiver_digest
-        }) else {
+        let mut requested = None;
+        for receiver in confirmed.iter() {
+            let digest: [u8; 32] = Sha256::digest(receiver.as_bytes()).into();
+            if receiver_is_requested(registered.contains_key(receiver), &digest, &receiver_digest) {
+                requested = Some(receiver);
+                break;
+            }
+        }
+        let Some(receiver) = requested else {
             return false;
         };
         let mut registration = authority.qualification_revoke.lock().unwrap();
@@ -95,14 +102,15 @@ impl OwnershipCoordinator {
         &self,
         token: &OwnershipToken,
     ) -> Option<CapturedOwner> {
-        let own = token.instance_id == self.instance_id;
-        if !own || !self.is_ready() {
+        // The named member is checked first, before any lock or validity is read.
+        if token.instance_id != self.instance_id || !self.is_ready() {
             return None;
         }
         let local = self.owned.lock().unwrap();
         let authority = local.get(&token.agent_id)?.authority.as_ref()?;
         let serving = self.is_ready();
-        let same = own && authority.token == *token;
+        let held = authority.token.identity();
+        let same = request_names_owner(&self.instance_id, held, token.identity());
         // Reading the validity records an expiry, so read it only for this owner.
         let current = serving && same && authority.is_current();
         owner_may_be_captured(serving, same, current).then(|| CapturedOwner(Arc::clone(authority)))
@@ -129,8 +137,12 @@ impl OwnershipCoordinator {
             // Reading the validity records an expiry, so read it only while serving.
             let current = serving && own && authority.is_current();
             let same = current
-                && agent_digest(&authority.token.agent_id) == selected_agent
-                && qualification_owner_digest(&authority.token) == selected_owner;
+                && digests_name_owner(
+                    &agent_digest(&authority.token.agent_id),
+                    &qualification_owner_digest(&authority.token),
+                    &selected_agent,
+                    &selected_owner,
+                );
             if owner_may_be_captured(serving, same, current) {
                 return Some(CapturedOwner(Arc::clone(authority)));
             }

@@ -1,14 +1,16 @@
-use super::super::authority::ReceiverCancellation;
 use super::super::remaining_ns;
 use super::*;
 pub(super) use crate::agent_ownership::maintenance_rules::error_reason;
 use crate::agent_ownership::maintenance_rules::{
     containment, owner_renewal_end, refused_extension_is_settled, renewal_is_obsolete, Containment,
-    OwnerRenewalEnd, ReceiverEnd,
+    OwnerRenewalEnd,
+};
+use crate::agent_ownership::readiness_rules::{
+    deadline_is_ahead, grant_may_read_view, grant_view, renewal_member, GrantView,
 };
 use crate::ownership::{
-    grant_placement_refresh, lease_span_exceeds_minimum, lease_span_is_live, owner_renewal_gate,
-    GrantPlacementRefresh, OwnerRenewalGate, RenewalMemberState,
+    grant_placement_refresh, lease_span_exceeds_minimum, owner_renewal_gate, GrantPlacementRefresh,
+    OwnerRenewalGate,
 };
 
 #[cfg(test)]
@@ -180,7 +182,7 @@ impl OwnershipCoordinator {
         self.owner_deadline_under_member_lock(authority, stage, *member)
     }
 
-    // formal: blocked — Keep the two Tokio clock samples and the lazy watch reads under the member lock. | renewal_gate_preserves_planned_stop_and_member_expiry_order
+    // formal: core — Sample the owner deadline, then the failure, the member lease, the drain and the policy under the member lock. | tokio clock and watch | An owner that is already obsolete is skipped before any sample. | agent_ownership::readiness_rules::renewal_member
     fn owner_deadline_under_member_lock(
         &self,
         authority: &Authority,
@@ -192,22 +194,16 @@ impl OwnershipCoordinator {
         }
         #[cfg(test)]
         let _ = BEFORE_RENEWAL_DEADLINE.try_with(|hook| hook(authority, stage));
-        let deadline = authority
-            .established_deadline()
-            .filter(|until| *until > Instant::now());
-        let membership = if *self.failed.borrow() || Instant::now() >= member {
-            RenewalMemberState::Unavailable
-        } else if self.is_draining() {
-            let planned_legacy_stop = self.planned_legacy_stop();
-            RenewalMemberState::Draining {
-                planned_legacy_stop,
-                obsolete: planned_legacy_stop && deadline.is_none() && renewal_obsolete(authority),
-            }
-        } else {
-            RenewalMemberState::Serving {
-                obsolete: renewal_obsolete(authority),
-            }
-        };
+        let established = authority.established_deadline();
+        let now = Instant::now();
+        let ahead = deadline_is_ahead(established.map(|until| remaining_ns(until, now)));
+        let deadline = established.filter(|_| ahead);
+        let failed = *self.failed.borrow();
+        let member_ns = remaining_ns(member, Instant::now());
+        let draining = self.is_draining();
+        let contained = self.contains_failures();
+        let obsolete = renewal_obsolete(authority);
+        let membership = renewal_member(failed, member_ns, draining, contained, obsolete);
         match owner_renewal_gate(membership, deadline) {
             OwnerRenewalGate::Proceed(until) => Ok(Some(until)),
             OwnerRenewalGate::Skip => Ok(None),
@@ -232,11 +228,7 @@ impl OwnershipCoordinator {
         }
         // Validity and cancellation share the authority's deadline lock. A
         // racing expiry or generic revocation can never become containment.
-        let end = match authority.cancel_receiver_from(reason) {
-            ReceiverCancellation::CancelledWhileLive => ReceiverEnd::CancelledWhileLive,
-            ReceiverCancellation::AlreadySafelyCancelled => ReceiverEnd::AlreadyCancelled,
-            ReceiverCancellation::NotLive => ReceiverEnd::NotLive,
-        };
+        let end = authority.cancel_receiver_from(reason);
         if !self.is_ready() {
             return Err(fatal("member_after_containment", OwnershipError::Stale));
         }
@@ -265,7 +257,7 @@ impl OwnershipCoordinator {
     /// Ensure the placement view has fresh validity before a receiver challenge.
     /// Renews the local member lease when the local deadline limits placement;
     /// otherwise refreshes peer membership from the store.
-    // formal: blocked — Keep the maintenance and retry guards, clock reads and awaited store calls around the runner plan. | grant_refresh_renews_when_local_headroom_equals_the_requested_minimum
+    // formal: core — Reuse, renew or read the view under the maintenance guards and return it only while it runs. | tokio clock and watch | The guards keep one writer of the member lease. | agent_ownership::readiness_rules::grant_view
     pub async fn refresh_placement_for_grant(
         &self,
         min_remaining: Duration,
@@ -280,13 +272,20 @@ impl OwnershipCoordinator {
             let _maintenance = self.maintenance.lock().await;
             // A preceding grant can already have renewed the local member.
             // Reuse its confirmation only if every peer has enough validity.
-            if !self.is_ready() {
-                return Err(OwnershipError::Stale);
-            }
-            if let MembershipUpdate::Confirmed(view) = &*self.membership_updates.borrow() {
-                let remaining = view.valid_until.saturating_duration_since(Instant::now());
-                if lease_span_exceeds_minimum(remaining.as_nanos(), minimum_ns) {
-                    return Ok(view.clone());
+            let serving = self.is_ready();
+            {
+                let updates = self.membership_updates.borrow();
+                let view = match &*updates {
+                    MembershipUpdate::Confirmed(view) => Some(view),
+                    MembershipUpdate::Unavailable { .. } => None,
+                };
+                let now = Instant::now();
+                let view_ns =
+                    view.map(|view| view.valid_until.saturating_duration_since(now).as_nanos());
+                match (grant_view(serving, view_ns, minimum_ns), view) {
+                    (GrantView::Refuse, _) => return Err(OwnershipError::Stale),
+                    (GrantView::Reuse, Some(view)) => return Ok(view.clone()),
+                    _ => {}
                 }
             }
             // Contained heartbeats own the deadline through reply validation
@@ -302,31 +301,38 @@ impl OwnershipCoordinator {
                 let current = *self.member_deadline.lock().unwrap();
                 current.saturating_duration_since(Instant::now())
             };
-            if grant_placement_refresh(remaining.as_nanos(), minimum_ns, contained, active_episode)
-                == GrantPlacementRefresh::RenewMember
-            {
+            let refresh = grant_placement_refresh(
+                remaining.as_nanos(),
+                minimum_ns,
+                contained,
+                active_episode,
+            );
+            let member_renewed = if refresh == GrantPlacementRefresh::RenewMember {
                 let on_drain =
                     |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
-                if self.refresh_membership(on_drain).await?.is_none() {
-                    return Err(OwnershipError::Unavailable(
-                        "member lease renewal skipped during placement refresh".into(),
-                    ));
-                }
+                let renewed = self.refresh_membership(on_drain).await?;
+                Some(renewed.is_some())
             } else {
                 drop(retry);
                 self.refresh_membership_view().await?;
+                None
+            };
+            if !grant_may_read_view(member_renewed) {
+                return Err(OwnershipError::Unavailable(
+                    "member lease renewal skipped during placement refresh".into(),
+                ));
             }
         } else {
             self.refresh_membership_view().await?;
         }
-        match &*self.membership_updates.borrow() {
-            MembershipUpdate::Confirmed(view)
-                if lease_span_is_live(remaining_ns(view.valid_until, Instant::now())) =>
-            {
-                Ok(view.clone())
-            }
-            _ => Err(OwnershipError::Stale),
-        }
+        let updates = self.membership_updates.borrow();
+        let view = match &*updates {
+            MembershipUpdate::Confirmed(view) => Some(view),
+            MembershipUpdate::Unavailable { .. } => None,
+        };
+        let now = Instant::now();
+        let ahead = deadline_is_ahead(view.map(|view| remaining_ns(view.valid_until, now)));
+        view.filter(|_| ahead).cloned().ok_or(OwnershipError::Stale)
     }
 }
 

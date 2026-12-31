@@ -1,8 +1,10 @@
-use cma_operation_runner::ownership::LifecycleResource;
+use cma_operation_runner::ownership::{LifecycleResource, OwnerIdentity as BatchOwner};
+use cma_sandbox_domain::ownership::OwnershipError as RenewalRefusal;
 use cma_operation_runner::agent_ownership::{
     acquisition_rules::AttemptEnd,
     store_renewal_rules::{
-        batch_is_complete, command_fits, lease_end_ms, lifecycle_answer, next_retry_delay_ms,
+        admitted_renewal, batch_is_complete, command_fits, lease_end_ms, lifecycle_answer,
+        next_retry_delay_ms, readback_confirms_batch,
         readback_is_ordered, renewal_failure, terminal_statuses, RenewalEnd,
         readback_proves_nothing, renewal_window, token_joins_batch, CommitProof, LifecycleAnswer,
     },
@@ -21,10 +23,27 @@ pub fn check_renewal_batch() {
     let twice = token_joins_batch("a", "a", true);
     let foreign = token_joins_batch("a", "b", false);
     assert(peer && !twice && !foreign); // checks batch_member_result with check_renewal_batch in store_renewal_rules::a_batch_names_one_member_and_each_agent_once
-    let whole = batch_is_complete(2, 2, 2);
-    let missing = batch_is_complete(1, 1, 2);
-    let changed = batch_is_complete(2, 1, 2);
-    assert(whole && !missing && !changed); // checks complete_batch_result with check_renewal_batch in store_renewal_rules::a_batch_needs_every_owner_unchanged
+    let named: [BatchOwner; 1] = [BatchOwner { agent_id: "a", instance_id: "a", epoch: 7, protocol: 2 }];
+    let newer: [Option<BatchOwner>; 1] = [Some(BatchOwner { agent_id: "a", instance_id: "a", epoch: 8, protocol: 2 })];
+    let exact: [Option<BatchOwner>; 1] = [Some(named[0])];
+    let absent: [Option<BatchOwner>; 1] = [None];
+    assert(named@[0].epoch == 7 && newer@[0]->Some_0.epoch == 8 && exact@[0] == Some(named@[0]) && absent@[0] is None);
+    let whole = batch_is_complete(1, &exact, &named);
+    let missing = batch_is_complete(1, &absent, &named);
+    let changed = batch_is_complete(1, &newer, &named);
+    let extra = batch_is_complete(2, &exact, &named);
+    assert(whole && !missing && !changed && !extra); // checks complete_batch_result with check_renewal_batch in store_renewal_rules::a_batch_needs_every_owner_unchanged
+    let proposed: [(BatchOwner, i64); 1] = [(named[0], 9)];
+    let returned: [Option<(BatchOwner, i64)>; 1] = [Some((named[0], 9))];
+    let shorter: [Option<(BatchOwner, i64)>; 1] = [Some((named[0], 8))];
+    assert(proposed@[0].1 == 9 && returned@[0] == Some(proposed@[0]) && shorter@[0]->Some_0.1 == 8);
+    let confirmed = readback_confirms_batch(1, &returned, &proposed);
+    let other_end = readback_confirms_batch(1, &shorter, &proposed);
+    assert(confirmed && !other_end); // checks confirmed_batch_result with check_renewal_batch in store_renewal_rules::a_readback_needs_the_exact_owner_and_expiry
+    let refused = admitted_renewal(Err::<Option<u8>, RenewalRefusal>(RenewalRefusal::Stale), String::new());
+    let unadmitted = admitted_renewal(Ok::<Option<u8>, RenewalRefusal>(None), String::new());
+    let leased = admitted_renewal(Ok::<Option<u8>, RenewalRefusal>(Some(7)), String::new());
+    assert(refused == Err::<u8, RenewalRefusal>(RenewalRefusal::Stale) && unadmitted is Err && unadmitted->Err_0 is Unavailable && leased == Ok::<u8, RenewalRefusal>(7)); // checks admitted_renewal_result with check_renewal_batch in store_renewal_rules::a_renewal_without_a_permit_is_unavailable
 }
 
 pub fn check_renewal_record() {

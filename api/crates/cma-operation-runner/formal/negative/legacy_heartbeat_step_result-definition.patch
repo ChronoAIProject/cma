@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -33,1 +33,1 @@
+-    &&& (step is Stop <==> draining && !contained && !failed && remaining_ns > 0)
++    &&& true

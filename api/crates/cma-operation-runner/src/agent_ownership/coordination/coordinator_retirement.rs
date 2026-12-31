@@ -5,6 +5,10 @@ use crate::agent_ownership::coordination::{
 use crate::agent_ownership::local_custody_rules::{
     retirement_end, shutdown_may_settle, RetirementEnd,
 };
+use crate::agent_ownership::settlement_rules::{
+    recovery_wake_is_due, release_admission, successor_read_end, successor_read_is_due,
+    SuccessorRead,
+};
 use crate::ownership::{
     retirement_completion, retirement_entry, successor_observation, RetirementEntry,
     RetirementSlotAction, SuccessorObservation,
@@ -16,7 +20,7 @@ const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);
 const STAGE_BUDGET: Duration = Duration::from_secs(2);
 
 impl OwnershipCoordinator {
-    // formal: blocked — The cleanup lock and exact slot lookup supply the retirement entry plan, then the caller runs the bounded effects. | retirement_replays_only_the_original_authoritys_cached_settlement
+    // formal: core — Join local work, look for a successor, settle the receivers and release the owner under the cleanup lock. | tokio clock and store port | Every stage has its own cutoff. | agent_ownership::settlement_rules::successor_read_end
     pub(super) async fn settle_retirement<F>(
         &self,
         authority: &Arc<Authority>,
@@ -39,34 +43,36 @@ impl OwnershipCoordinator {
         }
         // A receiver that always times out must not starve the independent
         // newer-owner proof. This opportunity survives a dropped attempt.
-        if state.observe_next || self.is_draining() || authority.settlement_error().is_some() {
+        let draining = self.is_draining();
+        let receiver_failed = authority.settlement_error().is_some();
+        if successor_read_is_due(state.observe_next, draining, receiver_failed) {
             state.observe_next = false;
             let observation_until = until.min(Instant::now() + STAGE_BUDGET);
-            match within(observation_until, async {
+            let read = within(observation_until, async {
                 let proof = self.observe_successor(authority).await?;
+                let mut renewal_ended = false;
                 if proof.is_some() {
                     authority.abort_renewal_until(observation_until).await?;
+                    renewal_ended = true;
                 }
-                Ok(proof)
+                Ok((proof, renewal_ended))
             })
-            .await
-            {
-                Ok(Some(settlement)) => {
+            .await;
+            match successor_read_end(read) {
+                SuccessorRead::Finish(settlement) => {
                     self.complete_retirement(authority, &mut state, settlement)
                         .await;
                     return Ok(settlement);
                 }
-                Ok(None) | Err(OwnershipError::Unavailable(_)) => (),
-                Err(error) => return Err(error),
+                SuccessorRead::FallBack => (),
+                SuccessorRead::Refuse(error) => return Err(error),
             }
         }
         state.observe_next = true;
         stage(until, revoke)
             .await
             .map_err(|error| authority.retain_settlement_error(error))?;
-        if let Some(error) = authority.settlement_error() {
-            return Err(error);
-        }
+        release_admission(authority.settlement_error())?;
         let release_until = until.min(Instant::now() + STAGE_BUDGET);
         within(release_until, async {
             authority.join_renewal_until(release_until).await?;
@@ -184,7 +190,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — Sample exact slot and acquisition under the map lock, apply the plan, then publish diagnostics and recovery wake. | retirement_completion_retains_the_slot_of_a_pending_acquisition
+    // formal: core — Apply the slot plan under the map lock, record the settlement and wake the member once. | tokio watch | Only the first settlement reaches this function. | agent_ownership::settlement_rules::recovery_wake_is_due
     pub(super) async fn complete_retirement(
         &self,
         authority: &Arc<Authority>,
@@ -212,7 +218,8 @@ impl OwnershipCoordinator {
         authority.log_ownership_cleanup_completed(settlement);
         // A failed receiver can leave a running Turn with no new input to
         // trigger discovery. Only the first confirmed release can wake it.
-        if settlement == Settlement::Released && authority.receiver_cancelled() && self.is_ready() {
+        let cancelled = authority.receiver_cancelled();
+        if recovery_wake_is_due(settlement, cancelled, self.is_ready()) {
             self.notify_ownership_change(&authority.token.agent_id);
         }
     }

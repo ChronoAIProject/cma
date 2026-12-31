@@ -1,9 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     coordinator_rules::{
         acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred,
-        cleanup_is_due, failures_are_contained, handoff_is_considered, legacy_stop_is_planned,
-        local_authority_counts, maintenance_point, retirement_source, rotation_index,
-        MaintenancePoint,
+        cleanup_is_due, failures_are_contained, handoff_is_considered, local_authority_counts,
+        maintenance_point, retirement_source, rotation_index, MaintenancePoint,
     },
     MaintenancePolicy, RetirementIntent, Validity,
 };
@@ -12,17 +11,6 @@ use cma_operation_runner::agent_ownership::{
 fn only_the_containment_policy_contains_failures() {
     assert!(failures_are_contained(MaintenancePolicy::ContainFailures));
     assert!(!failures_are_contained(MaintenancePolicy::Legacy));
-}
-
-#[test]
-fn only_a_legacy_drain_without_a_failure_is_planned() {
-    for case in 0..8u8 {
-        let (draining, contained, failed) = (case & 1 != 0, case & 2 != 0, case & 4 != 0);
-        assert_eq!(
-            legacy_stop_is_planned(draining, contained, failed),
-            case == 1
-        );
-    }
 }
 
 #[test]

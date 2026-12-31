@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules_spec.rs
++++ b/src/agent_ownership/settlement_rules_spec.rs
+@@ -40,1 +40,1 @@
+-    timely <==> remaining_ns > 0 && current
++    timely ==> remaining_ns > 0 && current

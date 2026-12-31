@@ -1,12 +1,15 @@
 use super::{Authority, OwnershipError, OwnershipToken, Settlement};
 use crate::agent_ownership::{
+    diagnostic_rules::{
+        applied_outcome, cleanup_record, event_record, settlement_outcome, NegotiationEvent,
+    },
     effect_owner_rules::owner_covers,
     local_custody_rules::{cleanup_is_quarantined, sole_receiver},
     maintenance_rules::error_reason,
 };
 use cma_types::AgentId;
 use cma_sandbox_adapter::owner_protocol::{
-    OwnershipFailure, OwnershipFailureReason, ReceiverSettlementFailure,
+    OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverSettlementFailure,
 };
 use sha2::{Digest, Sha256};
 use std::{cell::Cell, future::Future};
@@ -54,26 +57,17 @@ pub(super) async fn trace_acquisition<T>(
     result
 }
 
-// formal: blocked — Record whether the lease of a challenge was applied. | tracing | The record carries digests and fixed names, never raw identities or messages. | challenge_apply_and_peer_refusal_share_redacted_owner_lineage
+// formal: core — Record whether the lease of a challenge was applied. | tracing | The record carries digests and fixed names, never raw identities or messages. | agent_ownership::diagnostic_rules::applied_outcome
 pub(super) fn challenge_lease_applied(token: &OwnershipToken, applied: bool) {
     let fields = Correlation::new(&token.agent_id, None, &token.instance_id);
+    let outcome = applied_outcome(applied);
     with_root(|| {
         tracing::info!(target: TARGET, parent: None,
             agent_sha256 = %fields.agent_sha256, instance_sha256 = %fields.instance_sha256,
             epoch = token.epoch, protocol = token.protocol, stage = "challenge_lease_local_apply",
-            outcome = if applied { "applied" } else { "rejected" },
+            outcome,
             "Agent receiver challenge lease local apply finished");
     });
-}
-
-pub(super) enum Event {
-    First(OwnershipFailure),
-    Operation {
-        stage: &'static str,
-        reason: OwnershipFailureReason,
-    },
-    Recorded,
-    Unconfirmed(OwnershipFailureReason),
 }
 
 // formal: no decision — Hash the value and format it as hexadecimal text.
@@ -140,7 +134,7 @@ impl Authority {
         fields
     }
 
-    // formal: blocked — Record a failed handoff with the class of its error. | tracing | The record carries digests and fixed names, never raw identities or messages. | handoff_and_settlement_failures_carry_only_digests_and_names
+    // formal: core — Record a failed handoff with the class of its error. | tracing | The record carries digests and fixed names, never raw identities or messages. | agent_ownership::transport_rules::recorded_reason
     pub fn log_receiver_handoff_failure(
         &self,
         stage: &'static str,
@@ -148,16 +142,17 @@ impl Authority {
         message: &'static str,
     ) {
         let fields = self.receiver_correlation();
+        let reason = super::transport::failure_reason(error);
         with_root(|| {
             tracing::warn!(target: TARGET, parent: None,
             agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
             instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
-            epoch = self.token.epoch, stage, reason = super::transport::failure_reason(error).as_str(),
+            epoch = self.token.epoch, stage, reason = reason.as_str(),
             message)
         });
     }
 
-    // formal: blocked — Record an unconfirmed revocation with the class of its error. | tracing | The record carries digests and fixed names, never raw identities or messages. | typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage
+    // formal: core — Record an unconfirmed revocation with the class of its error. | tracing | The record carries digests and fixed names, never raw identities or messages. | agent_ownership::transport_rules::recorded_reason
     pub(super) fn log_receiver_cleanup_failure(
         &self,
         receiver: &str,
@@ -165,43 +160,26 @@ impl Authority {
         error: &OwnershipError,
     ) {
         let fields = self.correlation_for_receiver(Some(receiver));
+        let reason = super::transport::failure_reason(error);
         with_root(|| {
             tracing::warn!(target: TARGET, parent: None,
             agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
             instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
             epoch = self.token.epoch, stage = "receiver_revocation", after_local_drain,
-            reason = super::transport::failure_reason(error).as_str(),
+            reason = reason.as_str(),
             "Receiver revocation could not be confirmed")
         });
     }
 
-    // formal: blocked — Record one fixed name for each proof of a stopped receiver, and nothing without a receiver. | tracing | The record carries digests and fixed names, never raw identities or messages. | containment_events_distinguish_proofs_and_exclude_raw_identity_error_and_parent_fields
+    // formal: core — Record one fixed name for each proof of a stopped receiver, and nothing without a receiver. | tracing | The record carries digests and fixed names, never raw identities or messages. | agent_ownership::diagnostic_rules::cleanup_record
     pub(super) fn log_receiver_cleanup(
         &self,
         receiver: &str,
         after_local_drain: bool,
         cleanup: cma_sandbox_adapter::owner_protocol::ReceiverCleanup,
     ) {
-        use cma_sandbox_adapter::owner_protocol::ReceiverCleanup;
-        let (outcome, message) = match cleanup {
-            ReceiverCleanup::Acknowledged => ("acknowledged", "Receiver revocation acknowledged"),
-            ReceiverCleanup::StoppedAfterPause => (
-                "stopped_after_pause",
-                "Receiver stopped after committed Pause",
-            ),
-            ReceiverCleanup::StoppedBeforeRevive => (
-                "stopped_before_revive",
-                "Receiver from the boot replaced by committed Revive is absent",
-            ),
-            ReceiverCleanup::StoppedBeforeImageUpdate => (
-                "stopped_before_image_update",
-                "Receiver from the boot replaced by committed Image Update is absent",
-            ),
-            ReceiverCleanup::StoppedAfterRetirement => (
-                "stopped_after_retirement",
-                "Receiver stopped after committed Retirement",
-            ),
-            ReceiverCleanup::NoReceiver => return,
+        let Some((outcome, message)) = cleanup_record(cleanup) else {
+            return;
         };
         let fields = self.correlation_for_receiver(Some(receiver));
         with_root(|| {
@@ -213,19 +191,17 @@ impl Authority {
         });
     }
 
-    // formal: blocked — Record the settlement under its fixed name. | tracing | The record carries digests and fixed names, never raw identities or messages. | first_retirement_source_survives_late_failures_and_repeated_cleanup
+    // formal: core — Record the settlement under its fixed name. | tracing | The record carries digests and fixed names, never raw identities or messages. | agent_ownership::diagnostic_rules::settlement_outcome
     pub(super) fn log_ownership_cleanup_completed(&self, settlement: Settlement) {
         let fields = self.receiver_correlation();
+        let outcome = settlement_outcome(settlement);
         with_root(|| {
             tracing::info!(target: TARGET, parent: None,
                 agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
                 instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
                 epoch = self.token.epoch, stage = "receiver_housekeeping",
                 first_retirement_source = self.first_retirement_source(),
-                outcome = match settlement {
-                    Settlement::Released => "released",
-                    Settlement::Superseded { .. } => "superseded",
-                },
+                outcome,
                 "Ownership cleanup completed");
         });
     }
@@ -287,29 +263,29 @@ pub fn with_root(emit: impl FnOnce()) {
     emit();
 }
 
-// formal: blocked — Record one negotiation event under its fixed message. | tracing | The record carries digests and fixed names, never raw identities or messages. | safe_diagnostic_events_exclude_ancestors_in_text_json_and_selective_filters
-pub(super) fn emit(token: &OwnershipToken, fields: &Correlation, event: Event) {
+// formal: core — Record one negotiation event at its level with its fixed message and its own fields. | tracing | An absent field is not written. The record carries digests and fixed names, never raw identities or messages. | agent_ownership::diagnostic_rules::event_record
+pub(super) fn emit(token: &OwnershipToken, fields: &Correlation, event: NegotiationEvent) {
     let agent_sha256 = &fields.agent_sha256;
     let instance_sha256 = &fields.instance_sha256;
     let sandbox_sha256 = fields.sandbox_sha256.as_deref();
     let receiver_sha256 = fields.receiver_sha256.as_deref();
     let epoch = token.epoch;
-    with_root(|| match event {
-        Event::First(failure) => tracing::warn!(target: TARGET, parent: None,
-            %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch,
-            phase = failure.phase.as_str(), reason = failure.reason.as_str(),
-            http_status = failure.http_status, protocol = failure.protocol, lease_ms = failure.lease_ms,
-            "Receiver ownership negotiation failed"),
-        Event::Operation { stage, reason } => {
+    let record = event_record(event);
+    let message = record.message;
+    let phase = record.phase.map(OwnershipPhase::as_str);
+    let reason = record.reason.map(OwnershipFailureReason::as_str);
+    let (stage, http_status) = (record.stage, record.http_status);
+    let (protocol, lease_ms) = (record.protocol, record.lease_ms);
+    with_root(|| {
+        if record.warns {
             tracing::warn!(target: TARGET, parent: None,
-            %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch, stage, reason = reason.as_str(),
-            "Receiver ownership operation failed")
+                %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch,
+                phase, stage, reason, http_status, protocol, lease_ms, "{}", message);
+        } else {
+            tracing::info!(target: TARGET, parent: None,
+                %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch,
+                "{}", message);
         }
-        Event::Recorded => tracing::info!(target: TARGET, parent: None,
-            %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch, "Receiver ownership failure durably recorded"),
-        Event::Unconfirmed(reason) => tracing::warn!(target: TARGET, parent: None,
-            %agent_sha256, %instance_sha256, sandbox_sha256, receiver_sha256, epoch, reason = reason.as_str(),
-            "Receiver ownership failure persistence unconfirmed"),
     });
 }
 

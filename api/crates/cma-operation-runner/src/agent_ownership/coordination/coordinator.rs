@@ -8,13 +8,18 @@ use std::time::Duration;
 use crate::agent_ownership::cleanup_pacing::CleanupPacing;
 use crate::agent_ownership::coordinator_rules::{
     acquisition_is_deferred, acquisition_is_traced, another_member_is_preferred, cleanup_is_due,
-    failures_are_contained, handoff_is_considered, legacy_stop_is_planned, local_authority_counts,
-    maintenance_point, rotation_index, MaintenancePoint,
+    failures_are_contained, handoff_is_considered, local_authority_counts, maintenance_point,
+    rotation_index, MaintenancePoint,
 };
 use crate::agent_ownership::effect_owner_rules::owner_covers;
 pub use crate::agent_ownership::lease_operation::bounded;
 use crate::agent_ownership::lease_operation::deadline_exceeded;
+use crate::agent_ownership::maintenance_rules::member_is_serving;
 use crate::agent_ownership::member_view_rules::page_is_full;
+use crate::agent_ownership::readiness_rules::{
+    agent_is_untracked, maintenance_has_ended, membership_has_expired, planned_stop_is_live,
+    prompt_may_wait, sample_age_ms,
+};
 use crate::agent_ownership::{
     acquisition_locks,
     coordinator_lifecycle::{Lifecycle, LifecyclePort, LifecycleSignals},
@@ -138,40 +143,34 @@ impl OwnershipCoordinator {
         failures_are_contained(self.policy)
     }
 
-    // formal: blocked — Keep the atomic drain and watch samples before reading the clock and member deadline, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
+    // formal: core — Sample the drain, the failure, the clock and then the member lease. | tokio clock and watch | The answer holds for the instant of the clock sample. | agent_ownership::maintenance_rules::member_is_serving
     pub fn is_ready(&self) -> bool {
-        !self.draining.load(Ordering::Acquire)
-            && !*self.failed.borrow()
-            && {
-                let now = Instant::now();
-                let deadline = self.member_deadline.lock().unwrap();
-                lease_span_is_live(remaining_ns(*deadline, now))
-            }
+        let draining = self.draining.load(Ordering::Acquire);
+        let failed = *self.failed.borrow();
+        let now = Instant::now();
+        let deadline = *self.member_deadline.lock().unwrap();
+        member_is_serving(remaining_ns(deadline, now), draining, failed)
     }
 
-    // formal: core — Sample the drain, the policy and the failure. | agent_ownership::coordinator_rules::legacy_stop_is_planned
-    fn planned_legacy_stop(&self) -> bool {
+    // formal: core — Sample the drain, the policy, the failure and the clock under the member lock. | tokio clock and watch | A drain starts only under the same lock. | agent_ownership::readiness_rules::planned_stop_is_live
+    fn unexpired_planned_stop(&self) -> bool {
+        let member = self.member_deadline.lock().unwrap();
         let draining = self.is_draining();
         let contained = self.contains_failures();
         let failed = *self.failed.borrow();
-        legacy_stop_is_planned(draining, contained, failed)
-    }
-
-    // formal: blocked — Take the clock sample under the member lock only for a planned legacy stop, then apply lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
-    fn unexpired_planned_stop(&self) -> bool {
-        let member = self.member_deadline.lock().unwrap();
-        self.planned_legacy_stop() && lease_span_is_live(remaining_ns(*member, Instant::now()))
+        let member_ns = remaining_ns(*member, Instant::now());
+        planned_stop_is_live(draining, contained, failed, member_ns)
     }
 
     /// Expiry applies only to a previously confirmed membership.
-    // formal: blocked — A registered member samples the clock before locking its deadline and interpreting expiry through lease_span_is_live. | readiness_ends_at_the_confirmed_membership_deadline
+    // formal: core — Sample the clock and the member lease only after the registration. | tokio clock and watch | A registration is never withdrawn. | agent_ownership::readiness_rules::membership_has_expired
     pub fn membership_expired(&self) -> bool {
-        self.is_registered()
-            && {
-                let now = Instant::now();
-                let deadline = self.member_deadline.lock().unwrap();
-                !lease_span_is_live(remaining_ns(*deadline, now))
-            }
+        let registered = self.is_registered().then(|| {
+            let now = Instant::now();
+            let deadline = *self.member_deadline.lock().unwrap();
+            remaining_ns(deadline, now)
+        });
+        membership_has_expired(registered)
     }
 
     // formal: no decision — Publish the hold under the member lock.
@@ -214,13 +213,15 @@ impl OwnershipCoordinator {
         }
     }
 
-    // formal: blocked — Wait on the lifecycle watch until it leaves the serving state. | tokio watch | The lifecycle rules publish every state. | maintenance_stopped_waits_until_the_process_leaves_serving
+    // formal: core — Read each published state until one ends the maintenance. | tokio watch | A closed watch ends the wait too. | agent_ownership::readiness_rules::maintenance_has_ended
     pub async fn maintenance_stopped(&self) {
-        let _ = self
-            .lifecycle
-            .subscribe()
-            .wait_for(|state| *state != Lifecycle::Serving)
-            .await;
+        let mut lifecycle = self.lifecycle.subscribe();
+        loop {
+            let state = *lifecycle.borrow_and_update();
+            if maintenance_has_ended(state) || lifecycle.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Skip preflight while a lease write runs. Completed or terminated
@@ -410,18 +411,20 @@ impl OwnershipCoordinator {
             MaintenancePoint::Continue => {}
             MaintenancePoint::Stop => return Ok(None),
             MaintenancePoint::Fail => {
-                return Err(self.maintenance_error("member_completion", None, OwnershipError::Stale))
+                return Err(self.maintenance_error(
+                    "member_completion",
+                    None,
+                    OwnershipError::Stale,
+                ))
             }
         }
         let handoffs = self.handoff_hints(owned, membership)?;
         match self.maintenance_checkpoint() {
             MaintenancePoint::Continue => Ok(Some(handoffs)),
             MaintenancePoint::Stop => Ok(None),
-            MaintenancePoint::Fail => Err(self.maintenance_error(
-                "member_return_deadline",
-                None,
-                OwnershipError::Stale,
-            )),
+            MaintenancePoint::Fail => {
+                Err(self.maintenance_error("member_return_deadline", None, OwnershipError::Stale))
+            }
         }
     }
 
@@ -586,6 +589,30 @@ async fn maintenance_stopped_waits_until_the_process_leaves_serving() {
 
 #[cfg(test)]
 #[tokio::test(start_paused = true)]
+async fn a_slot_without_a_current_authority_stays_tracked() {
+    let store = super::test_support::MemoryOwnershipStore::default();
+    let member = Member {
+        instance_id: "member".into(),
+        protocol: super::PROTOCOL_VERSION,
+        relay_address: "http://member:8080".into(),
+        expires_at_ms: 0,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 256,
+    };
+    let coordinator = OwnershipCoordinator::register(Arc::new(store), member)
+        .await
+        .unwrap();
+    let (held, free) = (AgentId("held".into()), AgentId("free".into()));
+    let authority = coordinator.acquire(&held).await.unwrap().unwrap();
+    authority.revoke();
+    assert!(!authority.is_current());
+    let untracked = coordinator.untracked_candidates([&held, &free]);
+    assert_eq!(untracked, BTreeSet::from([free]));
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
 async fn ownership_deadline_rejects_zero_overflow_and_elapsed_local_time() {
     let started = Instant::now();
     let future = started + Duration::from_millis(1);
@@ -608,7 +635,7 @@ impl ReconciliationSource for OwnershipCoordinator {
             )
     }
 
-    // formal: blocked — Keep the candidates that the slot map does not hold. | BTreeMap | One map lock covers the whole page. | reconciliation_owner_page_rechecks_expiry_and_local_slots
+    // formal: core — Look up the slot of each candidate under one map lock and keep the untracked ones. | BTreeMap | A slot counts whatever it holds. | agent_ownership::readiness_rules::agent_is_untracked
     fn untracked_candidates<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
@@ -616,11 +643,14 @@ impl ReconciliationSource for OwnershipCoordinator {
         // Ordinary acquisition handles every tracked slot, including revoked
         // authorities and unresolved cancelled receivers.
         let owned = self.owned.lock().unwrap();
-        candidates
-            .into_iter()
-            .filter(|id| !owned.contains_key(*id))
-            .cloned()
-            .collect()
+        let mut untracked = BTreeSet::new();
+        for id in candidates {
+            let slot = owned.get_key_value(id).map(|(held, _)| held.as_str());
+            if agent_is_untracked(id.as_str(), slot) {
+                untracked.insert(id.clone());
+            }
+        }
+        untracked
     }
 
     // formal: no decision — Read the owners from the store.
@@ -640,25 +670,26 @@ impl ReconciliationSource for OwnershipCoordinator {
 impl OwnershipCoordinator {
     /// An unowned Agent only needs its preferred member to check the
     /// queued prompt. This scheduling hint never authorizes a claim.
-    // formal: blocked — Retain the placement read, owned-slot guard, and observed clock. | foreign_prompt_preference_obeys_capacity_and_exact_view_expiry
+    // formal: core — Read the placement, the readiness, the slot and the confirmed view, then ask for the preferred member. | tokio clock and watch | The view stays borrowed until the answer. | agent_ownership::readiness_rules::prompt_may_wait
     pub fn defer_unowned_prompt(&self, id: &AgentId, parent: &cma_types::SandboxId) -> bool {
-        let Some(placement) = self.store.parent_placement() else {
-            return false;
-        };
-        if !self.reconciliation_observation_ready() || self.owned.lock().unwrap().contains_key(id) {
-            return false;
-        }
+        let placement = self.store.parent_placement();
+        let observing = self.reconciliation_observation_ready();
+        let tracked = self.has_tracked_slot(id);
         let updates = self.membership_updates.borrow();
-        let MembershipUpdate::Confirmed(view) = &*updates else {
-            return false;
+        let view = match &*updates {
+            MembershipUpdate::Confirmed(view) => Some(view),
+            MembershipUpdate::Unavailable { .. } => None,
         };
         let now = Instant::now();
-        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
+        let view_ns = view.map(|view| remaining_ns(view.valid_until, now));
+        if !prompt_may_wait(placement.is_some(), observing, tracked, view_ns) {
             return false;
         }
-        let elapsed = now
-            .saturating_duration_since(view.sample_started_at)
-            .as_millis() as i64;
+        let (Some(placement), Some(view)) = (placement, view) else {
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(view.sample_started_at);
+        let elapsed = sample_age_ms(elapsed.as_millis());
         preferred_reconciliation_defer(
             placement.preferred_member(parent, &view.membership),
             &self.instance_id,

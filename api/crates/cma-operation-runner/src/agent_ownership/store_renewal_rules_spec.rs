@@ -34,10 +34,34 @@ pub open spec fn renewal_window_result(caller_ns: Option<u128>, window: RenewalW
     &&& (window.admission_ns == if caller_ns is None { window.total_ns as int } else { window.total_ns - window.total_ns as int / 4 })
 }
 
+pub open spec fn names_owner(observed: Option<OwnerIdentity<'_>>, named: OwnerIdentity<'_>) -> bool {
+    observed matches Some(owner) && crate::ownership::owner_identity_result(named, owner, true)
+}
+
+pub open spec fn names_lease(observed: Option<(OwnerIdentity<'_>, i64)>, proposed: (OwnerIdentity<'_>, i64)) -> bool {
+    observed matches Some(lease) && crate::ownership::owner_identity_result(proposed.0, lease.0, true) && lease.1 == proposed.1
+}
+
 pub open spec fn complete_batch_result(
-    found: u64, unchanged: usize, named: usize, complete: bool,
+    found: u64, observed: Seq<Option<OwnerIdentity<'_>>>, named: Seq<OwnerIdentity<'_>>, complete: bool,
 ) -> bool {
-    complete <==> found == named && unchanged == named
+    complete <==> found == named.len() && observed.len() == named.len()
+        && forall|i: int| 0 <= i < named.len() ==> names_owner(#[trigger] observed[i], named[i])
+}
+
+pub open spec fn confirmed_batch_result(
+    found: u64, observed: Seq<Option<(OwnerIdentity<'_>, i64)>>, proposed: Seq<(OwnerIdentity<'_>, i64)>, confirmed: bool,
+) -> bool {
+    confirmed <==> found == proposed.len() && observed.len() == proposed.len()
+        && forall|i: int| 0 <= i < proposed.len() ==> names_lease(#[trigger] observed[i], proposed[i])
+}
+
+pub open spec fn admitted_renewal_result<Lease>(
+    result: Result<Option<Lease>, OwnershipError>, cause: String, renewed: Result<Lease, OwnershipError>,
+) -> bool {
+    &&& (result matches Ok(Some(lease)) ==> renewed == Ok::<Lease, OwnershipError>(lease))
+    &&& (result matches Ok(None) ==> renewed == Err::<Lease, OwnershipError>(OwnershipError::Unavailable(cause)))
+    &&& (result matches Err(error) ==> renewed == Err::<Lease, OwnershipError>(error))
 }
 
 pub open spec fn lifecycle_answer_result<E>(

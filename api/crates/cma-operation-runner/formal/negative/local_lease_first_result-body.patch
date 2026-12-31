@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -125,1 +125,1 @@
+-    matches!(failure, Some(HeartbeatError::Deadline)) && store_after_local_ns > 0 && local_ns <= 0
++    matches!(failure, Some(HeartbeatError::Deadline)) && store_after_local_ns >= 0 && local_ns <= 0

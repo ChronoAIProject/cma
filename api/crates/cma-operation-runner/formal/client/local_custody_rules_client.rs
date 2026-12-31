@@ -1,8 +1,12 @@
 use cma_operation_runner::agent_ownership::local_custody_rules::{
-    activation_start, batch_maintenance_runs, captured_owner_holds, captured_receivers_are_readable,
-    cleanup_is_quarantined, fault_may_be_armed, owner_may_be_captured, retirement_end,
-    shutdown_may_settle, sole_receiver, ActivationStart, RetirementEnd,
+    activation_start, batch_maintenance_runs, cancellation_ended_a_live_receiver,
+    captured_owner_holds, captured_receivers_are_readable, cleanup_is_quarantined,
+    digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
+    request_names_owner, retirement_end, shutdown_may_settle, sole_receiver, sole_registered,
+    ActivationStart, RetirementEnd,
 };
+use cma_operation_runner::agent_ownership::maintenance_rules::ReceiverCancellation as Cancelled;
+use cma_operation_runner::ownership::OwnerIdentity as HeldOwner;
 use cma_sandbox_domain::ownership::OwnershipError as LocalRefusal;
 
 verus! {
@@ -29,6 +33,35 @@ pub fn check_captured_owner() {
     let twice = fault_may_be_armed(true, true);
     let late = fault_may_be_armed(false, false);
     assert(armed && !twice && !late); // checks armed_fault_result with check_captured_owner in local_custody_rules::a_fault_is_armed_once_on_a_current_owner
+}
+
+pub fn check_requested_owner() {
+    let held = HeldOwner { agent_id: "a", instance_id: "a", epoch: 7, protocol: 2 };
+    let newer = HeldOwner { agent_id: "a", instance_id: "a", epoch: 8, protocol: 2 };
+    let named = request_names_owner("a", held, held);
+    let other_epoch = request_names_owner("a", held, newer);
+    assert(named && !other_epoch); // checks requested_owner_result with check_requested_owner in local_custody_rules::a_request_names_the_exact_held_owner
+    let ones: [u8; 32] = [1; 32];
+    let twos: [u8; 32] = [2; 32];
+    assert(ones@[0] == 1 && twos@[0] == 2);
+    let both = digests_name_owner(&ones, &twos, &ones, &twos);
+    let agent_only = digests_name_owner(&ones, &twos, &ones, &ones);
+    assert(both && !agent_only); // checks owner_digests_result with check_requested_owner in local_custody_rules::both_digests_name_the_owner
+    let live = cancellation_ended_a_live_receiver(Cancelled::CancelledWhileLive);
+    let again = cancellation_ended_a_live_receiver(Cancelled::AlreadySafelyCancelled);
+    let gone = cancellation_ended_a_live_receiver(Cancelled::NotLive);
+    assert(live && !again && !gone); // checks ended_receiver_result with check_requested_owner in local_custody_rules::only_a_live_receiver_is_ended_by_a_cancellation
+    let one: [bool; 2] = [false, true];
+    let two: [bool; 2] = [true, true];
+    assert(!one@[0] && one@[1] && two@[0] && two@[1]);
+    assert(cma_operation_runner::agent_ownership::local_custody_rules::only_registered(one@, 1));
+    let sole = sole_registered(&one);
+    let many = sole_registered(&two);
+    assert(sole == Some(1usize) && many is None); // checks sole_registered_result with check_requested_owner in local_custody_rules::only_one_registered_confirmation_names_a_receiver
+    let requested = receiver_is_requested(true, &ones, &ones);
+    let other = receiver_is_requested(true, &ones, &twos);
+    let unregistered = receiver_is_requested(false, &ones, &ones);
+    assert(requested && !other && !unregistered); // checks requested_receiver_result with check_requested_owner in local_custody_rules::only_the_requested_registered_receiver_is_armed
 }
 
 pub fn check_local_retirement() {

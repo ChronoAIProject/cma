@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    expired <==> (registered_ns matches Some(remaining_ns) && remaining_ns <= 0)
++    expired ==> (registered_ns matches Some(remaining_ns) && remaining_ns <= 0)

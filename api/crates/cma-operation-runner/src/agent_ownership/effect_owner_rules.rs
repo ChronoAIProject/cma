@@ -1,5 +1,8 @@
 //! Decide which captured owner covers an effect, which member permit it needs and which work a member may take.
 
+use crate::writer::numbered_expiry_first;
+use cma_sandbox_domain::ownership::Member;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -75,17 +78,37 @@ pub fn claim_has_epoch(stored: Option<i64>, epoch: u64) -> bool {
     }
 }
 
-/// Rule — Work of a live owner belongs to that owner. This process leaves its own work alone only while a claim of the same epoch runs.
-#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures owned_work_result(owner, instance, same_epoch, claim_runs, work)))]
+/// Rule — A recorded owner is live only strictly before its expiry at the time of the membership.
+#[cfg_attr(verus_keep_ghost, verus_spec(live => ensures live_owner_result(expires_at_ms, now_ms, live)))]
+pub fn recorded_owner_is_live(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
+    match expires_at_ms {
+        Some(expires_at_ms) => expires_at_ms > now_ms,
+        None => false,
+    }
+}
+
+/// Rule — Work of a live owner belongs to that owner. This process leaves its own work alone only while a claim of the same epoch ends strictly after now.
+#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures owned_work_result(owner, instance, stored_epoch, epoch, claimed_until, now, work)))]
 pub fn owned_work(
     owner: &str,
     instance: &str,
-    same_epoch: bool,
-    claim_runs: bool,
+    stored_epoch: Option<i64>,
+    epoch: u64,
+    claimed_until: Option<&str>,
+    now: &str,
 ) -> DiscoveredWork {
     if owner != instance {
-        DiscoveredWork::ForeignOwner
-    } else if same_epoch && claim_runs {
+        return DiscoveredWork::ForeignOwner;
+    }
+    let claim_runs = match claimed_until {
+        Some(until) => numbered_expiry_first(until.as_bytes(), now.as_bytes()),
+        None => false,
+    };
+    let same_epoch = match stored_epoch {
+        Some(stored) => stored >= 0 && stored as u64 == epoch,
+        None => false,
+    };
+    if same_epoch && claim_runs {
         DiscoveredWork::ActiveClaim
     } else {
         DiscoveredWork::Take
@@ -93,22 +116,27 @@ pub fn owned_work(
 }
 
 /// Rule — Work without a live owner goes to the member that placement prefers, if it can claim a slot. A full member may still take back an Agent that it owned last, because that needs no new slot.
-#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures unowned_work_result(preferred, instance, can_claim, owned_last, is_full, work)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures unowned_work_result(preferred, instance, now_ms, prior, work)))]
 pub fn unowned_work(
-    preferred: Option<&str>,
+    preferred: Option<&Member>,
     instance: &str,
-    can_claim: bool,
-    owned_last: bool,
-    is_full: bool,
+    now_ms: i64,
+    prior: Option<&str>,
 ) -> DiscoveredWork {
-    match preferred {
-        Some(preferred) if preferred == instance => {
-            if can_claim || (owned_last && is_full) {
-                DiscoveredWork::Take
-            } else {
-                DiscoveredWork::AssignedElsewhere
-            }
-        }
-        _ => DiscoveredWork::AssignedElsewhere,
+    let member = match preferred {
+        Some(member) => member,
+        None => return DiscoveredWork::AssignedElsewhere,
+    };
+    let owned_last = match prior {
+        Some(prior) => prior == instance,
+        None => false,
+    };
+    let is_full = member.owned_agents == member.max_owned_agents;
+    if member.instance_id.as_str() != instance {
+        DiscoveredWork::AssignedElsewhere
+    } else if member.can_claim(now_ms) || (owned_last && is_full) {
+        DiscoveredWork::Take
+    } else {
+        DiscoveredWork::AssignedElsewhere
     }
 }

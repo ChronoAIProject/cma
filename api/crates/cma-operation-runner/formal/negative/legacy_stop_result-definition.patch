@@ -1,5 +1,0 @@
---- a/src/agent_ownership/coordinator_rules_spec.rs
-+++ b/src/agent_ownership/coordinator_rules_spec.rs
-@@ -8,1 +8,1 @@
--    planned <==> draining && !contained && !failed
-+    planned ==> draining && !contained && !failed

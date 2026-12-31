@@ -1,14 +1,20 @@
 use super::{bounded, Authority, OwnershipError};
 use crate::agent_ownership::coordinator_rules::failures_are_contained;
+use crate::agent_ownership::settlement_rules::{
+    challenge_end, challenge_path, challenge_reply_is_timely, first_error_of,
+    first_terminal_receiver, receiver_leaves_registry, receiver_registration, stopped_receiver,
+    ChallengeEnd, ChallengePath, StoppedReceiver,
+};
+use crate::agent_ownership::store_renewal_rules::admitted_renewal;
 use crate::agent_ownership::transport_rules::{
     fault_names_receiver, live_settlement, may_mask_a_receiver_failure, owner_check_end,
     recorded_reason, revocation_cause, settlement_refusal, LiveSettlement, OwnerCheck,
     SettlementRefusal,
 };
 use crate::ownership::{
-    missing_receiver_action, receiver_handshake_action, receiver_registration_action,
-    renewal_lifetime_ms, same_owner, MissingReceiverAction, ReceiverHandshake,
-    ReceiverHandshakeAction, ReceiverRegistration,
+    lease_span_is_live, missing_receiver_action, receiver_handshake_action, renewal_lifetime_ms,
+    same_owner, MissingReceiverAction, ReceiverHandshake, ReceiverHandshakeAction,
+    ReceiverRegistration,
 };
 use cma_sandbox_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
@@ -18,7 +24,11 @@ use cma_sandbox_adapter::owner_protocol::{
 use cma_sandbox_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
 
-use super::receiver_diagnostics::{emit, Event};
+use super::receiver_diagnostics::emit;
+use crate::agent_ownership::diagnostic_rules::{
+    failure_is_recorded, recording_end, NegotiationEvent,
+};
+use crate::agent_ownership::remaining_ns;
 
 #[derive(Clone)]
 pub(super) struct RegisteredReceiver {
@@ -57,44 +67,38 @@ impl TransportAuthority for Authority {
     ) -> Option<std::sync::Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
         self.retry_evidence.get().cloned()
     }
-    // formal: blocked — The current-authority check and locked receiver map supply the registration evidence and retain the revoker. | a_full_receiver_registry_keeps_existing_registration_custody
+    // formal: core — Read the authority, the registered confirmation and the count under the registry lock and register the receiver. | Mutex | One lock covers the check and the change. | agent_ownership::settlement_rules::receiver_registration
     fn register_receiver(
         &self,
         receiver: Arc<dyn ReceiverRevocation>,
     ) -> cma_sandbox_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
-        if !self.is_current() {
-            return Err(stale());
-        }
+        let current = self.is_current();
         let identity = receiver.identity();
         let count = receivers.len();
-        if let Some(registered) = receivers.get_mut(&identity) {
-            if matches!(
-                receiver_registration_action(Some(registered.confirmation), count, 64),
-                ReceiverRegistration::ReplaceUnsent
-            ) {
-                registered.revocation = receiver;
+        let known = receivers.get_mut(&identity);
+        let confirmation = known.as_ref().map(|entry| entry.confirmation);
+        let registration = receiver_registration(current, confirmation, count, 64);
+        match (registration, known) {
+            (ReceiverRegistration::Refuse, _) => return Err(stale()),
+            (ReceiverRegistration::ReplaceUnsent, Some(known)) => known.revocation = receiver,
+            (ReceiverRegistration::Insert, _) => {
+                receivers.insert(
+                    identity.clone(),
+                    RegisteredReceiver {
+                        revocation: receiver,
+                        confirmation: ReceiverConfirmationCustody::NeverSent,
+                        settlement_watch: Default::default(),
+                    },
+                );
             }
-        } else {
-            if !matches!(
-                receiver_registration_action(None, count, 64),
-                ReceiverRegistration::Insert
-            ) {
-                return Err(stale());
-            }
-            receivers.insert(
-                identity.clone(),
-                RegisteredReceiver {
-                    revocation: receiver,
-                    confirmation: ReceiverConfirmationCustody::NeverSent,
-                    settlement_watch: Default::default(),
-                },
-            );
+            (ReceiverRegistration::Preserve | ReceiverRegistration::ReplaceUnsent, _) => {}
         }
         if let Some(sandbox_id) = receivers[&identity].revocation.sandbox_id() {
             self.observe_diagnostic_sandbox(sandbox_id);
         }
-        self.confirmed_receivers.lock().unwrap().remove(&identity);
+        let mut confirmed = self.confirmed_receivers.lock().unwrap();
+        confirmed.remove(&identity);
         Ok(())
     }
     // formal: blocked — The locked registry projects the exact receiver and applies the observation. | receiver_handshake_only_confirms_a_current_registered_identity
@@ -163,73 +167,12 @@ impl TransportAuthority for Authority {
         .await
     }
 
-    // formal: blocked — Sample the Tokio deadline, await the store and apply the runner's identity and lifetime checks before refreshing the authority. | legacy_challenge_refuses_wrong_owner_and_expired_store_deadline
+    // formal: blocked — Await renew_challenged_until in the boxed future of the transport trait. | async trait | The inherent method holds every decision. | legacy_challenge_refuses_wrong_owner_and_expired_store_deadline
     async fn renew_for_challenge_until(
         &self,
         until: tokio::time::Instant,
     ) -> cma_sandbox_adapter::Result<()> {
-        let until = until.min(self.established_deadline().ok_or_else(stale)?);
-        if until <= tokio::time::Instant::now() {
-            return Err(stale());
-        }
-        let store = self.store.as_ref().ok_or_else(stale)?;
-        let started = tokio::time::Instant::now();
-        let mut lease_returned = false;
-        let result = async {
-            let (membership, lease) = tokio::try_join!(
-                async {
-                    bounded(store.membership()).await.inspect_err(|error| {
-                        self.receiver_error("receiver_membership", error);
-                    })
-                },
-                async {
-                    use super::MaintenancePolicy::{ContainFailures, Legacy};
-                    let renewal = store.clone().challenge_renewal(&self.token, until);
-                    let renewed = match (self.policy, renewal) {
-                        (ContainFailures, Some(write)) => {
-                            self.renew_challenged_owner(write, until).await
-                        }
-                        (ContainFailures, None) => self.renew_store_owned().await,
-                        (Legacy, Some(write)) => write.await.and_then(|lease| {
-                            lease.ok_or_else(|| {
-                                OwnershipError::Unavailable("renewal was not issued".into())
-                            })
-                        }),
-                        (Legacy, None) => bounded(store.renew(&self.token)).await,
-                    };
-                    renewed.inspect_err(|error| {
-                        self.receiver_error("receiver_store_renew", error);
-                    })
-                },
-            )?;
-            lease_returned = true;
-            if tokio::time::Instant::now() >= until || !self.is_current() {
-                return Err(OwnershipError::Stale);
-            }
-            if !same_owner(self.token.identity(), lease.token.identity()) {
-                self.receiver_error("receiver_same_token", &OwnershipError::Stale);
-                return Err(OwnershipError::Stale);
-            }
-            let remaining = renewal_lifetime_ms(membership.now_ms, lease.expires_at_ms)
-                .ok_or_else(|| {
-                    self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
-                    OwnershipError::Stale
-                })?;
-            self.renew_until(started + Duration::from_millis(remaining))
-                .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
-        }
-        .await;
-        if lease_returned && store.receiver_diagnostics_enabled() {
-            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
-        }
-        if let Err(error) = &result {
-            self.record_failure_and_revoke(OwnershipFailure::new(
-                OwnershipPhase::Renew,
-                failure_reason(error),
-            ))
-            .await;
-        }
-        result.map_err(|_| stale())
+        self.renew_challenged_until(until).await
     }
 
     // formal: blocked — Record the typed failure of one settlement attempt. | tracing | The record carries digests and fixed names only. | handoff_and_settlement_failures_carry_only_digests_and_names
@@ -242,55 +185,9 @@ impl TransportAuthority for Authority {
         self.log_receiver_settlement_failure(receiver, failure, kind);
     }
 
-    // formal: blocked — Record the first failure once, in a task that outlives the caller. | OnceLock, tokio task and watch | The diagnostic switch and the store port decide whether anything is written. The record grants no authority. | diagnostic_switch_never_changes_store_failure_fencing_or_owner_custody
+    // formal: blocked — Await record_first_failure in the boxed future of the transport trait. | diagnostic_switch_never_changes_store_failure_fencing_or_owner_custody
     async fn record_failure(&self, failure: OwnershipFailure) {
-        if let Some(evidence) = self.retry_evidence.get() {
-            evidence.record_unknown(self.owner(), failure);
-        }
-        let Some(store) = self
-            .store
-            .as_ref()
-            .filter(|store| store.receiver_diagnostics_enabled())
-        else {
-            return;
-        };
-        let first = *self.receiver_failure.get_or_init(|| {
-            emit(
-                &self.token,
-                &self.receiver_correlation(),
-                Event::First(failure),
-            );
-            failure
-        });
-        let mut recording = self
-            .receiver_failure_recording
-            .get_or_init(|| {
-                let (finished, receiver) = tokio::sync::watch::channel(false);
-                let store = store.clone();
-                let token = self.token.clone();
-                let fields = self.receiver_correlation();
-                // Expiry or another cancellation can discard this caller. The
-                // bounded diagnostic write owns no execution authority and survives it.
-                tokio::spawn(async move {
-                    let result = bounded(store.record_receiver_failure(&token, first)).await;
-                    let event = match result {
-                        Ok(()) => Event::Recorded,
-                        Err(error) => Event::Unconfirmed(failure_reason(&error)),
-                    };
-                    emit(&token, &fields, event);
-                    finished.send_replace(true);
-                });
-                receiver
-            })
-            .clone();
-        if recording.wait_for(|finished| *finished).await.is_err() {
-            self.receiver_error(
-                "receiver_diagnostic_task",
-                &OwnershipError::Unavailable(
-                    "diagnostic task ended before recording its outcome".into(),
-                ),
-            );
-        }
+        self.record_first_failure(failure).await;
     }
 
     // formal: blocked — Await the end of the authority in the boxed future of the transport trait. | the_transport_wait_ends_with_the_authority
@@ -333,20 +230,65 @@ impl Authority {
         }
     }
 
-    // formal: blocked — Return the first receiver whose settlement ended for good. | BTreeMap and settlement watch | The map lock covers the pass. | every_receiver_category_has_an_explicit_policy_and_retains_unsettled_custody
+    // formal: core — Keep the retry evidence, then read the switch of the store and record the first failure once, in a task that outlives the caller. | OnceLock, tokio task and watch | The evidence does not depend on the switch. The record grants no authority. | agent_ownership::diagnostic_rules::failure_is_recorded
+    async fn record_first_failure(&self, failure: OwnershipFailure) {
+        if let Some(evidence) = self.retry_evidence.get() {
+            evidence.record_unknown(self.owner(), failure);
+        }
+        let diagnostics = self
+            .store
+            .as_ref()
+            .map(|store| store.receiver_diagnostics_enabled());
+        let recorded = failure_is_recorded(diagnostics);
+        let Some(store) = self.store.as_ref().filter(|_| recorded) else {
+            return;
+        };
+        let first = *self.receiver_failure.get_or_init(|| {
+            emit(
+                &self.token,
+                &self.receiver_correlation(),
+                NegotiationEvent::First(failure),
+            );
+            failure
+        });
+        let mut recording = self
+            .receiver_failure_recording
+            .get_or_init(|| {
+                let (finished, receiver) = tokio::sync::watch::channel(false);
+                let store = store.clone();
+                let token = self.token.clone();
+                let fields = self.receiver_correlation();
+                // Expiry or another cancellation can discard this caller. The
+                // bounded diagnostic write owns no execution authority and survives it.
+                tokio::spawn(async move {
+                    let result = bounded(store.record_receiver_failure(&token, first)).await;
+                    emit(&token, &fields, recorded_event(result));
+                    finished.send_replace(true);
+                });
+                receiver
+            })
+            .clone();
+        if recording.wait_for(|finished| *finished).await.is_err() {
+            self.receiver_error(
+                "receiver_diagnostic_task",
+                &OwnershipError::Unavailable(
+                    "diagnostic task ended before recording its outcome".into(),
+                ),
+            );
+        }
+    }
+
+    // formal: core — Read every settlement watch in identity order under the map lock. | BTreeMap and OnceLock | A recorded end never changes. | agent_ownership::settlement_rules::first_terminal_receiver
     pub(super) fn receiver_settlement_failure(
         &self,
     ) -> Option<(String, ReceiverSettlementFailure)> {
-        self.receivers
-            .lock()
-            .unwrap()
+        let receivers = self.receivers.lock().unwrap();
+        let ends: Vec<(&str, Option<ReceiverSettlementFailure>)> = receivers
             .iter()
-            .find_map(|(identity, receiver)| {
-                receiver
-                    .settlement_watch
-                    .terminal()
-                    .map(|failure| (identity.clone(), failure))
-            })
+            .map(|(identity, receiver)| (identity.as_str(), receiver.settlement_watch.terminal()))
+            .collect();
+        let first = first_terminal_receiver(&ends);
+        first.map(|(identity, failure)| (identity.to_owned(), failure))
     }
 
     // formal: core — Turn the recorded receiver failure into its ownership error. | agent_ownership::transport_rules::settlement_refusal
@@ -371,7 +313,7 @@ impl Authority {
         emit(
             &self.token,
             &self.receiver_correlation(),
-            Event::Operation {
+            NegotiationEvent::Operation {
                 stage,
                 reason: failure_reason(error),
             },
@@ -380,6 +322,83 @@ impl Authority {
 
     /// Retain every contacted receiver until all revocations succeed. A cancelled
     /// or ambiguous confirmation may have installed authority at the runtime.
+    // formal: core — Renew a challenged owner before the earlier deadline and refresh its local lease. | tokio clock and store port | Both reads start together and the reply is checked against the first sample. | agent_ownership::settlement_rules::challenge_end
+    async fn renew_challenged_until(
+        &self,
+        until: tokio::time::Instant,
+    ) -> cma_sandbox_adapter::Result<()> {
+        let owner = self.established_deadline();
+        let now = tokio::time::Instant::now();
+        let caller_ns = remaining_ns(until, now);
+        let owner_ns = owner.map(|owner| remaining_ns(owner, now));
+        let end = challenge_end(caller_ns, owner_ns, self.store.is_some());
+        let (Some(end), Some(owner), Some(store)) = (end, owner, self.store.as_ref()) else {
+            return Err(stale());
+        };
+        let until = match end {
+            ChallengeEnd::Caller => until,
+            ChallengeEnd::Owner => owner,
+        };
+        let started = tokio::time::Instant::now();
+        let mut lease_returned = false;
+        let result = async {
+            let (membership, lease) = tokio::try_join!(
+                async {
+                    bounded(store.membership()).await.inspect_err(|error| {
+                        self.receiver_error("receiver_membership", error);
+                    })
+                },
+                async {
+                    let renewal = store.clone().challenge_renewal(&self.token, until);
+                    let contained = failures_are_contained(self.policy);
+                    let renewed = match challenge_path(contained, renewal) {
+                        ChallengePath::Retained(write) => {
+                            self.renew_challenged_owner(write, until).await
+                        }
+                        ChallengePath::Owned => self.renew_store_owned().await,
+                        ChallengePath::Issued(write) => {
+                            admitted_renewal(write.await, "renewal was not issued".into())
+                        }
+                        ChallengePath::Direct => bounded(store.renew(&self.token)).await,
+                    };
+                    renewed.inspect_err(|error| {
+                        self.receiver_error("receiver_store_renew", error);
+                    })
+                },
+            )?;
+            lease_returned = true;
+            let left = remaining_ns(until, tokio::time::Instant::now());
+            // Reading the validity records an expiry, so read it only before the cutoff.
+            let current = lease_span_is_live(left) && self.is_current();
+            if !challenge_reply_is_timely(left, current) {
+                return Err(OwnershipError::Stale);
+            }
+            if !same_owner(self.token.identity(), lease.token.identity()) {
+                self.receiver_error("receiver_same_token", &OwnershipError::Stale);
+                return Err(OwnershipError::Stale);
+            }
+            let remaining = renewal_lifetime_ms(membership.now_ms, lease.expires_at_ms)
+                .ok_or_else(|| {
+                    self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
+                    OwnershipError::Stale
+                })?;
+            self.renew_until(started + Duration::from_millis(remaining))
+                .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
+        }
+        .await;
+        if lease_returned && store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
+        }
+        if let Err(error) = &result {
+            self.record_failure_and_revoke(OwnershipFailure::new(
+                OwnershipPhase::Renew,
+                failure_reason(error),
+            ))
+            .await;
+        }
+        result.map_err(|_| stale())
+    }
+
     // formal: blocked — Settle every receiver before the local drain. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_negative_receiver_proof_requires_the_local_drain_path
     pub async fn revoke_transports(&self) -> Result<(), super::OwnershipError> {
         self.settle_transports(false, None).await
@@ -408,7 +427,7 @@ impl Authority {
         self.settle_transports(true, pauses).await
     }
 
-    // formal: blocked — Close local admission, finish any required join, and apply the cleanup outcome through the retained receiver and settlement watch. | a_negative_receiver_proof_requires_the_local_drain_path
+    // formal: core — Revoke, join local work, settle each captured receiver and keep the first error. | receiver port | A stopped runtime is asked before the running one. | agent_ownership::settlement_rules::receiver_leaves_registry
     async fn settle_transports(
         &self,
         after_local_drain: bool,
@@ -420,58 +439,58 @@ impl Authority {
         if after_local_drain {
             self.join_local_work().await?;
         }
-        let receivers: Vec<_> = self
-            .receivers
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(identity, receiver)| (identity.clone(), receiver.clone()))
-            .collect();
+        let receivers: Vec<_> = {
+            let registered = self.receivers.lock().unwrap();
+            registered
+                .iter()
+                .map(|(identity, receiver)| (identity.clone(), receiver.clone()))
+                .collect()
+        };
         let mut first_error = None;
         for (identity, receiver) in receivers {
             let stopped = match pauses {
                 Some(pauses) => receiver.revocation.settle_stopped_receiver(pauses).await,
                 None => Ok(None),
             };
-            let result = match stopped {
-                Ok(None) => {
+            let result = match stopped_receiver(stopped) {
+                StoppedReceiver::AskLive => {
                     self.settle_live_transport(&receiver, after_local_drain)
                         .await
                 }
-                Ok(Some(cleanup)) => Ok(cleanup),
-                Err(failure) => Err(settlement_error(failure)),
+                StoppedReceiver::Settled(cleanup) => Ok(cleanup),
+                StoppedReceiver::Failed(failure) => Err(settlement_error(failure)),
             };
             match result {
-                Ok(
-                    cleanup @ (ReceiverCleanup::Acknowledged
-                    | ReceiverCleanup::StoppedAfterPause
-                    | ReceiverCleanup::StoppedBeforeRevive
-                    | ReceiverCleanup::StoppedBeforeImageUpdate
-                    | ReceiverCleanup::StoppedAfterRetirement),
-                ) => {
-                    let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
-                    self.confirmed_receivers.lock().unwrap().remove(&identity);
+                Ok(cleanup) if receiver_leaves_registry(cleanup) => {
+                    let removed = {
+                        let mut registered = self.receivers.lock().unwrap();
+                        let entry = registered.remove(&identity);
+                        entry.is_some()
+                    };
+                    {
+                        let mut confirmed = self.confirmed_receivers.lock().unwrap();
+                        confirmed.remove(&identity);
+                    }
                     if removed {
                         self.log_receiver_cleanup(&identity, after_local_drain, cleanup);
                     }
                 }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    first_error.get_or_insert(error);
+                    first_error = Some(first_error_of(first_error.take(), error));
                 }
-                Ok(ReceiverCleanup::NoReceiver) => {
+                Ok(_) => {
                     let action = missing_receiver_action(
                         after_local_drain,
                         receiver.confirmation,
-                        self.policy == super::MaintenancePolicy::ContainFailures,
+                        failures_are_contained(self.policy),
                     );
                     let error = match action {
                         MissingReceiverAction::KeepForRetry => {
                             // The incumbent runtime must still be proven on the next retry.
-                            if let Some(registered) =
-                                self.receivers.lock().unwrap().get_mut(&identity)
-                            {
-                                registered.settlement_watch = Default::default();
+                            let mut registered = self.receivers.lock().unwrap();
+                            if let Some(entry) = registered.get_mut(&identity) {
+                                entry.settlement_watch = Default::default();
                             }
                             continue;
                         }
@@ -484,7 +503,7 @@ impl Authority {
                         MissingReceiverAction::ReportUnsettled => unsettled(),
                     };
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    first_error.get_or_insert(error);
+                    first_error = Some(first_error_of(first_error.take(), error));
                 }
             }
         }
@@ -538,6 +557,12 @@ fn settlement_error(failure: ReceiverSettlementFailure) -> OwnershipError {
 // formal: no decision — Construct the fixed refusal of a stale owner.
 fn stale() -> AdapterError {
     AdapterError::Rejected("Agent Manager transport ownership is stale or unavailable".into())
+}
+
+// formal: core — Name the end of the diagnostic write with the kind of its error. | agent_ownership::diagnostic_rules::recording_end
+fn recorded_event(written: Result<(), OwnershipError>) -> NegotiationEvent {
+    let written = written.map_err(|error| failure_reason(&error));
+    recording_end(written)
 }
 
 // formal: core — Name the kind of an ownership error. | agent_ownership::transport_rules::recorded_reason

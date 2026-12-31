@@ -1,14 +1,14 @@
 use cma_operation_runner::agent_ownership::{
     acquisition_rules::AttemptEnd,
     store_renewal_rules::{
-        batch_is_complete, command_fits, lease_end_ms, lifecycle_answer, next_retry_delay_ms,
-        readback_is_ordered, readback_proves_nothing, renewal_failure, renewal_window,
-        terminal_statuses, token_joins_batch, CommitProof, LifecycleAnswer, RenewalEnd,
-        RenewalWindow, TerminalStatuses,
+        admitted_renewal, batch_is_complete, command_fits, lease_end_ms, lifecycle_answer,
+        next_retry_delay_ms, readback_confirms_batch, readback_is_ordered, readback_proves_nothing,
+        renewal_failure, renewal_window, terminal_statuses, token_joins_batch, CommitProof,
+        LifecycleAnswer, RenewalEnd, RenewalWindow, TerminalStatuses,
     },
-    STORE_DEADLINE_MS,
+    OwnershipError, STORE_DEADLINE_MS,
 };
-use cma_operation_runner::ownership::LifecycleResource;
+use cma_operation_runner::ownership::{LifecycleResource, OwnerIdentity};
 
 #[test]
 fn a_batch_names_one_member_and_each_agent_once() {
@@ -19,10 +19,67 @@ fn a_batch_names_one_member_and_each_agent_once() {
 
 #[test]
 fn a_batch_needs_every_owner_unchanged() {
-    assert!(batch_is_complete(3, 3, 3));
-    assert!(!batch_is_complete(2, 2, 3));
-    assert!(!batch_is_complete(3, 2, 3));
-    assert!(!batch_is_complete(4, 3, 3));
+    let named = [owner("a", 7), owner("b", 4)];
+    let exact = named.map(Some);
+    assert!(batch_is_complete(2, &exact, &named));
+    assert!(batch_is_complete(0, &[], &[]));
+    assert!(!batch_is_complete(1, &exact, &named));
+    assert!(!batch_is_complete(3, &exact, &named));
+    assert!(!batch_is_complete(2, &exact[..1], &named));
+    assert!(!batch_is_complete(2, &[exact[0], None], &named));
+    // The same number of owners with another epoch, member, protocol or Agent.
+    let other_member = OwnerIdentity {
+        instance_id: "member-b",
+        ..named[1]
+    };
+    let other_protocol = OwnerIdentity {
+        protocol: 1,
+        ..named[1]
+    };
+    for changed in [owner("b", 5), other_member, other_protocol, owner("c", 4)] {
+        assert!(!batch_is_complete(2, &[exact[0], Some(changed)], &named));
+    }
+}
+
+#[test]
+fn a_readback_needs_the_exact_owner_and_expiry() {
+    let proposed = [(owner("a", 7), 900), (owner("b", 4), 900)];
+    let exact = proposed.map(Some);
+    assert!(readback_confirms_batch(2, &exact, &proposed));
+    assert!(!readback_confirms_batch(1, &exact, &proposed));
+    assert!(!readback_confirms_batch(2, &[exact[0], None], &proposed));
+    // The right token with another expiry, and the right expiry with another epoch.
+    for (changed, end) in [
+        (owner("b", 4), 899),
+        (owner("b", 4), 901),
+        (owner("b", 5), 900),
+    ] {
+        let returned = [exact[0], Some((changed, end))];
+        assert!(!readback_confirms_batch(2, &returned, &proposed));
+    }
+}
+
+#[test]
+fn a_renewal_without_a_permit_is_unavailable() {
+    let cause = || "no permit".to_owned();
+    assert_eq!(admitted_renewal(Ok(Some(7)), cause()), Ok(7));
+    assert_eq!(
+        admitted_renewal::<u8>(Ok(None), cause()),
+        Err(OwnershipError::Unavailable(cause()))
+    );
+    assert_eq!(
+        admitted_renewal::<u8>(Err(OwnershipError::Stale), cause()),
+        Err(OwnershipError::Stale)
+    );
+}
+
+fn owner(agent_id: &str, epoch: u64) -> OwnerIdentity<'_> {
+    OwnerIdentity {
+        agent_id,
+        instance_id: "member-a",
+        epoch,
+        protocol: 2,
+    }
 }
 
 #[test]

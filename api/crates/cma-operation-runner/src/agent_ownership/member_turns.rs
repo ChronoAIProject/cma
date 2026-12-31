@@ -30,8 +30,7 @@ pub struct WaitingTickets {
 
 /// The fairness state that a granted turn leaves for the next one.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(Default))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TurnState {
     pub interrupt_due: bool,
     pub priority_turns: usize,

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -72,1 +72,1 @@
+-        Some(error) => Err(error),
++        Some(_) => Ok(()),

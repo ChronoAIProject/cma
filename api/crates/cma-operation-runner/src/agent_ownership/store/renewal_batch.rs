@@ -7,8 +7,9 @@ use crate::agent_ownership::{
     challenge_renewal::{ChallengeStore, Receipt},
     member_turns::member_is_named,
     store_renewal_rules::{
-        batch_is_complete, command_fits, lease_end_ms, next_retry_delay_ms, readback_is_ordered,
-        renewal_window, terminal_statuses, token_joins_batch, TerminalStatuses,
+        batch_is_complete, command_fits, lease_end_ms, next_retry_delay_ms,
+        readback_confirms_batch, readback_is_ordered, renewal_window, terminal_statuses,
+        token_joins_batch, TerminalStatuses,
     },
 };
 use cma_kit_mongo::transactions::acknowledged_abort_reply;
@@ -334,7 +335,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .selection_criteria(ReadPreference::Primary.into())
     }
 
-    // formal: core — Read the exact leases back behind the member row and require all of them. | MongoDB driver | The causal session orders the reads after the commit. | agent_ownership::store_renewal_rules::batch_is_complete
+    // formal: core — Read the exact leases back behind the member row and require all of them. | MongoDB driver | The causal session orders the reads after the commit. | agent_ownership::store_renewal_rules::readback_confirms_batch
     async fn confirm_batch_after_unknown(
         &self,
         set: &RenewalSet<'_>,
@@ -381,11 +382,19 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             .iter()
             .map(|lease| (&lease.token.agent_id, lease))
             .collect();
-        let mut unchanged = 0;
-        for lease in proposed {
-            unchanged += usize::from(by_id.get(&lease.token.agent_id) == Some(&lease));
-        }
-        if !batch_is_complete(observed.len() as u64, unchanged, proposed.len()) {
+        let returned: Vec<_> = proposed
+            .iter()
+            .map(|lease| {
+                by_id
+                    .get(&lease.token.agent_id)
+                    .map(|found| (found.token.identity(), found.expires_at_ms))
+            })
+            .collect();
+        let expected: Vec<_> = proposed
+            .iter()
+            .map(|lease| (lease.token.identity(), lease.expires_at_ms))
+            .collect();
+        if !readback_confirms_batch(observed.len() as u64, &returned, &expected) {
             return Ok(false);
         }
         Ok(self
@@ -465,11 +474,13 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         let Some(expires_at_ms) = expiry else {
             return Ok(Attempt::PartialMatch);
         };
-        let mut unchanged = 0;
-        for token in set.tokens {
-            unchanged += usize::from(owners.get(&token.agent_id) == Some(token));
-        }
-        if !batch_is_complete(owners.len() as u64, unchanged, set.tokens.len()) {
+        let named: Vec<_> = set.tokens.iter().map(OwnershipToken::identity).collect();
+        let returned: Vec<_> = set
+            .tokens
+            .iter()
+            .map(|token| owners.get(&token.agent_id).map(OwnershipToken::identity))
+            .collect();
+        if !batch_is_complete(owners.len() as u64, &returned, &named) {
             return Ok(Attempt::PartialMatch);
         }
         // Use the same server-derived expiry for the write and its receipt.
@@ -483,7 +494,7 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             )
             .session(&mut *session)
             .await?;
-        if !batch_is_complete(updated.matched_count, unchanged, set.tokens.len()) {
+        if !batch_is_complete(updated.matched_count, &returned, &named) {
             return Ok(Attempt::PartialMatch);
         }
         Ok(Attempt::Updated(
