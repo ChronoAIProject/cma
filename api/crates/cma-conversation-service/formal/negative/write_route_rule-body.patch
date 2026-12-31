@@ -1,0 +1,7 @@
+--- a/src/file_write.rs
++++ b/src/file_write.rs
+@@ -45,3 +45,3 @@
+ pub fn write_route(method: &[u8], path: &[u8]) -> bool {
+-    if !route_literal(method, b"POST", 0) || method.len() != 4 {
++    if !route_literal(method, b"POST", 0) || method.len() != 5 {
+         return false;

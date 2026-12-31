@@ -1112,7 +1112,9 @@ fn media_upload_record_rejects_a_different_original_or_receipt() {
 
 #[test]
 fn body_intake_boundaries() {
-    use cma_conversation_service::body_intake::{body_reservation, retained_charge, reusable_charge};
+    use cma_conversation_service::body_intake::{
+        body_reservation, retained_charge, reusable_charge,
+    };
 
     assert!(reusable_charge(0, 0));
     assert!(reusable_charge(4, 4));
@@ -1126,4 +1128,67 @@ fn body_intake_boundaries() {
     assert_eq!(retained_charge(4, 4), Some(4));
     assert_eq!(retained_charge(4, 5), None);
     assert_eq!(retained_charge(0, 0), Some(0));
+}
+
+#[test]
+fn relay_write_precondition_boundaries() {
+    use axum::{
+        http::{HeaderValue, Method, StatusCode},
+        response::IntoResponse,
+    };
+    use cma_conversation_service::file_write::{conditional_edit, eligible, refusal, write_route};
+
+    let prior = "aA19".repeat(16);
+    let good = serde_json::json!({"expected_sha256": prior, "unused": 1}).to_string();
+    let route = "/api/v1/agents/a/files";
+    assert!(eligible(route, &Method::POST, good.as_bytes()));
+    assert!(write_route(b"POST", b"/api/v1/agents//files"));
+    assert!(write_route(b"POST", b"/api/v1/agents/a%2Fb/files"));
+    assert!(!write_route(b"POST", b"/api/v1/agents/a/files/"));
+    assert!(!write_route(b"POST", b"/api/v1/agents/a/b/files"));
+    assert!(!write_route(b"POST", b"/api/v1/agents/a/FILES"));
+    assert!(!write_route(b"POST", b"/api/v2/agents/a/files"));
+    assert!(!write_route(b"post", route.as_bytes()));
+    assert!(!eligible(route, &Method::PUT, good.as_bytes()));
+    assert!(!eligible(route, &Method::POST, b"{"));
+    assert!(!eligible(
+        route,
+        &Method::POST,
+        br#"{"directory":false,"directory":false}"#
+    ));
+    assert!(!eligible(
+        route,
+        &Method::POST,
+        serde_json::json!({"expected_sha256": prior, "directory": true})
+            .to_string()
+            .as_bytes()
+    ));
+    assert!(!eligible(
+        route,
+        &Method::POST,
+        br#"{"expected_sha256":null}"#
+    ));
+    assert!(!eligible(route, &Method::POST, br#"{"directory":false}"#));
+    assert!(!eligible(route, &Method::POST, br#"{"expected_sha256":1}"#));
+    let escaped = format!(r#"{{"expected_sha256":"\u0061{}"}}"#, "f".repeat(63));
+    assert!(!eligible(route, &Method::POST, escaped.as_bytes()));
+    assert!(!conditional_edit(true, Some(prior.as_bytes())));
+    assert!(!conditional_edit(false, None));
+    assert!(!conditional_edit(false, Some(&[b'a'; 63])));
+    assert!(!conditional_edit(false, Some(&[b'a'; 65])));
+    let mut invalid = [b'F'; 64];
+    invalid[63] = b'G';
+    assert!(!conditional_edit(false, Some(&invalid)));
+    assert!(conditional_edit(false, Some(&[b'9'; 64])));
+    assert!(conditional_edit(false, Some(&[b'F'; 64])));
+
+    let response = refusal(
+        (StatusCode::SERVICE_UNAVAILABLE, "owner unavailable").into_response(),
+        HeaderValue::from_static("fixture-owner-receipt"),
+    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response.headers()["x-cma-file-write-not-entered"],
+        "fixture-owner-receipt"
+    );
 }

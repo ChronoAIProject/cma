@@ -35,6 +35,13 @@ draft = false
 check = "exports"
 text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, admit immutable media continuations, and bound relay request buffering."
 items = [
+    "file_write",
+    "file_write::NOT_ENTERED_HEADER",
+    "file_write::route_literal",
+    "file_write::write_route",
+    "file_write::conditional_edit",
+    "file_write::eligible",
+    "file_write::refusal",
     "body_intake",
     "body_intake::VerifiedBodyBudget",
     "body_intake::VerifiedBodyBudget::new",

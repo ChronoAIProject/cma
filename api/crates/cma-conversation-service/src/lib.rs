@@ -10,6 +10,8 @@ mod execution;
 pub mod execution_policy;
 #[doc(hidden)]
 pub mod failure_policy;
+#[doc(hidden)]
+pub mod file_write;
 pub mod media_continuations;
 mod preparation;
 mod production;

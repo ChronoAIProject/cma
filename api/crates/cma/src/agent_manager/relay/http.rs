@@ -221,10 +221,8 @@ async fn route_request_inner(
             || (settings && verified.reports_settings_handoff());
         if reports_write && relay.coordinator.is_draining() {
             return file_write::refusal(
-                &relay,
-                raw.as_bytes(),
-                diagnostic.as_ref(),
-                Refusal::CoordinatorNotReady,
+                unavailable_with(diagnostic.as_ref(), Refusal::CoordinatorNotReady),
+                relay.authentication.write_not_entered_tag(raw.as_bytes()),
             );
         }
         if reports_handoff && relay.coordinator.is_draining() {
@@ -256,7 +254,10 @@ async fn route_request_inner(
                 | Refusal::OwnerMemberUnavailable
                 | Refusal::AuthorityChanged(_)),
             ) if reports_write => {
-                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
+                return file_write::refusal(
+                    unavailable_with(diagnostic.as_ref(), reason),
+                    relay.authentication.write_not_entered_tag(raw.as_bytes()),
+                );
             }
             Err(reason) if reports_handoff && file_read::destination_changed(reason) => {
                 return file_read::refusal(diagnostic.as_ref(), reason);
@@ -279,7 +280,10 @@ async fn route_request_inner(
         {
             let reason = Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken);
             if reports_write {
-                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
+                return file_write::refusal(
+                    unavailable_with(diagnostic.as_ref(), reason),
+                    relay.authentication.write_not_entered_tag(raw.as_bytes()),
+                );
             }
             return if reports_handoff {
                 file_read::refusal(diagnostic.as_ref(), reason)

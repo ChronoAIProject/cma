@@ -1,0 +1,7 @@
+--- a/src/file_write.rs
++++ b/src/file_write.rs
+@@ -85,3 +85,3 @@
+     };
+-    if bytes.len() != 64 {
++    if bytes.len() != 64 || bytes[0] == b'F' {
+         return false;

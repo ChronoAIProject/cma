@@ -8,7 +8,6 @@ pub(crate) use control::DRAIN;
 pub(crate) use control::{prestop, process_drain};
 mod file_identity;
 mod file_read;
-mod file_write;
 mod forward;
 mod handoff_recovery;
 mod http;
@@ -30,7 +29,7 @@ pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
 
-use cma_conversation_service::body_intake;
+use cma_conversation_service::{body_intake, file_write};
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };

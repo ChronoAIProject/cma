@@ -10,6 +10,7 @@ include!("body_intake_client.rs");
 include!("command_entry_client.rs");
 include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");
+include!("file_write_client.rs");
 include!("media_source_policy_client.rs");
 include!("protocol_client.rs");
 include!("upload_intent_client.rs");
