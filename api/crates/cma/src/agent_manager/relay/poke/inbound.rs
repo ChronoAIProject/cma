@@ -7,6 +7,7 @@ use axum::{
     extract::Request,
     http::StatusCode,
 };
+use cma_conversation_service::poke_inbound_policy::{poke_peer, poke_target};
 use layer2_core::{sandbox_shard_id, SandboxId, SHARD_BUCKET_COUNT};
 use std::sync::Arc;
 use tokio::{
@@ -52,10 +53,7 @@ pub(super) async fn admit<'a>(
         return Err(StatusCode::TOO_MANY_REQUESTS);
     };
     let (parts, body) = request.into_parts();
-    if parts
-        .uri
-        .path_and_query()
-        .is_none_or(|uri| uri.as_str() != path)
+    if !poke_target(path, parts.uri.path_and_query().map(|uri| uri.as_str()))
         || parts.headers.get_all(PROOF).iter().count() != 1
     {
         return Err(StatusCode::FORBIDDEN);
@@ -92,7 +90,7 @@ impl Inbound<'_> {
         if bucket >= SHARD_BUCKET_COUNT {
             return Err(StatusCode::BAD_REQUEST);
         }
-        if self.proof.sender == self.wake.local || self.proof.owner.instance_id != self.wake.local {
+        if !poke_peer(&self.wake.local, &self.proof.sender, &self.proof.owner.instance_id) {
             record("wrong_peer");
             return Err(StatusCode::FORBIDDEN);
         }

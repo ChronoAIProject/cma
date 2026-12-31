@@ -47,6 +47,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check the exact target path and addressed member for a received wake hint."
+items = [
+    "poke_inbound_policy",
+    "poke_inbound_policy::poke_target",
+    "poke_inbound_policy::poke_peer",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select the exact current local or queued peer for a reconciliation wake."
 items = [
     "reconcile_wake",

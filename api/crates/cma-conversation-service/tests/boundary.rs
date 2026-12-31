@@ -3184,3 +3184,6 @@ mod runtime_update_wake_policy;
 
 #[path = "boundary/reconcile_wake_policy.rs"]
 mod reconcile_wake_policy;
+
+#[path = "boundary/poke_inbound_policy.rs"]
+mod poke_inbound_policy;
