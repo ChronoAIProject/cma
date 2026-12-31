@@ -1261,6 +1261,8 @@ mod workspaces;
 mod stale_turn_evidence;
 #[path = "boundary/owner_hierarchy.rs"]
 mod owner_hierarchy;
+#[path = "boundary/active_receiver.rs"]
+mod active_receiver;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

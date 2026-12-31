@@ -6,24 +6,27 @@ use cma_sandbox_domain::placement::{DuePage, ScopedCandidate, ScopedCursor, Work
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::Sandbox;
 use layer2_core::{sandbox_shard_id, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
 
+use super::active_receiver_renewal::rules::{receiver_epoch, ReceiverEpoch};
 use super::active_receiver_renewal::{
     self, ActiveCredentialReceiverGrant, ACTIVE_RECEIVER_GRANT_MS,
 };
 use super::numbered_phase::exact_integer;
+use super::settled_rollback::bson_i64;
+use crate::sealed_retirement_discovery::rules::{retirement_page_mode, RetirementPageMode};
+use crate::worktrees::rules::{finish_page, page_read_limit};
 use crate::{sandbox_storage::signed, CoreStore};
 
-/// The Sandbox-owned effect an Active receiver grant authorizes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ActiveReceiverPurpose {
-    /// Credential delivery; reservable only while a delivery is due.
-    CredentialDelivery,
-    /// A Workspace mutation on the Active runtime.
-    Workspace,
-}
+pub mod rules;
+pub use rules::ActiveReceiverPurpose;
+use rules::{
+    grant_is_fresh, next_receiver_epoch, observed_epoch, receiver_fence, receiver_generation,
+    requires_due_delivery, row_shard_is_current, ObservedEpoch, ReceiverEvidence, ReceiverRuntime,
+    StoredEpoch,
+};
 
 pub type DueKey = (i64, SandboxId);
 
@@ -38,6 +41,7 @@ pub struct ReceiverSettings {
 }
 
 impl CoreStore {
+    // formal: core — Page the due operations of the owned shards by lease end and identity. | MongoDB cursor and BSON Document | Refuse a wrong page or an outdated cursor, read one extra row and check the shard of every row. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_cursor, worktrees::rules::page_read_limit, worktrees::rules::finish_page, work_schema::active_receiver::rules::row_shard_is_current. | sealed_retirement_discovery::rules::retirement_page_mode
     pub async fn due_sandbox_operations(
         &self,
         scope: &WorkScope<'_>,
@@ -46,18 +50,24 @@ impl CoreStore {
         limit: u16,
         terminated_owners: impl Future<Output = Result<Vec<String>, SandboxStoreError>>,
     ) -> Result<DuePage<SandboxId, DueKey>, SandboxStoreError> {
-        if limit == 0
-            || limit > MAX_PAGE_SIZE
-            || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
-        {
-            return Err(SandboxStoreError::InvalidPage);
+        let cursor_current = after.is_none_or(|cursor| scope.accepts_cursor(cursor));
+        match retirement_page_mode(
+            limit,
+            MAX_PAGE_SIZE,
+            cursor_current,
+            scope.buckets.is_empty(),
+        ) {
+            RetirementPageMode::Invalid => return Err(SandboxStoreError::InvalidPage),
+            RetirementPageMode::Empty => {
+                return Ok(DuePage {
+                    candidates: Vec::new(),
+                    next: None,
+                })
+            }
+            RetirementPageMode::Scan => {}
         }
-        if scope.buckets.is_empty() {
-            return Ok(DuePage {
-                candidates: Vec::new(),
-                next: None,
-            });
-        }
+        let read_limit =
+            page_read_limit(limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
         let mut ownership = vec![
             doc! { "op_lease.owner_member": scope.member_instance_id },
             doc! { "op_lease.owner_member": "unclaimed" },
@@ -87,25 +97,22 @@ impl CoreStore {
             .find(doc! { "$and": predicates })
             .projection(doc! { "_id": 1, "op_lease.lease_until_ms": 1, "shard_id": 1 })
             .sort(doc! { "op_lease.lease_until_ms": 1, "_id": 1 })
-            .limit(i64::from(limit) + 1)
+            .limit(read_limit)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .try_collect()
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let has_next = rows.len() > usize::from(limit);
-        let mut candidates = Vec::with_capacity(rows.len().min(usize::from(limit)));
+        let (rows, continuation) = finish_page(rows, limit);
+        let mut candidates = Vec::with_capacity(rows.len());
         let mut next = None;
-        for row in rows.into_iter().take(usize::from(limit)) {
+        for (index, row) in rows.into_iter().enumerate() {
             let invalid = |_| SandboxStoreError::Corrupt("invalid Sandbox work candidate".into());
             let id = SandboxId(row.get_str("_id").map_err(invalid)?.to_owned());
-            let shard_id = match row.get("shard_id") {
-                Some(Bson::Int32(value)) => u16::try_from(*value).ok(),
-                Some(Bson::Int64(value)) => u16::try_from(*value).ok(),
-                _ => None,
+            let shard_id = sandbox_shard_id(id.as_str());
+            if !row_shard_is_current(bson_i64(&row, "shard_id"), shard_id) {
+                return Err(SandboxStoreError::Corrupt("invalid Sandbox shard".into()));
             }
-            .filter(|shard| *shard == sandbox_shard_id(id.as_str()))
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid Sandbox shard".into()))?;
             let lease_until = row
                 .get_document("op_lease")
                 .map_err(invalid)?
@@ -117,7 +124,7 @@ impl CoreStore {
                 shard_id,
                 placement_revision: scope.placement_revision,
             });
-            if has_next {
+            if continuation == Some(index) {
                 next = Some(ScopedCursor {
                     placement_revision: scope.placement_revision,
                     after: (lease_until, id),
@@ -127,6 +134,7 @@ impl CoreStore {
         Ok(DuePage { candidates, next })
     }
 
+    // formal: core — Page the Active Sandboxes of the owned shards with a due credential delivery. | MongoDB cursor and BSON Document | Exclude quarantined rows and return each row with its observed receiver epoch. | work_schema::active_receiver::rules::observed_epoch
     pub async fn due_credential_deliveries(
         &self,
         scope: &WorkScope<'_>,
@@ -167,22 +175,20 @@ impl CoreStore {
         rows.into_iter()
             .map(|row| {
                 let sandbox = (settings.read_sandbox)(&row)?;
-                let epoch = match row.get("owner_epoch") {
-                    Some(Bson::Int64(epoch)) => *epoch,
-                    Some(Bson::Int32(epoch)) => i64::from(*epoch),
-                    None | Some(Bson::Null) => 0,
-                    _ => return Err(SandboxStoreError::Conflict),
-                };
-                Ok((
-                    sandbox,
-                    u64::try_from(epoch).map_err(discovery_unavailable)?,
-                ))
+                match stored_epoch(Some(&row)) {
+                    ObservedEpoch::Known(epoch) => Ok((sandbox, epoch)),
+                    ObservedEpoch::Negative => Err(discovery_unavailable(
+                        "out of range integral type conversion attempted",
+                    )),
+                    ObservedEpoch::Malformed => Err(SandboxStoreError::Conflict),
+                }
             })
             .collect()
     }
 
     /// Reserve receiver authority against the exact Active credential snapshot.
     /// A lost acknowledgement can be recovered only by a matching majority read.
+    // formal: core — Keep a fresh grant, renew an older one or reserve the next epoch. | MongoDB driver and live grant | Reserve only over an absent, expired or replaced receiver and report only a grant that a majority read shows. Also decided by work_schema::active_receiver::rules::next_receiver_epoch, work_schema::active_receiver_renewal::rules::receiver_epoch. | work_schema::active_receiver::rules::grant_is_fresh
     pub async fn reserve_active_credential_receiver(
         &self,
         scope: &WorkScope<'_>,
@@ -196,12 +202,17 @@ impl CoreStore {
         else {
             return Ok(None);
         };
-        if observed_epoch > 0 {
+        let observed = receiver_epoch(observed_epoch);
+        if !matches!(observed, ReceiverEpoch::Unowned) {
             if let Some(grant) = self
                 .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose, settings)
                 .await?
             {
-                if grant.expires_at_ms - grant.server_now_ms > ACTIVE_RECEIVER_GRANT_MS / 2 {
+                if grant_is_fresh(
+                    grant.expires_at_ms,
+                    grant.server_now_ms,
+                    ACTIVE_RECEIVER_GRANT_MS,
+                ) {
                     return Ok(Some(grant));
                 }
                 if let Some(renewed) = self
@@ -212,20 +223,22 @@ impl CoreStore {
                 }
             }
         }
-        let epoch = observed_epoch
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        let epoch = next_receiver_epoch(observed_epoch).ok_or(SandboxStoreError::Conflict)?;
         let epoch_bson =
             signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
-        let observed = if observed_epoch == 0 {
-            doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
-        } else {
-            doc! { "$and": [
+        let observed = match observed {
+            ReceiverEpoch::Unowned => {
+                doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
+            }
+            ReceiverEpoch::Stored(epoch) => doc! { "$and": [
                 exact_integer("$owner_epoch"),
-                { "$eq": ["$owner_epoch",
-                    signed(observed_epoch, "observed receiver epoch").map_err(SandboxStoreError::Corrupt)?,
-                ] },
-            ] }
+                { "$eq": ["$owner_epoch", epoch] },
+            ] },
+            ReceiverEpoch::OutOfRange => {
+                return Err(SandboxStoreError::Corrupt(
+                    "observed receiver epoch exceeds the BSON integer range".into(),
+                ))
+            }
         };
         filter.insert("$and", [doc! { "$expr": { "$and": [
             observed,
@@ -268,6 +281,7 @@ impl CoreStore {
 
     /// Prove the exact committed member, epoch, runtime and parent fence with a
     /// fresh majority read. This never extends or reserves a grant.
+    // formal: core — Read the exact live grant of one epoch. | MongoDB majority read | Read nothing for a member or Sandbox that does not qualify. | work_schema::active_receiver::rules::receiver_generation
     pub async fn read_active_credential_receiver(
         &self,
         scope: &WorkScope<'_>,
@@ -299,6 +313,7 @@ impl CoreStore {
     }
 
     /// Extend the live grant of `epoch` and read an uncertain write back.
+    // formal: core — Extend the live grant of one epoch. | MongoDB driver and live grant | Lend the exact live filter and the majority read to the proved renewal. Also decided by work_schema::active_receiver_renewal::rules::receiver_write. | work_schema::active_receiver::rules::receiver_generation
     pub async fn renew_active_receiver(
         &self,
         scope: &WorkScope<'_>,
@@ -316,6 +331,7 @@ impl CoreStore {
 
     /// The Sandbox's committed receiver epoch, zero before one was established.
     /// An Active receiver reservation must observe this exact value.
+    // formal: core — Read the committed receiver epoch. | MongoDB read | Report 0 before the first receiver and refuse an epoch that is negative or not an integer. | work_schema::active_receiver::rules::observed_epoch
     pub async fn active_receiver_epoch(
         &self,
         sandbox: &SandboxId,
@@ -326,16 +342,26 @@ impl CoreStore {
             .projection(doc! { "_id": 0, "owner_epoch": 1 })
             .await
             .map_err(discovery_unavailable)?;
-        let epoch = match row.as_ref().and_then(|row| row.get("owner_epoch")) {
-            None | Some(Bson::Null) => 0,
-            Some(Bson::Int64(epoch)) => *epoch,
-            Some(Bson::Int32(epoch)) => i64::from(*epoch),
-            _ => return Err(SandboxStoreError::Conflict),
-        };
-        u64::try_from(epoch).map_err(|_| SandboxStoreError::Conflict)
+        match stored_epoch(row.as_ref()) {
+            ObservedEpoch::Known(epoch) => Ok(epoch),
+            ObservedEpoch::Negative | ObservedEpoch::Malformed => Err(SandboxStoreError::Conflict),
+        }
     }
 }
 
+// formal: core — Read a receiver epoch in either stored integer width. | BSON Document | Tell a missing or null field from one of another type. | work_schema::active_receiver::rules::observed_epoch
+fn stored_epoch(row: Option<&Document>) -> ObservedEpoch {
+    observed_epoch(
+        match row.and_then(|row| Some((row, row.get("owner_epoch")?))) {
+            None | Some((_, Bson::Null)) => StoredEpoch::Absent,
+            Some((row, _)) => {
+                bson_i64(row, "owner_epoch").map_or(StoredEpoch::Malformed, StoredEpoch::Integer)
+            }
+        },
+    )
+}
+
+// formal: core — Select the live grant of this member and epoch. | BSON Document | Bind a credential delivery to its revision. Also decided by work_schema::active_receiver_renewal::rules::receiver_epoch. | work_schema::active_receiver::rules::requires_due_delivery
 fn live_receiver_filter(
     scope: &WorkScope<'_>,
     sandbox: &Sandbox,
@@ -347,11 +373,12 @@ fn live_receiver_filter(
         active_receiver_snapshot(scope, sandbox, purpose, settings)?,
         scope.member_instance_id,
         epoch,
-        purpose == ActiveReceiverPurpose::CredentialDelivery,
+        requires_due_delivery(purpose),
     )
 }
 
 /// The rows that qualify for a grant, with their runtime generation and write fence.
+// formal: core — Select the unchanged Active Sandbox of a qualified member. | BSON Document and Sandbox aggregate | Match the runtime, credential, lease, generation and, for a delivery, the exact revision. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_placement, work_schema::active_receiver::rules::receiver_fence, work_schema::active_receiver::rules::requires_due_delivery. | work_schema::active_receiver::rules::receiver_generation
 pub fn active_receiver_snapshot(
     scope: &WorkScope<'_>,
     sandbox: &Sandbox,
@@ -359,27 +386,26 @@ pub fn active_receiver_snapshot(
     settings: &ReceiverSettings,
 ) -> Result<Option<(Document, i64, i64)>, SandboxStoreError> {
     let shard = sandbox_shard_id(sandbox.id.as_str());
-    if sandbox.status != SandboxStatus::Active
-        || scope.protocol != PROTOCOL_VERSION
-        || scope.member_instance_id.is_empty()
-        || scope.buckets.binary_search(&shard).is_err()
-    {
-        return Ok(None);
-    }
-    let Some(runtime) = sandbox.runtime.as_ref() else {
+    let generation = receiver_generation(ReceiverEvidence {
+        status: sandbox.status,
+        protocol: scope.protocol,
+        current_protocol: PROTOCOL_VERSION,
+        member: scope.member_instance_id,
+        shard_is_owned: scope.accepts_placement(scope.placement_revision, shard, shard),
+        runtime: sandbox.runtime.as_ref().map(|runtime| ReceiverRuntime {
+            runtime: &runtime.runtime_id,
+            generation: runtime.provision_generation,
+            boot: runtime.boot_id.as_deref(),
+        }),
+    });
+    let Some((generation, runtime)) = generation.zip(sandbox.runtime.as_ref()) else {
         return Ok(None);
     };
-    let Some(generation) = runtime.provision_generation.filter(|g| *g > 0) else {
-        return Ok(None);
-    };
-    if runtime.runtime_id.is_empty() || runtime.boot_id.as_deref().is_none_or(str::is_empty) {
-        return Ok(None);
-    }
     let generation =
         signed(generation, "Active receiver generation").map_err(SandboxStoreError::Corrupt)?;
     let lease = sandbox.operation_lease();
     let fence = signed(
-        lease.map_or(settings.unnumbered_fence, |lease| lease.op_fence),
+        receiver_fence(lease.map(|lease| lease.op_fence), settings.unnumbered_fence),
         "Active receiver write fence",
     )
     .map_err(SandboxStoreError::Corrupt)?;
@@ -394,12 +420,13 @@ pub fn active_receiver_snapshot(
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let credential = mongodb::bson::serialize_to_document(&sandbox.credential)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let purpose_match = match purpose {
-        ActiveReceiverPurpose::CredentialDelivery => doc! { "$and": [
+    let purpose_match = if requires_due_delivery(purpose) {
+        doc! { "$and": [
             { "$eq": ["$revision", signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?] },
             credential_delivery_due(settings)?,
-        ] },
-        ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
+        ] }
+    } else {
+        doc! { "$literal": true }
     };
     let filter = (settings.exclude_quarantined)(doc! {
         "_id": sandbox.id.as_str(),
@@ -417,6 +444,7 @@ pub fn active_receiver_snapshot(
     Ok(Some((filter, generation, fence)))
 }
 
+// formal: no decision — Render the original MongoDB predicate of a due credential delivery with the supplied ages.
 fn credential_delivery_due(settings: &ReceiverSettings) -> Result<Document, SandboxStoreError> {
     let rotation_age =
         i64::try_from(settings.rotation_age.as_millis()).map_err(discovery_unavailable)?;
@@ -451,6 +479,7 @@ fn credential_delivery_due(settings: &ReceiverSettings) -> Result<Document, Sand
     ] })
 }
 
+// formal: no decision — Report a driver or conversion failure as unavailable.
 fn discovery_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
