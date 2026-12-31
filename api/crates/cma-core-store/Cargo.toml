@@ -1043,6 +1043,17 @@ items = [
     "agent_capacity_recovery::carrier_replace::CarrierPosition::through_sequence",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the stored format-2 recovery carrier envelope."
+items = [
+    "agent_capacity_recovery::carrier_envelope",
+    "agent_capacity_recovery::carrier_envelope::CARRIER_FORMAT_VERSION",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches",
+    "agent_capacity_recovery::carrier_envelope::recovery_carrier_identity_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

@@ -1,7 +1,13 @@
 //! Bounded work carrier; the existing S4 Publication is completion authority.
 use cma_core_store::{
     agent_access_requests::worker_rules::exactly_one_match,
-    agent_capacity_recovery::carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
+    agent_capacity_recovery::{
+        carrier_envelope::{
+            recovery_carrier_format_matches, recovery_carrier_identity_matches,
+            recovery_carrier_size_fits, CARRIER_FORMAT_VERSION,
+        },
+        carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
+    },
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryWork},
@@ -86,11 +92,11 @@ fn retained_open(open: &OriginalOpenReceipt) -> OriginalOpenReceipt {
 }
 
 fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, SandboxStoreError> {
-    if bson::serialize_to_vec(&document)
+    let encoded_bytes = bson::serialize_to_vec(&document)
         .map_err(|_| invalid())?
-        .len()
-        > 32 * 1024
-        || document.get_i64("format_version").ok() != Some(2)
+        .len();
+    if !recovery_carrier_size_fits(encoded_bytes)
+        || !recovery_carrier_format_matches(document.get_i64("format_version").ok())
     {
         return Err(invalid());
     }
@@ -113,9 +119,13 @@ fn decode(document: Document, current: &Agent) -> Result<StoredRecovery, Sandbox
     }
     row.work.validate().map_err(|_| invalid())?;
     row.result.validate(&row.work)?;
-    if row.id != row.work.request.key().map_err(|_| invalid())?
-        || row.agent_id != row.work.request.agent_id.as_str()
-    {
+    let key = row.work.request.key().map_err(|_| invalid())?;
+    if !recovery_carrier_identity_matches(
+        &row.id,
+        &row.agent_id,
+        &key,
+        row.work.request.agent_id.as_str(),
+    ) {
         return Err(invalid());
     }
     Ok(StoredRecovery {
@@ -150,6 +160,7 @@ pub(in crate::store) async fn insert(
     Ok(())
 }
 
+// formal: core — Bound the exact BSON bytes after producing and validating the retained carrier. | cma_core_store::agent_capacity_recovery::carrier_envelope::recovery_carrier_size_fits
 fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let work = &stored.work;
     stored.result.validate(work)?;
@@ -157,13 +168,13 @@ fn encode(stored: &StoredRecovery) -> Result<Document, SandboxStoreError> {
     let mut projected = work.clone();
     projected.target.original_open = retained_open(&work.target.original_open);
     let row = doc! {
-        "_id": key, "format_version": 2_i64,
+        "_id": key, "format_version": CARRIER_FORMAT_VERSION,
         "agent_id": work.request.agent_id.as_str(),
         "work": bson::serialize_to_bson(&projected).map_err(|_| invalid())?,
         "result": bson::serialize_to_bson(&stored.result).map_err(|_| invalid())?,
     };
     shape::validate(&row)?;
-    if bson::serialize_to_vec(&row).map_err(|_| invalid())?.len() > 32 * 1024 {
+    if !recovery_carrier_size_fits(bson::serialize_to_vec(&row).map_err(|_| invalid())?.len()) {
         return Err(invalid());
     }
     Ok(row)
