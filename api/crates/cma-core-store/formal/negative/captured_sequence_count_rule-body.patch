@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_points/rules.rs
++++ b/src/agent_log_segments/capture_points/rules.rs
+@@ -24,3 +24,3 @@
+ pub fn complete_points(requested: usize, observed: usize) -> bool {
+-    requested == observed
++    requested >= observed
+ }
