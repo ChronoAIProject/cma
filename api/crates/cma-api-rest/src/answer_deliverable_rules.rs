@@ -86,3 +86,13 @@ pub fn deliverable_response<R, E>(observed: Result<R, E>) -> Option<R> {
         Err(_) => None,
     }
 }
+
+/// Retain the original task ID for the confirmation command.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivery_task_identifier_rule(task, result)))]
+pub fn delivery_task_identifier(task: String) -> Option<String> {
+    if delivery_task_id_allowed(task.as_bytes()) {
+        Some(task)
+    } else {
+        None
+    }
+}

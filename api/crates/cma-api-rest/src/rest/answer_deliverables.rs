@@ -270,6 +270,7 @@ pub(crate) struct TaskDeliveryConfirmation {
     responses((status = 200, body = TaskAcceptanceView), (status = 401, body = super::ProblemDocument),
         (status = 404, body = super::ProblemDocument), (status = 422, body = super::ProblemDocument),
         (status = 503, body = super::ProblemDocument)))]
+// formal: core — Carry the exact validated task ID into the confirmation service before admitting any command. | answer_deliverable_rules::delivery_task_identifier
 pub(crate) async fn confirm_task_delivery(
     State(service): State<Arc<AnswerDeliverableService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -279,14 +280,13 @@ pub(crate) async fn confirm_task_delivery(
     body: Result<Json<TaskDeliveryConfirmation>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<TaskAcceptanceView>, Response> {
     let Json(body) = body.map_err(|error| super::BodyProblem::from(error).into_response())?;
-    if !crate::answer_deliverable_rules::delivery_task_id_allowed(body.task_id.as_bytes()) {
-        return Err(problem(DeliverableError::Invalid));
-    }
+    let task_id = crate::answer_deliverable_rules::delivery_task_identifier(body.task_id)
+        .ok_or_else(|| problem(DeliverableError::Invalid))?;
     let task = service
         .confirm_task_delivery(
             &access(&caller, &resource, &headers).map_err(IntoResponse::into_response)?,
             &AgentId(agent),
-            &layer2_core::ids::AgentCommandId(body.task_id),
+            &layer2_core::ids::AgentCommandId(task_id),
             sequence(&answer).map_err(problem)?,
             &delivery,
         )

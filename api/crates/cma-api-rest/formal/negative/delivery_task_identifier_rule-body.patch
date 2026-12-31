@@ -1,0 +1,5 @@
+--- a/src/answer_deliverable_rules.rs
++++ b/src/answer_deliverable_rules.rs
+@@ -94,1 +94,1 @@
+-        Some(task)
++        Some(String::new())

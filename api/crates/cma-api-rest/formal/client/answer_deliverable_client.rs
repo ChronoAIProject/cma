@@ -108,4 +108,12 @@ pub fn check_deliverable_response(observed: Result<u16, ()>) {
     assert(elapsed.is_none());
 }
 
+pub fn check_delivery_task_identifier(task: String) {
+    use cma_api_rest::answer_deliverable_rules::delivery_task_identifier;
+    let ghost original = task@;
+    let admitted = delivery_task_identifier(task);
+    assert(admitted.is_some() ==> admitted.unwrap()@ == original); // checks delivery_task_identifier_rule with answer_deliverable_client::check_delivery_task_identifier in delivery_task_identifier_preserves_the_original_text
+    assert(admitted.is_some() <==> 1 <= vstd::utf8::encode_utf8(original).len() <= 80);
+}
+
 }

@@ -5580,3 +5580,15 @@ fn deliverable_privacy_applies_to_completed_and_elapsed_responses() {
     assert_eq!(deliverable_response(Ok::<_, ()>(200)), Some(200));
     assert_eq!(deliverable_response(Err::<u16, _>(())), None);
 }
+
+#[test]
+fn delivery_task_identifier_preserves_the_original_text() {
+    use cma_api_rest::answer_deliverable_rules::delivery_task_identifier;
+
+    let text = "task-é".to_owned();
+    assert_eq!(delivery_task_identifier(text.clone()), Some(text));
+    let max = "é".repeat(40);
+    assert_eq!(delivery_task_identifier(max.clone()), Some(max));
+    assert_eq!(delivery_task_identifier(String::new()), None);
+    assert_eq!(delivery_task_identifier("x".repeat(81)), None);
+}

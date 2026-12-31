@@ -50,4 +50,10 @@ pub open spec fn deliverable_response_rule<R, E>(observed: Result<R, E>, respons
     &&& (observed is Ok ==> response == Some(observed->Ok_0))
 }
 
+pub open spec fn delivery_task_identifier_rule(task: String, result: Option<String>) -> bool {
+    let bytes = vstd::utf8::encode_utf8(task@);
+    &&& (result.is_some() <==> 1 <= bytes.len() <= 80)
+    &&& (result.is_some() ==> result == Some(task))
+}
+
 }
