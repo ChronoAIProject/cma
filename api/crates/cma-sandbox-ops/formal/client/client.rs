@@ -814,19 +814,18 @@ pub fn check_turn_custody_rule(
     assert(same && absent && !missing && !added);
 }
 
-pub fn check_first_dispatch_rule() {
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true, no_active_turns: true, queued: true, validated: true,
-        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 1, fence_sequence: 0, turn_sequence: None },
-    });
-    assert(!result); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true, no_active_turns: true, queued: true, validated: true,
-        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 0, fence_sequence: 0, turn_sequence: None },
-    });
-    assert(result);
-    let result = first_dispatch(FirstDispatch::Removed);
-    assert(!result);
+pub fn check_first_dispatch_rule(observed: DispatchObservation<'_>, current: DispatchObservation<'_>) {
+    let ghost observed_absent = observed.message.is_none();
+    let ghost current_absent = current.message.is_none();
+    let ghost unissued = match current.message {
+        Some((_, identity)) => identity.dispatch_generation == 0,
+        None => false,
+    };
+    let disposition = first_dispatch(observed, current);
+    assert((disposition matches FirstDispatch::ValidateNew { eligible: true }) ==> unissued); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
+    assert((disposition is ValidateNew) <==> (observed_absent && !current_absent));
+    assert(observed_absent && current_absent ==> disposition is Keep);
+    assert(!observed_absent && current_absent ==> disposition is Refuse);
 }
 
 pub fn check_recovery_identity_rule() {

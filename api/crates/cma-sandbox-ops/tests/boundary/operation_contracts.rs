@@ -202,42 +202,73 @@ fn turn_custody_rule() {
 
 #[test]
 fn first_dispatch_rule() {
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true,
-        no_active_turns: true,
-        queued: true,
-        validated: true,
-        identity: DispatchIdentity {
-            origin: "o",
-            text: "prompt",
-            digest: "digest",
-            attempt: 0,
-            recovery_generation: 0,
-            dispatch_generation: 1,
-            fence_sequence: 0,
-            turn_sequence: None,
+    use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
+
+    let absent = || DispatchObservation {
+        status: AgentStatus::Ready,
+        active_turn: None,
+        message: None,
+    };
+    let recorded = |delivery, dispatch_generation| DispatchObservation {
+        message: Some((
+            delivery,
+            DispatchIdentity {
+                origin: "o",
+                text: "prompt",
+                digest: "digest",
+                attempt: 0,
+                recovery_generation: 0,
+                dispatch_generation,
+                fence_sequence: 0,
+                turn_sequence: None,
+            },
+        )),
+        ..absent()
+    };
+    let queued = |generation| recorded(FirstMessageDelivery::Queued, generation);
+    assert_eq!(first_dispatch(absent(), absent()), FirstDispatch::Keep);
+    assert_eq!(first_dispatch(queued(0), absent()), FirstDispatch::Refuse);
+    assert_eq!(
+        first_dispatch(absent(), queued(0)),
+        FirstDispatch::ValidateNew { eligible: true }
+    );
+    for current in [
+        queued(1),
+        recorded(FirstMessageDelivery::DispatchFenced, 0),
+        DispatchObservation {
+            status: AgentStatus::Working,
+            ..queued(0)
         },
-    });
-    assert!(!result);
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true,
-        no_active_turns: true,
-        queued: true,
-        validated: true,
-        identity: DispatchIdentity {
-            origin: "o",
-            text: "prompt",
-            digest: "digest",
-            attempt: 0,
-            recovery_generation: 0,
-            dispatch_generation: 0,
-            fence_sequence: 0,
-            turn_sequence: None,
+        DispatchObservation {
+            active_turn: Some(1),
+            ..queued(0)
         },
-    });
-    assert!(result);
-    let result = first_dispatch(FirstDispatch::Removed);
-    assert!(!result);
+    ] {
+        assert_eq!(
+            first_dispatch(absent(), current),
+            FirstDispatch::ValidateNew { eligible: false }
+        );
+    }
+    for observed in [
+        DispatchObservation {
+            status: AgentStatus::Working,
+            ..absent()
+        },
+        DispatchObservation {
+            active_turn: Some(1),
+            ..absent()
+        },
+    ] {
+        assert_eq!(
+            first_dispatch(observed, queued(0)),
+            FirstDispatch::ValidateNew { eligible: false }
+        );
+    }
+    assert_eq!(
+        first_dispatch(queued(1), recorded(FirstMessageDelivery::WriteConfirmed, 1)),
+        FirstDispatch::Keep
+    );
+    assert_eq!(first_dispatch(queued(0), queued(1)), FirstDispatch::Refuse);
 }
 
 #[test]

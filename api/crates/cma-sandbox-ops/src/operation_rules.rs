@@ -1,6 +1,8 @@
 //! Decisions made from Agent and reconciliation operation facts.
 
-use cma_sandbox_domain::lease::ActiveOpLease;
+use cma_sandbox_domain::{
+    first_message_shape::FirstMessageDelivery, lease::ActiveOpLease, status::AgentStatus,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -217,47 +219,43 @@ pub struct DispatchIdentity<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum FirstDispatch<'a> {
-    Absent,
-    Removed,
-    New {
-        ready: bool,
-        no_active_turns: bool,
-        queued: bool,
-        validated: bool,
-        identity: DispatchIdentity<'a>,
-    },
-    Existing {
-        observed: DispatchIdentity<'a>,
-        current: DispatchIdentity<'a>,
-    },
+pub struct DispatchObservation<'a> {
+    pub status: AgentStatus,
+    pub active_turn: Option<u64>,
+    pub message: Option<(FirstMessageDelivery, DispatchIdentity<'a>)>,
 }
 
-// Rule — An existing first dispatch retains the exact immutable prompt and attempt identity. A newly queued first prompt is allowed only on two Ready, idle observations, with every dispatch fence and generation still unissued.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(change, result)))]
-pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
-    match change {
-        FirstDispatch::Absent => true,
-        FirstDispatch::Removed => false,
-        FirstDispatch::New {
-            ready,
-            no_active_turns,
-            queued,
-            validated,
-            identity,
-        } => {
-            ready
-                && no_active_turns
-                && queued
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FirstDispatch {
+    Keep,
+    Refuse,
+    ValidateNew { eligible: bool },
+}
+
+// Rule — Retain an identical first dispatch. A newly recorded prompt needs validation and is eligible only on two Ready, idle observations with unissued dispatch coordinates and queued delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(observed, current, result)))]
+pub fn first_dispatch(
+    observed: DispatchObservation<'_>,
+    current: DispatchObservation<'_>,
+) -> FirstDispatch {
+    match (observed.message, current.message) {
+        (None, None) => FirstDispatch::Keep,
+        (Some(_), None) => FirstDispatch::Refuse,
+        (None, Some((delivery, identity))) => FirstDispatch::ValidateNew {
+            eligible: matches!(observed.status, AgentStatus::Ready)
+                && matches!(current.status, AgentStatus::Ready)
+                && observed.active_turn.is_none()
+                && current.active_turn.is_none()
+                && matches!(delivery, FirstMessageDelivery::Queued)
                 && identity.attempt == 0
                 && identity.recovery_generation == 0
                 && identity.dispatch_generation == 0
                 && identity.fence_sequence == 0
-                && identity.turn_sequence.is_none()
-                && validated
-        }
-        FirstDispatch::Existing { observed, current } => {
-            current.origin == observed.origin
+                && identity.turn_sequence.is_none(),
+        },
+        (Some((_, observed)), Some((_, current))) => {
+            if current.origin == observed.origin
                 && current.text == observed.text
                 && current.digest == observed.digest
                 && current.attempt == observed.attempt
@@ -265,6 +263,11 @@ pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
                 && current.dispatch_generation == observed.dispatch_generation
                 && current.fence_sequence == observed.fence_sequence
                 && current.turn_sequence == observed.turn_sequence
+            {
+                FirstDispatch::Keep
+            } else {
+                FirstDispatch::Refuse
+            }
         }
     }
 }

@@ -1,7 +1,11 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
     store::AgentConnectionRecoveryCandidate, Agent, AgentOperationDelivery, AgentOperationIntent,
-    AgentOperationRecord, AgentSettings, AgentStatus, FirstMessageDelivery, FirstMessageRecord,
+    AgentOperationRecord, AgentSettings, FirstMessageRecord,
+};
+
+use crate::operation_rules::{
+    first_dispatch, DispatchIdentity, DispatchObservation, FirstDispatch,
 };
 
 use super::settings_recovery::{same_settings_replay, SettingsDelivery, SettingsReplay};
@@ -122,9 +126,9 @@ fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<
     }
 }
 
-// formal: blocked — Project the legacy prompt's immutable fields and attempt counters | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
-fn dispatch_identity(record: &FirstMessageRecord) -> crate::operation_rules::DispatchIdentity<'_> {
-    crate::operation_rules::DispatchIdentity {
+// formal: no decision — Borrow the stored first-message identity fields unchanged.
+fn dispatch_identity(record: &FirstMessageRecord) -> DispatchIdentity<'_> {
+    DispatchIdentity {
         origin: &record.origin_key,
         text: &record.text,
         digest: &record.payload_sha256,
@@ -136,27 +140,31 @@ fn dispatch_identity(record: &FirstMessageRecord) -> crate::operation_rules::Dis
     }
 }
 
-// formal: core — Project both legacy prompt observations and initial queued validation into the proved first dispatch qualification | operation_rules::first_dispatch
+// formal: no decision — Borrow the stored status, active turn and optional first-message identity and delivery state.
+fn dispatch_observation(agent: &Agent) -> DispatchObservation<'_> {
+    DispatchObservation {
+        status: agent.status,
+        active_turn: agent.conversation.active_turn,
+        message: agent
+            .conversation
+            .first_message
+            .as_ref()
+            .map(|record| (record.state, dispatch_identity(record))),
+    }
+}
+
+// formal: core — Apply first_dispatch to both observations before invoking the existing Layer 2 content validator for a newly recorded message. | operation_rules::first_dispatch
 fn same_first_dispatch(observed: &Agent, current: &Agent) -> bool {
-    use crate::operation_rules::{first_dispatch, FirstDispatch};
-    let change = match (
-        observed.conversation.first_message.as_ref(),
-        current.conversation.first_message.as_ref(),
+    match first_dispatch(
+        dispatch_observation(observed),
+        dispatch_observation(current),
     ) {
-        (None, None) => FirstDispatch::Absent,
-        (Some(_), None) => FirstDispatch::Removed,
-        (None, Some(queued)) => FirstDispatch::New {
-            ready: observed.status == AgentStatus::Ready && current.status == AgentStatus::Ready,
-            no_active_turns: observed.conversation.active_turn.is_none()
-                && current.conversation.active_turn.is_none(),
-            queued: queued.state == FirstMessageDelivery::Queued,
-            validated: queued.validate().is_ok(),
-            identity: dispatch_identity(queued),
-        },
-        (Some(observed), Some(current)) => FirstDispatch::Existing {
-            observed: dispatch_identity(observed),
-            current: dispatch_identity(current),
-        },
-    };
-    first_dispatch(change)
+        FirstDispatch::Keep => true,
+        FirstDispatch::Refuse => false,
+        FirstDispatch::ValidateNew { eligible } => current
+            .conversation
+            .first_message
+            .as_ref()
+            .is_some_and(|record| record.validate().is_ok() && eligible),
+    }
 }

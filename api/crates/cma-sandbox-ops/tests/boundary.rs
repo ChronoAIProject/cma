@@ -878,6 +878,30 @@ mod skill_cases {
     }
 
     #[test]
+    fn reconnect_first_dispatch_qualifies_the_new_record() {
+        use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
+        use layer2_core::sandbox::FirstMessageRecord;
+
+        let observed = fixture_agent();
+        let mut queued = observed.clone();
+        queued.conversation.first_message = Some(
+            FirstMessageRecord::new("origin", "prompt", observed.created_at.clone()).unwrap(),
+        );
+        assert!(same_recovery_observation(&observed, &queued));
+        assert!(!same_recovery_observation(&queued, &observed));
+
+        let mut working = queued.clone();
+        working.status = AgentStatus::Working;
+        assert!(!same_recovery_observation(&observed, &working));
+
+        let mut invalid = queued.clone();
+        invalid.conversation.first_message.as_mut().unwrap().payload_sha256 = "different".into();
+        assert!(!same_recovery_observation(&observed, &invalid));
+        assert!(!same_recovery_observation(&queued, &invalid));
+        assert!(same_recovery_observation(&invalid, &invalid));
+    }
+
+    #[test]
     fn agent_create_origin_rule() {
         use cma_sandbox_ops::agent_worker::create_completion::{emit, CompletionTiming};
         use std::io::{self, Write};

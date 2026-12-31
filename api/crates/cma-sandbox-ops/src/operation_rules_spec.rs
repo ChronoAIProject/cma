@@ -82,19 +82,26 @@ pub open spec fn turn_custody_rule(observed: Option<&ActiveOpLease>, current: Op
     }
 }
 
-pub open spec fn first_dispatch_rule(change: FirstDispatch, result: bool) -> bool {
-    result == match change {
-        FirstDispatch::Absent => true,
-        FirstDispatch::Removed => false,
-        FirstDispatch::New { ready, no_active_turns, queued, validated, identity } =>
-            ready && no_active_turns && queued && validated && identity.attempt == 0
-                && identity.recovery_generation == 0 && identity.dispatch_generation == 0
-                && identity.fence_sequence == 0 && identity.turn_sequence.is_none(),
-        FirstDispatch::Existing { observed, current } =>
-            current.origin@ == observed.origin@ && current.text@ == observed.text@ && current.digest@ == observed.digest@
+pub open spec fn first_dispatch_rule(observed: DispatchObservation<'_>, current: DispatchObservation<'_>, result: FirstDispatch) -> bool {
+    match (observed.message, current.message) {
+        (None, None) => result is Keep,
+        (Some(_), None) => result is Refuse,
+        (None, Some((delivery, identity))) => {
+            let new_queue = observed.status is Ready && current.status is Ready
+                && observed.active_turn.is_none() && current.active_turn.is_none()
+                && delivery is Queued && identity.attempt == 0 && identity.recovery_generation == 0
+                && identity.fence_sequence == 0 && identity.turn_sequence.is_none();
+            result matches FirstDispatch::ValidateNew { eligible }
+                && (eligible ==> new_queue && identity.dispatch_generation == 0)
+                && (new_queue && identity.dispatch_generation == 0 ==> eligible)
+        }
+        (Some((_, observed)), Some((_, current))) => {
+            let identical = current.origin@ == observed.origin@ && current.text@ == observed.text@ && current.digest@ == observed.digest@
                 && current.attempt == observed.attempt && current.recovery_generation == observed.recovery_generation
                 && current.dispatch_generation == observed.dispatch_generation && current.fence_sequence == observed.fence_sequence
-                && current.turn_sequence == observed.turn_sequence,
+                && current.turn_sequence == observed.turn_sequence;
+            (result is Keep || result is Refuse) && ((result is Keep) <==> identical)
+        }
     }
 }
 
