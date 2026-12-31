@@ -15,7 +15,25 @@ use mongodb::options::{
     Acknowledgment, ReadConcern, ReadPreference, SelectionCriteria, WriteConcern,
 };
 
-pub(super) mod purge;
+pub(super) mod purge {
+    use super::super::{agent_log_integrity::TransactionLogError, agent_provenance};
+    use super::{data, Document, MongoSandboxStore};
+    use layer2_core::sandbox::Sandbox;
+
+    pub(in crate::store) async fn require_finality(
+        store: &MongoSandboxStore,
+        rows: &[Document],
+        sandbox: Option<&Sandbox>,
+        session: &mut mongodb::ClientSession,
+    ) -> Result<(), TransactionLogError> {
+        let source = data::purge::TitlePurgeSource {
+            store: store.core(),
+            provenance: &store.agent_creation_provenance,
+            read_provenance: |row| agent_provenance::read(row).map(drop),
+        };
+        data::purge::require_finality(rows, sandbox, session, &source).await
+    }
+}
 pub(super) use data::{initial_fields, legacy_unknown_fields, read, CUSTODY, FLOOR};
 
 pub(super) async fn state(

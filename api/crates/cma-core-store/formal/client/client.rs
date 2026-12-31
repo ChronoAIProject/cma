@@ -917,3 +917,5 @@ mod agent_output_telemetry_client;
 mod home_backup_discovery_client;
 
 mod legacy_answer_client;
+
+mod title_purge_client;

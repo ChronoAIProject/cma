@@ -1326,3 +1326,5 @@ mod home_backup_discovery;
 mod legacy_answer;
 #[path = "boundary/legacy_answer_event.rs"]
 mod legacy_answer_event;
+#[path = "boundary/title_purge.rs"]
+mod title_purge;

@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/effect/purge_rules_spec.rs
++++ b/src/agent_title_state/effect/purge_rules_spec.rs
+@@ -24,3 +24,3 @@
+         TitlePurgeIdentity::Kept => row.is_some() && row.unwrap().is_ok(),
+-        TitlePurgeIdentity::Missing => row.is_none(),
++        TitlePurgeIdentity::Missing => true,
+         TitlePurgeIdentity::Unreadable(error) => row == Some(Err::<(), E>(error)),
