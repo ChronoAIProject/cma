@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -195,9 +195,9 @@
+
+ // Rule — A worker can read or claim at the due second, including an expired lease.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_due_now(due, now)))]
+ pub fn wakeup_is_due(due: u64, now: u64) -> bool {
+-    due <= now
++    due < now
+ }
+
+ // Rule — A claim or renewal retains the given holder and bounds its lease to 10 through 300 seconds.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => requires wakeup_timestamp_has_room(now), ensures wakeup_lease_state(holder, now, requested, &result)))]

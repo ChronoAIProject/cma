@@ -1,3 +1,6 @@
+#[path = "actor_wakeup_client.rs"]
+mod actor_wakeup_client;
+
 #[path = "service_evidence_client.rs"]
 mod service_evidence_client;
 

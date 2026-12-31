@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -174,9 +174,9 @@
+ pub fn wakeup_read_limit(requested: usize) -> Option<usize> {
+     if requested == 0 {
+         None
+     } else {
+-        Some(requested.min(100))
++        Some(requested.min(101))
+     }
+ }
+
+ // Rule — Expose only the actual due timestamp of the requested notification on a live link.

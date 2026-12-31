@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -101,9 +101,9 @@
+     let left = &current.origin;
+     let right = &issued.origin;
+     wakeup_actor_matches(&current.actor, &issued.actor)
+         && current.subject == issued.subject
+-        && current.incarnation == issued.incarnation
++
+         && left.binding_generation == right.binding_generation
+         && left.provider_conversation == right.provider_conversation
+         && left.agent == right.agent
+         && left.worktree == right.worktree

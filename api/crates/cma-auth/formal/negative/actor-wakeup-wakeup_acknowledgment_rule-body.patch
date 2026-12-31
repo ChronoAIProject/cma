@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -277,9 +277,9 @@
+     if !valid_wakeup_text(WakeupText::Receipt, receipt) {
+         return None;
+     }
+     Some(ActorWakeupState::Acknowledged {
+-        receipt: receipt.to_string(),
++        receipt: "changed".to_string(),
+     })
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

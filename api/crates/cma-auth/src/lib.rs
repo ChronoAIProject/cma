@@ -14,6 +14,8 @@ pub mod account_access_rules;
 pub mod actor_links;
 #[doc(hidden)]
 pub mod actor_rules;
+#[doc(hidden)]
+pub mod actor_wakeup_rules;
 mod api_bearer;
 pub mod auth;
 pub mod bot_key_rules;

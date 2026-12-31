@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -172,9 +172,9 @@
+         (
+             ActorWakeupState::Claimed { holder: left, lease_until: left_until },
+             ActorWakeupState::Claimed { holder: right, lease_until: right_until },
+         ) => left@ == right@ && left_until == right_until,
+-        (ActorWakeupState::Acknowledged { receipt: left }, ActorWakeupState::Acknowledged { receipt: right }) => left@ == right@,
++        (ActorWakeupState::Acknowledged { receipt: left }, ActorWakeupState::Acknowledged { receipt: right }) => true,
+         (ActorWakeupState::Cancelled, ActorWakeupState::Cancelled) => true,
+         _ => false,
+     }
+ }

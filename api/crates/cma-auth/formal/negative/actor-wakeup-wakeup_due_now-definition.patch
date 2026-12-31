@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -91,9 +91,9 @@
+     }
+ }
+
+ pub open spec fn wakeup_due_now(due: u64, now: u64) -> bool {
+-    now >= due
++    now > due
+ }
+
+ pub open spec fn wakeup_timestamp_has_room(now: u64) -> bool {
+     now <= u64::MAX - 300

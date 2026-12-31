@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -47,9 +47,9 @@
+     namespace: Option<&str>, kind: Option<&str>, grant: Option<&str>,
+     notification: Option<&str>, extra: Option<&str>, result: Option<(&str, &str)>,
+ ) -> bool {
+     let valid = match (namespace, kind, grant, notification, extra) {
+-        (Some(namespace), Some(kind), Some(grant), Some(notification), None) => {
++        (Some(namespace), Some(kind), Some(grant), Some(notification), _) => {
+             let bytes = notification.spec_bytes();
+             namespace@ == "cma1"@ && kind@ == "cont"@ && crate::actor_rules::actor_opaque_id(grant)
+                 && bytes.len() == 64
+                 && forall |i: int| 0 <= i < bytes.len() ==> lowercase_hex(#[trigger] bytes[i])

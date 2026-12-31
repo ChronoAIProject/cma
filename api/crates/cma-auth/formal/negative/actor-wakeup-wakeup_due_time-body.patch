@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -35,9 +35,9 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_due_time(&self.state)))]
+     pub fn due_at(&self) -> Option<u64> {
+         match &self.state {
+             ActorWakeupState::Pending { retry_at } => Some(*retry_at),
+-            ActorWakeupState::Claimed { lease_until, .. } => Some(*lease_until),
++            ActorWakeupState::Claimed { lease_until, .. } => None,
+             ActorWakeupState::Acknowledged { .. } | ActorWakeupState::Cancelled => None,
+         }
+     }
+ }

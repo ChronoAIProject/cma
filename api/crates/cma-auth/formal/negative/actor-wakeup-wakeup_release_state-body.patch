@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -211,9 +211,9 @@
+ // Rule — Release sets the exact retry time, with the original delay capped at 300 seconds.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => requires wakeup_timestamp_has_room(now), ensures wakeup_release_state(now, requested, &result)))]
+ pub fn wakeup_released(now: u64, requested: u64) -> ActorWakeupState {
+     ActorWakeupState::Pending {
+-        retry_at: now + requested.min(300),
++        retry_at: now + requested.min(299),
+     }
+ }
+
+ // Rule — A conflicting wakeup compare-and-swap may be attempted at most four times.

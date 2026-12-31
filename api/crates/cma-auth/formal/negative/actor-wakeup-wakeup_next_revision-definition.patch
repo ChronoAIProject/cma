@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -126,9 +126,9 @@
+     revision <= 9_223_372_036_854_775_807
+ }
+
+ pub open spec fn wakeup_next_revision(revision: u64, next: u64) -> bool {
+-    next as int == revision as int + 1
++    next as int == revision as int
+ }
+
+ pub open spec fn wakeup_scalar_allowed(scalar: char) -> bool {
+     let code = scalar as u32;

@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -70,9 +70,9 @@
+     wakeup.notification_id@ == notification@ && !(wakeup.state is Cancelled)
+ }
+
+ pub open spec fn wakeup_live_reply(expires_at: u64, now: u64) -> bool {
+-    now < expires_at
++    now <= expires_at
+ }
+
+ pub open spec fn wakeup_read_limit_rule(requested: usize, result: Option<usize>) -> bool {
+     match result {

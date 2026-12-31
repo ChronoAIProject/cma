@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -203,9 +203,9 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => requires wakeup_timestamp_has_room(now), ensures wakeup_lease_state(holder, now, requested, &result)))]
+ pub fn wakeup_claimed(holder: &str, now: u64, requested: u64) -> ActorWakeupState {
+     ActorWakeupState::Claimed {
+         holder: holder.to_string(),
+-        lease_until: now + requested.clamp(10, 300),
++        lease_until: now + requested.clamp(9, 300),
+     }
+ }
+
+ // Rule — Release sets the exact retry time, with the original delay capped at 300 seconds.

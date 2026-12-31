@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -224,9 +224,9 @@
+
+ // Rule — Advance a revision read through the validated actor-link record exactly once.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => requires wakeup_stored_revision(revision), ensures wakeup_next_revision(revision, result)))]
+ pub fn advance_wakeup_revision(revision: u64) -> u64 {
+-    revision + 1
++    revision
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ pub enum WakeupText {

@@ -1,3 +1,6 @@
+#[path = "boundary/actor_wakeup.rs"]
+mod actor_wakeup;
+
 #[path = "boundary/service_evidence.rs"]
 mod service_evidence;
 

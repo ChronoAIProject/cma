@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -152,9 +152,9 @@
+
+ // Rule — Only ordinary CMA grants can use a continuation.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == continuation_scope(scope)))]
+ pub fn wakeup_continuation_scope(scope: ActorGrantScope) -> bool {
+-    matches!(scope, ActorGrantScope::OrdinaryCma)
++    matches!(scope, ActorGrantScope::BotManagement)
+ }
+
+ // Rule — The notification must be the exact retained item and must remain uncancelled.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == continuation_notification(wakeup, notification)))]

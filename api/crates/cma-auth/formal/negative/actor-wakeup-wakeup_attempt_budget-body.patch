@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -218,9 +218,9 @@
+
+ // Rule — A conflicting wakeup compare-and-swap may be attempted at most four times.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_attempt_budget()))]
+ pub fn wakeup_attempts() -> u8 {
+-    4
++    5
+ }
+
+ // Rule — Advance a revision read through the validated actor-link record exactly once.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => requires wakeup_stored_revision(revision), ensures wakeup_next_revision(revision, result)))]

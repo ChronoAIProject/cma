@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -76,9 +76,9 @@
+
+ pub open spec fn wakeup_read_limit_rule(requested: usize, result: Option<usize>) -> bool {
+     match result {
+         None => requested == 0,
+-        Some(count) => requested > 0 && count == if requested > 100 { 100 } else { requested },
++        Some(count) => requested > 0 && count == if requested > 101 { 101 } else { requested },
+     }
+ }
+
+ pub open spec fn wakeup_claim_time(

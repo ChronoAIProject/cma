@@ -7,6 +7,8 @@ use crate::actor_rules::{
     self, ActorAuthority, ActorLinkFacts, ActorOriginFacts, BrowserConsentFacts,
 };
 pub use crate::actor_rules::{ActorActivation, ActorGrant, ActorGrantScope};
+use crate::actor_wakeup_rules::{wakeup_authority_matches, ActorIdentity, OriginIdentity};
+pub use crate::actor_wakeup_rules::{ActorWakeup, ActorWakeupState};
 
 /// Supplied only after authenticating and normalizing the ingress event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +21,17 @@ pub struct EventActor {
     pub platform: String,
 }
 impl EventActor {
+    // formal: no decision — Borrow the five stored sender fields in order.
+    pub(crate) fn wakeup_identity(&self) -> ActorIdentity<'_> {
+        ActorIdentity {
+            binding: &self.binding_id,
+            channel: &self.channel_id,
+            conversation: &self.conversation_id,
+            actor: &self.actor_id,
+            platform: &self.platform,
+        }
+    }
+
     pub fn key(&self) -> Result<String, StoreError> {
         // These values are copied from CMAEG's verified event context.  Its
         // public identifier types allow 1..=512 bytes, including sealed
@@ -68,6 +81,23 @@ pub struct ActorLinkOrigin {
     pub reply_expires_at: u64,
 }
 impl ActorLinkOrigin {
+    // formal: no decision — Borrow the origin metadata. The caller compares the JSON payload through serde_json.
+    pub(crate) fn wakeup_identity(&self) -> OriginIdentity<'_> {
+        OriginIdentity {
+            binding_generation: self.binding_generation,
+            provider_conversation: &self.provider_conversation_id,
+            agent: self.agent_id.as_str(),
+            worktree: self.worktree_id.as_str(),
+            source_provider_conversation: self.source_event.provider_conversation_id.as_deref(),
+            source: &self.source_event.source_id,
+            source_conversation: &self.source_event.conversation_id,
+            source_event: &self.source_event.event_id,
+            source_reference: &self.source_event.reference,
+            reply_target: &self.reply_target_ref,
+            reply_expires_at: self.reply_expires_at,
+        }
+    }
+
     // formal: open — Validate the source event before checking its normalized retained origin. | validate_actor_origin
     pub fn validate(&self, actor: &EventActor) -> Result<(), StoreError> {
         self.source_event.validate().map_err(|_| unavailable())?;
@@ -107,29 +137,6 @@ pub struct ActorBrowserConsent {
     pub approved_at: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ActorWakeupState {
-    Pending { retry_at: u64 },
-    Claimed { holder: String, lease_until: u64 },
-    Acknowledged { receipt: String },
-    Cancelled,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ActorWakeup {
-    pub notification_id: String,
-    pub state: ActorWakeupState,
-}
-impl ActorWakeup {
-    pub fn due_at(&self) -> Option<u64> {
-        match &self.state {
-            ActorWakeupState::Pending { retry_at } => Some(*retry_at),
-            ActorWakeupState::Claimed { lease_until, .. } => Some(*lease_until),
-            _ => None,
-        }
-    }
-}
 #[derive(Clone)]
 pub struct ActorWakeupNotification {
     pub notification_id: String,
@@ -194,10 +201,14 @@ impl ActorLinkRecord {
     }
 
     /// Worker leases/renewal timestamps may change without changing authority.
-    // formal: core — Compare the stored authority and the event actor. | actor_rules::ActorAuthority::same_active
+    // formal: core — Borrow the original stored authority and sender of each link for the proved recheck. | actor_wakeup_rules::wakeup_authority_matches
     pub fn same_active_authority(&self, other: &Self) -> bool {
-        self.authority()
-            .same_active(&other.authority(), self.actor == other.actor)
+        wakeup_authority_matches(
+            &self.authority(),
+            &self.actor.wakeup_identity(),
+            &other.authority(),
+            &other.actor.wakeup_identity(),
+        )
     }
 
     // formal: open — Read the actor identity and origin validation around the proved stored-field checks. | validate_actor_link_record

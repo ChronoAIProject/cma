@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -186,9 +186,9 @@
+     notification: &str,
+     active: bool,
+     revoked: bool,
+ ) -> Option<u64> {
+-    if wakeup.notification_id.as_str() != notification || revoked || !active {
++    if wakeup.notification_id.as_str() != notification || !active {
+         return None;
+     }
+     wakeup.due_at()
+ }

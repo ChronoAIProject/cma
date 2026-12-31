@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -326,9 +326,9 @@
+     lease_holder: &str,
+     next: &ActorWakeupState,
+ ) -> WakeupChange {
+     if wakeup.notification_id.as_str() != notification {
+-        return WakeupChange::WrongNotification;
++        return WakeupChange::AlreadyApplied;
+     }
+     if wakeup_same_state(&wakeup.state, next) {
+         return WakeupChange::AlreadyApplied;
+     }

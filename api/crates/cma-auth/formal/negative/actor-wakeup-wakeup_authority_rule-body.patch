@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -68,9 +68,9 @@
+     current_actor: &ActorIdentity<'_>,
+     prior: &ActorAuthority<'_>,
+     prior_actor: &ActorIdentity<'_>,
+ ) -> bool {
+-    current.same_active(prior, wakeup_actor_matches(current_actor, prior_actor))
++    current.same_active(prior, true)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ pub struct OriginIdentity<'a> {

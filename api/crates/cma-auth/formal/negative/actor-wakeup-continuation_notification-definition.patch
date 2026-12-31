@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -66,9 +66,9 @@
+     scope is OrdinaryCma
+ }
+
+ pub open spec fn continuation_notification(wakeup: &ActorWakeup, notification: &str) -> bool {
+-    wakeup.notification_id@ == notification@ && !(wakeup.state is Cancelled)
++    wakeup.notification_id@ == notification@
+ }
+
+ pub open spec fn wakeup_live_reply(expires_at: u64, now: u64) -> bool {
+     now < expires_at

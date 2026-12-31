@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -62,9 +62,9 @@
+     }
+ }
+
+ pub open spec fn continuation_scope(scope: ActorGrantScope) -> bool {
+-    scope is OrdinaryCma
++    scope is OrdinaryCma || scope is BotManagement
+ }
+
+ pub open spec fn continuation_notification(wakeup: &ActorWakeup, notification: &str) -> bool {
+     wakeup.notification_id@ == notification@ && !(wakeup.state is Cancelled)

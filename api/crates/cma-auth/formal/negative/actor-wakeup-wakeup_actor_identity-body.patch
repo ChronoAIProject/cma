@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -57,9 +57,9 @@
+     left.binding == right.binding
+         && left.channel == right.channel
+         && left.conversation == right.conversation
+         && left.actor == right.actor
+-        && left.platform == right.platform
++
+ }
+
+ // Rule — A recheck must retain both live authorities and the exact authenticated sender.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wakeup_authority_rule(current, current_actor, prior, prior_actor, result)))]

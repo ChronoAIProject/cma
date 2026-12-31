@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -159,9 +159,9 @@
+ // Rule — The notification must be the exact retained item and must remain uncancelled.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == continuation_notification(wakeup, notification)))]
+ pub fn wakeup_continuation_matches(wakeup: &ActorWakeup, notification: &str) -> bool {
+     wakeup.notification_id.as_str() == notification
+-        && !matches!(&wakeup.state, ActorWakeupState::Cancelled)
++
+ }
+
+ // Rule — Reply custody ends exactly at its expiry.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_live_reply(expires_at, now)))]

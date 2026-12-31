@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -238,9 +238,9 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_text_rule(kind, text)))]
+ pub fn valid_wakeup_text(kind: WakeupText, text: &str) -> bool {
+     let limit = match kind {
+         WakeupText::Holder => 128,
+-        WakeupText::Receipt => 512,
++        WakeupText::Receipt => 511,
+     };
+     let bytes = text.as_bytes();
+     if bytes.is_empty() || bytes.len() > limit {
+         return false;

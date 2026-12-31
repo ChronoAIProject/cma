@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -131,9 +131,9 @@
+     grant: Option<&'a str>,
+     notification: Option<&'a str>,
+     extra: Option<&str>,
+ ) -> Option<(&'a str, &'a str)> {
+-    let (Some(namespace), Some(kind), Some(grant), Some(notification), None) =
++    let (Some(namespace), Some(kind), Some(grant), Some(notification), _) =
+         (namespace, kind, grant, notification, extra)
+     else {
+         return None;
+     };

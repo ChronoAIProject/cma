@@ -1,0 +1,136 @@
+use cma_auth::{actor_rules::{ActorAuthority, ActorGrantScope}, actor_wakeup_rules::*};
+use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
+
+verus! {
+
+pub fn check_due_at(note: &ActorWakeup) {
+    let due = note.due_at();
+    assert(match &note.state { ActorWakeupState::Claimed { lease_until, .. } => due == Some(*lease_until), _ => true }); // checks wakeup_due_time as actor-wakeup-wakeup_due_time with check_due_at in actor_wakeup::wakeup_claim_checks_exact_due_time_and_live_row
+    assert(match &note.state { ActorWakeupState::Pending { retry_at } => due == Some(*retry_at), _ => true });
+    assert(note.state is Cancelled || note.state is Acknowledged ==> due is None);
+}
+
+pub fn check_actor(left: &ActorIdentity, right: &ActorIdentity) {
+    let matches = wakeup_actor_matches(left, right);
+    assert(left.platform@ != right.platform@ ==> !matches); // checks wakeup_actor_identity as actor-wakeup-wakeup_actor_identity with check_actor in actor_wakeup::wakeup_checks_retain_actor_and_origin_identity
+    assert(matches ==> left.binding@ == right.binding@ && left.channel@ == right.channel@
+        && left.conversation@ == right.conversation@ && left.actor@ == right.actor@);
+}
+
+pub fn check_authority(
+    current: &ActorAuthority, current_actor: &ActorIdentity,
+    prior: &ActorAuthority, prior_actor: &ActorIdentity,
+) {
+    let same = wakeup_authority_matches(current, current_actor, prior, prior_actor);
+    assert(current_actor.actor@ != prior_actor.actor@ ==> !same); // checks wakeup_authority_rule as actor-wakeup-wakeup_authority_rule with check_authority in actor_wakeup::wakeup_checks_retain_actor_and_origin_identity
+    assert(current.revoked || prior.revoked ==> !same);
+}
+
+pub fn check_custody(current: &WakeupCustody, issued: &WakeupCustody) {
+    let matches = wakeup_custody_matches(current, issued);
+    assert(current.incarnation@ != issued.incarnation@ ==> !matches); // checks wakeup_custody_identity as actor-wakeup-wakeup_custody_identity with check_custody in actor_wakeup::wakeup_checks_retain_actor_and_origin_identity
+    assert(matches ==> current.origin.source_event@ == issued.origin.source_event@);
+}
+
+pub fn check_reference(grant: &str, notice: &str) {
+    let result = wakeup_reference(Some("cma1"), Some("cont"), Some(grant), Some(notice), Some(""));
+    assert(result is None); // checks wakeup_reference_parts as actor-wakeup-wakeup_reference_parts with check_reference in actor_wakeup::continuation_uses_exact_reference_and_live_ordinary_grant
+    let no_extra = wakeup_reference(Some("cma1"), Some("cont"), Some(grant), Some(notice), None);
+    assert(no_extra is Some ==> no_extra == Some((grant, notice)));
+}
+
+pub fn check_scope() {
+    let ordinary = wakeup_continuation_scope(ActorGrantScope::OrdinaryCma);
+    let management = wakeup_continuation_scope(ActorGrantScope::BotManagement);
+    assert(ordinary && !management); // checks continuation_scope as actor-wakeup-continuation_scope with check_scope in actor_wakeup::continuation_uses_exact_reference_and_live_ordinary_grant
+}
+
+pub fn check_notification(wakeup: &ActorWakeup, notice: &str) {
+    let result = wakeup_continuation_matches(wakeup, notice);
+    assert(result ==> !(wakeup.state is Cancelled)); // checks continuation_notification as actor-wakeup-continuation_notification with check_notification in actor_wakeup::continuation_uses_exact_reference_and_live_ordinary_grant
+    assert(result ==> wakeup.notification_id@ == notice@);
+}
+
+pub fn check_expiry() {
+    let expired = wakeup_reply_is_live(10, 10);
+    let live = wakeup_reply_is_live(11, 10);
+    assert(!expired && live); // checks wakeup_live_reply as actor-wakeup-wakeup_live_reply with check_expiry in actor_wakeup::continuation_uses_exact_reference_and_live_ordinary_grant
+}
+
+pub fn check_read_limit() {
+    let empty = wakeup_read_limit(0);
+    let last = wakeup_read_limit(100);
+    let over = wakeup_read_limit(101);
+    assert(empty is None && last == Some(100) && over == Some(100)); // checks wakeup_read_limit_rule as actor-wakeup-wakeup_read_limit_rule with check_read_limit in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_claim(wakeup: &ActorWakeup, notice: &str) {
+    let revoked = wakeup_claim_due_at(wakeup, notice, true, true);
+    assert(revoked is None); // checks wakeup_claim_time as actor-wakeup-wakeup_claim_time with check_claim in actor_wakeup::wakeup_claim_checks_exact_due_time_and_live_row
+    let inactive = wakeup_claim_due_at(wakeup, notice, false, false);
+    assert(inactive is None);
+}
+
+pub fn check_due_comparison() {
+    let due = wakeup_is_due(10, 10);
+    let early = wakeup_is_due(10, 9);
+    assert(due && !early); // checks wakeup_due_now as actor-wakeup-wakeup_due_now with check_due_comparison in actor_wakeup::wakeup_claim_checks_exact_due_time_and_live_row
+}
+
+pub fn check_lease() {
+    let low = wakeup_claimed("worker", 7, 9);
+    let high = wakeup_claimed("worker", 7, 301);
+    assert((low matches ActorWakeupState::Claimed { lease_until: 17, .. }) && (high matches ActorWakeupState::Claimed { lease_until: 307, .. })); // checks wakeup_lease_state as actor-wakeup-wakeup_lease_state with check_lease in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+    assert(low matches ActorWakeupState::Claimed { holder, .. } && holder@ == "worker"@);
+}
+
+pub fn check_release() {
+    let immediate = wakeup_released(7, 0);
+    let high = wakeup_released(7, 301);
+    assert((immediate matches ActorWakeupState::Pending { retry_at: 7 }) && (high matches ActorWakeupState::Pending { retry_at: 307 })); // checks wakeup_release_state as actor-wakeup-wakeup_release_state with check_release in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_attempts() {
+    let attempts = wakeup_attempts();
+    assert(attempts == 4); // checks wakeup_attempt_budget as actor-wakeup-wakeup_attempt_budget with check_attempts in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_revision() {
+    let next = advance_wakeup_revision(7);
+    assert(next == 8); // checks wakeup_next_revision as actor-wakeup-wakeup_next_revision with check_revision in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_text(text: &str) {
+    let accepted = valid_wakeup_text(WakeupText::Receipt, text);
+    assert(text.spec_bytes().len() > 512 ==> !accepted); // checks wakeup_text_rule as actor-wakeup-wakeup_text_rule with check_text in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_holder(text: &str) {
+    let accepted = wakeup_holder_allowed(text);
+    assert(text.spec_bytes().len() > 128 ==> !accepted); // checks wakeup_holder_rule as actor-wakeup-wakeup_holder_rule with check_holder in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_acknowledgment(receipt: &str) {
+    let next = wakeup_acknowledgment(receipt);
+    assert(match &next { Some(ActorWakeupState::Acknowledged { receipt: actual }) => actual@ == receipt@, None => true, _ => false }); // checks wakeup_acknowledgment_rule as actor-wakeup-wakeup_acknowledgment_rule with check_acknowledgment in actor_wakeup::wakeup_worker_limits_and_text_boundaries_are_exact
+}
+
+pub fn check_same_state(left: &ActorWakeupState, right: &ActorWakeupState) {
+    let same = wakeup_same_state(left, right);
+    assert(match (left, right) { (ActorWakeupState::Acknowledged { receipt: a }, ActorWakeupState::Acknowledged { receipt: b }) => a@ != b@ ==> !same, _ => true }); // checks wakeup_equal_state as actor-wakeup-wakeup_equal_state with check_same_state in actor_wakeup::lease_changes_require_exact_notification_holder_and_expiry
+}
+
+pub fn check_change(wakeup: &ActorWakeup, notice: &str, holder: &str, next: &ActorWakeupState) {
+    let change = wakeup_change(wakeup, notice, holder, next);
+    assert(wakeup.notification_id@ != notice@ ==> change is WrongNotification); // checks wakeup_change_rule as actor-wakeup-wakeup_change_rule with check_change in actor_wakeup::lease_changes_require_exact_notification_holder_and_expiry
+    assert(match change {
+        WakeupChange::CheckLease { expires_at } => match &wakeup.state {
+            ActorWakeupState::Claimed { holder: actual, lease_until } =>
+                actual@ == holder@ && expires_at == *lease_until,
+            _ => false,
+        },
+        _ => true,
+    });
+}
+
+}

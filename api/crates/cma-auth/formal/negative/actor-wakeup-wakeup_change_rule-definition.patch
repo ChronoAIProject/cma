@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -183,9 +183,9 @@
+     wakeup: &ActorWakeup, notification: &str, lease_holder: &str,
+     next: &ActorWakeupState, result: WakeupChange,
+ ) -> bool {
+     if wakeup.notification_id@ != notification@ {
+-        result is WrongNotification
++        result is WrongNotification || result is AlreadyApplied
+     } else if wakeup_equal_state(&wakeup.state, next) {
+         result is AlreadyApplied
+     } else {
+         match &wakeup.state {

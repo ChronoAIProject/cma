@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -101,9 +101,9 @@
+
+ pub open spec fn wakeup_lease_state(
+     holder: &str, now: u64, requested: u64, result: &ActorWakeupState,
+ ) -> bool {
+-    let duration = if requested < 10 { 10 } else if requested > 300 { 300 } else { requested };
++    let duration = if requested < 9 { 9 } else if requested > 300 { 300 } else { requested };
+     match result {
+         ActorWakeupState::Claimed { holder: actual, lease_until } =>
+             actual@ == holder@ && *lease_until as int == now as int + duration as int,
+         _ => false,

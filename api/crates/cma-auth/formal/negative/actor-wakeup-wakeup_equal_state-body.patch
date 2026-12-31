@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -311,9 +311,9 @@
+         ) => left.as_str() == right.as_str() && left_until == right_until,
+         (
+             ActorWakeupState::Acknowledged { receipt: left },
+             ActorWakeupState::Acknowledged { receipt: right },
+-        ) => left.as_str() == right.as_str(),
++        ) => { let _ = (left, right); true },
+         (ActorWakeupState::Cancelled, ActorWakeupState::Cancelled) => true,
+         _ => false,
+     }
+ }

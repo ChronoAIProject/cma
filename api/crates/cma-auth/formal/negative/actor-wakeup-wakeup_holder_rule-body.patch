@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules.rs
++++ b/src/actor_wakeup_rules.rs
+@@ -267,9 +267,9 @@
+
+ // Rule — Check the caller's holder under the exact holder bound.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wakeup_holder_rule(holder)))]
+ pub fn wakeup_holder_allowed(holder: &str) -> bool {
+-    valid_wakeup_text(WakeupText::Holder, holder)
++    valid_wakeup_text(WakeupText::Receipt, holder)
+ }
+
+ // Rule — A valid receipt produces the acknowledged state with the receipt copied verbatim.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wakeup_acknowledgment_rule(receipt, &result)))]

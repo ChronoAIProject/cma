@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -152,9 +152,9 @@
+         && forall |i: int| 0 <= i < text@.len() ==> wakeup_scalar_allowed(#[trigger] text@[i])
+ }
+
+ pub open spec fn wakeup_holder_rule(holder: &str) -> bool {
+-    wakeup_text_rule(WakeupText::Holder, holder)
++    wakeup_text_rule(WakeupText::Receipt, holder)
+ }
+
+ pub open spec fn wakeup_acknowledgment_rule(receipt: &str, result: &Option<ActorWakeupState>) -> bool {
+     let valid = wakeup_text_rule(WakeupText::Receipt, receipt);

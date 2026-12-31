@@ -1,0 +1,13 @@
+--- a/src/actor_wakeup_rules_spec.rs
++++ b/src/actor_wakeup_rules_spec.rs
+@@ -83,9 +83,9 @@
+
+ pub open spec fn wakeup_claim_time(
+     wakeup: &ActorWakeup, notification: &str, active: bool, revoked: bool,
+ ) -> Option<u64> {
+-    if active && !revoked && wakeup.notification_id@ == notification@ {
++    if active && wakeup.notification_id@ == notification@ {
+         wakeup_due_time(&wakeup.state)
+     } else {
+         None
+     }
