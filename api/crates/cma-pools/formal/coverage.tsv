@@ -1,6 +1,10 @@
 function	file	decision	status	reason	predicate	client	control	category	crates	boundary	kind
 abort_cleanup::abort_cleanup_action	abort_cleanup.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_cleanup_action_rule(outcome, result)))]	proved	Contract: abort_cleanup_action_rule	abort_cleanup_action_rule	check_abort_cleanup_action	abort_cleanup_action_rule	proof	cma-pools	abort_cleanup_wakes_only_after_acknowledgement	deciding
 abort_cleanup::activate_abort_cleanup	abort_cleanup.rs	Notify the outbox or record the checked activation failure.	proved by core	Notify the outbox or record the checked activation failure.	abort_cleanup::abort_cleanup_action	check_abort_cleanup_action		core	cma-pools	abort_cleanup_wakes_only_after_acknowledgement	deciding
+admin_view::project	admin_view.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_view_rule(target, bound, requested, watch, failure, lanes, result),
+))]"	proved	Contract: admin_view_rule	admin_view_rule	check_admin_view	admin_view_rule	proof	cma-pools	admin_pool_view_preserves_status_priority_and_watch_counts	deciding
+admin_view::serves_lane	admin_view.rs	#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_serves_lane_rule(lanes, pool_id, result)))]	proved	Contract: admin_serves_lane_rule	admin_serves_lane_rule	check_admin_serves_lane	admin_serves_lane_rule	proof	cma-pools	admin_pool_view_preserves_status_priority_and_watch_counts	deciding
 canary_key::admission_key	canary_key.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires id.spec_bytes().len() <= 241,
     ensures canary_admission_key(id, result),

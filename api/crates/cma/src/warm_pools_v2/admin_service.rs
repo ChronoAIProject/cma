@@ -22,8 +22,8 @@ use layer2_core::{Caller, Capability};
 use layer3_adapter::agent_sandbox::NativePoolSpec;
 
 use super::ports::{
-    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolObservation, PoolPlanner, PoolStore, PoolTargetRecord,
-    PoolWake,
+    now_ms, AdminAdmission, AdminPoolWrite, PoolControl, PoolObservation, PoolPlanner, PoolStore,
+    PoolTargetRecord, PoolWake,
 };
 use super::release_source::{DesiredLaneRelease, ReleaseCapacity, ReleaseDesiredSource};
 

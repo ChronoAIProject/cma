@@ -57,7 +57,9 @@ pub fn project<'a>(
     let status = match target.status {
         WarmPoolStatus::Retired => "disabled",
         _ if failure.is_some() => "unavailable",
-        WarmPoolStatus::Preparing | WarmPoolStatus::Active if target.target_replicas == 0 => {
+        _ if matches!(target.status, WarmPoolStatus::Preparing | WarmPoolStatus::Active)
+            && target.target_replicas == 0 =>
+        {
             "disabled"
         }
         WarmPoolStatus::Preparing => "pending",

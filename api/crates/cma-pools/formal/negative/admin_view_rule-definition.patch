@@ -1,0 +1,6 @@
+--- a/src/admin_view_spec.rs
++++ b/src/admin_view_spec.rs
+@@ -34,2 +34,2 @@
+     &&& view.ready == ready
+-    &&& (view.status@ == "disabled"@ <==> disabled)
++    &&& (view.status@ == "disabled"@ ==> disabled)

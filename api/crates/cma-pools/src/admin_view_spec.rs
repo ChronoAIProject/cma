@@ -40,8 +40,8 @@ pub open spec fn admin_view_rule(
     &&& (retiring <==> (view.retirement_status matches Some(label) && label@ == "pending"@))
     &&& (view.retirement_status.is_none() <==> !(drained || retiring))
     &&& (failure.is_some() ==> view.error == failure)
-    &&& (failure.is_none() && degraded ==> view.error matches Some(message)
-        && message@ == "Native provider reports zero Ready members; the pool is degraded."@)
+    &&& (failure.is_none() && degraded ==> (view.error matches Some(message)
+        && message@ == "Native provider reports zero Ready members; the pool is degraded."@))
     &&& (failure.is_none() && !degraded ==> view.error.is_none())
     &&& (view.current_runtime <==> exists |i: int| #[trigger] admin_lane_matches(lanes, target.pool_id@, i))
 }
