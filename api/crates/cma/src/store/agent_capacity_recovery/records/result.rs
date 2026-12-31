@@ -71,7 +71,7 @@ impl ResultBinding {
             || layer2_core::seconds_from_rfc3339(&self.published_at).is_none()
             || !recovery_result_completion_matches(
                 &self.published_at,
-                phase(work.phase),
+                result_phase(work.phase),
                 work.completed_at.as_deref(),
             )
         {
@@ -106,7 +106,7 @@ impl ResultBinding {
                     last_seq: receipt.last_seq,
                     appended_at: &receipt.appended_at,
                 },
-                phase(work.phase),
+                result_phase(work.phase),
             )
         {
             return Err(super::invalid());
@@ -138,7 +138,7 @@ impl ResultBinding {
         };
         let valid = recovery_result_log_matches(
             self.facts(),
-            phase(work.phase),
+            result_phase(work.phase),
             work.request.agent_id.as_str(),
             work.target.active_turn,
             observed,
@@ -160,7 +160,7 @@ impl ResultBinding {
 }
 
 // formal: no decision — Project the four domain phases to their exact rule tags.
-fn phase(phase: RecoveryPhase) -> ResultPhase {
+pub(in crate::store::agent_capacity_recovery) fn result_phase(phase: RecoveryPhase) -> ResultPhase {
     match phase {
         RecoveryPhase::Admitted => ResultPhase::Admitted,
         RecoveryPhase::Attaching => ResultPhase::Attaching,
