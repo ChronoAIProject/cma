@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -153,3 +153,3 @@
+     match encoded {
+-        Ok(value) => Ok((FIELD, value)),
++        Ok(value) => Ok((LEASE_FIELD, value)),
+         Err(error) => Err(error),
