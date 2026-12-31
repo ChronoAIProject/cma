@@ -1004,3 +1004,179 @@ pub fn binding_diagnostic_owner(owner: &str) -> bool {
     owner.as_bytes().len() <= 512
         && crate::reconciliation_startup_targets::rules::startup_target_alias_valid(owner)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const BINDING_HOLD_SAMPLE_LIMIT: usize = 64;
+
+// Rule — Cap the complete ordered input before applying any diagnostic qualification.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_sample_window_rule(count, result)))]
+pub fn binding_hold_sample_window(count: usize) -> (usize, bool) {
+    (
+        count.min(BINDING_HOLD_SAMPLE_LIMIT),
+        count > BINDING_HOLD_SAMPLE_LIMIT,
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingHoldSampleFacts {
+    pub first_seen: bool,
+    pub owner_present: bool,
+    pub retrying: bool,
+    pub adapter_unavailable: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct BindingHoldSampleEntry {
+    pub reason: crate::retry_rules::HoldSampleReason,
+    pub retrying: bool,
+    pub adapter_unavailable: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindingHoldSampleDecision {
+    Omit,
+    Truncated,
+    Include(BindingHoldSampleEntry),
+}
+
+// Rule — Omit unsampled holds. Truncate on incomplete or malformed sampled authority, otherwise retain its observed public reason, phase and unavailable flag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_sample_decision_rule(id, reason, diagnostic, result)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn binding_hold_sample_decision(
+    id: &str,
+    reason: &str,
+    diagnostic: Option<BindingHoldSampleFacts>,
+) -> BindingHoldSampleDecision {
+    let Some(diagnostic) = diagnostic else {
+        return BindingHoldSampleDecision::Omit;
+    };
+    if !diagnostic.first_seen {
+        return BindingHoldSampleDecision::Omit;
+    }
+    if !diagnostic.owner_present
+        || !crate::retry_rules::diagnostic_identity(
+            id.as_bytes().len(),
+            256,
+            !id.chars().any(
+                #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == binding_sample_control(scalar)))]
+                |scalar: char| {
+                    // Unicode General Category Cc, UnicodeData.txt. https://www.unicode.org/Public/UCD/latest/ucd/UnicodeData.txt
+                    scalar <= '\u{1f}' || ('\u{7f}' <= scalar && scalar <= '\u{9f}')
+                },
+            ),
+        )
+    {
+        return BindingHoldSampleDecision::Truncated;
+    }
+    match crate::retry_rules::hold_sample_reason(reason) {
+        Some(reason) => BindingHoldSampleDecision::Include(BindingHoldSampleEntry {
+            reason,
+            retrying: diagnostic.retrying,
+            adapter_unavailable: diagnostic.adapter_unavailable,
+        }),
+        None => BindingHoldSampleDecision::Truncated,
+    }
+}
+
+// Rule — Emit every qualified hold in source order. Truncation reflects either the input cap or any qualified-data refusal in the sampled prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_sample_selection_rule(decisions, input_truncated, result)))]
+pub fn binding_hold_sample_selection(
+    decisions: &[BindingHoldSampleDecision],
+    input_truncated: bool,
+) -> (Vec<(usize, BindingHoldSampleEntry)>, bool) {
+    let mut truncated = input_truncated;
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= decisions.len(),
+        selected@ == binding_sample_prefix(decisions@, index as int).0,
+        truncated == (input_truncated || binding_sample_prefix(decisions@, index as int).1),
+        decreases decisions.len() - index,
+    ))]
+    while index < decisions.len() {
+        match decisions[index] {
+            BindingHoldSampleDecision::Omit => {}
+            BindingHoldSampleDecision::Truncated => truncated = true,
+            BindingHoldSampleDecision::Include(entry) => selected.push((index, entry)),
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(binding_sample_prefix, 2); }
+        index += 1;
+    }
+    (selected, truncated)
+}
+
+// Rule — A report bucket counts every hold with its exact reason. An empty bucket emits no event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_reason_count_rule(reasons, reason, result)))]
+pub fn binding_hold_reason_count(reasons: &[&str], reason: &str) -> Option<usize> {
+    let mut count = 0;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        count <= index <= reasons.len(),
+        count as int == binding_hold_reason_prefix(reasons@, reason@, index as int),
+        decreases reasons.len() - index,
+    ))]
+    while index < reasons.len() {
+        if reasons[index] == reason {
+            count += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(binding_hold_reason_prefix, 2); }
+        index += 1;
+    }
+    if count != 0 {
+        Some(count)
+    } else {
+        None
+    }
+}
+
+// Rule — Report the seven recognized reasons in their fixed order, with no event for an empty bucket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_reason_report_rule(reasons, result)))]
+pub fn binding_hold_reason_report(reasons: &[&str]) -> [(&'static str, Option<usize>); 7] {
+    [
+        ("cancelled", binding_hold_reason_count(reasons, "cancelled")),
+        ("raced", binding_hold_reason_count(reasons, "raced")),
+        ("deadline", binding_hold_reason_count(reasons, "deadline")),
+        (
+            "unavailable",
+            binding_hold_reason_count(reasons, "unavailable"),
+        ),
+        ("corrupt", binding_hold_reason_count(reasons, "corrupt")),
+        ("conflict", binding_hold_reason_count(reasons, "conflict")),
+        ("refused", binding_hold_reason_count(reasons, "refused")),
+    ]
+}
+
+// Rule — A configured sample determines availability. An enabled sample also publishes the full held count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_gauge_report_rule(configured, fallback, total, result)))]
+pub fn binding_hold_gauge_report(
+    configured: Option<bool>,
+    fallback: bool,
+    total: usize,
+) -> (u8, Option<usize>) {
+    if configured.unwrap_or(fallback) {
+        (1, Some(total))
+    } else {
+        (0, None)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingHoldSampleTime<D> {
+    Retrying,
+    Deferred(D),
+}
+
+// Rule — A retrying hold carries no next retry time. A deferred hold carries the exact observed delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_hold_sample_time_rule(retrying, delay, result)))]
+pub fn binding_hold_sample_time<D>(retrying: bool, delay: D) -> BindingHoldSampleTime<D> {
+    if retrying {
+        BindingHoldSampleTime::Retrying
+    } else {
+        BindingHoldSampleTime::Deferred(delay)
+    }
+}

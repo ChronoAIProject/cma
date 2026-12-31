@@ -1,0 +1,6 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1048,2 +1048,2 @@
+-            retrying: diagnostic.retrying,
++            retrying: !diagnostic.retrying,
+             adapter_unavailable: diagnostic.adapter_unavailable,

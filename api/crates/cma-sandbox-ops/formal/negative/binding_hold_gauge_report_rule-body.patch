@@ -1,0 +1,9 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1188,5 +1188,5 @@
+-    if configured.unwrap_or(fallback) {
++    if configured.unwrap_or(false) || fallback {
+         (1, Some(total))
+     } else {
+         (0, None)
+     }

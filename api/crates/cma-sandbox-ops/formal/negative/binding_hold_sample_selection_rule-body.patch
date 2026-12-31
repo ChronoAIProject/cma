@@ -1,0 +1,6 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1080,2 +1080,2 @@
+-    (selected, truncated)
++    (selected, input_truncated)
+ }

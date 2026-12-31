@@ -470,4 +470,112 @@ pub open spec fn binding_diagnostic_owner_rule(owner: &str, result: bool) -> boo
     result <==> owner.spec_bytes().len() <= 512
         && crate::reconciliation_startup_targets::rules::startup_alias_valid(owner)
 }
+
+pub open spec fn binding_hold_sample_window_rule(count: usize, result: (usize, bool)) -> bool {
+    result.0 <= count && result.0 <= 64
+        && (result.0 == count || result.0 == 64)
+        && result.1 == (count > 64)
+}
+
+pub open spec fn binding_sample_control(scalar: char) -> bool {
+    (scalar as u32) < 32 || 127 <= scalar as u32 <= 159
+}
+
+pub open spec fn binding_sample_valid_id(id: &str) -> bool {
+    0 < id.spec_bytes().len() <= 256
+        && forall|i: int| 0 <= i < id@.len() ==> !binding_sample_control(#[trigger] id@[i])
+}
+
+pub open spec fn binding_hold_sample_decision_rule(
+    id: &str, reason: &str, diagnostic: Option<BindingHoldSampleFacts>,
+    result: BindingHoldSampleDecision,
+) -> bool {
+    let sampled = diagnostic.is_some() && diagnostic.unwrap().first_seen;
+    let eligible = sampled && diagnostic.unwrap().owner_present && binding_sample_valid_id(id);
+    match result {
+        BindingHoldSampleDecision::Omit => !sampled,
+        BindingHoldSampleDecision::Truncated => sampled && (!eligible
+            || crate::retry_rules::hold_sample_reason_rule(reason, None)),
+        BindingHoldSampleDecision::Include(entry) => eligible
+            && crate::retry_rules::hold_sample_reason_rule(reason, Some(entry.reason))
+            && entry.retrying == diagnostic.unwrap().retrying
+            && entry.adapter_unavailable == diagnostic.unwrap().adapter_unavailable,
+    }
+}
+
+pub open spec fn binding_sample_prefix(
+    decisions: Seq<BindingHoldSampleDecision>, end: int,
+) -> (Seq<(usize, BindingHoldSampleEntry)>, bool)
+    decreases end,
+{
+    if end <= 0 {
+        (Seq::empty(), false)
+    } else {
+        let previous = binding_sample_prefix(decisions, end - 1);
+        match decisions[end - 1] {
+            BindingHoldSampleDecision::Omit => previous,
+            BindingHoldSampleDecision::Truncated => (previous.0, true),
+            BindingHoldSampleDecision::Include(entry) => (previous.0.push(((end - 1) as usize, entry)), previous.1),
+        }
+    }
+}
+
+pub open spec fn binding_hold_sample_selection_rule(
+    decisions: &[BindingHoldSampleDecision], input_truncated: bool,
+    result: (Vec<(usize, BindingHoldSampleEntry)>, bool),
+) -> bool {
+    let full = binding_sample_prefix(decisions@, decisions@.len() as int);
+    result.0@ == full.0 && result.1 == (input_truncated || full.1)
+}
+
+pub open spec fn binding_hold_reason_prefix(reasons: Seq<&str>, reason: Seq<char>, end: int) -> int
+    decreases end,
+{
+    if end <= 0 {
+        0
+    } else {
+        binding_hold_reason_prefix(reasons, reason, end - 1)
+            + if reasons[end - 1]@ == reason { 1int } else { 0int }
+    }
+}
+
+pub open spec fn binding_hold_reason_count_rule(
+    reasons: &[&str], reason: &str, result: Option<usize>,
+) -> bool {
+    let count = binding_hold_reason_prefix(reasons@, reason@, reasons@.len() as int);
+    match result {
+        None => count == 0,
+        Some(observed) => observed > 0 && observed as int == count,
+    }
+}
+
+pub open spec fn binding_hold_report_order() -> Seq<&'static str> {
+    seq!["cancelled", "raced", "deadline", "unavailable", "corrupt", "conflict", "refused"]
+}
+
+pub open spec fn binding_hold_reason_report_rule(
+    reasons: &[&str], result: [(&'static str, Option<usize>); 7],
+) -> bool {
+    let order = binding_hold_report_order();
+    forall|i: int| 0 <= i < 7 ==> {
+        let row = #[trigger] result@[i];
+        row.0@ == order[i]@
+            && binding_hold_reason_count_rule(reasons, order[i], row.1)
+    }
+}
+
+pub open spec fn binding_hold_gauge_report_rule(
+    configured: Option<bool>, fallback: bool, total: usize, result: (u8, Option<usize>),
+) -> bool {
+    let enabled = match configured { Some(value) => value, None => fallback };
+    (result.0 == 1 && result.1 == Some(total) && enabled)
+        || (result.0 == 0 && result.1.is_none() && !enabled)
+}
+
+pub open spec fn binding_hold_sample_time_rule<D>(retrying: bool, delay: D, result: BindingHoldSampleTime<D>) -> bool {
+    match result {
+        BindingHoldSampleTime::Retrying => retrying,
+        BindingHoldSampleTime::Deferred(observed) => !retrying && observed == delay,
+    }
+}
 }

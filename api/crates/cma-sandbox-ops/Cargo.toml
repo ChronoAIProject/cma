@@ -3817,3 +3817,33 @@ items = [
     "operation_rules::binding_hold_begin",
     "operation_rules::binding_hold_failure",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound binding hold diagnostics and qualify sampled retry times and report counts."
+items = [
+    "operation_rules::BINDING_HOLD_SAMPLE_LIMIT",
+    "operation_rules::BindingHoldSampleDecision",
+    "operation_rules::BindingHoldSampleDecision::Include",
+    "operation_rules::BindingHoldSampleDecision::Omit",
+    "operation_rules::BindingHoldSampleDecision::Truncated",
+    "operation_rules::BindingHoldSampleEntry",
+    "operation_rules::BindingHoldSampleEntry::adapter_unavailable",
+    "operation_rules::BindingHoldSampleEntry::reason",
+    "operation_rules::BindingHoldSampleEntry::retrying",
+    "operation_rules::BindingHoldSampleFacts",
+    "operation_rules::BindingHoldSampleFacts::adapter_unavailable",
+    "operation_rules::BindingHoldSampleFacts::first_seen",
+    "operation_rules::BindingHoldSampleFacts::owner_present",
+    "operation_rules::BindingHoldSampleFacts::retrying",
+    "operation_rules::BindingHoldSampleTime",
+    "operation_rules::BindingHoldSampleTime::Deferred",
+    "operation_rules::BindingHoldSampleTime::Retrying",
+    "operation_rules::binding_hold_gauge_report",
+    "operation_rules::binding_hold_reason_count",
+    "operation_rules::binding_hold_reason_report",
+    "operation_rules::binding_hold_sample_decision",
+    "operation_rules::binding_hold_sample_selection",
+    "operation_rules::binding_hold_sample_time",
+    "operation_rules::binding_hold_sample_window",
+]

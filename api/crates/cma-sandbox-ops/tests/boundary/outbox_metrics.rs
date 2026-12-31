@@ -8,7 +8,7 @@ use metrics::{
 };
 
 #[derive(Clone, Default)]
-struct Recording(Arc<Mutex<Vec<(Key, f64)>>>);
+pub(super) struct Recording(pub(super) Arc<Mutex<Vec<(Key, f64)>>>);
 
 struct Sample(Recording, Key);
 
