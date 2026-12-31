@@ -1,17 +1,13 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -126,5 +126,5 @@
- ) -> bool {
+--- a/src/profiles/rules_spec.rs
++++ b/src/profiles/rules_spec.rs
+@@ -60,3 +60,3 @@
      let prefix_len = line@.len() as int - delimiter@.len() as int;
 -    result <==> {
 +    let allowed = {
          &&& 0 < delimiter@.len() <= line@.len()
-         &&& (!strip_tabs ==> prefix_len == 0)
-@@ -133,5 +133,6 @@
-         &&& forall|i: int| 0 <= i < delimiter@.len()
+@@ -67,3 +67,4 @@
                  ==> line@[prefix_len + i] == #[trigger] delimiter@[i]
 -    }
 +    };
 +    allowed ==> result
  }
- 

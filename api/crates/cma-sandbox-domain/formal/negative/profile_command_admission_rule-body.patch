@@ -1,9 +1,7 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -205,5 +205,5 @@
-     match kind {
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
+@@ -63,3 +63,3 @@
          Some(ProfileCommandKind::SingleLine) => Ok(()),
 -        Some(ProfileCommandKind::Multiline) if complete_heredoc => Ok(()),
 +        Some(ProfileCommandKind::Multiline) => Ok(()),
          _ => Err(refusal),
-     }
