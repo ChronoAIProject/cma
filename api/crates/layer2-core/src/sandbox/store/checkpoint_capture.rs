@@ -87,7 +87,7 @@ pub fn validate_checkpoint_capture_work(
     Ok(())
 }
 
-// formal: core — Check every pinned profile of a Ready Workspace against its Agents. | Workspace and Agent records, position key format | cma_sandbox_domain::profile_roster::profile_pins_pending
+// formal: core — Check every pinned profile of a Ready Workspace against its Agents. | cma_sandbox_domain::profile_roster::profile_pins_pending
 pub fn profile_agents_pending(workspace: &Workspace, agents: &[Agent]) -> bool {
     let pins: Vec<_> = workspace
         .profile
