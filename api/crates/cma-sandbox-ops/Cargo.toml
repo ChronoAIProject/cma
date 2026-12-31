@@ -5977,3 +5977,24 @@ items = [
     "agent_worker::startup_publication::first_ready_completion",
     "agent_worker::startup_publication::startup_ready_committed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the provider error class used by original runtime quiescence."
+items = [
+    "recovery_quiescence_error",
+    "recovery_quiescence_error::recovery_failure",
+    "recovery_quiescence_error_rules",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::NativeClaimNotReady",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::RuntimeStartupHold",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::Unavailable",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::RuntimeCapacity",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::TransactionCleanupCapacityExhausted",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::AtCapacity",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::InputAuthorityUnavailable",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::PromptNotWritten",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::RuntimeLedgerHold",
+    "recovery_quiescence_error_rules::QuiescenceProviderFailure::Other",
+    "recovery_quiescence_error_rules::quiescence_provider_transient",
+]

@@ -2762,3 +2762,6 @@ mod completion_lookup;
 
 #[path = "boundary/startup_publication.rs"]
 mod startup_publication;
+
+#[path = "boundary/recovery_quiescence_error.rs"]
+mod recovery_quiescence_error;

@@ -1645,3 +1645,6 @@ mod completion_lookup;
 
 #[path = "startup_publication.rs"]
 mod startup_publication;
+
+#[path = "recovery_quiescence_error.rs"]
+mod recovery_quiescence_error;

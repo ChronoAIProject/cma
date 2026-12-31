@@ -1,0 +1,7 @@
+--- a/src/recovery_quiescence_error_rules_spec.rs
++++ b/src/recovery_quiescence_error_rules_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn quiescence_provider_transient_rule(failure: QuiescenceProviderFailure, result: bool) -> bool {
+-    result <==> (failure is NativeClaimNotReady
++    result ==> (failure is NativeClaimNotReady
+         || failure is RuntimeStartupHold

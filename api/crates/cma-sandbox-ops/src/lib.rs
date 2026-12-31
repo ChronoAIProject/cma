@@ -144,6 +144,8 @@ pub mod provenance_backfill_rules;
 pub mod provenance_backfill_worker;
 pub mod receiver_incarnation;
 pub mod receiver_incarnation_rules;
+pub mod recovery_quiescence_error;
+pub mod recovery_quiescence_error_rules;
 pub mod reconciliation_binding_holds;
 pub mod reconciliation_diagnostics;
 pub mod reconciliation_direct_attempt;

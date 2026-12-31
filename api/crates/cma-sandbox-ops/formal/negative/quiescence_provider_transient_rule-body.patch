@@ -1,0 +1,7 @@
+--- a/src/recovery_quiescence_error_rules.rs
++++ b/src/recovery_quiescence_error_rules.rs
+@@ -25,3 +25,3 @@
+ pub fn quiescence_provider_transient(failure: QuiescenceProviderFailure) -> bool {
+-    !matches!(failure, QuiescenceProviderFailure::Other)
++    !matches!(failure, QuiescenceProviderFailure::Other | QuiescenceProviderFailure::RuntimeCapacity)
+ }

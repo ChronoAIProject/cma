@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{
     revive::{confirm_revive_stop, ReviveRollbackPort, ReviveStopAuthority},
     revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
 };
+use cma_sandbox_ops::recovery_quiescence_error::recovery_failure;
 use std::time::SystemTime;
 
 use layer2_core::{
@@ -189,24 +190,6 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
         "original runtime recovery step failed; all data retained"
     );
     recovery_failure(error)
-}
-
-// A refused original-history or identity proof uses the smaller retry budget.
-fn recovery_failure(error: AdapterError) -> SandboxStoreError {
-    match error {
-        AdapterError::NativeClaimNotReady(_)
-        | AdapterError::RuntimeStartupHold(_)
-        | AdapterError::Unavailable(_)
-        | AdapterError::RuntimeCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted
-        | AdapterError::AtCapacity(_)
-        | AdapterError::InputAuthorityUnavailable(_)
-        | AdapterError::PromptNotWritten(_)
-        | AdapterError::RuntimeLedgerHold(_) => unavailable(),
-        _ => SandboxStoreError::Corrupt(
-            "original runtime recovery evidence requires external action".into(),
-        ),
-    }
 }
 
 pub(in crate::sandbox) struct RetainedReviveRollback {
