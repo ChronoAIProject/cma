@@ -26,7 +26,7 @@ const HISTORICAL_UNIT_STEPS: &[&str] = &[
     "none",
 ];
 
-pub(super) fn strip_historical_sandbox_work_step(record: &mut Document) -> Result<(), String> {
+pub fn strip_historical_sandbox_work_step(record: &mut Document) -> Result<(), String> {
     if record.get_document("lifecycle").is_err() {
         return Ok(());
     }

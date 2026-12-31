@@ -13,7 +13,7 @@ use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
 mod checkpoint_capture;
-mod legacy_work_step;
+use cma_core_store::work_schema::strip_historical_sandbox_work_step;
 #[cfg(test)]
 mod settled_rollback_tests;
 
@@ -303,7 +303,7 @@ fn checked_record(document: &Document) -> Result<&Document, String> {
 
 fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
     checkpoint_capture::normalize_checkpoint_capture(&mut record)?;
-    legacy_work_step::strip_historical_sandbox_work_step(&mut record)?;
+    strip_historical_sandbox_work_step(&mut record)?;
     mongodb::bson::deserialize_from_document(record).map_err(|error| error.to_string())
 }
 
