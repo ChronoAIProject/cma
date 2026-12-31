@@ -1,0 +1,7 @@
+--- a/src/ledger_import_isolation.rs
++++ b/src/ledger_import_isolation.rs
+@@ -39,3 +39,3 @@
+         let ancestor = ancestors[index];
+-        if descriptor_identity_matches(ancestor.0, ancestor.1, target.0, target.1) {
++        if descriptor_identity_matches(ancestor.0, ancestor.1, ancestor.0, target.1) {
+             return true;

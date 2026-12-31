@@ -1,0 +1,7 @@
+--- a/src/ledger_import_isolation_spec.rs
++++ b/src/ledger_import_isolation_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    found <==> exists|i: int| 0 <= i < ancestors.len() && #[trigger] ancestors[i] == target
++    found <==> exists|i: int| 0 <= i < ancestors.len() && #[trigger] ancestors[i].1 == target.1
+ }

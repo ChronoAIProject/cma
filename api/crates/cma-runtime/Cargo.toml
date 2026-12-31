@@ -184,6 +184,25 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Protect migration outputs with exact path, directory identity and bounded lineage checks."
+items = [
+    "ledger_import_isolation",
+    "ledger_import_isolation::ProtectedRoot",
+    "ledger_import_isolation::ProtectedRoot::Changed",
+    "ledger_import_isolation::ProtectedRoot::Overlap",
+    "ledger_import_isolation::ProtectedRoot::Separate",
+    "ledger_import_isolation::LineageStep",
+    "ledger_import_isolation::LineageStep::Root",
+    "ledger_import_isolation::LineageStep::Cycle",
+    "ledger_import_isolation::LineageStep::Descend",
+    "ledger_import_isolation::isolation_protected_root",
+    "ledger_import_isolation::isolation_can_observe_ancestor",
+    "ledger_import_isolation::isolation_lineage_step",
+    "ledger_import_isolation::isolation_has_ancestor",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Account for migration inventory reads and metadata against the original limits."
 items = [
     "ledger_import_budget",

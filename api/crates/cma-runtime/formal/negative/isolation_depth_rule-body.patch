@@ -1,0 +1,7 @@
+--- a/src/ledger_import_isolation.rs
++++ b/src/ledger_import_isolation.rs
+@@ -75,3 +75,3 @@
+ pub fn isolation_can_observe_ancestor(count: usize) -> bool {
+-    count < 256
++    count <= 256
+ }

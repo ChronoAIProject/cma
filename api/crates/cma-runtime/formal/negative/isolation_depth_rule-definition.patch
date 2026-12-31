@@ -1,0 +1,7 @@
+--- a/src/ledger_import_isolation_spec.rs
++++ b/src/ledger_import_isolation_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn isolation_depth_rule(count: usize, allowed: bool) -> bool {
+-    allowed <==> count <= 255
++    allowed <==> count <= 256
+ }

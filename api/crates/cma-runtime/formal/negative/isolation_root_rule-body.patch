@@ -1,0 +1,6 @@
+--- a/src/ledger_import_isolation.rs
++++ b/src/ledger_import_isolation.rs
+@@ -61,3 +61,2 @@
+     } else if path_components_equal(destination, 0, protected, 0, protected.len())
+-        || path_components_equal(protected, 0, destination, 0, destination.len())
+         || isolation_has_ancestor(ancestors, expected)

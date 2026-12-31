@@ -1,0 +1,9 @@
+--- a/src/ledger_import_isolation_spec.rs
++++ b/src/ledger_import_isolation_spec.rs
+@@ -31,4 +31,4 @@
+     let seen = isolation_ancestor_rule(ancestors, current, true);
+-    &&& (step is Root <==> root)
+-    &&& (step is Cycle <==> !root && seen)
++    &&& (step is Root <==> false)
++    &&& (step is Cycle <==> seen)
+     &&& (step is Descend <==> !root && !seen)

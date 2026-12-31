@@ -1,0 +1,6 @@
+--- a/src/ledger_import_isolation_spec.rs
++++ b/src/ledger_import_isolation_spec.rs
+@@ -15,3 +15,2 @@
+     let overlap = path_window(destination, 0, protected, 0, protected.len() as int)
+-        || path_window(protected, 0, destination, 0, destination.len() as int)
+         || isolation_ancestor_rule(ancestors, expected, true);

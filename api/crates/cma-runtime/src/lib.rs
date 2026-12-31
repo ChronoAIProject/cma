@@ -22,6 +22,7 @@ pub mod ledger_connection_rules;
 pub mod persistent_home_rules;
 pub mod ledger_import_budget;
 pub mod ledger_import_inventory;
+pub mod ledger_import_isolation;
 pub mod ledger_import_io;
 pub mod ledger_import_seal;
 pub mod mutation_subject;

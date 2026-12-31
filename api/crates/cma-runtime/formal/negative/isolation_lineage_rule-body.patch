@@ -1,0 +1,7 @@
+--- a/src/ledger_import_isolation.rs
++++ b/src/ledger_import_isolation.rs
+@@ -86,3 +86,3 @@
+         if descriptor_identity_matches(last.0, last.1, current.0, current.1) {
+-            return LineageStep::Root;
++            return LineageStep::Cycle;
+         }
