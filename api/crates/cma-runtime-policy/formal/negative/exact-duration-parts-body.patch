@@ -1,0 +1,7 @@
+--- a/src/state.rs
++++ b/src/state.rs
+@@ -40,3 +40,3 @@
+         (nanos / 1_000_000_000) as u64,
+-        (nanos % 1_000_000_000) as u32,
++        (nanos % 1_000_000) as u32,
+     )

@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -69,2 +69,2 @@
+-        &&& (update == ObservationUpdate::Report(Code::ConflictingObservation)) == conflicts
+-        &&& (update == ObservationUpdate::Store { pending: false, observation }) == !conflicts
++        (update == ObservationUpdate::Store { pending: false, observation })
++            || (conflicts && update == ObservationUpdate::Report(Code::ConflictingObservation))

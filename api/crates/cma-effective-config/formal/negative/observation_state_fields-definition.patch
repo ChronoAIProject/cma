@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -187,3 +187,3 @@
+         };
+-        fields.0@ == expected@ && fields.1 == reason
++        fields.0@ == expected@ && (state == State::Effective || fields.1 == reason)
+     }

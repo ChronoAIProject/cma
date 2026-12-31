@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -123,3 +123,3 @@
+     if row_redacted(protected, effective, value.is_some()) {
+-        return (true, PublishedValue::Redacted);
++        return (false, PublishedValue::Redacted);
+     }

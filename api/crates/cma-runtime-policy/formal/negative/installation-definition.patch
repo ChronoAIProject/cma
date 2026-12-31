@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -90,5 +90,6 @@
+     let new_failure = incoming.stale && !current.stale;
++    let displaced_conflict = same_epoch && same_revision && !same_snapshot && result == Err(RevisionRefusal::OlderRevision);
+     &&& (result == Err(RevisionRefusal::EpochMismatch)) == !same_epoch
+-    &&& (result == Err(RevisionRefusal::OlderRevision)) == (same_epoch && incoming_revision < current_revision)
+-    &&& (result == Err(RevisionRefusal::RevisionMismatch)) == (same_epoch && same_revision && !same_snapshot)
++    &&& (result == Err(RevisionRefusal::OlderRevision)) == ((same_epoch && incoming_revision < current_revision) || displaced_conflict)
++    &&& (result == Err(RevisionRefusal::RevisionMismatch)) == (same_epoch && same_revision && !same_snapshot && !displaced_conflict)
+     &&& (result == Ok(InstallResult::Installed)) == (same_epoch && incoming_revision > current_revision)
