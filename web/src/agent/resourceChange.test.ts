@@ -12,7 +12,7 @@ it.each<ResourceChange>([
   { kind: 'delete_agent', agentId: 'agt_1' },
 ])('matches only the exact current lineage for $kind', async (target) => {
   const ready = await loadAgent(agentClient(), 'agt_1', new AbortController().signal);
-  expect(affectsCurrentAgent(target, { status: 'ready', ...ready })).toBe(true);
+  expect(affectsCurrentAgent(target, ready.detail)).toBe(true);
   const unrelated = {
     ...target,
     ...('agentId' in target
@@ -21,8 +21,6 @@ it.each<ResourceChange>([
         ? { workspaceId: 'other' }
         : { sandboxId: 'other' }),
   };
-  expect(affectsCurrentAgent(unrelated, { status: 'ready', ...ready })).toBe(false);
-  for (const status of ['idle', 'loading'] as const)
-    expect(affectsCurrentAgent(target, { status })).toBe(false);
-  expect(affectsCurrentAgent(target, { status: 'error', message: 'Unavailable' })).toBe(false);
+  expect(affectsCurrentAgent(unrelated, ready.detail)).toBe(false);
+  expect(affectsCurrentAgent(target, undefined)).toBe(false);
 });
