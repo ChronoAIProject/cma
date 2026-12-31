@@ -1,5 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1192,1 +1192,1 @@
--    &&& (result is Some) ==> *result->Some_0 == observed->Domain_0
+@@ -1195,4 +1195,1 @@
+-    &&& match observed {
+-        RefreshSourceFailure::Domain(error) => result == Some(error),
+-        RefreshSourceFailure::Source(_) => true,
+-    }
 +    &&& (result is Some) ==> observed is Domain

@@ -495,7 +495,10 @@ pub open spec fn refresh_cache_rule<T>(
 ) -> bool {
     let clears = outcome == Err(Some(SubscriptionError::SignInRequired));
     &&& (result is Replace) <==> outcome is Ok
-    &&& (result is Replace) ==> result->Replace_0 == outcome->Ok_0
+    &&& match result {
+        CacheUpdate::Replace(cache) => outcome == Ok(cache),
+        _ => true,
+    }
     &&& (result is Clear) <==> clears
 }
 
@@ -1189,7 +1192,10 @@ pub open spec fn refresh_domain_error_rule<D, S>(
     observed: &RefreshSourceFailure<D, S>, result: Option<&D>,
 ) -> bool {
     &&& (result is Some) <==> observed is Domain
-    &&& (result is Some) ==> *result->Some_0 == observed->Domain_0
+    &&& match observed {
+        RefreshSourceFailure::Domain(error) => result == Some(error),
+        RefreshSourceFailure::Source(_) => true,
+    }
 }
 
 }

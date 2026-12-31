@@ -1,8 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -496,4 +496,1 @@
+@@ -496,7 +496,1 @@
 -    let clears = outcome == Err(Some(SubscriptionError::SignInRequired));
 -    &&& (result is Replace) <==> outcome is Ok
--    &&& (result is Replace) ==> result->Replace_0 == outcome->Ok_0
+-    &&& match result {
+-        CacheUpdate::Replace(cache) => outcome == Ok(cache),
+-        _ => true,
+-    }
 -    &&& (result is Clear) <==> clears
 +    true
