@@ -9,7 +9,6 @@ use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::{IntegrityFailurePolicy, TransactionLogError};
-use super::super::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
 use super::super::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
 };
@@ -19,6 +18,7 @@ use super::evidence::{
     fence_live_agents, live_activities_with_sources, open_session, CapturedActivities,
     LogValidation,
 };
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 mod keep_alive;
 mod request;
@@ -177,7 +177,10 @@ async fn prepare(
             }));
         }
     }
-    let agents = load_sandbox_agents(store, &current.id, session).await?;
+    let agents = store
+        .core()
+        .load_sandbox_agents(store, &current.id, session)
+        .await?;
     if let Some(basis) = request.basis() {
         super::custom_runtime::validate_admission(
             store, &document, &current, &agents, basis, session,

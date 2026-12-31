@@ -99,7 +99,10 @@ pub(in crate::store) async fn prepare_reviewed_retirement(
         Candidate::Stale => return Ok(ControlFlow::Break((NotEligible, None))),
         Candidate::Eligible => {}
     }
-    let agents = load_sandbox_agents(store, &sandbox.id, session).await?;
+    let agents = store
+        .core()
+        .load_sandbox_agents(store, &sandbox.id, session)
+        .await?;
     if !fence_eligibility(store, member, &sandbox, &agents, sources, now, session).await? {
         return Ok(ControlFlow::Break((NotEligible, None)));
     }

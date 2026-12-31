@@ -188,7 +188,6 @@ impl MongoSandboxStore {
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -233,11 +232,10 @@ impl MongoSandboxStore {
                 };
             };
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
-            let agents = load_sandbox_agents(self, &current.id, &mut session)
-                .await.map_err(|error| match error {
-                    LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
-                    LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
-                })?;
+            let agents = self
+                .core()
+                .load_sandbox_agents(self, &current.id, &mut session)
+                .await?;
             if agents.iter().any(|agent| {
                 agent.sandbox_id != current.id
                     || agent.owner != current.owner

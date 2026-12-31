@@ -14,7 +14,6 @@ use mongodb::ClientSession;
 use super::super::agent_access_requests::{
     self as access, AgentAccessDecision, AgentAccessLease, AgentAccessPhase, AgentAccessRecord,
 };
-use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_events::{event_id, read_event, validate_in_transaction};
 use super::super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, unsigned, wait_for_reconciliation,
@@ -261,7 +260,9 @@ async fn apply(
             unsigned(value, "consented pause event sequence")
                 .map_err(|_| AgentAccessError::Unavailable)
         })?;
-    let agents = load_sandbox_agents(store, &current.id, session)
+    let agents = store
+        .core()
+        .load_sandbox_agents(store, &current.id, session)
         .await
         .map_err(ApplyError::from)?;
     let requested_at = layer2_core::now_rfc3339();
