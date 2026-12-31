@@ -10,7 +10,8 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, approval_requires_credit, interrupt_status, no_recorded_turn, pending_approval,
+    agent_message_valid, approval_requires_credit, claimed_message_effect, interrupt_status,
+    no_recorded_turn, pending_approval,
     positive_active_turn, queue_admission, recover_runtime_attachment, runtime_coordinates,
     ApprovalEntry, AttachmentRefusal, MissingRuntime, QueueAdmission,
 };
@@ -116,6 +117,7 @@ impl AgentOperationService {
         Ok(AgentMessageOutcome::Queued { agent, sequence })
     }
 
+    // formal: core — Bind each task or Trigger effect to the original captured command claim. | operation_admission::rules::claimed_message_effect
     pub(super) async fn fence_message(
         &self,
         current: Agent,
@@ -147,11 +149,10 @@ impl AgentOperationService {
             &at,
         )?);
         next.conversation.active_turn = Some(turn_sequence);
-        if let Some(intent) = task_acceptance {
-            let claim = self
-                .command_claim
-                .as_ref()
-                .ok_or(AgentOperationError::Conflict)?;
+        if let Some((intent, claim)) =
+            claimed_message_effect(task_acceptance, self.command_claim.as_ref())
+                .map_err(|()| AgentOperationError::Conflict)?
+        {
             let acceptance = &mut next.conversation.observations.task_acceptance;
             *acceptance = Some(layer2_core::sandbox::task_acceptance::TaskAcceptance::bind(
                 acceptance.as_ref(),
@@ -198,15 +199,15 @@ impl AgentOperationService {
                     .record_task_preview(&text),
             );
         }
-        if let Some(authority) = &self.trigger_authority {
+        if let Some((authority, claim)) =
+            claimed_message_effect(self.trigger_authority.as_ref(), self.command_claim.as_ref())
+                .map_err(|()| AgentOperationError::Conflict)?
+        {
             super::agent_io::trigger::fence_first(
                 authority,
                 &current,
                 &mut next,
-                self.command_claim
-                    .as_ref()
-                    .ok_or(AgentOperationError::Conflict)?
-                    .fence,
+                claim.fence,
                 &at,
                 &mut logs,
             )?;

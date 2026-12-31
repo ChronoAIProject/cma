@@ -127,6 +127,7 @@ items = [
     "operation_admission::rules::QueueAdmission::Full",
     "operation_admission::rules::QueueAdmission::Admit",
     "operation_admission::rules::command_evidence",
+    "operation_admission::rules::claimed_message_effect",
     "operation_admission::rules::CommandEvidence",
     "operation_admission::rules::CommandEvidence::ExternalEvent",
     "operation_admission::rules::CommandEvidence::TaskAcceptance",

@@ -275,3 +275,17 @@ fn only_abort_bypasses_approval_credit() {
     assert!(approval_requires_credit(Deny));
     assert!(!approval_requires_credit(Abort));
 }
+
+#[test]
+fn message_effect_requires_its_original_claim() {
+    use cma_conversation_service::operation_admission::rules::claimed_message_effect;
+
+    let request = 29u16;
+    let claim = 83u64;
+    assert_eq!(claimed_message_effect(Some(&request), None::<&u64>), Err(()));
+    assert_eq!(claimed_message_effect(None::<&u16>, Some(&claim)), Ok(None));
+    assert_eq!(claimed_message_effect(None::<&u16>, None::<&u64>), Ok(None));
+    let exact = claimed_message_effect(Some(&request), Some(&claim)).unwrap().unwrap();
+    assert!(std::ptr::eq(exact.0, &request));
+    assert!(std::ptr::eq(exact.1, &claim));
+}

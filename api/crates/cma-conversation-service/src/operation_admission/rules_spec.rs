@@ -196,4 +196,16 @@ pub open spec fn approval_requires_credit_rule(decision: AgentApprovalDecision, 
     required <==> (decision is Allow || decision is Deny)
 }
 
+pub open spec fn claimed_message_effect_rule<E, C>(
+    effect: Option<&E>,
+    claim: Option<&C>,
+    result: Result<Option<(&E, &C)>, ()>,
+) -> bool {
+    match result {
+        Ok(None) => effect is None,
+        Ok(Some((request, admitted))) => effect == Some(request) && claim == Some(admitted),
+        Err(()) => effect is Some && claim is None,
+    }
+}
+
 }

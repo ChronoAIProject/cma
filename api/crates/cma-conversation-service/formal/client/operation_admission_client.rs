@@ -286,4 +286,18 @@ pub fn check_approval_requires_credit(decision: cma_conversation_types::sandbox:
     assert(!required <==> decision is Abort);
 }
 
+pub fn check_claimed_message_effect(effect: Option<&u16>, claim: Option<&u64>) {
+    let missing = claimed_message_effect(Some(&29u16), None::<&u64>);
+    assert(missing is Err); // checks claimed_message_effect_rule with operation_admission_client::check_claimed_message_effect in operation_admission::message_effect_requires_its_original_claim
+    let exact = claimed_message_effect(Some(&29u16), Some(&83u64));
+    assert(exact == Ok(Some((&29u16, &83u64))));
+    let absent = claimed_message_effect(None::<&u16>, Some(&83u64));
+    assert(absent == Ok(None));
+    let checked = claimed_message_effect(effect, claim);
+    assert(checked is Err <==> effect is Some && claim is None);
+    if let Ok(Some((request, admitted))) = checked {
+        assert(effect == Some(request) && claim == Some(admitted));
+    }
+}
+
 }

@@ -411,3 +411,17 @@ pub fn pending_approval<'a>(
 pub fn approval_requires_credit(decision: AgentApprovalDecision) -> bool {
     !matches!(decision, AgentApprovalDecision::Abort)
 }
+
+// Rule — A task or Trigger effect carries the exact captured claim.
+// With no effect there is nothing to bind, and a missing claim refuses an effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claimed_message_effect_rule(effect, claim, result)))]
+pub fn claimed_message_effect<'a, 'b, E, C>(
+    effect: Option<&'a E>,
+    claim: Option<&'b C>,
+) -> Result<Option<(&'a E, &'b C)>, ()> {
+    match (effect, claim) {
+        (None, _) => Ok(None),
+        (Some(effect), Some(claim)) => Ok(Some((effect, claim))),
+        (Some(_), None) => Err(()),
+    }
+}
