@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -66,2 +66,2 @@
+-        None => true,
++        None => false,
+         Some((expected, observed)) => exact_attachment_receipt(expected, observed),

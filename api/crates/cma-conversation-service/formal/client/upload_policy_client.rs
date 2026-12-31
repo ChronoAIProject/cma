@@ -38,6 +38,19 @@ pub fn writer_cannot_replace_receipt_path() {
     assert(same && !wrong); // checks exact_attachment_receipt_rule with writer_cannot_replace_receipt_path in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
+pub fn pending_upload_or_exact_receipt(
+    expected: AttachmentReceiptFields,
+    observed: AttachmentReceiptFields,
+) {
+    let pending = retained_upload_receipt_is_valid(None);
+    let exact = retained_upload_receipt_is_valid(Some((expected, expected)));
+    let mismatched = retained_upload_receipt_is_valid(Some((expected, AttachmentReceiptFields {
+        path: observed.path,
+        ..expected
+    })));
+    assert(pending && exact && (mismatched <==> expected.path@ == observed.path@)); // checks retained_upload_receipt_rule with pending_upload_or_exact_receipt in retained_upload_receipt_accepts_pending_or_exact
+}
+
 pub fn upload_parent_keeps_the_original_revision() {
     let expected = UploadParentBinding { fingerprint: "parent", agent: "agt_a", binding_generation: 7 };
     let correct = ObservedParentBinding { fingerprint: "parent", agent: "agt_a", binding_generation: Some(7) };

@@ -57,6 +57,17 @@ pub fn exact_attachment_receipt(
         && expected.digest == observed.digest
 }
 
+// Rule — A pending upload has no receipt. A completed upload must retain the exact original receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_upload_receipt_rule(&retained, valid)))]
+pub fn retained_upload_receipt_is_valid(
+    retained: Option<(AttachmentReceiptFields<'_>, AttachmentReceiptFields<'_>)>,
+) -> bool {
+    match retained {
+        None => true,
+        Some((expected, observed)) => exact_attachment_receipt(expected, observed),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct UploadParentBinding<'a> {

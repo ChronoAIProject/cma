@@ -2673,3 +2673,40 @@ fn relay_control_boundaries() {
 
 #[path = "boundary/service_skill.rs"]
 mod service_skill;
+
+#[test]
+fn retained_upload_receipt_accepts_pending_or_exact() {
+    use cma_conversation_service::media_continuations::upload_policy::{
+        retained_upload_receipt_is_valid, AttachmentReceiptFields,
+    };
+
+    let id = "att_original".to_string();
+    let agent = "agt_source".to_string();
+    let name = "recording.wav".to_string();
+    let path = "/home/attachments/agt_source/att_original/recording.wav".to_string();
+    let media_type = "audio/wav".to_string();
+    let digest = "abc".to_string();
+    let other = "wrong".to_string();
+    let receipt = AttachmentReceiptFields {
+        id: &id,
+        agent: &agent,
+        name: &name,
+        path: &path,
+        size_bytes: 12,
+        media_type: &media_type,
+        digest: &digest,
+    };
+    assert!(retained_upload_receipt_is_valid(None));
+    assert!(retained_upload_receipt_is_valid(Some((receipt, receipt))));
+    for observed in [
+        AttachmentReceiptFields { id: &other, ..receipt },
+        AttachmentReceiptFields { agent: &other, ..receipt },
+        AttachmentReceiptFields { name: &other, ..receipt },
+        AttachmentReceiptFields { path: &other, ..receipt },
+        AttachmentReceiptFields { media_type: &other, ..receipt },
+        AttachmentReceiptFields { digest: &other, ..receipt },
+        AttachmentReceiptFields { size_bytes: 13, ..receipt },
+    ] {
+        assert!(!retained_upload_receipt_is_valid(Some((receipt, observed))));
+    }
+}

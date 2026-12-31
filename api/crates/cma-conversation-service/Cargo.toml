@@ -1476,6 +1476,7 @@ items = [
     "media_continuations::upload_policy::UploadRecordShape::source_expiry",
     "media_continuations::upload_policy::UploadRecordShape::source_generation",
     "media_continuations::upload_policy::exact_attachment_receipt",
+    "media_continuations::upload_policy::retained_upload_receipt_is_valid",
     "media_continuations::upload_policy::media_access_failure",
     "media_continuations::upload_policy::media_writer_failure",
     "media_continuations::upload_policy::upload_action",

@@ -21,6 +21,16 @@ pub open spec fn exact_attachment_receipt_rule(expected: &AttachmentReceiptField
     &&& same_identity && same_file && same_path ==> result
 }
 
+pub open spec fn retained_upload_receipt_rule(
+    retained: &Option<(AttachmentReceiptFields, AttachmentReceiptFields)>,
+    valid: bool,
+) -> bool {
+    match retained {
+        None => valid,
+        Some((expected, observed)) => exact_attachment_receipt_rule(expected, observed, valid),
+    }
+}
+
 pub open spec fn upload_parent_binding_rule(expected: &UploadParentBinding, observed: &ObservedParentBinding, result: bool) -> bool {
     let identity = (expected.fingerprint@, expected.agent@) == (observed.fingerprint@, observed.agent@);
     let revision = observed.binding_generation == Some(expected.binding_generation);
