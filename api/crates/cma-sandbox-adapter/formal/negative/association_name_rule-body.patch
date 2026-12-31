@@ -1,9 +1,9 @@
 --- a/src/agent_sandbox/pool/association.rs
 +++ b/src/agent_sandbox/pool/association.rs
-@@ -102,5 +102,5 @@
-         return false;
-     }
--    if name[prefix.len() + pool.len()] != b'-' || !matches_edge(name, prefix, Edge::Start) {
-+    if name[prefix.len() + pool.len()] != b'_' || !matches_edge(name, prefix, Edge::Start) {
-         return false;
-     }
+@@ -118,5 +118,5 @@
+     while index < pool.len() {
+         if name[prefix.len() + index] != pool[index] {
+-            return false;
++            return true;
+         }
+         index += 1;

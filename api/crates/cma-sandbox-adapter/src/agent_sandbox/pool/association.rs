@@ -90,7 +90,8 @@ fn digest_prefix_matches(label: &str, digest: &str) -> bool {
     association_digest_rule(label, prefix, result),
 ))]
 pub fn matches_digest_prefix(label: &[u8], prefix: &str) -> bool {
-    label.len() == prefix.len() && matches_edge(label, prefix.as_bytes(), Edge::Start)
+    let bytes = prefix.as_bytes();
+    label.len() == bytes.len() && matches_edge(label, bytes, Edge::Start)
 }
 
 /// Require the complete pool name and delimiter after the optional home prefix.

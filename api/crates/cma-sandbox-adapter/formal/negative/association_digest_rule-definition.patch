@@ -1,7 +1,9 @@
 --- a/src/agent_sandbox/pool/association_spec.rs
 +++ b/src/agent_sandbox/pool/association_spec.rs
-@@ -15,3 +15,3 @@
+@@ -15,4 +15,4 @@
  pub open spec fn association_digest_rule(label: &[u8], prefix: &str, result: bool) -> bool {
--    result <==> label@ == prefix.spec_bytes()
-+    label@ == prefix.spec_bytes() ==> result
+-    result <==> label@.len() == prefix.spec_bytes().len()
+-        && matches_edge_prefix(label@, prefix.spec_bytes())
++    label@.len() == prefix.spec_bytes().len()
++        && matches_edge_prefix(label@, prefix.spec_bytes()) ==> result
  }

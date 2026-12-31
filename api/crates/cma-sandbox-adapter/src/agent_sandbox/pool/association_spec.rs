@@ -13,7 +13,8 @@ pub open spec fn association_identity_rule(
 }
 
 pub open spec fn association_digest_rule(label: &[u8], prefix: &str, result: bool) -> bool {
-    result <==> label@ == prefix.spec_bytes()
+    result <==> label@.len() == prefix.spec_bytes().len()
+        && matches_edge_prefix(label@, prefix.spec_bytes())
 }
 
 pub open spec fn matches_edge_prefix(name: Seq<u8>, prefix: Seq<u8>) -> bool {
