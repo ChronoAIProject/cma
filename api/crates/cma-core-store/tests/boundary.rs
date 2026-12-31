@@ -1306,6 +1306,8 @@ mod control_attempt;
 mod runtime_attachment;
 #[path = "boundary/store_errors.rs"]
 mod store_errors;
+#[path = "boundary/control_retry.rs"]
+mod control_retry;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
 #[path = "boundary/restart_dispatch.rs"]

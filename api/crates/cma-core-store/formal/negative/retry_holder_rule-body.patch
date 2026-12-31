@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -105,3 +105,3 @@
+     match owner {
+-        Some(owner) => owner.agent == agent && owner.member == member && owner.epoch > 0,
++        Some(owner) => owner.agent == agent && owner.agent == member && owner.epoch > 0,
+         None => false,

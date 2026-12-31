@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules_spec.rs
++++ b/src/agent_control_retry/rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn retry_class_rule(class: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= class.len() <= 96 && forall |i: int| 0 <= i < class.len() ==> class_byte(#[trigger] class[i]))
++    result ==> (1 <= class.len() <= 96 && forall |i: int| 0 <= i < class.len() ==> class_byte(#[trigger] class[i]))
+ }

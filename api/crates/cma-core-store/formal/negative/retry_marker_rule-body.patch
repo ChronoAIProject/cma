@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -229,3 +229,3 @@
+     match exhausted {
+-        Some(class) => class == marker,
++        Some(_) => true,
+         None => false,
