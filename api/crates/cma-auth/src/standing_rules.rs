@@ -275,27 +275,27 @@ pub fn relay_authority_matches(
     if current != requested {
         return false;
     }
-    let Some(observed) = observed else {
+    let Some(observed_grants) = observed else {
         return false;
     };
-    if observed.len() != expected.len() {
+    if observed_grants.len() != expected.len() {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= expected.len(),
-            expected.len() == observed.len(),
-            forall|i: int| 0 <= i < index ==> #[trigger] expected@[i] == observed@[i],
+            expected.len() == observed_grants.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] expected@[i] == observed_grants@[i],
         decreases expected.len() - index,
     ))]
     while index < expected.len() {
-        if expected[index] != observed[index] {
+        if expected[index] != observed_grants[index] {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(expected@[index as int] != observed@[index as int]);
-                assert(!(forall|i: int| 0 <= i < expected@.len()
-                    ==> #[trigger] expected@[i] == observed@[i]));
+                assert(expected@[index as int] != observed_grants@[index as int]);
+                assert(exists|i: int| 0 <= i < expected@.len()
+                    && #[trigger] expected@[i] != observed_grants@[i]);
             }
             return false;
         }

@@ -1,7 +1,7 @@
 --- a/src/standing_rules_spec.rs
 +++ b/src/standing_rules_spec.rs
-@@ -157,3 +157,3 @@
- ) -> bool {
--    accepted <==> current@ =~= requested@ && (observed matches Some(actual)
-+    accepted ==> current@ =~= requested@ && (observed matches Some(actual)
-         && actual@.len() == expected.len()
+@@ -159,3 +159,3 @@
+         && !(exists|i: int| 0 <= i < expected.len() && #[trigger] expected[i] != actual@[i]);
+-    accepted <==> current@ =~= requested@ && identical
++    accepted ==> current@ =~= requested@ && identical
+ }
