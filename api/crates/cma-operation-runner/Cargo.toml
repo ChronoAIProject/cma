@@ -432,6 +432,7 @@ items = [
     "removal::removal_cascade",
     "removal::removal_child_belongs",
     "removal::removal_child_is_settled",
+    "removal::removal_finality_budget_ms",
     "removal::removal_receipt_matches",
     "removal::removal_request_allowed",
     "removal::removal_victims_match",

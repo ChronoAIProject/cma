@@ -1,11 +1,12 @@
 //! Bind removal finality to the exact runtime request.
 
+use crate::fenced_timeout::rollback_phase;
 use cma_runtime_wire::fenced::{ReplyEvidence, RequestIdentity};
 use cma_runtime_wire::wire::v4::{
     RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt,
 };
 use cma_sandbox_domain::{
-    lease::MajorOpKind,
+    lease::{MajorOpKind, OpExecPhase},
     status::{SandboxStatus, WorkspaceStatus},
 };
 #[cfg(verus_keep_ghost)]
@@ -41,6 +42,16 @@ pub fn removal_receipt_matches<S>(
     observed_fence == expected_fence
         && observed.rt_op_id == expected.rt_op_id
         && observed.workspace_id == expected.workspace_id
+}
+
+/// Rule — Only a fencing rollback may use the five-second finality probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_finality_budget_result(phase, result)))]
+pub fn removal_finality_budget_ms(phase: OpExecPhase) -> Option<u64> {
+    if rollback_phase(phase) {
+        Some(5_000)
+    } else {
+        None
+    }
 }
 
 /// Failure returned by the runtime adapter after the send attempt.

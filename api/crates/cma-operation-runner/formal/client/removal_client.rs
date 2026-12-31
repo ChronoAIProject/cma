@@ -1,6 +1,6 @@
 use cma_operation_runner::removal::*;
 use cma_sandbox_domain::{
-    lease::MajorOpKind,
+    lease::{MajorOpKind, OpExecPhase},
     status::{SandboxStatus, WorkspaceStatus},
 };
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
@@ -34,6 +34,13 @@ pub fn check_removal_receipt_identity(request: RemoveWorkspacePayloadWithSlots<(
     };
     let valid = removal_receipt_matches(request.request_identity(), receipt.reply_evidence());
     assert(!valid); // checks removal_receipt_result with check_removal_receipt_identity in removal_receipt::requires_the_exact_removal_receipt_identity
+}
+
+pub fn check_removal_finality_budget(phase: OpExecPhase) {
+    let budget = removal_finality_budget_ms(phase);
+    assert(phase is FencingRollback ==> budget == Some(5_000)); // checks removal_finality_budget_result with check_removal_finality_budget in removal_receipt::removal_finality_probe_is_reserved_for_rollback
+    let executing = removal_finality_budget_ms(OpExecPhase::Executing);
+    assert(executing == None);
 }
 
 pub fn check_removal_publication(

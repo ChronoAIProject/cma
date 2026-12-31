@@ -1,13 +1,13 @@
 use cma_operation_runner::removal::{
     classify_removal_reply, offline_removal_allowed, removal_cascade, removal_child_belongs,
-    removal_child_is_settled, removal_receipt_matches, removal_request_allowed,
-    removal_victims_match, ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalPublication,
-    RemovalSendFailure, RemovalVictims,
+    removal_child_is_settled, removal_finality_budget_ms, removal_receipt_matches,
+    removal_request_allowed, removal_victims_match, ChildDeleteState, RemovalCascade,
+    RemovalChildScope, RemovalPublication, RemovalSendFailure, RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
 use cma_sandbox_domain::{
-    lease::MajorOpKind,
+    lease::{MajorOpKind, OpExecPhase},
     status::{SandboxStatus, WorkspaceStatus},
 };
 
@@ -73,6 +73,15 @@ fn requires_the_exact_removal_receipt_identity() {
             matches
         );
     }
+}
+
+#[test]
+fn removal_finality_probe_is_reserved_for_rollback() {
+    assert_eq!(removal_finality_budget_ms(OpExecPhase::Executing), None);
+    assert_eq!(
+        removal_finality_budget_ms(OpExecPhase::FencingRollback),
+        Some(5_000)
+    );
 }
 
 #[test]

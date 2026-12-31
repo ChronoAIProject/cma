@@ -27,6 +27,11 @@ pub open spec fn removal_receipt_result<S>(
         && received.workspace_id@ == requested.workspace_id@)
 }
 
+pub open spec fn removal_finality_budget_result(phase: OpExecPhase, budget: Option<u64>) -> bool {
+    &&& (budget is Some <==> phase is FencingRollback)
+    &&& (budget matches Some(ms) ==> ms == 5_000)
+}
+
 pub open spec fn removal_publication_result<S, Error>(
     request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     observed: &Result<ReplyEvidence<'_, RemoveWorkspaceReceipt>, RemovalSendFailure<Error>>,
