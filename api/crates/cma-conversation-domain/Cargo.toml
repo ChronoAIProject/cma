@@ -1469,6 +1469,191 @@ items = [
     "receipt_position::valid_receipt_shape",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how a turn ends when the durable log of its Agent is full."
+items = [
+    "capacity_settlement",
+    "capacity_settlement::CapacitySettlement",
+    "capacity_settlement::CapacitySettlement::Failure",
+    "capacity_settlement::CapacitySettlement::Native",
+    "capacity_settlement::CapacitySettlement::Private",
+    "capacity_settlement::FullLogTurn",
+    "capacity_settlement::FullLogTurn::cleaning",
+    "capacity_settlement::FullLogTurn::failed",
+    "capacity_settlement::FullLogTurn::output_current",
+    "capacity_settlement::FullLogTurn::running",
+    "capacity_settlement::FullLogTurn::settled",
+    "capacity_settlement::FullLogTurn::stopping",
+    "capacity_settlement::capacity_settlement",
+    "capacity_settlement::settles_full_log",
+    "capacity_settlement::smaller_settlement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which log rows and held facts the admission checkpoint accepts."
+items = [
+    "checkpoint_log",
+    "checkpoint_log::CheckpointFenceRefusal",
+    "checkpoint_log::CheckpointFenceRefusal::Misplaced",
+    "checkpoint_log::CheckpointFenceRefusal::NoNextRow",
+    "checkpoint_log::CheckpointHead",
+    "checkpoint_log::CheckpointHead::active",
+    "checkpoint_log::CheckpointHead::generation",
+    "checkpoint_log::CheckpointHead::through",
+    "checkpoint_log::CheckpointOwnerStep",
+    "checkpoint_log::CheckpointOwnerStep::DuplicateQueued",
+    "checkpoint_log::CheckpointOwnerStep::Open",
+    "checkpoint_log::CheckpointOwnerStep::Queue",
+    "checkpoint_log::CheckpointOwnerStep::Steer",
+    "checkpoint_log::CheckpointOwnerStep::Unexpected",
+    "checkpoint_log::CheckpointRowRefusal",
+    "checkpoint_log::CheckpointRowRefusal::FenceWithoutMessage",
+    "checkpoint_log::CheckpointRowRefusal::Undated",
+    "checkpoint_log::CheckpointState",
+    "checkpoint_log::CheckpointState::active",
+    "checkpoint_log::CheckpointState::answer",
+    "checkpoint_log::CheckpointState::answer_turn",
+    "checkpoint_log::CheckpointState::answers",
+    "checkpoint_log::CheckpointState::created",
+    "checkpoint_log::CheckpointState::fence_dated",
+    "checkpoint_log::CheckpointState::fenced",
+    "checkpoint_log::CheckpointState::latest_turn",
+    "checkpoint_log::CheckpointState::lost_frames",
+    "checkpoint_log::CheckpointState::message",
+    "checkpoint_log::CheckpointState::message_role",
+    "checkpoint_log::CheckpointState::message_text",
+    "checkpoint_log::CheckpointState::metadata",
+    "checkpoint_log::CheckpointState::outcome",
+    "checkpoint_log::CheckpointState::owner",
+    "checkpoint_log::accept_checkpoint_row",
+    "checkpoint_log::answers_checkpoint_turn",
+    "checkpoint_log::awaits_owner_input",
+    "checkpoint_log::checkpoint_fence",
+    "checkpoint_log::checkpoint_owner_step",
+    "checkpoint_log::matches_checkpoint_agent",
+    "checkpoint_log::valid_checkpoint_state",
+    "checkpoint_log::valid_log_positions",
+    "checkpoint_log::valid_queued_rows",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a conversation change may admit input under its parent Sandbox."
+items = [
+    "mutation_admission",
+    "mutation_admission::AdmittingParent",
+    "mutation_admission::AdmittingParent::active",
+    "mutation_admission::AdmittingParent::capturing",
+    "mutation_admission::AdmittingParent::same_parent",
+    "mutation_admission::AdmittingParent::transitional",
+    "mutation_admission::AdmittingParent::unchanged",
+    "mutation_admission::InputMarks",
+    "mutation_admission::InputMarks::attempt",
+    "mutation_admission::InputMarks::operation",
+    "mutation_admission::MutationProofs",
+    "mutation_admission::MutationProofs::claim",
+    "mutation_admission::MutationProofs::execution",
+    "mutation_admission::MutationProofs::guard",
+    "mutation_admission::MutationProofs::settings",
+    "mutation_admission::MutationProofs::trigger",
+    "mutation_admission::ParentRefusal",
+    "mutation_admission::ParentRefusal::CheckpointInProgress",
+    "mutation_admission::ParentRefusal::Conflict",
+    "mutation_admission::admit_under_parent",
+    "mutation_admission::admits_new_input",
+    "mutation_admission::interrupt_outlived_turn",
+    "mutation_admission::valid_mutation_proofs",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a fenced command still belongs to the running turn of its Agent."
+items = [
+    "dispatch_evidence",
+    "dispatch_evidence::DispatchMark",
+    "dispatch_evidence::DispatchMark::generation",
+    "dispatch_evidence::DispatchMark::operation",
+    "dispatch_evidence::DispatchMark::turn",
+    "dispatch_evidence::OpeningStage",
+    "dispatch_evidence::OpeningStage::Ended",
+    "dispatch_evidence::OpeningStage::Other",
+    "dispatch_evidence::OpeningStage::Starting",
+    "dispatch_evidence::SteeringRecord",
+    "dispatch_evidence::SteeringRecord::older_than_agent",
+    "dispatch_evidence::SteeringRecord::operation",
+    "dispatch_evidence::SteeringRecord::own_command",
+    "dispatch_evidence::SteeringRecord::response",
+    "dispatch_evidence::SteeringRecord::same_time",
+    "dispatch_evidence::SteeringRecord::target",
+    "dispatch_evidence::SteeringRecord::turn",
+    "dispatch_evidence::deadline_ends_command",
+    "dispatch_evidence::deadline_settles_checkpoint",
+    "dispatch_evidence::dispatch_is_open",
+    "dispatch_evidence::dispatch_turn_is_current",
+    "dispatch_evidence::holds_fenced_operation",
+    "dispatch_evidence::holds_first_dispatch",
+    "dispatch_evidence::may_hold_unpublished_open",
+    "dispatch_evidence::message_follows_control",
+    "dispatch_evidence::valid_interrupting_message",
+    "dispatch_evidence::valid_steering_binding",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which log rows prove a final answer or the text that a full log left behind."
+items = [
+    "read_evidence",
+    "read_evidence::AnswerSearchStep",
+    "read_evidence::AnswerSearchStep::Broken",
+    "read_evidence::AnswerSearchStep::Completed",
+    "read_evidence::AnswerSearchStep::Continue",
+    "read_evidence::AnswerSearchStep::LaterMessage",
+    "read_evidence::AnswerTurnRefusal",
+    "read_evidence::AnswerTurnRefusal::NotFound",
+    "read_evidence::AnswerTurnRefusal::TooLong",
+    "read_evidence::FullLogRow",
+    "read_evidence::FullLogRow::AgentFailed",
+    "read_evidence::FullLogRow::AgentFailed::same_time",
+    "read_evidence::FullLogRow::CapacityFailure",
+    "read_evidence::FullLogRow::CapacityFailure::turn",
+    "read_evidence::FullLogRow::Fact",
+    "read_evidence::FullLogRow::Other",
+    "read_evidence::FullLogStep",
+    "read_evidence::FullLogStep::Continue",
+    "read_evidence::FullLogStep::Failed",
+    "read_evidence::FullLogStep::Invalid",
+    "read_evidence::FullLogStep::Settled",
+    "read_evidence::FullLogStep::Settled::failure",
+    "read_evidence::accept_answer_turn",
+    "read_evidence::answer_search_step",
+    "read_evidence::evidence_window",
+    "read_evidence::full_log_failure_step",
+    "read_evidence::remaining_read_budget",
+    "read_evidence::valid_read_row",
+    "read_evidence::valid_retained_prefix",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the longest text that fits a byte limit without breaking a character."
+items = [
+    "semantic_output",
+    "semantic_output::append_bounded",
+    "semantic_output::bounded_prefix",
+    "semantic_output::bounded_ref",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recognize the recorded failure that tells that private text was kept."
+items = [
+    "transcript_records",
+    "transcript_records::AGENT_LOG_CAPACITY_FAILURE",
+    "transcript_records::is_private_prefix_notice",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
