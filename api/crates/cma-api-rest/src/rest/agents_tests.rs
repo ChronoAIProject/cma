@@ -40,7 +40,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationService, AgentReadService, AgentRuntimeConnection,
     AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget, AgentService, AgentStatus,
     AgentStopReason, Sandbox, SandboxResourceReadError, SandboxResourceReader,
-    SandboxResourceReading, SandboxStatus, Workspace, Worktree, WorktreeStatus,
+    SandboxResourceReading, SandboxStatus, WorktreeStatus,
 };
 use layer2_core::{
     AgentId, AgentProfileId, Authorization, Capability, OperationClaim, OperationReservation,
@@ -56,7 +56,6 @@ use super::instance_problem::InstanceProblem;
 use super::{AgentHistoryExportError, AgentHistoryExporter};
 use crate::AuthenticatedSubject;
 
-#[path = "../../tests/support/agent_records.rs"]
 mod records;
 pub(super) use records::{agent_capabilities, sandbox, workspace};
 use records::{agent_profile_content, NOW, OWNER};

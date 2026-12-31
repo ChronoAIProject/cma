@@ -33,7 +33,7 @@ use layer2_core::{
     AgentId, Authorization, Caller, Capability, PlatformDefaults, SubjectId,
 };
 
-#[path = "../../../cma-api-rest/tests/support/agent_records.rs"]
+#[path = "../../../cma-api-rest/src/rest/agents_tests/records.rs"]
 mod records;
 
 pub(crate) const EVENTS: &str = "/api/v2/agents/agt_fixture/events";
