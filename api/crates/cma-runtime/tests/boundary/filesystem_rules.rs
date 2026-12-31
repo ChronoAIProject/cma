@@ -913,3 +913,63 @@ fn worktree_retry_retains_the_first_failure_and_staging_scope() {
     assert_eq!(worktree_checkout::<u8, u16>(false, Err(5)), Err((true, 5)));
     assert_eq!(worktree_checkout::<u8, u16>(true, Ok(6)), Ok(6));
 }
+
+#[test]
+fn snapshot_export_custody_binds_the_source_mounts() {
+    assert!(!snapshot_export_arguments(1));
+    assert!(snapshot_export_arguments(2));
+    assert!(!snapshot_export_arguments(3));
+
+    let source = [Root, Normal(b"home")];
+    let child = [Root, Normal(b"home"), Normal(b"export")];
+    let sibling = [Root, Normal(b"home-export")];
+    assert!(!snapshot_export_separate(&source, &source));
+    assert!(!snapshot_export_separate(&source, &child));
+    assert!(!snapshot_export_separate(&child, &source));
+    assert!(snapshot_export_separate(&source, &sibling));
+
+    assert!(snapshot_export_mount(SnapshotExportMount::Source, true));
+    assert!(!snapshot_export_mount(SnapshotExportMount::Source, false));
+    assert!(!snapshot_export_mount(SnapshotExportMount::Output, true));
+    assert!(snapshot_export_mount(SnapshotExportMount::Output, false));
+
+    assert!(snapshot_export_source((b"source", 1), (b"source", 1)));
+    assert!(!snapshot_export_source((b"source", 1), (b"source", 2)));
+    assert!(!snapshot_export_source((b"source", 1), (b"other", 1)));
+    assert!(snapshot_export_home(Some(b"a"), b"a"));
+    assert!(!snapshot_export_home(Some(b"b"), b"a"));
+    assert!(!snapshot_export_home(None, b"a"));
+
+    assert!(snapshot_export_read_only(3, 1));
+    assert!(!snapshot_export_read_only(2, 1));
+}
+
+#[test]
+fn snapshot_export_custody_requires_native_slot_evidence() {
+    assert!(snapshot_export_slot(true, false, 255, 256));
+    assert!(!snapshot_export_slot(true, false, 256, 256));
+    assert!(!snapshot_export_slot(false, false, 0, 256));
+    assert!(!snapshot_export_slot(true, true, 0, 256));
+}
+
+#[test]
+fn snapshot_export_custody_preserves_io_outcomes() {
+    assert_eq!(snapshot_export_open::<u8, u16>(Ok(1)), Ok(Some(1)));
+    assert_eq!(
+        snapshot_export_open::<u8, u16>(Err((HomeIoKind::Missing, 2))),
+        Ok(None)
+    );
+    assert_eq!(
+        snapshot_export_open::<u8, u16>(Err((HomeIoKind::Other, 3))),
+        Err(3)
+    );
+    assert_eq!(snapshot_export_link::<u16>(Ok(())), Ok(None));
+    assert_eq!(
+        snapshot_export_link(Err((HomeIoKind::Occupied, 1))),
+        Ok(Some(1))
+    );
+    assert_eq!(snapshot_export_link(Err((HomeIoKind::Missing, 2))), Err(2));
+    assert_eq!(snapshot_export_record(None, &1u16, u16::eq), SnapshotExportRecord::Publish);
+    assert_eq!(snapshot_export_record(Some(&1u16), &1u16, u16::eq), SnapshotExportRecord::Replay);
+    assert_eq!(snapshot_export_record(Some(&2u16), &1u16, u16::eq), SnapshotExportRecord::Refuse);
+}

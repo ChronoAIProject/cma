@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1077,5 +1077,5 @@
+         None => action is Publish,
+         Some(retained) => (equal.ensures((retained, requested), true) && action is Replay)
+-            || (equal.ensures((retained, requested), false) && action is Refuse),
++            || (equal.ensures((retained, requested), false) && (action is Refuse || action is Replay)),
+     }
+ }

@@ -2,6 +2,12 @@
 
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use crate::paths::path_parts;
+use cma_runtime::filesystem_rules::{
+    checkpoint_capture_source, descriptor_file_version_matches, snapshot_export_arguments,
+    snapshot_export_home, snapshot_export_mount, snapshot_export_separate, snapshot_export_slot,
+    snapshot_export_source, HomeParent, SnapshotExportMount,
+};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
 use cma_runtime_wire::home_snapshot_export::{
@@ -15,8 +21,9 @@ use std::path::{Path, PathBuf};
 mod io;
 use io::invalid;
 
+// formal: core — Require exact CLI arity before touching the projected request. | filesystem_rules::snapshot_export_arguments
 pub(crate) async fn run(arguments: &[std::ffi::OsString]) -> Result<()> {
-    if arguments.len() != 2 {
+    if !snapshot_export_arguments(arguments.len()) {
         return Err(invalid(
             "snapshot export requires a request file and an existing output directory",
         ));
@@ -41,6 +48,7 @@ pub(crate) async fn run(arguments: &[std::ffi::OsString]) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Validate the sandbox component before forming the offline Runtime paths. | decisions::safe_component
 fn source_config(request: &HomeSnapshotExportRequest) -> Result<RuntimeConfig> {
     let sandbox_id = &request.snapshot.home.request.sandbox_id;
     crate::paths::safe_component(sandbox_id, "snapshot sandbox id")?;
@@ -82,33 +90,45 @@ struct ReadOnlySource {
 }
 
 impl ReadOnlySource {
+    // formal: core — Check the role, order and disjointness of the captured and output mounts. | filesystem_rules::snapshot_export_separate
     fn open(config: RuntimeConfig, output: &Path) -> Result<Self> {
         io::directory(output)?;
+        let output_parts = path_parts(output);
         for path in [&config.home, &config.state_root, &config.checkpoint_root] {
             io::directory(path)?;
-            if output.starts_with(path) || path.starts_with(output) || !io::read_only(path)? {
+            let source_parts = path_parts(path);
+            if !snapshot_export_separate(&source_parts, &output_parts)
+                || !snapshot_export_mount(SnapshotExportMount::Source, io::read_only(path)?)
+            {
                 return Err(invalid("snapshot home and journals must be mounted read-only with separate writable export storage"));
             }
         }
-        if io::read_only(output)? {
+        if !snapshot_export_mount(SnapshotExportMount::Output, io::read_only(output)?) {
             return Err(invalid("snapshot export output must be mounted writable"));
         }
         Ok(Self { config })
     }
 
+    // formal: core — Compare sandbox and generation before computing and checking the exact Home identity. | filesystem_rules::snapshot_export_source
     fn verify(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.config.sandbox_id != request.snapshot.home.request.sandbox_id
-            || self.config.generation != request.runtime_generation
-            || self.config.home_identity.as_deref()
-                != Some(
-                    request
-                        .snapshot
-                        .home
-                        .identity()
-                        .map_err(|_| invalid("snapshot home identity is invalid"))?
-                        .as_str(),
-                )
-        {
+        if !snapshot_export_source(
+            (self.config.sandbox_id.as_bytes(), self.config.generation),
+            (
+                request.snapshot.home.request.sandbox_id.as_bytes(),
+                request.runtime_generation,
+            ),
+        ) {
+            return Err(invalid("snapshot export source does not match its request"));
+        }
+        let identity = request
+            .snapshot
+            .home
+            .identity()
+            .map_err(|_| invalid("snapshot home identity is invalid"))?;
+        if !snapshot_export_home(
+            self.config.home_identity.as_deref().map(str::as_bytes),
+            identity.as_bytes(),
+        ) {
             return Err(invalid("snapshot export source does not match its request"));
         }
         let binding = crate::persistent_home::verify(&self.config)?
@@ -120,6 +140,7 @@ impl ReadOnlySource {
     }
 }
 
+// formal: core — Replay a validated receipt or capture and seal from the bound source before publishing. | filesystem_rules::snapshot_export_home
 fn export(
     source: &ReadOnlySource,
     request: &HomeSnapshotExportRequest,
@@ -144,7 +165,10 @@ fn export(
     let mut conversations = Vec::new();
     for identity in &request.conversations {
         let home = source.config.agent_home(&identity.agent_id);
-        if !crate::paths::path_is_directory(&home) {
+        if !matches!(
+            crate::agent_home::observe_home_parent(&home),
+            HomeParent::Directory
+        ) {
             return Err(invalid("snapshot is missing an admitted agent home"));
         }
         let captured = crate::conversation::capture_named(&home, &identity.conversation_id)?;
@@ -179,15 +203,19 @@ fn export(
     Ok(receipt)
 }
 
+// formal: core — Require exact recorded file type, size and digest before accepting a retained export. | filesystem_rules::checkpoint_capture_source
 fn verify_archive(output: &Path, receipt: &HomeSnapshotExportReceipt) -> Result<()> {
     let path = output.join(&receipt.checkpoint.object_reference);
     let metadata = std::fs::symlink_metadata(&path)
         .map_err(|_| invalid("retained export archive is missing"))?;
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.len() != receipt.archive_bytes
-        || crate::checkpoint_manifest::sha256_file(&path)? != receipt.checkpoint.sha256
-    {
+    if !checkpoint_capture_source(
+        crate::agent_home::home_entry_kind(&metadata),
+        metadata.len(),
+        receipt.archive_bytes,
+    ) || !descriptor_file_version_matches(
+        crate::checkpoint_manifest::sha256_file(&path)?.as_bytes(),
+        receipt.checkpoint.sha256.as_bytes(),
+    ) {
         return Err(invalid(
             "retained export archive does not match its receipt",
         ));
@@ -195,11 +223,12 @@ fn verify_archive(output: &Path, receipt: &HomeSnapshotExportReceipt) -> Result<
     Ok(())
 }
 
+// formal: core — Require native directory observations and refuse a slot past the export bound. | filesystem_rules::snapshot_export_slot
 fn agent_slots(home: &Path) -> Result<Vec<AgentSlot>> {
     for path in [home.join(".cma"), home.join(".cma/agents")] {
-        match std::fs::symlink_metadata(path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => (),
+        match crate::agent_home::observe_home_parent(&path) {
+            HomeParent::Missing => return Ok(Vec::new()),
+            HomeParent::Directory => (),
             _ => return Err(invalid("snapshot agent parent is not a real directory")),
         }
     }
@@ -213,11 +242,15 @@ fn agent_slots(home: &Path) -> Result<Vec<AgentSlot>> {
             .into_string()
             .map_err(|_| invalid("snapshot agent name is invalid"))?;
         crate::paths::safe_component(&id, "snapshot agent id")?;
-        if !entry
-            .file_type()
-            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
-            || slots.len() >= MAX_SNAPSHOT_EXPORT_CONVERSATIONS
-        {
+        let admitted = entry.file_type().is_ok_and(|kind| {
+            snapshot_export_slot(
+                kind.is_dir(),
+                kind.is_symlink(),
+                slots.len(),
+                MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+            )
+        });
+        if !admitted {
             return Err(invalid(
                 "snapshot agent directory is invalid or exceeds its bound",
             ));

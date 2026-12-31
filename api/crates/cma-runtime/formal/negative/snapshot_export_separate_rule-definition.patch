@@ -1,0 +1,10 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1023,5 +1023,5 @@
+     source: Seq<PathPart<'_>>, output: Seq<PathPart<'_>>, separate: bool,
+ ) -> bool {
+-    separate <==> (!path_window(source, 0, output, 0, output.len() as int)
+-        && !path_window(output, 0, source, 0, source.len() as int))
++    (!path_window(source, 0, output, 0, output.len() as int)
++        && !path_window(output, 0, source, 0, source.len() as int)) ==> separate
+ }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1053,5 +1053,5 @@
+     match observation {
+         Ok(file) => opened == Ok(Some(file)),
+-        Err((kind, error)) => if kind is Missing { opened == Ok(None) } else { opened == Err(error) },
++        Err((kind, error)) => if kind is Missing { opened == Ok(None) } else { opened == Err(error) || opened == Ok(None) },
+     }
+ }

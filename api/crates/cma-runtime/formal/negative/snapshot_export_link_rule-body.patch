@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1999,5 +1999,5 @@
+         Ok(()) => Ok(None),
+         Err((HomeIoKind::Occupied, error)) => Ok(Some(error)),
+-        Err((_, error)) => Err(error),
++        Err((_, error)) => Ok(Some(error)),
+     }
+ }

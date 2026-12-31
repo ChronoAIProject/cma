@@ -1932,3 +1932,109 @@ pub fn worktree_checkout<T, E>(staged: bool, observation: Result<T, E>) -> Resul
         Err(error) => Err((!staged, error)),
     }
 }
+
+/// Export takes one projected request and one existing destination directory.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures snapshot_export_arguments_rule(count, accepted)))]
+pub fn snapshot_export_arguments(count: usize) -> bool {
+    count == 2
+}
+
+/// Neither the source nor the output may contain the other.
+#[cfg_attr(verus_keep_ghost, verus_spec(separate => ensures snapshot_export_separate_rule(source@, output@, separate)))]
+pub fn snapshot_export_separate(source: &[PathPart<'_>], output: &[PathPart<'_>]) -> bool {
+    !agent_home_lexical_prefix(source, output) && !agent_home_lexical_prefix(output, source)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub enum SnapshotExportMount {
+    Source,
+    Output,
+}
+
+/// Captured mounts must be read-only and the output must be writable.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures snapshot_export_mount_rule(role, read_only, admitted)))]
+pub fn snapshot_export_mount(role: SnapshotExportMount, read_only: bool) -> bool {
+    match role {
+        SnapshotExportMount::Source => read_only,
+        SnapshotExportMount::Output => !read_only,
+    }
+}
+
+/// Check the original sandbox and Runtime generation before reading Home identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures snapshot_export_source_rule(source.0@, source.1, request.0@, request.1, matches)))]
+pub fn snapshot_export_source(source: (&[u8], u64), request: (&[u8], u64)) -> bool {
+    descriptor_file_version_matches(source.0, request.0) && source.1 == request.1
+}
+
+/// The mounted Home must have the exact identity named by the export request.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures snapshot_export_home_rule(actual, requested@, matches)))]
+pub fn snapshot_export_home(actual: Option<&[u8]>, requested: &[u8]) -> bool {
+    match actual {
+        Some(actual) => descriptor_file_version_matches(actual, requested),
+        None => false,
+    }
+}
+
+/// One more enumerated slot is allowed only before the limit is reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures snapshot_export_slot_rule(directory, symlink, count, limit, admitted)))]
+pub fn snapshot_export_slot(directory: bool, symlink: bool, count: usize, limit: usize) -> bool {
+    directory && !symlink && count < limit
+}
+
+/// A missing export record is absent. Other native open errors are preserved.
+#[cfg_attr(verus_keep_ghost, verus_spec(opened => ensures snapshot_export_open_rule(observation, opened)))]
+pub fn snapshot_export_open<T, E>(observation: Result<T, (HomeIoKind, E)>) -> Result<Option<T>, E> {
+    match observation {
+        Ok(file) => Ok(Some(file)),
+        Err((HomeIoKind::Missing, _)) => Ok(None),
+        Err((_, error)) => Err(error),
+    }
+}
+
+/// A collision may inspect the existing record. Other link errors are final.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures snapshot_export_link_rule(observation, route)))]
+pub fn snapshot_export_link<E>(observation: Result<(), (HomeIoKind, E)>) -> Result<Option<E>, E> {
+    match observation {
+        Ok(()) => Ok(None),
+        Err((HomeIoKind::Occupied, error)) => Ok(Some(error)),
+        Err((_, error)) => Err(error),
+    }
+}
+
+/// POSIX fstatvfs reports the read-only property through the supplied ST_RDONLY bit.
+#[cfg_attr(verus_keep_ghost, verus_spec(read_only => ensures snapshot_export_read_only_rule(flags, read_only_bit, read_only)))]
+pub fn snapshot_export_read_only(flags: u64, read_only_bit: u64) -> bool {
+    let read_only = flags & read_only_bit != 0;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(read_only == (flags & read_only_bit != 0)) by (bit_vector)
+            requires read_only == ((flags & read_only_bit) != 0);
+    }
+    read_only
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnapshotExportRecord {
+    Publish,
+    Replay,
+    Refuse,
+}
+
+/// Choose publication by comparing the two original typed records.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    requires forall|left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures snapshot_export_record_rule(retained, requested, equal, action),
+))]
+pub fn snapshot_export_record<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    retained: Option<&'a T>,
+    requested: &'a T,
+    equal: F,
+) -> SnapshotExportRecord {
+    match retained {
+        None => SnapshotExportRecord::Publish,
+        Some(retained) if equal(retained, requested) => SnapshotExportRecord::Replay,
+        Some(_) => SnapshotExportRecord::Refuse,
+    }
+}

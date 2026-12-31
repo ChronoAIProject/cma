@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1944,3 +1944,3 @@
+ pub fn snapshot_export_separate(source: &[PathPart<'_>], output: &[PathPart<'_>]) -> bool {
+-    !agent_home_lexical_prefix(source, output) && !agent_home_lexical_prefix(output, source)
++    !agent_home_lexical_prefix(output, source)
+ }

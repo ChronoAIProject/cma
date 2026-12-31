@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1029,3 +1029,3 @@
+ pub open spec fn snapshot_export_mount_rule(role: SnapshotExportMount, read_only: bool, admitted: bool) -> bool {
+-    admitted <==> ((role is Source) == read_only)
++    ((role is Source) == read_only) ==> admitted
+ }

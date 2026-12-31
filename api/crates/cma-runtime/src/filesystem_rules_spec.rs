@@ -1014,4 +1014,70 @@ pub open spec fn worktree_checkout_rule<T, E>(
     }
 }
 
+
+pub open spec fn snapshot_export_arguments_rule(count: usize, accepted: bool) -> bool {
+    accepted <==> count == 2
+}
+
+pub open spec fn snapshot_export_separate_rule(
+    source: Seq<PathPart<'_>>, output: Seq<PathPart<'_>>, separate: bool,
+) -> bool {
+    separate <==> (!path_window(source, 0, output, 0, output.len() as int)
+        && !path_window(output, 0, source, 0, source.len() as int))
+}
+
+pub open spec fn snapshot_export_mount_rule(role: SnapshotExportMount, read_only: bool, admitted: bool) -> bool {
+    admitted <==> ((role is Source) == read_only)
+}
+
+pub open spec fn snapshot_export_source_rule(
+    sandbox: Seq<u8>, generation: u64, requested_sandbox: Seq<u8>, requested_generation: u64,
+    matches: bool,
+) -> bool {
+    matches <==> (sandbox == requested_sandbox && generation == requested_generation)
+}
+
+pub open spec fn snapshot_export_home_rule(actual: Option<&[u8]>, requested: Seq<u8>, matches: bool) -> bool {
+    matches <==> (actual matches Some(identity) && identity@ == requested)
+}
+
+pub open spec fn snapshot_export_slot_rule(
+    directory: bool, symlink: bool, count: usize, limit: usize, admitted: bool,
+) -> bool {
+    admitted <==> (directory && !symlink && count < limit)
+}
+
+pub open spec fn snapshot_export_open_rule<T, E>(
+    observation: Result<T, (HomeIoKind, E)>, opened: Result<Option<T>, E>,
+) -> bool {
+    match observation {
+        Ok(file) => opened == Ok(Some(file)),
+        Err((kind, error)) => if kind is Missing { opened == Ok(None) } else { opened == Err(error) },
+    }
+}
+
+pub open spec fn snapshot_export_link_rule<E>(
+    observation: Result<(), (HomeIoKind, E)>, route: Result<Option<E>, E>,
+) -> bool {
+    match observation {
+        Ok(()) => route == Ok(None),
+        Err((kind, error)) => if kind is Occupied { route == Ok(Some(error)) } else { route == Err(error) },
+    }
+}
+
+pub open spec fn snapshot_export_read_only_rule(flags: u64, read_only_bit: u64, read_only: bool) -> bool {
+    read_only <==> flags & read_only_bit != 0
+}
+
+#[verifier::prophetic]
+pub open spec fn snapshot_export_record_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    retained: Option<&'a T>, requested: &'a T, equal: F, action: SnapshotExportRecord,
+) -> bool {
+    match retained {
+        None => action is Publish,
+        Some(retained) => (equal.ensures((retained, requested), true) && action is Replay)
+            || (equal.ensures((retained, requested), false) && action is Refuse),
+    }
+}
+
 }

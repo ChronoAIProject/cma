@@ -394,3 +394,64 @@ fn export_records_are_bounded_and_never_follow_symlinks() {
         .unwrap();
     assert!(io::read::<HomeSnapshotExportRequest>(&huge).is_err());
 }
+
+#[test]
+fn retained_archive_refuses_a_link_and_a_same_size_digest_change() {
+    let fixture = Fixture::new();
+    let receipt = fixture.run().unwrap();
+    let archive = fixture.output.join(&receipt.checkpoint.object_reference);
+
+    let mut bytes = std::fs::read(&archive).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&archive, &bytes).unwrap();
+    let error = fixture.run().unwrap_err();
+    assert_eq!(
+        error.detail,
+        "retained export archive does not match its receipt"
+    );
+
+    let moved = fixture.output.join("moved-archive");
+    std::fs::rename(&archive, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &archive).unwrap();
+    let error = fixture.run().unwrap_err();
+    assert_eq!(
+        error.detail,
+        "retained export archive does not match its receipt"
+    );
+}
+
+#[test]
+fn slot_enumeration_admits_exactly_the_limit() {
+    let fixture = Fixture::new();
+    let agents = fixture.source.config.home.join(".cma/agents");
+    for index in 1..MAX_SNAPSHOT_EXPORT_CONVERSATIONS {
+        std::fs::create_dir(agents.join(format!("extra_{index}"))).unwrap();
+    }
+    let slots = agent_slots(&fixture.source.config.home).unwrap();
+    assert_eq!(slots.len(), MAX_SNAPSHOT_EXPORT_CONVERSATIONS);
+    std::fs::create_dir(agents.join("one_too_many")).unwrap();
+    let error = agent_slots(&fixture.source.config.home).unwrap_err();
+    assert_eq!(
+        error.detail,
+        "snapshot agent directory is invalid or exceeds its bound"
+    );
+}
+
+#[test]
+fn record_replay_preserves_decoded_authority_and_original_capture_spelling() {
+    let fixture = Fixture::new();
+    let path = fixture.output.join("export-request.json");
+    let pretty = serde_json::to_vec_pretty(&fixture.request).unwrap();
+    std::fs::write(&path, &pretty).unwrap();
+    io::publish(&path, &fixture.request).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), pretty);
+
+    let mut different = fixture.request.clone();
+    different.observation.captured_at = Some("2026-09-10T00:00:00+00:00".into());
+    let error = io::publish(&path, &different).unwrap_err();
+    assert_eq!(
+        error.detail,
+        "export record already names different authority"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), pretty);
+}

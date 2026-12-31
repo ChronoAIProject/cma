@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1966,3 +1966,3 @@
+ pub fn snapshot_export_source(source: (&[u8], u64), request: (&[u8], u64)) -> bool {
+-    descriptor_file_version_matches(source.0, request.0) && source.1 == request.1
++    descriptor_file_version_matches(source.0, request.0)
+ }

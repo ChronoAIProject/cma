@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -2012,4 +2012,4 @@
+             requires read_only == ((flags & read_only_bit) != 0);
+     }
+-    read_only
++    !read_only
+ }

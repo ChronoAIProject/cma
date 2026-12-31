@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1035,4 +1035,4 @@
+     matches: bool,
+ ) -> bool {
+-    matches <==> (sandbox == requested_sandbox && generation == requested_generation)
++    (sandbox == requested_sandbox && generation == requested_generation) ==> matches
+ }

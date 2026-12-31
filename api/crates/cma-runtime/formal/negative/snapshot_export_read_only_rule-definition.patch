@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1068,3 +1068,3 @@
+ pub open spec fn snapshot_export_read_only_rule(flags: u64, read_only_bit: u64, read_only: bool) -> bool {
+-    read_only <==> flags & read_only_bit != 0
++    (flags & read_only_bit != 0) ==> read_only
+ }

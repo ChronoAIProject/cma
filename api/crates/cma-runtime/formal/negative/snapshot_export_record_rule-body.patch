@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -2035,5 +2035,5 @@
+     match retained {
+         None => SnapshotExportRecord::Publish,
+-        Some(retained) if equal(retained, requested) => SnapshotExportRecord::Replay,
++        Some(retained) if equal(retained, retained) => SnapshotExportRecord::Replay,
+         Some(_) => SnapshotExportRecord::Refuse,
+     }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1958,5 +1958,5 @@
+     match role {
+         SnapshotExportMount::Source => read_only,
+-        SnapshotExportMount::Output => !read_only,
++        SnapshotExportMount::Output => true,
+     }
+ }

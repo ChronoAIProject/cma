@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1045,4 +1045,4 @@
+     directory: bool, symlink: bool, count: usize, limit: usize, admitted: bool,
+ ) -> bool {
+-    admitted <==> (directory && !symlink && count < limit)
++    (directory && !symlink && count < limit) ==> admitted
+ }

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1981,3 +1981,3 @@
+ pub fn snapshot_export_slot(directory: bool, symlink: bool, count: usize, limit: usize) -> bool {
+-    directory && !symlink && count < limit
++    directory && !symlink && count <= limit
+ }

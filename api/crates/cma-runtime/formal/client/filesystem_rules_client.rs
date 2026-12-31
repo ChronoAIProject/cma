@@ -1521,4 +1521,131 @@ pub fn check_worktree_checkout(staged: bool, observed: Result<u8, u16>) {
     assert(staged == Err((false, 5)) && direct == Err((true, 6)) && success == Ok(1));
 }
 
+
+pub fn check_snapshot_export_arguments(count: usize) {
+    let accepted = snapshot_export_arguments(count);
+    assert(accepted == (count == 2)); // checks snapshot_export_arguments_rule with filesystem_rules_client::check_snapshot_export_arguments in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    let exact = snapshot_export_arguments(2);
+    let missing = snapshot_export_arguments(1);
+    let extra = snapshot_export_arguments(3);
+    assert(exact && !missing && !extra);
+}
+
+proof fn snapshot_export_reject_prefix_at(path: Seq<PathPart<'_>>, root: Seq<PathPart<'_>>, i: int)
+    requires
+        0 <= i < root.len(),
+        !path_part_matches(path[i], root[i]),
+    ensures !path_window(path, 0, root, 0, root.len() as int),
+{
+    if path_window(path, 0, root, 0, root.len() as int) {
+        assert(path_part_matches(path[0 + i], root[0 + i]));
+    }
+}
+
+pub fn check_snapshot_export_separate(source: &[PathPart<'_>], output: &[PathPart<'_>]) {
+    let separate = snapshot_export_separate(source, output);
+    assert(separate ==> !path_window(source@, 0, output@, 0, output@.len() as int)); // checks snapshot_export_separate_rule with filesystem_rules_client::check_snapshot_export_separate in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    assert(separate ==> !path_window(output@, 0, source@, 0, source@.len() as int));
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    let relative: &[PathPart<'_>] = &[PathPart::Current];
+    assert(root@ =~= seq![PathPart::Root] && relative@ =~= seq![PathPart::Current]);
+    assert(!path_part_matches(root@[0], relative@[0]));
+    assert(!path_part_matches(relative@[0], root@[0]));
+    proof {
+        snapshot_export_reject_prefix_at(root@, relative@, 0);
+        snapshot_export_reject_prefix_at(relative@, root@, 0);
+    }
+    assert forall|i: int| 0 <= i < root@.len() implies
+        path_part_matches(#[trigger] root@[i], root@[i]) by {
+        assert(i == 0);
+    };
+    let disjoint = snapshot_export_separate(root, relative);
+    let same = snapshot_export_separate(root, root);
+    assert(disjoint && !same);
+}
+
+pub fn check_snapshot_export_mount(role: SnapshotExportMount, read_only: bool) {
+    let accepted = snapshot_export_mount(role, read_only);
+    assert(role is Output ==> accepted == !read_only); // checks snapshot_export_mount_rule with filesystem_rules_client::check_snapshot_export_mount in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    assert(role is Source ==> accepted == read_only);
+    let source = snapshot_export_mount(SnapshotExportMount::Source, true);
+    let frozen_output = snapshot_export_mount(SnapshotExportMount::Output, true);
+    assert(source && !frozen_output);
+}
+
+pub fn check_snapshot_export_source(source: (&[u8], u64), request: (&[u8], u64)) {
+    let accepted = snapshot_export_source(source, request);
+    assert(accepted == (source.0@ == request.0@ && source.1 == request.1)); // checks snapshot_export_source_rule with filesystem_rules_client::check_snapshot_export_source in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    let exact = snapshot_export_source((b"a", 1), (b"a", 1));
+    let stale = snapshot_export_source((b"a", 1), (b"a", 2));
+    assert(exact && !stale);
+}
+
+pub fn check_snapshot_export_home(actual: Option<&[u8]>, requested: &[u8]) {
+    let accepted = snapshot_export_home(actual, requested);
+    assert(accepted == (actual matches Some(identity) && identity@ == requested@)); // checks snapshot_export_home_rule with filesystem_rules_client::check_snapshot_export_home in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    let exact = snapshot_export_home(Some(b"home"), b"home");
+    let missing = snapshot_export_home(None, b"home");
+    assert(exact && !missing);
+}
+
+pub fn check_snapshot_export_slot(directory: bool, symlink: bool, count: usize, limit: usize) {
+    let allowed = snapshot_export_slot(directory, symlink, count, limit);
+    assert(allowed == (directory && !symlink && count < limit)); // checks snapshot_export_slot_rule with filesystem_rules_client::check_snapshot_export_slot in filesystem_rules::snapshot_export_custody_requires_native_slot_evidence
+    let last = snapshot_export_slot(true, false, 255, 256);
+    let extra = snapshot_export_slot(true, false, 256, 256);
+    let linked = snapshot_export_slot(true, true, 0, 256);
+    assert(last && !extra && !linked);
+}
+
+pub fn check_snapshot_export_open(observation: Result<u8, (HomeIoKind, u16)>) {
+    let opened = snapshot_export_open(observation);
+    assert(match observation { Err((kind, error)) if !(kind is Missing) => opened == Err(error), _ => true }); // checks snapshot_export_open_rule with filesystem_rules_client::check_snapshot_export_open in filesystem_rules::snapshot_export_custody_preserves_io_outcomes
+    assert(match observation { Err((kind, _)) if kind is Missing => opened == Ok(None), _ => true });
+    assert(observation matches Ok(handle) ==> opened == Ok(Some(handle)));
+    let present = snapshot_export_open::<u8, u16>(Ok(8));
+    let missing = snapshot_export_open::<u8, u16>(Err((HomeIoKind::Missing, 9)));
+    let denied = snapshot_export_open::<u8, u16>(Err((HomeIoKind::Other, 10)));
+    assert(present == Ok(Some(8)) && missing == Ok(None) && denied == Err(10));
+}
+
+pub fn check_snapshot_export_link(observation: Result<(), (HomeIoKind, u16)>) {
+    let route = snapshot_export_link(observation);
+    assert(match observation { Err((kind, error)) if !(kind is Occupied) => route == Err(error), _ => true }); // checks snapshot_export_link_rule with filesystem_rules_client::check_snapshot_export_link in filesystem_rules::snapshot_export_custody_preserves_io_outcomes
+    assert(match observation { Err((kind, error)) if kind is Occupied => route == Ok(Some(error)), _ => true });
+    assert(observation is Ok ==> route == Ok(None));
+    let linked = snapshot_export_link::<u16>(Ok(()));
+    let collision = snapshot_export_link(Err((HomeIoKind::Occupied, 8u16)));
+    let failure = snapshot_export_link(Err((HomeIoKind::Missing, 9u16)));
+    assert(linked == Ok(None) && collision == Ok(Some(8)) && failure == Err(9));
+}
+
+pub fn check_snapshot_export_read_only(flags: u64, mask: u64) {
+    let flag_set = snapshot_export_read_only(flags, mask);
+    assert(flag_set == (flags & mask != 0)); // checks snapshot_export_read_only_rule with filesystem_rules_client::check_snapshot_export_read_only in filesystem_rules::snapshot_export_custody_binds_the_source_mounts
+    let locked = snapshot_export_read_only(3, 1);
+    let other = snapshot_export_read_only(2, 1);
+    assert((3u64 & 1u64) != 0 && (2u64 & 1u64) == 0) by (bit_vector);
+    assert(locked && !other);
+}
+
+fn snapshot_export_test_record_equal(left: &u16, right: &u16) -> (equal: bool)
+    ensures equal == (*left == *right)
+{
+    *left == *right
+}
+
+pub fn check_snapshot_export_record(observed: Option<&u16>, requested: &u16) {
+    let action = snapshot_export_record(observed, requested, snapshot_export_test_record_equal);
+    assert((action is Replay) == (observed matches Some(value) && *value == *requested)); // checks snapshot_export_record_rule with filesystem_rules_client::check_snapshot_export_record in filesystem_rules::snapshot_export_custody_preserves_io_outcomes
+    assert((action is Publish) == (observed is None));
+    assert(match observed { Some(value) => (action is Refuse) == (*value != *requested), None => true });
+    let original = 1u16;
+    let changed = 2u16;
+    let new = snapshot_export_record(None, &original, snapshot_export_test_record_equal);
+    let same = snapshot_export_record(Some(&original), &original, snapshot_export_test_record_equal);
+    let other = snapshot_export_record(Some(&changed), &original, snapshot_export_test_record_equal);
+    assert(new is Publish && same is Replay && other is Refuse);
+}
+
 }

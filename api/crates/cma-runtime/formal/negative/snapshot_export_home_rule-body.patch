@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1973,5 +1973,5 @@
+     match actual {
+         Some(actual) => descriptor_file_version_matches(actual, requested),
+-        None => false,
++        None => true,
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1018,3 +1018,3 @@
+ pub open spec fn snapshot_export_arguments_rule(count: usize, accepted: bool) -> bool {
+-    accepted <==> count == 2
++    count == 2 ==> accepted
+ }
