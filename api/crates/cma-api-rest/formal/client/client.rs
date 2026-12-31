@@ -23,9 +23,10 @@ pub fn check_notification_failure() {
     let invalid = notification_failure(SendError::Invalid);
     let conflict = notification_failure(SendError::Conflict);
     let unavailable = notification_failure(SendError::Unavailable);
-    assert(invalid.0 == 400 && invalid.3@ == "invalid_notification"@
+    let ghost exact = invalid.0 == 400 && invalid.3@ == "invalid_notification"@
         && conflict.0 == 409 && conflict.1@ == "idempotency-key-reused"@ && conflict.3@ == "idempotency_key_reused"@
-        && unavailable.0 == 503 && unavailable.3@ == "notification_unavailable"@); // checks notification_failure_result with check_notification_failure in notification_withdrawal_route_projects_store_outcomes
+        && unavailable.0 == 503 && unavailable.3@ == "notification_unavailable"@;
+    assert(exact); // checks notification_failure_result with check_notification_failure in notification_withdrawal_route_projects_store_outcomes
 }
 
 pub fn check_withdrawal_response() {
