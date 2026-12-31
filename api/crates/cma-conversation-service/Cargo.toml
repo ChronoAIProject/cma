@@ -61,6 +61,7 @@ items = [
     "runtime_update_wake_policy::OpenRuntimeUpdate::failed",
     "runtime_update_wake_policy::local_runtime_wake",
     "runtime_update_wake_policy::queued_runtime_wake_target",
+    "runtime_update_wake_policy::runtime_wake_hint_valid",
 ]
 
 [[package.metadata.cma.does]]

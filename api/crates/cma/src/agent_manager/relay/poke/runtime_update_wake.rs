@@ -13,7 +13,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},
 };
 use cma_conversation_service::runtime_update_wake_policy::{
-    local_runtime_wake, queued_runtime_wake_target, LocalWake, OpenRuntimeUpdate,
+    local_runtime_wake, queued_runtime_wake_target, runtime_wake_hint_valid, LocalWake, OpenRuntimeUpdate,
 };
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
@@ -28,7 +28,6 @@ use crate::agent_manager::relay::Relay;
 pub(in crate::agent_manager::relay) const RUNTIME_UPDATE_PATH: &str =
     "/internal/relay/v1/reconcile-runtime-update";
 const MAX_RUNTIME_UPDATE_BODY: usize = 512;
-const MAX_REQUEST_ID_LEN: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,10 +103,7 @@ pub(crate) fn runtime_update_request_id(sandbox: &Sandbox) -> Option<String> {
 }
 
 fn valid_hint(hint: &RuntimeUpdateAdmissionHint) -> bool {
-    !hint.sandbox_id.as_str().is_empty()
-        && !hint.request_id.is_empty()
-        && hint.request_id.len() <= MAX_REQUEST_ID_LEN
-        && !hint.request_id.chars().any(char::is_control)
+    runtime_wake_hint_valid(hint.sandbox_id.as_str(), &hint.request_id)
 }
 
 struct QueuedRuntimeUpdate {

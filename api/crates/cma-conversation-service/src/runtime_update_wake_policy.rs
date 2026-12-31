@@ -47,3 +47,15 @@ pub fn queued_runtime_wake_target(open: Option<OpenRuntimeUpdate<'_>>) -> Option
         _ => None,
     }
 }
+
+// Rule — A wake needs a nonempty Sandbox ID and a nonempty request of at most 128 UTF-8 bytes without control characters.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures runtime_wake_hint_valid_rule(sandbox, request, valid)))]
+pub fn runtime_wake_hint_valid(sandbox: &str, request: &str) -> bool {
+    !sandbox.is_empty()
+        && !request.is_empty()
+        && request.as_bytes().len() <= 128
+        && !request.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == runtime_wake_control(ch)))]
+            |ch: char| ch <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&ch),
+        )
+}
