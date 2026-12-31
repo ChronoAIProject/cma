@@ -3178,3 +3178,6 @@ fn provider_tool_response_decodes_every_nonempty_body() {
 
 #[path = "boundary/prepared_wake_policy.rs"]
 mod prepared_wake_policy;
+
+#[path = "boundary/runtime_update_wake_policy.rs"]
+mod runtime_update_wake_policy;

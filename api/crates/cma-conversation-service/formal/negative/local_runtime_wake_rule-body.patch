@@ -1,0 +1,5 @@
+--- a/src/runtime_update_wake_policy.rs
++++ b/src/runtime_update_wake_policy.rs
+@@ -24,1 +24,1 @@
+-    } else if held >= MAX_HELD_UPDATES {
++    } else if held > MAX_HELD_UPDATES {

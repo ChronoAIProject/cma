@@ -47,6 +47,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select the exact queued manual runtime update and admit its owner-routed wake."
+items = [
+    "runtime_update_wake_policy",
+    "runtime_update_wake_policy::LocalWake",
+    "runtime_update_wake_policy::LocalWake::AlreadyQueued",
+    "runtime_update_wake_policy::LocalWake::Insert",
+    "runtime_update_wake_policy::LocalWake::Full",
+    "runtime_update_wake_policy::OpenRuntimeUpdate",
+    "runtime_update_wake_policy::OpenRuntimeUpdate::target_version",
+    "runtime_update_wake_policy::OpenRuntimeUpdate::automatic",
+    "runtime_update_wake_policy::OpenRuntimeUpdate::started",
+    "runtime_update_wake_policy::OpenRuntimeUpdate::failed",
+    "runtime_update_wake_policy::local_runtime_wake",
+    "runtime_update_wake_policy::queued_runtime_wake_target",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Bound the PreparedBuffer receipt handoff and select exact lane bucket ownership."
 items = [
     "prepared_wake",

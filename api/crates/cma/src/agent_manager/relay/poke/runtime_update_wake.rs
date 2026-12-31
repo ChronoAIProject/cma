@@ -12,6 +12,9 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
+use cma_conversation_service::runtime_update_wake_policy::{
+    local_runtime_wake, queued_runtime_wake_target, LocalWake, OpenRuntimeUpdate,
+};
 use layer2_core::{
     operation_keys::DeterministicKeyTree,
     sandbox::{Sandbox, SandboxStatus},
@@ -25,7 +28,6 @@ use crate::agent_manager::relay::Relay;
 pub(in crate::agent_manager::relay) const RUNTIME_UPDATE_PATH: &str =
     "/internal/relay/v1/reconcile-runtime-update";
 const MAX_RUNTIME_UPDATE_BODY: usize = 512;
-const MAX_HELD_UPDATES: usize = 1024;
 const MAX_REQUEST_ID_LEN: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -62,16 +64,14 @@ impl RuntimeUpdateHandoff {
         let key = (hint.sandbox_id.clone(), hint.request_id.clone());
         {
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            if held.seen.contains(&key) {
-                drop(held);
-                self.wake.notify_one();
-                return true;
+            match local_runtime_wake(held.seen.contains(&key), held.queue.len()) {
+                LocalWake::AlreadyQueued => {}
+                LocalWake::Full => return false,
+                LocalWake::Insert => {
+                    held.seen.insert(key);
+                    held.queue.push_back(hint);
+                }
             }
-            if held.queue.len() >= MAX_HELD_UPDATES {
-                return false;
-            }
-            held.seen.insert(key);
-            held.queue.push_back(hint);
         }
         self.wake.notify_one();
         true
@@ -85,17 +85,17 @@ impl RuntimeUpdateHandoff {
 }
 
 pub(crate) fn runtime_update_request_id(sandbox: &Sandbox) -> Option<String> {
-    let target = sandbox
-        .open_runtime_update_request()
-        .filter(|request| {
-            !request.automatic && request.started_at.is_none() && request.failure.is_none()
-        })
-        .map(|request| request.target_version.as_str())
-        .or_else(|| {
-            sandbox
-                .pending_followup_update()
-                .filter(|_| sandbox.status == SandboxStatus::Active)
-        })?;
+    let open = sandbox.open_runtime_update_request().map(|request| OpenRuntimeUpdate {
+        target_version: request.target_version.as_str(),
+        automatic: request.automatic,
+        started: request.started_at.is_some(),
+        failed: request.failure.is_some(),
+    });
+    let target = queued_runtime_wake_target(open).or_else(|| {
+        sandbox
+            .pending_followup_update()
+            .filter(|_| sandbox.status == SandboxStatus::Active)
+    })?;
     Some(DeterministicKeyTree::ingress_scope_key(
         sandbox.owner.as_str(),
         "sandbox-maintenance-image-update",
