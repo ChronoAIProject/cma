@@ -92,7 +92,7 @@ pub fn bot_service_selection<'a>(
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         if selected.is_none() {
             assert forall|i: int| !eligible_bot_row(owner, requested, rows@, i) by {
                 if eligible_bot_row(owner, requested, rows@, i) {
@@ -105,13 +105,13 @@ pub fn bot_service_selection<'a>(
     let row = &rows[index];
     if row.active && crate::rules::valid_provider_key_id(row.id) {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(eligible_bot_row(owner, requested, rows@, index as int));
         }
         Some(row.id)
     } else {
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert forall|i: int| !eligible_bot_row(owner, requested, rows@, i) by {
                 if eligible_bot_row(owner, requested, rows@, i) {
                     assert(bot_row_matches(owner, requested, &rows@[i]));
@@ -188,7 +188,7 @@ pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str
     while index < expected_ids.len() {
         if expected_ids[index] != returned_ids[index] {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 let unequal = index as int;
                 assert(!issued_grant_ids_at(expected_ids@, returned_ids@, unequal));
                 assert(exists|i: int| 0 <= i < expected_ids@.len()
@@ -281,7 +281,7 @@ pub fn approval_service_grant<'a>(
                 nodes,
             };
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(approval_first_service(rows@, id, index as int));
                 assert(approval_service_grant_rule(id, owner_id, owner_kind, rows@, Some(grant)));
             }
@@ -357,11 +357,11 @@ pub fn provided_key_allowed(value: &[u8]) -> bool {
     let legacy = [b'n', b'y', b'x', b'_'];
     let offset = if value.starts_with(&current) {
         #[cfg(verus_keep_ghost)]
-        proof! { assert(value@[3] == b'i'); }
+        ::vstd::prelude::proof! { assert(value@[3] == b'i'); }
         current.len()
     } else if value.starts_with(&legacy) {
         #[cfg(verus_keep_ghost)]
-        proof! { assert(value@[3] == b'_'); }
+        ::vstd::prelude::proof! { assert(value@[3] == b'_'); }
         legacy.len()
     } else {
         return false;
@@ -386,7 +386,7 @@ pub fn provided_key_allowed(value: &[u8]) -> bool {
         let byte = value[index];
         if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(!provided_key_byte(value@[index as int]));
                 assert(!(forall|i: int| offset <= i < value@.len()
                     ==> provided_key_byte(#[trigger] value@[i])));

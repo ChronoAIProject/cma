@@ -97,7 +97,7 @@ pub fn append_permission_grants(granted: &mut Vec<Capability>, name: &str) {
     let selected = grants_for_permission(name);
     granted.extend_from_slice(selected);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(granted@ =~= old(granted)@ + selected@);
         assert(granted@.take(old(granted)@.len() as int) =~= old(granted)@);
         assert(granted@.skip(old(granted)@.len() as int) =~= selected@);

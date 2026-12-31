@@ -154,7 +154,7 @@ pub fn decode_prefill_bytes(input: &[u8]) -> Option<Vec<u8>> {
     let mut output = Vec::with_capacity(input.len());
     let mut offset = 0;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(input@.skip(0) =~= input@);
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -166,13 +166,13 @@ pub fn decode_prefill_bytes(input: &[u8]) -> Option<Vec<u8>> {
     while offset < input.len() {
         let unit = decode_prefill_unit(input, offset);
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(input@.skip(offset as int).len() > 0);
             reveal_with_fuel(decoded_prefill, 2);
         }
         let (byte, consumed) = unit?;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let remaining = input@.skip(offset as int);
             let tail = input@.skip(offset as int + consumed as int);
             assert(remaining.skip(consumed as int) =~= tail);
@@ -189,7 +189,7 @@ pub fn decode_prefill_bytes(input: &[u8]) -> Option<Vec<u8>> {
         offset += consumed;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(input@.skip(offset as int).len() == 0);
         reveal_with_fuel(decoded_prefill, 2);
         assert(output@ + seq![] =~= output@);

@@ -34,7 +34,7 @@ impl JwtClaims {
     pub fn permits_ambient(&self) -> bool {
         let restricted = self.restricted;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(((restricted & 255u32) == 0) == (restricted % 256u32 == 0)) by(bit_vector);
         }
         !matches!(self.token_type, TokenType::RestrictedAmbient) && (restricted & AMBIENT_MASK) == 0
@@ -45,7 +45,7 @@ impl JwtClaims {
     pub fn permits_personal(&self) -> bool {
         let restricted = self.restricted;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(((restricted & 2047u32) == 0) == (restricted % 2048u32 == 0)) by(bit_vector);
         }
         !matches!(self.token_type, TokenType::RestrictedAmbient)
@@ -57,7 +57,7 @@ impl JwtClaims {
     pub fn permits_independent_commands(&self) -> bool {
         let restricted = self.restricted;
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(((restricted & 1048575u32) == 0) == (restricted % 1048576u32 == 0)) by(bit_vector);
         }
         matches!(self.token_type, TokenType::Access) && (restricted & COMMAND_MASK) == 0
@@ -148,7 +148,7 @@ pub fn update_claim_flags(
         previous & !mask
     };
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert forall |index: u32| index < 32 implies
             #[trigger] flag_at(updated, index) == if index == bit { restricted as u32 } else { flag_at(previous, index) }
         by {
@@ -242,7 +242,7 @@ pub fn credential_parts(bytes: &[u8]) -> Option<(usize, usize)> {
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         if first.is_none() || second.is_none() {
             assert forall|a: int, b: int| !has_two_credential_dots(bytes@, a, b) by {
                 if has_two_credential_dots(bytes@, a, b) {

@@ -294,7 +294,7 @@ pub fn relay_authority_matches(
     while index < expected.len() {
         if expected[index] != observed_grants[index] {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(expected@[index as int] != observed_grants@[index as int]);
                 assert(exists|i: int| 0 <= i < expected@.len()
                     && #[trigger] expected@[i] != observed_grants@[i]);
