@@ -1,8 +1,7 @@
 --- a/src/credential_claims.rs
 +++ b/src/credential_claims.rs
-@@ -402,3 +402,3 @@
+@@ -414,3 +414,3 @@
  pub fn bearer_receipt_key_matches(retained: &[u8; 32], candidate: &[u8; 32]) -> bool {
 -    retained == candidate
--}
 +    retained[0] == candidate[0]
-+}
+ }
