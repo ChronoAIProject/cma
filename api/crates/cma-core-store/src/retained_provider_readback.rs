@@ -39,12 +39,12 @@ pub struct ReviveBatchDispatch {
     pub tombstones: Vec<RetainedDirectoryTombstone>,
 }
 
-// formal: blocked — Preserve the dispatch document shape and optional list. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
+// formal: blocked — Preserve the dispatch document shape and optional list. | BSON and Serde codecs | The codec takes no decision. | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
 pub fn encode_revive_dispatch(dispatch: &ReviveBatchDispatch) -> Result<Bson, bson::error::Error> {
     bson::serialize_to_bson(dispatch)
 }
 
-// formal: blocked — Decode the original strict dispatch shape. | BSON and Serde codecs | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
+// formal: blocked — Decode the original strict dispatch shape. | BSON and Serde codecs | The codec takes no decision. | retained_provider_readback::retained_revive_dispatch_preserves_the_bson_record
 pub fn decode_revive_dispatch(value: &Bson) -> Result<ReviveBatchDispatch, bson::error::Error> {
     bson::deserialize_from_bson(value.clone())
 }
@@ -58,7 +58,7 @@ pub struct ReviveCredentialRenewal {
 }
 
 impl ReviveCredentialRenewal {
-    // formal: blocked — Read the optional BSON renewal and compare its generation before calculating scope. | BSON and Sandbox aggregates | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Read the optional BSON renewal and compare its generation before calculating scope. | BSON and Sandbox aggregates | Decided by retained_provider_readback::rules::revive_credential_generation_matches and rules::retained_text. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
     pub fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, SandboxStoreError> {
         let Some(value) = row
             .get("op_revive_credential_renewal")
@@ -91,7 +91,7 @@ impl ReviveCredentialRenewal {
         })
     }
 
-    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Encode the existing domain scope tuple. | Profile serializer and Sandbox aggregates | The profile digest takes no decision. | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
     fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, SandboxStoreError> {
         let credential = &sandbox.credential;
         layer2_core::profiles::content_digest(&(
@@ -199,7 +199,7 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
 }
 
 /// Read the exact retained row with the caller's phase and deadline guards.
-// formal: blocked — Apply the original ordered BSON conjunction and majority read concern. | BSON and MongoDB driver | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
+// formal: blocked — Apply the original ordered BSON conjunction and majority read concern. | BSON and MongoDB driver | The caller supplies every guard. Its row is judged by retained_provider_readback::rules::retained_provider_counters_match. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 pub async fn read_provider_row(
     sandboxes: &Collection<Document>,
     phase: Document,
@@ -212,13 +212,13 @@ pub async fn read_provider_row(
         .await
 }
 
-// formal: blocked — Encode the original ordered BSON terms. | BSON | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
+// formal: blocked — Encode the original ordered BSON terms. | BSON | The caller supplies every guard. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 pub fn provider_filter(phase: Document, evidence: Document, deadline: Document) -> Document {
     doc! {"$and": [phase, evidence, deadline]}
 }
 
 /// Legacy absence is distinct from a present BSON null or a wrong BSON type.
-// formal: blocked — Observe each BSON field once and pass its signed value or shape to the verified rule. | BSON | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
+// formal: blocked — Observe each BSON field once and pass its signed value or shape to the verified rule. | BSON | Decided by retained_provider_readback::rules::retained_provider_counters_match. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 pub fn provider_row_matches(
     row: &Document,
     expected_attempt: u32,
@@ -232,7 +232,7 @@ pub fn provider_row_matches(
     )
 }
 
-// formal: blocked — Observe the driver BSON variant and preserve its full signed value. | BSON | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
+// formal: blocked — Observe the driver BSON variant and preserve its full signed value. | BSON | The observed variant is judged by retained_provider_readback::rules::retained_provider_counters_match. | retained_provider_readback::retained_provider_readback_keeps_original_counter_shape
 fn read_counter(value: Option<&Bson>) -> StoredCounter {
     match value {
         None => StoredCounter::Missing,
@@ -249,7 +249,7 @@ pub fn provider_image_matches(row: &Document, expected: &str) -> bool {
 }
 
 /// Read the retained source only when the original image is verified.
-// formal: blocked — Qualify the decoded runtime binding with the original BSON image rule. | Sandbox and BSON | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
+// formal: blocked — Qualify the decoded runtime binding with the original BSON image rule. | Sandbox and BSON | Decided by rules::retained_text. | retained_provider_readback::retained_runtime_image_is_an_exact_bson_string
 pub fn verified_revive_source<'a>(
     sandbox: &'a Sandbox,
     row: &Document,
@@ -294,7 +294,7 @@ pub fn check_pause_provider_source<'a>(
 }
 
 /// Check the retained provider source after reading the exact admitted operation.
-// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
+// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
 pub fn check_revive_provider_source(
     sandbox: &Sandbox,
     row: &Document,
@@ -351,7 +351,7 @@ pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
 }
 
 /// Check decoded and proposed permits with the same retained identity rule.
-// formal: blocked — Observe the existing runtime permit values for the verifier-visible check. | Runtime permit representation | retained_provider_readback::retained_forward_permit_binds_provider_authority
+// formal: blocked — Observe the existing runtime permit values for the verifier-visible check. | Runtime permit representation | Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::retained_forward_permit_binds_provider_authority
 pub fn check_provider_permit(
     permit: &RuntimeTransitionPermit,
     expected: &ExpectedProviderPermit<'_>,
@@ -371,7 +371,7 @@ pub fn check_provider_permit(
 }
 
 /// Decode the forward permit and qualify it for the original provider effect.
-// formal: blocked — Preserve BSON shape and typed decode errors before the verified identity check. | BSON | retained_provider_readback::retained_forward_permit_binds_provider_authority
+// formal: blocked — Preserve BSON shape and typed decode errors before the verified identity check. | BSON | Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::retained_forward_permit_binds_provider_authority
 pub fn read_forward_provider_permit(
     row: &Document,
     expected: &ExpectedProviderPermit<'_>,

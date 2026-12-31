@@ -30,7 +30,7 @@ use mongodb::{
 pub const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
 pub use super::terminal_custody::PREPARED_CLAIM_CLEANUP;
 
-// formal: core — Encode the ordered terminal equality terms. | BSON Document | create_rollback::terminal_custody::create_terminal_predicate
+// formal: core — Encode the ordered terminal equality terms. | BSON Document | The rule supplies every term and its order. | create_rollback::terminal_custody::create_terminal_predicate
 pub fn predicate(mut replay: Document) -> Document {
     // The receipt digest does not prove the current rollback status and phase.
     let plan = create_terminal_predicate();
@@ -44,7 +44,7 @@ pub fn predicate(mut replay: Document) -> Document {
     replay
 }
 
-// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | create_rollback::terminal_custody::create_status_projection
+// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | The rule selects the refusal or the decoded status. | create_rollback::terminal_custody::create_status_projection
 pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox status".into());
     let top_level = row.get_str("status").ok();
