@@ -1,6 +1,7 @@
 //! Validate initialization evidence against the current attempt and Workspace.
 
 pub mod attempt;
+pub mod parent;
 pub mod publication;
 pub mod renewal;
 pub mod target;

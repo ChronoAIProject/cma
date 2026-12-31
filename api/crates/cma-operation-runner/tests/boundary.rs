@@ -302,6 +302,7 @@ mod record_cases;
 
 mod receiver_maintenance;
 mod removal_receipt;
+mod workspace_parent;
 mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;

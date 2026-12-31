@@ -16,6 +16,9 @@ use layer2_core::sandbox::{
 use layer2_core::{rfc3339_at, WorkspaceId};
 use layer3_adapter::{RuntimeHandle, SandboxAdapter, WorkspaceSource as RuntimeWorkspaceSource};
 
+use cma_operation_runner::workspace::parent::{
+    workspace_parent_witness, WorkspaceParentComparison, WorkspaceParentWitness, WorkspaceRuntimeWitness,
+};
 use cma_sandbox_ops::workspace_worker::authority::same_parent_operation;
 
 use self::support::{claimed_fence, failure, WorkerFailure};
@@ -43,6 +46,33 @@ pub(crate) struct WorkspaceWorkerDependencies {
 }
 
 pub(crate) use config::WorkspaceWorkerConfig;
+
+// formal: no decision — Borrow the legacy parent fields for the Runner's snapshot rule.
+fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
+    WorkspaceParentWitness {
+        sandbox_id: parent.id.as_str(),
+        owner: parent.owner.as_str(),
+        status: parent.status,
+        runtime: parent.runtime.as_ref().map(|runtime| WorkspaceRuntimeWitness {
+            boot_id: runtime.boot_id.as_deref(),
+            runtime_id: &runtime.runtime_id,
+            runtime_version: &runtime.runtime_version,
+            provision_generation: runtime.provision_generation,
+            bound_at: &runtime.bound_at,
+        }),
+        credential_generation: parent.credential.key_generation,
+        runtime_high_water: parent.lifecycle.runtime_generation_high_water,
+    }
+}
+
+// formal: core — Use workspace_parent_witness before the retained numbered-operation comparison. | parent_witness_checks_every_runtime_field
+fn parent_authority_changed(original: &Sandbox, current: &Sandbox) -> bool {
+    match workspace_parent_witness(parent_witness(original), parent_witness(current)) {
+        WorkspaceParentComparison::Unrelated => false,
+        WorkspaceParentComparison::Changed => true,
+        WorkspaceParentComparison::CheckOperation => !same_parent_operation(original, current),
+    }
+}
 
 pub(crate) struct WorkspaceWorker {
     dependencies: WorkspaceWorkerDependencies,
@@ -171,16 +201,7 @@ impl WorkspaceWorker {
         if authorities
             .iter()
             .filter_map(|authority| authority.parent())
-            .any(|original| {
-                original.id == sandbox.id
-                    && (original.owner != sandbox.owner
-                        || original.status != sandbox.status
-                        || original.runtime != sandbox.runtime
-                        || original.credential.key_generation != sandbox.credential.key_generation
-                        || original.lifecycle.runtime_generation_high_water
-                            != sandbox.lifecycle.runtime_generation_high_water
-                        || !same_parent_operation(original, &sandbox))
-            })
+            .any(|original| parent_authority_changed(original, &sandbox))
         {
             return Err(WorkerFailure::retryable(
                 "Workspace parent runtime authority changed",
