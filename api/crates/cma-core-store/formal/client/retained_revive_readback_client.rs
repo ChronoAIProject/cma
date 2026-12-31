@@ -2,17 +2,24 @@ use cma_core_store::retained_provider_readback::revive_readback_rules::{
     compared_lease, retained_custody, retained_read_guard, retained_target, stored_target_matches,
     RetainedCustody, RetainedReadGuard, RetainedTarget,
 };
-use cma_operation_runner::fenced_timeout::QuiescenceTarget;
+use cma_operation_runner::fenced_timeout::{OperationResource, QuiescenceTarget};
 use cma_sandbox_domain::lease::{lease_renews_rule, ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
 
 verus! {
-    pub fn only_the_named_operation_is_read(is_sandbox: bool, same_kind: bool) {
-        let executing = retained_read_guard(is_sandbox, same_kind, OpExecPhase::Executing);
-        let rollback = retained_read_guard(true, true, OpExecPhase::FencingRollback);
-        let live = retained_read_guard(true, true, OpExecPhase::Executing);
-        assert((is_sandbox && same_kind || executing is Refused) && rollback is PhaseOnly && live is BeforeDeadline); // checks retained_read_guard_rule with retained_revive_readback_client::only_the_named_operation_is_read in retained_revive_readback::the_read_guard_requires_the_named_operation
+    pub fn only_the_named_operation_is_read(
+        resource: &OperationResource, observed: MajorOpKind, requested: MajorOpKind, phase: OpExecPhase,
+    ) {
+        let actual = retained_read_guard(resource, observed, requested, phase);
+        let sandbox = OperationResource::Sandbox;
+        let live = retained_read_guard(&sandbox, MajorOpKind::PauseSandbox, MajorOpKind::PauseSandbox, OpExecPhase::Executing);
+        let rollback = retained_read_guard(&sandbox, MajorOpKind::ReviveSandbox, MajorOpKind::ReviveSandbox, OpExecPhase::FencingRollback);
+        let wrong_kind = retained_read_guard(&sandbox, MajorOpKind::PauseSandbox, MajorOpKind::ReviveSandbox, OpExecPhase::Executing);
+        let agent = OperationResource::Agent("agent-a".to_owned());
+        let wrong_resource = retained_read_guard(&agent, MajorOpKind::PauseSandbox, MajorOpKind::PauseSandbox, OpExecPhase::Executing);
+        let ghost expected = resource is Sandbox && observed as u8 == requested as u8;
+        assert((actual is Refused) == !expected && (actual is BeforeDeadline) == (expected && phase is Executing) && (actual is PhaseOnly) == (expected && phase is FencingRollback) && live is BeforeDeadline && rollback is PhaseOnly && wrong_kind is Refused && wrong_resource is Refused); // checks retained_read_guard_rule with retained_revive_readback_client::only_the_named_operation_is_read in retained_revive_readback::the_read_guard_requires_the_named_operation
     }
 
     pub open spec fn target_routes(

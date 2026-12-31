@@ -43,7 +43,9 @@ verus! {
         assert(executing && !fenced); // checks dispatch_open_rule with retained_transition_permit_client::only_an_executing_operation_can_still_dispatch in retained_revive_readback::only_an_executing_operation_can_still_dispatch
     }
 
-    pub fn a_stored_forward_permit_never_changes() {
+    pub fn a_stored_forward_permit_never_changes(current: u64, proposed: u64) {
+        let compared = stored_permit_use(PermitPurpose::ReviveRollback, Some(current), Some(proposed),
+            |current: u64, next: u64| -> (same: bool) ensures same == (current == next), { current == next });
         let first = stored_permit_use(PermitPurpose::Forward, None, Some(7u64),
             |current: u64, next: u64| -> (same: bool) ensures same == (current == next), { current == next });
         let none = stored_permit_use(PermitPurpose::Forward, None::<u64>, None,
@@ -56,6 +58,6 @@ verus! {
             |current: u64, next: u64| -> (same: bool) requires false, { true });
         let newer = stored_permit_use(PermitPurpose::ReviveRollback, Some(7u64), Some(8u64),
             |current: u64, next: u64| -> (same: bool) ensures same == (current == next), { current == next });
-        assert(first is Reserve && none is Replay && forward is Replay && same is Replay && read is Replay && newer is Replace); // checks stored_permit_use_rule with retained_transition_permit_client::a_stored_forward_permit_never_changes in retained_revive_readback::a_stored_forward_permit_never_changes
+        assert((compared is Replay) == (current == proposed) && (compared is Replace) == (current != proposed) && first is Reserve && none is Replay && forward is Replay && same is Replay && read is Replay && newer is Replace); // checks stored_permit_use_rule with retained_transition_permit_client::a_stored_forward_permit_never_changes in retained_revive_readback::a_stored_forward_permit_never_changes
     }
 }

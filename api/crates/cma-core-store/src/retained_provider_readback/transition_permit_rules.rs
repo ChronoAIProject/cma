@@ -120,7 +120,8 @@ pub enum StoredPermitUse {
 /// Rule — The first proposal is reserved. A stored forward permit never changes, and only a rollback can replace its own permit with a different one.
 #[cfg_attr(verus_keep_ghost, verus_spec(choice =>
     requires (stored, proposed) matches (Some(current), Some(next))
-        ==> (purpose is ReviveRollback ==> same.requires((current, next))),
+        ==> (purpose is ReviveRollback ==> (same.requires((current, next))
+            && retained_comparison_single_answer(same, (current, next)))),
     ensures stored_permit_use_rule(purpose, stored, proposed, same, choice)
 ))]
 pub fn stored_permit_use<T>(

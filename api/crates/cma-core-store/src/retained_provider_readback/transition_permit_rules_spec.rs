@@ -1,3 +1,5 @@
+use super::rules::retained_comparison_single_answer;
+
 verus! {
 
 pub open spec fn permit_route_is(

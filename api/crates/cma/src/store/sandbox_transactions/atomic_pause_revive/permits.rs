@@ -298,4 +298,3 @@ fn read_forward_permit(
         },
     )
 }
-

@@ -1,5 +1,7 @@
 use cma_kit_mongo::transactions::CommitResolution;
-use cma_operation_runner::fenced_timeout::{Confirmed, ProviderObjectVersion, QuiescenceTarget};
+use cma_operation_runner::fenced_timeout::{
+    Confirmed, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+};
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
 
@@ -87,7 +89,9 @@ fn a_row_needs_its_target_and_a_renewed_lease() {
         &requested,
         same
     ));
-    assert!(!stored_target_matches(None, &requested, same));
+    assert!(!stored_target_matches(None, &requested, |_, _| {
+        panic!("an unreadable target has nothing to compare")
+    }));
     assert!(!stored_target_matches(
         Some(&allocation_target()),
         &requested,
@@ -152,22 +156,30 @@ fn the_read_guard_requires_the_named_operation() {
         retained_read_guard, RetainedReadGuard,
     };
 
+    let sandbox = OperationResource::Sandbox;
+    let pause = MajorOpKind::PauseSandbox;
+    let revive = MajorOpKind::ReviveSandbox;
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        for resource in [
+            OperationResource::Agent("agent-a".into()),
+            OperationResource::Workspace("workspace-a".into()),
+        ] {
+            assert!(matches!(
+                retained_read_guard(&resource, pause, pause, phase),
+                RetainedReadGuard::Refused
+            ));
+        }
         assert!(matches!(
-            retained_read_guard(false, true, phase),
-            RetainedReadGuard::Refused
-        ));
-        assert!(matches!(
-            retained_read_guard(true, false, phase),
+            retained_read_guard(&sandbox, pause, revive, phase),
             RetainedReadGuard::Refused
         ));
     }
     assert!(matches!(
-        retained_read_guard(true, true, OpExecPhase::Executing),
+        retained_read_guard(&sandbox, pause, pause, OpExecPhase::Executing),
         RetainedReadGuard::BeforeDeadline
     ));
     assert!(matches!(
-        retained_read_guard(true, true, OpExecPhase::FencingRollback),
+        retained_read_guard(&sandbox, revive, revive, OpExecPhase::FencingRollback),
         RetainedReadGuard::PhaseOnly
     ));
 }

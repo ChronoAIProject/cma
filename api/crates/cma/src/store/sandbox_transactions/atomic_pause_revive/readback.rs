@@ -79,12 +79,13 @@ impl MongoSandboxStore {
         status: SandboxStatus,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
         use crate::store::work_schema::sandbox_phase_filter;
 
         let guard = retained_read_guard(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.lease.op_kind == kind,
+            &ctx.resource,
+            ctx.lease.op_kind,
+            kind,
             ctx.lease.phase,
         );
         if matches!(guard, RetainedReadGuard::Refused) {

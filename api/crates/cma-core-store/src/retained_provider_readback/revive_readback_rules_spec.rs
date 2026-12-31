@@ -1,14 +1,16 @@
+use super::rules::retained_comparison_single_answer;
 use cma_sandbox_domain::lease::lease_renews_rule;
 
 verus! {
 
 pub open spec fn retained_read_guard_rule(
-    is_sandbox: bool, same_kind: bool, phase: OpExecPhase, guard: RetainedReadGuard,
+    resource: &OperationResource, observed: MajorOpKind, requested: MajorOpKind,
+    phase: OpExecPhase, guard: RetainedReadGuard,
 ) -> bool {
     match guard {
-        RetainedReadGuard::Refused => !(is_sandbox && same_kind),
-        RetainedReadGuard::BeforeDeadline => is_sandbox && same_kind && phase is Executing,
-        RetainedReadGuard::PhaseOnly => is_sandbox && same_kind && phase is FencingRollback,
+        RetainedReadGuard::Refused => !(resource is Sandbox && observed as u8 == requested as u8),
+        RetainedReadGuard::BeforeDeadline => resource is Sandbox && observed as u8 == requested as u8 && phase is Executing,
+        RetainedReadGuard::PhaseOnly => resource is Sandbox && observed as u8 == requested as u8 && phase is FencingRollback,
     }
 }
 
