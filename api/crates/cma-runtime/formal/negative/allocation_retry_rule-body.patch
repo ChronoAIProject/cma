@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -104,3 +104,3 @@
+ pub fn allocation_retry(code: Option<i32>, exists: i32) -> bool {
+-    match code { Some(value) => value == exists, None => false }
++    match code { Some(value) => value != exists, None => false }
+ }

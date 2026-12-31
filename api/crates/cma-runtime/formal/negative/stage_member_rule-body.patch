@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -56,3 +56,3 @@
+ pub fn stage_member(name: &str) -> bool {
+-    name == "new" || name == "previous"
++    name == "new" && name == "previous"
+ }

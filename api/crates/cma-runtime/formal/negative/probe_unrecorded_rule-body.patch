@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -38,3 +38,3 @@
+ pub fn probe_unrecorded(attempts: u32) -> bool {
+-    attempts != 0
++    attempts == 0
+ }

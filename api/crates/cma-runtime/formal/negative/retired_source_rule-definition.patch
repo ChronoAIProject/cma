@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn retired_source_rule(active: bool, held: Option<()>, isolated: bool, reclaim: bool, result: bool) -> bool {
+-    result <==> (!active && (held is Some || (isolated && reclaim)))
++    result ==> (!active && (held is Some || (isolated && reclaim)))
+ }

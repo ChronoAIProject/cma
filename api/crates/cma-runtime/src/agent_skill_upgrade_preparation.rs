@@ -14,6 +14,7 @@ use cma_runtime::skill_preparation::{
 use cma_runtime::skill_custody::{
     missing_entry, recorded_inode, same_device, stage_record, vacant_directory, volume_directory,
 };
+use cma_runtime::skill_recovery::allocation_retry;
 use cma_runtime_wire::agent_skill_install::{
     AgentSkillInstallRequest, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
 };
@@ -119,6 +120,7 @@ pub(crate) struct Stage {
 }
 
 impl StageIdentity {
+    // formal: core — Record only an inode on the validated Home volume. | skill_custody::volume_directory
     fn from_directory(home: &Path, directory: &File, attempt: usize) -> Result<Self> {
         let DirectoryIdentity(device, inode) = DirectoryIdentity::on_volume(home, directory)?;
         Ok(Self {
@@ -158,6 +160,7 @@ impl DirectoryIdentity {
         Ok(recorded_inode(self.1, Self::on_volume(root, directory)?.1))
     }
 
+    // formal: no decision — Copy the device and inode of the held file.
     pub(crate) fn from_file(file: &File) -> Result<Self> {
         let metadata = file.metadata().map_err(io_error)?;
         Ok(Self(metadata.dev(), metadata.ino()))
@@ -289,7 +292,7 @@ impl Stage {
         // SAFETY: the name is one component below the held private directory.
         if unsafe { libc::mkdirat(private.as_raw_fd(), pending_cstr.as_ptr(), 0o700) } != 0 {
             let error = std_io::Error::last_os_error();
-            if error.kind() != std_io::ErrorKind::AlreadyExists {
+            if !allocation_retry(error.raw_os_error(), libc::EEXIST) {
                 return Err(io_error(error));
             }
         }
@@ -363,12 +366,14 @@ impl Stage {
         Ok(dir)
     }
 
+    // formal: core — Require both the held parent and the recorded stage inode. | skill_custody::recorded_inode
     pub(crate) fn require_current(&self) -> Result<()> {
         let parent = tree::directory(self.path.parent().expect("skill stage parent"))?;
         self.require_parent(&parent)?;
         self.open().map(drop)
     }
 
+    // formal: core — Require the same held parent directory before publication. | skill_custody::held_directory
     pub(crate) fn require_parent(&self, parent: &File) -> Result<()> {
         tree::require_directory(parent, &self.parent).map_err(|_| stage_changed())
     }

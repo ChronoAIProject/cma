@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -10,3 +10,3 @@
+     match record {
+-        Err(_) => result is Conflict,
++        Err(_) => true,
+         Ok(None) => (result is Unrecorded <==> receipt is None) && (result is Conflict <==> receipt is Some),

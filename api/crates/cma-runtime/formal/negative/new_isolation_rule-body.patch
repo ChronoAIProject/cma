@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -68,3 +68,3 @@
+ pub fn new_isolation(record: Option<()>, staged: Option<()>) -> bool {
+-    record.is_none() && staged.is_some()
++    record.is_none() || staged.is_some()
+ }

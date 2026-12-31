@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn allocation_retry_rule(code: Option<i32>, exists: i32, result: bool) -> bool {
+-    result <==> (code is Some && code->Some_0 == exists)
++    result ==> (code is Some && code->Some_0 == exists)
+ }

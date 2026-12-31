@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -86,3 +86,3 @@
+ pub fn settled_empty(entries: Option<usize>) -> bool {
+-    match entries { Some(count) => count == 0, None => false }
++    match entries { Some(count) => count != 0, None => false }
+ }

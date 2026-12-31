@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -44,3 +44,3 @@
+ pub fn reclaim_permitted(retain_previous: bool, entries: Option<usize>) -> bool {
+-    !retain_previous && entries.is_some()
++    !retain_previous || entries.is_some()
+ }

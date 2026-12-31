@@ -10,6 +10,7 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use cma_runtime::skill_custody::{allocation_name, missing_entry, state_volume, vacant_directory};
+use cma_runtime::skill_recovery::{allocation_retry, extraction_queued, settled_empty};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -45,6 +46,7 @@ impl Stage {
             .with_file_name(format!("{}.json", self.cleanup_name(entry)))
     }
 
+    // formal: core — Publish the identity read on the selected entry volume. | skill_custody::volume_directory
     pub(in crate::agent_skill_upgrade) fn remember_entry(
         &self,
         entry: &str,
@@ -130,7 +132,7 @@ impl Stage {
         // The intent names an absent entry in the retained private parent.
         if unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) } != 0 {
             let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::AlreadyExists {
+            if !allocation_retry(error.raw_os_error(), libc::EEXIST) {
                 return Err(io_error(error));
             }
         }
@@ -144,6 +146,7 @@ impl Stage {
         Ok(directory)
     }
 
+    // formal: core — Recover a held identity or record only a vacant new directory before releasing the allocation. | skill_custody::vacant_directory
     fn recover_allocation(&self, entry: &str, parent: &File, name: &str) -> Result<()> {
         if !self.allocation(entry, parent, name)? {
             return Ok(());
@@ -193,9 +196,9 @@ impl Stage {
             queue(name)?;
         }
         for source in [&scratch, &legacy] {
-            if isolate(state_root, &state, source, &state, &isolated, identity)?
-                && !queue(&isolated)?
-            {
+            let moved = isolate(state_root, &state, source, &state, &isolated, identity)?;
+            let queued = if moved { Some(queue(&isolated)?) } else { None };
+            if !extraction_queued(moved, queued) {
                 return Err(blocked());
             }
         }
@@ -342,9 +345,12 @@ impl Stage {
     pub(in crate::agent_skill_upgrade) fn clean_empty(&self, evidence: &Path) -> Result<()> {
         let cleanup = self.cleanup_name("settled");
         let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        if self.open().is_ok_and(|directory| {
-            fd::names(&directory).is_ok_and(|entries| vacant_directory(entries.len()))
-        }) {
+        let entries = self
+            .open()
+            .ok()
+            .and_then(|directory| fd::names(&directory).ok())
+            .map(|entries| entries.len());
+        if settled_empty(entries) {
             let _ = isolate(
                 &self.home,
                 &self.parent,

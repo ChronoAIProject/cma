@@ -706,6 +706,32 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate interrupted Skill stage custody, recovery, isolation and retirement."
+items = [
+    "skill_recovery",
+    "skill_recovery::Recovery",
+    "skill_recovery::Recovery::Unrecorded",
+    "skill_recovery::Recovery::Recorded",
+    "skill_recovery::Recovery::Current",
+    "skill_recovery::Recovery::Conflict",
+    "skill_recovery::legacy_search",
+    "skill_recovery::predecessor_origin",
+    "skill_recovery::probe_unrecorded",
+    "skill_recovery::reclaim_permitted",
+    "skill_recovery::stage_width",
+    "skill_recovery::stage_member",
+    "skill_recovery::resume_isolation",
+    "skill_recovery::new_isolation",
+    "skill_recovery::isolation_commit",
+    "skill_recovery::retired_source",
+    "skill_recovery::settled_empty",
+    "skill_recovery::extraction_queued",
+    "skill_recovery::unlinked",
+    "skill_recovery::allocation_retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

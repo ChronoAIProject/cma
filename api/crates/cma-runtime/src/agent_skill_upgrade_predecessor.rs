@@ -9,9 +9,14 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_custody::missing_entry;
 use cma_runtime::skill_preparation::{
-    isolation_binding, isolation_retired, legacy_evidence, proof_digest, proof_file, proof_request,
-    published_tree, recoverable_attempt, tree_evidence,
+    isolation_binding, proof_digest, proof_file, proof_request, published_tree, recoverable_attempt,
+    tree_evidence,
+};
+use cma_runtime::skill_recovery::{
+    isolation_commit, legacy_search, new_isolation, predecessor_origin, probe_unrecorded,
+    reclaim_permitted, resume_isolation, retired_source, stage_member, stage_width, Recovery,
 };
 use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
@@ -69,29 +74,35 @@ pub(super) async fn recover(
     let (stage, proof_path) = paths;
     let (proof, receipt) = evidence;
     let reservation = Stage::evidence(config, request);
-    if Stage::has_preparation(&reservation)? || present(&reservation.with_extension("publication"))?
-    {
+    let prepared = Stage::has_preparation(&reservation)?;
+    let publication = if prepared {
+        None
+    } else {
+        Some(present(&reservation.with_extension("publication"))?)
+    };
+    if !legacy_search(prepared, publication) {
         return Ok(false);
     }
     let isolation = proof_path.with_extension("interrupted-stage");
-    let proof = match proof {
-        Ok(None) if receipt.is_none() => None,
-        Ok(Some(proof))
-            if legacy_evidence(
-                proof.candidate_directory.is_some(),
-                proof.previous_directory.is_some(),
-                proof.comparison_directory.is_some(),
-                proof.comparison_tree.is_some(),
-            ) =>
-        {
-            Some(proof)
-        }
-        Ok(Some(_)) => return Ok(false),
-        _ => return Err(recovery_conflict()),
+    let observed_proof = proof.as_ref().map_err(|_| ()).map(|record| {
+        record.as_ref().map(|record| {
+            (
+                record.candidate_directory.is_some(),
+                record.previous_directory.is_some(),
+                record.comparison_directory.is_some(),
+                record.comparison_tree.is_some(),
+            )
+        })
+    });
+    let proof = match predecessor_origin(observed_proof, receipt.map(|_| ())) {
+        Recovery::Unrecorded => None,
+        Recovery::Recorded => proof.as_ref().map_err(|_| recovery_conflict())?.as_ref(),
+        Recovery::Current => return Ok(false),
+        Recovery::Conflict => return Err(recovery_conflict()),
     };
     let (count, interrupted) =
         preparation::used(proof_path, request).map_err(|_| recovery_conflict())?;
-    if proof.is_none() && !present(&isolation)? && (count == 0 || !present(stage)?) {
+    if proof.is_none() && !present(&isolation)? && (!probe_unrecorded(count) || !present(stage)?) {
         return Ok(false);
     }
     if !recoverable_attempt(count, interrupted.is_some()) {
@@ -115,12 +126,13 @@ pub(super) async fn recover(
         };
         if let Some(directory) = &displaced {
             let staged_receipt = tree::read_receipt(directory).map_err(|_| recovery_conflict())?;
-            if staged_receipt
-                .as_ref()
-                .is_some_and(|staged| Some(staged) != previous)
-            {
-                // This includes the matching receipt still under the staging name.
-                return Err(recovery_conflict());
+            if let Some(staged_receipt) = staged_receipt.as_ref() {
+                if !previous
+                    .is_some_and(|previous| tree::matches_receipt(Some(staged_receipt), previous))
+                {
+                    // This includes the matching receipt still under the staging name.
+                    return Err(recovery_conflict());
+                }
             }
         }
         let installed_matches = digest_matches(installed, Some(receipt), &proof.new_tree);
@@ -241,23 +253,27 @@ fn present(path: &Path) -> Result<bool> {
     }
 }
 
+// formal: core — Only the checked missing-entry code makes a failed stat absent. | skill_custody::missing_entry
 fn child_present(parent: &File, name: &str) -> Result<bool> {
     match fd::stat(parent, name) {
         Ok(_) => Ok(true),
-        Err(error) if error.code == "file_not_found" => Ok(false),
+        Err(error) if missing_entry(&error.code) => Ok(false),
         Err(error) => Err(error),
     }
 }
 
+// formal: core — Check the exact recovered tree names and compare the two reopened trees before reclaiming. | skill_recovery::stage_member
 fn reclaimable_stage(stage: &File, receipt: &AgentSkillInstallReceipt, proof: &Proof) -> bool {
     // Where the original contains extras, the old proof does not hash the
     // comparison archive independently. Keep that staging tree intact.
-    !proof.retain_previous
-        && fd::names(stage).is_ok_and(|entries| {
-            entries.len() == 2
-                && entries
-                    .iter()
-                    .all(|entry| matches!(entry.as_str(), "new" | "previous"))
+    let entries = if proof.retain_previous {
+        None
+    } else {
+        fd::names(stage).ok()
+    };
+    reclaim_permitted(proof.retain_previous, entries.as_ref().map(Vec::len))
+        && entries.is_some_and(|entries| {
+            stage_width(entries.len()) && entries.iter().all(|entry| stage_member(entry))
         })
         && tree::child_directory(stage, "new")
             .is_ok_and(|candidate| digest_matches(&candidate, Some(receipt), &proof.new_tree))
@@ -288,14 +304,18 @@ fn retire_stage(
     let parent = tree::directory(path).map_err(|_| recovery_conflict())?;
     let saved = read_isolation_record(isolation)?;
     let prefix = format!("{request}-interrupted");
+    let stage_observation = staged.map(|_| ());
+    let create = new_isolation(saved.as_ref().map(|_| ()), stage_observation);
     let mut saved = match (saved, staged) {
-        (Some(saved), None) => saved,
-        (Some(saved), Some(staged))
-            if !saved.isolated && saved.identity.matches(&config.home, staged)? =>
-        {
+        (Some(saved), stage) if resume_isolation(saved.isolated, stage_observation) => {
+            if let Some(stage) = stage {
+                if !saved.identity.matches(&config.home, stage)? {
+                    return Err(recovery_conflict());
+                }
+            }
             saved
         }
-        (None, Some(staged)) => {
+        (None, Some(staged)) if create => {
             let saved = StageIsolation {
                 identity: DirectoryIdentity::on_volume(&config.home, staged)?,
                 name: vacant_isolation_name(&parent, &prefix)?,
@@ -349,14 +369,17 @@ fn retire_stage(
         .then(|| tree::child_directory(&parent, &saved.name))
         .transpose()
         .map_err(|_| recovery_conflict())?;
-    if child_present(&parent, request)? {
+    let active = child_present(&parent, request)?;
+    let held = isolated.as_ref().map(|_| ());
+    if !retired_source(active, held, saved.isolated, saved.reclaim) {
         return Err(recovery_conflict());
     }
+    let commit = isolation_commit(saved.isolated, held);
     if let Some(isolated) = isolated {
         if !saved.identity.matches(&config.home, &isolated)? {
             return Err(recovery_conflict());
         }
-        if !saved.isolated {
+        if commit {
             parent.sync_all().map_err(io)?;
             saved.isolated = true;
             save_isolation_record(isolation, &saved)?;
@@ -367,8 +390,6 @@ fn retire_stage(
             save_isolation_record(isolation, &saved)?;
             queue_tree(&config.home, path, &parent, &saved.name, &isolated, request)?;
         }
-    } else if !isolation_retired(saved.isolated, saved.reclaim) {
-        return Err(recovery_conflict());
     }
     Ok(())
 }
@@ -389,6 +410,7 @@ fn save_isolation_record(path: &Path, record: &StageIsolation) -> Result<()> {
     )
 }
 
+// formal: core — Read one bounded record and treat only the missing-entry code as absent. | skill_custody::missing_entry
 fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
     let state = tree::directory(path.parent().expect("skill upgrade evidence parent"))?;
     let name = path
@@ -399,7 +421,7 @@ fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|_| recovery_conflict()),
-        Err(error) if error.code == "file_not_found" => Ok(None),
+        Err(error) if missing_entry(&error.code) => Ok(None),
         Err(error) => Err(error),
     }
 }

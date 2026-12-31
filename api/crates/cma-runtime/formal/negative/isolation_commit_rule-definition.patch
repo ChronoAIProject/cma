@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn isolation_commit_rule(isolated: bool, held: Option<()>, result: bool) -> bool {
+-    result <==> (!isolated && held is Some)
++    result ==> (!isolated && held is Some)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn stage_width_rule(entries: usize, result: bool) -> bool {
+-    result <==> (1 < entries < 3)
++    result ==> (1 < entries < 3)
+ }

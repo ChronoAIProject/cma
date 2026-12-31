@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -98,3 +98,3 @@
+ pub fn unlinked(status: i32) -> bool {
+-    status == 0
++    status <= 0
+ }

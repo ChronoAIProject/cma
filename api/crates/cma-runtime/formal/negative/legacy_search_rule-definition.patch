@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn legacy_search_rule(prepared: bool, publication: Option<bool>, result: bool) -> bool {
+-    result <==> (!prepared && publication is Some && !publication->Some_0)
++    result ==> (!prepared && publication is Some && !publication->Some_0)
+ }

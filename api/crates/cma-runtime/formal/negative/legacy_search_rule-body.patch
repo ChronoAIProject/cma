@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -20,3 +20,3 @@
+ pub fn legacy_search(prepared: bool, publication: Option<bool>) -> bool {
+-    !prepared && matches!(publication, Some(false))
++    !prepared || matches!(publication, Some(false))
+ }

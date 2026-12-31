@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -62,3 +62,3 @@
+ pub fn resume_isolation(isolated: bool, staged: Option<()>) -> bool {
+-    !isolated || staged.is_none()
++    !isolated && staged.is_none()
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -80,3 +80,3 @@
+ pub fn retired_source(active: bool, held: Option<()>, isolated: bool, reclaim: bool) -> bool {
+-    !active && (held.is_some() || isolation_retired(isolated, reclaim))
++    !active && (held.is_some() || isolated || reclaim)
+ }

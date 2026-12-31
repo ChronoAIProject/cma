@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -30,3 +30,3 @@
+         Ok(Some(_)) => Recovery::Current,
+-        Ok(None) if receipt.is_none() => Recovery::Unrecorded,
++        Ok(None) if receipt.is_some() => Recovery::Unrecorded,
+         _ => Recovery::Conflict,

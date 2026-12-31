@@ -1,0 +1,7 @@
+--- a/src/skill_recovery.rs
++++ b/src/skill_recovery.rs
+@@ -50,3 +50,3 @@
+ pub fn stage_width(entries: usize) -> bool {
+-    entries == 2
++    entries <= 2
+ }

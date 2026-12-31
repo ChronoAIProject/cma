@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn probe_unrecorded_rule(attempts: u32, result: bool) -> bool {
+-    result <==> (attempts > 0)
++    result ==> (attempts > 0)
+ }

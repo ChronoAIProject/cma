@@ -1,0 +1,7 @@
+--- a/src/skill_recovery_spec.rs
++++ b/src/skill_recovery_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn extraction_queued_rule(moved: bool, queued: Option<bool>, result: bool) -> bool {
+-    result <==> (moved ==> queued is Some && queued->Some_0)
++    result ==> (moved ==> queued is Some && queued->Some_0)
+ }

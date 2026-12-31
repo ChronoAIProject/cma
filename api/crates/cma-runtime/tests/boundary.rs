@@ -1920,6 +1920,8 @@ mod permit_evidence;
 mod ledger_format_checks;
 #[path = "boundary/authority_admission.rs"]
 mod authority_admission;
+#[path = "boundary/skill_recovery.rs"]
+mod skill_recovery;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 
