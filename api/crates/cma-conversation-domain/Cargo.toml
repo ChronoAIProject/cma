@@ -62,6 +62,16 @@ items = [
     "checkpoint::finish_checkpoint_turn",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the original immutable Agent log publication identity across durable retries."
+items = [
+    "AgentLogPublicationIdentity",
+    "AgentLogPublicationIdentity::appended_at",
+    "AgentLogPublicationIdentity::fingerprint",
+    "AgentLogPublicationIdentity::key",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

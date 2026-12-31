@@ -73,3 +73,6 @@ pub fn checkpoint_turn_completion(
     };
     Some((gap_failed, answer))
 }
+
+mod agent_log_publication;
+pub use agent_log_publication::AgentLogPublicationIdentity;
