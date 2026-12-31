@@ -1,0 +1,6 @@
+--- a/src/workspace/parent.rs
++++ b/src/workspace/parent.rs
+@@ -75,3 +75,2 @@
+                 && same_generation
+-                && original.bound_at == observed.bound_at
+         }
