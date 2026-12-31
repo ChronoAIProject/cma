@@ -1,0 +1,7 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -75,3 +75,3 @@
+             #[cfg(verus_keep_ghost)]
+             ::vstd::prelude::proof! { reveal_strlit("registration capacity is unavailable"); }
+-            AgentOperationError::Unavailable("registration capacity is unavailable".to_owned())
++            AgentOperationError::Unavailable("retained home capacity is unavailable".to_owned())

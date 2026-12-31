@@ -1,5 +1,6 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
+use cma_sandbox_domain::agent_operation_error::AgentOperationError;
 use cma_types::StoreError;
 use cma_types::{admission::CapacityKind, SubjectId};
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,35 @@ impl AdmissionRefusal {
             Self::Budget(reason) => reason.guidance(),
             Self::Capacity(kind) => kind.guidance(),
             Self::Paused => ADMISSION_PAUSED_GUIDANCE,
+        }
+    }
+}
+
+impl From<AdmissionRefusal> for AgentOperationError {
+    // formal: core — Convert the original admission refusal into the exact Agent operation error. | admission::agent_operation_admission_refusal
+    fn from(refusal: AdmissionRefusal) -> Self {
+        agent_operation_admission_refusal(refusal)
+    }
+}
+
+// Rule — Preserve budget and pause results, and return the exact capacity refusal for each dimension.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_operation_admission_refusal_rule(refusal, &result)))]
+pub fn agent_operation_admission_refusal(refusal: AdmissionRefusal) -> AgentOperationError {
+    match refusal {
+        AdmissionRefusal::Budget(reason) => AgentOperationError::Budget(reason),
+        AdmissionRefusal::Paused => AgentOperationError::AdmissionPaused,
+        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => {
+            AgentOperationError::SessionCapacityUnavailable
+        }
+        AdmissionRefusal::Capacity(CapacityKind::Registrations) => {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { reveal_strlit("registration capacity is unavailable"); }
+            AgentOperationError::Unavailable("registration capacity is unavailable".to_owned())
+        }
+        AdmissionRefusal::Capacity(CapacityKind::RetainedHomes) => {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { reveal_strlit("retained home capacity is unavailable"); }
+            AgentOperationError::Unavailable("retained home capacity is unavailable".to_owned())
         }
     }
 }
