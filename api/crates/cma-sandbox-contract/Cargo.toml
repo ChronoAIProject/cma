@@ -515,4 +515,5 @@ items = [
     "file_receiver_retry_rules::receiver_retry_window_seconds",
     "file_receiver_retry_rules::receiver_retry_accepts",
     "file_receiver_retry_rules::receiver_retry_can_take",
+    "file_receiver_retry_rules::receiver_retry_valid_digest",
 ]

@@ -75,3 +75,11 @@ async fn one_unused_retry_is_consumed_only_before_the_deadline() {
     .await;
     assert!(!take());
 }
+
+#[test]
+fn conditional_digest_requires_exact_length_and_ascii_hex() {
+    assert!(receiver_retry_valid_digest(&[b'A'; 64]));
+    assert!(receiver_retry_valid_digest(&[b'f'; 64]));
+    assert!(!receiver_retry_valid_digest(&[b'A'; 63]));
+    assert!(!receiver_retry_valid_digest(&[b'g'; 64]));
+}

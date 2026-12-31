@@ -1,6 +1,6 @@
 use cma_sandbox_contract::file_receiver_retry_rules::{
     RetryFrame, RetryOperation, receiver_retry_accepts, receiver_retry_can_take,
-    receiver_retry_window_seconds,
+    receiver_retry_valid_digest, receiver_retry_window_seconds,
 };
 use vstd::prelude::*;
 
@@ -29,6 +29,14 @@ pub fn check_receiver_retry_take() {
     let after = receiver_retry_can_take(None, false);
     let used = receiver_retry_can_take(Some((2, 0)), true);
     assert(before && !equal && !after && !used); // checks receiver_retry_take_rule with file_receiver_retry_client::check_receiver_retry_take in file_receiver_retry::one_unused_retry_is_consumed_only_before_the_deadline
+}
+
+pub fn check_receiver_retry_digest() {
+    let full = [65u8; 64];
+    let short = [65u8; 63];
+    let accepted = receiver_retry_valid_digest(full.as_slice());
+    let refused = receiver_retry_valid_digest(short.as_slice());
+    assert(accepted && !refused); // checks receiver_retry_digest_rule with file_receiver_retry_client::check_receiver_retry_digest in file_receiver_retry::conditional_digest_requires_exact_length_and_ascii_hex
 }
 
 }

@@ -44,32 +44,38 @@ pub fn receiver_retry_accepts(operation: RetryOperation, frame: RetryFrame<'_>) 
                 directory: false,
                 expected: Some(digest),
             },
-        ) => {
-            if digest.len() != 64 {
-                return false;
-            }
-            let mut index = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    index <= digest@.len() == 64,
-                    forall|i: int| 0 <= i < index ==> receiver_hex_byte(#[trigger] digest@[i]),
-                decreases digest@.len() - index,
-            ))]
-            while index < digest.len() {
-                if !matches!(digest[index], b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
-                    #[cfg(verus_keep_ghost)]
-                    ::vstd::prelude::proof! {
-                        assert(!receiver_hex_byte(digest@[index as int]));
-                        assert(!receiver_retry_digest(digest@));
-                    }
-                    return false;
-                }
-                index += 1;
-            }
-            true
-        }
+        ) => receiver_retry_valid_digest(digest),
         _ => false,
     }
+}
+
+// Rule — A conditional file edit carries exactly 64 ASCII hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures receiver_retry_digest_rule(digest@, accepted),
+))]
+pub fn receiver_retry_valid_digest(digest: &[u8]) -> bool {
+    if digest.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= digest@.len() == 64,
+            forall|i: int| 0 <= i < index ==> receiver_hex_byte(#[trigger] digest@[i]),
+        decreases digest@.len() - index,
+    ))]
+    while index < digest.len() {
+        if !matches!(digest[index], b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!receiver_hex_byte(digest@[index as int]));
+                assert(!receiver_retry_digest(digest@));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 // Rule — Consume the unused retry only strictly before the observed deadline.

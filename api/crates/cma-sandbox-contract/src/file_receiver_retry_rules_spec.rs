@@ -13,6 +13,10 @@ pub open spec fn receiver_retry_digest(digest: Seq<u8>) -> bool {
     &&& forall|i: int| 0 <= i < digest.len() ==> receiver_hex_byte(#[trigger] digest[i])
 }
 
+pub open spec fn receiver_retry_digest_rule(digest: Seq<u8>, accepted: bool) -> bool {
+    accepted <==> receiver_retry_digest(digest)
+}
+
 pub open spec fn receiver_retry_frame_rule(
     operation: RetryOperation, frame: RetryFrame<'_>, allowed: bool,
 ) -> bool {
