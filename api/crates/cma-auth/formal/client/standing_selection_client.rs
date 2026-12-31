@@ -192,7 +192,7 @@ pub fn check_browser_usable_token(token: &str, remaining: Option<u128>) {
         assert(cma_types::resource_access::has_non_whitespace("x"@));
         assert(""@.len() == 0);
     }
-    assert((actual ==> remaining matches Some(nanos) && nanos >= 1)
+    assert((actual ==> (remaining matches Some(nanos) && nanos >= 1))
         && valid && !blank && !deadline && !elapsed); // checks browser_usable_token_rule with check_browser_usable_token in standing_selection::browser_tokens_require_nonblank_text_and_strict_expiry
 }
 
