@@ -2,7 +2,7 @@ import { AgentAccessPending, taskUnavailableTitle } from './agent/AgentAccessPen
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useContext, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
@@ -100,10 +100,17 @@ export function ConsoleContent({
   );
   const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } = access;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
-  const onAgentIntent = useNavigationOpeningPreparation(
+  const prepareNavigationOpening = useNavigationOpeningPreparation(
     client,
     user.id,
     visible && navigationScope === '',
+  );
+  const onAgentIntent = useCallback(
+    (agentId: string, active: boolean) => {
+      if (active) AgentSurface.preload();
+      prepareNavigationOpening(agentId, active);
+    },
+    [prepareNavigationOpening],
   );
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
