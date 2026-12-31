@@ -67,6 +67,22 @@ pub fn check_profile_environment(
     assert(name@ == "PATH"@ ==> refused is Some && refused->0 is ReservedName);
     assert(name@ == "HOME"@ ==> refused is Some && refused->0 is ReservedName);
     assert(refused is None ==> forall|i: int| 0 <= i < value@.len() ==> #[trigger] value@[i] != '\0'); // checks profile_environment_rule with sandbox_profile_equality_client::check_profile_environment in binding_sandbox_profile_equality::sandbox_profile_environment_preserves_reserved_name_precedence
+    proof {
+        reveal_strlit("A");
+        reveal_strlit("PATH");
+        reveal_strlit("HOME");
+        reveal_strlit("");
+        reveal_strlit("\0");
+        let empty = Seq::<char>::empty();
+        assert("A"@ =~= empty.push('A'));
+        vstd::utf8::encode_utf8_push(empty, 'A');
+        assert(vstd::utf8::encode_utf8("A"@) =~= seq![b'A']);
+    }
+    let clean = profile_environment_refusal("A", "", &[], &[]);
+    let null = profile_environment_refusal("A", "\0", &[], &[]);
+    let reserved = profile_environment_refusal("PATH", "\0", &[], &[]);
+    assert(clean is None && null is Some && null->0 is NullValue);
+    assert(reserved is Some && reserved->0 is ReservedName);
 }
 
 pub fn check_environment_namespace() {
