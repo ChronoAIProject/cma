@@ -102,12 +102,18 @@ fn suspended_revive_requires_the_fresh_boot_on_the_retained_home() {
         write_fence: ctx.lease.op_fence,
         until: Instant::now() + Duration::from_secs(3),
     };
-    assert!(CustodyRequest::Operation(&ctx).matches(&grant));
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[],
+        placement_revision: 1,
+    };
+    assert!(CustodyRequest::Operation(&ctx).matches(&scope, &grant));
     assert_eq!(grant.target.runtime.generation, 2);
     assert_eq!(grant.target.runtime.boot_id, REPLACEMENT_BOOT);
 
     ctx.lease.phase = OpExecPhase::FencingRollback;
-    assert!(!CustodyRequest::Operation(&ctx).matches(&grant));
+    assert!(!CustodyRequest::Operation(&ctx).matches(&scope, &grant));
 }
 
 #[test]
