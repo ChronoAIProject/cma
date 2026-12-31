@@ -1,5 +1,6 @@
 //! Add an empty Workspace and Agent to an existing owned Sandbox.
 use super::*;
+use cma_sandbox_ops::agent_lifecycle_profiles::display_name;
 use layer2_core::sandbox::Sandbox;
 
 impl InlineAgentLifecycle {
@@ -96,7 +97,7 @@ impl InlineAgentLifecycle {
             .create_workspace_for_owner(
                 &caller.subject,
                 &format!("agent-manager:{}:workspace", input.key),
-                profiles::display_name(&input.request.name, " workspace"),
+                display_name(&input.request.name, " workspace"),
                 "Empty Agent workspace".into(),
                 content,
             )
