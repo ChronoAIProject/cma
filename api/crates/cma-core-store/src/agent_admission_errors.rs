@@ -1,5 +1,8 @@
 //! Typed error conversion at the admission transaction boundary.
-use crate::{agent_log_segments::TransactionLogError, guarded::GuardedWriteError};
+use crate::{
+    agent_log_segments::TransactionLogError, guarded::GuardedWriteError,
+    sandbox_storage::event_append::EventAppendError,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::error::Error;
 
@@ -22,6 +25,16 @@ fn log_step(error: TransactionLogError) -> StepError<SandboxStoreError, Error> {
     match error {
         TransactionLogError::Domain(error) => StepError::Domain(error),
         TransactionLogError::Driver(error) => StepError::Driver(error),
+    }
+}
+
+impl From<EventAppendError> for AdmissionError<SandboxStoreError, Error> {
+    // formal: core — Preserve the exact original domain or driver category and payload. | Sandbox event error with a MongoDB driver payload | Take the named category and payload of the event error. | agent_admission_errors::rules::admission_error
+    fn from(error: EventAppendError) -> Self {
+        rules::admission_error(match error {
+            EventAppendError::Domain(error) => StepError::Domain(error),
+            EventAppendError::Driver(error) => StepError::Driver(error),
+        })
     }
 }
 

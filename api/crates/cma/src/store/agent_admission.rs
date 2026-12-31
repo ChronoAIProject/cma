@@ -14,7 +14,6 @@ use mongodb::bson::doc;
 #[cfg(test)]
 use super::agent_admission_records::reconcile_created;
 use super::agent_admission_records::AdmissionReceipt;
-use super::sandbox_events::TransactionEventError;
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 
 pub(in crate::store) use cma_core_store::agent_admission::{
