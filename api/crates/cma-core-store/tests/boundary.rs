@@ -1135,3 +1135,6 @@ mod agent_log_legacy_preview;
 
 #[path = "boundary/recovery_accepted_owner.rs"]
 mod recovery_accepted_owner;
+
+#[path = "boundary/recovery_parent_fence.rs"]
+mod recovery_parent_fence;

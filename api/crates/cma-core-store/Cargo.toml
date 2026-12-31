@@ -1158,6 +1158,22 @@ items = [
     "agent_capacity_recovery::accepted_owner::OwnerCreation::fingerprint",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the same-session parent fence write for capacity recovery."
+items = [
+    "agent_capacity_recovery::parent_fence",
+    "agent_capacity_recovery::parent_fence::recovery_parent_fence_plan",
+    "agent_capacity_recovery::parent_fence::recovery_parent_fence_write",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::id",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::schema",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::revision",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::nested_revision",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::owner",
+    "agent_capacity_recovery::parent_fence::RecoveryParentFencePlan::increment",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
