@@ -10,6 +10,7 @@ use crate::{
         publication::{commit_transaction, start_transaction},
         with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal,
     },
+    CoreStore,
 };
 use cma_kit_mongo::transactions::is_confirmed_body_retry;
 use futures_util::future::BoxFuture;
@@ -25,9 +26,9 @@ use mongodb::{
     error::Error,
     options::ReturnDocument,
     results::UpdateResult,
-    ClientSession, Collection,
+    ClientSession,
 };
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 use tokio::time::Instant;
 
 pub mod rules;
@@ -44,30 +45,37 @@ pub struct ObservationClaim<'a> {
     pub replace: Option<&'a AgentObservationToken>,
 }
 
-/// The rows, the readers and the write admission of the application.
-pub trait ObservationSource: Sync {
-    fn leases(&self) -> &Collection<Document>;
-    fn members(&self) -> &Collection<Document>;
-    fn agents(&self) -> &Collection<Document>;
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError>;
-    fn read_member(row: &Document) -> Result<Member, OwnershipError>;
-    fn membership(&self) -> impl Future<Output = Result<Membership, AgentReadError>> + Send;
+/// Read the registered members of the application.
+pub type ReadMembership<S> = for<'a> fn(&'a S) -> BoxFuture<'a, Result<Membership, AgentReadError>>;
 
-    /// Open a session that these members admitted for writing before the end of the wait.
-    fn open(
-        &self,
-        members: &[&str],
-        until: Instant,
-    ) -> impl Future<Output = Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError>> + Send;
+/// Open a session that these members admitted for writing before the end of the wait.
+pub type OpenForMembers<S> = for<'a> fn(
+    &'a S,
+    &'a [&'a str],
+    Instant,
+) -> BoxFuture<
+    'a,
+    Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError>,
+>;
 
-    /// Account the write of one member row under this name.
-    fn observe_member_write<'a>(
-        &self,
-        operation: &'static str,
-        member: &str,
-        session: &Document,
-        write: BoxFuture<'a, Result<UpdateResult, Error>>,
-    ) -> BoxFuture<'a, Result<UpdateResult, Error>>;
+/// The write of one member row.
+pub type MemberWrite<'a> = BoxFuture<'a, Result<UpdateResult, Error>>;
+
+/// Account the write of one member row in this session under this name.
+pub type ObserveMemberWrite<S> =
+    for<'a> fn(&S, &'static str, &str, &Document, MemberWrite<'a>) -> MemberWrite<'a>;
+
+/// The rows of the store, and what the application still owns of an acquisition.
+pub struct AcquisitionSource<'a, S> {
+    pub store: &'a S,
+    pub core: &'a CoreStore,
+    /// The collection of the registered members.
+    pub members: &'a str,
+    pub read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub read_member: fn(&Document) -> Result<Member, OwnershipError>,
+    pub membership: ReadMembership<S>,
+    pub open: OpenForMembers<S>,
+    pub observe_member_write: ObserveMemberWrite<S>,
 }
 
 /// Why the transaction of an acquisition wrote no lease.
@@ -111,8 +119,8 @@ fn contention() -> ObservationDestinationError {
 
 /// Acquire the custody, or take the one of a concurrent winner that can serve this read.
 // formal: core — Repeat only what the server aborted, and look for a usable winner before each repetition. | MongoDB driver, clock and the write admission of the application | The first attempt does not wait. Also decided by agent_observation_lease::acquisition::rules::acquisition_late, agent_observation_lease::acquisition::rules::members_to_admit, sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts. | agent_observation_lease::acquisition::rules::acquisition_delay
-pub async fn acquire<S: ObservationSource>(
-    source: &S,
+pub async fn acquire<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
     until: Instant,
 ) -> Result<Document, ObservationDestinationError> {
@@ -132,7 +140,7 @@ pub async fn acquire<S: ObservationSource>(
             Some((holder, instance)) => vec![holder, instance],
             None => vec![],
         };
-        let (mut session, admission) = source.open(&members, until).await?;
+        let (mut session, admission) = (source.open)(source.store, &members, until).await?;
         let acquired =
             with_member_permit(admission, attempt_once(source, claim, &mut session)).await?;
         if let Some(row) = acquired {
@@ -145,18 +153,19 @@ pub async fn acquire<S: ObservationSource>(
 /// A concurrent winner saves another source write only if its custody is usable.
 /// An unexpired row alone proves no placement.
 // formal: core — Take the stored lease only when it is live, belongs to this Agent and has a serving member. | MongoDB driver and Layer 2 membership | Read the lease first and the membership after it. | agent_observation_lease::acquisition::rules::winner_usable
-async fn usable_winner<S: ObservationSource>(
-    source: &S,
+async fn usable_winner<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
 ) -> Result<Option<Document>, ObservationDestinationError> {
     let live = doc! {
         "_id": claim.id.as_str(), "$expr": {"$gt": ["$expires_at", "$$NOW"]},
     };
-    let Some(row) = source.leases().find_one(live).await.map_err(unavailable)? else {
+    let stored = source.core.observation_rows().find_one(live).await;
+    let Some(row) = stored.map_err(unavailable)? else {
         return Ok(None);
     };
     let winner = read(&row)?;
-    let membership = source.membership().await?;
+    let membership = (source.membership)(source.store).await?;
     let usable = winner_usable(&facts(&winner), claim.created_at, &membership)
         .map_err(|_| unavailable("read custody incarnation changed"))?;
     Ok(usable.then_some(row))
@@ -164,8 +173,8 @@ async fn usable_winner<S: ObservationSource>(
 
 /// Run one transaction. No row means that the server ended it and nothing was stored.
 // formal: core — Commit only a written lease, and repeat only an attempt that the server aborted. | MongoDB driver and guarded session | Name the failure before the abort. A server-confirmed abort can make the abort itself fail, so its answer is only reported. Also decided by agent_observation_lease::acquisition::rules::acquired. | agent_observation_lease::acquisition::rules::acquisition_repeats
-async fn attempt_once<S: ObservationSource>(
-    source: &S,
+async fn attempt_once<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
     session: &mut GuardedSession,
 ) -> Result<Option<Document>, ObservationDestinationError> {
@@ -191,14 +200,15 @@ async fn attempt_once<S: ObservationSource>(
 
 /// Write the lease and the fence of its source in the caller's transaction.
 // formal: core — Keep a live lease, or give an ended one and one without a serving member to the new member. | MongoDB driver and typed equality | Open the snapshot with a read, so that a cancelled first command leaves no source or member lock. The write of the Agent conflicts with its deletion, so no observer is stored after its cleanup. Also decided by agent_observation_lease::acquisition::rules::custody_start, agent_observation_lease::acquisition::rules::claim_fits, agent_observation_lease::acquisition::rules::holder_step, agent_observation_lease::acquisition::rules::member_in_state, agent_log_segments::writer_commit::rules::stored_exactly. | agent_observation_lease::acquisition::rules::custody_use
-pub async fn acquire_in_session<S: ObservationSource>(
-    source: &S,
+pub async fn acquire_in_session<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
     session: &mut ClientSession,
 ) -> Result<Document, AcquisitionError> {
     let id = claim.id.as_str();
     let mut rows = source
-        .leases()
+        .core
+        .observation_rows()
         .aggregate([
             doc! {"$match": {"_id": id}},
             doc! {"$set": {"lease_is_live": {"$gt": ["$expires_at", "$$NOW"]}}},
@@ -207,6 +217,7 @@ pub async fn acquire_in_session<S: ObservationSource>(
         .await?;
     let stored = rows.next(&mut *session).await.transpose()?;
     let agent = source
+        .core
         .agents()
         .find_one_and_update(
             doc! {"_id": id, "record.created_at": claim.created_at},
@@ -215,7 +226,7 @@ pub async fn acquire_in_session<S: ObservationSource>(
         .session(&mut *session)
         .await?
         .ok_or_else(|| unavailable("observation source absent or replaced"))?;
-    S::read_agent(&agent).map_err(unavailable)?;
+    (source.read_agent)(&agent).map_err(unavailable)?;
     let current = match (
         custody_start(stored.is_some(), claim.replace.is_some()),
         stored,
@@ -263,7 +274,8 @@ pub async fn acquire_in_session<S: ObservationSource>(
         }
     }
     source
-        .leases()
+        .core
+        .observation_rows()
         .find_one_and_update(
             lease_query(&token, cadence(takeover))?,
             vec![doc! {"$set": lease_fields(claim)}],
@@ -275,13 +287,14 @@ pub async fn acquire_in_session<S: ObservationSource>(
 }
 
 // formal: blocked — Insert the empty lease of this Agent and mark it as ended. | MongoDB driver and BSON document | The stored lease has no mark; only the returned one is marked as ended. | observation_acquisition::a_first_lease_starts_empty
-async fn create<S: ObservationSource>(
-    source: &S,
+async fn create<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     claim: ObservationClaim<'_>,
     session: &mut ClientSession,
 ) -> Result<Document, AcquisitionError> {
     let mut empty = empty_lease(claim);
-    source.leases().insert_one(&empty).session(session).await?;
+    let rows = source.core.observation_rows();
+    rows.insert_one(&empty).session(session).await?;
     empty.insert("lease_is_live", false);
     Ok(empty)
 }
@@ -328,13 +341,14 @@ fn lease_fields(claim: ObservationClaim<'_>) -> Document {
 }
 
 // formal: core — Say whether a registered member serves reads now, or that it is not registered. | MongoDB driver and the member reader of the application | The server compares the end of the registration. Also decided by agent_observation_lease::acquisition::rules::protocol_supported. | agent_observation_lease::acquisition::rules::observer_serves
-async fn member_serving<S: ObservationSource>(
-    source: &S,
+async fn member_serving<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     instance: &str,
     session: &mut ClientSession,
 ) -> Result<Option<bool>, AcquisitionError> {
     let mut rows = source
-        .members()
+        .core
+        .named_rows(source.members)
         .aggregate([
             doc! {"$match": {"_id": instance}},
             doc! {"$set": {"member_is_live": {"$gt": ["$expires_at", "$$NOW"]}}},
@@ -344,7 +358,7 @@ async fn member_serving<S: ObservationSource>(
     let Some(row) = rows.next(session).await.transpose()? else {
         return Ok(None);
     };
-    let member = S::read_member(&row).map_err(unavailable)?;
+    let member = (source.read_member)(&row).map_err(unavailable)?;
     if !protocol_supported(member.protocol, PROTOCOL_VERSION) {
         return Err(unavailable("incompatible observation member").into());
     }
@@ -353,8 +367,8 @@ async fn member_serving<S: ObservationSource>(
 }
 
 // formal: core — Fence a member only in the state that this takeover needs. | MongoDB driver | Read the state, then write the row under the same condition, so that a change between them aborts the transaction. Also decided by agent_observation_lease::acquisition::rules::member_in_state, agent_observation_lease::acquisition::rules::member_fenced. | agent_observation_lease::acquisition::rules::member_fence
-async fn fence_member<S: ObservationSource>(
-    source: &S,
+async fn fence_member<S: Sync>(
+    source: &AcquisitionSource<'_, S>,
     instance: &str,
     serving: bool,
     session: &mut ClientSession,
@@ -364,17 +378,16 @@ async fn fence_member<S: ObservationSource>(
     }
     let (fence, operation) = member_fence(serving);
     let session_id = session.id().clone();
-    let update = source
-        .members()
+    let members = source.core.named_rows(source.members);
+    let update = members
         .update_one(
             fence_query(instance, fence),
             doc! {"$inc": {"effect_revision": 1_i64}},
         )
         .session(session);
     let write = Box::pin(async move { update.await });
-    let written = source
-        .observe_member_write(operation, instance, &session_id, write)
-        .await?;
+    let observe = source.observe_member_write;
+    let written = observe(source.store, operation, instance, &session_id, write).await?;
     if !member_fenced(written.matched_count) {
         return Err(AcquisitionError::MemberUnavailable);
     }

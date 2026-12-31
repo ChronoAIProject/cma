@@ -4435,6 +4435,7 @@ check = "exports"
 text = "Decode the stored read-observation lease into the original token."
 items = [
     "agent_observation_lease",
+    "agent_observation_lease::COLLECTION",
     "agent_observation_lease::Lease",
     "agent_observation_lease::Lease::token",
     "agent_observation_lease::Lease::expires",

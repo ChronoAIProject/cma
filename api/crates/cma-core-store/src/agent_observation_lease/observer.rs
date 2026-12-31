@@ -1,29 +1,25 @@
 //! Read-only observation custody; it never grants native or lifecycle effects.
 use super::{
-    acquisition::ObservationSource,
     custody::{ObservationDestination, ObservationDestinationError},
     unavailable, Lease,
 };
-use crate::agent_commands::{command_review::command_requires_review, records};
+use crate::{
+    agent_commands::{command_review::command_requires_review, records},
+    CoreStore,
+};
 use futures_util::TryStreamExt;
 use layer2_core::{
-    agent_ownership::{Member, Membership, OwnershipError},
-    ids::{AgentId, AgentResponseId},
+    ids::AgentResponseId,
     resource_access::{ResourceAccessSnapshot, ResourceAccessStoreError},
     sandbox::{
         agent_observation::{
             AgentObservationToken, ObservedCommand, MAX_OBSERVATION_COHORT, MAX_PAGE_BYTES,
         },
-        store::SandboxStoreError,
-        Agent, AgentReadError,
+        AgentReadError,
     },
-    SandboxId,
 };
-use mongodb::{
-    bson::{doc, Document},
-    Collection,
-};
-use std::{future::Future, time::Duration};
+use mongodb::bson::doc;
+use std::time::Duration;
 
 pub mod cohort;
 pub mod routing;
@@ -32,36 +28,6 @@ use rules::*;
 
 pub type Snapshots =
     Result<Vec<Result<ResourceAccessSnapshot, ResourceAccessStoreError>>, ResourceAccessStoreError>;
-
-/// The membership, the placement and the readers of the process that serves the reads.
-pub trait ObservationReader: ObservationSource {
-    /// Whether this process still is a confirmed member.
-    fn confirmed_member(&self) -> bool;
-    /// The member as which this process serves reads.
-    fn instance(&self) -> &str;
-    fn protocol(&self) -> i64;
-    fn owners(&self) -> Collection<Document>;
-    fn command_rows(&self) -> &Collection<Document>;
-
-    /// The member that owns the native effects of this Agent.
-    fn native_owner(
-        &self,
-        id: &AgentId,
-    ) -> impl Future<Output = Result<Option<String>, OwnershipError>> + Send;
-
-    /// The member that the placement prefers for the Agents of this Sandbox.
-    fn preferred_member<'a>(
-        parent: &SandboxId,
-        membership: &'a Membership,
-    ) -> Result<Option<&'a Member>, OwnershipError>;
-
-    fn agent(
-        &self,
-        id: &AgentId,
-    ) -> impl Future<Output = Result<Option<Agent>, SandboxStoreError>> + Send;
-
-    fn snapshots(&self, ids: &[AgentId]) -> impl Future<Output = Snapshots> + Send;
-}
 
 /// One stored custody with the time of its read and the refresh that claimed it.
 struct Retained {
@@ -102,22 +68,19 @@ pub fn route_seen(
     }
 }
 
-/// Read the commands of these responses, each with the review that it needs.
+/// Read the commands of these responses, each with the review that it needs. `confirmed` says
+/// whether this process still is a confirmed member.
 // formal: core — Read one command for each response, within the limits of a cohort and a page. | MongoDB driver and BSON readers | A response without a command is reported as missing. Also decided by agent_observation_lease::observer::rules::bytes_within, agent_observation_lease::observer::rules::listed_at. | agent_observation_lease::observer::rules::cohort_admitted
-pub async fn observed_commands<S: ObservationReader>(
-    source: &S,
+pub async fn observed_commands(
+    core: &CoreStore,
+    confirmed: bool,
     ids: &[AgentResponseId],
 ) -> Result<Vec<Result<ObservedCommand, AgentReadError>>, AgentReadError> {
-    if !cohort_admitted(
-        source.confirmed_member(),
-        ids.len(),
-        1,
-        MAX_OBSERVATION_COHORT,
-    ) {
+    if !cohort_admitted(confirmed, ids.len(), 1, MAX_OBSERVATION_COHORT) {
         return Err(unavailable("invalid command cohort"));
     }
     let wanted: Vec<_> = ids.iter().map(|id| id.as_str()).collect();
-    let mut rows = source
+    let mut rows = core
         .command_rows()
         .find(doc! {"response_id":{"$in":wanted}})
         .limit(ids.len() as i64 + 1)

@@ -1,13 +1,14 @@
 //! Refresh and release the read custody of many Agents with one read of each collection.
-use super::{custody_facts, rules::*, token_facts, ObservationReader, Retained};
+use super::{custody_facts, rules::*, token_facts, Retained, Snapshots};
 use crate::{
     agent_observation_lease::{
         custody::{expire_observers, filter, LEASE_MS},
         read, unavailable,
     },
     agent_observation_refresh_round::allocate_refresh_round,
+    CoreStore,
 };
-use futures_util::TryStreamExt;
+use futures_util::{future::BoxFuture, TryStreamExt};
 use layer2_core::{
     ids::AgentId,
     resource_access::{ResourceAccessSnapshot, ResourceAccessStoreError},
@@ -24,6 +25,25 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+/// Read these Agents with the access that each one gives.
+pub type ReadSnapshots<S> = for<'a> fn(&'a S, &'a [AgentId]) -> BoxFuture<'a, Snapshots>;
+
+/// The rows of the store, and what the application still owns of a cohort.
+pub struct CohortSource<'a, S> {
+    pub store: &'a S,
+    pub core: &'a CoreStore,
+    /// The member as which this process serves reads.
+    pub instance: &'a str,
+    pub protocol: i64,
+    /// The collection of the registered members.
+    pub members: &'a str,
+    /// The collection of the native owners.
+    pub owners: &'a str,
+    /// Whether this process still is a confirmed member.
+    pub confirmed_member: fn(&S) -> bool,
+    pub snapshots: ReadSnapshots<S>,
+}
 
 // formal: no decision — Report that this reader has no custody of the Agent any more.
 fn expired(token: &AgentObservationToken, started: Instant) -> AgentObservationRefresh {
@@ -56,8 +76,8 @@ fn moved_filter(ids: &[AgentId], instance: &str) -> Document {
 /// End the read custody of the Agents that another member owns now. The answer names the Agents
 /// that stay with this reader, and those that moved.
 // formal: core — Keep exactly the Agents that no other member owns. | MongoDB driver and BSON getters | An empty list reads nothing, and nothing is written when no Agent moved. | agent_observation_lease::observer::rules::listed_at
-async fn retire_moved<S: ObservationReader>(
-    source: &S,
+async fn retire_moved<S: Sync>(
+    source: &CohortSource<'_, S>,
     ids: Vec<AgentId>,
     tokens: &[AgentObservationToken],
 ) -> Result<(Vec<AgentId>, Vec<String>), AgentReadError> {
@@ -65,8 +85,10 @@ async fn retire_moved<S: ObservationReader>(
         return Ok((ids, Vec::new()));
     }
     let rows: Vec<Document> = source
-        .owners()
-        .find(moved_filter(&ids, source.instance()))
+        .core
+        .database()
+        .collection::<Document>(source.owners)
+        .find(moved_filter(&ids, source.instance))
         .projection(doc! {"_id": 1})
         .batch_size(ids.len() as u32 + 1)
         .await
@@ -81,7 +103,8 @@ async fn retire_moved<S: ObservationReader>(
     if moved.is_empty() {
         return Ok((ids, Vec::new()));
     }
-    expire_observers(source.leases(), source.instance(), tokens, &moved).await?;
+    let observers = source.core.observation_rows();
+    expire_observers(&observers, source.instance, tokens, &moved).await?;
     let moved: Vec<_> = moved.into_iter().collect();
     let mut staying = Vec::with_capacity(ids.len());
     for id in ids {
@@ -116,8 +139,8 @@ fn retained_rows(
 
 /// Refresh the custody of this reader and read the Agents whose refresh is due.
 // formal: blocked — Refuse a refresh that takes longer than two seconds. | Tokio timeout | The library compares the time; the refusal is logged once and every other answer is returned unchanged. | observation_reads::a_slow_refresh_is_refused
-pub async fn refresh<S: ObservationReader>(
-    source: &S,
+pub async fn refresh<S: Sync>(
+    source: &CohortSource<'_, S>,
     tokens: &[AgentObservationToken],
 ) -> Result<Vec<AgentObservationRefresh>, AgentReadError> {
     let refreshed = tokio::time::timeout(Duration::from_secs(2), refresh_cohort(source, tokens));
@@ -130,12 +153,12 @@ pub async fn refresh<S: ObservationReader>(
 }
 
 // formal: core — Answer every token with its lost, kept or newly read custody. | MongoDB driver, clock and the access reader of the application | Member incarnations are single-use, so each round is allocated under the incarnation that its tokens name. A confirmed loss of membership ends the custody of the whole cohort. Also decided by agent_observation_lease::observer::rules::cohort_admitted, agent_observation_lease::observer::rules::own_cohort, agent_observation_lease::observer::rules::claimed_custody, agent_observation_lease::observer::rules::complete_cohort. | agent_observation_lease::observer::rules::refresh_step
-async fn refresh_cohort<S: ObservationReader>(
-    source: &S,
+async fn refresh_cohort<S: Sync>(
+    source: &CohortSource<'_, S>,
     tokens: &[AgentObservationToken],
 ) -> Result<Vec<AgentObservationRefresh>, AgentReadError> {
     if !cohort_admitted(
-        source.confirmed_member(),
+        (source.confirmed_member)(source.store),
         tokens.len(),
         0,
         MAX_OBSERVATION_COHORT,
@@ -146,24 +169,21 @@ async fn refresh_cohort<S: ObservationReader>(
         return Ok(Vec::new());
     }
     let asked: Vec<_> = tokens.iter().map(token_facts).collect();
-    if !own_cohort(&asked, source.instance()) {
+    if !own_cohort(&asked, source.instance) {
         return Err(unavailable("observation belongs to a peer"));
     }
     let started = Instant::now();
     let until = started + Duration::from_secs(2);
-    let round = allocate_refresh_round(
-        source.members(),
-        source.instance(),
-        source.protocol(),
-        until,
-    );
+    let members = source.core.named_rows(source.members);
+    let round = allocate_refresh_round(&members, source.instance, source.protocol, until);
     let Some(round) = round.await? else {
         return Ok(tokens.iter().map(|token| expired(token, started)).collect());
     };
     let round_text = round.to_string();
     let filters: Vec<_> = tokens.iter().map(filter).collect::<Result<_, _>>()?;
     source
-        .leases()
+        .core
+        .observation_rows()
         .update_many(
             refresh_filter(&filters, round),
             vec![doc! {"$set": {
@@ -174,7 +194,8 @@ async fn refresh_cohort<S: ObservationReader>(
         .await
         .map_err(unavailable)?;
     let rows: Vec<Document> = source
-        .leases()
+        .core
+        .observation_rows()
         .aggregate([
             doc! {"$match": {"$or": filters}},
             doc! {"$set": {"observed_at": "$$NOW"}},
@@ -194,7 +215,7 @@ async fn refresh_cohort<S: ObservationReader>(
         }
     }
     if !cohort_admitted(
-        source.confirmed_member(),
+        (source.confirmed_member)(source.store),
         tokens.len(),
         0,
         MAX_OBSERVATION_COHORT,
@@ -207,7 +228,9 @@ async fn refresh_cohort<S: ObservationReader>(
             retained[index] = None;
         }
     }
-    let snapshots = source.snapshots(&ids).await.map_err(unavailable)?;
+    let snapshots = (source.snapshots)(source.store, &ids)
+        .await
+        .map_err(unavailable)?;
     if !complete_cohort(ids.len(), snapshots.len()) {
         return Err(unavailable("incomplete observation cohort"));
     }
@@ -254,12 +277,12 @@ fn by_agent(ids: Vec<AgentId>, snapshots: Vec<AccessAnswer>) -> BTreeMap<String,
 
 /// Read the Agents again just before their content is released.
 // formal: core — Release only what this reader still holds. | MongoDB driver and the access reader of the application | Every token gets its own answer. Also decided by agent_observation_lease::observer::rules::cohort_admitted, agent_observation_lease::observer::rules::listed_at. | agent_observation_lease::observer::rules::custody_current
-pub async fn fresh_snapshots<S: ObservationReader>(
-    source: &S,
+pub async fn fresh_snapshots<S: Sync>(
+    source: &CohortSource<'_, S>,
     tokens: &[AgentObservationToken],
 ) -> Result<Vec<Result<ResourceAccessSnapshot, AgentReadError>>, AgentReadError> {
     if !cohort_admitted(
-        source.confirmed_member(),
+        (source.confirmed_member)(source.store),
         tokens.len(),
         0,
         MAX_OBSERVATION_COHORT,
@@ -271,7 +294,8 @@ pub async fn fresh_snapshots<S: ObservationReader>(
     }
     let filters: Vec<_> = tokens.iter().map(filter).collect::<Result<_, _>>()?;
     let rows: Vec<Document> = source
-        .leases()
+        .core
+        .observation_rows()
         .find(doc! {"$or": filters, "$expr": {"$gt": ["$expires_at", "$$NOW"]}})
         .batch_size(tokens.len() as u32 + 1)
         .await
@@ -289,15 +313,17 @@ pub async fn fresh_snapshots<S: ObservationReader>(
     for token in tokens {
         let asked = token_facts(token);
         let stored = listed_at(&agents, asked.agent).map(|index| token_facts(&current[index]));
-        if custody_current(stored, asked, source.instance()) {
+        if custody_current(stored, asked, source.instance) {
             ids.push(token.agent_id.clone());
         }
     }
     let (ids, _) = retire_moved(source, ids, tokens).await?;
-    let snapshots = source.snapshots(&ids).await.map_err(unavailable)?;
+    let snapshots = (source.snapshots)(source.store, &ids)
+        .await
+        .map_err(unavailable)?;
     let mut snapshots = by_agent(ids, snapshots);
     if !cohort_admitted(
-        source.confirmed_member(),
+        (source.confirmed_member)(source.store),
         tokens.len(),
         0,
         MAX_OBSERVATION_COHORT,

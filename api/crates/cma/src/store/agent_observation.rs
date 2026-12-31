@@ -4,7 +4,10 @@ mod acquisition;
 #[path = "agent_observation/refresh_round_port.rs"]
 mod refresh_round;
 mod startup;
-use super::sandbox_mongo::MongoSandboxStore;
+use super::{
+    agent_ownership::{MEMBERS, OWNERS},
+    sandbox_mongo::MongoSandboxStore,
+};
 pub(crate) use cma_core_store::agent_observation_lease::custody::{
     ObservationDestination, ObservationDestinationError,
 };
@@ -12,14 +15,14 @@ pub(crate) use cma_core_store::agent_observation_lease::custody::{
 use cma_core_store::agent_observation_lease::{custody as lease, read as read_lease};
 use cma_core_store::{
     agent_observation_lease::observer::{
-        self, cohort, routing::resolve_destination, ObservationReader, Snapshots,
+        self,
+        cohort::{self, CohortSource},
+        routing::{resolve_destination, RoutingSource},
     },
     agent_output_generation as output_generation,
 };
 use layer2_core::{
-    agent_ownership::{
-        bounded, Member, Membership, OwnershipCoordinator, OwnershipError, PROTOCOL_VERSION,
-    },
+    agent_ownership::{bounded, Membership, OwnershipCoordinator, PROTOCOL_VERSION},
     ids::AgentResponseId,
     resource_access::{ResourceAccessSnapshot, ResourceAccessStore},
     sandbox::{
@@ -27,65 +30,55 @@ use layer2_core::{
         store::{AgentStore, SandboxStoreError},
         Agent, AgentReadError,
     },
-    AgentId, SandboxId,
+    AgentId,
 };
-use mongodb::{
-    bson::{doc, Document},
-    Collection,
-};
+use mongodb::bson::{doc, Document};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
-pub(crate) const COLLECTION: &str = "agent_read_observers_v1";
+pub(crate) use cma_core_store::agent_observation_lease::COLLECTION;
 
 pub(crate) struct MongoAgentObservation {
     source: Arc<MongoSandboxStore>,
-    leases: Collection<Document>,
-    members: Collection<Document>,
+    #[cfg(test)]
+    leases: mongodb::Collection<Document>,
+    #[cfg(test)]
+    members: mongodb::Collection<Document>,
     coordinator: Arc<OwnershipCoordinator>,
 }
 
-impl ObservationReader for MongoAgentObservation {
-    fn confirmed_member(&self) -> bool {
+/// The steps of a cohort and of a route that this process still owns.
+impl MongoAgentObservation {
+    fn cohort(&self) -> CohortSource<'_, Self> {
+        CohortSource {
+            store: self,
+            core: self.source.core(),
+            instance: &self.coordinator.instance_id,
+            protocol: i64::from(PROTOCOL_VERSION),
+            members: MEMBERS,
+            owners: OWNERS,
+            confirmed_member: Self::confirmed,
+            snapshots: |own, ids| own.source.agent_observation_snapshots(ids),
+        }
+    }
+
+    fn routing(&self) -> RoutingSource<'_, Self> {
+        RoutingSource {
+            acquisition: self.acquisition(),
+            confirmed_member: Self::confirmed,
+            native_owner: |own, id| {
+                Box::pin(async move {
+                    let owner = bounded(own.coordinator.store.owner(id)).await?;
+                    Ok(owner.map(|owner| owner.token.instance_id))
+                })
+            },
+            agent: |own, id| own.source.get_agent(id),
+            preferred_member: crate::agent_manager::shard_router::preferred_member,
+        }
+    }
+
+    fn confirmed(&self) -> bool {
         self.coordinator.is_ready()
-    }
-
-    fn instance(&self) -> &str {
-        &self.coordinator.instance_id
-    }
-
-    fn protocol(&self) -> i64 {
-        i64::from(PROTOCOL_VERSION)
-    }
-
-    fn owners(&self) -> Collection<Document> {
-        let database = &self.source.agents.namespace().db;
-        let database = self.source.client.database(database);
-        database.collection(super::agent_ownership::OWNERS)
-    }
-
-    fn command_rows(&self) -> &Collection<Document> {
-        &self.source.agent_commands
-    }
-
-    async fn native_owner(&self, id: &AgentId) -> Result<Option<String>, OwnershipError> {
-        let owner = bounded(self.coordinator.store.owner(id)).await?;
-        Ok(owner.map(|owner| owner.token.instance_id))
-    }
-
-    fn preferred_member<'a>(
-        parent: &SandboxId,
-        membership: &'a Membership,
-    ) -> Result<Option<&'a Member>, OwnershipError> {
-        crate::agent_manager::shard_router::preferred_member(parent, membership)
-    }
-
-    async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        self.source.get_agent(id).await
-    }
-
-    async fn snapshots(&self, ids: &[AgentId]) -> Snapshots {
-        self.source.agent_observation_snapshots(ids).await
     }
 }
 
@@ -95,7 +88,7 @@ impl MongoAgentObservation {
         id: &AgentId,
         created_at: &str,
     ) -> Result<ObservationDestination, ObservationDestinationError> {
-        resolve_destination(self, id, created_at, true).await
+        resolve_destination(&self.routing(), id, created_at, true).await
     }
 
     pub(crate) async fn peer_destination(
@@ -103,7 +96,7 @@ impl MongoAgentObservation {
         id: &AgentId,
         created_at: &str,
     ) -> Result<ObservationDestination, ObservationDestinationError> {
-        resolve_destination(self, id, created_at, false).await
+        resolve_destination(&self.routing(), id, created_at, false).await
     }
 
     async fn observation_membership(&self) -> Result<Membership, AgentReadError> {
@@ -125,7 +118,7 @@ impl AgentObservationStore for MongoAgentObservation {
         &self,
         ids: &[AgentResponseId],
     ) -> Result<Vec<Result<ObservedCommand, AgentReadError>>, AgentReadError> {
-        observer::observed_commands(self, ids).await
+        observer::observed_commands(self.source.core(), self.confirmed(), ids).await
     }
 
     async fn source_generation(&self, agent: &Agent) -> Result<Option<Vec<u8>>, SandboxStoreError> {
@@ -140,14 +133,14 @@ impl AgentObservationStore for MongoAgentObservation {
         &self,
         tokens: &[AgentObservationToken],
     ) -> Result<Vec<Result<ResourceAccessSnapshot, AgentReadError>>, AgentReadError> {
-        cohort::fresh_snapshots(self, tokens).await
+        cohort::fresh_snapshots(&self.cohort(), tokens).await
     }
 
     async fn refresh(
         &self,
         tokens: &[AgentObservationToken],
     ) -> Result<Vec<AgentObservationRefresh>, AgentReadError> {
-        cohort::refresh(self, tokens).await
+        cohort::refresh(&self.cohort(), tokens).await
     }
 }
 

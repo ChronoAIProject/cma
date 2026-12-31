@@ -12,6 +12,9 @@ pub mod observer;
 pub mod rules;
 use rules::{lease_identity_shape, refresh_within_expiry, supported_version};
 
+/// The stored read custody, one row for each Agent.
+pub const COLLECTION: &str = "agent_read_observers_v1";
+
 pub struct Lease {
     pub token: AgentObservationToken,
     pub expires: i64,

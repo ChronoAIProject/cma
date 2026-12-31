@@ -3,27 +3,27 @@ use super::{
     command_row_authority,
     mongo_peer::{found, Peer},
     observation_acquisition::{
-        lease, member, reason, token, Source, Stage, AGENTS, CREATED, LEASES, MEMBERS, NEW, OLD,
+        lease, member, observe_member_write, open, read_agent, read_member, reason, token, Source,
+        Stage, CREATED, LEASES, MEMBERS, NEW, OLD,
     },
     retained_decisions,
 };
 use cma_core_store::{
     agent_commands::records,
     agent_observation_lease::{
-        acquisition::ObservationSource,
+        acquisition::AcquisitionSource,
         custody::{ObservationDestination, ObservationDestinationError},
         observer::{
-            cohort::{fresh_snapshots, refresh},
+            cohort::{fresh_snapshots, refresh, CohortSource},
             observed_commands, route_seen,
-            routing::resolve_destination,
+            routing::{resolve_destination, RoutingSource},
             rules::*,
-            token_facts, ObservationReader, Snapshots,
+            token_facts, Snapshots,
         },
         read,
     },
-    transaction_terminal::{AdmittedTransaction, GuardedSession},
+    CoreStore,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::{Member, Membership, OwnershipError},
     ids::{AgentId, AgentResponseId},
@@ -34,17 +34,11 @@ use layer2_core::{
             AgentObservationAuthority, AgentObservationRefresh, AgentObservationToken,
             MAX_OBSERVATION_COHORT, MAX_PAGE_BYTES,
         },
-        store::SandboxStoreError,
         Agent, AgentReadError,
     },
     SandboxId,
 };
-use mongodb::{
-    bson::{doc, Bson, DateTime, Document},
-    error::Error,
-    results::UpdateResult,
-    Collection,
-};
+use mongodb::bson::{doc, Bson, DateTime, Document};
 use std::{
     sync::{atomic::AtomicUsize, Mutex},
     time::Duration,
@@ -52,7 +46,7 @@ use std::{
 use tokio::time::Instant;
 
 const OWNERS: &str = "owners";
-const COMMANDS: &str = "commands";
+const COMMANDS: &str = "agent_commands";
 const THIRD: &str = "third-member";
 const OTHER_TIME: &str = "1970-01-01T00:00:02Z";
 
@@ -105,8 +99,7 @@ impl Default for World {
 
 struct Reader {
     source: Source,
-    owners: Collection<Document>,
-    commands: Collection<Document>,
+    core: CoreStore,
     ready: Mutex<Vec<bool>>,
     serving: Vec<&'static str>,
     native: Option<&'static str>,
@@ -140,7 +133,7 @@ fn snapshot(id: &AgentId, created_at: &str) -> ResourceAccessSnapshot {
 fn serving(name: &str) -> Member {
     Member {
         expires_at_ms: 9000,
-        ..Source::read_member(&member(name, true, false)).unwrap()
+        ..read_member(&member(name, true, false)).unwrap()
     }
 }
 
@@ -208,18 +201,9 @@ impl World {
             }
         })
         .await;
-        let database = peer.client.database("peer_fixture");
         Reader {
-            owners: database.collection(OWNERS),
-            commands: database.collection(COMMANDS),
-            source: Source {
-                leases: database.collection(LEASES),
-                members: database.collection(MEMBERS),
-                agents: database.collection(AGENTS),
-                opened: Mutex::default(),
-                fenced: Mutex::default(),
-                peer,
-            },
+            core: peer.store(),
+            source: Source::new(peer),
             ready: Mutex::new(self.ready),
             serving,
             native: self.native,
@@ -234,7 +218,7 @@ impl World {
     async fn route(self, acquires: bool) -> Routed {
         let reader = self.reader().await;
         let id = AgentId("agt_fixture".into());
-        let answer = resolve_destination(&reader, &id, CREATED, acquires).await;
+        let answer = resolve_destination(&reader.routing(), &id, CREATED, acquires).await;
         Routed {
             answer: answer
                 .map(|to| {
@@ -253,7 +237,7 @@ impl World {
     async fn refresh(self, tokens: &[AgentObservationToken]) -> Refreshed {
         let reader = self.reader().await;
         let started = Instant::now();
-        let answer = refresh(&reader, tokens).await;
+        let answer = refresh(&reader.cohort(), tokens).await;
         Refreshed {
             answer: answer.map_err(text),
             started,
@@ -264,7 +248,7 @@ impl World {
 
     async fn release(self, tokens: &[AgentObservationToken]) -> Released {
         let reader = self.reader().await;
-        let answer = fresh_snapshots(&reader, tokens).await;
+        let answer = fresh_snapshots(&reader.cohort(), tokens).await;
         Released {
             answer: answer
                 .map(|answers| answers.into_iter().map(outcome).collect())
@@ -278,7 +262,9 @@ impl World {
     async fn read(self, ids: &[&str]) -> (Result<Vec<Option<String>>, String>, Vec<Document>) {
         let reader = self.reader().await;
         let ids: Vec<_> = ids.iter().map(|id| AgentResponseId((*id).into())).collect();
-        let answer = observed_commands(&reader, &ids).await.map_err(text);
+        let answer = observed_commands(&reader.core, reader.confirmed(), &ids)
+            .await
+            .map_err(text);
         let answer = answer.map(|answers| {
             let named = answers.into_iter().map(|answer| match answer {
                 Ok(command) => {
@@ -395,56 +381,8 @@ fn set_of(command: &Document) -> &Document {
         .unwrap()
 }
 
-impl ObservationSource for Reader {
-    fn leases(&self) -> &Collection<Document> {
-        &self.source.leases
-    }
-
-    fn members(&self) -> &Collection<Document> {
-        &self.source.members
-    }
-
-    fn agents(&self) -> &Collection<Document> {
-        &self.source.agents
-    }
-
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        Source::read_agent(row)
-    }
-
-    fn read_member(row: &Document) -> Result<Member, OwnershipError> {
-        Source::read_member(row)
-    }
-
-    async fn membership(&self) -> Result<Membership, AgentReadError> {
-        Ok(Membership {
-            now_ms: 1000,
-            members: self.serving.iter().map(|name| serving(name)).collect(),
-        })
-    }
-
-    async fn open(
-        &self,
-        members: &[&str],
-        until: Instant,
-    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError> {
-        self.source.open(members, until).await
-    }
-
-    fn observe_member_write<'a>(
-        &self,
-        operation: &'static str,
-        member: &str,
-        session: &Document,
-        write: BoxFuture<'a, Result<UpdateResult, Error>>,
-    ) -> BoxFuture<'a, Result<UpdateResult, Error>> {
-        self.source
-            .observe_member_write(operation, member, session, write)
-    }
-}
-
-impl ObservationReader for Reader {
-    fn confirmed_member(&self) -> bool {
+impl Reader {
+    fn confirmed(&self) -> bool {
         let mut ready = self.ready.lock().unwrap();
         if ready.len() > 1 {
             ready.remove(0)
@@ -453,49 +391,68 @@ impl ObservationReader for Reader {
         }
     }
 
-    fn instance(&self) -> &str {
-        NEW
+    fn cohort(&self) -> CohortSource<'_, Self> {
+        CohortSource {
+            store: self,
+            core: &self.core,
+            instance: NEW,
+            protocol: 1,
+            members: MEMBERS,
+            owners: OWNERS,
+            confirmed_member: Self::confirmed,
+            snapshots: |reader, ids| {
+                Box::pin(async move {
+                    let asked = ids.iter().map(AgentId::to_string).collect();
+                    reader.asked.lock().unwrap().push(asked);
+                    tokio::time::sleep(reader.slow).await;
+                    (reader.snapshots)(ids)
+                })
+            },
+        }
     }
 
-    fn protocol(&self) -> i64 {
-        1
+    fn routing(&self) -> RoutingSource<'_, Self> {
+        RoutingSource {
+            acquisition: AcquisitionSource {
+                store: self,
+                core: &self.core,
+                members: MEMBERS,
+                read_agent,
+                read_member,
+                membership: |reader| {
+                    Box::pin(async move {
+                        Ok(Membership {
+                            now_ms: 1000,
+                            members: reader.serving.iter().map(|name| serving(name)).collect(),
+                        })
+                    })
+                },
+                open: |reader, members, until| open(&reader.source, members, until),
+                observe_member_write: |reader, operation, member, session, write| {
+                    observe_member_write(&reader.source, operation, member, session, write)
+                },
+            },
+            confirmed_member: Self::confirmed,
+            native_owner: |reader, id| {
+                assert_eq!(id.as_str(), "agt_fixture");
+                Box::pin(async move { Ok(reader.native.map(str::to_owned)) })
+            },
+            agent: |reader, _| Box::pin(async move { Ok(reader.agent.clone()) }),
+            preferred_member,
+        }
     }
+}
 
-    fn owners(&self) -> Collection<Document> {
-        self.owners.clone()
-    }
-
-    fn command_rows(&self) -> &Collection<Document> {
-        &self.commands
-    }
-
-    async fn native_owner(&self, id: &AgentId) -> Result<Option<String>, OwnershipError> {
-        assert_eq!(id.as_str(), "agt_fixture");
-        Ok(self.native.map(str::to_owned))
-    }
-
-    fn preferred_member<'a>(
-        parent: &SandboxId,
-        membership: &'a Membership,
-    ) -> Result<Option<&'a Member>, OwnershipError> {
-        assert_eq!(parent.as_str(), "sbx_lifecycle");
-        let members = &membership.members;
-        let placed = members
-            .iter()
-            .all(|member| member.instance_id != "no placement");
-        Ok(members.first().filter(|_| placed))
-    }
-
-    async fn agent(&self, _: &AgentId) -> Result<Option<Agent>, SandboxStoreError> {
-        Ok(self.agent.clone())
-    }
-
-    async fn snapshots(&self, ids: &[AgentId]) -> Snapshots {
-        let asked = ids.iter().map(AgentId::to_string).collect();
-        self.asked.lock().unwrap().push(asked);
-        tokio::time::sleep(self.slow).await;
-        (self.snapshots)(ids)
-    }
+fn preferred_member<'a>(
+    parent: &SandboxId,
+    membership: &'a Membership,
+) -> Result<Option<&'a Member>, OwnershipError> {
+    assert_eq!(parent.as_str(), "sbx_lifecycle");
+    let members = &membership.members;
+    let placed = members
+        .iter()
+        .all(|member| member.instance_id != "no placement");
+    Ok(members.first().filter(|_| placed))
 }
 
 /// The stored custody of this member with another end.
@@ -608,7 +565,7 @@ async fn a_retained_custody_is_read_in_its_order() {
         };
         let live = live.route(acquires).await;
         live.serves(NEW, 3, false);
-        assert_eq!(live.sent, ["find observers"]);
+        assert_eq!(live.sent, ["find agent_read_observers_v1"]);
 
         let mut other = until(NEW, 999);
         other.insert("created_at", OTHER_TIME);
@@ -618,7 +575,7 @@ async fn a_retained_custody_is_read_in_its_order() {
         };
         let other = other.route(acquires).await;
         other.refused("read observation: read custody incarnation changed");
-        assert_eq!(other.sent, ["find observers"]);
+        assert_eq!(other.sent, ["find agent_read_observers_v1"]);
     }
     let ended = || World {
         stored: Some(until(NEW, 1000)),
@@ -641,10 +598,16 @@ async fn only_an_acquiring_read_renews() {
     };
     let renewed = near().route(true).await;
     renewed.serves(NEW, 3, false);
-    assert_eq!(renewed.sent, ["find observers", "findAndModify observers"]);
+    assert_eq!(
+        renewed.sent,
+        [
+            "find agent_read_observers_v1",
+            "findAndModify agent_read_observers_v1"
+        ]
+    );
     let forwarded = near().route(false).await;
     forwarded.serves(NEW, 3, false);
-    assert_eq!(forwarded.sent, ["find observers"]);
+    assert_eq!(forwarded.sent, ["find agent_read_observers_v1"]);
 
     // A custody that ended before its renewal is acquired like a missing one.
     let ended = World {
@@ -681,7 +644,7 @@ async fn a_forwarded_read_never_acquires() {
     assert!(first.acquired());
     let absent = World::default().route(false).await;
     absent.refused("member");
-    assert_eq!(absent.sent, ["find observers"]);
+    assert_eq!(absent.sent, ["find agent_read_observers_v1"]);
 
     // The live custody of a member that is gone is replaced by the acquiring read only.
     let gone = || {
@@ -697,7 +660,7 @@ async fn a_forwarded_read_never_acquires() {
     assert_eq!(replaced.opened, [[OLD, NEW]]);
     let forwarded = gone().route(false).await;
     forwarded.refused("member");
-    assert_eq!(forwarded.sent, ["find observers"]);
+    assert_eq!(forwarded.sent, ["find agent_read_observers_v1"]);
 
     // A process that lost its membership during the acquisition does not answer.
     let left = World {
@@ -731,7 +694,7 @@ async fn the_native_owner_reads_before_the_preferred_member() {
         };
         let reader = world.reader().await;
         let id = AgentId("agt_fixture".into());
-        let answer = resolve_destination(&reader, &id, CREATED, true).await;
+        let answer = resolve_destination(&reader.routing(), &id, CREATED, true).await;
         let sent = reader.source.peer.sent();
         let asked = sent
             .iter()
@@ -1008,8 +971,8 @@ async fn a_refresh_claims_only_due_custody() {
         names(sent),
         [
             "find members",
-            "update observers",
-            "aggregate observers",
+            "update agent_read_observers_v1",
+            "aggregate agent_read_observers_v1",
             "find owners"
         ]
     );

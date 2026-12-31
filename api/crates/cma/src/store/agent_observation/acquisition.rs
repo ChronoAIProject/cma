@@ -1,4 +1,4 @@
-//! Give the read custody of the core store the rows and the write admission of this process.
+//! Give the read custody of the core store the members and the write admission of this process.
 use super::*;
 use crate::store::{
     agent_ownership::{admission::AdmittedOpenError, member_from},
@@ -8,63 +8,55 @@ use crate::store::{
 };
 #[cfg(test)]
 use cma_core_store::agent_observation_lease::acquisition::ObservationClaim;
-use cma_core_store::agent_observation_lease::acquisition::ObservationSource;
+use cma_core_store::agent_observation_lease::acquisition::{
+    AcquisitionSource, MemberWrite as RowWrite,
+};
 use futures_util::future::BoxFuture;
-use mongodb::{error::Error as DriverError, results::UpdateResult};
 
 #[cfg(test)]
 #[path = "acquisition_tests.rs"]
 mod tests;
 
-impl ObservationSource for MongoAgentObservation {
-    fn leases(&self) -> &Collection<Document> {
-        &self.leases
+impl MongoAgentObservation {
+    pub(super) fn acquisition(&self) -> AcquisitionSource<'_, Self> {
+        AcquisitionSource {
+            store: self,
+            core: self.source.core(),
+            members: MEMBERS,
+            read_agent,
+            read_member: member_from,
+            membership: |own| Box::pin(own.observation_membership()),
+            open,
+            observe_member_write,
+        }
     }
+}
 
-    fn members(&self) -> &Collection<Document> {
-        &self.members
-    }
-
-    fn agents(&self) -> &Collection<Document> {
-        &self.source.agents
-    }
-
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        read_agent(row)
-    }
-
-    fn read_member(row: &Document) -> Result<Member, OwnershipError> {
-        member_from(row)
-    }
-
-    async fn membership(&self) -> Result<Membership, AgentReadError> {
-        self.observation_membership().await
-    }
-
-    async fn open(
-        &self,
-        members: &[&str],
-        until: Instant,
-    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError> {
-        self.source
+fn open<'a>(
+    own: &'a MongoAgentObservation,
+    members: &'a [&'a str],
+    until: Instant,
+) -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError>> {
+    Box::pin(async move {
+        own.source
             .open_admitted_session_for_members(members, until, "observation_acquire")
             .await
             .map_err(|error| match error {
                 AdmittedOpenError::Timeout => unavailable("observation acquisition contention"),
                 AdmittedOpenError::Driver(error) => unavailable(error),
             })
-    }
+    })
+}
 
-    fn observe_member_write<'a>(
-        &self,
-        operation: &'static str,
-        member: &str,
-        session: &Document,
-        write: BoxFuture<'a, Result<UpdateResult, DriverError>>,
-    ) -> BoxFuture<'a, Result<UpdateResult, DriverError>> {
-        let trace = MemberWrite::start(operation, member, None, None, Some(session));
-        Box::pin(trace.observe(write))
-    }
+fn observe_member_write<'a>(
+    _: &MongoAgentObservation,
+    operation: &'static str,
+    member: &str,
+    session: &Document,
+    write: RowWrite<'a>,
+) -> RowWrite<'a> {
+    let trace = MemberWrite::start(operation, member, None, None, Some(session));
+    Box::pin(trace.observe(write))
 }
 
 #[cfg(test)]
@@ -85,7 +77,9 @@ impl MongoAgentObservation {
             replace,
         };
         cma_core_store::agent_observation_lease::acquisition::acquire_in_session(
-            self, claim, session,
+            &self.acquisition(),
+            claim,
+            session,
         )
         .await
     }

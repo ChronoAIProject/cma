@@ -7,8 +7,8 @@ use super::{
 use cma_core_store::{
     agent_observation_lease::{
         acquisition::{
-            acquire, failure_name, refused, rules::*, AcquisitionError, ObservationClaim,
-            ObservationSource,
+            acquire, failure_name, refused, rules::*, AcquisitionError, AcquisitionSource,
+            MemberWrite, ObservationClaim,
         },
         custody::ObservationDestinationError,
         read,
@@ -27,9 +27,7 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{deserialize_from_bson, doc, Bson, DateTime, Document},
-    error::{Error, TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
-    results::UpdateResult,
-    Collection,
+    error::{TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT},
 };
 use std::{
     sync::{
@@ -41,7 +39,7 @@ use std::{
 use tokio::time::Instant;
 
 pub(super) const CREATED: &str = "1970-01-01T00:00:01Z";
-pub(super) const LEASES: &str = "observers";
+pub(super) const LEASES: &str = "agent_read_observers_v1";
 pub(super) const MEMBERS: &str = "members";
 pub(super) const AGENTS: &str = "agents";
 pub(super) const OLD: &str = "old-member";
@@ -130,15 +128,8 @@ impl Stage {
     async fn claim_until(self, replace: Option<AgentObservationToken>, until: Instant) -> Seen {
         let attempts = AtomicUsize::new(0);
         let peer = Peer::start(move |command| self.answer(&attempts, command)).await;
-        let database = peer.client.database("peer_fixture");
-        let source = Source {
-            leases: database.collection(LEASES),
-            members: database.collection(MEMBERS),
-            agents: database.collection(AGENTS),
-            opened: Mutex::default(),
-            fenced: Mutex::default(),
-            peer,
-        };
+        let source = Source::new(peer);
+        let core = source.peer.store();
         let id = AgentId("agt_fixture".into());
         let claim = ObservationClaim {
             id: &id,
@@ -146,7 +137,17 @@ impl Stage {
             instance: NEW,
             replace: replace.as_ref(),
         };
-        let answer = acquire(&source, claim, until).await;
+        let acquisition = AcquisitionSource {
+            store: &source,
+            core: &core,
+            members: MEMBERS,
+            read_agent,
+            read_member,
+            membership,
+            open,
+            observe_member_write,
+        };
+        let answer = acquire(&acquisition, claim, until).await;
         Seen {
             answer: answer.map_err(reason),
             sent: source.peer.sent(),
@@ -198,78 +199,78 @@ impl Seen {
     }
 }
 
+/// The application of these tests: its database and what it was asked for.
 pub(super) struct Source {
     pub(super) peer: Peer,
-    pub(super) leases: Collection<Document>,
-    pub(super) members: Collection<Document>,
-    pub(super) agents: Collection<Document>,
     pub(super) opened: Mutex<Vec<Vec<String>>>,
-    pub(super) fenced: Mutex<Vec<(&'static str, String)>>,
+    fenced: Mutex<Vec<(&'static str, String)>>,
 }
 
-impl ObservationSource for Source {
-    fn leases(&self) -> &Collection<Document> {
-        &self.leases
+impl Source {
+    pub(super) fn new(peer: Peer) -> Self {
+        Self {
+            peer,
+            opened: Mutex::default(),
+            fenced: Mutex::default(),
+        }
     }
+}
 
-    fn members(&self) -> &Collection<Document> {
-        &self.members
-    }
+pub(super) fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+    deserialize_from_bson(row.get("record").cloned().unwrap_or(Bson::Null))
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
 
-    fn agents(&self) -> &Collection<Document> {
-        &self.agents
-    }
+pub(super) fn read_member(row: &Document) -> Result<Member, OwnershipError> {
+    Ok(Member {
+        instance_id: row.get_str("_id").unwrap().into(),
+        protocol: row.get_i64("protocol").unwrap() as u32,
+        relay_address: String::new(),
+        expires_at_ms: 0,
+        draining: row.get_bool("draining").unwrap(),
+        owned_agents: 0,
+        max_owned_agents: 1,
+    })
+}
 
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        deserialize_from_bson(row.get("record").cloned().unwrap_or(Bson::Null))
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-    }
-
-    fn read_member(row: &Document) -> Result<Member, OwnershipError> {
-        Ok(Member {
-            instance_id: row.get_str("_id").unwrap().into(),
-            protocol: row.get_i64("protocol").unwrap() as u32,
-            relay_address: String::new(),
-            expires_at_ms: 0,
-            draining: row.get_bool("draining").unwrap(),
-            owned_agents: 0,
-            max_owned_agents: 1,
-        })
-    }
-
-    /// At the time 1000 only the new member serves reads.
-    async fn membership(&self) -> Result<Membership, AgentReadError> {
-        let serving = Self::read_member(&member(NEW, true, false)).unwrap();
+/// At the time 1000 only the new member serves reads.
+fn membership(_: &Source) -> BoxFuture<'_, Result<Membership, AgentReadError>> {
+    let serving = read_member(&member(NEW, true, false)).unwrap();
+    let members = vec![Member {
+        expires_at_ms: 9000,
+        ..serving
+    }];
+    Box::pin(async move {
         Ok(Membership {
             now_ms: 1000,
-            members: vec![Member {
-                expires_at_ms: 9000,
-                ..serving
-            }],
+            members,
         })
-    }
+    })
+}
 
-    async fn open(
-        &self,
-        members: &[&str],
-        _: Instant,
-    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError> {
+pub(super) fn open<'a>(
+    source: &'a Source,
+    members: &'a [&'a str],
+    _: Instant,
+) -> BoxFuture<'a, Result<(GuardedSession, Option<AdmittedTransaction>), AgentReadError>> {
+    Box::pin(async move {
         let members = members.iter().map(|member| (*member).to_owned()).collect();
-        self.opened.lock().unwrap().push(members);
-        let session = self.peer.client.start_session().await.unwrap();
+        source.opened.lock().unwrap().push(members);
+        let session = source.peer.client.start_session().await.unwrap();
         Ok((GuardedSession::from(session), None))
-    }
+    })
+}
 
-    fn observe_member_write<'a>(
-        &self,
-        operation: &'static str,
-        member: &str,
-        _: &Document,
-        write: BoxFuture<'a, Result<UpdateResult, Error>>,
-    ) -> BoxFuture<'a, Result<UpdateResult, Error>> {
-        self.fenced.lock().unwrap().push((operation, member.into()));
-        write
-    }
+pub(super) fn observe_member_write<'a>(
+    source: &Source,
+    operation: &'static str,
+    member: &str,
+    _: &Document,
+    write: MemberWrite<'a>,
+) -> MemberWrite<'a> {
+    let mut fenced = source.fenced.lock().unwrap();
+    fenced.push((operation, member.into()));
+    write
 }
 
 #[test]
@@ -289,17 +290,23 @@ async fn an_aborted_attempt_is_repeated_until_the_end() {
     assert_eq!(seen.opened, vec![Vec::<String>::new(); 3]);
     assert_eq!(seen.sent("abortTransaction"), 2);
     assert_eq!(seen.sent("commitTransaction"), 1);
-    assert_eq!(seen.sent("find observers"), 2);
+    assert_eq!(seen.sent("find agent_read_observers_v1"), 2);
 
     stage.failing = usize::MAX;
     let seen = stage.clone().claim(None).await;
     seen.refused("observation acquisition contention");
-    assert_eq!((seen.opened.len(), seen.sent("find observers")), (5, 4));
+    assert_eq!(
+        (seen.opened.len(), seen.sent("find agent_read_observers_v1")),
+        (5, 4)
+    );
     assert_eq!(seen.sent("commitTransaction"), 0);
 
     let seen = stage.clone().claim_until(None, Instant::now()).await;
     seen.refused("observation acquisition contention");
-    assert_eq!((seen.opened.len(), seen.sent("find observers")), (1, 0));
+    assert_eq!(
+        (seen.opened.len(), seen.sent("find agent_read_observers_v1")),
+        (1, 0)
+    );
 
     stage.failure = refusal(13, "Unauthorized", "Other");
     let seen = stage.claim(None).await;
@@ -317,7 +324,7 @@ async fn a_usable_winner_ends_the_repetition() {
     assert_eq!(seen.answer.as_ref().unwrap(), &winner);
     assert_eq!(seen.opened.len(), 1);
     assert_eq!(
-        seen.command("find observers")
+        seen.command("find agent_read_observers_v1")
             .get_document("filter")
             .unwrap(),
         &doc! {"_id": "agt_fixture", "$expr": {"$gt": ["$expires_at", "$$NOW"]}}
@@ -399,7 +406,7 @@ async fn an_unknown_commit_gives_no_custody() {
 async fn a_named_lease_is_never_created_again() {
     let seen = Stage::with(None).claim(Some(token(OLD, 3))).await;
     seen.refused("read custody disappeared");
-    assert_eq!(seen.sent("insert observers"), 0);
+    assert_eq!(seen.sent("insert agent_read_observers_v1"), 0);
     assert_eq!(seen.names().last().unwrap(), "abortTransaction");
 }
 
@@ -408,7 +415,7 @@ async fn a_first_lease_starts_empty() {
     let seen = Stage::with(None).claim(None).await;
     assert_eq!(seen.answer.as_ref().unwrap(), &lease(NEW, 4, true));
     let rows = seen
-        .command("insert observers")
+        .command("insert agent_read_observers_v1")
         .get_array("documents")
         .unwrap();
     assert_eq!(
@@ -422,11 +429,11 @@ async fn a_first_lease_starts_empty() {
     assert_eq!(
         seen.names(),
         [
-            "aggregate observers",
+            "aggregate agent_read_observers_v1",
             "findAndModify agents",
-            "insert observers",
+            "insert agent_read_observers_v1",
             "aggregate members",
-            "findAndModify observers",
+            "findAndModify agent_read_observers_v1",
             "commitTransaction"
         ]
     );
@@ -452,7 +459,7 @@ async fn a_live_lease_is_kept() {
         let seen = Stage::with(Some(stored.clone())).claim(replace).await;
         assert_eq!(seen.answer.as_ref().unwrap(), &stored);
         assert_eq!(seen.sent("aggregate members"), 0);
-        assert_eq!(seen.sent("findAndModify observers"), 0);
+        assert_eq!(seen.sent("findAndModify agent_read_observers_v1"), 0);
         assert_eq!(seen.sent("commitTransaction"), 1);
     }
 }
@@ -473,7 +480,7 @@ async fn a_takeover_asks_the_former_holder() {
     let seen = stage.claim(Some(token(OLD, 3))).await;
     assert_eq!(seen.answer.as_ref().unwrap(), &stored);
     assert!(seen.fenced.is_empty());
-    assert_eq!(seen.sent("findAndModify observers"), 0);
+    assert_eq!(seen.sent("findAndModify agent_read_observers_v1"), 0);
 }
 
 #[tokio::test]
@@ -521,7 +528,7 @@ async fn a_takeover_fences_both_members() {
             ]
         );
         let query = seen
-            .command("findAndModify observers")
+            .command("findAndModify agent_read_observers_v1")
             .get_document("query")
             .unwrap();
         assert_eq!(
@@ -548,7 +555,7 @@ async fn a_member_that_does_not_serve_gets_no_custody() {
             assert_eq!(seen.answer, Err("member".into()));
             assert!(seen.fenced.is_empty());
             assert_eq!(seen.opened.len(), 1);
-            assert_eq!(seen.sent("findAndModify observers"), 0);
+            assert_eq!(seen.sent("findAndModify agent_read_observers_v1"), 0);
             assert_eq!(seen.names().last().unwrap(), "abortTransaction");
         }
     }
@@ -571,7 +578,7 @@ async fn a_changed_member_is_not_fenced() {
     let seen = stage.claim(Some(token(OLD, 3))).await;
     assert_eq!(seen.answer, Err("member".into()));
     assert_eq!(seen.sent("update members"), 1);
-    assert_eq!(seen.sent("findAndModify observers"), 0);
+    assert_eq!(seen.sent("findAndModify agent_read_observers_v1"), 0);
 }
 
 #[tokio::test]
@@ -588,7 +595,7 @@ async fn an_ended_lease_goes_to_the_new_member() {
         source.get_document("update").unwrap(),
         &doc! {"$inc": {"resource_share_guard": 1_i64}}
     );
-    let written = seen.command("findAndModify observers");
+    let written = seen.command("findAndModify agent_read_observers_v1");
     assert_eq!(
         written.get_document("query").unwrap(),
         &doc! {
