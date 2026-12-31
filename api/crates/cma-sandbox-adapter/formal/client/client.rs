@@ -597,6 +597,7 @@ mod home_snapshot_view_policy;
 mod home_snapshot_identity_policy;
 mod home_snapshot_capture_progress;
 mod home_view_lifecycle_policy;
+mod home_export_job_release;
 mod native_home_store;
 mod runtime_dispatch_policy;
 mod suspend_handoff_policy;

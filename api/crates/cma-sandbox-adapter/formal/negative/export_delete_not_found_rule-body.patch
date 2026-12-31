@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy.rs
++++ b/src/provider/home_export_job_release_policy.rs
+@@ -70,3 +70,3 @@
+ pub fn export_delete_not_found(reason: Option<&str>) -> bool {
+-    reason == Some("NotFound")
++    reason == Some("notfound")
+ }

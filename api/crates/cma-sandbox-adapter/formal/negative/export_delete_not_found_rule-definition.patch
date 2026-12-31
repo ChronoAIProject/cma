@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy_spec.rs
++++ b/src/provider/home_export_job_release_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn export_delete_not_found_rule(reason: Option<&str>, complete: bool) -> bool {
+-    complete <==> reason is Some && reason->Some_0@ == "NotFound"@
++    complete ==> reason is Some && reason->Some_0@ == "NotFound"@
+ }

@@ -1044,3 +1044,6 @@ mod home_snapshot_capture_progress;
 
 #[path = "boundary/home_view_lifecycle.rs"]
 mod home_view_lifecycle;
+
+#[path = "boundary/home_export_job_release.rs"]
+mod home_export_job_release;

@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy_spec.rs
++++ b/src/provider/home_export_job_release_policy_spec.rs
+@@ -26,3 +26,3 @@
+         Some(Some(uid)) => uid@.len() > 0 && uid@ != original@,
+-        Some(None) => false,
++        Some(None) => true,
+     }

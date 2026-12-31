@@ -455,3 +455,34 @@ async fn failed_create_with_absent_readback_keeps_the_create_error() {
         1
     );
 }
+
+#[tokio::test]
+async fn exporter_delete_obeys_not_found_reason_and_refuses_missing_fences() {
+    for (status, reason, complete) in [
+        (409, "NotFound", true),
+        (404, "Conflict", false),
+    ] {
+        let fixture = serve(vec![
+            pod_row(pod("export-one", Phase::Failed)),
+            (status, json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+                "reason":reason,"message":"fixture","code":status})),
+        ]).await;
+        let result = fixture.store.remove_export_job(&request(), Some(&ready().receipt)).await;
+        assert_eq!(result.is_ok(), complete);
+        let requests = fixture.finish().await;
+        assert!(requests[0].starts_with("GET "));
+        assert!(requests[1].starts_with("DELETE "));
+    }
+    for mut observed in [pod("replacement", Phase::Failed), pod("export-one", Phase::Failed)] {
+        if observed.metadata.uid.as_deref() == Some("export-one") {
+            observed.metadata.deletion_timestamp = serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+            observed.metadata.resource_version = None;
+        }
+        let fixture = serve(vec![pod_row(observed)]).await;
+        assert!(matches!(fixture.store.remove_export_job(&request(), Some(&ready().receipt)).await,
+            Err(crate::AdapterError::Rejected(_))));
+        let requests = fixture.finish().await;
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET "));
+    }
+}

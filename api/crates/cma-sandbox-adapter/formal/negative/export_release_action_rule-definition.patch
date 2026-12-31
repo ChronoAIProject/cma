@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy_spec.rs
++++ b/src/provider/home_export_job_release_policy_spec.rs
+@@ -14,3 +14,3 @@
+         ExportReleaseAction::Refuse => !qualified,
+-        ExportReleaseAction::Observe => qualified && deleting,
++        ExportReleaseAction::Observe => qualified,
+         ExportReleaseAction::Delete { name, uid, version: sent } => qualified && !deleting

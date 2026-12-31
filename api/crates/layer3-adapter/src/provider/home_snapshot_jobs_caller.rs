@@ -16,7 +16,7 @@ use crate::{
 
 use super::{failure, PersistentHomeVolumes};
 
-#[path = "home_snapshot_job_cleanup.rs"]
+#[path = "home_snapshot_job_cleanup_caller.rs"]
 mod cleanup;
 #[path = "home_snapshot_job_identity_caller.rs"]
 mod identity;

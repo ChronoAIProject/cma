@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy.rs
++++ b/src/provider/home_export_job_release_policy.rs
+@@ -46,3 +46,3 @@
+     }
+-    if deleting {
++    if !deleting {
+         ExportReleaseAction::Observe

@@ -2783,3 +2783,40 @@ items = [
     "home_snapshot_views::HomeViewReleaseError::Observe::0",
     "home_snapshot_views::HomeViewReleaseError::Pending",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Complete snapshot exporter inventories and release only the original Pod incarnation."
+items = [
+    "home_export_job_release_policy",
+    "home_export_job_release_policy::ExportPodFields",
+    "home_export_job_release_policy::ExportPodFields::digest",
+    "home_export_job_release_policy::ExportPodFields::name",
+    "home_export_job_release_policy::ExportPodFields::uid",
+    "home_export_job_release_policy::ExportReleaseAction",
+    "home_export_job_release_policy::ExportReleaseAction::Delete",
+    "home_export_job_release_policy::ExportReleaseAction::Delete::name",
+    "home_export_job_release_policy::ExportReleaseAction::Delete::uid",
+    "home_export_job_release_policy::ExportReleaseAction::Delete::version",
+    "home_export_job_release_policy::ExportReleaseAction::Observe",
+    "home_export_job_release_policy::ExportReleaseAction::Refuse",
+    "home_export_job_release_policy::export_delete_not_found",
+    "home_export_job_release_policy::export_release_action",
+    "home_export_job_release_policy::export_release_complete",
+    "home_snapshot_job_cleanup",
+    "home_snapshot_job_cleanup::ExportInventoryError",
+    "home_snapshot_job_cleanup::ExportInventoryError::Conflict",
+    "home_snapshot_job_cleanup::ExportInventoryError::List",
+    "home_snapshot_job_cleanup::ExportInventoryError::List::0",
+    "home_snapshot_job_cleanup::ExportInventoryError::Record",
+    "home_snapshot_job_cleanup::ExportInventoryError::Record::0",
+    "home_snapshot_job_cleanup::ExportReleaseError",
+    "home_snapshot_job_cleanup::ExportReleaseError::Conflict",
+    "home_snapshot_job_cleanup::ExportReleaseError::Delete",
+    "home_snapshot_job_cleanup::ExportReleaseError::Delete::0",
+    "home_snapshot_job_cleanup::ExportReleaseError::Observe",
+    "home_snapshot_job_cleanup::ExportReleaseError::Observe::0",
+    "home_snapshot_job_cleanup::ExportReleaseError::Pending",
+    "home_snapshot_job_cleanup::export_job_inventory",
+    "home_snapshot_job_cleanup::release_export_job",
+]

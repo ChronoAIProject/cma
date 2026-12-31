@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_job_release_policy.rs
++++ b/src/provider/home_export_job_release_policy.rs
+@@ -61,3 +61,3 @@
+         None => true,
+-        Some(Some(uid)) => !uid.is_empty() && uid != original,
++        Some(Some(uid)) => uid != original,
+         Some(None) => false,

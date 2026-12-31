@@ -44,6 +44,8 @@ mod provider {
     pub mod home_view_lifecycle_policy;
     pub mod home_snapshot_view_policy;
     pub mod home_snapshot_jobs;
+    pub mod home_export_job_release_policy;
+    pub mod home_snapshot_job_cleanup;
     pub mod home_export_observation_policy;
     pub mod home_export_transfer_policy;
     pub mod home_snapshot_job_transfer;
@@ -75,6 +77,7 @@ pub use provider::{
     home_snapshot_view_identity, home_snapshot_view_policy,
     home_snapshot_views, home_view_lifecycle_policy,
     home_snapshot_jobs, home_export_observation_policy,
+    home_export_job_release_policy, home_snapshot_job_cleanup,
     home_snapshot_job_transfer, home_export_transfer_policy,
     home_export_job_shape, home_export_phase, home_export_pod_identity, home_snapshot_job_identity,
     home_creation_policy, home_delete_policy, home_finality_receipts, home_original_claim,
