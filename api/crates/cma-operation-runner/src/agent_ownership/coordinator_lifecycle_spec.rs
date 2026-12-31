@@ -37,4 +37,24 @@ pub open spec fn acquisition_finish_result<E>(
     &&& (result is Unresolved <==> error is None && mode is Drain && remaining)
 }
 
+pub open spec fn drain_registration_result<R>(
+    registered: bool, observed: Option<&Option<R>>, result: DrainRegistration,
+) -> bool {
+    &&& (result is WaitForActivation <==> !registered && observed is None)
+    &&& (result is CompleteUnregistered <==> !registered && (observed matches Some(slot) && *slot is Some))
+}
+
+pub open spec fn drain_maintenance_result(policy: MaintenancePolicy, result: bool) -> bool {
+    result <==> !(policy is ContainFailures)
+}
+
+pub open spec fn drain_membership_result<M>(
+    observed: Result<M, OwnershipError>, result: DrainMembership<M>,
+) -> bool {
+    &&& (result is Confirm <==> observed is Ok)
+    &&& (result matches DrainMembership::Confirm(membership) ==> observed == Ok(membership))
+    &&& (result is ReadMembership <==> observed matches Err(OwnershipError::Unavailable(_)))
+    &&& (result matches DrainMembership::Refuse(error) ==> observed == Err(error))
+}
+
 }

@@ -2,11 +2,12 @@ use cma_operation_runner::agent_ownership::renewal_diagnostics::{renewal_log_pla
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
     heartbeat_cancelled, heartbeat_outcome,
 };
-use cma_operation_runner::agent_ownership::HeartbeatError;
+use cma_operation_runner::agent_ownership::{HeartbeatError, MaintenancePolicy};
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
-    acquisition_finish, acquisition_finish_mode, late_grant_read_needed, lifecycle_drain_admission,
+    acquisition_finish, acquisition_finish_mode, drain_membership, drain_registration,
+    drain_uses_maintenance_lock, late_grant_read_needed, lifecycle_drain_admission,
     lifecycle_stop_admission, retain_custody_error, AcquisitionFinish, AcquisitionFinishMode,
-    Lifecycle,
+    DrainMembership, Lifecycle,
 };
 
 verus! {
@@ -29,6 +30,39 @@ pub fn check_acquisition_finish<E>(mode: AcquisitionFinishMode, remaining: bool,
     let ghost no_error = finished is Complete <==> original is None && (mode is Poll || !remaining);
     let ghost waits = finished is Unresolved <==> original is None && mode is Drain && remaining;
     assert(kept && no_error && waits && (retained matches AcquisitionFinish::Failed(9)) && unresolved is Unresolved && polling is Complete && empty is Complete); // checks acquisition_finish_result with check_acquisition_finish in lifecycle_transition::custody_keeps_late_grants_and_error_priority
+}
+
+pub fn check_drain_registration<R>(registered: bool, observed: Option<&Option<R>>) {
+    let selected = drain_registration(registered, observed);
+    let pending = Some(9u8);
+    let empty = None::<u8>;
+    let wait = drain_registration::<u8>(false, None);
+    let skip = drain_registration(false, Some(&pending));
+    let consumed = drain_registration(false, Some(&empty));
+    let ready = drain_registration::<u8>(true, None);
+    let ghost retained = observed matches Some(slot) && *slot is Some;
+    let ghost synchronizes = selected is WaitForActivation <==> !registered && observed is None;
+    let ghost skips = selected is CompleteUnregistered <==> !registered && retained;
+    assert(synchronizes && skips && wait is WaitForActivation && skip is CompleteUnregistered && consumed is Continue && ready is Continue); // checks drain_registration_result with check_drain_registration in lifecycle_transition::durable_drain_keeps_registration_and_heartbeat_order
+}
+
+pub fn check_drain_maintenance(policy: MaintenancePolicy) {
+    let locked = drain_uses_maintenance_lock(policy);
+    let legacy = drain_uses_maintenance_lock(MaintenancePolicy::Legacy);
+    let contained = drain_uses_maintenance_lock(MaintenancePolicy::ContainFailures);
+    assert((locked <==> policy is Legacy) && legacy && !contained); // checks drain_maintenance_result with check_drain_maintenance in lifecycle_transition::durable_drain_keeps_registration_and_heartbeat_order
+}
+
+pub fn check_drain_membership<M>(outcome: Result<M, OwnershipError>) {
+    let ghost original = outcome;
+    let selected = drain_membership(outcome);
+    let confirmed = drain_membership(Ok(7u8));
+    let unconfirmed = drain_membership::<u8>(Err(OwnershipError::Unavailable(String::new())));
+    let stale = drain_membership::<u8>(Err(OwnershipError::Stale));
+    let ghost kept = &selected matches DrainMembership::Confirm(membership) ==> original == Ok(*membership);
+    let ghost refused = &selected matches DrainMembership::Refuse(error) ==> original == Err(*error);
+    let ghost reads = selected is ReadMembership <==> original matches Err(OwnershipError::Unavailable(_));
+    assert(kept && refused && reads && (confirmed matches DrainMembership::Confirm(7)) && unconfirmed is ReadMembership && (stale matches DrainMembership::Refuse(OwnershipError::Stale))); // checks drain_membership_result with check_drain_membership in lifecycle_transition::durable_drain_keeps_registration_and_heartbeat_order
 }
 
 pub fn check_lifecycle_stop() {

@@ -2,6 +2,7 @@
 use vstd::prelude::*;
 
 /// Immutable for one process incarnation. Existing constructors select Legacy.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum MaintenancePolicy {
     #[default]

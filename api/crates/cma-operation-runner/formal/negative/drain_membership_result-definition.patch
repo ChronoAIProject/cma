@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -55,3 +55,3 @@
+     &&& (result matches DrainMembership::Confirm(membership) ==> observed == Ok(membership))
+-    &&& (result is ReadMembership <==> observed matches Err(OwnershipError::Unavailable(_)))
++    &&& (result is ReadMembership ==> observed is Err)
+     &&& (result matches DrainMembership::Refuse(error) ==> observed == Err(error))

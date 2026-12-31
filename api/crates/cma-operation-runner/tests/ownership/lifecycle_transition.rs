@@ -210,6 +210,48 @@ fn custody_keeps_late_grants_and_error_priority() {
 }
 
 #[test]
+fn durable_drain_keeps_registration_and_heartbeat_order() {
+    use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
+        drain_membership, drain_registration, drain_uses_maintenance_lock, DrainMembership,
+        DrainRegistration,
+    };
+    use cma_operation_runner::agent_ownership::MaintenancePolicy;
+
+    let unregistered = Some("pending registration");
+    let registered: Option<&str> = None;
+    assert!(matches!(
+        drain_registration::<&str>(false, None),
+        DrainRegistration::WaitForActivation,
+    ));
+    assert!(matches!(
+        drain_registration(false, Some(&unregistered)),
+        DrainRegistration::CompleteUnregistered,
+    ));
+    assert!(matches!(
+        drain_registration(false, Some(&registered)),
+        DrainRegistration::Continue,
+    ));
+    assert!(matches!(
+        drain_registration::<&str>(true, None),
+        DrainRegistration::Continue,
+    ));
+    assert!(drain_uses_maintenance_lock(MaintenancePolicy::Legacy));
+    assert!(!drain_uses_maintenance_lock(MaintenancePolicy::ContainFailures));
+    assert!(matches!(
+        drain_membership(Ok(7)),
+        DrainMembership::Confirm(7),
+    ));
+    assert!(matches!(
+        drain_membership::<u8>(Err(OwnershipError::Unavailable("lost reply".into()))),
+        DrainMembership::ReadMembership,
+    ));
+    assert!(matches!(
+        drain_membership::<u8>(Err(OwnershipError::Stale)),
+        DrainMembership::Refuse(OwnershipError::Stale),
+    ));
+}
+
+#[test]
 fn heartbeat_diagnostics_preserve_original_outcomes() {
     use HeartbeatError::{Deadline, Store};
     use OwnershipError::{IncompatibleProtocol, Invalid, Stale, Unavailable};

@@ -1,5 +1,6 @@
 //! Drain and failure-revocation transitions for a process-local ownership coordinator.
 
+use super::MaintenancePolicy;
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{
     future::Future,
@@ -180,5 +181,52 @@ pub fn acquisition_finish<E>(
             AcquisitionFinish::Unresolved
         }
         None => AcquisitionFinish::Complete,
+    }
+}
+
+/// Registration states that determine how far drain must proceed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DrainRegistration {
+    WaitForActivation,
+    CompleteUnregistered,
+    Continue,
+}
+
+// Rule — An unregistered process must first synchronize with activation. A retained registration then proves no heartbeat is needed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_registration_result(registered, observed, result)))]
+pub fn drain_registration<R>(
+    registered: bool,
+    observed: Option<&Option<R>>,
+) -> DrainRegistration {
+    match (registered, observed) {
+        (false, None) => DrainRegistration::WaitForActivation,
+        (false, Some(registration)) if registration.is_some() => {
+            DrainRegistration::CompleteUnregistered
+        }
+        _ => DrainRegistration::Continue,
+    }
+}
+
+// Rule — Legacy drain serializes with normal maintenance. Contained failures bypass that lock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_maintenance_result(policy, result)))]
+pub fn drain_uses_maintenance_lock(policy: MaintenancePolicy) -> bool {
+    matches!(policy, MaintenancePolicy::Legacy)
+}
+
+/// The exact action after attempting the durable draining heartbeat.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DrainMembership<M> {
+    Confirm(M),
+    ReadMembership,
+    Refuse(OwnershipError),
+}
+
+// Rule — Verify the exact successful heartbeat. Only an unavailable heartbeat permits a fresh membership read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures drain_membership_result(observed, result)))]
+pub fn drain_membership<M>(observed: Result<M, OwnershipError>) -> DrainMembership<M> {
+    match observed {
+        Ok(membership) => DrainMembership::Confirm(membership),
+        Err(OwnershipError::Unavailable(_)) => DrainMembership::ReadMembership,
+        Err(error) => DrainMembership::Refuse(error),
     }
 }

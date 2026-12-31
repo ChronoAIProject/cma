@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -228,3 +228,3 @@
+         Ok(membership) => DrainMembership::Confirm(membership),
+-        Err(OwnershipError::Unavailable(_)) => DrainMembership::ReadMembership,
++        Err(error @ OwnershipError::Unavailable(_)) => DrainMembership::Refuse(error),
+         Err(error) => DrainMembership::Refuse(error),
