@@ -4,6 +4,36 @@ use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
 };
 
 #[test]
+fn matches_both_retirement_participant_identifiers() {
+    use cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches;
+
+    assert!(retirement_participant_matches(
+        "sandbox-a",
+        "owner-a",
+        "sandbox-a",
+        "owner-a"
+    ));
+    assert!(!retirement_participant_matches(
+        "sandbox-a",
+        "owner-a",
+        "sandbox-b",
+        "owner-a"
+    ));
+    assert!(!retirement_participant_matches(
+        "sandbox-a",
+        "owner-a",
+        "sandbox-a",
+        "owner-b"
+    ));
+    assert!(!retirement_participant_matches(
+        "sandbox-a",
+        "owner-a",
+        "owner-a",
+        "sandbox-a"
+    ));
+}
+
+#[test]
 fn requires_the_same_session_parent_observation_after_unmatched_writes() {
     assert!(matches!(
         child_fence_step(FenceObservation::WriteMatched(1)),

@@ -223,8 +223,12 @@ fn participants(
 ) -> Result<Vec<RetirementChild>, SandboxStoreError> {
     if agents.len() > layer2_core::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS
         || agents.iter().any(|agent| {
-            agent.sandbox_id != parent.id
-                || agent.owner != parent.owner
+            !cma_core_store::sandbox_storage::retirement_child_fence::rules::retirement_participant_matches(
+                parent.id.as_str(),
+                parent.owner.as_str(),
+                agent.sandbox_id.as_str(),
+                agent.owner.as_str(),
+            )
                 || !retirement_debt_is_local(agent)
         })
     {

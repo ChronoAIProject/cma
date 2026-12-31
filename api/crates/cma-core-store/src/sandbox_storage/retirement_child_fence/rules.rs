@@ -82,3 +82,14 @@ pub fn child_fence_parent_result<T, E>(observed: Result<Option<T>, E>) -> Result
         FenceStep::Allow
     ))
 }
+
+/// A retirement participant must belong to both the same Sandbox and the same owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures retirement_participant_identity(parent, owner, child_parent, child_owner, agrees)))]
+pub fn retirement_participant_matches(
+    parent: &str,
+    owner: &str,
+    child_parent: &str,
+    child_owner: &str,
+) -> bool {
+    parent == child_parent && owner == child_owner
+}

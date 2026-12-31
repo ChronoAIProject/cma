@@ -1,4 +1,10 @@
 verus! {
+    pub open spec fn retirement_participant_identity(
+        parent: &str, owner: &str, child_parent: &str, child_owner: &str, result: bool,
+    ) -> bool {
+        result == (child_parent@ == parent@ && child_owner@ == owner@)
+    }
+
     pub open spec fn child_fence_step_rule(
         observation: FenceObservation, step: FenceStep,
     ) -> bool {

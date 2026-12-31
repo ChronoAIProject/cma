@@ -1,10 +1,26 @@
 use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
     child_fence_parent_result, child_fence_query, child_fence_step, child_fence_write_result,
-    FenceObservation, FenceStep,
+    retirement_participant_matches, FenceObservation, FenceStep,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_retirement_participant(parent: &str, owner: &str, child: &str, observed_owner: &str) {
+        let actual = retirement_participant_matches(parent, owner, child, observed_owner);
+        let exact = retirement_participant_matches("sandbox-a", "owner-a", "sandbox-a", "owner-a");
+        let wrong_parent = retirement_participant_matches("sandbox-a", "owner-a", "sandbox-b", "owner-a");
+        let wrong_owner = retirement_participant_matches("sandbox-a", "owner-a", "sandbox-a", "owner-b");
+        proof {
+            reveal_strlit("sandbox-a");
+            reveal_strlit("sandbox-b");
+            reveal_strlit("owner-a");
+            reveal_strlit("owner-b");
+        }
+        let ghost agrees = exact && !wrong_parent && !wrong_owner
+            && actual == (parent@ == child@ && owner@ == observed_owner@);
+        assert(agrees); // checks retirement_participant_identity with retirement_child_fence_client::linked_retirement_participant in retirement_child_fence::matches_both_retirement_participant_identifiers
+    }
+
     pub fn linked_child_fence_step(matched: u64, exists: bool) {
         let write = child_fence_step(FenceObservation::WriteMatched(matched));
         let parent = child_fence_step(FenceObservation::ParentPresent(exists));
