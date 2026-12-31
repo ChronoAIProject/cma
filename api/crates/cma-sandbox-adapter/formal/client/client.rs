@@ -588,3 +588,5 @@ mod home_export_phase;
 mod home_export_pod_identity;
 
 mod home_export_transfer_policy;
+
+mod home_export_observation_policy;

@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy.rs
++++ b/src/provider/home_export_observation_policy.rs
+@@ -57,3 +57,3 @@
+     match existing {
+-        Some(pod) => ExportCreateRoute::Existing(pod),
++        Some(_) => ExportCreateRoute::Missing,
+         None => ExportCreateRoute::Missing,

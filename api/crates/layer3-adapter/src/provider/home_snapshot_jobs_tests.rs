@@ -410,3 +410,48 @@ fn exporter_phase_requires_the_actual_full_status_count() {
         Err(crate::AdapterError::Unavailable(_))
     ));
 }
+
+#[tokio::test]
+async fn wrong_prior_view_refuses_before_reading_the_restored_volume() {
+    let fixture = serve(vec![pod_row(pod("export-one", Phase::Ready))]).await;
+    let mut previous = ready();
+    previous.view.receipt.volume_generation = "replacement".into();
+    assert!(matches!(
+        fixture
+            .store
+            .observe_export_job(&request(), &previous)
+            .await,
+        Err(crate::AdapterError::Rejected(_))
+    ));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
+    assert!(requests[0].contains("/pods/"));
+}
+
+#[tokio::test]
+async fn failed_create_with_absent_readback_keeps_the_create_error() {
+    let fixture = serve(vec![
+        row(view_claim("view-one", true)),
+        snapshot(),
+        status(404),
+        status(500),
+        status(404),
+    ])
+    .await;
+    let error = fixture
+        .store
+        .prepare_export_job(&request())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("schedule snapshot exporter"));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 5);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.starts_with("POST "))
+            .count(),
+        1
+    );
+}

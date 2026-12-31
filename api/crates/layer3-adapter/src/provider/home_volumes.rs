@@ -23,7 +23,7 @@ mod snapshots;
 #[path = "home_snapshot_views.rs"]
 mod snapshot_views;
 
-#[path = "home_snapshot_jobs.rs"]
+#[path = "home_snapshot_jobs_caller.rs"]
 mod snapshot_jobs;
 
 /// Namespaced disk allocation and cleanup beneath recorded Sandbox home authority.

@@ -2373,3 +2373,35 @@ items = [
     "home_export_transfer_policy::ExportLifecycle::Failed",
     "home_export_transfer_policy::export_lifecycle_tag",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule one exact snapshot exporter Pod and qualify its observable lifecycle."
+items = [
+    "home_export_observation_policy",
+    "home_snapshot_jobs",
+    "home_export_observation_policy::export_observation_transition",
+    "home_export_observation_policy::export_observation_view_allowed",
+    "home_export_observation_policy::export_observation_receipt_matches",
+    "home_export_observation_policy::export_creation_route",
+    "home_export_observation_policy::ExportObservationReceipt",
+    "home_export_observation_policy::ExportObservationReceipt::request_digest",
+    "home_export_observation_policy::ExportObservationReceipt::reference",
+    "home_export_observation_policy::ExportObservationReceipt::generation",
+    "home_export_observation_policy::ExportLifecycle",
+    "home_export_observation_policy::ExportLifecycle::Pending",
+    "home_export_observation_policy::ExportLifecycle::Exporting",
+    "home_export_observation_policy::ExportLifecycle::Ready",
+    "home_export_observation_policy::ExportLifecycle::Failed",
+    "home_export_observation_policy::ExportCreateRoute",
+    "home_export_observation_policy::ExportCreateRoute::Existing",
+    "home_export_observation_policy::ExportCreateRoute::Existing::0",
+    "home_export_observation_policy::ExportCreateRoute::Missing",
+    "home_snapshot_jobs::read_export_pod",
+    "home_snapshot_jobs::schedule_export_pod",
+    "home_snapshot_jobs::ExportScheduleError",
+    "home_snapshot_jobs::ExportScheduleError::Read",
+    "home_snapshot_jobs::ExportScheduleError::Read::0",
+    "home_snapshot_jobs::ExportScheduleError::Create",
+    "home_snapshot_jobs::ExportScheduleError::Create::0",
+]

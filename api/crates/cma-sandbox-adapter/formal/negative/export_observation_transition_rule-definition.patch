@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy_spec.rs
++++ b/src/provider/home_export_observation_policy_spec.rs
+@@ -6,3 +6,3 @@
+     accepted <==> !(observed is Pending && !(previous is Pending)
+-        || observed is Exporting && (previous is Ready || previous is Failed)
++        || observed is Exporting && previous is Failed
+         || observed is Ready && previous is Failed)

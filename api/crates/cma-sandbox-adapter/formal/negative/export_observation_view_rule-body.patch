@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy.rs
++++ b/src/provider/home_export_observation_policy.rs
+@@ -27,3 +27,3 @@
+ pub fn export_observation_view_allowed(phase: ExportLifecycle, bound_volume: Option<&str>) -> bool {
+-    bound_volume.is_some() || matches!(phase, ExportLifecycle::Pending | ExportLifecycle::Failed)
++    bound_volume.is_some() || matches!(phase, ExportLifecycle::Pending | ExportLifecycle::Ready | ExportLifecycle::Failed)
+ }

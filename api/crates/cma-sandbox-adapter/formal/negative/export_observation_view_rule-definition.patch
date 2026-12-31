@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy_spec.rs
++++ b/src/provider/home_export_observation_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn export_observation_view_rule(phase: ExportLifecycle, bound_volume: Option<&str>, accepted: bool) -> bool {
+-    accepted <==> (phase is Exporting || phase is Ready ==> bound_volume is Some)
++    accepted <==> (phase is Exporting ==> bound_volume is Some)
+ }

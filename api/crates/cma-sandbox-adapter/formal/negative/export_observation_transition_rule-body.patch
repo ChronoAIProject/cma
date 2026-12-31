@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy.rs
++++ b/src/provider/home_export_observation_policy.rs
+@@ -20,3 +20,3 @@
+         ExportLifecycle::Exporting => !matches!(observed, ExportLifecycle::Pending),
+-        ExportLifecycle::Ready => matches!(observed, ExportLifecycle::Ready | ExportLifecycle::Failed),
++        ExportLifecycle::Ready => matches!(observed, ExportLifecycle::Exporting | ExportLifecycle::Ready | ExportLifecycle::Failed),
+         ExportLifecycle::Failed => matches!(observed, ExportLifecycle::Failed),

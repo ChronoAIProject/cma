@@ -1018,3 +1018,6 @@ mod home_export_job_identity;
 
 #[path = "boundary/home_export_transfer.rs"]
 mod home_export_transfer;
+
+#[path = "boundary/home_export_observation.rs"]
+mod home_export_observation;

@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy_spec.rs
++++ b/src/provider/home_export_observation_policy_spec.rs
+@@ -26,3 +26,3 @@
+             ExportCreateRoute::Existing(out) => out == pod,
+-            ExportCreateRoute::Missing => false,
++            ExportCreateRoute::Missing => true,
+         },

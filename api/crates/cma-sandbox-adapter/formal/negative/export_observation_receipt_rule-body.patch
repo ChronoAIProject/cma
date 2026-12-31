@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_observation_policy.rs
++++ b/src/provider/home_export_observation_policy.rs
+@@ -45,3 +45,3 @@
+         && expected.reference == observed.reference
+-        && expected.generation == observed.generation
++        && expected.generation == expected.generation
+ }
