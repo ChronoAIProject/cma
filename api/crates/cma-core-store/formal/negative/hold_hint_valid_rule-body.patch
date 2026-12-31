@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -179,3 +179,2 @@
+         && hint.receiver_lease_ms == receiver_lease_ms
+-        && hint.owner_epoch > 0
+         && hint.claimed_revision > 0

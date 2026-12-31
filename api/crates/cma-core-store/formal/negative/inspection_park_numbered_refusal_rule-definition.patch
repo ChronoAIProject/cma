@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -177,3 +177,2 @@
+             &&& probe_spent == (prior is Some && prior->Some_0.same_effect && (flags.probe_pending || flags.probe_spent))
+-            &&& probe == (!probe_spent && (reason@ == "deadline"@ || reason@ == "transport_unavailable"@))
+         },

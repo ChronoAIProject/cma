@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/rules.rs
++++ b/src/agent_failure_pacing/ownership/rules.rs
+@@ -169,3 +169,3 @@
+ pub fn hold_shape(fields: usize, key_fields: usize, bytes: usize) -> bool {
+-    fields == 11 && key_fields == 15 && bytes <= 4096
++    fields == 11 && bytes <= 4096
+ }

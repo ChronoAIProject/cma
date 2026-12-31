@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/rules.rs
+@@ -43,3 +43,3 @@
+ pub fn audits_full(held: usize) -> bool {
+-    held >= MAX_AUDITS
++    held > MAX_AUDITS
+ }

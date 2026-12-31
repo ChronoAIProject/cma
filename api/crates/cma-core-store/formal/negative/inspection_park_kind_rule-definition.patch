@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn inspection_park_kind_rule(operation: ParkText, step: ParkText, result: bool) -> bool {
+-    result <==> !(operation is Absent && step is Absent)
++    result <==> !(operation is Absent)
+ }

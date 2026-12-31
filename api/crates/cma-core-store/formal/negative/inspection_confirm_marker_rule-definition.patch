@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -278,3 +278,2 @@
+         && inspection_park_number(marker.originating_fence, inspection_park_origin(lease));
+-    &&& (result is Conflict <==> !named)
+     &&& (result is Settled <==> named && marker.inspection_confirmed == Some(true))

@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -44,3 +44,2 @@
+         && row.stored_shard == Some(row.sandbox_shard as i64)
+-        && row.scanned
+ }

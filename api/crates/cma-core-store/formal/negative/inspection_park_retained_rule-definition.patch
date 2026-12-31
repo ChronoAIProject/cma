@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -81,3 +81,2 @@
+         }
+-        &&& flags.inspection_confirmed ==> flags.retry_claimed && flags.probe_spent
+     }

@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -25,3 +25,2 @@
+         &&& lineage.sandbox_owner@ == lineage.owner@
+-        &&& lineage.workspace_owner@ == lineage.owner@
+         &&& lineage.workspace_sandbox@ == lineage.sandbox@

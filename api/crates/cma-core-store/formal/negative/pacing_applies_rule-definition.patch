@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -83,3 +83,2 @@
+         &&& pacing_class_rule(pacing.class, true) && work.reattachable && pacing.repeats <= 4
+-        &&& pacing.ready_at@ == work.ready_at@ && pacing.attempts == work.attempts
+         &&& now matches Some(now) && pacing.until matches Some(until) && now < until && until - now <= 300

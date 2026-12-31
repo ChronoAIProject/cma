@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -59,3 +59,3 @@
+         Some(bytes) => bytes == total + size && bytes <= 128 * 1024,
+-        None => total + size > 128 * 1024,
++        None => true,
+     }

@@ -1,0 +1,6 @@
+--- a/src/connection_recovery_activity/rules_spec.rs
++++ b/src/connection_recovery_activity/rules_spec.rs
+@@ -33,3 +33,2 @@
+             &&& schedule.previous_seq == agent.last_seq && schedule.due_at@ == agent.ready_at@
+-            &&& agent.lease matches Some(lease) && schedule.fence == lease_facts(lease).2
+         },

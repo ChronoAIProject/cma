@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -160,3 +160,3 @@
+         3 => base * 8,
+-        _ => base * 16,
++        _ => base * 8,
+     };

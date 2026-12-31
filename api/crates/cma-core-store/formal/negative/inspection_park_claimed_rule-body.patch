@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -474,3 +474,2 @@
+         && next.id == held.id
+-        && next.kind as u8 == held.kind as u8
+         && next.origin == held.origin

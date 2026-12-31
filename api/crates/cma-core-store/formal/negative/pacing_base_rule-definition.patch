@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -43,3 +43,3 @@
+         Some(base) => paced && base as int == retry.ready_at->0 as int - retry.appended_at->0 as int,
+-        None => !paced,
++        None => true,
+     }

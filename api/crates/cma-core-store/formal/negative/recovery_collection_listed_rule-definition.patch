@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/presence/rules_spec.rs
++++ b/src/agent_capacity_recovery/presence/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn recovery_collection_listed_rule(names: &[&str], wanted: &str, listed: bool) -> bool {
+-    listed <==> exists |i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == wanted@
++    listed ==> exists |i: int| 0 <= i < names@.len() && (#[trigger] names@[i])@ == wanted@
+ }

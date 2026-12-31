@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -8,3 +8,3 @@
+     match stored {
+-        CommandCounter::Absent => result == Some(0u64),
++        CommandCounter::Absent => result is None,
+         CommandCounter::Signed(value) => if value >= 0 {

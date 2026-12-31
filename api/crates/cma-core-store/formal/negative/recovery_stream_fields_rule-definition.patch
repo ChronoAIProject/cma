@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Stream::ExpiredLease => result.0@ == "attaching"@ && result.1@ == "work.lease.expires_at"@
+-            && result.2@ == "agent_capacity_recovery_expired"@,
++            && result.2@.len() > 0,
+     }

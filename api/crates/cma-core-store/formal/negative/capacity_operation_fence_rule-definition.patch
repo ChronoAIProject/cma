@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn capacity_operation_fence_rule(p: &CapacityPublication, stop: bool, held: bool) -> bool {
+-    held <==> capacity_operation(p, if stop { MajorOpKind::StopAgent } else { MajorOpKind::DeleteAgent })
++    held ==> capacity_operation(p, if stop { MajorOpKind::StopAgent } else { MajorOpKind::DeleteAgent })
+ }

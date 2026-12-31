@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules.rs
++++ b/src/agent_worker_transaction/contention/rules.rs
+@@ -48,3 +48,3 @@
+ pub fn write_conflict(code: Option<i32>) -> bool {
+-    code == Some(112)
++    code == Some(111)
+ }

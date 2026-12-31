@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -248,3 +248,3 @@
+ pub fn requeued_review_continues(retry: bool, accepted: bool, tried: bool) -> bool {
+-    retry && accepted && !tried
++    retry && accepted
+ }

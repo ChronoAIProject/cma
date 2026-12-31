@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/retry_audit/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/rules.rs
+@@ -33,3 +33,2 @@
+             audited.creation_key == current.creation_key
+-                && audited.fingerprint == current.fingerprint
+                 && audit_fresh(age_nanos)

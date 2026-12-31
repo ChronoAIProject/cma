@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn requeued_review_rule(retry: bool, accepted: bool, tried: bool, result: bool) -> bool {
+-    result <==> retry && accepted && !tried
++    result <==> retry && accepted
+ }

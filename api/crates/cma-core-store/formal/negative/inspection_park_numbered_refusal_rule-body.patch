@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -429,3 +429,3 @@
+     if let Some(prior) = prior {
+-        if !prior.flags.retry_claimed && prior.same_report {
++        if prior.same_report {
+             return RefusalPlan::Replay;
