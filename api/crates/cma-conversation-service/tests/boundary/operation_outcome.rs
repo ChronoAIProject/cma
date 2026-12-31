@@ -1,6 +1,36 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn writer_reply_preserves_rejection_and_deferral() {
+    for input in [WriterInput::Configure, WriterInput::RefreshContext] {
+        assert!(matches!(
+            classify_adapter_reply(input, AdapterReply::<&str, u64>::Unsupported("settings")),
+            SendClassification::Rejected(SendDetail::Message("settings"))
+        ));
+    }
+    assert!(matches!(
+        classify_adapter_reply(WriterInput::Other, AdapterReply::<&str, u64>::Unsupported("input")),
+        SendClassification::PreWrite(SendDetail::Unsupported("input"))
+    ));
+    assert!(matches!(
+        classify_adapter_reply(WriterInput::Other, AdapterReply::<&str, u64>::AuthorityUnavailable("source")),
+        SendClassification::SourceDeferred(SendDetail::Message("source"))
+    ));
+    assert!(matches!(
+        classify_adapter_reply(WriterInput::Configure, AdapterReply::<&str, u64>::PreWrite(5)),
+        SendClassification::PreWrite(SendDetail::Adapter(5))
+    ));
+    assert!(matches!(
+        classify_adapter_reply(WriterInput::Other, AdapterReply::<&str, u64>::Ambiguous(7)),
+        SendClassification::Ambiguous(SendDetail::Adapter(7))
+    ));
+    assert!(matches!(
+        classify_adapter_reply(WriterInput::Other, AdapterReply::<&str, u64>::Confirmed),
+        SendClassification::Confirmed
+    ));
+}
+
+#[test]
 fn settlement_preserves_exact_receipt_and_failure() {
     use SettlementEffect::*;
     use SettlementIntent::*;

@@ -16,6 +16,18 @@ pub open spec fn dispatch_writer_rule<C, T>(input: WriterInput, funded: bool, co
     }
 }
 
+pub open spec fn classify_adapter_reply_rule<D, E>(input: WriterInput, reply: AdapterReply<D, E>, result: SendClassification<SendDetail<D, E>>) -> bool {
+    match result {
+        SendClassification::Rejected(SendDetail::Message(detail)) => !(input is Other) && reply == AdapterReply::Unsupported(detail),
+        SendClassification::PreWrite(SendDetail::Unsupported(detail)) => input is Other && reply == AdapterReply::Unsupported(detail),
+        SendClassification::SourceDeferred(SendDetail::Message(detail)) => reply == AdapterReply::AuthorityUnavailable(detail),
+        SendClassification::PreWrite(SendDetail::Adapter(error)) => reply == AdapterReply::PreWrite(error),
+        SendClassification::Confirmed => reply is Confirmed,
+        SendClassification::Ambiguous(SendDetail::Adapter(error)) => reply == AdapterReply::Ambiguous(error),
+        _ => false,
+    }
+}
+
 pub open spec fn settlement_effect_rule<D>(reply: &SendClassification<D>, intent: SettlementIntent, result: SettlementEffect<'_, D>) -> bool {
     match result {
         SettlementEffect::ConfirmWrite => reply is Confirmed && intent is Other,

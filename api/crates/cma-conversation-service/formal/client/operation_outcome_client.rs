@@ -30,6 +30,17 @@ pub fn check_settlement_effect(revision: u64, reason: u64) {
     assert(match unwritten { SettlementEffect::FailBeforeWrite(detail) => *detail == reason, _ => false });
 }
 
+pub fn check_adapter_reply(detail: u64, error: u64) {
+    let configured = classify_adapter_reply(WriterInput::Configure, AdapterReply::<u64, u64>::Unsupported(detail));
+    assert(match configured { SendClassification::Rejected(SendDetail::Message(value)) => value == detail, _ => false }); // checks classify_adapter_reply_rule with operation_outcome_client::check_adapter_reply in operation_outcome::writer_reply_preserves_rejection_and_deferral
+    let ordinary = classify_adapter_reply(WriterInput::Other, AdapterReply::<u64, u64>::Unsupported(detail));
+    assert(match ordinary { SendClassification::PreWrite(SendDetail::Unsupported(value)) => value == detail, _ => false });
+    let uncertain = classify_adapter_reply(WriterInput::RefreshContext, AdapterReply::<u64, u64>::Ambiguous(error));
+    assert(match uncertain { SendClassification::Ambiguous(SendDetail::Adapter(value)) => value == error, _ => false });
+    let deferred = classify_adapter_reply(WriterInput::Other, AdapterReply::<u64, u64>::AuthorityUnavailable(detail));
+    assert(match deferred { SendClassification::SourceDeferred(SendDetail::Message(value)) => value == detail, _ => false });
+}
+
 pub fn check_settlement_plan(reason: u64) {
     let source = SendClassification::SourceDeferred(reason);
     let deferred = settlement_plan(&source);

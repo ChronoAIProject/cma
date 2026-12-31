@@ -1,4 +1,4 @@
-use layer3_adapter::ConversationSendOutcome;
+use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
 use crate::now_rfc3339;
@@ -7,8 +7,9 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    dispatch_writer, durable_outcome, settlement_effect, settlement_plan, DispatchWriter, Outcome,
-    Rollback, SendClassification, SettledFailure, SettlementEffect, SettlementIntent,
+    classify_adapter_reply, dispatch_writer, durable_outcome, settlement_effect, settlement_plan,
+    AdapterReply, DispatchWriter, Outcome, Rollback, SendClassification, SendDetail,
+    SettledFailure, SettlementEffect, SettlementIntent,
     StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
@@ -61,7 +62,7 @@ impl AgentOperationService {
         self.dispatch_with_recovery(prepared, timing, None).await
     }
 
-    // formal: blocked — The selected sender is used at the guarded runtime I/O boundary.
+    // formal: core — Use the checked writer for the original scope, then classify its exact transport reply. | operation_outcome::rules::classify_adapter_reply
     pub(super) async fn dispatch_with_recovery(
         &self,
         prepared: PreparedAgentOperation,
@@ -161,23 +162,16 @@ impl AgentOperationService {
                             .send_classified(prepared.input.clone())
                             .await,
                     };
-                    match outcome {
-                        ConversationSendOutcome::PreWriteFailure(
-                            layer3_adapter::AdapterError::Unsupported(detail),
-                        ) if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) => {
-                            SendClassification::Rejected(detail)
-                        }
-                        ConversationSendOutcome::PreWriteFailure(
-                            layer3_adapter::AdapterError::InputAuthorityUnavailable(detail),
-                        ) => SendClassification::SourceDeferred(detail),
-                        ConversationSendOutcome::PreWriteFailure(error) => {
-                            SendClassification::PreWrite(error.to_string())
-                        }
-                        ConversationSendOutcome::WriteConfirmed => SendClassification::Confirmed,
-                        ConversationSendOutcome::Ambiguous(error) => {
-                            SendClassification::Ambiguous(error.to_string())
-                        }
-                    }
+                    let reply = match outcome {
+                        ConversationSendOutcome::PreWriteFailure(AdapterError::Unsupported(detail)) =>
+                            AdapterReply::Unsupported(detail),
+                        ConversationSendOutcome::PreWriteFailure(AdapterError::InputAuthorityUnavailable(detail)) =>
+                            AdapterReply::AuthorityUnavailable(detail),
+                        ConversationSendOutcome::PreWriteFailure(error) => AdapterReply::PreWrite(error),
+                        ConversationSendOutcome::WriteConfirmed => AdapterReply::Confirmed,
+                        ConversationSendOutcome::Ambiguous(error) => AdapterReply::Ambiguous(error),
+                    };
+                    format_send_detail(input, reply)
                 }
                 Err(capability) => {
                     self.classify_runtime_refusal(format!(
@@ -426,6 +420,25 @@ impl AgentOperationService {
             .await
             .map_err(operation_store_error)?;
         Ok((next, appended))
+    }
+}
+
+// formal: core — Render each checked adapter outcome with its original error format. | operation_outcome::rules::classify_adapter_reply
+fn format_send_detail(
+    input: WriterInput,
+    reply: AdapterReply<String, AdapterError>,
+) -> SendClassification<String> {
+    let render = |detail: SendDetail<String, AdapterError>| match detail {
+        SendDetail::Message(detail) => detail,
+        SendDetail::Unsupported(detail) => AdapterError::Unsupported(detail).to_string(),
+        SendDetail::Adapter(error) => error.to_string(),
+    };
+    match classify_adapter_reply(input, reply) {
+        SendClassification::SourceDeferred(detail) => SendClassification::SourceDeferred(render(detail)),
+        SendClassification::Rejected(detail) => SendClassification::Rejected(render(detail)),
+        SendClassification::PreWrite(detail) => SendClassification::PreWrite(render(detail)),
+        SendClassification::Confirmed => SendClassification::Confirmed,
+        SendClassification::Ambiguous(detail) => SendClassification::Ambiguous(render(detail)),
     }
 }
 

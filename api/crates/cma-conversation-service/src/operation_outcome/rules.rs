@@ -66,6 +66,47 @@ pub enum SendClassification<D> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdapterReply<D, E> {
+    Unsupported(D),
+    AuthorityUnavailable(D),
+    PreWrite(E),
+    Confirmed,
+    Ambiguous(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SendDetail<D, E> {
+    Message(D),
+    Unsupported(D),
+    Adapter(E),
+}
+
+// Rule — Refuse unsupported settings operations explicitly and preserve each adapter error and confirmed write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures classify_adapter_reply_rule(input, reply, result)))]
+pub fn classify_adapter_reply<D, E>(
+    input: WriterInput,
+    reply: AdapterReply<D, E>,
+) -> SendClassification<SendDetail<D, E>> {
+    match reply {
+        AdapterReply::Unsupported(detail)
+            if matches!(input, WriterInput::Configure | WriterInput::RefreshContext) =>
+        {
+            SendClassification::Rejected(SendDetail::Message(detail))
+        }
+        AdapterReply::Unsupported(detail) => {
+            SendClassification::PreWrite(SendDetail::Unsupported(detail))
+        }
+        AdapterReply::AuthorityUnavailable(detail) => {
+            SendClassification::SourceDeferred(SendDetail::Message(detail))
+        }
+        AdapterReply::PreWrite(error) => SendClassification::PreWrite(SendDetail::Adapter(error)),
+        AdapterReply::Confirmed => SendClassification::Confirmed,
+        AdapterReply::Ambiguous(error) => SendClassification::Ambiguous(SendDetail::Adapter(error)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rollback {
     None,
