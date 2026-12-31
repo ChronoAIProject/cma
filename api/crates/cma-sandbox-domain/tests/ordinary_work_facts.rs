@@ -144,3 +144,43 @@ fn retry_preserves_refusal_order_and_other_work() {
     assert_eq!(agent, expected_agent);
     assert_eq!(workspace, expected_workspace);
 }
+
+#[test]
+fn retained_effects_keep_classification_and_wire_tags() {
+    use cma_sandbox_domain::agent_work::{AgentCleanupDebt, AgentEffect, AgentWorkReceipt};
+    use serde_json::json;
+
+    for (effect, label, process, opened, retirement_local) in [
+        (AgentEffect::AddWorktree, "add_worktree", false, false, true),
+        (AgentEffect::MaterializeHome, "materialize_home", false, false, true),
+        (AgentEffect::OpenConversation, "open_conversation", true, true, true),
+        (AgentEffect::CloseProcess, "close_process", true, false, false),
+        (AgentEffect::RemoveHome, "remove_home", false, false, false),
+        (AgentEffect::RemoveWorktree, "remove_worktree", false, false, false),
+    ] {
+        let debt = AgentCleanupDebt {
+            effect,
+            operation_id: "operation".into(),
+            request_sha256: "a".repeat(64),
+        };
+        let receipt = AgentWorkReceipt {
+            effect,
+            operation_id: debt.operation_id.clone(),
+            request_sha256: debt.request_sha256.clone(),
+            completed_at: "2026-01-02T03:04:05Z".into(),
+        };
+        assert_eq!(receipt.is_process_effect(), process);
+        assert_eq!(debt.is_open(), opened);
+        assert_eq!(debt.is_retirement_local(), retirement_local);
+        let debt_json = serde_json::to_value(&debt).unwrap();
+        let receipt_json = serde_json::to_value(&receipt).unwrap();
+        assert_eq!(debt_json["step"], json!(label));
+        assert_eq!(receipt_json["step"], json!(label));
+        assert_eq!(serde_json::from_value::<AgentCleanupDebt>(debt_json).unwrap(), debt);
+        assert_eq!(serde_json::from_value::<AgentWorkReceipt>(receipt_json).unwrap(), receipt);
+    }
+    assert_eq!(
+        serde_json::from_value::<AgentEffect>(json!("ensure_process_closed")).unwrap(),
+        AgentEffect::CloseProcess,
+    );
+}
