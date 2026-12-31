@@ -47,7 +47,7 @@ mod runtime_identity {
         identity::exact_identity_predicate(
             observed,
             handle,
-            identity::ProviderIdentityRef {
+            &identity::ProviderIdentityRef {
                 sandbox_id: &expected.sandbox_id,
                 generation: expected.generation,
                 image_sha256: &expected.image_sha256,

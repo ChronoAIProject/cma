@@ -27,7 +27,7 @@ fn hosted_runtime_identity_preserves_every_category() {
         },
     };
     assert_eq!(
-        exact_identity_predicate(&reference, &handle, expected()),
+        exact_identity_predicate(&reference, &handle, &expected()),
         None
     );
 
@@ -40,37 +40,37 @@ fn hosted_runtime_identity_preserves_every_category() {
     observed.sandbox_id = "wrong".into();
     observed.handle = RuntimeHandle::new("another");
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("handle")
     );
     observed.handle = handle.clone();
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("sandbox")
     );
     observed.sandbox_id = "sandbox".into();
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("generation")
     );
     observed.generation = 3;
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("image")
     );
     observed.image_sha256 = "image".into();
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("spec")
     );
     observed.spec_fingerprint = "spec".into();
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("contract")
     );
     observed.runtime_contract = "4".into();
     assert_eq!(
-        exact_identity_predicate(&observed, &handle, expected()),
+        exact_identity_predicate(&observed, &handle, &expected()),
         Some("lifecycle")
     );
 }

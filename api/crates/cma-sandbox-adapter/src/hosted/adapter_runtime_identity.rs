@@ -18,7 +18,7 @@ pub struct ProviderIdentityRef<'a> {
 pub fn exact_identity_predicate(
     observation: &RuntimeObservation<RuntimeHandle>,
     handle: &RuntimeHandle,
-    expected: ProviderIdentityRef<'_>,
+    expected: &ProviderIdentityRef<'_>,
 ) -> Option<&'static str> {
     hosted_runtime_mismatch(
         HostedRuntimeIdentity {
@@ -58,30 +58,12 @@ mod tests {
     use cma_runtime_wire::runtime_versions::RUNTIME_CONTRACT_VERSION;
     use cma_sandbox_contract::runtime::RuntimeLifecycle;
 
-    fn call(
-        observation: &RuntimeObservation<RuntimeHandle>,
-        handle: &RuntimeHandle,
-        expected: &ProviderIdentityRef<'_>,
-    ) -> Option<&'static str> {
-        exact_identity_predicate(
-            observation,
-            handle,
-            ProviderIdentityRef {
-                sandbox_id: expected.sandbox_id,
-                generation: expected.generation,
-                image_sha256: expected.image_sha256,
-                spec_fingerprint: expected.spec_fingerprint,
-                runtime_contract: expected.runtime_contract,
-            },
-        )
-    }
-
     fn expected() -> ProviderIdentityRef<'static> {
         ProviderIdentityRef {
             sandbox_id: "sandbox",
             generation: 3,
-            image_sha256: "fixture-image",
-            spec_fingerprint: "fixture-spec",
+            image_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            spec_fingerprint: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             runtime_contract: RUNTIME_CONTRACT_VERSION,
         }
     }
@@ -102,9 +84,15 @@ mod tests {
                 reason: None,
             },
         };
-        assert_eq!(call(&observation, &handle, &expected), None);
+        assert_eq!(
+            exact_identity_predicate(&observation, &handle, &expected),
+            None
+        );
         let mut changed = observation;
         changed.generation = 4;
-        assert_eq!(call(&changed, &handle, &expected), Some("generation"));
+        assert_eq!(
+            exact_identity_predicate(&changed, &handle, &expected),
+            Some("generation")
+        );
     }
 }
