@@ -185,3 +185,14 @@ pub fn retained_human_subject<Subject, Error>(
         Err(_) => RetainedSubjectRead::Unavailable,
     }
 }
+
+// Rule — Require the exact retained subject and a present, identical verified credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == human_request_custody_rule(observed_subject, retained_subject, observed_token, retained_token)))]
+pub fn human_request_custody_matches(
+    observed_subject: &str,
+    retained_subject: &str,
+    observed_token: Option<&str>,
+    retained_token: &str,
+) -> bool {
+    observed_subject == retained_subject && observed_token == Some(retained_token)
+}

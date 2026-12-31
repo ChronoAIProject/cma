@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -196,3 +196,3 @@
+ ) -> bool {
+-    observed_subject == retained_subject && observed_token == Some(retained_token)
++    observed_token == Some(retained_token)
+ }

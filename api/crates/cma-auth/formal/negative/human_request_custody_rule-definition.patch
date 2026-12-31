@@ -1,0 +1,8 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -109,4 +109,3 @@
+ ) -> bool {
+-    observed_subject@ == retained_subject@
+-        && (observed_token matches Some(token) && token@ == retained_token@)
++    observed_token matches Some(token) && token@ == retained_token@
+ }

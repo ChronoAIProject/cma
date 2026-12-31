@@ -372,6 +372,44 @@ async fn non_successor_change_during_retry_always_returns_revoked() {
 }
 
 #[tokio::test]
+async fn second_durable_rotation_refuses_without_publishing_candidate_custody() {
+    let fixture = DeferredFixture::new().await;
+    let mut stored = fixture.seed().await;
+    let mut retained = stored.clone();
+    let original_generation = retained.token_generation;
+    let first_read = fixture
+        .hold_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    let auth = fixture.auth.clone();
+    let pending = tokio::spawn(async move {
+        let refusal = auth.verify_human_state(&mut retained).await.err();
+        (refusal, retained)
+    });
+    reached(&first_read).await;
+    advance(&mut stored, ROTATED);
+    fixture.store.put_subject(stored.clone()).await.unwrap();
+    let retry_read = fixture
+        .hold_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    first_read.release.notify_one();
+    reached(&retry_read).await;
+    advance(&mut stored, SECOND_ROTATED);
+    fixture.store.put_subject(stored).await.unwrap();
+    fixture
+        .set_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    retry_read.release.notify_one();
+
+    let (refusal, retained) = pending.await.unwrap();
+    assert_eq!(refusal, Some(CommandAuthorizationError::Unavailable));
+    assert_eq!(retained.token_generation, original_generation);
+    assert_eq!(
+        retained.tokens.as_ref().unwrap().access_token.expose(),
+        INITIAL
+    );
+}
+
+#[tokio::test]
 async fn rotation_retry_shares_one_provider_verification_deadline() {
     let f = DeferredFixture::new().await;
     let mut state = f.seed().await;

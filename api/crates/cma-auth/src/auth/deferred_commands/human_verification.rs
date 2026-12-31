@@ -5,8 +5,8 @@ use layer2_core::Capability;
 use tokio::time::{timeout_at, Instant};
 
 use crate::command_credential_rules::{
-    human_command_attempt, retained_human_subject, HumanCommandAttempt, HumanCommandDecision,
-    RetainedSubjectRead,
+    human_command_attempt, human_request_custody_matches, retained_human_subject,
+    HumanCommandAttempt, HumanCommandDecision, RetainedSubjectRead,
 };
 
 use super::{
@@ -134,9 +134,12 @@ impl AuthState {
         let (Some(request), Some(receipt)) = (resolved, receipt) else {
             return Err(HumanVerifyError::Revoked);
         };
-        if request.subject != state.subject
-            || request.delegated_credential.as_deref() != Some(tokens.access_token.expose())
-            || !request.authorization.allows(Capability::UseOwnSandboxes)
+        if !human_request_custody_matches(
+            request.subject.as_str(),
+            state.subject.as_str(),
+            request.delegated_credential.as_deref(),
+            tokens.access_token.expose(),
+        ) || !request.authorization.allows(Capability::UseOwnSandboxes)
         {
             return Err(HumanVerifyError::Revoked);
         }

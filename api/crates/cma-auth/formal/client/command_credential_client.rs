@@ -90,4 +90,18 @@ pub fn check_retained_human_subject() {
     assert(present == RetainedSubjectRead::Present(17) && removed is Revoked && failed is Unavailable); // checks retained_human_subject_rule with check_retained_human_subject in command_credential::retained_human_subject_distinguishes_absence_from_failure
 }
 
+pub fn check_human_request_custody() {
+    let original = human_request_custody_matches("a", "a", Some("x"), "x");
+    let other_actor = human_request_custody_matches("b", "a", Some("x"), "x");
+    let other_token = human_request_custody_matches("a", "a", Some("y"), "x");
+    let absent = human_request_custody_matches("a", "a", None, "x");
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_strlit("x");
+        reveal_strlit("y");
+    }
+    assert(original && !other_actor && !other_token && !absent); // checks human_request_custody_rule with check_human_request_custody in command_credential::human_request_custody_uses_both_original_values
+}
+
 }

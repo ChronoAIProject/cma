@@ -1,8 +1,8 @@
 use cma_auth::command_credential_rules::{
     command_actor_plan, command_actor_route, command_admission_route, command_receipt_route,
-    human_command_attempt, input_receipt_credential_is_allowed, retained_human_subject,
-    CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute, HumanCommandAttempt,
-    HumanCommandDecision, RetainedSubjectRead,
+    human_command_attempt, human_request_custody_matches, input_receipt_credential_is_allowed,
+    retained_human_subject, CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute,
+    HumanCommandAttempt, HumanCommandDecision, RetainedSubjectRead,
 };
 use cma_types::resource_access::{CredentialSource, ResourceActor};
 use cma_types::{LaunchId, SubjectId};
@@ -213,4 +213,29 @@ fn retained_human_subject_distinguishes_absence_from_failure() {
         retained_human_subject(Err::<Option<SubjectId>, _>(2)),
         RetainedSubjectRead::Unavailable
     );
+}
+
+#[test]
+fn human_request_custody_uses_both_original_values() {
+    assert!(human_request_custody_matches(
+        "owner",
+        "owner",
+        Some("token"),
+        "token"
+    ));
+    assert!(!human_request_custody_matches(
+        "other",
+        "owner",
+        Some("token"),
+        "token"
+    ));
+    assert!(!human_request_custody_matches(
+        "owner",
+        "owner",
+        Some("other"),
+        "token"
+    ));
+    assert!(!human_request_custody_matches(
+        "owner", "owner", None, "token"
+    ));
 }

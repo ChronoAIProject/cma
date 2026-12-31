@@ -1115,6 +1115,7 @@ items = [
     "command_credential_rules::RetainedSubjectRead::Revoked",
     "command_credential_rules::RetainedSubjectRead::Unavailable",
     "command_credential_rules::human_command_attempt",
+    "command_credential_rules::human_request_custody_matches",
     "command_credential_rules::HumanCommandAttempt",
     "command_credential_rules::HumanCommandAttempt::Verified",
     "command_credential_rules::HumanCommandAttempt::Verified::output",

@@ -101,4 +101,14 @@ pub open spec fn retained_human_subject_rule<Subject, Error>(
     }
 }
 
+pub open spec fn human_request_custody_rule(
+    observed_subject: &str,
+    retained_subject: &str,
+    observed_token: Option<&str>,
+    retained_token: &str,
+) -> bool {
+    observed_subject@ == retained_subject@
+        && (observed_token matches Some(token) && token@ == retained_token@)
+}
+
 }
