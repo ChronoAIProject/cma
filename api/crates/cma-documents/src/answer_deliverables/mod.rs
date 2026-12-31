@@ -182,8 +182,10 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         let turn_sequence = self.reads.answer_turn(&reading);
         let mut items = Vec::new();
         for reference in references {
-            let observation = self.metadata(access, agent, &reference).await;
-            let status = deliverable_service_status(&observation, P::file_failure, P::artifact_refused);
+            let status = {
+                let observation = self.metadata(access, agent, &reference).await;
+                deliverable_service_status(&observation, P::file_failure, P::artifact_refused)
+            };
             items.push(AnswerDeliverable {
                 id: reference.id()?,
                 reference,
