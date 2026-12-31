@@ -75,3 +75,70 @@ pub fn same_bytes(left: &[u8], right: &[u8]) -> bool {
     }
     matches!(order, Ordering::Equal)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReservationEvidence<'a, O> {
+    pub fingerprint: &'a [u8],
+    pub outcome: Option<O>,
+    pub expires_at_ms: Option<i64>,
+    pub lease_expires_at_ms: Option<i64>,
+    pub recovery_required: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReservationDecision<O> {
+    RetryMissing,
+    ExpireCompleted,
+    MalformedFingerprint { width: usize },
+    ChangedFingerprint,
+    Complete(O),
+    RecoveryRequired,
+    Pending,
+    FenceForRecovery,
+}
+
+/// Compare BSON milliseconds against the full observation, including fractions of a millisecond.
+#[cfg_attr(verus_keep_ghost, verus_spec(elapsed => ensures claim_time_elapsed_rule(deadline_ms, observed_ns, elapsed)))]
+pub fn claim_time_elapsed(deadline_ms: i64, observed_ns: i128) -> bool {
+    deadline_ms as i128 * 1_000_000 <= observed_ns
+}
+
+/// Interpret the exact row after a conflicting insert in the original refusal order.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures reservation_decision_rule(stored, fingerprint, observed_ns, next)))]
+pub fn reservation_decision<O>(
+    stored: Option<ReservationEvidence<'_, O>>,
+    fingerprint: &[u8],
+    observed_ns: i128,
+) -> ReservationDecision<O> {
+    let Some(stored) = stored else {
+        return ReservationDecision::RetryMissing;
+    };
+    if stored.outcome.is_some() {
+        if let Some(deadline) = stored.expires_at_ms {
+            if claim_time_elapsed(deadline, observed_ns) {
+                return ReservationDecision::ExpireCompleted;
+            }
+        }
+    }
+    if stored.fingerprint.len() != 32 {
+        return ReservationDecision::MalformedFingerprint {
+            width: stored.fingerprint.len(),
+        };
+    }
+    if !same_bytes(stored.fingerprint, fingerprint) {
+        return ReservationDecision::ChangedFingerprint;
+    }
+    if let Some(outcome) = stored.outcome {
+        return ReservationDecision::Complete(outcome);
+    }
+    if stored.recovery_required {
+        return ReservationDecision::RecoveryRequired;
+    }
+    if let Some(deadline) = stored.lease_expires_at_ms {
+        if !claim_time_elapsed(deadline, observed_ns) {
+            return ReservationDecision::Pending;
+        }
+    }
+    ReservationDecision::FenceForRecovery
+}

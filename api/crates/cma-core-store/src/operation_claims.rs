@@ -17,7 +17,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 
-use rules::{completion_replay, CompletionEvidence, CompletionReplay};
+use rules::{
+    completion_replay, reservation_decision, CompletionEvidence, CompletionReplay,
+    ReservationDecision, ReservationEvidence,
+};
 
 pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
@@ -66,7 +69,7 @@ impl CoreStore {
         Ok(document)
     }
 
-    // formal: open — Reserve with the existing expiry, fingerprint, outcome and recovery precedence. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
+    // formal: core — Apply the bounded acquisition and recovery decisions. | MongoDB and system clock | reservation_decision fixes expiry, fingerprint, stored outcome and recovery order. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
     async fn reserve_with_expiry(
         &self,
         claim: &OperationClaim,
@@ -84,42 +87,48 @@ impl CoreStore {
                 }
             }
 
-            let Some(stored) = self.held(claim).await? else {
-                // The expiry monitor may have removed the conflicting row
-                // between the insert and read. Retry the acquisition rather
-                // than reporting an operation that no longer exists.
-                replaced_expired = true;
-                continue;
-            };
-            if stored.outcome.is_some()
-                && stored
-                    .expires_at
-                    .is_some_and(|expires_at| expires_at.to_system_time() <= now)
-            {
-                self.operation_rows()
-                    .delete_one(expired_filter(claim, now))
-                    .await
-                    .map_err(|error| {
-                        StoreError::Unavailable(format!("expire operation claim: {error}"))
-                    })?;
-                replaced_expired = true;
-                continue;
-            }
-            let fingerprint = fingerprint_bytes(&stored)?;
-            if fingerprint != claim.fingerprint() {
-                return Ok((OperationReservation::FingerprintMismatch, false));
-            }
-            if let Some(outcome) = stored.outcome {
-                return Ok((OperationReservation::Complete(outcome.bytes), false));
-            }
-            if stored.recovery_required {
-                return Ok((OperationReservation::RecoveryRequired, false));
-            }
-            if stored
-                .lease_expires_at
-                .is_some_and(|deadline| deadline.to_system_time() > now)
-            {
-                return Ok((OperationReservation::Pending, false));
+            let mut stored = self.held(claim).await?;
+            let stored = stored.as_mut().map(|stored| ReservationEvidence {
+                fingerprint: &stored.fingerprint.bytes,
+                outcome: stored.outcome.take().map(|outcome| outcome.bytes),
+                expires_at_ms: stored.expires_at.map(|time| time.timestamp_millis()),
+                lease_expires_at_ms: stored.lease_expires_at.map(|time| time.timestamp_millis()),
+                recovery_required: stored.recovery_required,
+            });
+            match reservation_decision(stored, claim.fingerprint(), system_time_nanos(now)) {
+                ReservationDecision::RetryMissing => {
+                    // The expiry monitor may have removed the conflicting row.
+                    replaced_expired = true;
+                    continue;
+                }
+                ReservationDecision::ExpireCompleted => {
+                    self.operation_rows()
+                        .delete_one(expired_filter(claim, now))
+                        .await
+                        .map_err(|error| {
+                            StoreError::Unavailable(format!("expire operation claim: {error}"))
+                        })?;
+                    replaced_expired = true;
+                    continue;
+                }
+                ReservationDecision::MalformedFingerprint { width } => {
+                    return Err(StoreError::Malformed(format!(
+                        "operation claim fingerprint has {width} bytes instead of 32",
+                    )));
+                }
+                ReservationDecision::ChangedFingerprint => {
+                    return Ok((OperationReservation::FingerprintMismatch, false));
+                }
+                ReservationDecision::Complete(outcome) => {
+                    return Ok((OperationReservation::Complete(outcome), false));
+                }
+                ReservationDecision::RecoveryRequired => {
+                    return Ok((OperationReservation::RecoveryRequired, false));
+                }
+                ReservationDecision::Pending => {
+                    return Ok((OperationReservation::Pending, false));
+                }
+                ReservationDecision::FenceForRecovery => {}
             }
 
             // The execution owner disappeared or exceeded its finite lease.
@@ -135,7 +144,7 @@ impl CoreStore {
                 .map_err(|error| {
                     StoreError::Unavailable(format!("fence operation claim for recovery: {error}"))
                 })?;
-            if result.matched_count == 1 {
+            if crate::worktrees::rules::cas_matched_one(result.matched_count) {
                 return Ok((OperationReservation::RecoveryRequired, false));
             }
             // Completion or another recovery observer may have won between
@@ -302,6 +311,16 @@ fn binary(bytes: Vec<u8>) -> Binary {
     }
 }
 
+// formal: no decision — Express the system clock's signed Unix offset in nanoseconds.
+fn system_time_nanos(time: SystemTime) -> i128 {
+    // Duration has a u64 seconds component, so even its largest value fits in i128 nanoseconds.
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => after.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    }
+}
+
+#[cfg(test)]
 fn fingerprint_bytes(stored: &OperationDoc) -> Result<&[u8; 32], StoreError> {
     stored.fingerprint.bytes.as_slice().try_into().map_err(|_| {
         StoreError::Malformed(format!(

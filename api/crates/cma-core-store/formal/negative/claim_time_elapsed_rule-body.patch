@@ -1,0 +1,7 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -103,3 +103,3 @@
+ pub fn claim_time_elapsed(deadline_ms: i64, observed_ns: i128) -> bool {
+-    deadline_ms as i128 * 1_000_000 <= observed_ns
++    deadline_ms as i128 * 1_000_000 < observed_ns
+ }
