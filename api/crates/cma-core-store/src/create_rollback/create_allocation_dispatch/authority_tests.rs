@@ -1,6 +1,55 @@
 use super::*;
 use layer2_core::{sandbox::lifecycle::OpExecPhase, SandboxId};
 
+#[test]
+fn checkpoint_projection_preserves_typed_record_equality() {
+    let expected = RecordedAllocationPost {
+        post: bson::deserialize_from_document(doc! {
+            "allocation": {
+                "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+                "operation_id": "create-journal", "originating_fence": 6_i64, "runtime_generation": 7_i64,
+            },
+            "scope": "a".repeat(64), "namespace": "fixture", "resource": "claim", "name": "claim-a",
+            "request_digest": "digest-original",
+        })
+        .unwrap(),
+        object: Some(AllocationObject {
+            uid: "claim-uid".into(),
+            resource_version: "3".into(),
+        }),
+        claim_cleanup: None,
+        refused: false,
+    };
+    let mut different_uid = expected.clone();
+    different_uid.object.as_mut().unwrap().uid = "different-uid".into();
+    let mut different_version = expected.clone();
+    different_version.object.as_mut().unwrap().resource_version = "4".into();
+    let mut different_digest = expected.clone();
+    different_digest.post.request_digest = "different-post".into();
+    for observed in [
+        None,
+        Some(expected.clone()),
+        Some(different_uid),
+        Some(different_version),
+        Some(different_digest),
+        Some(RecordedAllocationPost {
+            object: None,
+            ..expected.clone()
+        }),
+        Some(RecordedAllocationPost {
+            refused: true,
+            ..expected.clone()
+        }),
+    ] {
+        let seen = observed
+            .as_ref()
+            .map(|record| (checkpoint_post(record), &record.claim_cleanup));
+        let accepted = retained_checkpoint_cleanup(&checkpoint_post(&expected), seen)
+            == Some(&expected.claim_cleanup);
+        assert_eq!(accepted, observed.as_ref() == Some(&expected));
+    }
+}
+
 #[tokio::test]
 async fn live_and_returning_post_bson_diverge_after_takeover() {
     let mut journal = fixture_journal().await;
@@ -210,6 +259,67 @@ async fn fenced_post_refuses_stale_custody_before_the_driver_read() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn claim_cleanup_update_retains_the_three_literal_cas_operands() {
+    let post = doc! {"request_digest": "original-post"};
+    let object = doc! {"uid": "original-claim", "resource_version": "7"};
+    let previous = doc! {"members": ["member-a"]};
+    let replacement = doc! {"members": ["member-a", "member-b"]};
+    for (prior, expected) in [
+        (None, bson::Bson::Null),
+        (Some(previous.clone()), bson::Bson::Document(previous)),
+    ] {
+        let (filter, update) = render_claim_cleanup_update(
+            doc! {"_id": "sbx-journal"},
+            &post,
+            &object,
+            &prior,
+            &replacement,
+        )
+        .unwrap();
+        assert_eq!(
+            filter,
+            doc! {
+                "_id": "sbx-journal",
+                "$expr": {"$and": [
+                    {"$eq": ["$op_create_provider_posts.claim.post", {"$literal": post.clone()}]},
+                    {"$eq": ["$op_create_provider_posts.claim.object", {"$literal": object.clone()}]},
+                    {"$eq": [{"$ifNull": ["$op_create_provider_posts.claim.claim_cleanup", null]}, {"$literal": expected}]},
+                ]},
+            }
+        );
+        assert_eq!(
+            update,
+            doc! {"$set": {
+                "op_create_provider_posts.claim.claim_cleanup": {"members": ["member-a", "member-b"]},
+            }}
+        );
+    }
+}
+
+#[tokio::test]
+async fn provider_post_checks_allocation_before_provider_scope() {
+    let journal = fixture_journal().await;
+    let mut post: AllocationPost = bson::deserialize_from_document(doc! {
+        "allocation": {
+            "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+            "operation_id": "create-journal", "originating_fence": 6_i64, "runtime_generation": 8_i64,
+        },
+        "scope": "invalid", "namespace": "fixture", "resource": "claim", "name": "claim-a",
+        "request_digest": "digest-original",
+    }).unwrap();
+    assert!(
+        matches!(journal.validate_post(&post), Err(AdapterError::Rejected(message))
+        if message == "Create provider dispatch has no matching durable authority")
+    );
+
+    post.allocation.runtime_generation = 7;
+    assert!(
+        matches!(journal.validate_post(&post), Err(AdapterError::Rejected(message))
+        if message == "home provider scope is invalid")
+    );
 }
 
 #[tokio::test]

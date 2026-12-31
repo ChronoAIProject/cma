@@ -7,7 +7,8 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     provider_receipt_matches, ProviderReceiptObservation, ProviderReceiptWrite,
     provider_post_replay, provider_send_update, send_acknowledgement, send_phase_is_open,
     ProviderPostReplay, ProviderSendObservation,
-    fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime, FencedPostCustody,
+    claim_cleanup_update, cleanup_claim_uid_matches, fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime, FencedPostCustody,
+    retained_checkpoint_cleanup, CheckpointPost,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -376,4 +377,98 @@ verus! {
             && held == Some(&absent) && other == None;
         assert(exact); // checks fenced_post_runtime_rule with create_allocation_dispatch_client::linked_fenced_post_runtime in create_allocation_dispatch::fenced_post_keeps_the_original_runtime_for_the_exact_action
     }
+
+    pub fn linked_cleanup_claim_uid(object_uid: &str, cleanup_uid: Option<&str>) {
+        proof { reveal_strlit("object-a"); reveal_strlit("object-b"); }
+        let same = cleanup_claim_uid_matches("object-a", Some("object-a"));
+        let foreign = cleanup_claim_uid_matches("object-a", Some("object-b"));
+        let absent = cleanup_claim_uid_matches("object-a", None);
+        let observed = cleanup_claim_uid_matches(object_uid, cleanup_uid);
+        let ghost expected = cleanup_uid matches Some(uid) && uid@ == object_uid@;
+        assert(same && !foreign && !absent && observed == expected); // checks cleanup_claim_uid_rule with create_allocation_dispatch_client::linked_cleanup_claim_uid in create_allocation_dispatch::claim_cleanup_keeps_original_post_and_receipt
+    }
+
+    pub fn linked_retained_checkpoint_cleanup(
+        expected: &CheckpointPost<'_>,
+        found: CheckpointPost<'_>,
+        previous: &Option<u8>,
+        uid: &str,
+        version: &str,
+        other_version: &str,
+    )
+        requires version@ != other_version@,
+    {
+        let ghost observed = found;
+        let selected = retained_checkpoint_cleanup(expected, Some((found, previous)));
+        let missing = retained_checkpoint_cleanup::<u8>(expected, None);
+        let present = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some((uid, version)),
+            refused: false,
+        };
+        let wrong_version = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some((uid, other_version)),
+            refused: false,
+        };
+        let stale = retained_checkpoint_cleanup(&present, Some((wrong_version, previous)));
+        let original = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some((uid, version)),
+            refused: false,
+        };
+        let fixture = Some(73u8);
+        let accepted = retained_checkpoint_cleanup(&present, Some((original, &fixture)));
+        let ghost old = &expected.post;
+        let ghost new = &observed.post;
+        let ghost same_post = old.allocation.sandbox_id@ == new.allocation.sandbox_id@
+            && old.allocation.allocation_id@ == new.allocation.allocation_id@
+            && old.allocation.operation_id@ == new.allocation.operation_id@
+            && old.allocation.originating_fence == new.allocation.originating_fence
+            && old.allocation.runtime_generation == new.allocation.runtime_generation
+            && old.scope@ == new.scope@ && old.namespace@ == new.namespace@
+            && old.is_claim == new.is_claim && old.name@ == new.name@
+            && old.request_digest@ == new.request_digest@;
+        let ghost same_object = match (expected.object, observed.object) {
+            (None, None) => true,
+            (Some((uid, version)), Some((found_uid, found_version))) =>
+                uid@ == found_uid@ && version@ == found_version@,
+            _ => false,
+        };
+        let ghost chosen = if same_post && same_object && expected.refused == observed.refused {
+            Some(previous)
+        } else {
+            None
+        };
+        assert(selected == chosen && missing is None && stale is None && accepted == Some(&fixture)); // checks retained_checkpoint_cleanup_rule with create_allocation_dispatch_client::linked_retained_checkpoint_cleanup in create_allocation_dispatch::checkpoint_readback_requires_the_original_post_object_and_refusal
+    }
+
+    pub fn linked_claim_cleanup_update(post: &u8, object: &u32, previous: &Option<u64>, replacement: &u64) {
+        let update = claim_cleanup_update(post, object, previous, replacement);
+        let absent_receipt = None::<u64>;
+        let prior_receipt = Some(12u64);
+        let initial = claim_cleanup_update(post, object, &absent_receipt, &24u64);
+        let repeat = claim_cleanup_update(post, object, &prior_receipt, &24u64);
+        let ghost exact = update.post == post && update.object == object
+            && update.previous == previous && update.replacement == replacement
+            && update.post_path@ == "$op_create_provider_posts.claim.post"@
+            && update.object_path@ == "$op_create_provider_posts.claim.object"@
+            && update.cleanup_path@ == "$op_create_provider_posts.claim.claim_cleanup"@
+            && update.replacement_field@ == "op_create_provider_posts.claim.claim_cleanup"@
+            && *initial.previous is None && *repeat.previous == Some(12u64) && *repeat.replacement == 24;
+        assert(exact); // checks claim_cleanup_update_rule with create_allocation_dispatch_client::linked_claim_cleanup_update in create_allocation_dispatch::claim_cleanup_keeps_original_post_and_receipt
+    }
+
 }

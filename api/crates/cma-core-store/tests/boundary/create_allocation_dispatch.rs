@@ -3,15 +3,15 @@ use cma_core_store::{
         cold_allocation_dispatch, cold_allocation_dispatch_forms,
         journaled_cold_allocation_dispatch,
         rules::{
-            cold_allocation_name_matches, fenced_post_custody_matches, fenced_post_phase_is_open,
-            fenced_post_runtime, provider_journal_record_matches, provider_journal_slot,
-            provider_live_authority, provider_post_identity_matches, provider_post_read,
-            provider_post_replay, provider_receipt_authority, provider_receipt_matches,
-            provider_receipt_update, provider_receipt_write, provider_send_update,
-            send_acknowledgement, send_phase_is_open, AllocationIdentity, ColdDispatch,
-            FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostReplay,
-            ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation,
-            ReceiptEquality, SendAcknowledgement,
+            claim_cleanup_update, cleanup_claim_uid_matches, cold_allocation_name_matches,
+            fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime,
+            provider_journal_record_matches, provider_journal_slot, provider_live_authority,
+            provider_post_identity_matches, provider_post_read, provider_post_replay,
+            provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
+            provider_receipt_write, provider_send_update, send_acknowledgement, send_phase_is_open,
+            AllocationIdentity, ColdDispatch, FencedPostCustody, JournalSlot, ProviderPostIdentity,
+            ProviderPostReplay, ProviderReceiptObservation, ProviderReceiptWrite,
+            ProviderSendObservation, ReceiptEquality, SendAcknowledgement,
         },
     },
     CoreStore,
@@ -524,4 +524,77 @@ fn fenced_post_keeps_the_original_runtime_for_the_exact_action() {
     );
     assert_eq!(fenced_post_runtime::<&str>("a", "a", &None), Some(&None));
     assert_eq!(fenced_post_runtime("a", "b", &held), None);
+}
+
+#[test]
+fn claim_cleanup_keeps_original_post_and_receipt() {
+    let post = doc! {"name": "original-claim"};
+    let object = doc! {"uid": "object-a", "resource_version": "7"};
+    let previous = Some(doc! {"uid": "object-a", "resource_version": "8"});
+    let replacement = doc! {"uid": "object-a", "resource_version": "9"};
+    let update = claim_cleanup_update(&post, &object, &previous, &replacement);
+    assert_eq!(update.post_path, "$op_create_provider_posts.claim.post");
+    assert_eq!(update.post, &post);
+    assert_eq!(update.object_path, "$op_create_provider_posts.claim.object");
+    assert_eq!(update.object, &object);
+    assert_eq!(
+        update.cleanup_path,
+        "$op_create_provider_posts.claim.claim_cleanup"
+    );
+    assert_eq!(update.previous, &previous);
+    assert_eq!(
+        update.replacement_field,
+        "op_create_provider_posts.claim.claim_cleanup"
+    );
+    assert_eq!(update.replacement, &replacement);
+    assert!(claim_cleanup_update(&post, &object, &None, &replacement)
+        .previous
+        .is_none());
+    assert!(cleanup_claim_uid_matches("object-a", Some("object-a")));
+    assert!(!cleanup_claim_uid_matches("object-a", None));
+    assert!(!cleanup_claim_uid_matches("object-a", Some("object-b")));
+}
+
+#[test]
+fn checkpoint_readback_requires_the_original_post_object_and_refusal() {
+    use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
+        retained_checkpoint_cleanup, CheckpointPost,
+    };
+
+    let record = |scope, object, refused| CheckpointPost {
+        post: ProviderPostIdentity {
+            scope,
+            ..post("digest-a")
+        },
+        object,
+        refused,
+    };
+    let object = Some(("uid-a", "5"));
+    let expected = record("scope-a", object, false);
+    let prior = Some(73u8);
+    assert_eq!(
+        retained_checkpoint_cleanup(&expected, Some((record("scope-a", object, false), &prior))),
+        Some(&prior),
+    );
+    assert_eq!(retained_checkpoint_cleanup::<u8>(&expected, None), None);
+    for different in [
+        record("scope-a", Some(("uid-b", "5")), false),
+        record("scope-a", Some(("uid-a", "6")), false),
+        record("scope-a", None, false),
+        record("scope-a", object, true),
+        record("scope-b", object, false),
+    ] {
+        assert_eq!(
+            retained_checkpoint_cleanup(&expected, Some((different, &prior))),
+            None
+        );
+    }
+    let absent_cleanup = None::<u8>;
+    assert_eq!(
+        retained_checkpoint_cleanup(
+            &record("scope-a", None, false),
+            Some((record("scope-a", None, false), &absent_cleanup)),
+        ),
+        Some(&absent_cleanup),
+    );
 }

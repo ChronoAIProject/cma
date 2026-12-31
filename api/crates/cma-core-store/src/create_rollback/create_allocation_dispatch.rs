@@ -24,16 +24,18 @@ pub mod rules;
 mod authority_tests;
 
 use rules::{
-    allocation_marker_forms, cold_dispatch_identity, fenced_post_custody_matches,
+    allocation_identity_matches, allocation_marker_forms, claim_cleanup_update,
+    cleanup_claim_uid_matches, cold_dispatch_identity, fenced_post_custody_matches,
     fenced_post_phase_is_open, fenced_post_runtime, journaled_marker,
     provider_journal_record_matches, provider_journal_slot, provider_live_authority,
     provider_post_identity_matches, provider_post_read, provider_post_replay,
     provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
-    provider_receipt_write, provider_send_update, send_acknowledgement, send_phase_is_open,
-    AllocationIdentity, AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext,
-    ColdDispatchRefusal, FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostRead,
-    ProviderPostReplay, ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation,
-    ReceiptEquality, SendAcknowledgement,
+    provider_receipt_write, provider_send_update, retained_checkpoint_cleanup,
+    send_acknowledgement, send_phase_is_open, AllocationIdentity, AllocationMarker, CheckpointPost,
+    ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+    FencedPostCustody, JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderPostReplay,
+    ProviderReceiptObservation, ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality,
+    SendAcknowledgement,
 };
 
 struct MongoAllocationDispatch {
@@ -221,9 +223,13 @@ impl MongoAllocationDispatch {
         Ok((authority, doc! {"$set": {plan.target: outcome}}))
     }
 
-    // formal: open — Require the admitted allocation before validating the provider scope.
+    // formal: open — The Wire scope validator remains open. allocation_identity_matches requires the exact admitted allocation before calling it.
     fn validate_post(&self, post: &AllocationPost) -> Result<()> {
-        if post.allocation != create_identity(&self.context)? {
+        let dispatch = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
+        if !allocation_identity_matches(
+            &dispatch_identity(&dispatch),
+            &allocation_identity(&post.allocation),
+        ) {
             return Err(invalid());
         }
         post.scope.validate().map_err(Into::into)
@@ -329,7 +335,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
-    // formal: open — Checkpoint cleanup only against the matching stored Claim POST, object UID and previous cleanup receipt.
+    // formal: open — Typed cleanup validation and prior cleanup equality remain open. retained_checkpoint_cleanup verifies the original POST, object and refusal, then returns the original retained cleanup for comparison.
     async fn checkpoint_claim_cleanup(
         &self,
         rollback: &CreateAllocationRollback,
@@ -337,53 +343,86 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
         cleanup: &NativePoolCleanup,
     ) -> Result<bool> {
         cleanup.validate()?;
-        if self
+        let observed = self
             .fenced_post(rollback, AllocationResource::Claim)
-            .await?
+            .await?;
+        let observed = observed
             .as_ref()
-            != Some(post)
+            .map(|record| (checkpoint_post(record), &record.claim_cleanup));
+        if retained_checkpoint_cleanup(&checkpoint_post(post), observed)
+            != Some(&post.claim_cleanup)
         {
             return Ok(false);
         }
         let Some(object) = &post.object else {
             return Err(invalid());
         };
-        if cleanup
-            .claim
-            .as_ref()
-            .is_none_or(|claim| claim.uid != object.uid)
-        {
+        if !cleanup_claim_uid_matches(
+            &object.uid,
+            cleanup.claim.as_ref().map(|claim| claim.uid.as_str()),
+        ) {
             return Err(invalid());
         }
-        let cleanup_field = "op_create_provider_posts.claim.claim_cleanup";
-        let mut authority = self.authority()?;
-        authority.insert(
-            "$expr",
-            doc! {"$and": [
-                {"$eq": ["$op_create_provider_posts.claim.post", {"$literal":
-                    bson::serialize_to_document(&post.post).map_err(|_| invalid())?,
-                }]},
-                {"$eq": ["$op_create_provider_posts.claim.object", {"$literal":
-                    bson::serialize_to_document(object).map_err(|_| invalid())?,
-                }]},
-                {"$eq": [{"$ifNull": [format!("${cleanup_field}"), null]}, {"$literal":
-                    bson::serialize_to_bson(&post.claim_cleanup).map_err(|_| invalid())?,
-                }]},
-            ]},
-        );
+        let (authority, update) = render_claim_cleanup_update(
+            self.authority()?,
+            &post.post,
+            object,
+            &post.claim_cleanup,
+            cleanup,
+        )?;
         let result = self
             .sandboxes
-            .update_one(
-                authority,
-                doc! {"$set": {cleanup_field:
-                    bson::serialize_to_document(cleanup).map_err(|_| invalid())?,
-                }},
-            )
+            .update_one(authority, update)
             .write_concern(majority())
             .await
             .map_err(unavailable)?;
-        Ok(result.matched_count == 1)
+        Ok(crate::worktrees::rules::cas_matched_one(
+            result.matched_count,
+        ))
     }
+}
+
+// formal: no decision — Borrow the complete original POST, optional object and refusal for the checkpoint.
+fn checkpoint_post(record: &RecordedAllocationPost) -> CheckpointPost<'_> {
+    CheckpointPost {
+        post: post_identity(&record.post),
+        object: record
+            .object
+            .as_ref()
+            .map(|object| (object.uid.as_str(), object.resource_version.as_str())),
+        refused: record.refused,
+    }
+}
+
+// formal: core — Render the exact stored POST, object and previous cleanup receipt and its replacement. | BSON and Serde | claim_cleanup_update binds every path and borrowed input.
+fn render_claim_cleanup_update<P: serde::Serialize, O: serde::Serialize, C: serde::Serialize>(
+    mut authority: Document,
+    post: &P,
+    object: &O,
+    previous: &Option<C>,
+    replacement: &C,
+) -> Result<(Document, Document)> {
+    let update = claim_cleanup_update(post, object, previous, replacement);
+    authority.insert(
+        "$expr",
+        doc! {"$and": [
+            {"$eq": [update.post_path, {"$literal":
+                bson::serialize_to_document(update.post).map_err(|_| invalid())?,
+            }]},
+            {"$eq": [update.object_path, {"$literal":
+                bson::serialize_to_document(update.object).map_err(|_| invalid())?,
+            }]},
+            {"$eq": [{"$ifNull": [update.cleanup_path, null]}, {"$literal":
+                bson::serialize_to_bson(update.previous).map_err(|_| invalid())?,
+            }]},
+        ]},
+    );
+    Ok((
+        authority,
+        doc! {"$set": {update.replacement_field:
+            bson::serialize_to_document(update.replacement).map_err(|_| invalid())?,
+        }},
+    ))
 }
 
 // formal: core — Serialize the selected send slot and its server-time guards. | BSON and Serde | provider_send_update supplies the exact slot, time comparison and original POST.

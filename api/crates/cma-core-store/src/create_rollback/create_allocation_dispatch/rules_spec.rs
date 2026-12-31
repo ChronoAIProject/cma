@@ -231,4 +231,44 @@ verus! {
         &&& runtime.is_some() <==> current_key@ == request_key@
         &&& runtime is Some ==> runtime->0 == original
     }
+
+    pub open spec fn cleanup_claim_uid_rule(
+        object_uid: &str, cleanup_uid: Option<&str>, matches: bool,
+    ) -> bool {
+        matches <==> cleanup_uid is Some && cleanup_uid->0@ == object_uid@
+    }
+
+    pub open spec fn retained_checkpoint_cleanup_rule<C>(
+        expected: &CheckpointPost<'_>,
+        observed: Option<(CheckpointPost<'_>, &Option<C>)>,
+        cleanup: Option<&Option<C>>,
+    ) -> bool {
+        match observed {
+            None => cleanup is None,
+            Some((record, previous)) => {
+                let objects_match = match (expected.object, record.object) {
+                    (None, None) => true,
+                    (Some((uid, version)), Some((found_uid, found_version))) =>
+                        (uid@, version@) == (found_uid@, found_version@),
+                    _ => false,
+                };
+                let same = provider_post_identity_rule(&expected.post, Some(record.post), true)
+                    && expected.refused == record.refused && objects_match;
+                &&& (cleanup is Some) <==> same
+                &&& (cleanup is Some) ==> cleanup->0 == previous
+            },
+        }
+    }
+
+    pub open spec fn claim_cleanup_update_rule<P, O, C>(
+        post: &P, object: &O, previous: &Option<C>, replacement: &C,
+        update: &ClaimCleanupUpdate<'_, P, O, C>,
+    ) -> bool {
+        &&& update.post_path@ == "$op_create_provider_posts.claim.post"@ && update.post == post
+        &&& update.object_path@ == "$op_create_provider_posts.claim.object"@ && update.object == object
+        &&& update.cleanup_path@ == "$op_create_provider_posts.claim.claim_cleanup"@ && update.previous == previous
+        &&& update.replacement_field@ == "op_create_provider_posts.claim.claim_cleanup"@
+        &&& update.replacement == replacement
+    }
+
 }
