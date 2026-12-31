@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn closing_barrier_rule(barrier: i64, blocked: i64, result: Option<i64>) -> bool {
+-    &&& (result is Some <==> blocked == 1 && barrier > 0)
++    &&& (result is Some ==> blocked == 1 && barrier > 0)
+     &&& (result is Some ==> 0 <= result->Some_0 && result->Some_0 as int + 1 == barrier)

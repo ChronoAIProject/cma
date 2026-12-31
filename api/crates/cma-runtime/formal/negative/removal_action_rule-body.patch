@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -87,3 +87,3 @@
+         Some((barrier, blocked)) if barrier > evidence => {
+-            if blocked == 0 || barrier > evidence + 1 {
++            if blocked == 1 || barrier > evidence + 1 {
+                 Removal::Superseded

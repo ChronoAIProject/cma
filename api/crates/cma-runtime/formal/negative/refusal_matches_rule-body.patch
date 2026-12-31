@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -204,3 +204,3 @@
+         && fence.workspace_barrier == receipt.3
+-        && fence.admission_rank == receipt.4
++        && fence.admission_rank <= receipt.4
+ }

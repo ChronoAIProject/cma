@@ -31,6 +31,7 @@ mod journal_receipt_client;
 mod skill_install_policy_client;
 mod skill_custody_client;
 mod mutation_receipt_client;
+mod conflict_lineage_client;
 mod retirement_guard_client;
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {

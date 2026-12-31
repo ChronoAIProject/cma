@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -37,3 +37,3 @@
+     let rank = first.checked_add(offset)?;
+-    Some(rank == stored)
++    Some(rank <= stored)
+ }

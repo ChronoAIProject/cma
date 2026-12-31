@@ -1,0 +1,9 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -8,4 +8,4 @@
+     &&& (result is Invalid <==> !fits)
+-    &&& (result is Refuse <==> fits && !(0 <= n <= capacity))
+-    &&& (result is Empty <==> n == 0 && capacity >= 0)
++    &&& (fits && !(0 <= n <= capacity) ==> result is Refuse)
++    &&& (result is Empty ==> n == 0 && capacity >= 0)
+     &&& (result is Read <==> 1 <= n <= capacity)

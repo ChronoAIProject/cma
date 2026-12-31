@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -43,3 +43,3 @@
+ pub fn purge_identity(actual: &str, operation: &str, slot: &str, requested: &str) -> bool {
+-    actual == operation && slot == requested
++    actual == operation && slot != requested
+ }

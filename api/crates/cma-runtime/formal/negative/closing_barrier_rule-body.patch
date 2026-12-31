@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -49,3 +49,3 @@
+ pub fn closing_barrier(barrier: i64, blocked: i64) -> Option<i64> {
+-    if blocked == 1 && barrier > 0 {
++    if blocked != 1 && barrier > 0 {
+         Some(barrier - 1)

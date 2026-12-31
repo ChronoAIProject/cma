@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -71,3 +71,3 @@
+ pub fn permit_coordinates(workspace: &str, slot: &str, requested_workspace: &str, requested_slot: &str) -> bool {
+-    workspace == requested_workspace && slot == requested_slot
++    workspace == requested_workspace && slot != requested_slot
+ }

@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn matching_barriers_rule(sandbox: i64, workspace: i64, expected: (i64, i64), result: bool) -> bool {
+-    result <==> (sandbox as int - expected.0 == 0 && workspace as int - expected.1 == 0)
++    result ==> (sandbox as int - expected.0 == 0 && workspace as int - expected.1 == 0)
+ }

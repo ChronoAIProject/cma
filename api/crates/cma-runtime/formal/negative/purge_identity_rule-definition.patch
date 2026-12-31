@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn purge_identity_rule(actual: &str, operation: &str, slot: &str, requested: &str, result: bool) -> bool {
+-    result <==> (actual@, slot@) == (operation@, requested@)
++    result ==> (actual@, slot@) == (operation@, requested@)
+ }

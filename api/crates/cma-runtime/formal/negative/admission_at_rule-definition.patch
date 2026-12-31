@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -21,3 +21,3 @@
+     &&& (result is Some <==> loser < i64::MAX && i64::MIN <= rank <= i64::MAX)
+-    &&& (result == Some(true) <==> loser < i64::MAX && stored as int - loser == offset as int + 1)
++    &&& (result == Some(true) ==> loser < i64::MAX && stored as int - loser == offset as int + 1)
+ }

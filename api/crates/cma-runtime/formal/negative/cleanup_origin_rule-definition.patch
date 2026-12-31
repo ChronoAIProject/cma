@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -74,3 +74,3 @@
+ pub open spec fn cleanup_origin_rule(store: &str, current_store: &str, generation: u64, current: u64, fenced: u64, origin: u64, result: bool) -> bool {
+-    result <==> (store@ == current_store@ && 1 <= generation <= current && fenced != 0 && origin != 0)
++    result ==> (store@ == current_store@ && 1 <= generation <= current && fenced != 0 && origin != 0)
+ }

@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -174,3 +174,3 @@
+     match crate::enforcement::decode_fence(generation) {
+-        Some(value) => Some(value == expected),
++        Some(value) => Some(value != expected),
+         None => None,

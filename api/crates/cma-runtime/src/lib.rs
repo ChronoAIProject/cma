@@ -19,6 +19,7 @@ pub mod retirement_guard;
 pub mod journal_operation;
 pub mod journal_receipt;
 pub mod mutation_receipt;
+pub mod conflict_lineage;
 pub mod skill_custody;
 pub mod skill_install_policy;
 pub mod proxy_path;

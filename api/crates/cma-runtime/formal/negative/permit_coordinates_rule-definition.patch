@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn permit_coordinates_rule(workspace: &str, slot: &str, requested_workspace: &str, requested_slot: &str, result: bool) -> bool {
+-    result <==> (workspace@, slot@) == (requested_workspace@, requested_slot@)
++    result ==> (workspace@, slot@) == (requested_workspace@, requested_slot@)
+ }

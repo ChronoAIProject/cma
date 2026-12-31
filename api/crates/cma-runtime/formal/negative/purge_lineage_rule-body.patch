@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -65,3 +65,3 @@
+ pub fn purge_lineage(origin: u64, stored: u64, fenced: u64, rank: i64, actual: i64, purge: i64) -> bool {
+-    origin == stored && fenced >= stored && rank == actual && actual < purge
++    origin == stored && fenced >= stored && rank == actual && actual <= purge
+ }

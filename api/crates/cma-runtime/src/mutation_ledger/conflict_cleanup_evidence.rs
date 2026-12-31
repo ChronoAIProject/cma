@@ -2,6 +2,7 @@
 //! cleanup evidence.
 use std::time::Instant;
 
+use cma_runtime::conflict_lineage::{self as lineage, Removal};
 use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,7 @@ pub(super) fn read_loser_receipt(
     .map_err(|_| invalid())
 }
 
+// formal: core — Decode the exact wire result and require both coordinates. | conflict_lineage::purge_identity
 pub(super) fn verify_purge_receipt(operation: &str, slot: &str, outcome: &[u8]) -> Result<()> {
     let MutationOutcome::Completed { receipt } =
         serde_json::from_slice(outcome).map_err(|_| invalid())?
@@ -147,7 +149,7 @@ pub(super) fn verify_purge_receipt(operation: &str, slot: &str, outcome: &[u8]) 
         return Err(invalid());
     };
     let receipt: PurgeAgentSlotReceipt = serde_json::from_value(receipt).map_err(|_| invalid())?;
-    if receipt.rt_op_id != operation || receipt.slot.as_str() != slot {
+    if !lineage::purge_identity(&receipt.rt_op_id, operation, receipt.slot.as_str(), slot) {
         return Err(invalid());
     }
     Ok(())
@@ -188,14 +190,9 @@ impl Ledger {
                             |row| Ok((row.get(0)?, row.get(1)?)),
                         )
                         .map_err(|_| invalid())?;
-                    if blocked != 1 || parent_barrier <= 0 {
-                        return Err(invalid());
-                    }
-                    (
-                        ConflictCleanupFenceScope::Workspace,
-                        sandbox_barrier,
-                        parent_barrier - 1,
-                    )
+                    let prior =
+                        lineage::closing_barrier(parent_barrier, blocked).ok_or_else(invalid)?;
+                    (ConflictCleanupFenceScope::Workspace, sandbox_barrier, prior)
                 }
                 _ => return Err(invalid()),
             };
@@ -207,11 +204,13 @@ impl Ledger {
             let (originating_fence, admission_rank) =
                 match read_loser_receipt(db, &child_scope, &operation)? {
                     Some(receipt) => {
-                        if receipt.action != "open_agent_complete"
-                            || !matches!(receipt.state, 1 | 3)
-                            || receipt.sandbox_barrier != sandbox_barrier
-                            || receipt.workspace_barrier != workspace_barrier
-                        {
+                        if !lineage::retained_loser(
+                            &receipt.action,
+                            receipt.state,
+                            receipt.sandbox_barrier,
+                            receipt.workspace_barrier,
+                            (sandbox_barrier, workspace_barrier),
+                        ) {
                             return Err(invalid());
                         }
                         (
@@ -437,26 +436,23 @@ impl Ledger {
                     )
                     .optional()
                     .map_err(|_| invalid())?;
-                let superseded = match state {
-                    Some((barrier, blocked)) if barrier > evidence.workspace_barrier => {
-                        if blocked == 0 || barrier > evidence.workspace_barrier + 1 {
-                            true
-                        } else {
-                            let pending_removal: bool = tx
-                                .query_row(
-                                    "SELECT EXISTS(
+                let superseded = match lineage::removal_action(evidence.workspace_barrier, state) {
+                    Removal::Retain => false,
+                    Removal::Superseded => true,
+                    Removal::QueryPending => {
+                        let pending_removal: bool = tx
+                            .query_row(
+                                "SELECT EXISTS(
                                          SELECT 1 FROM mutation_receipts
                                          WHERE scope = ? AND action = 'remove_workspace'
                                            AND state IN (0, 1)
                                      )",
-                                    [&workspace_scope],
-                                    |row| row.get(0),
-                                )
-                                .map_err(|_| invalid())?;
-                            !pending_removal
-                        }
+                                [&workspace_scope],
+                                |row| row.get(0),
+                            )
+                            .map_err(|_| invalid())?;
+                        !pending_removal
                     }
-                    _ => false,
                 };
                 tx.commit().map_err(|_| invalid())?;
                 Ok(superseded)

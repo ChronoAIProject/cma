@@ -1,0 +1,9 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -48,4 +48,4 @@
+     let uncertain = newer && current->Some_0.0 as int - evidence == 1 && current->Some_0.1 != 0;
+-    &&& (result is Retain <==> !newer)
+-    &&& (result is QueryPending <==> uncertain)
++    &&& (!newer ==> result is Retain)
++    &&& (result is QueryPending ==> uncertain)
+     &&& (result is Superseded <==> newer && !uncertain)

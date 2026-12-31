@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn purge_lineage_rule(origin: u64, stored: u64, fenced: u64, rank: i64, actual: i64, purge: i64, result: bool) -> bool {
+-    result <==> ((origin, rank) == (stored, actual) && origin <= fenced && rank < purge)
++    result ==> ((origin, rank) == (stored, actual) && origin <= fenced && rank < purge)
+ }

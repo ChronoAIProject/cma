@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -29,3 +29,3 @@
+ pub fn history_length(actual: i64, expected: i64) -> bool {
+-    actual == expected
++    actual >= expected
+ }

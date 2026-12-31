@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -182,3 +182,3 @@
+ pub fn matching_barriers(sandbox: i64, workspace: i64, expected: (i64, i64)) -> bool {
+-    (sandbox, workspace) == expected
++    (workspace, sandbox) == expected
+ }

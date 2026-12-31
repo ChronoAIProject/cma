@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -59,3 +59,3 @@
+ pub fn active_purge(operation: &str, requested: &str, rank: i64, active: i64) -> bool {
+-    operation == requested && rank == active
++    operation == requested && rank >= active
+ }

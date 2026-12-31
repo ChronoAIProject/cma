@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn retained_loser_rule(action: &str, state: i64, sandbox: i64, workspace: i64, expected: (i64, i64), result: bool) -> bool {
+-    result <==> ((action@, sandbox, workspace) == ("open_agent_complete"@, expected.0, expected.1) && (state == 1 || state == 3))
++    result ==> ((action@, sandbox, workspace) == ("open_agent_complete"@, expected.0, expected.1) && (state == 1 || state == 3))
+ }

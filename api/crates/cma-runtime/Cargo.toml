@@ -386,6 +386,53 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate retained conflict cleanup evidence against scope barriers and admission ordering."
+items = [
+    "conflict_lineage",
+    "conflict_lineage::Window",
+    "conflict_lineage::Window::Invalid",
+    "conflict_lineage::Window::Refuse",
+    "conflict_lineage::Window::Empty",
+    "conflict_lineage::Window::Read",
+    "conflict_lineage::Window::Read::0",
+    "conflict_lineage::Removal",
+    "conflict_lineage::Removal::Retain",
+    "conflict_lineage::Removal::Superseded",
+    "conflict_lineage::Removal::QueryPending",
+    "conflict_lineage::Evidence",
+    "conflict_lineage::Evidence::Reject",
+    "conflict_lineage::Evidence::Pending",
+    "conflict_lineage::Evidence::DecodePurge",
+    "conflict_lineage::Evidence::DecodeRefusal",
+    "conflict_lineage::Admission",
+    "conflict_lineage::Admission::operation",
+    "conflict_lineage::Admission::action",
+    "conflict_lineage::Admission::sandbox_barrier",
+    "conflict_lineage::Admission::workspace_barrier",
+    "conflict_lineage::Admission::generation",
+    "conflict_lineage::Admission::boot_id",
+    "conflict_lineage::Admission::state",
+    "conflict_lineage::Admission::terminal_rank",
+    "conflict_lineage::Admission::outcome",
+    "conflict_lineage::history_window",
+    "conflict_lineage::history_length",
+    "conflict_lineage::admission_at",
+    "conflict_lineage::purge_identity",
+    "conflict_lineage::closing_barrier",
+    "conflict_lineage::active_purge",
+    "conflict_lineage::purge_lineage",
+    "conflict_lineage::permit_coordinates",
+    "conflict_lineage::removal_action",
+    "conflict_lineage::later_evidence",
+    "conflict_lineage::retained_loser",
+    "conflict_lineage::cleanup_origin",
+    "conflict_lineage::boot_lineage",
+    "conflict_lineage::matching_barriers",
+    "conflict_lineage::refusal_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

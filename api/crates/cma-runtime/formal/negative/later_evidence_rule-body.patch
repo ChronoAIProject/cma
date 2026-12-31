@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -129,3 +129,3 @@
+         if id == row.operation {
+-            return if row.action == "purge_agent_slot" && row.state == 1
++            return if row.action == "purge_agent_slot" && row.state == 2
+                 && row.terminal_rank.is_none() && row.outcome.is_none()

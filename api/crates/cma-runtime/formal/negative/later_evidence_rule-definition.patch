@@ -1,0 +1,11 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -63,6 +63,6 @@
+     let refused = scoped && committed && row.action@ == "open_agent_complete"@ && row.state == 3;
+-    &&& (result is Pending <==> pending)
++    &&& (result is Pending ==> pending)
+     &&& (result is DecodePurge <==> completed)
+     &&& (result is DecodeRefusal <==> refused)
+-    &&& (result is Reject <==> !(pending || completed || refused))
++    &&& (!(pending || completed || refused) ==> result is Reject)
+ }

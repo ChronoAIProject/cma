@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -20,3 +20,3 @@
+         None => Window::Invalid,
+-        Some(n) if n < 0 || n > capacity => Window::Refuse,
++        Some(n) if n < 0 || n >= capacity => Window::Refuse,
+         Some(0) => Window::Empty,

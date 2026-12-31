@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage.rs
++++ b/src/conflict_lineage.rs
+@@ -161,3 +161,3 @@
+ pub fn cleanup_origin(store: &str, current_store: &str, generation: u64, current: u64, fenced: u64, origin: u64) -> bool {
+-    store == current_store && generation > 0 && generation <= current && fenced > 0 && origin > 0
++    store == current_store && generation > 0 && generation < current && fenced > 0 && origin > 0
+ }

@@ -1,5 +1,6 @@
 //! Fenced ledger absence checks for worktree-conflict cleanup evidence during
 //! scoped Workspace removal and PurgeAgentSlot replay.
+use cma_runtime::conflict_lineage::{self as lineage, Admission, Evidence, Window};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::conflict_cleanup_evidence::{
@@ -48,6 +49,7 @@ struct LaterReceiptExpectation<'a> {
     active_purge_operation: Option<&'a str>,
 }
 
+// formal: core — Read the ordered SQLite suffix and pass actual row ranks and offsets to the contiguity check. | conflict_lineage::history_window
 fn load_later_slot_receipts(
     db: &Connection,
     child_scope: &str,
@@ -55,15 +57,12 @@ fn load_later_slot_receipts(
     child_admissions: i64,
     limit: i64,
 ) -> Result<Option<Vec<LaterSlotReceipt>>> {
-    let expected_count = child_admissions
-        .checked_sub(loser_rank)
-        .ok_or_else(invalid)?;
-    if expected_count < 0 || expected_count > limit {
-        return Ok(None);
-    }
-    if expected_count == 0 {
-        return Ok(Some(Vec::new()));
-    }
+    let expected_count = match lineage::history_window(loser_rank, child_admissions, limit) {
+        Window::Invalid => return Err(invalid()),
+        Window::Refuse => return Ok(None),
+        Window::Empty => return Ok(Some(Vec::new())),
+        Window::Read(count) => count,
+    };
     let mut statement = db
         .prepare(
             "SELECT operation, action, origin, sandbox_barrier, workspace_barrier,
@@ -92,69 +91,59 @@ fn load_later_slot_receipts(
         .map_err(|_| invalid())?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(|_| invalid())?;
-    if i64::try_from(rows.len()).map_err(|_| invalid())? != expected_count {
+    if !lineage::history_length(
+        i64::try_from(rows.len()).map_err(|_| invalid())?,
+        expected_count,
+    ) {
         return Ok(None);
     }
     for (index, row) in rows.iter().enumerate() {
         let offset = i64::try_from(index).map_err(|_| invalid())?;
-        let expected_rank = loser_rank
-            .checked_add(1)
-            .and_then(|rank| rank.checked_add(offset))
-            .ok_or_else(invalid)?;
-        if row.admission_rank != expected_rank {
+        if !lineage::admission_at(loser_rank, offset, row.admission_rank).ok_or_else(invalid)? {
             return Ok(None);
         }
     }
     Ok(Some(rows))
 }
 
+// formal: core — Dispatch only the requested payload decoder and preserve its exact invalid-evidence error. | conflict_lineage::later_evidence
 fn later_receipt_preserves_conflict_absence(
     row: &LaterSlotReceipt,
     expected: &LaterReceiptExpectation<'_>,
 ) -> Result<bool> {
-    if row.sandbox_barrier != expected.sandbox_barrier
-        || row.workspace_barrier != expected.workspace_barrier
-    {
-        return Ok(false);
-    }
-    if expected
-        .active_purge_operation
-        .is_some_and(|purge_op| row.operation == purge_op)
-    {
-        return Ok(row.action == "purge_agent_slot"
-            && row.state == 1
-            && row.terminal_rank.is_none()
-            && row.outcome.is_none()
-            && row.generation.as_slice() == [0u8; 8]
-            && row.boot_id.is_none());
-    }
-    match (row.action.as_str(), row.state) {
-        ("purge_agent_slot", 2) => {
-            if row.generation.as_slice() != [0u8; 8]
-                || row.boot_id.is_some()
-                || row.terminal_rank.is_none()
-            {
-                return Ok(false);
-            }
-            let Some(outcome) = row.outcome.as_deref() else {
-                return Ok(false);
-            };
-            verify_purge_receipt(&row.operation, expected.slot, outcome)?;
+    let admission = Admission {
+        operation: &row.operation,
+        action: &row.action,
+        sandbox_barrier: row.sandbox_barrier,
+        workspace_barrier: row.workspace_barrier,
+        generation: &row.generation,
+        boot_id: row.boot_id.as_deref(),
+        state: row.state,
+        terminal_rank: row.terminal_rank,
+        outcome: row.outcome.as_deref(),
+    };
+    match lineage::later_evidence(
+        admission,
+        (expected.sandbox_barrier, expected.workspace_barrier),
+        expected.active_purge_operation,
+    ) {
+        Evidence::Reject => Ok(false),
+        Evidence::Pending => Ok(true),
+        Evidence::DecodePurge => {
+            verify_purge_receipt(
+                &row.operation,
+                expected.slot,
+                row.outcome.as_deref().ok_or_else(invalid)?,
+            )?;
             Ok(true)
         }
-        ("open_agent_complete", 3) => {
-            if row.terminal_rank.is_none() {
-                return Ok(false);
-            }
-            let Some(outcome) = row.outcome.as_deref() else {
-                return Ok(false);
-            };
-            verify_pre_binding_refusal(row, outcome, expected)
+        Evidence::DecodeRefusal => {
+            verify_pre_binding_refusal(row, row.outcome.as_deref().ok_or_else(invalid)?, expected)
         }
-        _ => Ok(false),
     }
 }
 
+// formal: core — Parse and validate the durable fence before binding it to this receipt and the held scope. | conflict_lineage::refusal_matches
 fn verify_pre_binding_refusal(
     row: &LaterSlotReceipt,
     outcome: &[u8],
@@ -168,24 +157,25 @@ fn verify_pre_binding_refusal(
         return Ok(false);
     }
     let row_origin = fence::decode(&row.origin)?;
-    let generation_matches = if row.generation.as_slice() == [0u8; 8] {
-        row.boot_id.is_none()
-    } else {
-        row.boot_id.is_some() && fence::decode(&row.generation)? == provenance.generation
-    };
+    let generation_matches = lineage::boot_lineage(
+        &row.generation,
+        row.boot_id.as_deref(),
+        provenance.generation,
+    )
+    .ok_or_else(invalid)?;
     Ok(generation_matches
-        && provenance.store_id == expected.store_id
-        && provenance.generation > 0
-        && provenance.generation <= expected.current_generation
-        && provenance.workspace_id == expected.workspace_id
-        && provenance.slot_id == expected.slot
-        && provenance.operation == row.operation
-        && provenance.originating_fence == row_origin
-        && provenance.fenced_at >= row_origin
-        && provenance.fenced_at <= expected.max_fence
-        && provenance.sandbox_barrier == expected.sandbox_barrier
-        && provenance.workspace_barrier == expected.workspace_barrier
-        && provenance.admission_rank == row.admission_rank)
+        && lineage::refusal_matches(
+            provenance.view(),
+            (expected.store_id, expected.workspace_id, expected.slot),
+            (
+                &row.operation,
+                row_origin,
+                expected.sandbox_barrier,
+                expected.workspace_barrier,
+                row.admission_rank,
+            ),
+            (expected.current_generation, expected.max_fence),
+        ))
 }
 
 impl Ledger {
@@ -210,12 +200,14 @@ impl Ledger {
                 return Err(invalid());
             }
             let store_id = read_store_id(db)?;
-            if evidence.store_id != store_id
-                || evidence.generation == 0
-                || evidence.generation > current_generation
-                || evidence.fenced_at == 0
-                || evidence.originating_fence == 0
-            {
+            if !lineage::cleanup_origin(
+                &evidence.store_id,
+                &store_id,
+                evidence.generation,
+                current_generation,
+                evidence.fenced_at,
+                evidence.originating_fence,
+            ) {
                 return Ok(false);
             }
             let Some(expected_rank) = evidence.admission_rank else {
@@ -348,20 +340,22 @@ impl Ledger {
             else {
                 return Err(invalid());
             };
-            if permit_workspace != &workspace_id || permit_slot != &slot {
+            if !lineage::permit_coordinates(permit_workspace, permit_slot, &workspace_id, &slot) {
                 return Err(invalid());
             }
             if read_outcome(db, permit)?.0 != 1 {
                 return Err(invalid());
             }
             let store_id = read_store_id(db)?;
-            if evidence.store_id != store_id
-                || evidence.generation == 0
-                || evidence.generation > current_generation
-                || evidence.fence_scope != ConflictCleanupFenceScope::AgentSlot
-                || evidence.fenced_at == 0
+            if !lineage::cleanup_origin(
+                &evidence.store_id,
+                &store_id,
+                evidence.generation,
+                current_generation,
+                evidence.fenced_at,
+                evidence.originating_fence,
+            ) || evidence.fence_scope != ConflictCleanupFenceScope::AgentSlot
                 || evidence.fenced_at > permit.accepted_fence()
-                || evidence.originating_fence == 0
             {
                 return Ok(false);
             }
@@ -369,9 +363,11 @@ impl Ledger {
                 return Ok(false);
             };
             let [sandbox_barrier, workspace_barrier] = permit.scope().parent_barriers(db)?;
-            if evidence.sandbox_barrier != sandbox_barrier
-                || evidence.workspace_barrier != workspace_barrier
-            {
+            if !lineage::matching_barriers(
+                evidence.sandbox_barrier,
+                evidence.workspace_barrier,
+                (sandbox_barrier, workspace_barrier),
+            ) {
                 return Ok(false);
             }
             let child_scope = permit.scope().key()?;
@@ -417,11 +413,14 @@ impl Ledger {
                 return Ok(false);
             };
             let r_origin = fence::decode(&origin)?;
-            if evidence.originating_fence != r_origin
-                || evidence.fenced_at < r_origin
-                || expected_rank != loser_rank
-                || loser_rank >= purge_rank
-            {
+            if !lineage::purge_lineage(
+                evidence.originating_fence,
+                r_origin,
+                evidence.fenced_at,
+                expected_rank,
+                loser_rank,
+                purge_rank,
+            ) {
                 return Ok(false);
             }
             let has_other_pending: bool = db
@@ -465,7 +464,12 @@ impl Ledger {
                 if !later_receipt_preserves_conflict_absence(entry, &expected)? {
                     return Ok(false);
                 }
-                if entry.operation == purge_operation && entry.admission_rank == purge_rank {
+                if lineage::active_purge(
+                    &entry.operation,
+                    &purge_operation,
+                    entry.admission_rank,
+                    purge_rank,
+                ) {
                     saw_active_purge = true;
                 }
             }

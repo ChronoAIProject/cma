@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -82,3 +82,3 @@
+     &&& (result is None <==> current && !decoded)
+-    &&& (result == Some(true) <==> (legacy && boot is None) || (current && decoded && crate::enforcement::fence_value(generation@) == expected))
++    &&& (result == Some(true) ==> (legacy && boot is None) || (current && decoded && crate::enforcement::fence_value(generation@) == expected))
+ }

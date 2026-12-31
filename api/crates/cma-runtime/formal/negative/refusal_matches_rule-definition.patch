@@ -1,0 +1,7 @@
+--- a/src/conflict_lineage_spec.rs
++++ b/src/conflict_lineage_spec.rs
+@@ -96,3 +96,3 @@
+     let recorded = (fence.operation@, fence.originating_fence, fence.sandbox_barrier, fence.workspace_barrier, fence.admission_rank);
+-    result <==> (owner == (scope.0@,scope.1@,scope.2@)
++    result ==> (owner == (scope.0@,scope.1@,scope.2@)
+         && recorded == (receipt.0@,receipt.1,receipt.2,receipt.3,receipt.4)
