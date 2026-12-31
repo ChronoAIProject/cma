@@ -1,0 +1,6 @@
+--- a/src/receiver_incarnation_rules_spec.rs
++++ b/src/receiver_incarnation_rules_spec.rs
+@@ -9,2 +9,2 @@
+         ReceiverClockSource::Reuse(pair) => cached == Some(pair),
+-        ReceiverClockSource::Sample => cached is None,
++        ReceiverClockSource::Sample => true,

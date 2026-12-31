@@ -12,8 +12,9 @@ use tokio::time::Instant;
 
 use crate::{
     receiver_incarnation_rules::{
-        bound_receiver_current, receiver_watermark_failure, receiver_watermark_plan,
-        renewed_revive_lease, WatermarkDisposition, WatermarkFailure, WatermarkPlan,
+        bound_receiver_current, receiver_clock_source, receiver_watermark_failure,
+        receiver_watermark_plan, renewed_revive_lease, ReceiverClockSource, WatermarkDisposition,
+        WatermarkFailure, WatermarkPlan,
     },
     unpublished_recovery_rules::revive_custody_estimate,
 };
@@ -23,12 +24,12 @@ pub struct VerifiedReviveCustody {
     pub lease: ActiveOpLease,
 }
 
-// formal: blocked — Reuse the exact attempt clock sample or take a local timestamp before one Store read and cache only its success. | Tokio Instant and Store clock future | The existing pair is returned intact and no missing or failed observation is cached. | receiver_incarnation::receiver_clock_caches_only_a_successful_server_observation
+// formal: blocked — Reuse the exact attempt clock sample or take a local timestamp before one Store read and cache only its success. | Tokio Instant and Store clock future | receiver_clock_source | receiver_incarnation::receiver_clock_caches_only_a_successful_server_observation
 pub async fn resolve_receiver_server_clock<E>(
     cache: &mut Option<(i64, Instant)>,
     server_time: impl Future<Output = Result<i64, E>>,
 ) -> Result<(i64, Instant), E> {
-    if let Some(sampled) = *cache {
+    if let ReceiverClockSource::Reuse(sampled) = receiver_clock_source(*cache) {
         return Ok(sampled);
     }
     let sampled_at = Instant::now();

@@ -10,6 +10,21 @@ use vstd::prelude::*;
 include!("receiver_incarnation_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverClockSource<T> {
+    Reuse(T),
+    Sample,
+}
+
+// Rule — Reuse the existing clock pair when present. Sample the clock only when no pair exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures receiver_clock_source_rule(cached, source)))]
+pub fn receiver_clock_source<T>(cached: Option<T>) -> ReceiverClockSource<T> {
+    match cached {
+        Some(sample) => ReceiverClockSource::Reuse(sample),
+        None => ReceiverClockSource::Sample,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WatermarkPlan<T> {
     Skip,

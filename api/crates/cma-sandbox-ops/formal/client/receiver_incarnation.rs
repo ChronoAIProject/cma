@@ -3,6 +3,15 @@ use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_ops::receiver_incarnation_rules::*;
 
 verus! {
+pub fn check_receiver_clock_source_rule<T>(cached: Option<T>) {
+    let source = receiver_clock_source(cached);
+    assert((source is Sample) <==> cached.is_none()); // checks receiver_clock_source_rule with receiver_incarnation::check_receiver_clock_source_rule in receiver_incarnation::receiver_clock_caches_only_a_successful_server_observation
+    assert(match cached { Some(pair) => source == ReceiverClockSource::Reuse(pair), None => source is Sample });
+    let original = receiver_clock_source(Some((417i64, 3u64)));
+    let empty = receiver_clock_source::<(i64, u64)>(None);
+    assert(original == ReceiverClockSource::Reuse((417i64, 3u64)) && empty is Sample);
+}
+
 pub fn check_receiver_watermark_plan_rule(bound: bool, observed: Option<u64>) {
     let result = receiver_watermark_plan(bound, observed);
     let embedded = receiver_watermark_plan(false, Some(17u64));

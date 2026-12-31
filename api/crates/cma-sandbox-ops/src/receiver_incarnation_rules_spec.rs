@@ -2,6 +2,15 @@ use cma_operation_runner::receiver::{receiver_quiescence_frame, receiver_resourc
 use cma_sandbox_domain::lease::lease_facts;
 
 verus! {
+pub open spec fn receiver_clock_source_rule<T>(
+    cached: Option<T>, source: ReceiverClockSource<T>,
+) -> bool {
+    match source {
+        ReceiverClockSource::Reuse(pair) => cached == Some(pair),
+        ReceiverClockSource::Sample => cached is None,
+    }
+}
+
 pub open spec fn receiver_watermark_plan_rule<T>(bound: bool, observed: Option<T>, plan: WatermarkPlan<T>) -> bool {
     match plan {
         WatermarkPlan::Skip => bound,

@@ -1,0 +1,6 @@
+--- a/src/receiver_incarnation_rules.rs
++++ b/src/receiver_incarnation_rules.rs
+@@ -21,2 +21,2 @@
+     match cached {
+-        Some(sample) => ReceiverClockSource::Reuse(sample),
++        Some(_) => ReceiverClockSource::Sample,
