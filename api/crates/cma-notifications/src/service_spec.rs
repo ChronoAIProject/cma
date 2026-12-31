@@ -486,8 +486,8 @@ pub open spec fn notification_link_to_wire_result(link: &NotificationLink, resul
     match (link, result) {
         (NotificationLink::Sandbox(id), NotificationLinkWire::Sandbox(text)) => id.0@ == text@,
         (NotificationLink::Agent(id), NotificationLinkWire::Agent(text)) => id.0@ == text@,
-        (NotificationLink::PlatformSettings, NotificationLinkWire::PlatformSettings)
-        | (NotificationLink::Usage, NotificationLinkWire::Usage) => true,
+        (NotificationLink::PlatformSettings, NotificationLinkWire::PlatformSettings) => true,
+        (NotificationLink::Usage, NotificationLinkWire::Usage) => true,
         _ => false,
     }
 }
@@ -496,8 +496,8 @@ pub open spec fn notification_link_from_wire_result(wire: NotificationLinkWire<S
     match (wire, result) {
         (NotificationLinkWire::Sandbox(text), NotificationLink::Sandbox(id)) => id.0@ == text@,
         (NotificationLinkWire::Agent(text), NotificationLink::Agent(id)) => id.0@ == text@,
-        (NotificationLinkWire::PlatformSettings, NotificationLink::PlatformSettings)
-        | (NotificationLinkWire::Usage, NotificationLink::Usage) => true,
+        (NotificationLinkWire::PlatformSettings, NotificationLink::PlatformSettings) => true,
+        (NotificationLinkWire::Usage, NotificationLink::Usage) => true,
         _ => false,
     }
 }
