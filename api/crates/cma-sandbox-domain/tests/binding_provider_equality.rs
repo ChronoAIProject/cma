@@ -64,20 +64,32 @@ fn provider_binding_keeps_every_original_identity() {
 
 #[test]
 fn provider_binding_reset_marker_has_the_original_wire_shape() {
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(rename = "ConversationResetFormat", rename_all = "snake_case")]
+    enum OriginalResetFormat {
+        V1,
+    }
+
     let binding = binding();
     let mut stored = serde_json::to_value(&binding).unwrap();
     assert!(stored.get("reset_format").is_none());
     stored["reset_format"] = serde_json::json!("v1");
     let promoted: ProviderBinding = serde_json::from_value(stored.clone()).unwrap();
     assert_eq!(promoted.reset_format, Some(ConversationResetFormat::V1));
+    assert_eq!(serde_json::to_value(&promoted).unwrap(), stored);
     assert_ne!(binding, promoted);
-    stored["reset_format"] = serde_json::Value::Null;
-    assert!(serde_json::from_value::<ProviderBinding>(stored.clone()).is_err());
-    stored["reset_format"] = serde_json::json!("v2");
-    assert!(serde_json::from_value::<ProviderBinding>(stored)
-        .unwrap_err()
-        .to_string()
-        .contains("unknown variant `v2`, expected `v1`"));
+    for rejected in [serde_json::Value::Null, serde_json::json!("v2")] {
+        let expected = serde_json::from_value::<OriginalResetFormat>(rejected.clone())
+            .unwrap_err()
+            .to_string();
+        stored["reset_format"] = rejected;
+        assert_eq!(
+            serde_json::from_value::<ProviderBinding>(stored.clone())
+                .unwrap_err()
+                .to_string(),
+            expected,
+        );
+    }
 }
 
 #[test]

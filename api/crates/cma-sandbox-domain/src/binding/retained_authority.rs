@@ -54,8 +54,30 @@ impl BindingGenerationGuard {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ConversationResetFormat {
     V1,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "ConversationResetFormat",
+    rename = "ConversationResetFormat",
+    rename_all = "snake_case"
+)]
+enum ConversationResetFormatWire {
+    V1,
+}
+
+impl Serialize for ConversationResetFormat {
+    // formal: no decision — Serialize the original Serde enum tag.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ConversationResetFormatWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ConversationResetFormat {
+    // formal: no decision — Decode the original Serde enum tag.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ConversationResetFormatWire::deserialize(deserializer)
+    }
 }

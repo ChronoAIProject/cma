@@ -127,7 +127,6 @@ pub struct ProviderBinding {
     pub revision: u64,
 }
 
-#[cfg(not(verus_keep_ghost))]
 // formal: no decision — Decode the strict retained reset marker and wrap its exact value.
 fn reset_format<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
