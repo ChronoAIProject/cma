@@ -1074,6 +1074,8 @@ mod outbox_claim_metadata_client;
 
 #[path = "outbox_settlement_client.rs"]
 mod outbox_settlement_client;
+#[path = "outbox_stored_identity_client.rs"]
+mod outbox_stored_identity_client;
 
 #[path = "outbox_finality_client.rs"]
 mod outbox_finality_client;

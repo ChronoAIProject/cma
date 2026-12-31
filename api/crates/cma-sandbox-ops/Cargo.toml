@@ -3213,6 +3213,23 @@ items = [
 check = "exports"
 text = "Qualify exact retirement debt, Home settlement and captured credential lineage."
 items = [
+    "outbox_stored_identity",
+    "outbox_stored_identity::verify_stored_identity",
+    "outbox_stored_identity::StoredDebtIdentityPort",
+    "outbox_stored_identity::StoredDebtIdentityPort::Error",
+    "outbox_stored_identity::StoredDebtIdentityPort::text",
+    "outbox_stored_identity::StoredDebtIdentityPort::integer",
+    "outbox_stored_identity::StoredDebtIdentityPort::optional_integer",
+    "outbox_stored_identity::StoredDebtIdentityPort::kind",
+    "outbox_stored_identity::StoredDebtIdentityPort::fence",
+    "outbox_stored_identity::StoredDebtIdentityPort::supplemental_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::native_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::historical_key",
+    "outbox_stored_identity::StoredDebtIdentityPort::status",
+    "outbox_stored_identity::StoredDebtIdentityPort::invalid_envelope",
+    "outbox_stored_identity_rules",
+    "outbox_stored_identity_rules::stored_debt_key_matches",
+    "outbox_stored_identity_rules::stored_debt_shard_matches",
     "outbox_settlement_rules",
     "outbox_settlement_rules::debt_envelope",
     "outbox_settlement_rules::debt_origin_lineage",

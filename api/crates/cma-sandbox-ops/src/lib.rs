@@ -100,6 +100,8 @@ pub mod outbox_metrics;
 pub mod outbox_pass;
 pub mod outbox_rules;
 pub mod outbox_settlement_rules;
+pub mod outbox_stored_identity;
+pub mod outbox_stored_identity_rules;
 pub mod ownership_retry_hint;
 pub mod policy;
 pub mod pool_cleanup;

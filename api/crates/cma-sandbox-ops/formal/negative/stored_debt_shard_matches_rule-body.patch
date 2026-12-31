@@ -1,0 +1,7 @@
+--- a/src/outbox_stored_identity_rules.rs
++++ b/src/outbox_stored_identity_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn stored_debt_shard_matches(stored: i64, assigned: i64) -> bool {
+-    stored == assigned
++    stored != assigned
+ }

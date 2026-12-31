@@ -194,6 +194,7 @@ fn patrol_preserves_credential_failure_and_tag() {
         (CounterExhausted, "counter_exhausted"),
     ] {
         assert_eq!(error.as_str(), tag);
+        assert_eq!(serde_json::to_value(error).unwrap(), tag);
         assert_eq!(
             serde_json::from_value::<AttemptError>(serde_json::json!(tag)).unwrap(),
             error

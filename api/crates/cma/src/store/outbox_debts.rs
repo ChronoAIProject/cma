@@ -444,6 +444,7 @@ mod reauthorization;
 mod row_state;
 use row_state::{GuardResolution, RetireLink};
 mod settlement;
+#[path = "outbox_debts/stored_identity_port.rs"]
 mod stored_identity;
 mod worker;
 mod writer;
