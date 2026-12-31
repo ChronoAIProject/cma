@@ -242,7 +242,7 @@ impl CredentialMaterial {
 }
 
 // formal: no decision — Borrow each field and discriminant of the persisted source.
-fn credential_source_identity(source: &SandboxCredentialSource) -> CredentialSourceIdentity<'_> {
+pub(crate) fn credential_source_identity(source: &SandboxCredentialSource) -> CredentialSourceIdentity<'_> {
     match source {
         SandboxCredentialSource::Managed => CredentialSourceIdentity::Managed,
         SandboxCredentialSource::ManagedConnection { initial } => {
@@ -280,7 +280,7 @@ fn credential_source_identity(source: &SandboxCredentialSource) -> CredentialSou
 }
 
 // formal: no decision — Borrow all six fields of the persisted authority.
-fn credential_authority_identity(
+pub(crate) fn credential_authority_identity(
     authority: &SandboxCredentialAuthority,
 ) -> CredentialAuthorityIdentity<'_> {
     let SandboxCredentialAuthority {

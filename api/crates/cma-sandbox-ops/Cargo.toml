@@ -12,6 +12,7 @@ cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain = { path = "../cma-sandbox-domain" }
+cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
 layer2-core.workspace = true
@@ -1535,7 +1536,22 @@ items = [
     "worker::credential_rotation::credential_delivery_projection",
     "worker::credential_rotation::retained_pending_requires_replacement",
     "worker::credential_rules",
+    "worker::credential_rules::CredentialDeliveryEvidence",
+    "worker::credential_rules::CredentialDeliveryEvidence::generation",
+    "worker::credential_rules::CredentialDeliveryEvidence::pending",
+    "worker::credential_rules::CredentialDeliveryEvidence::previous_key",
+    "worker::credential_rules::CredentialDeliveryEvidence::runtime",
+    "worker::credential_rules::CredentialDeliveryEvidence::status",
+    "worker::credential_rules::CredentialDeliveryEvidence::updated_at",
     "worker::credential_rules::credential_delivery",
+    "worker::credential_rules::CredentialPublication",
+    "worker::credential_rules::CredentialPublication::Managed",
+    "worker::credential_rules::CredentialPublication::Managed::0",
+    "worker::credential_rules::CredentialPublication::MissingPrevious",
+    "worker::credential_rules::CredentialPublication::Supplied",
+    "worker::credential_rules::CredentialPublication::Supplied::0",
+    "worker::credential_rules::credential_publication",
+    "worker::credential_rules::credential_retains_debt",
     "worker::credential_rules::credential_revision",
     "worker::credential_rules::credential_rotation_due",
     "worker::credential_rules::credential_scope",

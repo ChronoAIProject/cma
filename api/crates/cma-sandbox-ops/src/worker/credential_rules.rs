@@ -1,41 +1,134 @@
 //! Qualification of retained credential maintenance and delivery.
+use std::cmp::Ordering;
+
+use cma_sandbox_domain::status::SandboxStatus;
+use cma_types::content_digest::order::compare;
+
+use crate::credential_material_rules::{
+    credential_authority_identity_matches, CredentialAuthorityIdentity, CredentialSourceIdentity,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("credential_rules_spec.rs");
 
-// Rule — Only the unleased managed pending generation can be replaced, and only while its provider key is not the active key.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_replacement_rule(operation_leased, managed, generation, pending, previous_key, pending_key, result)))]
-pub fn pending_replacement(
-    operation_leased: bool,
-    managed: bool,
+// Rule — Select the original pending scope only for the exact unleased managed generation with an unused key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_replacement_rule(lease, source, generation, pending, previous_key, result)))]
+pub fn pending_replacement<'a, L>(
+    lease: Option<&L>,
+    source: CredentialSourceIdentity<'_>,
     generation: u64,
-    pending: u64,
+    pending: Option<CredentialAuthorityIdentity<'a>>,
     previous_key: Option<&str>,
-    pending_key: &str,
-) -> bool {
-    !operation_leased && managed && generation == pending && previous_key != Some(pending_key)
+) -> Option<&'a str> {
+    let Some(pending) = pending else {
+        return None;
+    };
+    if lease.is_none()
+        && matches!(
+            source,
+            CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. }
+        )
+        && generation == pending.generation
+        && previous_key != Some(pending.provider_key_id)
+    {
+        Some(pending.grant_fingerprint)
+    } else {
+        None
+    }
 }
 
-// Rule — Delivery is current only for an active, bound Sandbox, the exact pending authority and latest generation, and an unused key at a nondecreasing timestamp.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_delivery_rule(active, bound, exact_pending, generation, pending, previous_key, pending_key, at_is_current, result)))]
-#[allow(clippy::too_many_arguments)]
-pub fn credential_delivery(
-    active: bool,
-    bound: bool,
-    exact_pending: bool,
-    generation: u64,
-    pending: u64,
-    previous_key: Option<&str>,
-    pending_key: &str,
-    at_is_current: bool,
-) -> bool {
-    active
-        && bound
-        && exact_pending
-        && generation == pending
-        && previous_key != Some(pending_key)
-        && at_is_current
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CredentialDeliveryEvidence<'a, R> {
+    pub status: SandboxStatus,
+    pub runtime: Option<&'a R>,
+    pub generation: u64,
+    pub pending: Option<CredentialAuthorityIdentity<'a>>,
+    pub previous_key: Option<&'a str>,
+    pub updated_at: &'a [u8],
+}
+
+// Rule — Return the original runtime only for the exact current pending authority, unused key and nondecreasing timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_delivery_rule(evidence, supplied, at, result)))]
+pub fn credential_delivery<'a, R>(
+    evidence: CredentialDeliveryEvidence<'a, R>,
+    supplied: CredentialAuthorityIdentity<'_>,
+    at: &[u8],
+) -> Option<&'a R> {
+    if !matches!(evidence.status, SandboxStatus::Active) {
+        return None;
+    }
+    let Some(runtime) = evidence.runtime else {
+        return None;
+    };
+    let Some(pending) = evidence.pending else {
+        return None;
+    };
+    if !credential_authority_identity_matches(pending, supplied)
+        || evidence.generation != supplied.generation
+        || evidence.previous_key == Some(supplied.provider_key_id)
+    {
+        return None;
+    }
+    let order = compare(at, evidence.updated_at);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        use cma_types::content_digest::order::{first_difference, lex_less, symbol};
+        let proposed = at@;
+        let retained = evidence.updated_at@;
+        if !(order is Less) && lex_less(proposed, retained) {
+            let i = choose|i: int| first_difference(proposed, retained, i);
+            if order is Equal {
+                assert(proposed == retained);
+                assert(symbol(proposed, i) == symbol(retained, i));
+            } else {
+                let j = choose|j: int| first_difference(retained, proposed, j);
+                if i < j {
+                    assert(symbol(retained, i) == symbol(proposed, i));
+                } else if j < i {
+                    assert(symbol(proposed, j) == symbol(retained, j));
+                }
+            }
+            assert(false);
+        }
+    }
+    match order {
+        Ordering::Less => None,
+        Ordering::Equal | Ordering::Greater => Some(runtime),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CredentialPublication<'a> {
+    Managed(Option<&'a str>),
+    Supplied(&'a str),
+    MissingPrevious,
+}
+
+// Rule — Choose the original managed or supplied publication route with the exact previous key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_publication_rule(source, previous_key, result)))]
+pub fn credential_publication<'a>(
+    source: CredentialSourceIdentity<'_>,
+    previous_key: Option<&'a str>,
+) -> CredentialPublication<'a> {
+    match source {
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. } => {
+            CredentialPublication::Managed(previous_key)
+        }
+        CredentialSourceIdentity::Provided { .. } | CredentialSourceIdentity::Binding { .. } => {
+            match previous_key {
+                Some(key) => CredentialPublication::Supplied(key),
+                None => CredentialPublication::MissingPrevious,
+            }
+        }
+    }
+}
+
+// Rule — Supplied delivery removes only debt naming the exact previous provider key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_retains_debt_rule(previous_key, debt_key, result)))]
+pub fn credential_retains_debt(previous_key: &str, debt_key: &str) -> bool {
+    previous_key != debt_key
 }
 
 // Rule — A credential can be delivered only under the exact recorded effective grant scope.
