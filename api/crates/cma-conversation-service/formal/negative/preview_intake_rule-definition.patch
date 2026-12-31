@@ -1,0 +1,7 @@
+--- a/src/file_identity_spec.rs
++++ b/src/file_identity_spec.rs
+@@ -30,3 +30,3 @@
+         PreviewIntake::Continue => peer_proof && first_bytes is None,
+-        PreviewIntake::Read => peer_proof && qualified,
++        PreviewIntake::Read => peer_proof && first_bytes is Some,
+         PreviewIntake::Refuse => peer_proof && first_bytes is Some && !qualified,

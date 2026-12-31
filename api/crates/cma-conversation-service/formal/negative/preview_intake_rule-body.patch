@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -76,3 +76,3 @@
+     };
+-    if preview_route(method, matched) && !duplicate && preview_size(bytes) {
++    if preview_route(method, matched) && preview_size(bytes) {
+         PreviewIntake::Read

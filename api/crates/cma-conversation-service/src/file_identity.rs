@@ -1,214 +1,165 @@
-//! Accept file-preview authority only after verifying the exact owner hop.
-use super::*;
+//! File-preview identity admission and claim header encoding.
+
 use axum::{
     body::{to_bytes, Body},
-    extract::{MatchedPath, Request, State},
-    http::{HeaderValue, Method, StatusCode},
-    middleware::Next,
-    response::{IntoResponse, Response},
+    extract::{MatchedPath, Request},
+    http::HeaderValue,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use relay_diagnostics::RelayDiagnostic;
+use serde::{de::DeserializeOwned, Serialize};
+use std::time::Duration;
 
-pub(super) const HEADER: &str = "x-cma-file-preview-identity";
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("file_identity_spec.rs");
+
+pub const HEADER: &str = "x-cma-file-preview-identity";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_HEADER_BYTES: usize = 3072;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const PREVIEW_ROUTE: &str = "/api/v1/agents/{id}/files/content";
 
-#[derive(Clone)]
-pub(super) struct VerifiedOwner(pub Destination);
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewIntake {
+    Strip,
+    Continue,
+    Read,
+    Refuse,
+}
 
-pub(super) struct ProjectedIdentity(HeaderValue);
+// Rule — Only GET on the exact matched preview route carries a file-preview claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible => ensures preview_route_rule(method, matched, eligible)))]
+pub fn preview_route(method: &str, matched: Option<&str>) -> bool {
+    method == "GET" && matches!(matched, Some(path) if path == PREVIEW_ROUTE)
+}
 
-impl ProjectedIdentity {
-    pub(super) fn into_header(self) -> HeaderValue {
-        self.0
-    }
-
-    #[cfg(test)]
-    pub(super) fn from_test_header(header: HeaderValue) -> Self {
-        Self(header)
+// Rule — Keep the original browser proof only for an enabled, empty preview request.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures preview_projection_rule(method, matched, enabled, body_len, &proof, &selected)))]
+pub fn preview_projection<T>(
+    method: &str,
+    matched: Option<&str>,
+    enabled: bool,
+    body_len: usize,
+    proof: Option<T>,
+) -> Option<T> {
+    if enabled && body_len == 0 && preview_route(method, matched) {
+        proof
+    } else {
+        None
     }
 }
 
-fn eligible(request: &Request) -> bool {
-    request.method() == Method::GET
-        && request
+// Rule — The encoded claim header includes exactly 3072 bytes at its upper limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures preview_size_rule(bytes, accepted)))]
+pub fn preview_size(bytes: usize) -> bool {
+    bytes <= MAX_HEADER_BYTES
+}
+
+// Rule — Strip an unsigned claim, bypass an absent claim, and read only one bounded header on the exact route.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures preview_intake_rule(peer_proof, first_bytes, duplicate, method, matched, action)))]
+pub fn preview_intake(
+    peer_proof: bool,
+    first_bytes: Option<usize>,
+    duplicate: bool,
+    method: &str,
+    matched: Option<&str>,
+) -> PreviewIntake {
+    if !peer_proof {
+        return PreviewIntake::Strip;
+    }
+    let Some(bytes) = first_bytes else {
+        return PreviewIntake::Continue;
+    };
+    if preview_route(method, matched) && !duplicate && preview_size(bytes) {
+        PreviewIntake::Read
+    } else {
+        PreviewIntake::Refuse
+    }
+}
+
+// Rule — Only a successful read of exactly zero bytes may reach peer verification.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures preview_empty_rule(observed_bytes, accepted)))]
+pub fn preview_empty(observed_bytes: Option<usize>) -> bool {
+    matches!(observed_bytes, Some(0))
+}
+
+// Rule — The exact signed sender must be present, undrained and live at the Store's observed time.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures preview_sender_rule(sender, member, expires_at_ms, now_ms, draining, accepted)))]
+pub fn preview_sender(
+    sender: &str,
+    member: &str,
+    expires_at_ms: i64,
+    now_ms: i64,
+    draining: bool,
+) -> bool {
+    member == sender && expires_at_ms > now_ms && !draining
+}
+
+// formal: no decision — Borrow the matched route and exact HTTP method from the same request.
+fn route(request: &Request) -> (&str, Option<&str>) {
+    (
+        request.method().as_str(),
+        request
             .extensions()
             .get::<MatchedPath>()
-            .is_some_and(|path| path.as_str() == PREVIEW_ROUTE)
+            .map(MatchedPath::as_str),
+    )
 }
 
-pub(super) fn project<'a>(
-    relay: &'a Relay,
+// formal: core — Read the request route and pass the original proof through the checked projection. | file_identity::preview_projection
+pub fn projected_proof<T>(
     request: &Request,
-    body: &[u8],
-    proof: Option<&'a crate::auth::relay::BrowserRelayProof>,
-) -> impl std::future::Future<Output = Result<Option<ProjectedIdentity>, Response>> + use<'a> {
-    let proof = proof.filter(|_| {
-        relay.file_preview_peer_identity.get().is_some() && body.is_empty() && eligible(request)
-    });
-    let method = request.method().clone();
-    let uri = request.uri().clone();
-    async move {
-        let Some(proof) = proof else {
-            return Ok(None);
-        };
-        let policy = relay.public_access.get().ok_or_else(http::unavailable)?;
-        let claim = policy
-            .project_browser(proof, &method, &uri)
-            .await
-            .map_err(|status| status.into_response())?;
-        let bytes = serde_json::to_vec(&claim).map_err(|_| http::unavailable())?;
-        let value = URL_SAFE_NO_PAD.encode(bytes);
-        if value.len() > MAX_HEADER_BYTES {
-            return Err(http::unavailable());
-        }
-        let mut value = HeaderValue::from_str(&value).map_err(|_| http::unavailable())?;
-        value.set_sensitive(true);
-        Ok(Some(ProjectedIdentity(value)))
-    }
+    enabled: bool,
+    body_len: usize,
+    proof: Option<T>,
+) -> Option<T> {
+    let (method, matched) = route(request);
+    preview_projection(method, matched, enabled, body_len, proof)
 }
 
-pub(super) async fn receive(
-    State(relay): State<Arc<Relay>>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    if !request.headers().contains_key(PROOF) {
-        request.headers_mut().remove(HEADER);
-        return next.run(request).await;
-    }
-    if !request.headers().contains_key(HEADER) {
-        return next.run(request).await;
-    }
-    if !eligible(&request)
-        || request.headers().get_all(HEADER).iter().count() != 1
-        || request.headers()[HEADER].len() > MAX_HEADER_BYTES
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let Some(id) = http::agent_path(request.uri().path(), false) else {
-        return StatusCode::FORBIDDEN.into_response();
-    };
-    let (parts, body) = request.into_parts();
-    match tokio::time::timeout(Duration::from_secs(2), to_bytes(body, 0)).await {
-        Ok(Ok(bytes)) if bytes.is_empty() => {}
-        _ => return StatusCode::FORBIDDEN.into_response(),
-    }
-    let mut request = Request::from_parts(parts, Body::empty());
-    let mut diagnostic = RelayDiagnostic::from_request(&request);
-    let (verified, membership) = match relay
-        .verify_peer(&request, &[], &id, diagnostic.as_mut())
-        .await
-    {
-        Ok(proof) => proof,
-        Err(refusal) => return refusal,
-    };
-    if !verified.issued_file_preview_identity() {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if relay.coordinator.is_draining() {
-        return read_refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
-    }
-    let destination = match relay
-        .destination_for_request(&id, None, Some(membership))
-        .await
-    {
-        Ok(destination) if destination.token == verified.owner => destination,
-        Ok(_) => {
-            return read_refusal(
-                diagnostic.as_ref(),
-                Refusal::AuthorityChanged(AuthorityCheck::FilePreviewIdentity),
-            )
-        }
-        Err(reason) if read_destination_changed(reason) => {
-            return read_refusal(diagnostic.as_ref(), reason);
-        }
-        Err(reason) => return http::unavailable_with(diagnostic.as_ref(), reason),
-    };
-    let value = &request.headers()[HEADER];
-    let claim = URL_SAFE_NO_PAD
-        .decode(value.as_bytes())
+// formal: core — Read the original header's byte length and multiplicity and apply the exact intake decision. | file_identity::preview_intake
+pub fn intake(request: &Request, proof_header: &str) -> PreviewIntake {
+    let mut headers = request.headers().get_all(HEADER).iter();
+    let first_bytes = headers.next().map(HeaderValue::len);
+    let (method, matched) = route(request);
+    preview_intake(
+        request.headers().contains_key(proof_header),
+        first_bytes,
+        headers.next().is_some(),
+        method,
+        matched,
+    )
+}
+
+// formal: core — Qualify the bounded read before the caller takes any peer verification effects. | file_identity::preview_empty
+pub async fn read_empty(body: Body) -> Result<(), ()> {
+    let read = tokio::time::timeout(Duration::from_secs(2), to_bytes(body, 0)).await;
+    let size = crate::provider_tool_policy::provider_tool_body(read)
         .ok()
-        .and_then(|value| {
-            serde_json::from_slice::<crate::auth::relay::PeerBrowserClaim>(&value).ok()
-        });
-    let Some(claim) = claim else {
-        return StatusCode::FORBIDDEN.into_response();
-    };
-    // The proof and nonce have already been consumed. The normal relay still
-    // runs resource policy, capacity admission and the local owner fence.
-    request.headers_mut().remove(HEADER);
-    request.extensions_mut().insert(claim);
-    request.extensions_mut().insert(VerifiedOwner(destination));
-    next.run(request).await
+        .map(|bytes| bytes.len());
+    preview_empty(size).then_some(()).ok_or(())
 }
 
-impl Relay {
-    pub(super) fn verify_peer<'a>(
-        &'a self,
-        request: &Request,
-        bytes: &[u8],
-        id: &AgentId,
-        mut diagnostic: Option<&'a mut RelayDiagnostic>,
-    ) -> impl std::future::Future<Output = Result<(authentication::Proof, MembershipSample), Response>>
-           + use<'a> {
-        let proof = (|| {
-            let mut headers = request.headers().get_all(PROOF).iter();
-            let raw = headers.next().filter(|_| headers.next().is_none())?;
-            let verified = self
-                .authentication
-                .verify(
-                    raw.to_str().ok()?,
-                    request.method(),
-                    request.uri(),
-                    ingress::headers(request),
-                    bytes,
-                )
-                .ok()?;
-            if let Some(diagnostic) = diagnostic.as_mut() {
-                diagnostic.correlate_hop(raw.as_bytes());
-            }
-            let for_receiver = &verified.owner.agent_id == id
-                && verified.owner.instance_id == self.coordinator.instance_id;
-            Some((verified, for_receiver))
-        })();
-        async move {
-            let Some((verified, for_receiver)) = proof else {
-                return Err(relay_diagnostics::peer_live_forbidden(
-                    diagnostic.as_deref(),
-                    Refusal::PeerSignature,
-                ));
-            };
-            if !for_receiver {
-                return Err(http::unavailable_with(
-                    diagnostic.as_deref(),
-                    Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
-                ));
-            }
-            let started = tokio::time::Instant::now();
-            let membership = match bounded(self.coordinator.store.membership()).await {
-                Ok(membership) => membership,
-                Err(_) => {
-                    return Err(http::unavailable_with(
-                        diagnostic.as_deref(),
-                        Refusal::MembershipUnavailable,
-                    ))
-                }
-            };
-            if membership.require_compatible().is_err()
-                || !membership.members.iter().any(|member| {
-                    member.instance_id == verified.sender
-                        && member.is_live(membership.now_ms)
-                        && !member.draining
-                })
-            {
-                if let Some(diagnostic) = diagnostic {
-                    diagnostic.record_status(Refusal::MembershipUnavailable, StatusCode::FORBIDDEN);
-                }
-                return Err(StatusCode::FORBIDDEN.into_response());
-            }
-            Ok((verified, (started, membership)))
-        }
+// formal: core — Bound the original encoded claim and mark the resulting header sensitive. | file_identity::preview_size
+pub fn encode(claim: &impl Serialize) -> Result<HeaderValue, ()> {
+    let bytes = serde_json::to_vec(claim).map_err(|_| ())?;
+    let value = URL_SAFE_NO_PAD.encode(bytes);
+    if !preview_size(value.len()) {
+        return Err(());
     }
+    let mut value = HeaderValue::from_str(&value).map_err(|_| ())?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+// formal: core — Decode the exact header before returning the original JSON claim on success. | handoff_recovery::recovery_response
+pub fn decode<T: DeserializeOwned>(header: &HeaderValue) -> Option<T> {
+    use crate::handoff_recovery::recovery_response;
+
+    let bytes = recovery_response(URL_SAFE_NO_PAD.decode(header.as_bytes()))?;
+    recovery_response(serde_json::from_slice(&bytes))
 }

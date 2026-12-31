@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -36,3 +36,3 @@
+ pub fn preview_route(method: &str, matched: Option<&str>) -> bool {
+-    method == "GET" && matches!(matched, Some(path) if path == PREVIEW_ROUTE)
++    method == "HEAD" && matches!(matched, Some(path) if path == PREVIEW_ROUTE)
+ }

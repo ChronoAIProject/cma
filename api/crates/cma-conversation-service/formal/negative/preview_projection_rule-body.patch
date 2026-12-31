@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -48,3 +48,3 @@
+ ) -> Option<T> {
+-    if enabled && body_len == 0 && preview_route(method, matched) {
++    if enabled && body_len <= 1 && preview_route(method, matched) {
+         proof

@@ -118,6 +118,7 @@ pub(crate) use control::signed_drain_headers;
 #[cfg(test)]
 pub(crate) use control::DRAIN;
 pub(crate) use control::{prestop, process_drain};
+#[path = "file_identity_port.rs"]
 mod file_identity;
 use cma_conversation_service::forward;
 mod http;

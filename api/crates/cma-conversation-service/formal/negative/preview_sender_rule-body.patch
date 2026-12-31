@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -98,3 +98,3 @@
+ ) -> bool {
+-    member == sender && expires_at_ms > now_ms && !draining
++    member == sender && expires_at_ms >= now_ms && !draining
+ }

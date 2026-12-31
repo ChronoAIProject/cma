@@ -11,6 +11,7 @@ http-body-util = { workspace = true }
 metrics = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
+base64 = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
@@ -44,6 +45,30 @@ side = "agent-manager"
 layer = "helper"
 role = "service"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact file-preview route, claim header, empty body and observed peer membership."
+items = [
+    "file_identity",
+    "file_identity::HEADER",
+    "file_identity::PreviewIntake",
+    "file_identity::PreviewIntake::Strip",
+    "file_identity::PreviewIntake::Continue",
+    "file_identity::PreviewIntake::Read",
+    "file_identity::PreviewIntake::Refuse",
+    "file_identity::preview_route",
+    "file_identity::preview_projection",
+    "file_identity::preview_size",
+    "file_identity::preview_intake",
+    "file_identity::preview_empty",
+    "file_identity::preview_sender",
+    "file_identity::projected_proof",
+    "file_identity::intake",
+    "file_identity::read_empty",
+    "file_identity::encode",
+    "file_identity::decode",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

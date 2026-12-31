@@ -49,6 +49,8 @@ pub mod execution_policy;
 #[doc(hidden)]
 pub mod failure_policy;
 #[doc(hidden)]
+pub mod file_identity;
+#[doc(hidden)]
 pub mod file_read;
 #[doc(hidden)]
 pub mod file_write;

@@ -1,0 +1,7 @@
+--- a/src/file_identity.rs
++++ b/src/file_identity.rs
+@@ -86,3 +86,3 @@
+ pub fn preview_empty(observed_bytes: Option<usize>) -> bool {
+-    matches!(observed_bytes, Some(0))
++    matches!(observed_bytes, Some(1))
+ }
