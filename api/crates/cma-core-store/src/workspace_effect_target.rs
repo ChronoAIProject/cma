@@ -3,7 +3,7 @@
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::SandboxStoreError,
-    Sandbox, Workspace, WorkspaceStatus,
+    Sandbox, Workspace,
 };
 use mongodb::bson::{doc, Document};
 
@@ -12,6 +12,13 @@ use crate::{
     workspace_numbered_renewal::live_workspace_operation_claim,
 };
 
+pub mod rules;
+use rules::{
+    effect_generation, effect_kind, effect_parent_matches, effect_pin_window, EffectOperation,
+    EffectPinWindow,
+};
+
+// formal: core — Pin the original operation, current runtime generation, boot and home. | BSON and Sandbox aggregate | Preserve the nonzero generation check, required boot and exact retained home identity. | rules::effect_generation, cma_kit_mongo::integer::signed_value
 pub fn effect_runtime_target(
     lease: &ActiveOpLease,
     parent: &Sandbox,
@@ -20,10 +27,11 @@ pub fn effect_runtime_target(
         .runtime
         .as_ref()
         .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|value| *value != 0 && *value == parent.lifecycle.runtime_generation_high_water)
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
+    let generation = effect_generation(
+        runtime.provision_generation,
+        parent.lifecycle.runtime_generation_high_water,
+    )
+    .ok_or(SandboxStoreError::SandboxNotReady)?;
     let boot = runtime
         .boot_id
         .as_deref()
@@ -54,6 +62,7 @@ pub struct WorkspaceEffectTarget {
     pub filters: Vec<Document>,
 }
 
+// formal: core — Build the original effect guard for the same parent and exact claim. | BSON and domain aggregates | Enforce the parent pair, supported lifecycle and phase's original pin gate before the caller's transaction. | rules::effect_parent_matches, rules::effect_kind, rules::effect_pin_window
 pub fn prepare_workspace_effect(
     claimed: &Workspace,
     lease: &ActiveOpLease,
@@ -61,18 +70,21 @@ pub fn prepare_workspace_effect(
     qualify_parent_status: fn(&Workspace, &Sandbox) -> Result<&'static str, SandboxStoreError>,
     qualify_parent_filter: fn(Document, &str) -> Result<Document, SandboxStoreError>,
 ) -> Result<WorkspaceEffectTarget, SandboxStoreError> {
-    if claimed.sandbox_id != parent.id || claimed.owner != parent.owner {
+    if !effect_parent_matches(
+        claimed.sandbox_id.as_str(),
+        parent.id.as_str(),
+        claimed.owner.as_str(),
+        parent.owner.as_str(),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
-    let (status, kind) = match (claimed.status, lease.op_kind) {
-        (WorkspaceStatus::Preparing, MajorOpKind::CreateWorkspace) => {
-            ("preparing", "create_workspace")
-        }
-        (WorkspaceStatus::Removing, MajorOpKind::RemoveWorkspace) => {
-            ("removing", "remove_workspace")
-        }
-        _ => return Err(SandboxStoreError::Conflict),
+    let operation = match lease.op_kind {
+        MajorOpKind::CreateWorkspace => EffectOperation::Create,
+        MajorOpKind::RemoveWorkspace => EffectOperation::Remove,
+        _ => EffectOperation::Other,
     };
+    let (status, kind) =
+        effect_kind(claimed.status.name(), operation).ok_or(SandboxStoreError::Conflict)?;
     let target = effect_runtime_target(lease, parent)?;
     let custody = workspace_claim(claimed)?;
     let phase = mongodb::bson::serialize_to_bson(&lease.phase)
@@ -87,17 +99,7 @@ pub fn prepare_workspace_effect(
         },
         parent.id.as_str(),
     )?;
-    let target_condition = if lease.phase == OpExecPhase::Executing {
-        doc! {"$or": [
-            {
-                "workspace_effect_target": {"$exists": false},
-                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-            },
-            {"workspace_effect_target": &target},
-        ]}
-    } else {
-        doc! {"workspace_effect_target": &target}
-    };
+    let target_condition = effect_pin_filter(&target, lease.phase == OpExecPhase::Executing);
     let claim_filter = doc! {
         "revision": signed(claimed.revision, "Workspace claim revision").map_err(SandboxStoreError::Corrupt)?,
         "op_lease.op_id": &lease.op_id,
@@ -115,4 +117,18 @@ pub fn prepare_workspace_effect(
         status,
         filters: vec![custody, target_condition, claim_filter],
     })
+}
+
+// formal: core — Allow a first pin only in Executing before the MongoDB deadline. | BSON Document | Other phases require the exact existing target. | rules::effect_pin_window
+pub fn effect_pin_filter(target: &Document, executing: bool) -> Document {
+    match effect_pin_window(executing) {
+        EffectPinWindow::BeforeDeadlineOrAlreadyPinned => doc! {"$or": [
+            {
+                "workspace_effect_target": {"$exists": false},
+                "$expr": {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
+            },
+            {"workspace_effect_target": target},
+        ]},
+        EffectPinWindow::AlreadyPinned => doc! {"workspace_effect_target": target},
+    }
 }

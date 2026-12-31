@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules.rs
++++ b/src/workspace_effect_target/rules.rs
+@@ -54,3 +54,3 @@
+ pub fn effect_pin_window(executing: bool) -> EffectPinWindow {
+-    if executing {
++    if !executing {
+         EffectPinWindow::BeforeDeadlineOrAlreadyPinned

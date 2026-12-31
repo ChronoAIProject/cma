@@ -1761,3 +1761,31 @@ items = [
     "workspace_removal_admission::rules::removal_predecessor",
     "workspace_removal_admission::rules::removal_admitted",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build exact Workspace effect target and custody guards for existing transaction owners."
+items = [
+    "workspace_effect_target",
+    "workspace_effect_target::effect_runtime_target",
+    "workspace_effect_target::prepare_workspace_effect",
+    "workspace_effect_target::effect_pin_filter",
+    "workspace_effect_target::WorkspaceEffectTarget",
+    "workspace_effect_target::WorkspaceEffectTarget::target",
+    "workspace_effect_target::WorkspaceEffectTarget::parent_status",
+    "workspace_effect_target::WorkspaceEffectTarget::parent_filter",
+    "workspace_effect_target::WorkspaceEffectTarget::status",
+    "workspace_effect_target::WorkspaceEffectTarget::filters",
+    "workspace_effect_target::rules",
+    "workspace_effect_target::rules::EffectOperation",
+    "workspace_effect_target::rules::EffectOperation::Create",
+    "workspace_effect_target::rules::EffectOperation::Remove",
+    "workspace_effect_target::rules::EffectOperation::Other",
+    "workspace_effect_target::rules::EffectPinWindow",
+    "workspace_effect_target::rules::EffectPinWindow::BeforeDeadlineOrAlreadyPinned",
+    "workspace_effect_target::rules::EffectPinWindow::AlreadyPinned",
+    "workspace_effect_target::rules::effect_parent_matches",
+    "workspace_effect_target::rules::effect_kind",
+    "workspace_effect_target::rules::effect_generation",
+    "workspace_effect_target::rules::effect_pin_window",
+]

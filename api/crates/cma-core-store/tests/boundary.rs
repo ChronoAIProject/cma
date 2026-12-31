@@ -1247,6 +1247,8 @@ mod workspace_numbered_renewal;
 mod workspace_publication_save;
 #[path = "boundary/workspace_removal_admission.rs"]
 mod workspace_removal_admission;
+#[path = "boundary/workspace_effect_target.rs"]
+mod workspace_effect_target;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
