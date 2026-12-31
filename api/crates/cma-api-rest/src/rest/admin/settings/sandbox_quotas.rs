@@ -1,4 +1,5 @@
 //! Single-owner administration. Keep owner identifiers out of URLs and access logs.
+use crate::operator_rules::{operator_body, OperatorBodyError};
 
 use axum::extract::rejection::JsonRejection;
 use layer2_core::{platform_service::OwnerSandboxQuota, SubjectId};
@@ -29,6 +30,7 @@ pub(crate) struct SandboxQuotaChange {
     limit: Option<u16>,
 }
 
+// formal: no decision — Delegate the optional value decode unchanged to Serde.
 fn required_nullable<'de, D: Deserializer<'de>>(value: D) -> Result<Option<u16>, D::Error> {
     Option::<u16>::deserialize(value)
 }
@@ -62,13 +64,17 @@ impl From<OwnerSandboxQuota> for SandboxQuotaView {
         (status = 403, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument),
         (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Require operator capability before applying the exact decoded lookup. | operator_rules::operator_body
 pub(crate) async fn lookup_sandbox_quota(
     State(state): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<SandboxQuotaLookup>, JsonRejection>,
 ) -> Result<Json<SandboxQuotaView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let Json(body) = body.map_err(Failure::body)?;
+    let Json(body) = match operator_body(caller.require(Capability::ConfigurePlatform), body) {
+        Ok(body) => body,
+        Err(OperatorBodyError::Authority(error)) => return Err(error.into()),
+        Err(OperatorBodyError::Body(error)) => return Err(Failure::body(error)),
+    };
     let quota = state
         .service
         .sandbox_quota(&caller, SubjectId::new(body.owner_id))
@@ -83,13 +89,17 @@ pub(crate) async fn lookup_sandbox_quota(
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument),
         (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Require operator capability before applying the decoded revision-fenced change. | operator_rules::operator_body
 pub(crate) async fn change_sandbox_quota(
     State(state): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<SandboxQuotaChange>, JsonRejection>,
 ) -> Result<Json<SandboxQuotaView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let Json(body) = body.map_err(Failure::body)?;
+    let Json(body) = match operator_body(caller.require(Capability::ConfigurePlatform), body) {
+        Ok(body) => body,
+        Err(OperatorBodyError::Authority(error)) => return Err(error.into()),
+        Err(OperatorBodyError::Body(error)) => return Err(Failure::body(error)),
+    };
     let quota = state
         .service
         .change_sandbox_quota(

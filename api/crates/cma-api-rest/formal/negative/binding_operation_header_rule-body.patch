@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -311,2 +311,2 @@
+-    if count != 1 {
++    if count > 1 {
+         return Err(());

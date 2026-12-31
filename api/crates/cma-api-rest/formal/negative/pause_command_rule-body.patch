@@ -1,0 +1,5 @@
+--- a/src/admin_access_rules.rs
++++ b/src/admin_access_rules.rs
+@@ -224,1 +224,1 @@
+-        return Err(PauseCommandError::Unconfirmed);
++        return Err(PauseCommandError::Unavailable);

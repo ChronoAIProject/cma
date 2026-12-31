@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -92,3 +92,3 @@
+     match observed {
+-        Ok(Some(value)) => Ok(value),
++        Ok(Some(_)) => Err(ProfileLookupError::Missing),
+         Ok(None) => Err(ProfileLookupError::Missing),

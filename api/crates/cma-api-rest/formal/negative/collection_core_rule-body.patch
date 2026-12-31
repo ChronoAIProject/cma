@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -31,1 +31,1 @@
+-        AdminCoreFailure::Forbidden => NotAnOperator,
++        AdminCoreFailure::Forbidden => Gone,

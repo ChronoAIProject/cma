@@ -1,0 +1,9 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -10,4 +10,4 @@
+-    &&& (result == Some(MarketProfileKind::Agent) <==> value@ == "agent-profiles"@)
++    &&& (result == Some(MarketProfileKind::Agent) ==> value@ == "agent-profiles"@)
+     &&& (result == Some(MarketProfileKind::Workspace) <==> value@ == "workspace-profiles"@)
+     &&& (result == Some(MarketProfileKind::Sandbox) <==> value@ == "sandbox-profiles"@)
+-    &&& (result.is_none() <==> value@ != "agent-profiles"@ && value@ != "workspace-profiles"@ && value@ != "sandbox-profiles"@)
++    &&& (value@ != "agent-profiles"@ && value@ != "workspace-profiles"@ && value@ != "sandbox-profiles"@ ==> result.is_none())

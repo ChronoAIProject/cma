@@ -1,0 +1,5 @@
+--- a/src/release_rules.rs
++++ b/src/release_rules.rs
+@@ -118,1 +118,1 @@
+-        (Some(turn), Some(after), Some(through)) => Some((turn, after, through)),
++        (Some(turn), Some(after), Some(through)) => Some((turn, through, after)),

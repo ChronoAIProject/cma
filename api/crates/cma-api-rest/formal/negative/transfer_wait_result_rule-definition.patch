@@ -1,0 +1,5 @@
+--- a/src/transfer_charge_spec.rs
++++ b/src/transfer_charge_spec.rs
+@@ -117,1 +117,1 @@
+-    &&& (result.is_some() <==> observed is Ok && observed->Ok_0 is Ok)
++    &&& (result.is_some() ==> observed is Ok && observed->Ok_0 is Ok)

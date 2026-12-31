@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules.rs
++++ b/src/admin_money_failure_rules.rs
+@@ -183,1 +183,1 @@
+-        AdminCoreFailure::Forbidden => SpendFailure::NotAnOperator,
++        AdminCoreFailure::Forbidden => SpendFailure::Unavailable,

@@ -1,0 +1,7 @@
+--- a/src/deletion_rules_spec.rs
++++ b/src/deletion_rules_spec.rs
+@@ -32,3 +32,3 @@
+     &&& (result is Ok <==> value is Ok)
+-    &&& (value is Ok ==> result->Ok_0 == (status, value->Ok_0))
++    &&& (value is Ok ==> result->Ok_0.1 == value->Ok_0)
+     &&& (value is Err ==> result == Err(value->Err_0))

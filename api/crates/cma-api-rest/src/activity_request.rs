@@ -117,17 +117,11 @@ fn route_template(route: &[u8]) -> bool {
 
 /// Refusal for another actor leaves the record untouched. Even a method refusal
 /// for the correct actor must clear all operator-only fields.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    request_activity_rule(facts, result),
-    (result is RefuseActor) ==> *final(context) == *old(context)
-        && *final(request_id) == *old(request_id)
-        && *final(actor_scope) == *old(actor_scope)
-        && *final(credential_kind) == *old(credential_kind),
-    !(result is RefuseActor) ==> final(context).is_none()
-        && final(request_id).is_none()
-        && final(actor_scope).is_none()
-        && final(credential_kind).is_none()
-))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_scrub_rule(
+    facts, result,
+    (*old(context), *old(request_id), *old(actor_scope), *old(credential_kind)),
+    (*final(context), *final(request_id), *final(actor_scope), *final(credential_kind)),
+)))]
 pub fn scrub_request_activity<C, S>(
     facts: RequestActivity<'_>,
     context: &mut Option<C>,
@@ -147,11 +141,10 @@ pub fn scrub_request_activity<C, S>(
 
 /// Apply the public route, channel and status to the actual request slots.
 /// The adapter supplies the owned fallback for an unreviewed route.
-#[cfg_attr(verus_keep_ghost, verus_spec(ensures
-    *final(route) == (if keep_route { *old(route) } else { unknown_route }),
-    *final(channel) == (if keep_channel { *old(channel) } else { None }),
-    *final(status) == visible_status
-))]
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures activity_fields_rule(
+    (*old(route), *old(channel)), (*final(route), *final(channel), *final(status)),
+    unknown_route, keep_route, keep_channel, visible_status,
+)))]
 pub fn publish_activity_fields<T>(
     route: &mut Option<T>,
     channel: &mut Option<T>,

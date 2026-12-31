@@ -1,0 +1,6 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -66,2 +66,2 @@
+     &&& (index.is_none() ==> result == ReferencePath::Field(field))
+-    &&& (index.is_some() ==> result == ReferencePath::Indexed(field, index.unwrap()))
++    &&& (index.is_some() ==> result is Indexed)

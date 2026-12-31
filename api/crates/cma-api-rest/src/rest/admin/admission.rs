@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -16,8 +15,16 @@ use layer2_core::{Capability, CoreError};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
-use super::{AdminState, NotAnOperator};
-use crate::AuthenticatedCaller;
+use super::AdminState;
+use crate::{
+    admin_money_failure_rules::AdmissionSurface,
+    money_rules::{spend_admission, SpendAdmissionError},
+    operator_rules::{
+        operator_admission_command, operator_service, OperatorAdmissionCommand,
+        OperatorServiceError,
+    },
+    AuthenticatedCaller,
+};
 
 impl AdminState {
     pub fn with_admission_control(mut self, service: Arc<AdmissionControlService>) -> Self {
@@ -122,18 +129,23 @@ struct AdmissionReadView {
     (status = 200, body = AdmissionReadView), (status = 403, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)
 ))]
+// formal: core — Require the capability before selecting the original admission service. | operator_rules::operator_service
 async fn read(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<AdmissionReadView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service =
-        state
-            .admission_control
-            .as_ref()
-            .ok_or(Failure(CoreError::RuntimeUnavailable(
-                "admission control is unavailable".into(),
-            )))?;
+    let service = match operator_service(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_control.as_ref(),
+    ) {
+        Ok(service) => service,
+        Err(OperatorServiceError::Authority(error)) => return Err(error.into()),
+        Err(OperatorServiceError::Unavailable) => {
+            return Err(
+                CoreError::RuntimeUnavailable("admission control is unavailable".into()).into(),
+            )
+        }
+    };
     let read = service.read_with_history(&caller).await?;
     Ok(Json(AdmissionReadView {
         capacity: super::ceilings::read_view(&state, &caller).await?,
@@ -147,12 +159,13 @@ async fn read(
     (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)
 ))]
+// formal: core — Request the checked stop action with the original command fields. | operator_rules::operator_admission_command
 async fn stop(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, true).await
+    change(&state, &caller, body, true)?.await
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/admission/resume", tag = "administration", request_body = ChangeRequest, responses(
@@ -160,43 +173,52 @@ async fn stop(
     (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)
 ))]
+// formal: core — Request the checked resume action with the original command fields. | operator_rules::operator_admission_command
 async fn resume(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, false).await
+    change(&state, &caller, body, false)?.await
 }
 
-async fn change(
-    state: &AdminState,
-    caller: &layer2_core::Caller,
+// formal: core — Apply the proved authority/service/body precedence and exact stop or resume plan. | money_rules::spend_admission
+fn change<'a>(
+    state: &'a AdminState,
+    caller: &'a layer2_core::Caller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
     stopped: bool,
-) -> Result<Json<AdmissionView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service =
-        state
-            .admission_control
-            .as_ref()
-            .ok_or(Failure(CoreError::RuntimeUnavailable(
-                "admission control is unavailable".into(),
-            )))?;
-    let Json(body) = body.map_err(|_| {
-        Failure(CoreError::InvalidRequest(
-            "invalid admission control request".into(),
-        ))
-    })?;
-    let control = if stopped {
-        service
-            .stop(caller, body.expected_revision, &body.reason)
-            .await?
-    } else {
-        service
-            .resume(caller, body.expected_revision, &body.reason)
-            .await?
+) -> Result<impl std::future::Future<Output = Result<Json<AdmissionView>, Failure>> + 'a, Failure> {
+    let (service, Json(body)) = match spend_admission(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_control.as_ref(),
+        body,
+    ) {
+        Ok(inputs) => inputs,
+        Err(SpendAdmissionError::Authority(error)) => return Err(error.into()),
+        Err(SpendAdmissionError::Unavailable) => {
+            return Err(
+                CoreError::RuntimeUnavailable("admission control is unavailable".into()).into(),
+            )
+        }
+        Err(SpendAdmissionError::InvalidBody) => {
+            return Err(
+                CoreError::InvalidRequest("invalid admission control request".into()).into(),
+            )
+        }
     };
-    Ok(Json(AdmissionView::new(control, service)))
+    let command = operator_admission_command(stopped, body.expected_revision, body.reason);
+    Ok(async move {
+        let control = match command {
+            OperatorAdmissionCommand::Stop { revision, reason } => {
+                service.stop(caller, revision, &reason).await?
+            }
+            OperatorAdmissionCommand::Resume { revision, reason } => {
+                service.resume(caller, revision, &reason).await?
+            }
+        };
+        Ok(Json(AdmissionView::new(control, service)))
+    })
 }
 
 struct Failure(CoreError);
@@ -206,18 +228,9 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked admission failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return NotAnOperator.into_response(),
-            CoreError::AdmissionControlWritesUnavailable => return crate::rest::admission_problem::writes_unavailable(),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-admission-control", "Supply a bounded reason and the expected admission revision.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "admission-control-conflict", "Admission control changed. Read the current state before issuing a new command.", "admission_control_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "admission-control-unavailable", "Admission control could not be read or changed. Read the current state before retrying an uncertain command.", "admission_control_unavailable"),
-        };
-        crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        )
+        super::admission_problem(AdmissionSurface::Control, self.0)
     }
 }
 

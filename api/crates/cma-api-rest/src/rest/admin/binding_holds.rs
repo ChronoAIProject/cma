@@ -13,7 +13,13 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{
+    admin_permission_rules::{
+        binding_name_allowed, binding_observation, binding_size_allowed,
+        operator_observation_source, BindingFailure, BindingObservation, OperatorObservationSource,
+    },
+    AuthenticatedCaller,
+};
 
 #[derive(Serialize, ToSchema)]
 pub struct BindingHoldView {
@@ -60,12 +66,14 @@ pub struct BindingHoldOverviewView {
               (status = 403, body = crate::rest::ProblemDocument),
               (status = 404, description = "Diagnostics are disabled"),
               (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Preserve bounded, authorized observation bytes and map source refusal before publishing the private response. | admin_permission_rules::binding_observation
 pub(crate) async fn read(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Response {
-    let Some(service) = &state.binding_diagnostics else {
-        return StatusCode::NOT_FOUND.into_response();
+    let service = match operator_observation_source(state.binding_diagnostics.as_ref()) {
+        OperatorObservationSource::Available(service) => service,
+        OperatorObservationSource::Unavailable => return StatusCode::NOT_FOUND.into_response(),
     };
     let result = tokio::time::timeout(Duration::from_secs(7), async {
         let value = service.read(&caller).await?;
@@ -85,16 +93,24 @@ pub(crate) async fn read(
         .unwrap_or_default();
         let bytes = serde_json::to_vec(&view(value, &names))
             .map_err(|_| BindingDiagnosticsError::Unavailable)?;
-        if bytes.len() > 512 * 1024 {
+        if !binding_size_allowed(bytes.len()) {
             return Err(BindingDiagnosticsError::Unavailable);
         }
         Ok::<_, BindingDiagnosticsError>(bytes)
     })
     .await;
-    let mut response = match result {
-        Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
-        Ok(Err(BindingDiagnosticsError::Forbidden)) => super::NotAnOperator.into_response(),
-        Ok(Err(BindingDiagnosticsError::Unavailable)) | Err(_) => super::super::problem_response(
+    let observed = result.map(|value| {
+        value.map_err(|error| match error {
+            BindingDiagnosticsError::Forbidden => BindingFailure::Forbidden,
+            BindingDiagnosticsError::Unavailable => BindingFailure::Unavailable,
+        })
+    });
+    let mut response = match binding_observation(observed) {
+        BindingObservation::Completed(bytes) => {
+            ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        }
+        BindingObservation::Forbidden => super::NotAnOperator.into_response(),
+        BindingObservation::Unavailable => super::super::problem_response(
             StatusCode::SERVICE_UNAVAILABLE,
             super::super::problem_document(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -110,45 +126,47 @@ pub(crate) async fn read(
     response
 }
 
+// formal: core — Preserve the original reports and apply the checked public name projection for each hold. | admin_permission_rules::binding_name_allowed
 fn view(
     value: BindingHoldOverview,
     names: &std::collections::BTreeMap<String, String>,
 ) -> BindingHoldOverviewView {
+    let mut reports = Vec::with_capacity(value.reports.len());
+    for report in value.reports {
+        let mut holds = Vec::with_capacity(report.sample.holds.len());
+        for hold in report.sample.holds {
+            holds.push(hold_view(hold, names));
+        }
+        reports.push(BindingHoldReportView {
+            reporter: report.reporter,
+            sample: BindingHoldSampleView {
+                observed_at: report.sample.observed_at,
+                truncated: report.sample.truncated,
+                holds,
+            },
+        });
+    }
     BindingHoldOverviewView {
         observed_at: value.observed_at,
         observed_sandboxes: value.observed_sandboxes,
         registered_reporters: value.registered_reporters,
         unavailable_reporters: value.unavailable_reporters,
         truncated: value.truncated,
-        reports: value
-            .reports
-            .into_iter()
-            .map(|report| BindingHoldReportView {
-                reporter: report.reporter,
-                sample: BindingHoldSampleView {
-                    observed_at: report.sample.observed_at,
-                    truncated: report.sample.truncated,
-                    holds: report
-                        .sample
-                        .holds
-                        .into_iter()
-                        .map(|hold| hold_view(hold, names))
-                        .collect(),
-                },
-            })
-            .collect(),
+        reports,
     }
 }
 
+// formal: core — Apply the exact bounded public name filter to the name observed for the original owner. | admin_permission_rules::binding_name_allowed
 fn hold_view(
     hold: BindingHold,
     names: &std::collections::BTreeMap<String, String>,
 ) -> BindingHoldView {
+    let owner_name = match names.get(hold.owner.as_str()) {
+        Some(name) if binding_name_allowed(name) => Some(name.clone()),
+        _ => None,
+    };
     BindingHoldView {
-        owner_name: names
-            .get(hold.owner.as_str())
-            .filter(|name| name.len() <= 200 && !name.chars().any(char::is_control))
-            .cloned(),
+        owner_name,
         sandbox_id: hold.sandbox_id.0,
         owner: hold.owner.0,
         reason: hold.reason,

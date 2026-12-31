@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -378,1 +378,1 @@
+-        return false;
++        return true;

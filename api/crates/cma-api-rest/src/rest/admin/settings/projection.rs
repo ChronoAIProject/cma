@@ -83,6 +83,7 @@ pub(crate) struct SettingsView {
 }
 
 impl SettingsView {
+    // formal: core — Expose settings attribution only with authorized audit visibility. | admin_access_rules::audit_visible
     pub(super) fn new(
         value: StoredPlatformSettings,
         service: &PlatformSettingsService,
@@ -109,25 +110,26 @@ impl SettingsView {
             model_request_budget_writes_available: service.model_request_budget_writes_enabled(),
             platform_spend_writes_available: service.platform_spend_writes_enabled(),
             owner_day_timezones: service.owner_day_timezones(),
-            setting_changes: allowed.then(|| {
-                value
-                    .changes
-                    .into_iter()
-                    .map(|(key, change)| {
-                        (
-                            key,
-                            SettingChangeView {
-                                actor_reference: super::super::activity::actor_reference(
-                                    &change.actor.0,
-                                ),
-                                actor_name: names.get(&change.actor.0).cloned(),
-                                at: change.at,
-                                revision: change.revision,
-                            },
-                        )
-                    })
-                    .collect()
-            }),
+            setting_changes: crate::admin_access_rules::audit_visible(allowed, value.changes).map(
+                |changes| {
+                    changes
+                        .into_iter()
+                        .map(|(key, change)| {
+                            (
+                                key,
+                                SettingChangeView {
+                                    actor_reference: super::super::activity::actor_reference(
+                                        &change.actor.0,
+                                    ),
+                                    actor_name: names.get(&change.actor.0).cloned(),
+                                    at: change.at,
+                                    revision: change.revision,
+                                },
+                            )
+                        })
+                        .collect()
+                },
+            ),
         }
     }
 }

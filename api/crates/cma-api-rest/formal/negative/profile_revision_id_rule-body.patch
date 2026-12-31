@@ -1,0 +1,5 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -61,1 +61,1 @@
+-    crate::entity_tag_equal(id, reserved) || profile_generated_id(id, prefix)
++    crate::entity_tag_equal(id, reserved) && profile_generated_id(id, prefix)

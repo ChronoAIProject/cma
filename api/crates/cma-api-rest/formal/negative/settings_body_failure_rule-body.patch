@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules.rs
++++ b/src/admin_money_failure_rules.rs
+@@ -51,1 +51,1 @@
+-            status,
++            422,

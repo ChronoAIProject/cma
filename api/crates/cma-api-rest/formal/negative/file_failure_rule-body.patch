@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -236,3 +236,3 @@
+         NameTaken => FileReply::Problem(409, "file_name_taken", "A file or folder already has that name. Choose a different name."),
+-        RenamePermission => FileReply::Problem(403, "file_rename_permission", "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions."),
++        RenamePermission => FileReply::Problem(409, "file_rename_permission", "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions."),
+         Unsupported => FileReply::Problem(409, "file_runtime_unsupported", "This runtime does not expose its persistent home."),

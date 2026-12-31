@@ -1,0 +1,12 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -25,4 +25,5 @@
+-    &&& (result == Err(RevocationAdmissionError::Invalid) <==> !valid)
+-    &&& (result == Err(RevocationAdmissionError::Unavailable) <==> valid && service.is_none())
+-    &&& (result is Ok <==> valid && service.is_some())
+-    &&& (result is Ok ==> result->Ok_0 == service.unwrap())
++    revision != 0 ==> (
++        (result == Err(RevocationAdmissionError::Invalid) <==> !valid)
++        && (result == Err(RevocationAdmissionError::Unavailable) <==> valid && service.is_none())
++        && (result is Ok <==> valid && service.is_some())
++        && (result is Ok ==> result->Ok_0 == service.unwrap()))

@@ -1,0 +1,7 @@
+--- a/src/money_rules.rs
++++ b/src/money_rules.rs
+@@ -24,1 +24,3 @@
+-        return Err(SpendAdmissionError::Authority(error));
++        if service.is_some() {
++            return Err(SpendAdmissionError::Authority(error));
++        }

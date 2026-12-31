@@ -1,0 +1,5 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -67,1 +67,1 @@
+-    &&& (body is Err ==> result == Err(RevocationPartsError::Body(body->Err_0)))
++    &&& (body is Err ==> result is Err)

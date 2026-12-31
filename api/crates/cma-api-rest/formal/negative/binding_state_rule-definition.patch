@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -98,2 +98,2 @@
+     &&& (state is Retired ==> result == ("retired",None))
+-    &&& (match state { BindingStatus::Failed(reason) => result == ("failed",Some(reason)), _ => true })
++    &&& (match state { BindingStatus::Failed(reason) => result.0 == "failed", _ => true })

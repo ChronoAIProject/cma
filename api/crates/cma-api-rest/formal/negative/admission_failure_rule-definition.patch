@@ -1,0 +1,7 @@
+--- a/src/admin_money_failure_rules_spec.rs
++++ b/src/admin_money_failure_rules_spec.rs
+@@ -91,2 +91,2 @@
+-    &&& (result == AdmissionReply::NotAnOperator <==> reason is Forbidden)
+-    &&& (result == AdmissionReply::ControlWritesUnavailable <==> surface is Control && reason is AdmissionControlWritesUnavailable)
++    &&& (result == AdmissionReply::NotAnOperator ==> reason is Forbidden)
++    &&& (!(reason is Forbidden) ==> (result == AdmissionReply::ControlWritesUnavailable <==> surface is Control && reason is AdmissionControlWritesUnavailable))

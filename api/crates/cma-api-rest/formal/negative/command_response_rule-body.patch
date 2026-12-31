@@ -1,0 +1,7 @@
+--- a/src/deletion_rules.rs
++++ b/src/deletion_rules.rs
+@@ -67,3 +67,3 @@
+     match value {
+-        Ok(value) => Ok((status, value)),
++        Ok(value) => Ok((200, value)),
+         Err(error) => Err(error),

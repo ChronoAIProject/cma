@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -11,3 +11,3 @@
+     match observed {
+-        Ok(()) => true,
++        Ok(()) => false,
+         Err(_) => false,

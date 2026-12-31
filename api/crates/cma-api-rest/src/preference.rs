@@ -20,19 +20,38 @@ pub fn prefer_field_matches(field: &[u8], requested: &[u8]) -> bool {
     loop {
         if end == field.len() || field[end] == b',' {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
+                proof fn completed_member(field: Seq<u8>, start: int, end: int)
+                    requires member(field, start, end)
+                    ensures forall|a: int, b: int| #[trigger] member(field, a, b) && start <= b <= end
+                        ==> a == start && b == end
+                {
+                    assert forall|a: int, b: int| #[trigger] member(field, a, b) && start <= b <= end
+                        implies a == start && b == end by {
+                        if b < end {
+                            assert(field[b] != b',');
+                        }
+                        if a < start {
+                            assert(field[start - 1] != b',');
+                        }
+                        if start < a {
+                            assert(field[a - 1] != b',');
+                        }
+                    }
+                }
+
                 completed_member(field@, start as int, end as int);
             }
             if matches_preference(&field[start..end], requested) {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
                     assert(member(field@, start as int, end as int));
                     assert(matches_token(field@.subrange(start as int, end as int), requested@));
                 }
                 return true;
             }
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert forall|a: int, b: int| 0 <= a <= b <= end && #[trigger] member(field@, a, b)
                     implies !matches_token(field@.subrange(a, b), requested@) by {
                     if b >= start {
@@ -49,7 +68,7 @@ pub fn prefer_field_matches(field: &[u8], requested: &[u8]) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == matches_token(token@, requested@)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prefer_member_rule(token@, requested@, result)))]
 pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
     let mut start = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -72,7 +91,28 @@ pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
         end -= 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn unique_trim(token: Seq<u8>, start: int, end: int)
+            requires trimmed(token, start, end)
+            ensures forall|a: int, b: int| #[trigger] trimmed(token, a, b) ==> a == start && b == end
+        {
+            assert forall|a: int, b: int| #[trigger] trimmed(token, a, b)
+                implies a == start && b == end by {
+                if a < start {
+                    assert(whitespace(token[a]));
+                }
+                if start < a {
+                    assert(whitespace(token[start]));
+                }
+                if b < end {
+                    assert(whitespace(token[end - 1]));
+                }
+                if end < b {
+                    assert(whitespace(token[b - 1]));
+                }
+            }
+        }
+
         unique_trim(token@, start as int, end as int);
     }
     if end - start != requested.len() {
@@ -95,19 +135,19 @@ pub fn matches_preference(token: &[u8], requested: &[u8]) -> bool {
         i += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(trimmed(token@, start as int, end as int));
         assert(matches_token(token@, requested@));
     }
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == whitespace(byte)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures prefer_whitespace_rule(byte, r)))]
 pub fn is_whitespace(byte: u8) -> bool {
     matches!(byte, b' ' | 9..=13)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == fold(byte)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures prefer_case_rule(byte, r)))]
 pub fn lower(byte: u8) -> u8 {
     if byte.is_ascii_uppercase() {
         byte + 32

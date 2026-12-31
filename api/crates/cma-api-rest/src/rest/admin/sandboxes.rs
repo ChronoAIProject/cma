@@ -19,13 +19,14 @@ use layer2_core::{Capability, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    operator_rules::{operator_body, sandbox_event_page, OperatorBodyError},
+    AuthenticatedCaller,
+};
 
 use super::super::instances_openapi_shapes::SandboxView;
 use super::super::sandbox_runtime_update::SandboxRuntimeUpdateView;
 use super::{AdminState, CollectionProblem, ProtectedKind, ProtectedProblem};
-
-const DEFAULT_EVENT_LIMIT: u16 = 200;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -213,13 +214,14 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
 )]
 /// Approve or revoke Always on with a revision check and a configure activity
 /// containing the actor, Sandbox id, new value and resulting revision.
+// formal: core — Apply the operator refusal to the exact original revision-fenced command. | admin_permission_rules::collection_operator
 pub(crate) async fn always_on(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     Json(body): Json<AdminAlwaysOnRequest>,
 ) -> Result<Json<SandboxView>, CollectionProblem> {
-    let sandbox = state
+    let sandbox = match state
         .sandboxes
         .set_always_on(
             &caller,
@@ -227,7 +229,11 @@ pub(crate) async fn always_on(
             body.expected_revision,
             body.always_on,
         )
-        .await?;
+        .await
+    {
+        Ok(sandbox) => sandbox,
+        Err(error) => return Err(CollectionProblem::operator(error)),
+    };
     Ok(Json(SandboxView::from(&sandbox)))
 }
 
@@ -284,11 +290,15 @@ pub(crate) struct SandboxOverviewView {
 /// All current, non-retired Sandboxes. Only active Sandboxes count as running.
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/overview", tag = "administration",
     responses((status = 200, body = SandboxOverviewView), (status = 403, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the original operator observation authority and checked refusal. | admin_permission_rules::collection_operator
 pub(crate) async fn overview(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<SandboxOverviewView>, CollectionProblem> {
-    let counts = state.sandboxes.sandbox_overview(&caller).await?;
+    let counts = match state.sandboxes.sandbox_overview(&caller).await {
+        Ok(counts) => counts,
+        Err(error) => return Err(CollectionProblem::operator(error)),
+    };
     Ok(Json(SandboxOverviewView {
         observed_at: layer2_core::now_rfc3339(),
         running: counts.running,
@@ -300,16 +310,16 @@ pub(crate) async fn overview(
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/{id}", tag = "administration", params(("id" = String, Path)), responses((status = 200, body = SandboxDetailView), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the checked hidden-resource refusal before returning the cross-owner detail. | admin_permission_rules::protected_operator
 pub(crate) async fn read(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Result<Json<SandboxDetailView>, ProtectedProblem> {
-    let value = state
-        .sandboxes
-        .read_sandbox(&caller, &SandboxId(id))
-        .await
-        .map_err(ProtectedProblem::sandbox)?;
+    let value = match state.sandboxes.read_sandbox(&caller, &SandboxId(id)).await {
+        Ok(value) => value,
+        Err(error) => return Err(ProtectedProblem::sandbox(error)),
+    };
     let names = super::super::public_names::resolve(
         &state.users,
         std::slice::from_ref(&value.sandbox.owner),
@@ -330,23 +340,19 @@ pub(crate) async fn read(
     params(("id" = String, Path), ("after" = Option<u64>, Query), ("limit" = Option<u16>, Query)),
     responses((status = 200, body = [Object]), (status = 404, body = crate::rest::ProblemDocument))
 )]
+// formal: core — Hide Sandbox events before query validation when authority is absent, then pass the checked bounds. | operator_rules::sandbox_event_page
 pub(crate) async fn events(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<SandboxEvent>>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ReadAllSandboxes) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let params = params.map_err(|_| ProtectedProblem::InvalidRequest)?.0;
-    let limit = params.limit.unwrap_or(DEFAULT_EVENT_LIMIT);
-    if !(1..=DEFAULT_EVENT_LIMIT).contains(&limit) {
-        return Err(ProtectedProblem::InvalidRequest);
-    }
+    let Query(params) = protected_input(&caller, Capability::ReadAllSandboxes, params)?;
+    let (after, limit) =
+        sandbox_event_page(params.after, params.limit).ok_or(ProtectedProblem::InvalidRequest)?;
     state
         .sandboxes
-        .sandbox_events(&caller, &SandboxId(id), params.after.unwrap_or(0), limit)
+        .sandbox_events(&caller, &SandboxId(id), after, limit)
         .await
         .map(Json)
         .map_err(ProtectedProblem::sandbox)
@@ -364,16 +370,14 @@ pub(crate) async fn events(
         (status = 409, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Hide the Sandbox before malformed query refusal unless the caller may retire it. | operator_rules::operator_body
 pub(crate) async fn retire(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     params: Result<Query<RetireParameters>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Sandbox>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let Query(params) = params.map_err(|_| ProtectedProblem::InvalidRequest)?;
+    let Query(params) = protected_input(&caller, Capability::ControlAnySandbox, params)?;
     state
         .sandboxes
         .retire_sandbox(&caller, &SandboxId(id), params.expected_revision)
@@ -382,16 +386,14 @@ pub(crate) async fn retire(
         .map_err(ProtectedProblem::sandbox)
 }
 
+// formal: core — Hide the Sandbox before malformed reviewed-command refusal unless the caller may retire it. | operator_rules::operator_body
 async fn retire_reviewed(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     body: Result<Json<ReviewedRetirementMember>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<ReviewedRetirementOutcome>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let Json(member) = body.map_err(|_| ProtectedProblem::InvalidRequest)?;
+    let Json(member) = protected_input(&caller, Capability::ControlAnySandbox, body)?;
     state
         .sandboxes
         .admit_reviewed_retirement(&caller, &SandboxId(id), &member)
@@ -400,17 +402,35 @@ async fn retire_reviewed(
         .map_err(ProtectedProblem::sandbox)
 }
 
+// formal: core — Retain the original receipt identity and apply the checked hidden-resource refusal. | admin_permission_rules::protected_operator
 async fn reviewed_retirement_receipt(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, batch, member)): Path<(String, String, String)>,
 ) -> Result<Json<ReviewedRetirementReceipt>, ProtectedProblem> {
-    state
+    match state
         .sandboxes
         .reviewed_retirement_receipt(&caller, &SandboxId(id), &batch, &member)
         .await
-        .map(Json)
-        .map_err(ProtectedProblem::sandbox)
+    {
+        Ok(receipt) => Ok(Json(receipt)),
+        Err(error) => Err(ProtectedProblem::sandbox(error)),
+    }
+}
+
+// formal: core — Convert the capability outcome and decoded input to the protected route's typed refusals. | operator_rules::operator_body
+fn protected_input<T, E>(
+    caller: &layer2_core::Caller,
+    capability: Capability,
+    value: Result<T, E>,
+) -> Result<T, ProtectedProblem> {
+    match operator_body(caller.require(capability), value) {
+        Ok(value) => Ok(value),
+        Err(OperatorBodyError::Authority(_)) => {
+            Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox))
+        }
+        Err(OperatorBodyError::Body(_)) => Err(ProtectedProblem::InvalidRequest),
+    }
 }
 
 #[cfg(test)]

@@ -4,6 +4,12 @@
 //! revalidated by the layer-2 service before each operation, so revoked shares
 //! stop working immediately.
 use super::transfer_budget::TransferBudget;
+use crate::agent_file_rules::{
+    file_basename_start, file_download_byte, file_failure, file_observation, file_permit_result,
+    file_prepared_preview, file_preview, file_query_plan, file_resource, file_route, file_transfer,
+    file_upload_length, file_write_input, DownloadByte, FileFailure, FileInputError, FileQueryPlan,
+    FileReply, FileRoute, FileTransfer,
+};
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
     body::{Body, HttpBody},
@@ -42,9 +48,9 @@ pub struct FileQuery {
 }
 
 impl FileQuery {
+    // formal: core — Check the actual preview path and size. | agent_file_rules::file_preview
     pub fn is_preview(&self) -> bool {
-        const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
-        matches!(self.max_bytes, Some(1..=MAX_PREVIEW_BYTES)) && !self.path.is_empty()
+        file_preview(&self.path, self.max_bytes)
     }
 }
 #[derive(Deserialize, ToSchema)]
@@ -153,6 +159,7 @@ impl FileBudget {
     }
 }
 
+// formal: core — Select the exact route budget and preserve upload hint admission. | agent_file_rules::file_route
 async fn bounded_request(
     State(slots): State<Arc<FileBudget>>,
     request: axum::extract::Request,
@@ -162,23 +169,17 @@ async fn bounded_request(
         .extensions()
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    let upload =
-        path == Some("/api/v1/agents/{id}/files") && request.method() == axum::http::Method::POST;
-    let length = upload
-        .then(|| request.body().size_hint().exact())
-        .flatten()
-        .and_then(|n| usize::try_from(n).ok())
-        .filter(|n| *n < FILE_REQUEST_BYTES);
-    let transfer = upload
-        || matches!(
-            path,
-            Some(FILE_CONTENT | "/api/v1/agents/{id}/files/download")
-        )
-        || path.is_none();
-    let permit = if transfer {
-        file_permit(&slots.transfers, prepared_preview(&request), length).await
+    let route = file_route(path, request.method().as_str());
+    let length = if matches!(route, FileRoute::Upload) {
+        file_upload_length(request.body().size_hint().exact(), FILE_REQUEST_BYTES)
     } else {
-        slots.operations.operation().await.map(Some).ok_or(())
+        None
+    };
+    let permit = match route {
+        FileRoute::Upload | FileRoute::Transfer => {
+            file_permit(&slots.transfers, prepared_preview(&request), length).await
+        }
+        FileRoute::Operation => file_permit_result(slots.operations.operation().await),
     };
     let Ok(_permit) = permit else {
         return super::problem_response(
@@ -195,7 +196,7 @@ async fn bounded_request(
         let request = if let Some(limit) = length {
             // Enforce even an incorrect body hint before JSON extraction.
             let (parts, body) = request.into_parts();
-            let Ok(bytes) = axum::body::to_bytes(body, limit).await else {
+            let Ok(bytes) = file_observation(axum::body::to_bytes(body, limit).await, ()) else {
                 return StatusCode::BAD_REQUEST.into_response();
             };
             axum::extract::Request::from_parts(parts, Body::from(bytes))
@@ -204,7 +205,10 @@ async fn bounded_request(
         };
         next.run(request).await
     };
-    match tokio::time::timeout(std::time::Duration::from_secs(60), admitted).await {
+    match file_observation(
+        tokio::time::timeout(std::time::Duration::from_secs(60), admitted).await,
+        (),
+    ) {
         Ok(response) => response,
         Err(_) => super::problem_response(
             StatusCode::GATEWAY_TIMEOUT,
@@ -217,34 +221,33 @@ async fn bounded_request(
         ),
     }
 }
+// formal: core — Use the mounted content path, actual method and exact prepared query. | agent_file_rules::file_prepared_preview
 fn prepared_preview(request: &axum::extract::Request) -> bool {
-    matches!(
-        *request.method(),
-        axum::http::Method::GET | axum::http::Method::HEAD
-    ) && request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str)
-        == Some(FILE_CONTENT)
-        && request
+    file_prepared_preview(
+        request
+            .extensions()
+            .get::<MatchedPath>()
+            .map(MatchedPath::as_str),
+        request.method().as_str(),
+        request
             .extensions()
             .get::<FileQuery>()
-            .is_some_and(FileQuery::is_preview)
+            .map(|query| (query.path.as_str(), query.max_bytes)),
+    )
 }
 
+// formal: core — Keep a prepared preview permit or acquire the exact transfer charge. | agent_file_rules::file_transfer
 async fn file_permit(
     slots: &TransferBudget,
     prepared: bool,
     length: Option<usize>,
 ) -> Result<Option<tokio::sync::SemaphorePermit<'_>>, ()> {
-    if prepared {
-        return Ok(None);
+    match file_transfer(prepared, length) {
+        FileTransfer::AlreadyPrepared => Ok(None),
+        FileTransfer::Acquire(length) => {
+            file_permit_result(slots.acquire(length, FILE_REQUEST_BYTES).await)
+        }
     }
-    slots
-        .acquire(length, FILE_REQUEST_BYTES)
-        .await
-        .map(Some)
-        .ok_or(())
 }
 
 async fn private_headers(
@@ -264,6 +267,7 @@ async fn private_headers(
 #[utoipa::path(get, path = "/api/v1/agents/{id}/files/tree", tag = "agents",
     params(("id" = String, Path), ("path" = Option<String>, Query)),
     responses((status = 200, body = FileListView)))]
+// formal: core — Preserve the exact decoded input before the authorized service call. | agent_file_rules::file_observation
 async fn list(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -271,15 +275,10 @@ async fn list(
     Path(id): Path<String>,
     query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, FileProblem> {
-    let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let Query(query) = file_observation(query, FileProblem(AgentFileError::Invalid))?;
+    let (context, credential) = resource_parts(&resource);
     let value = service
-        .list(
-            &caller,
-            context(&resource),
-            credential(&resource),
-            &AgentId(id),
-            &query.path,
-        )
+        .list(&caller, context, credential, &AgentId(id), &query.path)
         .await?;
     Ok(super::conversation_json::json(FileListView {
         path: value.path,
@@ -301,6 +300,7 @@ async fn list(
 #[utoipa::path(get, path = "/api/v1/agents/{id}/files/content", tag = "agents",
     params(("id" = String, Path), ("path" = String, Query), ("max_bytes" = Option<u64>, Query)),
     responses((status = 200, body = FileReadView)))]
+// formal: core — Preserve the exact prepared query before URI decoding. | agent_file_rules::file_query_plan
 async fn read(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -309,22 +309,25 @@ async fn read(
     uri: axum::http::Uri,
     prepared: Option<Extension<FileQuery>>,
 ) -> Result<Json<FileReadView>, FileProblem> {
-    let query = match prepared {
-        Some(Extension(query)) => query,
-        None => {
-            Query::<FileQuery>::try_from_uri(&uri)
-                .map_err(|_| FileProblem(AgentFileError::Invalid))?
-                .0
+    let query = match file_query_plan(prepared) {
+        FileQueryPlan::Prepared(Extension(query)) => query,
+        FileQueryPlan::DecodeUri => {
+            file_observation(
+                Query::<FileQuery>::try_from_uri(&uri),
+                FileProblem(AgentFileError::Invalid),
+            )?
+            .0
         }
     };
+    let (context, credential) = resource_parts(&resource);
     let value = service
         .read(
             &caller,
-            context(&resource),
-            credential(&resource),
+            context,
+            credential,
             &AgentId(id),
             &query.path,
-            query.max_bytes.unwrap_or(MAX_AGENT_FILE_BYTES),
+            crate::page_limit(query.max_bytes, MAX_AGENT_FILE_BYTES),
         )
         .await?;
     Ok(Json(FileReadView {
@@ -338,6 +341,7 @@ async fn read(
 #[utoipa::path(get, path = "/api/v1/agents/{id}/files/download", tag = "agents",
     params(("id" = String, Path), ("path" = String, Query)),
     responses((status = 200, body = String, content_type = "application/octet-stream")))]
+// formal: core — Preserve the exact decoded input before the authorized service call. | agent_file_rules::file_observation
 async fn download(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -345,20 +349,22 @@ async fn download(
     Path(id): Path<String>,
     query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, FileProblem> {
-    let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let Query(query) = file_observation(query, FileProblem(AgentFileError::Invalid))?;
+    let (context, credential) = resource_parts(&resource);
     let value = service
         .read(
             &caller,
-            context(&resource),
-            credential(&resource),
+            context,
+            credential,
             &AgentId(id),
             &query.path,
             MAX_AGENT_FILE_BYTES,
         )
         .await?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(value.content_base64)
-        .map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let bytes = file_observation(
+        base64::engine::general_purpose::STANDARD.decode(value.content_base64),
+        FileProblem(AgentFileError::Invalid),
+    )?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
@@ -375,6 +381,7 @@ async fn download(
 #[utoipa::path(post, path = "/api/v1/agents/{id}/files", tag = "agents",
     params(("id" = String, Path)), request_body = WriteFileRequest,
     responses((status = 200, body = FileMutationView)))]
+// formal: core — Preserve the decoded write body or exact oversized refusal. | agent_file_rules::file_write_input
 async fn write(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -383,18 +390,19 @@ async fn write(
     Path(id): Path<String>,
     body: Result<Json<WriteFileRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<FileMutationView>, FileProblem> {
-    let Json(body) = body.map_err(|e| {
-        FileProblem(if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            AgentFileError::TooLarge
-        } else {
-            AgentFileError::Invalid
-        })
-    })?;
+    let Json(body) =
+        file_write_input(body.map_err(|error| error.status().as_u16())).map_err(|error| {
+            FileProblem(match error {
+                FileInputError::TooLarge => AgentFileError::TooLarge,
+                FileInputError::Invalid => AgentFileError::Invalid,
+            })
+        })?;
+    let (context, credential) = resource_parts(&resource);
     let value = service
         .write(
             &caller,
-            context(&resource),
-            credential(&resource),
+            context,
+            credential,
             &AgentId(id),
             &body.path,
             body.expected_sha256,
@@ -414,6 +422,7 @@ async fn write(
 #[utoipa::path(delete, path = "/api/v1/agents/{id}/files", tag = "agents",
     params(("id" = String, Path), ("path" = String, Query), ("recursive" = Option<bool>, Query)),
     responses((status = 200, body = FileMutationView)))]
+// formal: core — Preserve the exact decoded input before the authorized service call. | agent_file_rules::file_observation
 async fn remove(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -421,12 +430,13 @@ async fn remove(
     Path(id): Path<String>,
     query: Result<Query<FileQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<FileMutationView>, FileProblem> {
-    let Query(query) = query.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let Query(query) = file_observation(query, FileProblem(AgentFileError::Invalid))?;
+    let (context, credential) = resource_parts(&resource);
     let value = service
         .delete(
             &caller,
-            context(&resource),
-            credential(&resource),
+            context,
+            credential,
             &AgentId(id),
             &query.path,
             query.recursive,
@@ -443,6 +453,7 @@ async fn remove(
 #[utoipa::path(post, path = "/api/v1/agents/{id}/files/rename", tag = "agents",
     params(("id" = String, Path)), request_body = RenameFileRequest,
     responses((status = 200, body = FileRenameView)))]
+// formal: core — Preserve the exact decoded input before the authorized service call. | agent_file_rules::file_observation
 async fn rename(
     State(service): State<Arc<AgentFileService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -450,12 +461,13 @@ async fn rename(
     Path(id): Path<String>,
     body: Result<Json<RenameFileRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<FileRenameView>, FileProblem> {
-    let Json(body) = body.map_err(|_| FileProblem(AgentFileError::Invalid))?;
+    let Json(body) = file_observation(body, FileProblem(AgentFileError::Invalid))?;
+    let (context, credential) = resource_parts(&resource);
     let value = service
         .rename(
             &caller,
-            context(&resource),
-            credential(&resource),
+            context,
+            credential,
             &AgentId(id),
             (&body.path, &body.new_path),
         )
@@ -466,30 +478,48 @@ async fn rename(
     }))
 }
 
+// formal: core — Encode the precise basename with the checked filename-star byte rule. | agent_file_rules::file_download_byte
 pub(super) fn download_name(path: &str, sha256: &str) -> String {
-    let name = path.rsplit('/').next().unwrap_or("download");
-    let encoded: String = name
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
-                char::from(byte).to_string()
-            } else {
-                format!("%{byte:02X}")
+    let path = path.as_bytes();
+    let mut encoded = String::new();
+    for &byte in &path[file_basename_start(path)..] {
+        match file_download_byte(byte) {
+            DownloadByte::Literal(byte) => encoded.push(char::from(byte)),
+            DownloadByte::Escaped(high, low) => {
+                encoded.push('%');
+                encoded.push(char::from(high));
+                encoded.push(char::from(low));
             }
-        })
-        .collect();
+        }
+    }
     format!("attachment; filename=\"file-{sha256}\"; filename*=UTF-8''{encoded}")
 }
+
+// formal: core — Forward context and delegated credential from the same verified observation. | agent_file_rules::file_resource
+fn resource_parts(
+    resource: &Option<AuthenticatedResourceCaller>,
+) -> (
+    Option<&layer2_core::resource_access::CallerContext>,
+    Option<&str>,
+) {
+    file_resource(resource.as_ref().map(|resource| {
+        (
+            &resource.context,
+            resource.credential.as_ref().map(DelegatedCredential::value),
+        )
+    }))
+}
+
+// formal: core — Forward the context from the shared resource observation. | agent_file_rules::file_resource
 fn context(
     resource: &Option<AuthenticatedResourceCaller>,
 ) -> Option<&layer2_core::resource_access::CallerContext> {
-    resource.as_ref().map(|r| &r.context)
+    resource_parts(resource).0
 }
+
+// formal: core — Forward the delegated credential from the shared resource observation. | agent_file_rules::file_resource
 fn credential(resource: &Option<AuthenticatedResourceCaller>) -> Option<&str> {
-    resource
-        .as_ref()
-        .and_then(|r| r.credential.as_ref())
-        .map(DelegatedCredential::value)
+    resource_parts(resource).1
 }
 
 pub(super) struct FileProblem(AgentFileError);
@@ -499,72 +529,33 @@ impl From<AgentFileError> for FileProblem {
     }
 }
 impl IntoResponse for FileProblem {
+    // formal: core — Delegate the exact retained access or capacity failure or render the checked file problem. | agent_file_rules::file_failure
     fn into_response(self) -> Response {
-        if let AgentFileError::Access(error) = self.0 {
-            return super::resource_access_problem::ResourceProblem(error).into_response();
-        }
-        let (status, code, detail) = match self.0 {
-            AgentFileError::RuntimeCapacity(capacity) => {
-                return super::problems::runtime_capacity(capacity)
-            }
-            AgentFileError::NotFound => (
-                StatusCode::NOT_FOUND,
-                "file_not_found",
-                "File or directory does not exist.",
-            ),
-            AgentFileError::TooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "file_too_large",
-                "File exceeds the selected size limit.",
-            ),
-            AgentFileError::Invalid => (
-                StatusCode::BAD_REQUEST,
-                "invalid_file_request",
-                "File path or content is invalid.",
-            ),
-            AgentFileError::NameTooLong => (
-                StatusCode::BAD_REQUEST,
-                "file_name_too_long",
-                "File and folder names must be at most 255 UTF-8 bytes.",
-            ),
-            AgentFileError::NotReady => (
-                StatusCode::CONFLICT,
-                "file_runtime_not_ready",
-                "The Agent runtime is not ready.",
-            ),
-            AgentFileError::Conflict => (
-                StatusCode::CONFLICT,
-                "file_conflict",
-                "The file changed; refresh before saving.",
-            ),
-            AgentFileError::RenameDisabled => (
-                StatusCode::CONFLICT,
-                "file_rename_disabled",
-                "File rename is not enabled.",
-            ),
-            AgentFileError::NameTaken => (
-                StatusCode::CONFLICT,
-                "file_name_taken",
-                "A file or folder already has that name. Choose a different name.",
-            ),
-            AgentFileError::RenamePermission => (
-                StatusCode::FORBIDDEN,
-                "file_rename_permission",
-                "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions.",
-            ),
-            AgentFileError::Unsupported => (
-                StatusCode::CONFLICT,
-                "file_runtime_unsupported",
-                "This runtime does not expose its persistent home.",
-            ),
-            AgentFileError::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "file_unavailable",
-                "Filesystem access is temporarily unavailable.",
-            ),
-            AgentFileError::Access(_) => unreachable!(),
+        let reason = match self.0 {
+            AgentFileError::Access(error) => FileFailure::Access(error),
+            AgentFileError::RuntimeCapacity(error) => FileFailure::Capacity(error),
+            AgentFileError::NotFound => FileFailure::NotFound,
+            AgentFileError::TooLarge => FileFailure::TooLarge,
+            AgentFileError::Invalid => FileFailure::Invalid,
+            AgentFileError::NameTooLong => FileFailure::NameTooLong,
+            AgentFileError::NotReady => FileFailure::NotReady,
+            AgentFileError::Conflict => FileFailure::Conflict,
+            AgentFileError::RenameDisabled => FileFailure::RenameDisabled,
+            AgentFileError::NameTaken => FileFailure::NameTaken,
+            AgentFileError::RenamePermission => FileFailure::RenamePermission,
+            AgentFileError::Unsupported => FileFailure::Unsupported,
+            AgentFileError::Unavailable => FileFailure::Unavailable,
         };
-        super::problem_response(status, super::problem_document(status, code, detail, code))
+        match file_failure(reason) {
+            FileReply::Access(error) => {
+                super::resource_access_problem::ResourceProblem(error).into_response()
+            }
+            FileReply::Capacity(error) => super::problems::runtime_capacity(error),
+            FileReply::Problem(status, code, detail) => {
+                let status = StatusCode::from_u16(status).expect("reviewed file refusal status");
+                super::problem_response(status, super::problem_document(status, code, detail, code))
+            }
+        }
     }
 }
 

@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -91,2 +91,2 @@
+-    &&& (observed is Ok ==> result == Ok((status,observed->Ok_0)))
++    &&& (observed is Ok ==> result is Ok)
+     &&& (observed is Err ==> result == Err(observed->Err_0))

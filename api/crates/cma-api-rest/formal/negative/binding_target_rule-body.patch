@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -209,3 +209,3 @@
+     match agent {
+-        Some(agent) => BindingTargetPlan::Existing(agent),
++        Some(_) => BindingTargetPlan::Profile(configured),
+         None => BindingTargetPlan::Profile(configured),

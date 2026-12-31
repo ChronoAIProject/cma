@@ -1,0 +1,5 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    result <==> observed is Ok
++    result ==> observed is Ok

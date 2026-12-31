@@ -1,0 +1,5 @@
+--- a/src/document_read_rules_spec.rs
++++ b/src/document_read_rules_spec.rs
+@@ -81,1 +81,1 @@
+-    &&& (query is Err ==> result == Err(DocumentReadInputError::Query(query->Err_0)))
++    &&& (query is Err ==> result is Err)

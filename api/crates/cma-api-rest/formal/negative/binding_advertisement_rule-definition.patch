@@ -1,0 +1,9 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -27,4 +27,4 @@
+-    result <==> version == 1 && 1 <= slug.len() <= 32
++    version == 1 && 1 <= slug.len() <= 32
+         && (forall|i:int| 0 <= i < slug.len() ==> binding_slug_byte(#[trigger] slug[i]))
+         && parsed.is_some() && (parsed.unwrap().0@ == "http"@ || parsed.unwrap().0@ == "https"@)
+-        && parsed.unwrap().1 == 0 && !parsed.unwrap().2 && !parsed.unwrap().3
++        && parsed.unwrap().1 == 0 && !parsed.unwrap().2 && !parsed.unwrap().3 ==> result

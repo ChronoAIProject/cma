@@ -1,0 +1,6 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -49,2 +49,2 @@
+-    result <==> (owner@ != consumer@ && (commands > 0 || environment > 0)) ||
++    result ==> (owner@ != consumer@ && (commands > 0 || environment > 0)) ||
+         (exists|i:int| 0 <= i < nested.len() && foreign_workspace_commands(#[trigger] nested[i], consumer))

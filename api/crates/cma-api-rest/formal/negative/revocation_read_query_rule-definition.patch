@@ -1,0 +1,5 @@
+--- a/src/revocation_read_rules_spec.rs
++++ b/src/revocation_read_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    &&& (result.is_some() <==> query is Ok)
++    &&& (result.is_some() ==> query is Ok)

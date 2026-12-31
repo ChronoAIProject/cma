@@ -1,0 +1,7 @@
+--- a/src/deletion_rules_spec.rs
++++ b/src/deletion_rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn deletion_acknowledgement_rule(value: Option<&str>, result: bool) -> bool {
+-    result <==> value.is_some() && value.unwrap()@ == "irreversible"@
++    value.is_some() ==> (result <==> value.unwrap()@ == "irreversible"@)
+ }

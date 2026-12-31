@@ -1,0 +1,7 @@
+--- a/src/deletion_rules.rs
++++ b/src/deletion_rules.rs
+@@ -45,3 +45,3 @@
+ ) -> Result<(K, B), DeletionRequestError<KE, BE>> {
+-    if other_auth {
++    if other_auth && key.is_ok() {
+         return Err(DeletionRequestError::OwnerSessionRequired);

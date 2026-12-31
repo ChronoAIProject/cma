@@ -1,0 +1,5 @@
+--- a/src/document_read_rules.rs
++++ b/src/document_read_rules.rs
+@@ -183,1 +183,1 @@
+-        Err(error) => return Err(DocumentReadInputError::Query(error)),
++        Err(error) => return match token { Ok(_) => Err(DocumentReadInputError::Query(error)), Err(token_error) => Err(DocumentReadInputError::Token(token_error)) },

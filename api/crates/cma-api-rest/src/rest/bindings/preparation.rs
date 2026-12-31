@@ -1,4 +1,8 @@
 use super::*;
+use crate::binding_route_rules::{
+    binding_preparation_admission, binding_preparation_fingerprint, binding_preparation_key,
+    binding_preparation_version, PreparationAdmission,
+};
 use axum::{http::HeaderMap, routing::post};
 use layer2_core::sandbox::binding::{
     BindingPreparationEvent, BindingPreparationInspection, BindingPreparationIntent,
@@ -103,6 +107,7 @@ pub(super) fn routes() -> Router<BindingRouteState> {
 #[utoipa::path(post, path = "/api/v1/cmaeg/bindings/{binding_id}/preparation-inspections", tag = "provider bindings",
     params(("binding_id" = String, Path)), request_body = InspectPreparationRequest,
     responses((status = 200, body = PreparationInspectionView), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Require the exact preparation version before submitting the original event. | binding_route_rules::binding_preparation_version
 pub(crate) async fn inspect(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -113,7 +118,7 @@ pub(crate) async fn inspect(
         Ok(Json(value)) => value,
         Err(error) => return super::super::BodyProblem::from(error).into_response(),
     };
-    if body.schema_version != 1 {
+    if !binding_preparation_version(body.schema_version) {
         return error(BindingError::InvalidRequest(
             "unsupported preparation version".into(),
         ));
@@ -154,6 +159,7 @@ pub(crate) async fn inspect(
 #[utoipa::path(post, path = "/api/v1/cmaeg/bindings/{binding_id}/preparations", tag = "provider bindings",
     params(("binding_id" = String, Path), ("Idempotency-Key" = String, Header)), request_body = PrepareBindingRequest,
     responses((status = 200, body = PreparationReceiptView), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Preserve capability and deployment refusal before the exact operation-key decision. | binding_route_rules::binding_preparation_admission
 pub(crate) async fn prepare(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -165,28 +171,32 @@ pub(crate) async fn prepare(
         Ok(Json(value)) => value,
         Err(error) => return super::super::BodyProblem::from(error).into_response(),
     };
-    if caller
-        .require(layer2_core::Capability::ManageGatewayRecords)
-        .is_err()
-        || caller
+    match binding_preparation_admission(
+        caller
+            .require(layer2_core::Capability::ManageGatewayRecords)
+            .is_ok(),
+        caller
             .require(layer2_core::Capability::ManageProviderBindings)
-            .is_err()
-    {
-        return error(BindingError::Forbidden);
-    }
-    if !state.preparation_enabled {
-        return error(BindingError::Unavailable(
-            "binding preparation is disabled".into(),
-        ));
+            .is_ok(),
+        state.preparation_enabled,
+    ) {
+        PreparationAdmission::Allowed => {}
+        PreparationAdmission::Forbidden => return error(BindingError::Forbidden),
+        PreparationAdmission::Disabled => {
+            return error(BindingError::Unavailable(
+                "binding preparation is disabled".into(),
+            ))
+        }
     }
     let operation = body.intent.operation_id();
-    if body.schema_version != 1
-        || headers.get_all("idempotency-key").iter().count() != 1
-        || operation.as_ref().ok().map(String::as_str)
-            != headers
-                .get("idempotency-key")
-                .and_then(|value| value.to_str().ok())
-    {
+    if !binding_preparation_key(
+        body.schema_version,
+        headers.get_all("idempotency-key").iter().count(),
+        operation.as_deref().ok(),
+        headers
+            .get("idempotency-key")
+            .and_then(|value| value.to_str().ok()),
+    ) {
         return error(BindingError::InvalidRequest(
             "preparation requires its exact operation key".into(),
         ));
@@ -200,41 +210,33 @@ pub(crate) async fn prepare(
         .prepare_retired_binding(&caller, &id, &body.intent, &credential)
         .await
     {
-        Ok(receipt) => match receipt.intent.fingerprint() {
-            Ok(fingerprint) => Json(PreparationReceiptView {
-                version: 1,
-                operation_id: receipt.operation_id,
-                intent_fingerprint: fingerprint,
-                generation: receipt.reserved.generation,
-                sandbox_id: receipt.reserved.sandbox_id.to_string(),
-                workspace_id: receipt.reserved.workspace_id.to_string(),
-            })
-            .into_response(),
-            Err(_) => error(BindingError::Corrupt("invalid preparation receipt".into())),
-        },
+        Ok(receipt) => {
+            let fingerprint = receipt.intent.fingerprint();
+            match binding_preparation_fingerprint(receipt, fingerprint) {
+                Ok((receipt, fingerprint)) => Json(PreparationReceiptView {
+                    version: 1,
+                    operation_id: receipt.operation_id,
+                    intent_fingerprint: fingerprint,
+                    generation: receipt.reserved.generation,
+                    sandbox_id: receipt.reserved.sandbox_id.to_string(),
+                    workspace_id: receipt.reserved.workspace_id.to_string(),
+                })
+                .into_response(),
+                Err(()) => error(BindingError::Corrupt("invalid preparation receipt".into())),
+            }
+        }
         Err(value) => error(value),
     }
 }
 
 /// A single canonical integer is required; duplicate or combined headers are
 /// never silently accepted as an unpinned legacy request.
+// formal: core — Decode the original absent or exact single canonical generation header. | binding_route_rules::binding_generation_header
 pub(super) fn generation_header(headers: &HeaderMap) -> Result<Option<u64>, BindingError> {
     let mut values = headers.get_all("x-cma-binding-generation").iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
-    let generation = value.to_str().ok().and_then(|value| {
-        value
-            .parse::<u64>()
-            .ok()
-            .filter(|generation| *generation > 0 && generation.to_string() == value)
-    });
-    if values.next().is_some() || generation.is_none() {
-        return Err(BindingError::InvalidRequest(
-            "invalid binding generation header".into(),
-        ));
-    }
-    Ok(generation)
+    let first = values.next().map(|value| value.as_bytes());
+    crate::binding_route_rules::binding_generation_header(first, values.next().is_some())
+        .map_err(|()| BindingError::InvalidRequest("invalid binding generation header".into()))
 }
 
 #[cfg(test)]

@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -345,2 +345,2 @@
+-    if receipt_only {
++    if !receipt_only {
+         BindingResetMode::Receipt

@@ -183,3 +183,85 @@ async fn conversation_generation_is_enforced_for_both_agent_and_source_user_affi
         );
     }
 }
+
+#[tokio::test]
+async fn binding_header_and_transport_reply_preserve_order_without_creating_agents() {
+    let (app, store) = app();
+    let mut input = body();
+    input["profile"]["environment"]["session_affinity"] = "source_user".into();
+    input["profile_digest"] =
+        format!("sha256:{}", content_digest(&input["profile"]).unwrap()).into();
+    let path = "/api/v1/cmaeg/bindings/binding-one";
+    assert_eq!(
+        app.clone()
+            .oneshot(request("PUT", path, Some(input), Some(authority())))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let short = format!("{path}/conversations/short");
+    let mut duplicate = request("PUT", &short, None, Some(authority()));
+    duplicate
+        .headers_mut()
+        .append("x-cma-binding-generation", "1".parse().unwrap());
+    duplicate
+        .headers_mut()
+        .append("x-cma-binding-generation", "1".parse().unwrap());
+    let refused = app.clone().oneshot(duplicate).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(refused).await["detail"],
+        "invalid binding request: invalid binding generation header"
+    );
+
+    let mut binding = store.binding("binding-one").await.unwrap().unwrap();
+    let revision = binding.revision;
+    binding.state = BindingState::Ready;
+    binding.work = BindingWork::Idle;
+    binding
+        .advance_revision(layer2_core::now_rfc3339())
+        .unwrap();
+    create_backing_resources(&store, &binding).await;
+    store.save_binding(Some(revision), binding).await.unwrap();
+
+    let mut stale = request("PUT", &short, None, Some(authority()));
+    stale
+        .headers_mut()
+        .insert("x-cma-binding-generation", "2".parse().unwrap());
+    let refused = app.clone().oneshot(stale).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(refused).await["code"], "binding_not_ready");
+    let mut malformed = request("PUT", &short, None, Some(authority()));
+    malformed
+        .headers_mut()
+        .insert("x-cma-binding-generation", "1".parse().unwrap());
+    let refused = app.clone().oneshot(malformed).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(refused).await["detail"],
+        "invalid binding request: invalid conversation identifier"
+    );
+
+    let transport = format!("{path}/conversations/chat_one");
+    let attached = app
+        .clone()
+        .oneshot(request("PUT", &transport, None, Some(authority())))
+        .await
+        .unwrap();
+    assert_eq!(attached.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(attached).await,
+        json!({"conversation_id":"chat_one","state":"ready"})
+    );
+    let deleted = app
+        .oneshot(request("DELETE", &transport, None, Some(authority())))
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(store
+        .binding_conversations("binding-one", 1, None, 100)
+        .await
+        .unwrap()
+        .is_empty());
+}

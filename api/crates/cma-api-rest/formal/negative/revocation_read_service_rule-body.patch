@@ -1,0 +1,5 @@
+--- a/src/revocation_read_rules.rs
++++ b/src/revocation_read_rules.rs
+@@ -70,1 +70,1 @@
+-        Err(error) => return Err(RevocationReadError::Selector(error)),
++        Err(_) => return Err(RevocationReadError::Disabled),

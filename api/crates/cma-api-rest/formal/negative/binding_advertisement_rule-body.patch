@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -31,3 +31,3 @@
+     };
+-    if version != 1
++    if version != 2
+         || !(1..=32).contains(&slug.len())

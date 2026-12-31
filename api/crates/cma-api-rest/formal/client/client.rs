@@ -1219,3 +1219,39 @@ pub fn check_command_inputs(credential: u8, service: u16) {
 }
 
 mod trigger_button_client;
+
+mod deletion_client;
+
+mod money_client;
+
+mod release_client;
+
+mod refusal_client;
+
+mod operator_client;
+
+mod admin_access_client;
+
+mod document_read_client;
+
+mod export_package_client;
+
+mod revocation_read_client;
+
+mod transfer_wait_client;
+
+mod admin_money_failure_client;
+
+mod admin_permission_client;
+
+mod audit_filter_client;
+
+mod agent_file_client;
+
+mod agent_profile_client;
+
+mod sandbox_profile_client;
+
+mod marketplace_profile_client;
+
+mod binding_route_client;

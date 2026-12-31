@@ -1,0 +1,5 @@
+--- a/src/transfer_charge_spec.rs
++++ b/src/transfer_charge_spec.rs
+@@ -108,1 +108,1 @@
+-    &&& (immediate is Err ==> result == TransferAttempt::Queue(units))
++    &&& (immediate is Err ==> result is Queue)

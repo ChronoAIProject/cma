@@ -1,0 +1,6 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -54,2 +54,2 @@
+     }
+-    matching && hex
++    matching || hex

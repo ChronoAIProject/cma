@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -115,3 +115,3 @@
+     match revision {
+-        Ok(revision) => Ok((profile, revision)),
++        Ok(_) => Ok((profile, None)),
+         Err(error) => Err(error),

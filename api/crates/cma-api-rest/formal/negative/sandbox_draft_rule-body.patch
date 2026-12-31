@@ -1,0 +1,6 @@
+--- a/src/sandbox_profile_rules.rs
++++ b/src/sandbox_profile_rules.rs
+@@ -35,2 +35,2 @@
+     let availability = sandbox_availability(requested_availability, old_availability);
+-    Some((version, name, description, availability))
++    Some((version, description, name, availability))

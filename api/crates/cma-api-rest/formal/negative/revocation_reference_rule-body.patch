@@ -1,0 +1,5 @@
+--- a/src/revocation_read_rules.rs
++++ b/src/revocation_read_rules.rs
+@@ -42,1 +42,1 @@
+-        revision,
++        revision: 0,

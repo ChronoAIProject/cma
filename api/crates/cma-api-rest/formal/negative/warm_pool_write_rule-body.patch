@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -241,1 +241,1 @@
+-        WarmPoolWriteFailure::Gone => CollectionFailure::Gone,
++        WarmPoolWriteFailure::Gone => CollectionFailure::Conflict,

@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -98,3 +98,3 @@
+     match requested {
+-        Some(0) => ForkRevision::Refuse,
++        Some(0) => ForkRevision::Exact(0),
+         Some(revision) => ForkRevision::Exact(revision),

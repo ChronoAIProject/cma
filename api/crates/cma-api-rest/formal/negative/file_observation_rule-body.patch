@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -97,3 +97,3 @@
+     match observed {
+-        Ok(value) => Ok(value),
++        Ok(_) => Err(refusal),
+         Err(_) => Err(refusal),

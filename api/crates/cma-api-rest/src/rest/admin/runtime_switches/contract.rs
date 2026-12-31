@@ -65,12 +65,13 @@ pub(super) struct ReceiptView {
 }
 
 impl ReceiptView {
+    // formal: core — Expose the exact receipt actor only to an authorized audit reader. | admin_access_rules::audit_visible
     pub(super) fn new(receipt: ChangeReceipt, include_actor: bool) -> Self {
         Self {
             epoch: receipt.id.epoch,
             operation_id: receipt.id.operation_id,
             version: receipt.version,
-            actor: include_actor.then_some(receipt.actor.0),
+            actor: crate::admin_access_rules::audit_visible(include_actor, receipt.actor.0),
             committed_at_ms: receipt.committed_at_ms,
             reason_code: receipt.reason_code,
             issue_number: receipt.issue_number,

@@ -1,0 +1,5 @@
+--- a/src/document_read_rules_spec.rs
++++ b/src/document_read_rules_spec.rs
+@@ -56,1 +56,1 @@
+-    &&& result.deletion_available == deletion_available
++    &&& true

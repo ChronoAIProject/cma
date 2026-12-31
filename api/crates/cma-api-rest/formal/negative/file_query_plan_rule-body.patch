@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -113,3 +113,3 @@
+     match prepared {
+-        Some(value) => FileQueryPlan::Prepared(value),
++        Some(_) => FileQueryPlan::DecodeUri,
+         None => FileQueryPlan::DecodeUri,

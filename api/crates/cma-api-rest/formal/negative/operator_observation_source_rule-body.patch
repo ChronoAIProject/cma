@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -408,1 +408,1 @@
+-        Some(service) => OperatorObservationSource::Available(service),
++        Some(_) => OperatorObservationSource::Unavailable,

@@ -1,0 +1,5 @@
+--- a/src/admin_access_rules.rs
++++ b/src/admin_access_rules.rs
+@@ -105,1 +105,1 @@
+-    if allowed {
++    if !allowed {

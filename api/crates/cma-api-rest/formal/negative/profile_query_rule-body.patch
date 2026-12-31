@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -147,3 +147,3 @@
+     match query {
+-        Ok(value) => Some(value),
++        Ok(_) => None,
+         Err(_) => None,

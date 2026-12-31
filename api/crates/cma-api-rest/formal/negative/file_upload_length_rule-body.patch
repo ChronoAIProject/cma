@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -38,3 +38,3 @@
+     match hint {
+-        Some(length) if length < limit as u64 => Some(length as usize),
++        Some(length) if length <= limit as u64 => Some(length as usize),
+         _ => None,

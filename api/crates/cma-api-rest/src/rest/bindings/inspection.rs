@@ -1,4 +1,5 @@
 use super::*;
+use crate::binding_route_rules::binding_inspection_advice;
 
 #[derive(Serialize, ToSchema)]
 pub struct BindingConversationInspectionView {
@@ -36,38 +37,41 @@ pub struct BindingProfileDriftView {
     responses((status = 200, body = BindingConversationInspectionView),
         (status = 400), (status = 401), (status = 403), (status = 404),
         (status = 409), (status = 503)))]
+// formal: core — Retain the observed inspection and exact reset advice. | binding_route_rules::binding_inspection_advice
 pub(super) async fn get(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, conversation)): Path<(String, String)>,
 ) -> Response {
-    match state
+    let observed = state
         .service
         .inspect_conversation_with_reset_advice(&caller, &id, &conversation, state.reset_enabled)
-        .await
-    {
-        Ok(value) => {
+        .await;
+    match binding_result(observed, StatusCode::OK.as_u16()) {
+        Ok((status, value)) => {
             let view = BindingConversationView::from(value.conversation.clone());
-            Json(BindingConversationInspectionView {
-                binding_id: value.conversation.binding_id,
-                generation: value.conversation.generation,
-                conversation_id: value.transport_conversation_id,
-                incarnation: value.incarnation,
-                agent_id: value.conversation.agent_id.to_string(),
-                state: view.state,
-                agent_status: value.agent_status.map(|status| status.name().into()),
-                reset_advice: BindingResetAdviceView {
-                    eligible: value.reset_refusal.is_none(),
-                    reason: value.reset_refusal,
-                },
-                profile_drift: value.profile_drift.map(|drift| BindingProfileDriftView {
-                    assigned_profile_digest: drift.assigned_profile_digest,
-                    prompt: drift.prompt,
-                    skills: drift.skills,
-                    model: drift.model,
+            let (eligible, reason) = binding_inspection_advice(value.reset_refusal);
+            let status = StatusCode::from_u16(status).expect("checked inspection status");
+            (
+                status,
+                Json(BindingConversationInspectionView {
+                    binding_id: value.conversation.binding_id,
+                    generation: value.conversation.generation,
+                    conversation_id: value.transport_conversation_id,
+                    incarnation: value.incarnation,
+                    agent_id: value.conversation.agent_id.to_string(),
+                    state: view.state,
+                    agent_status: value.agent_status.map(|status| status.name().into()),
+                    reset_advice: BindingResetAdviceView { eligible, reason },
+                    profile_drift: value.profile_drift.map(|drift| BindingProfileDriftView {
+                        assigned_profile_digest: drift.assigned_profile_digest,
+                        prompt: drift.prompt,
+                        skills: drift.skills,
+                        model: drift.model,
+                    }),
                 }),
-            })
-            .into_response()
+            )
+                .into_response()
         }
         Err(value) => error(value),
     }
@@ -85,19 +89,26 @@ pub struct BindingConversationCatalogView {
     path = "/api/v1/cmaeg/bindings/{binding_id}/conversations",
     tag = "provider bindings", params(("binding_id" = String, Path)),
     responses((status = 200, body = BindingConversationCatalogView), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Retain the exact observed conversation catalog or error. | binding_route_rules::binding_result
 pub(super) async fn catalog(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    match state.service.conversation_catalog(&caller, &id).await {
-        Ok(value) => Json(BindingConversationCatalogView {
-            binding_id: value.binding_id,
-            generation: value.generation,
-            revision: value.revision,
-            transport_conversations: value.transport_conversations,
-        })
-        .into_response(),
+    match binding_result(
+        state.service.conversation_catalog(&caller, &id).await,
+        StatusCode::OK.as_u16(),
+    ) {
+        Ok((status, value)) => (
+            StatusCode::from_u16(status).expect("checked catalog status"),
+            Json(BindingConversationCatalogView {
+                binding_id: value.binding_id,
+                generation: value.generation,
+                revision: value.revision,
+                transport_conversations: value.transport_conversations,
+            }),
+        )
+            .into_response(),
         Err(value) => error(value),
     }
 }
@@ -119,13 +130,14 @@ pub struct DesiredProfileDriftView {
 }
 
 #[utoipa::path(post, operation_id = "inspect_binding_desired_profile", path = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/profile-drift", tag = "provider bindings", params(("binding_id" = String, Path), ("conversation_id" = String, Path)), request_body = DesiredProfileRequest, responses((status = 200, body = Option<DesiredProfileDriftView>), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Retain the exact desired-drift outcome and original refusal. | binding_route_rules::binding_result
 pub(super) async fn desired_drift(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, conversation)): Path<(String, String)>,
     Json(request): Json<DesiredProfileRequest>,
 ) -> Response {
-    match state
+    let observed = state
         .service
         .desired_profile_drift(
             &caller,
@@ -134,16 +146,19 @@ pub(super) async fn desired_drift(
             request.profile,
             &request.profile_digest,
         )
-        .await
-    {
-        Ok(value) => Json(value.map(|drift| DesiredProfileDriftView {
-            profile_digest: drift.profile_digest,
-            prompt: drift.prompt,
-            skills: drift.skills,
-            model: drift.model,
-            service_scope: drift.service_scope,
-        }))
-        .into_response(),
+        .await;
+    match binding_result(observed, StatusCode::OK.as_u16()) {
+        Ok((status, value)) => (
+            StatusCode::from_u16(status).expect("checked drift status"),
+            Json(value.map(|drift| DesiredProfileDriftView {
+                profile_digest: drift.profile_digest,
+                prompt: drift.prompt,
+                skills: drift.skills,
+                model: drift.model,
+                service_scope: drift.service_scope,
+            })),
+        )
+            .into_response(),
         Err(value) => error(value),
     }
 }

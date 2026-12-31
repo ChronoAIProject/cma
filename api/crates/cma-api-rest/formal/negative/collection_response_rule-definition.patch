@@ -1,0 +1,7 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -52,2 +52,2 @@
+-    &&& (result == CollectionReply::NotAnOperator <==> reason is NotAnOperator)
+-    &&& (result == CollectionReply::AdmissionPaused <==> reason is AdmissionPaused)
++    &&& (result == CollectionReply::NotAnOperator ==> reason is NotAnOperator)
++    &&& (!(reason is NotAnOperator) ==> (result == CollectionReply::AdmissionPaused <==> reason is AdmissionPaused))

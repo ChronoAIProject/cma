@@ -1,0 +1,5 @@
+--- a/src/money_rules_spec.rs
++++ b/src/money_rules_spec.rs
+@@ -66,1 +66,1 @@
+-        PatchField::Value(value) => result == Some(value),
++        PatchField::Value(_) => result.is_some(),

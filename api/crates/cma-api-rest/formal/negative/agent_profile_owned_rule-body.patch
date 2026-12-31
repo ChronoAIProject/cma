@@ -1,0 +1,5 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -66,1 +66,1 @@
+-    !internal && owner == caller
++    owner == caller

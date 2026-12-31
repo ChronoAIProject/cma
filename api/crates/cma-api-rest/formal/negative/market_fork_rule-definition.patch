@@ -1,0 +1,6 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -37,2 +37,2 @@
+     &&& (result == ForkRevision::Refuse <==> requested == Some(0))
+-    &&& (requested.is_some() && requested.unwrap() > 0 ==> result == ForkRevision::Exact(requested.unwrap()))
++    &&& (requested.is_some() && requested.unwrap() > 0 ==> result is Exact)

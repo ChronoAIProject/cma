@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -134,3 +134,3 @@
+     let stale = match requested {
+-        Some(generation) => generation != current,
++        Some(generation) => generation == current,
+         None => guarded,

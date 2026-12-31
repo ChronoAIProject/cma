@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -71,1 +71,1 @@
+-    &&& (reason == ProtectedFailure::Hidden(ProtectedResourceKind::Sandbox) ==> result == (404,"sandbox-not-found","No sandbox matches this request.","sandbox_not_found"))
++    &&& (reason == ProtectedFailure::Hidden(ProtectedResourceKind::Sandbox) ==> result.3 == "sandbox_not_found")

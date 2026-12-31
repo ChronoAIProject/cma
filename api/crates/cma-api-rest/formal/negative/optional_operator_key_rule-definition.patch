@@ -1,0 +1,7 @@
+--- a/src/operator_rules_spec.rs
++++ b/src/operator_rules_spec.rs
+@@ -54,2 +54,2 @@
+-    result <==> value.is_none() || (1 <= value.unwrap()@.len() <= 128
+-        && forall|i: int| 0 <= i < value.unwrap()@.len() ==> 33 <= #[trigger] value.unwrap()@[i] <= 126)
++    value.is_some() ==> (result <==> (1 <= value.unwrap()@.len() <= 128
++        && forall|i: int| 0 <= i < value.unwrap()@.len() ==> 33 <= #[trigger] value.unwrap()@[i] <= 126))

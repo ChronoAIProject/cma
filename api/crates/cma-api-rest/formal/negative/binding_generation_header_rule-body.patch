@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -13,3 +13,3 @@
+     };
+-    if duplicate || bytes.is_empty() || bytes[0] == b'0' || bytes[0] == b'+' {
++    if bytes.is_empty() || bytes[0] == b'0' || bytes[0] == b'+' {
+         return Err(());

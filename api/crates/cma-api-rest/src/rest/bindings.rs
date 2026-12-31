@@ -1,4 +1,11 @@
 //! External binding management projects the core reservation and lifecycle.
+use crate::binding_route_rules::{
+    binding_advertisement, binding_attach, binding_failure, binding_gateway, binding_remove,
+    binding_replay, binding_result, binding_state, binding_target, conversation_state,
+    BindingConversationAction, BindingFailure, BindingFailureReply, BindingReadiness,
+    BindingRemovalAction, BindingStatus, BindingTargetPlan, ConversationIdSource,
+    ConversationStatus,
+};
 use crate::AuthenticatedCaller;
 use axum::{
     extract::{Path, State},
@@ -204,6 +211,7 @@ async fn no_store(request: axum::extract::Request, next: axum::middleware::Next)
 #[utoipa::path(put, path = "/api/v1/cmaeg/bindings/{binding_id}", tag = "provider bindings",
     params(("binding_id" = String, Path)), request_body = PutBindingRequest,
     responses((status = 200, body = BindingView), (status = 400), (status = 401), (status = 403), (status = 409), (status = 503)))]
+// formal: core — Guard the exact schema and configured gateway before the checked target dispatch. | binding_route_rules::binding_advertisement
 async fn put_binding(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -219,90 +227,108 @@ async fn put_binding(
         Err(_) => return error(BindingError::InvalidRequest("invalid agent key".into())),
     };
     let endpoint = url::Url::parse(&body.tools.native_mcp_url);
-    let slug = &body.tools.nyxid_service_slug;
-    let valid_slug_byte = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_');
-    if body.schema_version != 1
-        || !(1..=32).contains(&slug.len())
-        || !slug.bytes().all(valid_slug_byte)
-        || !endpoint.as_ref().is_ok_and(|url| {
-            matches!(url.scheme(), "https" | "http")
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.fragment().is_none()
-        })
-    {
+    let parsed = endpoint.as_ref().ok().map(|url| {
+        (
+            url.scheme(),
+            url.username().len(),
+            url.password().is_some(),
+            url.fragment().is_some(),
+        )
+    });
+    if !binding_advertisement(
+        body.schema_version,
+        body.tools.nyxid_service_slug.as_bytes(),
+        parsed,
+    ) {
         return error(BindingError::InvalidRequest(
             "invalid binding schema or tools advertisement".into(),
         ));
     }
-    if state.native_endpoint.as_ref().is_some_and(|expected| {
-        expected != &body.tools.native_mcp_url
-            && !state
-                .native_advertisement_aliases
-                .contains(&body.tools.native_mcp_url)
-    }) {
+    let aliases: Vec<_> = state
+        .native_advertisement_aliases
+        .iter()
+        .map(String::as_str)
+        .collect();
+    if !binding_gateway(
+        state.native_endpoint.as_deref(),
+        &body.tools.native_mcp_url,
+        &aliases,
+    ) {
         return error(BindingError::InvalidRequest(
             "tools advertisement differs from the configured gateway".into(),
         ));
     }
-    let result = if let BindingTarget::ExistingAgent { agent_id } = body.target {
-        state
-            .service
-            .put_existing_agent(
-                &caller,
-                &id,
-                body.profile,
-                &body.profile_digest,
-                &credential,
-                layer2_core::AgentId(agent_id),
-            )
-            .await
-    } else {
-        state
-            .service
-            .put_with_tool_endpoint(
-                &caller,
-                &id,
-                body.profile,
-                &body.profile_digest,
-                &credential,
-                state.native_endpoint,
-            )
-            .await
+    let existing = match body.target {
+        BindingTarget::ExistingAgent { agent_id } => Some(layer2_core::AgentId(agent_id)),
+        BindingTarget::Profile {} => None,
     };
-    match result {
-        Ok(value) => Json(BindingView::from(value)).into_response(),
+    let result = match binding_target(existing, state.native_endpoint) {
+        BindingTargetPlan::Existing(agent) => {
+            state
+                .service
+                .put_existing_agent(
+                    &caller,
+                    &id,
+                    body.profile,
+                    &body.profile_digest,
+                    &credential,
+                    agent,
+                )
+                .await
+        }
+        BindingTargetPlan::Profile(endpoint) => {
+            state
+                .service
+                .put_with_tool_endpoint(
+                    &caller,
+                    &id,
+                    body.profile,
+                    &body.profile_digest,
+                    &credential,
+                    endpoint,
+                )
+                .await
+        }
+    };
+    binding_response(result)
+}
+
+// formal: core — Retain the checked service result and map its exact HTTP outcome. | binding_route_rules::binding_result
+fn binding_response(observed: Result<ProviderBinding, BindingError>) -> Response {
+    match binding_result(observed, StatusCode::OK.as_u16()) {
+        Ok((status, value)) => (
+            StatusCode::from_u16(status).expect("checked binding reply status"),
+            Json(BindingView::from(value)),
+        )
+            .into_response(),
         Err(value) => error(value),
     }
 }
 
 #[utoipa::path(get, path = "/api/v1/cmaeg/bindings/{binding_id}", tag = "provider bindings",
     params(("binding_id" = String, Path)), responses((status = 200, body = BindingView), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Retain the exact service read outcome. | binding_route_rules::binding_result
 async fn get_binding(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    match state.service.read(&caller, &id).await {
-        Ok(value) => Json(BindingView::from(value)).into_response(),
-        Err(value) => error(value),
-    }
+    binding_response(state.service.read(&caller, &id).await)
 }
 #[utoipa::path(delete, path = "/api/v1/cmaeg/bindings/{binding_id}", tag = "provider bindings",
     params(("binding_id" = String, Path)), responses((status = 204), (status = 401), (status = 403), (status = 409), (status = 503)))]
+// formal: core — Retain the exact retirement result and no-content reply. | binding_route_rules::binding_result
 async fn delete_binding(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Response {
-    match state.service.retire(&caller, &id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(value) => error(value),
-    }
+    retirement_response(state.service.retire(&caller, &id).await)
 }
 #[utoipa::path(put, path = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}", tag = "provider bindings",
     params(("binding_id" = String, Path), ("conversation_id" = String, Path), ("x-cma-binding-generation" = Option<u64>, Header)),
     responses((status = 201, body = BindingConversationView), (status = 200, body = BindingConversationView), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Apply the exact source-user generation and readiness decision before attaching. | binding_route_rules::binding_attach
 async fn put_conversation(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -313,24 +339,33 @@ async fn put_conversation(
         Ok(value) => value,
         Err(value) => return error(value),
     };
-    match state.service.read(&caller, &id).await {
-        Ok(binding)
-            if binding.existing_agent.is_none()
-                && binding.profile.session_affinity == SessionAffinity::SourceUser =>
-        {
-            match (&binding.state, binding.require_generation(generation)) {
-                (BindingState::Ready, Ok(())) => {}
-                (BindingState::Provisioning, _) | (_, Err(_)) => {
-                    return error(BindingError::Conflict)
-                }
-                _ => return error(BindingError::ResourcesUnavailable),
-            }
-            if !valid_conversation(&conversation) {
-                return error(BindingError::InvalidRequest(
-                    "invalid conversation identifier".into(),
-                ));
-            }
-            // Actor affinity can only resolve after an authenticated event arrives.
+    let binding = match state.service.read(&caller, &id).await {
+        Ok(binding) => binding,
+        Err(value) => return error(value),
+    };
+    let readiness = match binding.state {
+        BindingState::Provisioning => BindingReadiness::Provisioning,
+        BindingState::Ready => BindingReadiness::Ready,
+        BindingState::Retired | BindingState::Failed { .. } => BindingReadiness::Unavailable,
+    };
+    match binding_attach(
+        binding.existing_agent.is_some(),
+        binding.profile.session_affinity == SessionAffinity::SourceUser,
+        readiness,
+        binding.generation,
+        generation,
+        binding.generation_guard.is_some(),
+        conversation.as_bytes(),
+    ) {
+        BindingConversationAction::Domain => {}
+        BindingConversationAction::Conflict => return error(BindingError::Conflict),
+        BindingConversationAction::Unavailable => return error(BindingError::ResourcesUnavailable),
+        BindingConversationAction::InvalidIdentifier => {
+            return error(BindingError::InvalidRequest(
+                "invalid conversation identifier".into(),
+            ))
+        }
+        BindingConversationAction::Transport => {
             // A transport conversation is acknowledged without reserving an Agent.
             return Json(BindingConversationView {
                 conversation_id: conversation,
@@ -339,8 +374,6 @@ async fn put_conversation(
             })
             .into_response();
         }
-        Ok(_) => {}
-        Err(value) => return error(value),
     }
     match state
         .service
@@ -349,15 +382,12 @@ async fn put_conversation(
     {
         Ok((value, created)) => {
             let mut view = BindingConversationView::from(value);
-            if view.conversation_id.starts_with("inc_") {
+            let (status, id_source) = binding_replay(created, view.conversation_id.as_bytes());
+            if id_source == ConversationIdSource::Requested {
                 view.conversation_id = conversation;
             }
             (
-                if created {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                },
+                StatusCode::from_u16(status).expect("checked binding reply status"),
                 Json(view),
             )
                 .into_response()
@@ -368,65 +398,63 @@ async fn put_conversation(
 #[utoipa::path(delete, path = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}", tag = "provider bindings",
     params(("binding_id" = String, Path), ("conversation_id" = String, Path)),
     responses((status = 204), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Retire only domain-owned conversations and preserve transport-only acknowledgements. | binding_route_rules::binding_remove
 async fn delete_conversation(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, conversation)): Path<(String, String)>,
 ) -> Response {
-    match state.service.read_for_retirement(&caller, &id).await {
-        Ok(binding)
-            if binding.existing_agent.is_none()
-                && binding.profile.session_affinity
-                    == layer2_core::sandbox::binding::SessionAffinity::SourceUser =>
-        {
-            if !valid_conversation(&conversation) {
-                return error(BindingError::InvalidRequest(
-                    "invalid conversation identifier".into(),
-                ));
-            }
-            // A transport chat can contain several users, and a user can use
-            // several chats. Removing that transport association cannot retire
-            // provider-owned user sessions. Binding retirement cleans them up.
-            return StatusCode::NO_CONTENT.into_response();
-        }
-        Ok(_) => {}
+    let binding = match state.service.read_for_retirement(&caller, &id).await {
+        Ok(binding) => binding,
         Err(value) => return error(value),
+    };
+    match binding_remove(
+        binding.existing_agent.is_some(),
+        binding.profile.session_affinity == SessionAffinity::SourceUser,
+        conversation.as_bytes(),
+    ) {
+        BindingRemovalAction::Domain => retirement_response(
+            state
+                .service
+                .retire_conversation(&caller, &id, &conversation)
+                .await,
+        ),
+        BindingRemovalAction::Transport => StatusCode::NO_CONTENT.into_response(),
+        BindingRemovalAction::InvalidIdentifier => error(BindingError::InvalidRequest(
+            "invalid conversation identifier".into(),
+        )),
     }
-    match state
-        .service
-        .retire_conversation(&caller, &id, &conversation)
-        .await
-    {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+}
+
+// formal: core — Preserve the domain refusal or the exact no-content response. | binding_route_rules::binding_result
+fn retirement_response(observed: Result<(), BindingError>) -> Response {
+    match binding_result(observed, StatusCode::NO_CONTENT.as_u16()) {
+        Ok((status, ())) => StatusCode::from_u16(status)
+            .expect("checked binding reply status")
+            .into_response(),
         Err(value) => error(value),
     }
 }
 
-fn valid_conversation(value: &str) -> bool {
-    (8..=128).contains(&value.len())
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 impl From<ProviderBinding> for BindingView {
+    // formal: core — Preserve the exact observed binding status and failure reason. | binding_route_rules::binding_state
     fn from(value: ProviderBinding) -> Self {
-        let (state, reason) = match value.state {
-            BindingState::Provisioning => ("provisioning", None),
-            BindingState::Ready => ("ready", None),
-            BindingState::Retired => ("retired", None),
-            BindingState::Failed { reason } => ("failed", Some(reason)),
-        };
+        let (state, reason) = binding_state(match value.state {
+            BindingState::Provisioning => BindingStatus::Provisioning,
+            BindingState::Ready => BindingStatus::Ready,
+            BindingState::Retired => BindingStatus::Retired,
+            BindingState::Failed { reason } => BindingStatus::Failed(reason),
+        });
         Self {
             queue_lifetime_seconds: value.profile.effective_queue_lifetime_seconds(),
             binding_id: value.binding_id,
-            target: value
-                .existing_agent
-                .map_or(BindingTarget::Profile {}, |agent| {
-                    BindingTarget::ExistingAgent {
-                        agent_id: agent.agent_id.to_string(),
-                    }
-                }),
+            target: match binding_target(
+                value.existing_agent.map(|agent| agent.agent_id.to_string()),
+                None::<()>,
+            ) {
+                BindingTargetPlan::Existing(agent_id) => BindingTarget::ExistingAgent { agent_id },
+                BindingTargetPlan::Profile(_) => BindingTarget::Profile {},
+            },
             owner: value.owner.to_string(),
             profile_digest: value.profile_digest,
             sandbox_id: value.sandbox_id.to_string(),
@@ -450,14 +478,15 @@ impl From<ProviderBinding> for BindingView {
     }
 }
 impl From<BindingConversation> for BindingConversationView {
+    // formal: core — Translate the exact observed conversation state. | binding_route_rules::conversation_state
     fn from(value: BindingConversation) -> Self {
-        let state = match value.state {
-            BindingConversationState::Provisioning => "provisioning",
-            BindingConversationState::Ready => "ready",
-            BindingConversationState::Failed => "failed",
-            BindingConversationState::Retiring => "retiring",
-            BindingConversationState::Retired => "retired",
-        };
+        let state = conversation_state(match value.state {
+            BindingConversationState::Provisioning => ConversationStatus::Provisioning,
+            BindingConversationState::Ready => ConversationStatus::Ready,
+            BindingConversationState::Failed => ConversationStatus::Failed,
+            BindingConversationState::Retiring => ConversationStatus::Retiring,
+            BindingConversationState::Retired => ConversationStatus::Retired,
+        });
         Self {
             conversation_id: value.conversation_id,
             agent_id: Some(value.agent_id.to_string()),
@@ -465,35 +494,34 @@ impl From<BindingConversation> for BindingConversationView {
         }
     }
 }
+// formal: core — Preserve the exact checked refusal and suppress only unavailable internal details. | binding_route_rules::binding_failure
 fn error(error: BindingError) -> Response {
-    let (status, code) = match &error {
-        BindingError::ResetRefused(code) => (StatusCode::CONFLICT, *code),
-        BindingError::AdmissionPaused => return super::admission_problem::paused(),
-        BindingError::GlobalCapacityReached => return super::admission_problem::home_capacity(),
-        BindingError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
-        BindingError::NotFound => (StatusCode::NOT_FOUND, "binding_not_found"),
-        BindingError::InvalidRequest(_) => (StatusCode::BAD_REQUEST, "invalid_binding"),
-        BindingError::Conflict => (StatusCode::CONFLICT, "binding_not_ready"),
-        BindingError::SkillVersionUpdateUnsupported { .. } => (
-            StatusCode::CONFLICT,
-            "binding_skill_version_update_unsupported",
-        ),
-        BindingError::ReconfigurationUnsupported => {
-            (StatusCode::CONFLICT, "binding_reconfiguration_unsupported")
-        }
-        BindingError::ResourcesUnavailable => {
-            (StatusCode::CONFLICT, "binding_resources_unavailable")
-        }
-        BindingError::Unavailable(_) | BindingError::Corrupt(_) => {
-            (StatusCode::SERVICE_UNAVAILABLE, "binding_unavailable")
-        }
+    let reason = match &error {
+        BindingError::ResetRefused(code) => BindingFailure::Reset(*code),
+        BindingError::AdmissionPaused => BindingFailure::AdmissionPaused,
+        BindingError::GlobalCapacityReached => BindingFailure::GlobalCapacity,
+        BindingError::Forbidden => BindingFailure::Forbidden,
+        BindingError::NotFound => BindingFailure::NotFound,
+        BindingError::InvalidRequest(_) => BindingFailure::Invalid,
+        BindingError::Conflict => BindingFailure::Conflict,
+        BindingError::SkillVersionUpdateUnsupported { .. } => BindingFailure::SkillVersion,
+        BindingError::ReconfigurationUnsupported => BindingFailure::Reconfigure,
+        BindingError::ResourcesUnavailable => BindingFailure::ResourcesUnavailable,
+        BindingError::Unavailable(_) | BindingError::Corrupt(_) => BindingFailure::Unavailable,
     };
-    let detail = if status == StatusCode::SERVICE_UNAVAILABLE {
-        "Binding service is unavailable.".into()
-    } else {
-        error.to_string()
-    };
-    super::problem_response(status, super::problem_document(status, code, &detail, code))
+    match binding_failure(reason) {
+        BindingFailureReply::Pause => super::admission_problem::paused(),
+        BindingFailureReply::Capacity => super::admission_problem::home_capacity(),
+        BindingFailureReply::Problem(status, code, hidden) => {
+            let status = StatusCode::from_u16(status).expect("checked binding reply status");
+            let detail = if hidden {
+                "Binding service is unavailable.".into()
+            } else {
+                error.to_string()
+            };
+            super::problem_response(status, super::problem_document(status, code, &detail, code))
+        }
+    }
 }
 
 #[cfg(test)]

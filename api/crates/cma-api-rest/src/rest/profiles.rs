@@ -2,10 +2,14 @@
 
 use std::{future::Future, sync::Arc};
 
+use crate::agent_profile_rules::{
+    agent_profile_revision, profile_generated_id, profile_lookup, profile_manage,
+    ProfileLookupError,
+};
 use axum::{response::IntoResponse, response::Response, Router};
 use layer2_core::profiles::{
     AgentProfileStore, MarketplaceStore, ProfileCapacityBounds, ProfilePageRequest,
-    SandboxProfileStore, WorkspaceProfileStore,
+    ProfileStoreError, SandboxProfileStore, WorkspaceProfileStore,
 };
 use layer2_core::{Caller, Capability, OperationStore, PlatformSettingsService};
 
@@ -59,21 +63,21 @@ impl ProfilesState {
     }
 }
 
+// formal: core — Apply the actual ManageOwnProfiles observation before an operation claim. | agent_profile_rules::profile_manage
 pub(super) fn require_manage(caller: &Caller) -> Result<(), ProfileProblem> {
-    caller
-        .require(Capability::ManageOwnProfiles)
-        .map_err(|_| ProfileProblem::Forbidden)
+    if profile_manage(caller.require(Capability::ManageOwnProfiles)) {
+        Ok(())
+    } else {
+        Err(ProfileProblem::Forbidden)
+    }
 }
 
+// formal: core — Match the exact generated profile identifier bytes. | agent_profile_rules::profile_generated_id
 pub(super) fn generated_id_is_valid(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|suffix| {
-        suffix.len() == 32
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+    profile_generated_id(value.as_bytes(), prefix.as_bytes())
 }
 
+// formal: core — Require either of the original capabilities for a revision read. | request_rules::profile_reader_allowed
 pub(super) fn require_revision_read(caller: &Caller) -> Result<(), ProfileProblem> {
     if crate::profile_reader_allowed(
         caller.authorization.allows(Capability::ManageOwnProfiles),
@@ -85,21 +89,35 @@ pub(super) fn require_revision_read(caller: &Caller) -> Result<(), ProfileProble
     }
 }
 
+// formal: core — Bind the exact owner, reader and internal flag to the revision visibility rule. | agent_profile_rules::agent_profile_revision
 pub(super) fn revision_visible(
     caller: &Caller,
     owner: &layer2_core::SubjectId,
     visibility: layer2_core::profiles::ProfileVisibility,
     retired: bool,
+    internal: bool,
 ) -> bool {
-    crate::revision_reader_allowed(
+    agent_profile_revision(
         owner.as_str(),
         caller.subject.as_str(),
         caller.authorization.allows(Capability::UseOwnSandboxes),
         visibility == layer2_core::profiles::ProfileVisibility::Public,
         retired,
+        internal,
     )
 }
 
+// formal: core — Translate the checked value, absence or store error into the existing HTTP outcome. | agent_profile_rules::profile_lookup
+pub(super) fn lookup_profile<T>(
+    observed: Result<Option<T>, ProfileStoreError>,
+) -> Result<T, ProfileProblem> {
+    profile_lookup(observed).map_err(|error| match error {
+        ProfileLookupError::Missing => ProfileProblem::NotFound,
+        ProfileLookupError::Store(error) => ProfileProblem::from_store(error, "content"),
+    })
+}
+
+// formal: core — Preserve the exact query cursor and checked page limit. | request_rules::profile_page_limit
 pub(super) fn profile_page(query: ProfilePageQuery) -> Result<ProfilePageRequest, ProfileProblem> {
     let limit = crate::profile_page_limit(query.limit, false).ok_or(ProfileProblem::InvalidPage)?;
     Ok(ProfilePageRequest {
@@ -108,68 +126,76 @@ pub(super) fn profile_page(query: ProfilePageQuery) -> Result<ProfilePageRequest
     })
 }
 
-pub(super) async fn execute_command<T, F, Fut>(
-    state: &ProfilesState,
-    caller: &Caller,
+// formal: core — Admit management before the existing durable command or its retained receipt. | agent_profile_rules::profile_manage
+pub(super) fn execute_command<'a, T, F, Fut>(
+    state: &'a ProfilesState,
+    caller: &'a Caller,
     key: IdempotencyKey,
     operation: String,
     body: Result<IdempotentBody<T>, BodyProblem>,
     execute: F,
-) -> Response
+) -> impl Future<Output = Response> + 'a
 where
-    T: serde::de::DeserializeOwned,
-    F: FnOnce(T) -> Fut,
-    Fut: Future<Output = Result<Response, ProfileProblem>>,
+    T: serde::de::DeserializeOwned + 'a,
+    F: FnOnce(T) -> Fut + 'a,
+    Fut: Future<Output = Result<Response, ProfileProblem>> + 'a,
 {
-    if let Err(problem) = require_manage(caller) {
-        return problem.into_response();
+    let authority = require_manage(caller);
+    async move {
+        if let Err(problem) = authority {
+            return problem.into_response();
+        }
+        let (guard, body, _) = match idempotency::required_command(
+            key,
+            Arc::clone(&state.operations),
+            caller,
+            operation,
+            body,
+        )
+        .await
+        {
+            Ok(parts) => parts,
+            Err(response) => return response,
+        };
+        let result: Result<Response, Response> = match body {
+            Ok(body) => execute(body).await.map_err(IntoResponse::into_response),
+            Err(error) => Err(error.into_response()),
+        };
+        guard.finish(result).await
     }
-    let (guard, body, _) = match idempotency::required_command(
-        key,
-        Arc::clone(&state.operations),
-        caller,
-        operation,
-        body,
-    )
-    .await
-    {
-        Ok(parts) => parts,
-        Err(response) => return response,
-    };
-    let result: Result<Response, Response> = match body {
-        Ok(body) => execute(body).await.map_err(IntoResponse::into_response),
-        Err(error) => Err(error.into_response()),
-    };
-    guard.finish(result).await
 }
 
-pub(super) async fn execute_empty_command<F, Fut>(
-    state: &ProfilesState,
-    caller: &Caller,
+// formal: core — Admit management before the existing durable empty command. | agent_profile_rules::profile_manage
+pub(super) fn execute_empty_command<'a, F, Fut>(
+    state: &'a ProfilesState,
+    caller: &'a Caller,
     key: IdempotencyKey,
     operation: String,
     execute: F,
-) -> Response
+) -> impl Future<Output = Response> + 'a
 where
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<Response, ProfileProblem>>,
+    F: FnOnce() -> Fut + 'a,
+    Fut: Future<Output = Result<Response, ProfileProblem>> + 'a,
 {
-    if let Err(problem) = require_manage(caller) {
-        return problem.into_response();
+    let authority = require_manage(caller);
+    async move {
+        if let Err(problem) = authority {
+            return problem.into_response();
+        }
+        let guard = match idempotency::required_empty_command(
+            key,
+            Arc::clone(&state.operations),
+            caller,
+            operation,
+        )
+        .await
+        {
+            Ok(guard) => guard,
+            Err(response) => return response,
+        };
+        let result = execute().await.map_err(IntoResponse::into_response);
+        guard.finish(result).await
     }
-    let guard = match idempotency::required_empty_command(
-        key,
-        Arc::clone(&state.operations),
-        caller,
-        operation,
-    )
-    .await
-    {
-        Ok(guard) => guard,
-        Err(response) => return response,
-    };
-    let result = execute().await.map_err(IntoResponse::into_response);
-    guard.finish(result).await
 }
 
 /// Compose all three own-profile surfaces and the authenticated marketplace.

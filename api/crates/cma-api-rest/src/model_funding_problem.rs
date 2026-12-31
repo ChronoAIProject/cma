@@ -1,56 +1,25 @@
+use crate::refusal_rules::{funding_refusal, FundingRefusal};
 use axum::http::StatusCode;
 use layer2_core::sandbox::model_credit::FundingError;
 
+// formal: core — Project the exact funding refusal tag and convert its proved status to the HTTP type. | refusal_rules::funding_refusal
 pub fn projection(reason: FundingError) -> (StatusCode, &'static str, &'static str, &'static str) {
-    match reason {
-        FundingError::Unsupported => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "model-funding-unsupported",
-            "Guaranteed model funding is not supported for this route. Keep the original request key and check its status before submitting again.",
-            "model_funding_unsupported",
-        ),
-        FundingError::Insufficient => (
-            StatusCode::PAYMENT_REQUIRED,
-            "model-funding-insufficient",
-            "Model funding is insufficient for this turn. Contact the person who manages model funding. Keep the original request key and check its status before submitting again.",
-            "model_funding_insufficient",
-        ),
-        FundingError::Unavailable => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "model-funding-unavailable",
-            "Model funding could not be verified. Check the original request status with the same key; do not submit a replacement request.",
-            "model_funding_unavailable",
-        ),
-        FundingError::Expired => (
-            StatusCode::CONFLICT,
-            "model-funding-expired",
-            "The model funding reservation has expired. Check the original request status before requesting funding again.",
-            "model_funding_expired",
-        ),
-        FundingError::BindingChanged => (
-            StatusCode::CONFLICT,
-            "model-funding-binding-changed",
-            "Model funding no longer matches the current selection. Check the original request status and review the selection before requesting funding again.",
-            "model_funding_binding_changed",
-        ),
-        FundingError::CheckpointChanged => (
-            StatusCode::CONFLICT,
-            "model-funding-checkpoint-conflict",
-            "The model funding checkpoint changed. Read the original request status before taking further action.",
-            "model_funding_checkpoint_conflict",
-        ),
-        // Absence alone proves neither admission refusal nor settlement finality.
-        FundingError::NoReservation | FundingError::ReconciliationRequired => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "model-funding-reconciliation-required",
-            "The original model request requires reconciliation. Check its status with the same key; do not submit a replacement request.",
-            "model_funding_reconciliation_required",
-        ),
-        FundingError::Forbidden => (
-            StatusCode::FORBIDDEN,
-            "sandbox-use-forbidden",
-            "This operation requires authority to use the caller's sandboxes.",
-            "forbidden",
-        ),
-    }
+    let reason = match reason {
+        FundingError::Unsupported => FundingRefusal::Unsupported,
+        FundingError::Insufficient => FundingRefusal::Insufficient,
+        FundingError::Unavailable => FundingRefusal::Unavailable,
+        FundingError::Expired => FundingRefusal::Expired,
+        FundingError::BindingChanged => FundingRefusal::BindingChanged,
+        FundingError::CheckpointChanged => FundingRefusal::CheckpointChanged,
+        FundingError::NoReservation => FundingRefusal::NoReservation,
+        FundingError::ReconciliationRequired => FundingRefusal::ReconciliationRequired,
+        FundingError::Forbidden => FundingRefusal::Forbidden,
+    };
+    let (status, slug, detail, code) = funding_refusal(reason);
+    (
+        StatusCode::from_u16(status).expect("reviewed model funding status"),
+        slug,
+        detail,
+        code,
+    )
 }

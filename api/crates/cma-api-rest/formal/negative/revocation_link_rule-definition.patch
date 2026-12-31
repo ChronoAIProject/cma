@@ -1,0 +1,6 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -36,2 +36,1 @@
+-    result <==> operation.len() == 64
+-        && forall|i: int| 0 <= i < operation.len() ==> revocation_hex_byte(#[trigger] operation[i])
++    operation.len() == 64 ==> (result <==> forall|i: int| 0 <= i < operation.len() ==> revocation_hex_byte(#[trigger] operation[i]))

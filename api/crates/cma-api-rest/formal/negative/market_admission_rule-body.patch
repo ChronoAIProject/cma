@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -18,3 +18,3 @@
+     match observed {
+-        Ok(true) => MarketAdmission::Allowed,
++        Ok(true) => MarketAdmission::Disabled,
+         Ok(false) => MarketAdmission::Disabled,

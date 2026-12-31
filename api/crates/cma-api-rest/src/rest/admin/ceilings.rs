@@ -1,9 +1,13 @@
 //! Independent capacity configuration and bounded operator observations.
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{
+    admin_money_failure_rules::AdmissionSurface,
+    admin_permission_rules::{operator_observation_source, OperatorObservationSource},
+    money_rules::{spend_admission, SpendAdmissionError},
+    AuthenticatedCaller,
+};
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::StatusCode,
     response::{IntoResponse, Response},
     routing::put,
     Json, Router,
@@ -142,16 +146,17 @@ pub(super) struct CeilingsReadView {
     ceilings_history: Vec<CeilingsChangeView>,
 }
 
+// formal: core — Read the exact configured ceilings source or preserve its explicit unavailable observation. | admin_permission_rules::operator_observation_source
 pub(super) async fn read_view(
     state: &AdminState,
     caller: &layer2_core::Caller,
 ) -> Result<CeilingsReadView, CoreError> {
-    let (read, writes) = match state.admission_ceilings.as_ref() {
-        Some(service) => (
+    let (read, writes) = match operator_observation_source(state.admission_ceilings.as_ref()) {
+        OperatorObservationSource::Available(service) => (
             service.read_with_history(caller).await?,
             service.writes_enabled(),
         ),
-        None => (
+        OperatorObservationSource::Unavailable => (
             AdmissionCeilingsRead {
                 counts: AdmissionCapacityCounts {
                     pending_homes: PendingHomesObservation::Unavailable,
@@ -188,20 +193,28 @@ struct ReplaceCeilingsRequest {
     request_body = ReplaceCeilingsRequest, responses((status = 200, body = CeilingsStateView),
     (status = 403, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 422, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the checked authority/service/body refusal precedence before submitting the original operator command. | money_rules::spend_admission
 async fn replace(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ReplaceCeilingsRequest>, JsonRejection>,
 ) -> Result<Json<CeilingsStateView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service = state
-        .admission_ceilings
-        .as_ref()
-        .ok_or(CoreError::RuntimeUnavailable(
-            "admission ceilings unavailable".into(),
-        ))?;
-    let Json(body) =
-        body.map_err(|_| CoreError::InvalidRequest("invalid ceilings request".into()))?;
+    let (service, Json(body)) = match spend_admission(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_ceilings.as_ref(),
+        body,
+    ) {
+        Ok(inputs) => inputs,
+        Err(SpendAdmissionError::Authority(error)) => return Err(error.into()),
+        Err(SpendAdmissionError::Unavailable) => {
+            return Err(
+                CoreError::RuntimeUnavailable("admission ceilings unavailable".into()).into(),
+            )
+        }
+        Err(SpendAdmissionError::InvalidBody) => {
+            return Err(CoreError::InvalidRequest("invalid ceilings request".into()).into())
+        }
+    };
     let value = service
         .replace(
             &caller,
@@ -223,22 +236,9 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked ceilings failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return super::NotAnOperator.into_response(),
-            CoreError::AdmissionCeilingsWritesUnavailable => (StatusCode::SERVICE_UNAVAILABLE,
-                "admission-ceilings-writes-unavailable", "Saving admission ceilings is not available yet.", "admission_ceilings_writes_unavailable"),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-admission-ceilings",
-                "Supply valid ceilings, a bounded reason and the expected ceilings revision.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "admission-ceilings-conflict",
-                "Admission ceilings changed. Read the current state before issuing a new command.", "admission_ceilings_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "admission-ceilings-unavailable",
-                "Admission ceilings could not be read or changed. Read the current state before retrying an uncertain command.", "admission_ceilings_unavailable"),
-        };
-        crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        )
+        super::admission_problem(AdmissionSurface::Ceilings, self.0)
     }
 }
 

@@ -4,21 +4,45 @@
 
 mod activity_request;
 #[doc(hidden)]
+pub mod admin_access_rules;
+#[doc(hidden)]
+pub mod admin_money_failure_rules;
+#[doc(hidden)]
+pub mod admin_permission_rules;
+#[doc(hidden)]
 pub mod agent_access_approval;
 #[doc(hidden)]
 pub mod agent_admission_rules;
 #[doc(hidden)]
 pub mod agent_artifact_rules;
 #[doc(hidden)]
+pub mod agent_file_rules;
+#[doc(hidden)]
+pub mod agent_profile_rules;
+#[doc(hidden)]
 pub mod agent_share_link_rules;
 #[doc(hidden)]
 pub mod attachment_upload_rules;
 #[doc(hidden)]
+pub mod audit_filter_rules;
+#[doc(hidden)]
+pub mod binding_route_rules;
+#[doc(hidden)]
 pub mod browser_diagnostics_rules;
+#[doc(hidden)]
+pub mod marketplace_profile_rules;
+#[doc(hidden)]
+pub mod sandbox_profile_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;
+#[doc(hidden)]
+pub mod deletion_rules;
+#[doc(hidden)]
+pub mod document_read_rules;
 mod entity_tag;
+#[doc(hidden)]
+pub mod export_package_rules;
 #[doc(hidden)]
 pub mod guild_permission_rules;
 mod http_problem;
@@ -30,6 +54,11 @@ pub mod idempotency_guard;
 pub mod image_manager_retirement_rules;
 #[doc(hidden)]
 pub mod model_lineage;
+mod money_codec;
+#[doc(hidden)]
+pub mod money_rules;
+#[doc(hidden)]
+pub mod operator_rules;
 #[doc(hidden)]
 pub mod openapi_cache_rules;
 #[doc(hidden)]
@@ -41,6 +70,12 @@ pub mod identity_custody;
 mod request_rules;
 #[doc(hidden)]
 pub mod reservation;
+#[doc(hidden)]
+pub mod release_rules;
+#[doc(hidden)]
+pub mod revocation_read_rules;
+#[doc(hidden)]
+pub mod refusal_rules;
 #[doc(hidden)]
 pub mod runtime_update;
 #[doc(hidden)]

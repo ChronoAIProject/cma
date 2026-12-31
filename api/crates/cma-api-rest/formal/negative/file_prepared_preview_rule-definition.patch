@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -25,2 +25,2 @@
+-    result <==> (method@ == "GET"@ || method@ == "HEAD"@)
++    result ==> (method@ == "GET"@ || method@ == "HEAD"@)
+         && path.is_some() && path.unwrap()@ == "/api/v1/agents/{id}/files/content"@

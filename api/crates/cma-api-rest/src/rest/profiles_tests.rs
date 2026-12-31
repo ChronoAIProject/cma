@@ -1349,3 +1349,316 @@ async fn marketplace_policy_and_path_vocabulary_fail_closed() {
         assert_eq!(problem["code"], "profile_not_found");
     }
 }
+
+#[tokio::test]
+async fn agent_profile_refusals_and_omitted_metadata_preserve_order() {
+    let router = fixture(true);
+    let profile = create_agent(&router, "owner", "profile-plan-create", "Original").await;
+    let id = profile["id"].as_str().unwrap();
+    let base = format!("/api/v1/agent-profiles/{id}");
+
+    let unauthorized_page = json_response(
+        &router,
+        request(
+            Method::GET,
+            "/api/v1/agent-profiles?limit=invalid",
+            None,
+            Some(("owner", false)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(unauthorized_page.0, StatusCode::FORBIDDEN);
+    assert_eq!(unauthorized_page.1["code"], "forbidden");
+
+    let foreign_revisions = json_response(
+        &router,
+        request(
+            Method::GET,
+            &format!("{base}/revisions?limit=invalid"),
+            None,
+            Some(("other", true)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(foreign_revisions.0, StatusCode::NOT_FOUND);
+    assert_eq!(foreign_revisions.1["code"], "profile_not_found");
+
+    let malformed_page = json_response(
+        &router,
+        request(
+            Method::GET,
+            &format!("{base}/revisions?limit=invalid"),
+            None,
+            Some(("owner", true)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(malformed_page.0, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed_page.1["code"], "invalid_profile_page");
+
+    let content = agent_body("ignored")["content"].clone();
+    let (status, updated) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": 1, "description": "Changed", "content": content.clone()})),
+        "owner",
+        "profile-plan-update",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["draft_version"], 2);
+    assert_eq!(updated["name"], "Original");
+    assert_eq!(updated["description"], "Changed");
+
+    let (status, updated) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": 2, "name": "Renamed", "content": content.clone()})),
+        "owner",
+        "profile-plan-rename",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["draft_version"], 3);
+    assert_eq!(updated["name"], "Renamed");
+    assert_eq!(updated["description"], "Changed");
+
+    let (status, refused) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": u64::MAX, "content": content})),
+        "owner",
+        "profile-plan-overflow",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "profile_version_conflict");
+    let (status, retained) = json_response(
+        &router,
+        request(Method::GET, &base, None, Some(("owner", true)), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retained["draft_version"], 3);
+    assert_eq!(retained["name"], "Renamed");
+    assert_eq!(retained["description"], "Changed");
+}
+
+#[tokio::test]
+async fn workspace_profile_refusals_and_draft_changes_keep_original_references() {
+    let router = fixture(true);
+    let agent = create_agent(&router, "owner", "workspace-plan-agent", "Referenced").await;
+    let agent_id = agent["id"].as_str().unwrap();
+    publish_agent(
+        &router,
+        "owner",
+        agent_id,
+        1,
+        "workspace-plan-publish-agent",
+    )
+    .await;
+    let body = workspace_body("workspace-plan", agent_id, 1);
+    let (status, workspace) = mutate(
+        &router,
+        Method::POST,
+        "/api/v1/workspace-profiles",
+        Some(body.clone()),
+        "owner",
+        "workspace-plan-create",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let base = format!(
+        "/api/v1/workspace-profiles/{}",
+        workspace["id"].as_str().unwrap()
+    );
+    let (status, problem) = json_response(
+        &router,
+        request(
+            Method::GET,
+            "/api/v1/workspace-profiles?limit=invalid",
+            None,
+            Some(("owner", false)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "forbidden");
+    let (status, problem) = json_response(
+        &router,
+        request(
+            Method::GET,
+            &format!("{base}/revisions?limit=invalid"),
+            None,
+            Some(("other", true)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "profile_not_found");
+    let (status, updated) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": 1, "description": "Edited", "content": body["content"]})),
+        "owner",
+        "workspace-plan-update",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["draft_version"], 2);
+    assert_eq!(updated["name"], workspace["name"]);
+    assert_eq!(updated["description"], "Edited");
+    let bad_content = workspace_body("workspace-plan", "agp_bad", 0)["content"].clone();
+    let (status, problem) = mutate(
+        &router,
+        Method::PUT,
+        &base,
+        Some(json!({"draft_version": u64::MAX, "content": bad_content})),
+        "owner",
+        "workspace-plan-overflow",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "profile_version_conflict");
+    let (status, revision) = mutate(
+        &router,
+        Method::POST,
+        &format!("{base}/revisions"),
+        Some(json!({"draft_version": 2})),
+        "owner",
+        "workspace-plan-publish",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(revision["revision"], 1);
+    assert_eq!(
+        revision["content"]["agent_profiles"],
+        json!([{"id": agent_id, "revision": 1}])
+    );
+}
+
+#[tokio::test]
+async fn marketplace_ordered_refusals_and_exact_fork_revision() {
+    let (router, settings) = fixture_with_settings(false);
+    let query = "/api/v1/marketplace/not-a-kind?limit=0";
+    let (status, problem) = json_response(
+        &router,
+        request(Method::GET, query, None, Some(("visitor", false)), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(problem["code"], "marketplace_disabled");
+    settings.set_marketplace_enabled(true);
+    let (status, problem) = json_response(
+        &router,
+        request(Method::GET, query, None, Some(("visitor", false)), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(problem["code"], "invalid_profile_page");
+    let (status, problem) = json_response(
+        &router,
+        request(
+            Method::GET,
+            "/api/v1/marketplace/not-a-kind?limit=50",
+            None,
+            Some(("visitor", false)),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "profile_not_found");
+
+    let profile = create_agent(&router, "owner", "market-plan-create", "Public source").await;
+    let id = profile["id"].as_str().unwrap();
+    publish_agent(&router, "owner", id, 1, "market-plan-publish").await;
+    assert_eq!(
+        set_visibility(
+            &router,
+            "owner",
+            "agent-profiles",
+            id,
+            "public",
+            "market-plan-public"
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let path = format!("/api/v1/marketplace/agent-profiles/{id}/fork");
+    let (status, refused) = mutate(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({"revision":0})),
+        "visitor",
+        "market-plan-zero",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(refused["code"], "profile_not_found");
+    let (status, latest) = mutate(
+        &router,
+        Method::POST,
+        &path,
+        Some(json!({})),
+        "visitor",
+        "market-plan-latest",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(latest["forked_from"], json!({"id":id, "revision":1}));
+}
+
+#[tokio::test]
+async fn profile_reference_syntax_reports_the_first_malformed_index_before_lookup() {
+    let router = fixture(true);
+    let mut workspace =
+        workspace_body("reference-order", "agp_00000000000000000000000000000000", 1);
+    workspace["content"]["agent_profiles"] = json!([
+        {"id":"agp_00000000000000000000000000000000","revision":1},
+        {"id":"wkp_default_v2","revision":1},
+        {"id":"malformed","revision":2}
+    ]);
+    let (status, problem) = mutate(
+        &router,
+        Method::POST,
+        "/api/v1/workspace-profiles",
+        Some(workspace),
+        "owner",
+        "reference-order-agent",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["code"], "profile_reference_invalid");
+    assert_eq!(problem["path"], "content.agent_profiles[1]");
+
+    let mut sandbox = sandbox_body("reference-order-sandbox", None, vec![], None);
+    sandbox["content"]["workspace_profiles"] = json!([
+        {"id":"wkp_00000000000000000000000000000000","revision":1},
+        {"id":"agp_default_v2","revision":1},
+        {"id":"malformed","revision":2}
+    ]);
+    let (status, problem) = mutate(
+        &router,
+        Method::POST,
+        "/api/v1/sandbox-profiles",
+        Some(sandbox),
+        "owner",
+        "reference-order-workspace",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["code"], "profile_reference_invalid");
+    assert_eq!(problem["path"], "content.workspace_profiles[1]");
+}

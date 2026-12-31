@@ -1,0 +1,5 @@
+--- a/src/export_package_rules.rs
++++ b/src/export_package_rules.rs
+@@ -40,1 +40,1 @@
+-        additional_output_retained: retained.unwrap_or(false),
++        additional_output_retained: retained.unwrap_or(true),

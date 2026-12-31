@@ -1,0 +1,5 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -365,1 +365,1 @@
+-    version == 1
++    version <= 1

@@ -21,6 +21,7 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
     tag = "administration",
     responses((status = 200, body = SettingsView), (status = 403, body = crate::rest::ProblemDocument))
 )]
+// formal: core — Submit the unchanged operator pause to the domain and apply checked audit visibility. | admin_access_rules::audit_names
 pub(crate) async fn pause(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -37,6 +38,7 @@ pub(crate) async fn pause(
     tag = "administration",
     responses((status = 200, body = SettingsView), (status = 403, body = crate::rest::ProblemDocument))
 )]
+// formal: core — Submit the unchanged operator resume to the domain and apply checked audit visibility. | admin_access_rules::audit_names
 pub(crate) async fn resume(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

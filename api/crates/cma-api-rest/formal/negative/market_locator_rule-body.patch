@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -69,3 +69,3 @@
+     };
+-    if valid {
++    if !valid {
+         Some(kind)

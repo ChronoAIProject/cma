@@ -7,8 +7,14 @@ use layer2_core::{
     PlatformDefaults, PlatformLimits, PlatformSettings, RetentionSettings, SandboxProfileId,
     TriggerSettings, WorkspaceProfileId,
 };
-use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::admin_money_failure_rules::{settings_field_index, settings_unknown_guard};
+use crate::money_rules::{
+    agent_open_patch, patch_presence, patch_value, settings_patch, PatchField, PatchRefusal,
+    SettingsPatchPresence,
+};
 
 use super::budget::BudgetSettingsBody;
 use super::Failure;
@@ -118,18 +124,14 @@ impl From<PlatformSettingsBody> for PlatformSettings {
 }
 
 impl PlatformSettingsBody {
-    pub(super) fn has_concurrency(&self) -> bool {
-        self.concurrency.is_some()
-    }
-
-    pub(super) fn has_agent_open_limit(&self) -> bool {
-        self.concurrency
-            .as_ref()
-            .is_some_and(|limits| limits.agent_open_concurrency.is_some())
-    }
-
-    pub(super) fn has_model_budget(&self) -> bool {
-        self.model_budget.is_some()
+    // formal: core — Project the exact presence of the submitted concurrency section, Agent-open field, and budget. | money_rules::settings_replacement
+    pub(super) fn replacement_plan(&self) -> crate::money_rules::ReplacementPlan {
+        crate::money_rules::settings_replacement(
+            self.concurrency
+                .as_ref()
+                .map(|limits| limits.agent_open_concurrency),
+            self.model_budget.is_some(),
+        )
     }
 }
 
@@ -244,23 +246,6 @@ impl From<MarketplaceSettingsBody> for MarketplaceSettings {
     }
 }
 
-#[derive(Debug, Default)]
-enum PatchField<T> {
-    #[default]
-    Missing,
-    Null,
-    Value(T),
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for PatchField<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match Option::<T>::deserialize(deserializer)? {
-            Some(value) => Self::Value(value),
-            None => Self::Null,
-        })
-    }
-}
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplaceRequest {
@@ -302,51 +287,60 @@ pub(crate) struct PatchRequest {
 }
 
 impl PatchRequest {
-    pub(super) fn apply(
-        mut self,
-        mut settings: PlatformSettings,
-    ) -> Result<PlatformSettings, Failure> {
+    // formal: core — Validate the submitted fields and retain the result for the revision-fenced edit. | money_rules::settings_patch
+    pub(super) fn into_edit(
+        self,
+    ) -> (
+        u64,
+        impl FnOnce(&PlatformSettings) -> Result<PlatformSettings, Failure>,
+    ) {
+        let fields = SettingsPatchPresence {
+            concurrency: patch_presence(&self.concurrency),
+            model_budget: patch_presence(&self.model_budget),
+            usage_reporting: patch_presence(&self.usage_reporting),
+            defaults: patch_presence(&self.defaults),
+            inactivity: patch_presence(&self.inactivity),
+            retention: patch_presence(&self.retention),
+            limits: patch_presence(&self.limits),
+            triggers: patch_presence(&self.triggers),
+            marketplace: patch_presence(&self.marketplace),
+        };
+        let validation = settings_patch(fields);
+        // Surface a validation refusal only after the service admits the revision.
+        (self.expected_revision, move |current| match validation {
+            Ok(()) => Ok(self.apply(current.clone())),
+            Err(PatchRefusal::Null(path)) => {
+                Err(Failure::Invalid(Some((path.into(), path.into()))))
+            }
+            Err(PatchRefusal::Empty) => Err(Failure::Invalid(None)),
+        })
+    }
+
+    // formal: core — Apply the admitted patch and retain the exact omitted Agent-open value. | money_rules::agent_open_patch
+    fn apply(mut self, mut settings: PlatformSettings) -> PlatformSettings {
         if let PatchField::Value(limits) = &mut self.concurrency {
-            limits
-                .agent_open_concurrency
-                .get_or_insert(settings.concurrency.agent_open_concurrency);
+            limits.agent_open_concurrency = Some(agent_open_patch(
+                limits.agent_open_concurrency,
+                settings.concurrency.agent_open_concurrency,
+            ));
         }
-        let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
-        changed |= apply(
-            self.model_budget,
-            &mut settings.model_budget,
-            "model_budget",
-        )?;
-        changed |= apply(
-            self.usage_reporting,
-            &mut settings.usage_reporting,
-            "usage_reporting",
-        )?;
-        changed |= apply(self.defaults, &mut settings.defaults, "defaults")?;
-        changed |= apply(self.inactivity, &mut settings.inactivity, "inactivity")?;
-        changed |= apply(self.retention, &mut settings.retention, "retention")?;
-        changed |= apply(self.limits, &mut settings.limits, "limits")?;
-        changed |= apply(self.triggers, &mut settings.triggers, "triggers")?;
-        changed |= apply(self.marketplace, &mut settings.marketplace, "marketplace")?;
-        if !changed {
-            return Err(Failure::Invalid(None));
-        }
-        Ok(settings)
+        apply(self.concurrency, &mut settings.concurrency);
+        apply(self.model_budget, &mut settings.model_budget);
+        apply(self.usage_reporting, &mut settings.usage_reporting);
+        apply(self.defaults, &mut settings.defaults);
+        apply(self.inactivity, &mut settings.inactivity);
+        apply(self.retention, &mut settings.retention);
+        apply(self.limits, &mut settings.limits);
+        apply(self.triggers, &mut settings.triggers);
+        apply(self.marketplace, &mut settings.marketplace);
+        settings
     }
 }
 
-fn apply<T: Into<U>, U>(
-    field: PatchField<T>,
-    target: &mut U,
-    path: &'static str,
-) -> Result<bool, Failure> {
-    match field {
-        PatchField::Missing => Ok(false),
-        PatchField::Null => Err(Failure::Invalid(Some((path.into(), path.into())))),
-        PatchField::Value(value) => {
-            *target = value.into();
-            Ok(true)
-        }
+// formal: core — Assign the exact supplied field selected by the patch rule. | money_rules::patch_value
+fn apply<T: Into<U>, U>(field: PatchField<T>, target: &mut U) {
+    if let Some(value) = patch_value(field) {
+        *target = value.into();
     }
 }
 
@@ -430,21 +424,24 @@ const fn branch(name: &'static str, children: &'static [FieldSpec]) -> FieldSpec
     FieldSpec { name, children }
 }
 
+// formal: core — Match the original field spelling to the schema and preserve the first unknown field path. | admin_money_failure_rules::settings_field_index
 fn unknown(
     value: &serde_json::Value,
     prefix: &str,
     specs: &[FieldSpec],
 ) -> Option<(String, String)> {
     let object = value.as_object()?;
+    let names: Vec<_> = specs.iter().map(|spec| spec.name).collect();
     for (name, child) in object {
         let path = if prefix.is_empty() {
             name.clone()
         } else {
             format!("{prefix}.{name}")
         };
-        let Some(spec) = specs.iter().find(|spec| spec.name == name) else {
+        let Some(index) = settings_field_index(name, &names) else {
             return Some((name.clone(), path));
         };
+        let spec = &specs[index];
         if !spec.children.is_empty() {
             if let Some(found) = unknown(child, &path, spec.children) {
                 return Some(found);
@@ -477,13 +474,13 @@ where
 {
     type Rejection = Failure;
 
+    // formal: core — Preserve JSON decoder refusal, then the first unknown field, then typed form admission. | admin_money_failure_rules::settings_unknown_guard
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
         let Json(value) = Json::<serde_json::Value>::from_request(request, state)
             .await
             .map_err(Failure::body)?;
-        if let Some(field) = unknown(&value, "", T::FIELDS) {
-            return Err(Failure::Invalid(Some(field)));
-        }
+        settings_unknown_guard(unknown(&value, "", T::FIELDS))
+            .map_err(|field| Failure::Invalid(Some(field)))?;
         serde_json::from_value(value)
             .map(Self)
             .map_err(|_| Failure::Invalid(None))

@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -162,2 +162,2 @@
+     }
+-    start
++    0

@@ -6,7 +6,11 @@ mod shapes;
 mod tests;
 mod writes;
 use super::idempotency::{IdempotencyKey, RequestBody};
-use crate::AuthenticatedCaller;
+use crate::{
+    deletion_rules::{command_response, document_token_allowed},
+    document_read_rules::{document_observation, document_refusal, DocumentRefusal},
+    AuthenticatedCaller,
+};
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, StatusCode},
@@ -59,15 +63,15 @@ pub fn documents_router(service: Arc<DocumentService>) -> Router {
         .layer(axum::middleware::from_fn(private_response))
         .with_state(service)
 }
+// formal: core — Preserve the completed document response or surface the bounded wait refusal. | document_read_rules::document_observation
 async fn private_response(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let mut response =
-        match tokio::time::timeout(std::time::Duration::from_secs(30), next.run(request)).await {
-            Ok(response) => response,
-            Err(_) => DocumentProblem(DocumentError::Unavailable).into_response(),
-        };
+    let observed =
+        tokio::time::timeout(std::time::Duration::from_secs(30), next.run(request)).await;
+    let mut response = document_observation(observed)
+        .unwrap_or_else(|| DocumentProblem(DocumentError::Unavailable).into_response());
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -79,36 +83,37 @@ async fn private_response(
         .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     response
 }
+// formal: core — Read the first header and duplicate fact, validate the exact token bytes, then convert the admitted header to text. | deletion_rules::document_token_allowed
 pub(super) fn share_token(headers: &HeaderMap) -> Result<Option<&str>, DocumentProblem> {
     let mut values = headers.get_all("x-cma-document-share-token").iter();
-    let value = values
-        .next()
-        .map(|v| {
-            v.to_str()
-                .map_err(|_| DocumentProblem(DocumentError::Invalid))
-        })
-        .transpose()?;
-    if values.next().is_some()
-        || value.is_some_and(|v| {
-            v.len() != 64
-                || !v
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
+    let first = values.next();
+    if !document_token_allowed(first.map(|value| value.as_bytes()), values.next().is_some()) {
         return Err(DocumentProblem(DocumentError::Invalid));
     }
-    Ok(value)
+    first
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| DocumentProblem(DocumentError::Invalid))
+        })
+        .transpose()
 }
+// formal: no decision — Forward the extractor result and discard the unused fingerprint.
 fn json_body<T>(body: Result<RequestBody<T>, super::BodyProblem>) -> Result<T, super::BodyProblem> {
-    body.and_then(|b| b.into_parts().0)
+    body.and_then(|body| body.into_parts().0)
 }
+// formal: core — Delegate the exact missing key decision. | request_rules::require_idempotency_key
 fn required_key(key: IdempotencyKey) -> Result<String, super::idempotency::IdempotencyProblem> {
     key.into_required_value()
 }
+// formal: core — Render the exact service outcome and supplied success status. | deletion_rules::command_response
 fn result<T: serde::Serialize>(value: Result<T, DocumentError>, status: StatusCode) -> Response {
-    match value {
-        Ok(value) => (status, Json(value)).into_response(),
+    match command_response(value, status.as_u16()) {
+        Ok((status, value)) => (
+            StatusCode::from_u16(status).expect("reviewed document status"),
+            Json(value),
+        )
+            .into_response(),
         Err(e) => DocumentProblem(e).into_response(),
     }
 }
@@ -119,41 +124,48 @@ impl From<DocumentError> for DocumentProblem {
     }
 }
 impl IntoResponse for DocumentProblem {
+    // formal: core — Project the checked HTTP status and quota limit reasons while preserving the domain's detail. | document_read_rules::document_refusal
     fn into_response(self) -> Response {
-        let (status, code) = match self.0 {
-            DocumentError::AccountDeletionInProgress => {
-                (StatusCode::FORBIDDEN, "account_deletion_in_progress")
-            }
-            DocumentError::ShareRecipientUnavailable => {
-                (StatusCode::CONFLICT, "share_recipient_unavailable")
-            }
-            DocumentError::InvalidShareRecipient => {
-                (StatusCode::BAD_REQUEST, "invalid_share_recipient")
-            }
-            DocumentError::RecipientDirectoryUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "recipient_directory_unavailable",
-            ),
-            DocumentError::Invalid | DocumentError::SourceTooLarge => {
-                (StatusCode::BAD_REQUEST, "invalid_document_request")
-            }
-            DocumentError::NotFound => (StatusCode::NOT_FOUND, "document_not_found"),
-            DocumentError::Conflict => (StatusCode::CONFLICT, "document_revision_conflict"),
-            DocumentError::IdempotencyConflict => (StatusCode::CONFLICT, "idempotency_key_reused"),
-            DocumentError::Capacity | DocumentError::QuotaExceeded(_) => {
-                (StatusCode::TOO_MANY_REQUESTS, "document_capacity")
-            }
-            DocumentError::Unavailable | DocumentError::Corrupt => {
-                (StatusCode::SERVICE_UNAVAILABLE, "document_unavailable")
-            }
-        };
+        let refusal = refusal_tag(self.0);
+        let (status, code) = document_refusal(refusal);
+        let status = StatusCode::from_u16(status).expect("reviewed document refusal status");
         let mut body = super::problem_document(status, code, &self.0.to_string(), code);
-        let reasons = quota::limit_reasons(self.0);
+        let reasons = quota::limit_reasons(refusal);
         if !reasons.is_empty() {
             body["limit_reasons"] = serde_json::json!(reasons);
         }
         super::problem_response(status, body)
     }
+}
+
+// formal: no decision — Copy the exact domain refusal tag and its quota flags.
+fn refusal_tag(error: DocumentError) -> DocumentRefusal {
+    match error {
+        DocumentError::AccountDeletionInProgress => DocumentRefusal::AccountDeletionInProgress,
+        DocumentError::ShareRecipientUnavailable => DocumentRefusal::ShareRecipientUnavailable,
+        DocumentError::InvalidShareRecipient => DocumentRefusal::InvalidShareRecipient,
+        DocumentError::RecipientDirectoryUnavailable => {
+            DocumentRefusal::RecipientDirectoryUnavailable
+        }
+        DocumentError::Invalid => DocumentRefusal::Invalid,
+        DocumentError::SourceTooLarge => DocumentRefusal::SourceTooLarge,
+        DocumentError::NotFound => DocumentRefusal::NotFound,
+        DocumentError::Conflict => DocumentRefusal::Conflict,
+        DocumentError::IdempotencyConflict => DocumentRefusal::IdempotencyConflict,
+        DocumentError::Capacity => DocumentRefusal::Capacity,
+        DocumentError::QuotaExceeded(limits) => DocumentRefusal::QuotaExceeded {
+            document_count: limits.document_count,
+            retained_bytes: limits.retained_bytes,
+            retained_objects: limits.retained_objects,
+        },
+        DocumentError::Unavailable => DocumentRefusal::Unavailable,
+        DocumentError::Corrupt => DocumentRefusal::Corrupt,
+    }
+}
+
+// formal: core — Convert an observed decode refusal to the document invalid-request problem. | document_read_rules::document_observation
+pub(super) fn decoded_query<Q, E>(query: Result<Q, E>) -> Result<Q, DocumentProblem> {
+    document_observation(query).ok_or_else(|| DocumentError::Invalid.into())
 }
 
 #[derive(utoipa::OpenApi)]

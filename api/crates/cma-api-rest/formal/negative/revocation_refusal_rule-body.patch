@@ -1,0 +1,5 @@
+--- a/src/refusal_rules.rs
++++ b/src/refusal_rules.rs
+@@ -137,1 +137,1 @@
+-        AuthorityChanged => (404, "resource_not_found", "Resource not found."),
++        AuthorityChanged => (403, "resource_not_found", "Resource not found."),

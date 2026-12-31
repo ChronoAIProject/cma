@@ -1,6 +1,8 @@
 //! Explicit operator migration and content-free forward observation.
 use super::AdminState;
 use crate::{
+    admin_access_rules::{command_admission, runtime_observer, CommandAdmissionError},
+    admin_permission_rules::{migration_problem, MigrationFailure, MigrationReply},
     rest::{instances_openapi_shapes::SandboxView, instances_problem::HierarchyProblem},
     AuthenticatedCaller,
 };
@@ -49,20 +51,27 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
     params(("id" = String, Path)), request_body = CustomRuntimeMigrationRequest,
     responses((status = 202, body = SandboxView), (status = 403, body = crate::rest::ProblemDocument),
         (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply cross-owner control authority, decoded command and optional migration service in that order. | admin_access_rules::command_admission
 pub(crate) async fn migrate(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     body: Result<Json<CustomRuntimeMigrationRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<SandboxView>), HierarchyProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(HierarchyProblem::Forbidden);
-    }
-    let Json(body) = body.map_err(|_| HierarchyProblem::Invalid("invalid_runtime_migration"))?;
-    let service = state
-        .runtime_migrations
-        .as_ref()
-        .ok_or(HierarchyProblem::Unavailable)?;
+    let (Json(body), service) = match command_admission(
+        caller.require(Capability::ControlAnySandbox),
+        body,
+        state.runtime_migrations.as_ref(),
+    ) {
+        Ok(parts) => parts,
+        Err(CommandAdmissionError::Authority(_)) => return Err(HierarchyProblem::Forbidden),
+        Err(CommandAdmissionError::Body(_)) => {
+            return Err(HierarchyProblem::Invalid("invalid_runtime_migration"))
+        }
+        Err(CommandAdmissionError::ServiceUnavailable) => {
+            return Err(HierarchyProblem::Unavailable)
+        }
+    };
     let sandbox = service
         .request(
             &caller,
@@ -96,15 +105,18 @@ pub(crate) async fn migrate(
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/{id}/runtime-update/activity", tag = "administration",
     params(("id" = String, Path)), responses((status = 200, body = Object),
         (status = 403, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Require cross-owner read authority and preserve an absent verifier as an unknown observation. | admin_access_rules::runtime_observer
 pub(crate) async fn observe(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Result<Json<layer2_core::sandbox::RuntimeActivityStatus>, HierarchyProblem> {
-    if !caller.authorization.allows(Capability::ReadAllSandboxes) {
-        return Err(HierarchyProblem::Forbidden);
-    }
-    let status = if let Some(verifier) = &state.runtime_activity {
+    let verifier = runtime_observer(
+        caller.require(Capability::ReadAllSandboxes),
+        state.runtime_activity.as_ref(),
+    )
+    .map_err(|_| HierarchyProblem::Forbidden)?;
+    let status = if let Some(verifier) = verifier {
         verifier
             .observe(&SandboxId(id))
             .await
@@ -119,13 +131,18 @@ pub(crate) async fn observe(
     Ok(Json(status))
 }
 
+// formal: core — Preserve the exact migration refusal and conflict guidance. | admin_permission_rules::migration_problem
 fn problem(error: RuntimeMigrationError) -> HierarchyProblem {
-    match error {
-        RuntimeMigrationError::Forbidden => HierarchyProblem::Forbidden,
-        RuntimeMigrationError::NotFound => HierarchyProblem::SandboxNotFound,
-        RuntimeMigrationError::NotAdmitted => {
-            HierarchyProblem::Conflict("runtime_migration_not_admitted")
-        }
-        RuntimeMigrationError::Unavailable => HierarchyProblem::Unavailable,
+    let reason = match error {
+        RuntimeMigrationError::Forbidden => MigrationFailure::Forbidden,
+        RuntimeMigrationError::NotFound => MigrationFailure::NotFound,
+        RuntimeMigrationError::NotAdmitted => MigrationFailure::NotAdmitted,
+        RuntimeMigrationError::Unavailable => MigrationFailure::Unavailable,
+    };
+    match migration_problem(reason) {
+        MigrationReply::Forbidden => HierarchyProblem::Forbidden,
+        MigrationReply::SandboxNotFound => HierarchyProblem::SandboxNotFound,
+        MigrationReply::Conflict(code) => HierarchyProblem::Conflict(code),
+        MigrationReply::Unavailable => HierarchyProblem::Unavailable,
     }
 }

@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules_spec.rs
++++ b/src/admin_money_failure_rules_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& (unknown.is_some() ==> result == Err(unknown.unwrap()))
++    &&& (unknown.is_some() ==> result is Err)

@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (requested.is_none() ==> result == Some(50))
+-    &&& (requested.is_some() && 1 <= requested.unwrap() <= 50 ==> result == requested)
++    &&& (requested.is_some() && 1 <= requested.unwrap() <= 50 ==> result.is_some())
+     &&& (requested.is_some() && (requested.unwrap() == 0 || requested.unwrap() > 50) ==> result.is_none())

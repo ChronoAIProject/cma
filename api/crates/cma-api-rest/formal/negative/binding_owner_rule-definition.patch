@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -132,2 +132,2 @@
+-    &&& (organization ==> result == BindingOwner::Organization(owner))
++    &&& (organization ==> result is Organization)
+     &&& (!organization ==> result == BindingOwner::Person(owner))

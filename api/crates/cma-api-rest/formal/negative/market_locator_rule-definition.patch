@@ -1,0 +1,6 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -20,2 +20,2 @@
+-    &&& (result == Some(MarketProfileKind::Agent) <==> value@ == "agent-profiles"@ &&
++    &&& (result == Some(MarketProfileKind::Agent) ==> value@ == "agent-profiles"@ &&
+         (id == agent || crate::agent_profile_rules::generated_profile_id(id, seq![b'a',b'g',b'p',b'_'])))

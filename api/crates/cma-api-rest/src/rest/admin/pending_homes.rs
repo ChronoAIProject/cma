@@ -1,9 +1,12 @@
 //! Explicit, audited counter correction after receipt investigation.
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{
+    admin_money_failure_rules::AdmissionSurface,
+    money_rules::{spend_admission, SpendAdmissionError},
+    AuthenticatedCaller,
+};
 use axum::{
     extract::{rejection::JsonRejection, State},
-    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
     Json, Router,
@@ -34,6 +37,7 @@ pub(super) enum PendingHomesObservationView {
     },
 }
 impl From<layer2_core::admission::PendingHomesObservation> for PendingHomesObservationView {
+    // formal: no decision — Project each observed counter state and the exact expected count and drift fields.
     fn from(value: layer2_core::admission::PendingHomesObservation) -> Self {
         use layer2_core::admission::PendingHomesObservation as Observation;
         match value {
@@ -96,18 +100,28 @@ impl From<PendingHomesReconciliation> for PendingHomesReconciliationView {
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument),
         (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the checked authority/service/body refusal precedence before submitting the original operator command. | money_rules::spend_admission
 async fn reconcile(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ReconcilePendingHomesRequest>, JsonRejection>,
 ) -> Result<Json<PendingHomesReconciliationView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service = state
-        .admission_ceilings
-        .as_ref()
-        .ok_or_else(|| CoreError::RuntimeUnavailable("admission ceilings unavailable".into()))?;
-    let Json(body) =
-        body.map_err(|_| CoreError::InvalidRequest("invalid pending home request".into()))?;
+    let (service, Json(body)) = match spend_admission(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_ceilings.as_ref(),
+        body,
+    ) {
+        Ok(inputs) => inputs,
+        Err(SpendAdmissionError::Authority(error)) => return Err(error.into()),
+        Err(SpendAdmissionError::Unavailable) => {
+            return Err(
+                CoreError::RuntimeUnavailable("admission ceilings unavailable".into()).into(),
+            )
+        }
+        Err(SpendAdmissionError::InvalidBody) => {
+            return Err(CoreError::InvalidRequest("invalid pending home request".into()).into())
+        }
+    };
     let result = service
         .reconcile_pending_homes(&caller, body.observed_pending, &body.reason, body.dry_run)
         .await?;
@@ -120,30 +134,12 @@ impl From<CoreError> for Failure {
     }
 }
 impl IntoResponse for Failure {
+    // formal: core — Render the checked pending homes failure and retry guidance. | admin_money_failure_rules::admission_failure
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self.0 {
-            CoreError::Forbidden => return super::NotAnOperator.into_response(),
-            CoreError::AdmissionCeilingsWritesUnavailable => (StatusCode::SERVICE_UNAVAILABLE,
-                "admission-ceilings-writes-unavailable", "Saving admission ceilings is not available yet.", "admission_ceilings_writes_unavailable"),
-            CoreError::InvalidRequest(_) => (StatusCode::UNPROCESSABLE_ENTITY, "invalid-pending-homes-reconciliation",
-                "Supply a bounded reason and a nonnegative observed pending count.", "invalid_request"),
-            CoreError::InvalidState(_) => (StatusCode::CONFLICT, "pending-homes-conflict",
-                "The pending home counter changed. Read the current state before issuing a new command.", "pending_homes_conflict"),
-            _ => (StatusCode::SERVICE_UNAVAILABLE, "pending-homes-unavailable",
-                "Pending homes could not be reconciled. Read the current state before retrying an uncertain command.", "pending_homes_unavailable"),
-        };
-        let mut response = crate::rest::problem_response(
-            status,
-            crate::rest::problem_document(status, slug, detail, code),
-        );
-        if status == StatusCode::SERVICE_UNAVAILABLE {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
-        }
-        response
+        super::admission_problem(AdmissionSurface::PendingHomes, self.0)
     }
 }
+
 #[derive(OpenApi)]
 #[openapi(
     paths(reconcile),

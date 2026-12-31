@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -84,2 +84,2 @@
+-    if !(8..=128).contains(&value.len()) {
++    if !(7..=128).contains(&value.len()) {
+         return false;

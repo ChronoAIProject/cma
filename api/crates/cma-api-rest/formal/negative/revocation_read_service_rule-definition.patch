@@ -1,0 +1,7 @@
+--- a/src/revocation_read_rules_spec.rs
++++ b/src/revocation_read_rules_spec.rs
+@@ -23,2 +23,2 @@
+-    &&& (selector is Err ==> result == Err(RevocationReadError::Selector(selector->Err_0)))
+-    &&& (result == Err(RevocationReadError::Disabled) <==> selector is Ok && service.is_none())
++    &&& (selector is Err ==> result is Err)
++    &&& (selector is Ok && service.is_none() ==> result == Err(RevocationReadError::Disabled))

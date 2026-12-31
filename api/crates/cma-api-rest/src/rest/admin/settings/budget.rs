@@ -5,6 +5,7 @@ use layer2_core::budget::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+// formal: no decision — Wrap a successful Serde observation to distinguish presence from omission.
 pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {

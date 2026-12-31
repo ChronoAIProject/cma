@@ -123,28 +123,32 @@ mod idempotency_guard;
 
 #[cfg(test)]
 use cma_api_rest::{
-    agent_access_approval, agent_artifact_rules, agent_share_link_rules, attachment_upload_rules,
-    browser_diagnostics_rules, cached_document, guild_permission_rules, http_observation_rules,
-    identity_custody,
-    image_manager_retirement_rules, openapi_cache_rules, previous_conflict,
-    request_preferences,
-    tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,
+    admin_access_rules, admin_money_failure_rules, admin_permission_rules,
+    agent_access_approval, agent_artifact_rules, agent_share_link_rules,
+    attachment_upload_rules, audit_filter_rules, browser_diagnostics_rules, cached_document,
+    deletion_rules, document_read_rules, export_package_rules, guild_permission_rules,
+    http_observation_rules, identity_custody, image_manager_retirement_rules, money_rules,
+    openapi_cache_rules, operator_rules, previous_conflict, refusal_rules, release_rules,
+    request_preferences, revocation_read_rules, tool_exit_codes, trigger_button_rules,
+    trigger_publish_rules, ResponseBinding,
 };
 
 #[cfg(test)]
 use cma_api_rest::{
-    capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
-    entry_cookie_attributes, entry_cookie_value, entry_ids, entry_intent_fresh, entry_navigation,
-    entry_origin, guild_subject_allowed, idempotency_header, issue_entry_intent, keep_path_item,
-    key_allowed, launch_subject_problem, live_event_allowed, lower_hex_bytes, model_lineage,
+    agent_file_rules, agent_profile_rules, binding_route_rules, capacity_split, creation_key,
+    desktop_header_allowed, embed_identifier_valid, entry_cookie_attributes, entry_cookie_value,
+    entry_ids, entry_intent_fresh, entry_navigation, entry_origin, guild_subject_allowed,
+    idempotency_header, issue_entry_intent, keep_path_item, key_allowed, launch_subject_problem,
+    live_event_allowed, lower_hex_bytes, marketplace_profile_rules, model_lineage,
     normalized_request_id, operator_key_valid, owner_session_authority, page_limit,
     parse_entry_timestamp, profile_page_limit, profile_reader_allowed, public_trigger_id,
     publish_activity_fields, read_idempotent_body, redeem_taken_attachment_ticket,
     require_idempotency_key, reservation, revision_reader_allowed, runtime_update,
-    scrub_request_activity, selected_path, single_header, subject_header, ticket_remaining_live,
-    transcript_continuation, transfer_charge, unpooled_reserve, verify_launch_subject,
-    worker_answer, worker_digest_request, worker_refusal, ExpectedSubjectError, OutcomeCodeEdit,
-    RequestActivity, RequestActivityPlan, TakenAttachmentTicket, WorkerAnswer,
+    sandbox_profile_rules, scrub_request_activity, selected_path, single_header, subject_header,
+    ticket_remaining_live, transcript_continuation, transfer_charge, unpooled_reserve,
+    verify_launch_subject, worker_answer, worker_digest_request, worker_refusal,
+    ExpectedSubjectError, OutcomeCodeEdit, RequestActivity, RequestActivityPlan,
+    TakenAttachmentTicket, WorkerAnswer,
 };
 
 #[cfg(test)]

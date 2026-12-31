@@ -1,0 +1,6 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -65,2 +65,2 @@
+     &&& (result.is_some() <==> query is Ok)
+-    &&& (result.is_some() ==> result.unwrap() == query->Ok_0)
++    &&& (result.is_some() ==> query is Ok)

@@ -1,0 +1,5 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -47,1 +47,1 @@
+-    !path.is_empty() && matches!(max_bytes, Some(1..=1048576))
++    !path.is_empty() && matches!(max_bytes, Some(1..=1048575))

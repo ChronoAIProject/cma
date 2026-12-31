@@ -134,3 +134,74 @@ async fn sandbox_availability_is_owned_validated_and_independent_of_published_co
     assert_eq!(unshared["availability"]["warmup_enabled"], false);
     assert_eq!(unshared["availability"]["always_keep_alive"], true);
 }
+
+#[tokio::test]
+async fn sandbox_profile_version_refusal_preserves_metadata_and_live_availability() {
+    let router = fixture(true);
+    let body = sandbox_body("Original", None, vec![], None);
+    let (status, profile) = mutate(
+        &router,
+        Method::POST,
+        "/api/v1/sandbox-profiles",
+        Some(body.clone()),
+        "owner",
+        "sandbox-plan-create",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let path = format!(
+        "/api/v1/sandbox-profiles/{}",
+        profile["id"].as_str().unwrap()
+    );
+    let availability =
+        json!({"warmup_enabled": false, "warmup_count": 4, "always_keep_alive": true});
+    let (status, saved) = mutate(
+        &router,
+        Method::PUT,
+        &path,
+        Some(json!({"draft_version": 1, "name": "Renamed", "content": body["content"], "availability": availability})),
+        "owner",
+        "sandbox-plan-change",
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["draft_version"], 2);
+    assert_eq!(saved["name"], "Renamed");
+    assert_eq!(saved["description"], profile["description"]);
+    assert_eq!(saved["availability"], availability);
+
+    let (status, retained) = mutate(
+        &router,
+        Method::PUT,
+        &path,
+        Some(json!({"draft_version": 2, "description": "Changed", "content": body["content"]})),
+        "owner",
+        "sandbox-plan-retain",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retained["draft_version"], 3);
+    assert_eq!(retained["name"], "Renamed");
+    assert_eq!(retained["description"], "Changed");
+    assert_eq!(retained["availability"], availability);
+
+    let (status, refused) = mutate(
+        &router,
+        Method::PUT,
+        &path,
+        Some(json!({"draft_version": u64::MAX, "name": "Refused", "content": body["content"], "availability": {"warmup_enabled": true, "warmup_count": 0, "always_keep_alive": false}})),
+        "owner",
+        "sandbox-plan-overflow",
+    ).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "profile_version_conflict");
+    let (status, reread) = json_response(
+        &router,
+        request(Method::GET, &path, None, Some(("owner", true)), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reread["draft_version"], 3);
+    assert_eq!(reread["name"], "Renamed");
+    assert_eq!(reread["description"], "Changed");
+    assert_eq!(reread["availability"], availability);
+}

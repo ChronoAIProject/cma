@@ -400,3 +400,46 @@ async fn agent_open_edits_distinguish_legacy_clients_and_explicit_reset() {
     let saved = response_json(send(&app, Method::PATCH, PATH, Some(reset), ADMIN).await).await;
     assert_eq!(saved["settings"]["concurrency"], limits);
 }
+
+#[tokio::test]
+async fn settings_patch_null_sections_refuse_in_contract_order_without_writes() {
+    let fixture = fixture(false);
+    let sections = [
+        "concurrency",
+        "model_budget",
+        "usage_reporting",
+        "defaults",
+        "inactivity",
+        "retention",
+        "limits",
+        "triggers",
+        "marketplace",
+    ];
+    for (index, field) in sections.into_iter().enumerate() {
+        let mut request = json!({"expected_revision": 0});
+        request[field] = Value::Null;
+        if let Some(next) = sections.get(index + 1) {
+            request[*next] = Value::Null;
+        }
+        let response = send(&fixture.app, Method::PATCH, PATH, Some(request), ADMIN).await;
+        assert_eq!(response.status().as_u16(), 422);
+        let problem = response_json(response).await;
+        assert_eq!(problem["code"], "invalid_request");
+        assert_eq!(problem["field"], field);
+        assert_eq!(problem["path"], field);
+    }
+    let empty = send(
+        &fixture.app,
+        Method::PATCH,
+        PATH,
+        Some(json!({"expected_revision": 0})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(empty.status().as_u16(), 422);
+    let problem = response_json(empty).await;
+    assert!(problem.get("field").is_none());
+    assert!(problem.get("path").is_none());
+    let current = response_json(send(&fixture.app, Method::GET, PATH, None, ADMIN).await).await;
+    assert_eq!(current["revision"], 0);
+}

@@ -1,0 +1,8 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -158,3 +158,3 @@
+-    result <==> version == 1 && count == 1 &&
++    version == 1 && count == 1 &&
+         ((operation.is_none() && header.is_none()) ||
+-        (operation.is_some() && header.is_some() && operation.unwrap()@ == header.unwrap()@))
++        (operation.is_some() && header.is_some() && operation.unwrap()@ == header.unwrap()@)) ==> result

@@ -1,6 +1,6 @@
---- a/src/activity_request.rs
-+++ b/src/activity_request.rs
-@@ -151,3 +151,2 @@
-     *final(route) == (if keep_route { *old(route) } else { unknown_route }),
--    *final(channel) == (if keep_channel { *old(channel) } else { None }),
-     *final(status) == visible_status
+--- a/src/activity_request_spec.rs
++++ b/src/activity_request_spec.rs
+@@ -57,3 +57,2 @@
+     &&& updated.0 == (if keep_route { original.0 } else { unknown_route })
+-    &&& updated.1 == (if keep_channel { original.1 } else { None })
+     &&& updated.2 == visible_status

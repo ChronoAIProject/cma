@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -356,3 +356,3 @@
+     match observed {
+-        Ok(Some(receipt)) => Ok((200, Some(receipt))),
++        Ok(Some(receipt)) => Ok((204, Some(receipt))),
+         Ok(None) => Ok((204, None)),

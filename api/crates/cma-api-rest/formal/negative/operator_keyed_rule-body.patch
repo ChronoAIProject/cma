@@ -1,0 +1,5 @@
+--- a/src/operator_rules.rs
++++ b/src/operator_rules.rs
+@@ -71,1 +71,1 @@
+-        return Err(OperatorKeyedError::Authority(error));
++        return match key { Ok(_) => Err(OperatorKeyedError::Authority(error)), Err(key_error) => Err(OperatorKeyedError::Key(key_error)) };

@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -328,1 +328,1 @@
+-        Forbidden => (403, "runtime_switch_forbidden", None, None),
++        Forbidden => (404, "runtime_switch_forbidden", None, None),

@@ -1,0 +1,5 @@
+--- a/src/admin_access_rules.rs
++++ b/src/admin_access_rules.rs
+@@ -115,1 +115,1 @@
+-    allowed && change_count != 0
++    allowed || change_count != 0

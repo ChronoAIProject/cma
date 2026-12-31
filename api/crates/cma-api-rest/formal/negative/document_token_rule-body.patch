@@ -1,0 +1,7 @@
+--- a/src/deletion_rules.rs
++++ b/src/deletion_rules.rs
+@@ -75,3 +75,3 @@
+ pub fn document_token_allowed(first: Option<&[u8]>, repeated: bool) -> bool {
+-    if repeated {
++    if repeated && first.is_none() {
+         return false;

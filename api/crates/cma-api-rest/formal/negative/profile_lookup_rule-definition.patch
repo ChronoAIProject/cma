@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -36,3 +36,3 @@
+     &&& (result is Ok <==> observed is Ok && observed->Ok_0.is_some())
+-    &&& (result is Ok ==> result->Ok_0 == observed->Ok_0.unwrap())
++    &&& (result is Ok ==> observed is Ok)
+     &&& (result == Err(ProfileLookupError::Missing) <==> observed is Ok && observed->Ok_0.is_none())

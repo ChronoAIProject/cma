@@ -1,5 +1,8 @@
 //! Authorized Activity list response and name enrichment.
 use super::*;
+use crate::admin_access_rules::{
+    actor_search, audit_actor_authority, audit_cursor_position, audit_list_plan, AuditListView,
+};
 use layer2_core::{
     ActivityAction, ActivityChannel, ActivityDetail, ActivityQuery, ActivityRecord, ActivityResult,
     ActivityRetention, ActivityTarget, DetailKey, DEFAULT_ACTIVITY_LIMIT,
@@ -275,16 +278,19 @@ pub(crate) struct ActivityActorView {
         (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Apply both capabilities before validating the bounded actor search. | admin_access_rules::audit_actor_authority
 pub(crate) async fn activity_actors(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     params: Result<Query<ActorSearch>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<ActivityActorView>>, CollectionProblem> {
-    caller.require(Capability::ReadActivityLog)?;
-    caller.require(Capability::ReadUserDirectory)?;
+    audit_actor_authority(
+        caller.require(Capability::ReadActivityLog),
+        caller.require(Capability::ReadUserDirectory),
+    )?;
     let Query(params) = params.map_err(|_| CollectionProblem::InvalidRequest)?;
     let text = params.q.trim();
-    if !(2..=128).contains(&text.len()) || text.chars().any(char::is_control) {
+    if !actor_search(text) {
         return Err(CollectionProblem::InvalidRequest);
     }
     let query = layer2_core::DirectoryQuery {
@@ -334,6 +340,7 @@ pub(crate) async fn activity_actors(
         (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Select exact full, summary or request-only exposure and apply the corresponding cursor and redaction rules. | admin_access_rules::audit_list_plan
 pub(crate) async fn activity(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -347,6 +354,11 @@ pub(crate) async fn activity(
 > {
     caller.require(layer2_core::Capability::ReadActivityLog)?;
     let params = params.map_err(|_| CollectionProblem::InvalidRequest)?.0;
+    let (summary, requests_only) = audit_list_plan(match params.view {
+        None => AuditListView::Full,
+        Some(ListView::Summary) => AuditListView::Summary,
+        Some(ListView::Requests) => AuditListView::Requests,
+    });
     let mut query = ActivityQuery {
         actor: params.actor.map(SubjectId),
         action: params.action,
@@ -355,7 +367,7 @@ pub(crate) async fn activity(
         recorded_from: params.recorded_from,
         recorded_before: params.recorded_before,
         exclude_successful_reads: params.exclude_successful_reads.unwrap_or_default(),
-        requests_only: matches!(params.view, Some(ListView::Requests)),
+        requests_only,
         limit: params.limit.unwrap_or(DEFAULT_ACTIVITY_LIMIT),
         cursor: None,
     };
@@ -364,13 +376,14 @@ pub(crate) async fn activity(
         .cursor
         .map(|cursor| activity_cursor(&query, &filter, cursor))
         .transpose()?;
-    let mut page: layer2_core::ActivityPage<ActivityView> = match params.view {
-        Some(ListView::Summary | ListView::Requests) => state
+    let mut page: layer2_core::ActivityPage<ActivityView> = if summary {
+        state
             .activity
             .list_summaries(&caller, &query)
             .await?
-            .map(Into::into),
-        None => state.activity.list(&caller, &query).await?.map(Into::into),
+            .map(Into::into)
+    } else {
+        state.activity.list(&caller, &query).await?.map(Into::into)
     };
     if query.requests_only {
         for view in &mut page.items {
@@ -425,37 +438,30 @@ async fn enrich_names(state: &AdminState, rows: &mut [ActivityView]) {
     }
 }
 
+// formal: core — Keep every non-pagination filter in the original cursor fingerprint. | audit_filter_rules::audit_filter_query
 fn activity_filter_id(query: &ActivityQuery) -> Result<String, CollectionProblem> {
-    let key = ActivityQuery {
-        limit: DEFAULT_ACTIVITY_LIMIT,
-        cursor: None,
-        ..query.clone()
-    };
+    let key = crate::audit_filter_rules::audit_filter_query(query.clone());
     let filter = serde_json::to_vec(&key).map_err(|_| CollectionProblem::Unavailable)?;
     Ok(format!("{:x}", Sha256::digest(filter)))
 }
 
+// formal: core — Bind a versioned cursor to its exact filter and preserve the original legacy cursor gate. | admin_access_rules::audit_cursor_position
 fn activity_cursor(
     query: &ActivityQuery,
     filter: &str,
     cursor: String,
 ) -> Result<String, CollectionProblem> {
-    if let Some(cursor) = cursor.strip_prefix("v2:") {
-        return cursor
-            .split_once(':')
-            .filter(|(previous, _)| *previous == filter)
-            .map(|(_, position)| position.to_owned())
-            .ok_or(CollectionProblem::InvalidRequest);
-    }
-    if !query.requests_only
-        && query.channel.is_none()
-        && query.result.is_none()
-        && query.recorded_from.is_none()
-        && query.recorded_before.is_none()
-    {
-        return Ok(cursor);
-    }
-    Err(CollectionProblem::InvalidRequest)
+    let start = audit_cursor_position(
+        cursor.as_bytes(),
+        filter.as_bytes(),
+        query.requests_only,
+        query.channel.is_some(),
+        query.result.is_some(),
+        query.recorded_from.is_some(),
+        query.recorded_before.is_some(),
+    )
+    .ok_or(CollectionProblem::InvalidRequest)?;
+    Ok(cursor[start..].to_owned())
 }
 
 #[cfg(test)]

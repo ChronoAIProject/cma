@@ -1,0 +1,5 @@
+--- a/src/admin_money_failure_rules.rs
++++ b/src/admin_money_failure_rules.rs
+@@ -145,1 +145,1 @@
+-            return Some(index);
++            return Some(0);
