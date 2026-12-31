@@ -2378,6 +2378,30 @@ items = [
     "waiting_quiet::schedule",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate activation and the exact reservation index before pending Launch Home recovery."
+items = [
+    "pending_home_readiness",
+    "pending_home_readiness::INDEX",
+    "pending_home_readiness::index_definition",
+    "pending_home_readiness::readiness",
+    "pending_home_readiness::reserved_filter",
+    "pending_home_readiness_rules",
+    "pending_home_readiness_rules::PendingHomeIndexInspection",
+    "pending_home_readiness_rules::PendingHomeIndexInspection::DefinitionMismatch",
+    "pending_home_readiness_rules::PendingHomeIndexInspection::Unavailable",
+    "pending_home_readiness_rules::PendingHomeReadinessError",
+    "pending_home_readiness_rules::PendingHomeReadinessError::Disabled",
+    "pending_home_readiness_rules::PendingHomeReadinessError::CapacityInactive",
+    "pending_home_readiness_rules::PendingHomeReadinessError::IndexMissing",
+    "pending_home_readiness_rules::PendingHomeReadinessError::IndexMismatch",
+    "pending_home_readiness_rules::PendingHomeReadinessError::Unavailable",
+    "pending_home_readiness_rules::pending_home_activation",
+    "pending_home_readiness_rules::pending_home_inspected_indexes",
+    "pending_home_readiness_rules::pending_home_index_comparison",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."

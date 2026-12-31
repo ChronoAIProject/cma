@@ -1,0 +1,9 @@
+--- a/src/pending_home_readiness_rules_spec.rs
++++ b/src/pending_home_readiness_rules_spec.rs
+@@ -17,4 +17,4 @@
+         == (observed == Err(PendingHomeIndexInspection::DefinitionMismatch))
+-    &&& (result == Err(PendingHomeReadinessError::Unavailable))
+-        == (observed == Err(PendingHomeIndexInspection::Unavailable))
++    &&& result == Err(PendingHomeReadinessError::Unavailable)
++        ==> observed == Err(PendingHomeIndexInspection::Unavailable)
+ }

@@ -1,0 +1,7 @@
+--- a/src/pending_home_readiness_rules.rs
++++ b/src/pending_home_readiness_rules.rs
+@@ -45,3 +45,3 @@
+         }
+-        Err(PendingHomeIndexInspection::Unavailable) => Err(PendingHomeReadinessError::Unavailable),
++        Err(PendingHomeIndexInspection::Unavailable) => Err(PendingHomeReadinessError::IndexMismatch),
+     }

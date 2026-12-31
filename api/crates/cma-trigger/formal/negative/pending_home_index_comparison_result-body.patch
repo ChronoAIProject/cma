@@ -1,0 +1,7 @@
+--- a/src/pending_home_readiness_rules.rs
++++ b/src/pending_home_readiness_rules.rs
+@@ -56,3 +56,3 @@
+         Ok(0) => Ok(()),
+-        Ok(_) => Err(PendingHomeReadinessError::IndexMissing),
++        Ok(_) => Err(PendingHomeReadinessError::IndexMismatch),
+         Err(_) => Err(PendingHomeReadinessError::IndexMismatch),

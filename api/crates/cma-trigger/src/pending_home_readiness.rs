@@ -1,75 +1,39 @@
-use super::*;
-use crate::store::schema::index_contract_v1::{self, InspectionError};
+//! Gate pending Launch Home reconciliation on the reviewed reservation index.
 
-pub(super) fn index_definition() -> Document {
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use mongodb::bson::{doc, Document};
+
+use crate::pending_home_readiness_rules::{
+    pending_home_activation, pending_home_index_comparison, pending_home_inspected_indexes,
+    PendingHomeIndexInspection, PendingHomeReadinessError,
+};
+
+pub const INDEX: &str = "sandbox_admissions_reserved_launch_homes";
+
+// formal: no decision — Construct the fixed reservation selector.
+pub fn reserved_filter() -> Document {
+    doc! {"_id.scope": "launch_home_capacity", "state": "reserved"}
+}
+
+// formal: no decision — Construct the fixed index definition with the shared reservation selector.
+pub fn index_definition() -> Document {
     doc! {"name": INDEX, "key": {"state": 1, "_id": 1},
     "partialFilterExpression": reserved_filter()}
 }
 
-impl PendingLaunchHomes {
-    pub(in crate::store) async fn readiness(&self) -> Result<(), PendingHomesObservation> {
-        if !self.enabled {
-            return Err(PendingHomesObservation::Disabled);
-        }
-        if !self.active() {
-            return Err(PendingHomesObservation::CapacityInactive);
-        }
-        let database = self.client.database(&self.admissions.namespace().db);
-        let indexes = match index_contract_v1::inspect_collection(&database, ADMISSIONS).await {
-            Ok(Some(indexes)) => indexes,
-            Ok(None) => return Err(PendingHomesObservation::IndexMissing),
-            Err(InspectionError::DefinitionMismatch) => {
-                return Err(PendingHomesObservation::IndexMismatch)
-            }
-            Err(InspectionError::Unavailable) => return Err(PendingHomesObservation::Unavailable),
-        };
-        match index_contract_v1::missing(&indexes, &index_definition()) {
-            Ok(missing) if missing.is_empty() => Ok(()),
-            Ok(_) => Err(PendingHomesObservation::IndexMissing),
-            Err(_) => Err(PendingHomesObservation::IndexMismatch),
-        }
-    }
-
-    pub(super) async fn require_ready(&self) -> Result<(), StoreError> {
-        self.readiness()
-            .await
-            .map_err(|state| unavailable(&format!("pending home recovery is {state:?}")))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn exact_index_contract_rejects_every_unreviewed_definition() {
-        let desired = index_definition();
-        assert!(
-            index_contract_v1::missing(std::slice::from_ref(&desired), &desired)
-                .unwrap()
-                .is_empty()
-        );
-        assert_eq!(
-            index_contract_v1::missing(&[], &desired).unwrap(),
-            vec![desired.clone()]
-        );
-        for (key, value) in [
-            ("name", mongodb::bson::bson!("another-name")),
-            ("key", mongodb::bson::bson!({"_id":1,"state":1})),
-            (
-                "partialFilterExpression",
-                mongodb::bson::bson!({"state":"reserved"}),
-            ),
-            ("hidden", mongodb::bson::bson!(true)),
-            ("unique", mongodb::bson::bson!(true)),
-            ("expireAfterSeconds", mongodb::bson::bson!(60)),
-            ("collation", mongodb::bson::bson!({"locale":"en"})),
-        ] {
-            let mut drifted = desired.clone();
-            drifted.insert(key, value);
-            assert!(
-                index_contract_v1::missing(&[drifted], &desired).is_err(),
-                "{key}"
-            );
-        }
-    }
+/// Inspect the index only while recovery is enabled and capacity is active.
+// formal: blocked — Load the capacity flag and await MongoDB index inspection | blocked | pending_home_activation, pending_home_inspected_indexes and pending_home_index_comparison | pending_home_readiness_observes_activation_and_exact_index
+pub async fn readiness<E>(
+    enabled: bool,
+    activation: &AtomicBool,
+    inspect_indexes: impl Future<Output = Result<Option<Vec<Document>>, PendingHomeIndexInspection>>,
+    compare_indexes: impl FnOnce(&[Document], &Document) -> Result<Vec<Document>, E>,
+) -> Result<(), PendingHomeReadinessError> {
+    pending_home_activation(enabled.then(|| activation.load(Ordering::Relaxed)))?;
+    let indexes = pending_home_inspected_indexes(inspect_indexes.await)?;
+    pending_home_index_comparison(
+        compare_indexes(&indexes, &index_definition()).map(|missing| missing.len()),
+    )
 }

@@ -10,7 +10,12 @@ use super::{
     schema::DOCUMENT_SCHEMA_VERSION,
     settings::SETTINGS,
 };
+use crate::store::schema::index_contract_v1::{self, InspectionError};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_trigger::pending_home_readiness;
+use cma_trigger::pending_home_readiness_rules::{
+    PendingHomeIndexInspection, PendingHomeReadinessError,
+};
 use layer2_core::{
     admission::{PendingHomesObservation, PendingHomesReconciliation},
     StoreError, SubjectId,
@@ -20,6 +25,7 @@ use mongodb::{
     options::Hint,
     Client, ClientSession, Collection,
 };
+pub(super) use pending_home_readiness::{reserved_filter, INDEX};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -27,17 +33,15 @@ use std::sync::{
 use std::time::Duration;
 
 mod correction;
-mod readiness;
+#[cfg(test)]
+mod readiness {
+    mod tests;
+}
 mod repair;
 
-pub(super) const INDEX: &str = "sandbox_admissions_reserved_launch_homes";
 const QUERY_TIME: Duration = Duration::from_secs(3);
 pub(crate) const BATCH_SIZE: i64 = 64;
 const ADMISSIONS: &str = "sandbox_admissions";
-
-pub(super) fn reserved_filter() -> Document {
-    doc! {"_id.scope": "launch_home_capacity", "state": "reserved"}
-}
 
 #[derive(Clone)]
 pub(crate) struct PendingLaunchHomes {
@@ -130,6 +134,45 @@ impl PendingLaunchHomes {
 
     pub(crate) fn active(&self) -> bool {
         self.activation.load(Ordering::Relaxed)
+    }
+
+    async fn index_readiness(&self) -> Result<(), PendingHomeReadinessError> {
+        let inspect_indexes = async {
+            let database = self.client.database(&self.admissions.namespace().db);
+            index_contract_v1::inspect_collection(&database, ADMISSIONS)
+                .await
+                .map_err(|error| match error {
+                    InspectionError::DefinitionMismatch => {
+                        PendingHomeIndexInspection::DefinitionMismatch
+                    }
+                    InspectionError::Unavailable => PendingHomeIndexInspection::Unavailable,
+                })
+        };
+        pending_home_readiness::readiness(
+            self.enabled,
+            &self.activation,
+            inspect_indexes,
+            index_contract_v1::missing,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn readiness(&self) -> Result<(), PendingHomesObservation> {
+        self.index_readiness().await.map_err(|error| match error {
+            PendingHomeReadinessError::Disabled => PendingHomesObservation::Disabled,
+            PendingHomeReadinessError::CapacityInactive => {
+                PendingHomesObservation::CapacityInactive
+            }
+            PendingHomeReadinessError::IndexMissing => PendingHomesObservation::IndexMissing,
+            PendingHomeReadinessError::IndexMismatch => PendingHomesObservation::IndexMismatch,
+            PendingHomeReadinessError::Unavailable => PendingHomesObservation::Unavailable,
+        })
+    }
+
+    async fn require_ready(&self) -> Result<(), StoreError> {
+        self.readiness()
+            .await
+            .map_err(|state| unavailable(&format!("pending home recovery is {state:?}")))
     }
 
     async fn require_activation(&self, session: &mut ClientSession) -> Result<(), Error> {

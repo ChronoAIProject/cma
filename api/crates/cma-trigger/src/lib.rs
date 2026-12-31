@@ -21,6 +21,8 @@ pub mod launch_store_transactions;
 pub mod launch_store_validation;
 pub mod launch_store_validation_rules;
 pub mod nyxid;
+pub mod pending_home_readiness;
+pub mod pending_home_readiness_rules;
 mod policy;
 pub mod quiet_access_rules;
 pub mod rules;

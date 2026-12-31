@@ -1,0 +1,7 @@
+--- a/src/pending_home_readiness_rules.rs
++++ b/src/pending_home_readiness_rules.rs
+@@ -28,3 +28,3 @@
+     match observed {
+-        None => Err(PendingHomeReadinessError::Disabled),
++        None => Err(PendingHomeReadinessError::CapacityInactive),
+         Some(false) => Err(PendingHomeReadinessError::CapacityInactive),
