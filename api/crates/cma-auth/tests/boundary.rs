@@ -4,6 +4,9 @@ mod account_access;
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
 
+#[path = "boundary/credit_hint.rs"]
+mod credit_hint;
+
 #[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection;
 use cma_auth::{auth::keys::valid_provider_key_id, next_auth_counter};

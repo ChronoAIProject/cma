@@ -21,6 +21,8 @@ use std::{
 use tokio::sync::Notify;
 use zeroize::Zeroizing;
 
+use crate::credit_hint_rules::{credit_hint_episode, credit_hint_revision, MAX_SUBJECT_BYTES};
+
 const DELIVERY_ID: &str = "x-nyxid-delivery-id";
 const TIMESTAMP: &str = "x-nyxid-timestamp";
 const SIGNATURE: &str = "x-nyxid-signature";
@@ -29,7 +31,6 @@ const SIGNATURE_PREFIX: &str = "sha256=";
 const TOLERANCE_SECONDS: u64 = 300;
 const DISABLED: &str = "user.disabled";
 const STANDING_CHANGED: &str = "billing.standing_changed";
-const MAX_SUBJECT_BYTES: usize = 128;
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -198,40 +199,31 @@ impl IdentityEventIntake {
     }
 }
 
-// formal: blocked — JSON supplies the typed CMA service, subject and revision of a signed delivery.
+// formal: blocked — Decode the signed billing hint. | serde_json and standard decimal conversion | Pass the original strings and the decoded revision and episode to credit_hint_revision and credit_hint_episode. | signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off
 fn credit_hint(
     id: String,
     data: &serde_json::Value,
     service_id: &str,
 ) -> Option<CreditStandingHint> {
-    if data.get("service_id")?.as_str()? != service_id {
-        return None;
-    }
+    let service = data.get("service_id")?.as_str()?;
     let owner = data.get("user_id")?.as_str()?;
-    if owner.is_empty() || owner.len() > MAX_SUBJECT_BYTES {
-        return None;
-    }
     let input = data.get("standing_revision")?;
-    let revision = if let Some(decimal) = input.as_str() {
+    let canonical;
+    let (revision, spelling) = if let Some(decimal) = input.as_str() {
         let revision: i64 = decimal.parse().ok()?;
-        if revision.to_string() != decimal {
-            return None;
-        }
-        revision
+        canonical = revision.to_string();
+        (revision, Some((decimal, canonical.as_str())))
     } else {
-        input.as_i64()?
+        (input.as_i64()?, None)
     };
-    let revision = u64::try_from(revision)
-        .ok()
-        .filter(|revision| *revision > 0)?;
+    let revision = credit_hint_revision(service, service_id, owner.as_bytes(), revision, spelling)?;
     // The episode is advisory on a delivery. The standing read authorizes any action.
     let restricted_since_revision = data
         .get("restricted_since_revision")
         .and_then(serde_json::Value::as_str)
         .and_then(|decimal| {
             let episode: u64 = decimal.parse().ok()?;
-            (episode > 0 && episode <= revision && episode.to_string() == decimal)
-                .then_some(episode)
+            credit_hint_episode(revision, episode, decimal, &episode.to_string())
         });
     Some(CreditStandingHint {
         id,
