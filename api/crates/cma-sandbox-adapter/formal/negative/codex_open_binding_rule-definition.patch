@@ -1,0 +1,7 @@
+--- a/src/codex/prepared_paths_spec.rs
++++ b/src/codex/prepared_paths_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    allowed == (stored@ == computed@ && directory@ == expected@)
++    allowed ==> (stored@ == computed@ && directory@ == expected@)
+ }

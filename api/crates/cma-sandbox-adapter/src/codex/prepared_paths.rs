@@ -29,3 +29,11 @@ pub fn prepared_worktree_path(root: &str, workspace: &str, worktree: &str) -> St
     path.push_str(worktree);
     path
 }
+
+// Rule — Bind the exact computed digest and qualified worktree to the issued Home request.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures codex_open_binding_rule(
+    stored, computed, directory, expected, allowed
+)))]
+pub fn codex_open_binding(stored: &str, computed: &str, directory: &str, expected: &str) -> bool {
+    cma_runtime_wire::byte_sink::digest_matches(stored, computed) && directory == expected
+}

@@ -17,4 +17,14 @@ pub open spec fn codex_prepared_worktree_rule(
     path =~= root@ + "/"@ + workspace@ + "/.worktrees/"@ + worktree@
 }
 
+pub open spec fn codex_open_binding_rule(
+    stored: &str,
+    computed: &str,
+    directory: &str,
+    expected: &str,
+    allowed: bool,
+) -> bool {
+    allowed == (stored@ == computed@ && directory@ == expected@)
+}
+
 }

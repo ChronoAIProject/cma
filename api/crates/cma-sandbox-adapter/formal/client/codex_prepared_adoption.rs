@@ -3,7 +3,7 @@ use cma_sandbox_adapter::{
         prepared_branch_allowed, prepared_commit_allowed, prepared_component, prepared_readback_allowed,
         prepared_receipt_allowed, prepared_request_allowed, PreparedAdoptionIdentity,
     },
-    codex_prepared_paths::prepared_worktree_path,
+    codex_prepared_paths::{codex_open_binding, prepared_worktree_path},
 };
 use cma_runtime_wire::provider_finality::provider_finality_identifier_rule;
 use vstd::prelude::*;
@@ -172,6 +172,24 @@ pub fn check_prepared_receipt(
             && !(48 <= #[trigger] commit_bytes[i] <= 57 || 97 <= commit_bytes[i] <= 102));
     let allowed = prepared_receipt_allowed(expected, observed, stream, name, branch, commit);
     assert(!allowed == (identity_changed || stream == 0 || malformed_branch || malformed_commit)); // checks codex_prepared_receipt_rule with check_prepared_receipt in codex_prepared_adoption_boundaries
+}
+
+
+pub fn check_codex_open_binding(stored: &str, computed: &str, cwd: &str, worktree: &str) {
+    let accepted = codex_open_binding(stored, computed, cwd, worktree);
+    let ghost mismatch = stored@ != computed@ || cwd@ != worktree@;
+    assert(!accepted == mismatch); // checks codex_open_binding_rule with check_codex_open_binding in codex_open_plan_binding_boundaries
+
+    let same = codex_open_binding("digest", "digest", "/qualified", "/qualified");
+    let bad_digest = codex_open_binding("digest", "", "/qualified", "/qualified");
+    let bad_path = codex_open_binding("digest", "digest", "", "/qualified");
+    proof {
+        reveal_strlit("digest");
+        reveal_strlit("/qualified");
+        reveal_strlit("");
+        assert("digest"@.len() > 0 && "/qualified"@.len() > 0 && ""@.len() == 0);
+    }
+    assert(same && !bad_digest && !bad_path);
 }
 
 }

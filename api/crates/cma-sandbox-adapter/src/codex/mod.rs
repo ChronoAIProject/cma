@@ -17,3 +17,4 @@ pub mod filesystem;
 pub mod filesystem_policy;
 pub mod hosted_runtime;
 pub mod hosted_runtime_policy;
+pub mod provider;

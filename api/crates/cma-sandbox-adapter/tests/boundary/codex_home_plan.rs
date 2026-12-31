@@ -76,3 +76,11 @@ fn codex_home_plan_boundaries() {
     ));
     assert!(codex_launch_plan(true, true).is_none());
 }
+
+#[test]
+fn codex_open_plan_binding_boundaries() {
+    let cwd = "/home/cma/repo/.worktrees/wt-7";
+    assert!(codex_open_binding("recorded", "recorded", cwd, cwd));
+    assert!(!codex_open_binding("changed", "recorded", cwd, cwd));
+    assert!(!codex_open_binding("recorded", "recorded", "/home/cma/repo/.worktrees/wt-70", cwd));
+}

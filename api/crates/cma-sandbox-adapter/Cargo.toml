@@ -669,3 +669,12 @@ items = [
     "codex_hosted_runtime_policy",
     "codex_hosted_runtime_policy::codex_hosted_open",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the exact admitted Codex Open plan after binding its Home request and Worktree."
+items = [
+    "codex_provider",
+    "codex_provider::render_open_agent_plan",
+    "codex_prepared_paths::codex_open_binding",
+]
