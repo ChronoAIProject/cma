@@ -821,3 +821,6 @@ mod recovery_original_open;
 
 #[path = "boundary/recovery_carrier_scalars.rs"]
 mod recovery_carrier_scalars;
+
+#[path = "boundary/recovery_carrier_fields.rs"]
+mod recovery_carrier_fields;
