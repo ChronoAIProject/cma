@@ -1,0 +1,7 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -94,3 +94,3 @@
+         } => {
+-            if operation == issuance_operation && digest == issuance_digest {
++            if operation == issuance_operation || digest == issuance_digest {
+                 Some(provider)

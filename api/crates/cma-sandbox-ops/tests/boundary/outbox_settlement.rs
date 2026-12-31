@@ -23,10 +23,17 @@ fn sealed_credential_roster_rule() {
 }
 #[test]
 fn sealed_credential_entry_rule() {
-    assert!(sealed_credential_entry(true, Some(5), true, true));
-    assert!(sealed_credential_entry(true, None, false, false));
-    assert!(!sealed_credential_entry(true, Some(5), false, false));
-    assert!(!sealed_credential_entry(true, Some(0), true, true));
+    assert!(sealed_credential_entry(Some("ref"), Some(5), true));
+    assert!(sealed_credential_entry(None, None, false));
+    assert!(!sealed_credential_entry(None, Some(5), false));
+    assert!(!sealed_credential_entry(Some("ref"), Some(0), true));
+    assert!(!sealed_credential_entry(Some("ref"), None, false));
+    assert!(!sealed_credential_entry(Some(""), None, true));
+    assert!(!sealed_credential_entry(Some("a\u{2003}b"), None, true));
+    let last = "é".repeat(64);
+    assert!(sealed_credential_entry(Some(&last), None, true));
+    let first_refused = format!("{last}x");
+    assert!(!sealed_credential_entry(Some(&first_refused), None, true));
 }
 #[test]
 fn prepared_home_released_rule() {
@@ -60,4 +67,39 @@ fn failed_home_dispatch_rule() {
     assert!(failed_home_dispatch(true, true, true, true, true));
     assert!(!failed_home_dispatch(true, true, true, true, false));
     assert!(!failed_home_dispatch(true, true, true, false, true));
+}
+
+#[test]
+fn sealed_issuance_provider_rule() {
+    let target = || SealedIssuanceTarget::Mint {
+        operation: "original",
+        provider: "the-provider",
+        digest: "digest",
+    };
+    assert_eq!(
+        sealed_issuance_provider(target(), "original", "digest", 1),
+        Some("the-provider")
+    );
+    assert_eq!(
+        sealed_issuance_provider(target(), "foreign", "digest", 1),
+        None
+    );
+    assert_eq!(
+        sealed_issuance_provider(target(), "original", "foreign", 1),
+        None
+    );
+    assert_eq!(
+        sealed_issuance_provider(target(), "original", "digest", 0),
+        None
+    );
+    let max = i64::MAX as u64;
+    let key = || SealedIssuanceTarget::Key("key-provider");
+    assert_eq!(
+        sealed_issuance_provider(key(), "mint", "digest", max),
+        Some("key-provider")
+    );
+    assert_eq!(
+        sealed_issuance_provider(key(), "mint", "digest", max + 1),
+        None
+    );
 }

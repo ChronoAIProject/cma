@@ -1,4 +1,5 @@
 verus! {
+use vstd::string::StringSliceAdditionalSpecFns;
 pub open spec fn debt_envelope_rule(id: &str, key: &str, expected: &str, shard: i64, expected_shard: i64, attempts: i64, result: bool) -> bool {
     result <==> (id@ == expected@ && key@ == expected@ && shard == expected_shard && attempts >= 0)
 }
@@ -8,8 +9,31 @@ pub open spec fn debt_origin_lineage_rule(resource: bool, same_sandbox: bool, ad
 pub open spec fn sealed_credential_roster_rule(owner: bool, sandbox: bool, unique: usize, entries: usize, exact_targets: bool, result: bool) -> bool {
     result <==> (owner && sandbox && unique > 0 && unique == entries && exact_targets)
 }
-pub open spec fn sealed_credential_entry_rule(connection_valid: bool, grant_time: Option<u64>, issuance: bool, has_connection: bool, result: bool) -> bool {
-    result <==> (connection_valid && (grant_time.is_some() ==> grant_time.unwrap() > 0) && ((has_connection || grant_time.is_some()) ==> issuance))
+pub open spec fn sealed_credential_entry_rule(connection: Option<&str>, grant_time: Option<u64>, issuance: bool, result: bool) -> bool {
+    let reference_ok = match connection {
+        Some(reference) => 0 < reference.spec_bytes().len() <= 128
+            && !(exists |i: int| 0 <= i < reference@.len() && (#[trigger] reference@[i]).is_whitespace()),
+        None => true,
+    };
+    result <==> (reference_ok && (grant_time.is_some() ==> grant_time.unwrap() > 0)
+        && ((connection.is_some() || grant_time.is_some()) ==> issuance))
+}
+pub open spec fn sealed_issuance_provider_rule(
+    target: SealedIssuanceTarget<'_>,
+    issuance_operation: &str,
+    issuance_digest: &str,
+    generation: u64,
+    selected: Option<&str>,
+) -> bool {
+    let allowed = 0 < generation <= i64::MAX as u64;
+    match target {
+        SealedIssuanceTarget::Key(provider) =>
+            (selected == Some(provider) && allowed) || (selected is None && !allowed),
+        SealedIssuanceTarget::Mint { operation, provider, digest } => {
+            let exact = allowed && operation@ == issuance_operation@ && digest@ == issuance_digest@;
+            (selected == Some(provider) && exact) || (selected is None && !exact)
+        },
+    }
 }
 pub open spec fn prepared_home_released_rule(released: bool, cleanup: Option<bool>, result: bool) -> bool {
     result <==> (released && cleanup != Some(false))

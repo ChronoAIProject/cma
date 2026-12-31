@@ -124,3 +124,82 @@ async fn finished_claim_write_uses_original_session() {
     assert_eq!(current.get_str("status").unwrap(), "settled");
     assert!(!current.contains_key("claim"));
 }
+
+#[test]
+fn sealed_credential_storage_preserves_the_typed_grant_and_absence() {
+    use cma_core_store::outbox_debt_storage::{
+        SealedCredentialAuthority, SealedCredentialIssuance, SealedCredentialTargetAuthority,
+    };
+    use cma_sandbox_domain::outbox_debt::CredentialTarget;
+    use cma_types::{SandboxId, SubjectId};
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Grant {
+        granted_at_ms: u64,
+        token_generation: Option<u64>,
+    }
+
+    let authority = SealedCredentialAuthority {
+        owner_id: SubjectId::new("owner"),
+        sandbox_id: SandboxId("sandbox".into()),
+        targets: vec![
+            SealedCredentialTargetAuthority {
+                target: CredentialTarget::Key {
+                    provider_identity: "provider".into(),
+                    provider_key_id: "key".into(),
+                },
+                issuance: Some(SealedCredentialIssuance {
+                    mint_op_id: "mint".into(),
+                    request_digest: "request".into(),
+                    generation: 7,
+                }),
+                connection_ref: Some("connection".into()),
+                original_grant: Some(Grant {
+                    granted_at_ms: 11,
+                    token_generation: Some(7),
+                }),
+            },
+            SealedCredentialTargetAuthority {
+                target: CredentialTarget::Mint {
+                    mint_op_id: "historical".into(),
+                    provider_identity: "provider".into(),
+                    request_digest: "request".into(),
+                },
+                issuance: None,
+                connection_ref: None,
+                original_grant: None,
+            },
+        ],
+    };
+    let stored = serialize_to_document(&authority).unwrap();
+    assert_eq!(
+        stored,
+        doc! {
+            "owner_id": "owner",
+            "sandbox_id": "sandbox",
+            "targets": [
+                {
+                    "target": {"kind":"key", "provider_identity":"provider", "provider_key_id":"key"},
+                    "issuance": {"mint_op_id":"mint", "request_digest":"request", "generation":7_i64},
+                    "connection_ref": "connection",
+                    "original_grant": {"granted_at_ms":11_i64, "token_generation":7_i64},
+                },
+                {
+                    "target": {"kind":"mint", "mint_op_id":"historical",
+                        "provider_identity":"provider", "request_digest":"request"},
+                },
+            ],
+        }
+    );
+    assert_eq!(
+        deserialize_from_document::<SealedCredentialAuthority<Grant>>(stored.clone()).unwrap(),
+        authority
+    );
+
+    let mut extra = stored;
+    extra.insert("extra", true);
+    assert!(deserialize_from_document::<SealedCredentialAuthority<Grant>>(extra).is_err());
+}

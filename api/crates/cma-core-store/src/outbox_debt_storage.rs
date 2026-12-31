@@ -2,7 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
+use cma_types::{SandboxId, SubjectId};
 use mongodb::{bson::Document, ClientSession, Collection};
+use serde::{Deserialize, Serialize};
 
 /// Prefetched retirement evidence from the caller's transaction.
 #[derive(Clone, Copy, Default)]
@@ -48,4 +51,32 @@ pub async fn write_finished_claim(
         None => write.await?,
     };
     Ok(result.matched_count)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealedCredentialAuthority<Grant> {
+    pub owner_id: SubjectId,
+    pub sandbox_id: SandboxId,
+    pub targets: Vec<SealedCredentialTargetAuthority<Grant>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, bound(deserialize = "Grant: Deserialize<'de>"))]
+pub struct SealedCredentialTargetAuthority<Grant> {
+    pub target: CredentialTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuance: Option<SealedCredentialIssuance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_grant: Option<Grant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealedCredentialIssuance {
+    pub mint_op_id: String,
+    pub request_digest: String,
+    pub generation: u64,
 }

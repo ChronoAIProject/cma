@@ -7,108 +7,86 @@ use super::*;
 use crate::store::sandbox_credentials::retirement_identity::{
     valid_issuance_digest, valid_issuance_mint_id,
 };
-use cma_sandbox_ops::outbox_settlement_rules::{sealed_credential_entry, sealed_credential_roster};
+use cma_sandbox_ops::outbox_settlement_rules::{
+    sealed_credential_entry, sealed_credential_roster, sealed_issuance_provider,
+    SealedIssuanceTarget,
+};
 
 pub(crate) use cma_sandbox_ops::outbox_candidate::CREDENTIAL_ISSUANCE_AUTHORITY;
 
 pub(crate) use cma_core_store::outbox_debt_storage::RetireDebtPlanContext as RetireDebtContext;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SealedCredentialAuthority {
-    pub owner_id: SubjectId,
-    pub sandbox_id: SandboxId,
-    pub targets: Vec<SealedCredentialTargetAuthority>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SealedCredentialTargetAuthority {
-    pub target: CredentialTarget,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issuance: Option<SealedCredentialIssuance>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection_ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub original_grant: Option<RetirementAuthorityVersion>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SealedCredentialIssuance {
-    pub mint_op_id: String,
-    pub request_digest: String,
-    pub generation: u64,
-}
+pub(crate) use cma_core_store::outbox_debt_storage::SealedCredentialIssuance;
+pub(crate) type SealedCredentialAuthority =
+    cma_core_store::outbox_debt_storage::SealedCredentialAuthority<RetirementAuthorityVersion>;
+pub(crate) type SealedCredentialTargetAuthority =
+    cma_core_store::outbox_debt_storage::SealedCredentialTargetAuthority<RetirementAuthorityVersion>;
 
 fn invalid() -> WriterError {
     WriterError::Invalid("sealed credential issuance authority")
 }
 
-impl SealedCredentialAuthority {
-    pub(in crate::store) fn validate(
-        &self,
-        owner: &SubjectId,
-        sandbox: &SandboxId,
-        targets: &[CredentialTarget],
-    ) -> Result<(), WriterError> {
-        let captured: BTreeSet<_> = self.targets.iter().map(|entry| &entry.target).collect();
-        if !sealed_credential_roster(
-            &self.owner_id == owner,
-            &self.sandbox_id == sandbox,
-            captured.len(),
-            self.targets.len(),
-            captured == targets.iter().collect(),
+// formal: open — The legacy caller still checks exact owner, Sandbox and credential roster.
+pub(in crate::store) fn validate_sealed_credential_authority(
+    authority: &SealedCredentialAuthority,
+    owner: &SubjectId,
+    sandbox: &SandboxId,
+    targets: &[CredentialTarget],
+) -> Result<(), WriterError> {
+    let captured: BTreeSet<_> = authority.targets.iter().map(|entry| &entry.target).collect();
+    if !sealed_credential_roster(
+        &authority.owner_id == owner,
+        &authority.sandbox_id == sandbox,
+        captured.len(),
+        authority.targets.len(),
+        captured == targets.iter().collect(),
+    ) {
+        return Err(invalid());
+    }
+    for entry in &authority.targets {
+        if !sealed_credential_entry(
+            entry.connection_ref.as_deref(),
+            entry.original_grant.map(|grant| grant.granted_at_ms),
+            entry.issuance.is_some(),
         ) {
             return Err(invalid());
         }
-        for entry in &self.targets {
-            let connection_valid = entry.connection_ref.as_deref().is_none_or(|reference| {
-                !reference.is_empty()
-                    && reference.len() <= 128
-                    && !reference.chars().any(char::is_whitespace)
-            });
-            if !sealed_credential_entry(
-                connection_valid,
-                entry.original_grant.map(|grant| grant.granted_at_ms),
-                entry.issuance.is_some(),
-                entry.connection_ref.is_some(),
-            ) {
-                return Err(invalid());
-            }
-            if let Some(issuance) = &entry.issuance {
-                issuance.validate(&entry.target)?;
-            }
+        if let Some(issuance) = &entry.issuance {
+            validate_sealed_credential_issuance(issuance, &entry.target)?;
         }
-        Ok(())
     }
+    Ok(())
 }
 
-impl SealedCredentialIssuance {
-    fn validate(&self, target: &CredentialTarget) -> Result<(), WriterError> {
-        let provider_identity = match target {
-            CredentialTarget::Key {
-                provider_identity, ..
-            } => provider_identity,
-            CredentialTarget::Mint {
-                mint_op_id,
-                provider_identity,
-                request_digest,
-            } if mint_op_id == &self.mint_op_id && request_digest == &self.request_digest => {
-                provider_identity
+// formal: core — Check exact issuance identity and signed generation before using the existing Mint parser and digest validators. | cma_sandbox_ops::outbox_settlement_rules::sealed_issuance_provider
+fn validate_sealed_credential_issuance(
+    issuance: &SealedCredentialIssuance,
+    target: &CredentialTarget,
+) -> Result<(), WriterError> {
+    let target = match target {
+        CredentialTarget::Key { provider_identity, .. } => SealedIssuanceTarget::Key(provider_identity),
+        CredentialTarget::Mint { mint_op_id, provider_identity, request_digest } => {
+            SealedIssuanceTarget::Mint {
+                operation: mint_op_id,
+                provider: provider_identity,
+                digest: request_digest,
             }
-            CredentialTarget::Mint { .. } => return Err(invalid()),
-        };
-        if self.generation == 0
-            || signed(self.generation).is_err()
-            || !valid_issuance_mint_id(&self.mint_op_id)
-            || !valid_issuance_digest(provider_identity)
-            || !valid_issuance_digest(&self.request_digest)
-        {
-            return Err(invalid());
         }
-        Ok(())
+    };
+    let provider_identity = sealed_issuance_provider(
+        target,
+        &issuance.mint_op_id,
+        &issuance.request_digest,
+        issuance.generation,
+    )
+    .ok_or_else(invalid)?;
+    if !valid_issuance_mint_id(&issuance.mint_op_id)
+        || !valid_issuance_digest(provider_identity)
+        || !valid_issuance_digest(&issuance.request_digest)
+    {
+        return Err(invalid());
     }
+    Ok(())
 }
 
 pub(crate) fn decode_sealed_credential_authority(
@@ -138,7 +116,7 @@ pub(crate) fn decode_sealed_credential_authority(
     if raw_targets.len() != targets.len() {
         return Err(invalid());
     }
-    lineage.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+    validate_sealed_credential_authority(&lineage, &origin.owner_id, &origin.sandbox_id, &targets)?;
     Ok(Some(lineage))
 }
 
@@ -178,7 +156,12 @@ impl OutboxDebtStore {
             return Err(invalid());
         };
         let authority = build(targets.clone());
-        authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+        validate_sealed_credential_authority(
+            &authority,
+            &origin.owner_id,
+            &origin.sandbox_id,
+            &targets,
+        )?;
         let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
             .map_err(|_| WriterError::Invalid("target BSON"))?;
         let mut envelope = origin.envelope(CREDENTIAL)?;
@@ -335,7 +318,12 @@ impl OutboxDebtStore {
                                 return Err(invalid());
                             };
                             let authority = build(targets.clone());
-                            authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+                            validate_sealed_credential_authority(
+                                &authority,
+                                &origin.owner_id,
+                                &origin.sandbox_id,
+                                &targets,
+                            )?;
                             let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
                                 .map_err(|_| WriterError::Invalid("target BSON"))?;
                             let mut envelope = origin.envelope(CREDENTIAL)?;
@@ -426,7 +414,12 @@ impl OutboxDebtStore {
             return Err(invalid());
         };
         let authority = build(targets.clone());
-        authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+        validate_sealed_credential_authority(
+            &authority,
+            &origin.owner_id,
+            &origin.sandbox_id,
+            &targets,
+        )?;
         if let Some(existing) = decode_sealed_credential_authority(&row)? {
             return if existing == authority {
                 Ok(())

@@ -36,20 +36,69 @@ pub fn sealed_credential_roster(
     owner && sandbox && unique > 0 && unique == entries && exact_targets
 }
 
-// Rule — A supplemental connection or grant requires a sealed issuance; any captured grant has a positive grant timestamp.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sealed_credential_entry_rule(connection_valid, grant_time, issuance, has_connection, result)))]
+// Rule — A connection is 1–128 UTF-8 bytes without Unicode whitespace. Any connection or grant requires sealed issuance, and a grant time is positive.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sealed_credential_entry_rule(connection, grant_time, issuance, result)))]
 pub fn sealed_credential_entry(
-    connection_valid: bool,
+    connection: Option<&str>,
     grant_time: Option<u64>,
     issuance: bool,
-    has_connection: bool,
 ) -> bool {
+    let connection_valid = match connection {
+        None => true,
+        Some(reference) => {
+            let bytes = reference.as_bytes().len();
+            bytes > 0
+                && bytes <= 128
+                && !reference.chars().any(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(whitespace: bool => ensures whitespace == scalar.is_whitespace()))]
+                    |scalar: char| scalar.is_whitespace(),
+                )
+        }
+    };
     connection_valid
         && match grant_time {
             Some(time) => time > 0,
             None => true,
         }
-        && (issuance || (!has_connection && grant_time.is_none()))
+        && (issuance || (connection.is_none() && grant_time.is_none()))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SealedIssuanceTarget<'a> {
+    Key(&'a str),
+    Mint {
+        operation: &'a str,
+        provider: &'a str,
+        digest: &'a str,
+    },
+}
+
+// Rule — Return the target's exact provider for a positive signed generation. A Mint must retain its recorded operation and request digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures sealed_issuance_provider_rule(target, issuance_operation, issuance_digest, generation, selected)))]
+pub fn sealed_issuance_provider<'a>(
+    target: SealedIssuanceTarget<'a>,
+    issuance_operation: &str,
+    issuance_digest: &str,
+    generation: u64,
+) -> Option<&'a str> {
+    if generation == 0 || generation > i64::MAX as u64 {
+        return None;
+    }
+    match target {
+        SealedIssuanceTarget::Key(provider) => Some(provider),
+        SealedIssuanceTarget::Mint {
+            operation,
+            provider,
+            digest,
+        } => {
+            if operation == issuance_operation && digest == issuance_digest {
+                Some(provider)
+            } else {
+                None
+            }
+        }
+    }
 }
 
 // Rule — A prepared Home may record settlement only when released and with no uncleared native cleanup.

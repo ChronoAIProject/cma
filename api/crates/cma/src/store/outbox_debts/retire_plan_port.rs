@@ -371,7 +371,12 @@ fn build_pending_doc(
             return Err(WriterError::Invalid("sealed credential issuance authority"));
         };
         let authority = build(targets.clone());
-        authority.validate(&origin.owner_id, &origin.sandbox_id, &targets)?;
+        validate_sealed_credential_authority(
+            &authority,
+            &origin.owner_id,
+            &origin.sandbox_id,
+            &targets,
+        )?;
         let encoded_targets = mongodb::bson::serialize_to_bson(&targets)
             .map_err(|_| WriterError::Invalid("target BSON"))?;
         let mut envelope = origin.envelope(CREDENTIAL)?;
