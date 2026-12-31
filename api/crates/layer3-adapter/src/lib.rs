@@ -92,7 +92,6 @@ mod prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
-mod released_runtime;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
@@ -212,9 +211,11 @@ pub use provider_finality::{
     provider_request_digest, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
     RuntimeProvisionReceipt,
 };
-pub use released_runtime::{
-    released_image, PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime,
-    ReleasedRuntimeSource, StaleReleasedRuntime,
+pub use cma_sandbox_adapter::released_runtime::{
+    released_image, PinnedReleasedRuntime, ReleasedRuntimeImage,
+};
+pub use cma_sandbox_contract::released_runtime::{
+    ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource, StaleReleasedRuntime,
 };
 pub use runtime::PlatformServiceRoute;
 pub use runtime::{

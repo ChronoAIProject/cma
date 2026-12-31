@@ -995,6 +995,8 @@ dependencies = [
 name = "cma-sandbox-adapter"
 version = "0.1.0"
 dependencies = [
+ "cma-runtime-wire",
+ "cma-sandbox-contract",
  "http",
 ]
 

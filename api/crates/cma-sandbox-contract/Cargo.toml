@@ -809,3 +809,18 @@ items = [
     "receiver_settlement::terminal_evidence",
     "receiver_settlement::transport_failure",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the captured release from a deployment or durable source with both released image lanes and their revisions."
+items = [
+    "released_runtime::ReleasedRuntime",
+    "released_runtime::ReleasedRuntime::revision",
+    "released_runtime::ReleasedRuntime::agent",
+    "released_runtime::ReleasedRuntime::machine",
+    "released_runtime::ReleasedRuntime::lane_revisions",
+    "released_runtime::ReleasedRuntimeSource",
+    "released_runtime::ReleasedRuntimeSource::snapshot",
+    "released_runtime::ReleasedRuntimeSource::require_current",
+    "released_runtime::ReleasedRuntimeSource::refresh_after_stale",
+]
