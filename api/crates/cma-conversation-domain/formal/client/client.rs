@@ -92,3 +92,5 @@ include!("agent_log_client.rs");
 include!("output_index_client.rs");
 
 include!("suggestions_client.rs");
+
+include!("queued_dispatch_client.rs");

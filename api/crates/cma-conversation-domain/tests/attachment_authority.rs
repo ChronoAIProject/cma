@@ -120,6 +120,8 @@ mod agent_output_index;
 #[path = "boundary/pending_approvals.rs"]
 mod pending_approvals;
 
+#[path = "boundary/queued_dispatch.rs"]
+mod queued_dispatch;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 #[path = "boundary/task_activity.rs"]
