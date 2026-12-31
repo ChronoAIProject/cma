@@ -1904,3 +1904,6 @@ mod retirement_rules;
 
 #[path = "boundary/held_storage_rules.rs"]
 mod held_storage_rules;
+
+#[path = "boundary/retirement_stage_rules.rs"]
+mod retirement_stage_rules;

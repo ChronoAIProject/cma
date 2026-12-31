@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn retirement_ready_headers(observed: &[u8], expected: &[u8], format: &[u8]) -> bool {
+-    exact_bytes(observed, expected)
++    exact_bytes(observed, observed)
+         && exact_bytes(format, b"runtime-ledger-retirement-archive-ready-v1")

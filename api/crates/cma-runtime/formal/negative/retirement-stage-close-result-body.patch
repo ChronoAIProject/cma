@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -137,2 +137,2 @@
+-    let result = operation?;
+-    close?;
++    close?;
++    let result = operation?;

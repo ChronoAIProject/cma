@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -9,1 +9,1 @@
+-        allowed <==> same_bytes(summary.format@, b"runtime-ledger-retirement-archive-v1"@)
++        allowed ==> same_bytes(summary.format@, b"runtime-ledger-retirement-archive-v1"@)

@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -169,1 +169,1 @@
+-        && original.changed.1 == current.changed.1
++        && original.changed.1 == original.changed.1

@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -209,1 +209,1 @@
+-        Some(canonical) => exact_bytes(raw, canonical),
++        Some(canonical) => exact_bytes(canonical, canonical),

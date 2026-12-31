@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -105,1 +105,1 @@
+-    same_held_file(original[0], current[0]) && same_held_file(original[1], current[1])
++    same_held_file(original[0], current[0]) && same_held_file(original[1], current[0])

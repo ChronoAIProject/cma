@@ -12,6 +12,11 @@ use super::io::Directory;
 use super::{capacity_at_least, changed, invalid};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::held_storage_rules::same_held_file;
+use cma_runtime::retirement_stage_rules::{
+    manifest_capacity_error, retirement_private_directory, stage_remaining_bytes,
+    ManifestWriteError,
+};
 
 pub(super) struct Archive {
     directory: Directory,
@@ -51,7 +56,9 @@ impl Archive {
         parent.0.sync_all().map_err(|_| storage())?;
         let directory = parent.child(name)?.ok_or_else(changed)?;
         let metadata = directory.0.metadata().map_err(|_| storage())?;
-        if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+        if !retirement_private_directory(metadata.mode(), metadata.uid(), unsafe {
+            libc::geteuid()
+        }) {
             return Err(invalid());
         }
         let identity = (metadata.dev(), metadata.ino());
@@ -78,6 +85,7 @@ impl Archive {
         Ok(directory)
     }
 
+    // formal: core — Compare the live database directory against the held directory identity. | held_storage_rules::same_held_file
     pub(super) fn verify_database(&self, expected: &Directory) -> Result<()> {
         self.verify()?;
         let actual = self
@@ -86,7 +94,10 @@ impl Archive {
             .ok_or_else(changed)?
             .identity()?;
         let expected = expected.identity()?;
-        if (actual.device, actual.inode) != (expected.device, expected.inode) {
+        if !same_held_file(
+            (actual.device, actual.inode),
+            (expected.device, expected.inode),
+        ) {
             return Err(changed());
         }
         Ok(())
@@ -171,6 +182,7 @@ impl Archive {
         self.json_verified(name, value, maximum, || Ok(()))
     }
 
+    // formal: core — Apply the proved byte budget and capacity mapping to the serializer observations. | retirement_stage_rules::manifest_capacity_error
     fn json_verified(
         &self,
         name: &str,
@@ -185,13 +197,15 @@ impl Archive {
             remaining: u64,
         }
         impl Write for HashWriter<'_> {
+            // formal: core — Check the input against the remaining budget and charge only bytes written. | retirement_stage_rules::stage_remaining_bytes
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                if bytes.len() as u64 > self.remaining {
+                if stage_remaining_bytes(self.remaining, bytes.len() as u64).is_none() {
                     return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
                 }
                 let length = self.file.write(bytes)?;
                 self.digest.update(&bytes[..length]);
-                self.remaining -= length as u64;
+                self.remaining = stage_remaining_bytes(self.remaining, length as u64)
+                    .expect("file write fits the checked manifest budget");
                 Ok(length)
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -210,10 +224,13 @@ impl Archive {
                     value,
                 )
                 .map_err(|error| {
-                    if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
-                        capacity_at_least("manifest_bytes", u128::from(maximum) + 1)
-                    } else {
-                        storage()
+                    let kind = match error.io_error_kind() {
+                        Some(std::io::ErrorKind::FileTooLarge) => ManifestWriteError::FileTooLarge,
+                        _ => ManifestWriteError::Other,
+                    };
+                    match manifest_capacity_error(kind, maximum) {
+                        Some(minimum) => capacity_at_least("manifest_bytes", minimum),
+                        None => storage(),
                     }
                 })
             },

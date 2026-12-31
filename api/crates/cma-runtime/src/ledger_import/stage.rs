@@ -5,8 +5,12 @@ use super::plan_io::Archive;
 use super::{changed, invalid, sealed, Budget, Limits};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
-use crate::mutation_journal::{Record, Subject};
+use crate::mutation_journal::Record;
 use crate::mutation_ledger::import::HeldImport;
+use cma_runtime::retirement_stage_rules::{
+    artifact_file_unchanged, artifact_paths_overlap, stage_database_pair_unchanged,
+    stage_generation, staged_process_record,
+};
 
 pub(super) const PAGES: u32 = 1024 * 1024 * 1024 / 4096;
 
@@ -20,6 +24,7 @@ pub(super) enum Boundary {
     Ready,
 }
 
+// formal: no decision — Forward the stage inputs with the fixed page limit and boundary callback.
 pub(super) async fn create(
     config: RuntimeConfig,
     plan: &Path,
@@ -38,7 +43,15 @@ pub(super) async fn create_checked(
     mut boundary: impl FnMut(Boundary) -> Result<()>,
 ) -> Result<serde_json::Value> {
     let mut budget = Budget::new(Limits::default());
-    if destination.starts_with(plan_path) || plan_path.starts_with(destination) {
+    let plan_components: Vec<_> = plan_path
+        .components()
+        .map(|part| part.as_os_str().as_encoded_bytes())
+        .collect();
+    let destination_components: Vec<_> = destination
+        .components()
+        .map(|part| part.as_os_str().as_encoded_bytes())
+        .collect();
+    if artifact_paths_overlap(&plan_components, &destination_components) {
         return Err(invalid());
     }
     let (plan, analysis) =
@@ -79,10 +92,16 @@ pub(super) async fn create_checked(
     archive.verify_database(&database)?;
     let closed_directory = database.identity()?;
     let closed_file = database.file_identity("ledger.sqlite3")?;
-    if (original_directory.device, original_directory.inode)
-        != (closed_directory.device, closed_directory.inode)
-        || (original_file.device, original_file.inode) != (closed_file.device, closed_file.inode)
-    {
+    if !stage_database_pair_unchanged(
+        [
+            (original_directory.device, original_directory.inode),
+            (original_file.device, original_file.inode),
+        ],
+        [
+            (closed_directory.device, closed_directory.inode),
+            (closed_file.device, closed_file.inode),
+        ],
+    ) {
         return Err(changed());
     }
     boundary(Boundary::Closed)?;
@@ -103,8 +122,11 @@ pub(super) async fn create_checked(
     sealed::open_with_limits(&config, plan_path, expected, budget.remaining_limits()?)?;
     let verify_database = || {
         archive.verify_database(&database)?;
-        if database.identity()? != closed_directory
-            || database.file_identity("ledger.sqlite3")? != closed_file
+        if !artifact_file_unchanged(closed_directory.observed(), database.identity()?.observed())
+            || !artifact_file_unchanged(
+                closed_file.observed(),
+                database.file_identity("ledger.sqlite3")?.observed(),
+            )
         {
             return Err(changed());
         }
@@ -152,16 +174,12 @@ async fn fill(
     for (scope, index) in analysis.retained_journals(&plan.inventory)? {
         let bytes = plan.inventory.read(index, budget)?;
         let mut scoped = config.clone();
-        if scope != 0 {
-            scoped.generation = scope;
-        }
+        scoped.generation = stage_generation(scoped.generation, scope);
         let operation = Record::decode(&bytes, &scoped)?.operation();
-        if matches!(operation.subject, Subject::OpenAgent { .. })
-            || crate::mutation_journal::process_history::uses_incarnation(
-                &operation.subject,
-                &operation.operation_id,
-            )
-        {
+        if staged_process_record(
+            operation.subject.observed(),
+            operation.operation_id.as_bytes(),
+        ) {
             processes.push((scope, index));
         }
         store.journal(scope, bytes).await?;

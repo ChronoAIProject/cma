@@ -8,6 +8,7 @@ use std::path::{Component, Path};
 
 use super::{changed, invalid, invalid_guard, invalid_io, Budget};
 use crate::failure::Result;
+use cma_runtime::retirement_stage_rules::{artifact_sealed_file, ArtifactFileIdentity};
 
 pub(crate) struct Directory(pub(super) File);
 
@@ -38,8 +39,22 @@ impl From<Metadata> for Identity {
 }
 
 impl Identity {
+    // formal: no decision — Project every stat field used by the original identity equality.
+    pub(super) fn observed(&self) -> ArtifactFileIdentity {
+        ArtifactFileIdentity {
+            device: self.device,
+            inode: self.inode,
+            bytes: self.bytes,
+            mode: self.mode,
+            links: self.links,
+            modified: self.modified,
+            changed: self.changed,
+        }
+    }
+
+    // formal: core — Check all native permission bits and the link count. | retirement_stage_rules::artifact_sealed_file
     pub(super) fn sealed_file(&self) -> bool {
-        self.mode & 0o777 == 0o400 && self.links == 1
+        artifact_sealed_file(self.mode, self.links)
     }
 
     pub(super) fn modification_time(&self) -> (i64, i64) {

@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -47,1 +47,1 @@
+-        &&& (kind == Some(1u8) <==> !temporary && source is Journal)
++        &&& (kind == Some(1u8) ==> !temporary && source is Journal)

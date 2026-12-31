@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -108,1 +108,1 @@
+-        selected <==> subject is OpenAgent || (subject is CloseAgent && !legacy_close)
++        selected ==> subject is OpenAgent || (subject is CloseAgent && !legacy_close)

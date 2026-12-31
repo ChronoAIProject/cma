@@ -1,0 +1,7 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -107,3 +107,3 @@
+ pub fn stage_generation(default_generation: u64, scope: u64) -> u64 {
+-    if scope == 0 {
++    if scope != 0 {
+         default_generation

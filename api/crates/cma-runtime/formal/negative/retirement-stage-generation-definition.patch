@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -54,1 +54,1 @@
+-        &&& (scope == 0 ==> generation == default_generation)
++        &&& (true)

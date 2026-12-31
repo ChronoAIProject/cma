@@ -1178,3 +1178,5 @@ mod held_import_rules_client;
 mod retirement_rules_client;
 
 mod held_storage_rules_client;
+
+mod retirement_stage_rules_client;

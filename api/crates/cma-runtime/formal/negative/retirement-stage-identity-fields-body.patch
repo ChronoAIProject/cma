@@ -1,0 +1,8 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -164,4 +164,4 @@
+         b"chrono.runtime.ledger.retirement.archive.v1\0",
++        observation,
+         plan,
+-        observation,
+     ]

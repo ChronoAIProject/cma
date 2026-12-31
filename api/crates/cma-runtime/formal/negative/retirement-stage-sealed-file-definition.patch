@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -116,1 +116,1 @@
+-        allowed <==> links == 1 && mode & 0o777 == 0o400
++        allowed ==> links == 1 && mode & 0o777 == 0o400

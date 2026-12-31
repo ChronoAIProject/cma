@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -110,1 +110,1 @@
+-    limit.checked_sub(length)
++    limit.checked_sub(length.saturating_add(1))

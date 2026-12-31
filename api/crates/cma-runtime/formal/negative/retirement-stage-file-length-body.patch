@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -230,1 +230,1 @@
+-        ArtifactSizedFile::EmergencyReserve => reserve_bytes,
++        ArtifactSizedFile::EmergencyReserve => 0,

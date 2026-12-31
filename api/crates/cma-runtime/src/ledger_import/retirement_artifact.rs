@@ -8,6 +8,12 @@ use serde::Deserialize;
 use super::{changed, invalid, io::Directory, retirement, Budget, Limits};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use cma_runtime::enforcement::{exact_bytes, lower_hex};
+use cma_runtime::retirement_stage_rules::{
+    artifact_canonical_id, artifact_directory_allowed, artifact_file_length_allowed,
+    artifact_file_unchanged, retirement_private_directory, retirement_ready_headers,
+    retirement_summary_allowed, ArtifactDirectory, ArtifactSizedFile, Summary as ObservedSummary,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +41,7 @@ struct Summary {
     archived_bytes: u64,
 }
 
+// formal: core — Check the detached manifest, ordered directory entries and exact retained artifact observations. | retirement_stage_rules::retirement_summary_allowed
 pub(super) fn verify(
     config: &RuntimeConfig,
     path: &Path,
@@ -47,7 +54,9 @@ pub(super) fn verify(
     private(&directory)?;
     let original_directory = directory.identity()?;
     let mut budget = Budget::new(Limits::default());
-    if directory.names(&mut budget)? != ["database", "observation.json", "ready.json"] {
+    let envelope = directory.names(&mut budget)?;
+    let names = [0, 1, 2].map(|index| envelope.get(index).map(|name| name.as_bytes()));
+    if !artifact_directory_allowed(ArtifactDirectory::Envelope, envelope.len(), names) {
         return Err(invalid());
     }
     if !directory.file_identity("ready.json")?.sealed_file()
@@ -57,33 +66,40 @@ pub(super) fn verify(
     }
     let (ready, hash): (Ready, _) =
         directory.deserialize("ready.json", 24 * 1024 * 1024, &mut budget)?;
-    if hash != expected
-        || ready.format != "runtime-ledger-retirement-archive-ready-v1"
-        || uuid::Uuid::parse_str(&ready.archive_id)
-            .map(|id| id.to_string())
-            .ok()
-            .as_deref()
-            != Some(ready.archive_id.as_str())
-    {
+    if !retirement_ready_headers(
+        hash.as_bytes(),
+        expected.as_bytes(),
+        ready.format.as_bytes(),
+    ) {
+        return Err(changed());
+    }
+    let canonical = uuid::Uuid::parse_str(&ready.archive_id)
+        .ok()
+        .map(|id| id.to_string());
+    if !artifact_canonical_id(
+        ready.archive_id.as_bytes(),
+        canonical.as_deref().map(str::as_bytes),
+    ) {
         return Err(changed());
     }
     let summary = ready.summary;
-    if summary.format != "runtime-ledger-retirement-archive-v1"
-        || summary.admission != "retirement_held"
-        || summary.writer_exclusion != "unproved"
-        || summary.source_mutated
-        || summary.source_deactivated
-        || summary.apply_authority
-        || !digest(&summary.plan_sha256)
-        || !digest(&summary.database_sha256)
-        || summary.archived_records > Limits::default().entries as u64
-        || summary.archived_bytes > Limits::default().bytes
-        || summary.candidate_resource_groups > summary.archived_records
-        || summary
-            .candidate_journal_files
-            .checked_add(summary.candidate_authority_files)
-            != Some(summary.archived_records)
-    {
+    let observed = ObservedSummary {
+        format: summary.format.as_bytes(),
+        admission: summary.admission.as_bytes(),
+        writer_exclusion: summary.writer_exclusion.as_bytes(),
+        source_mutated: summary.source_mutated,
+        source_deactivated: summary.source_deactivated,
+        apply_authority: summary.apply_authority,
+        plan_sha256: summary.plan_sha256.as_bytes(),
+        database_sha256: summary.database_sha256.as_bytes(),
+        archived_records: summary.archived_records,
+        archived_bytes: summary.archived_bytes,
+        candidate_groups: summary.candidate_resource_groups,
+        journal_files: summary.candidate_journal_files,
+        authority_files: summary.candidate_authority_files,
+    };
+    let limits = Limits::default();
+    if !retirement_summary_allowed(observed, limits.entries as u64, limits.bytes) {
         return Err(invalid());
     }
     let (_, observation_bytes) = retirement::observation(
@@ -95,32 +111,52 @@ pub(super) fn verify(
     // Require the pinned observation through the original directory descriptor
     // too, so replacing the visible directory cannot mix two artifacts.
     let (_, pinned_bytes) = directory.read("observation.json", 4 * 1024 * 1024, &mut budget)?;
-    if observation_bytes != pinned_bytes {
+    if !exact_bytes(&observation_bytes, &pinned_bytes) {
         return Err(changed());
     }
     let database = directory.child("database")?.ok_or_else(invalid)?;
     private(&database)?;
     let database_identity = database.identity()?;
-    if database.names(&mut budget)? != ["emergency.reserve", "ledger.sqlite3", "writer.lock"]
-        || database.file_identity("writer.lock")?.bytes != 0
-        || database.file_identity("emergency.reserve")?.bytes
-            != crate::ledger_storage::reserve::BYTES
-        || database.hash_file(
-            "ledger.sqlite3",
-            u64::from(super::stage::PAGES) * 4096,
-            &mut budget,
-        )? != summary.database_sha256
+    let entries = database.names(&mut budget)?;
+    let names = [0, 1, 2].map(|index| entries.get(index).map(|name| name.as_bytes()));
+    if !artifact_directory_allowed(ArtifactDirectory::Database, entries.len(), names)
+        || !artifact_file_length_allowed(
+            ArtifactSizedFile::WriterLock,
+            database.file_identity("writer.lock")?.bytes,
+            crate::ledger_storage::reserve::BYTES,
+        )
+        || !artifact_file_length_allowed(
+            ArtifactSizedFile::EmergencyReserve,
+            database.file_identity("emergency.reserve")?.bytes,
+            crate::ledger_storage::reserve::BYTES,
+        )
+        || !exact_bytes(
+            database
+                .hash_file(
+                    "ledger.sqlite3",
+                    u64::from(super::stage::PAGES) * 4096,
+                    &mut budget,
+                )?
+                .as_bytes(),
+            summary.database_sha256.as_bytes(),
+        )
     {
         return Err(changed());
     }
-    if directory.identity()? != original_directory
-        || Directory::open(path)?.identity()? != original_directory
-        || directory
+    if !artifact_file_unchanged(
+        original_directory.observed(),
+        directory.identity()?.observed(),
+    ) || !artifact_file_unchanged(
+        original_directory.observed(),
+        Directory::open(path)?.identity()?.observed(),
+    ) || !artifact_file_unchanged(
+        database_identity.observed(),
+        directory
             .child("database")?
             .ok_or_else(changed)?
             .identity()?
-            != database_identity
-    {
+            .observed(),
+    ) {
         return Err(changed());
     }
     // Never echo arbitrary fields from a supplied artifact, even when pinned.
@@ -139,16 +175,15 @@ pub(super) fn verify(
     }))
 }
 
+// formal: core — Require the exact lowercase 64-digit representation. | enforcement::lower_hex
 fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    lower_hex(value.as_bytes(), 64)
 }
 
+// formal: core — Verify mode and ownership on the observed directory descriptor. | retirement_stage_rules::retirement_private_directory
 fn private(directory: &Directory) -> Result<()> {
     let metadata = directory.0.metadata().map_err(|_| invalid())?;
-    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o077 != 0 {
+    if !retirement_private_directory(metadata.mode(), metadata.uid(), unsafe { libc::geteuid() }) {
         return Err(invalid());
     }
     Ok(())

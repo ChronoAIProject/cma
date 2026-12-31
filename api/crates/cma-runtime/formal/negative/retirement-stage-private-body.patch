@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules.rs
++++ b/src/retirement_stage_rules.rs
+@@ -55,1 +55,1 @@
+-    owner == effective && mode & 0o077 == 0
++    owner == effective && mode & 0o007 == 0

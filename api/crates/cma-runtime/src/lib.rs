@@ -26,3 +26,4 @@ pub mod retirement_rules;
 pub mod held_import_rules;
 
 pub mod held_storage_rules;
+pub mod retirement_stage_rules;

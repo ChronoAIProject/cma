@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -35,1 +35,1 @@
+-        &&& (total is Some <==> !complete && all_records <= u64::MAX && all_bytes <= u64::MAX)
++        &&& (total is Some ==> !complete && all_records <= u64::MAX && all_bytes <= u64::MAX)

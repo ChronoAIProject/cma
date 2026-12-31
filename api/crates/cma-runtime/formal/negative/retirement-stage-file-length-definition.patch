@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -123,1 +123,1 @@
+-        &&& (file is EmergencyReserve ==> (allowed <==> actual == reserve_bytes))
++        &&& (file is EmergencyReserve ==> (allowed ==> actual == reserve_bytes))

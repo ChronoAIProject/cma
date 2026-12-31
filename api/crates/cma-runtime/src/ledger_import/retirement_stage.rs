@@ -12,6 +12,11 @@ use super::{changed, invalid, retirement, sealed, Budget, Limits};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::retirement_archive::{Archive, GroupProof, SourceRecord};
+use cma_runtime::retirement_stage_rules::{
+    artifact_file_unchanged, retirement_close_result, retirement_identity_fields,
+    retirement_receipt_total, retirement_source, retirement_source_kind,
+    stage_database_pair_unchanged, SourceKind,
+};
 
 pub(super) struct Input<'a> {
     pub(super) plan: &'a Path,
@@ -27,6 +32,7 @@ pub(super) enum Boundary {
     Ready,
 }
 
+// formal: no decision — Forward the stage inputs with the fixed boundary callback.
 pub(super) async fn create(
     config: RuntimeConfig,
     input: Input<'_>,
@@ -112,18 +118,21 @@ pub(super) async fn create_checked(
                     )
                 })
                 .await?;
-            if receipt.complete {
-                return Err(invalid());
-            }
-            records = records.checked_add(receipt.records).ok_or_else(invalid)?;
-            bytes = bytes.checked_add(receipt.bytes).ok_or_else(invalid)?;
+            (records, bytes) = retirement_receipt_total(
+                records,
+                bytes,
+                receipt.complete,
+                receipt.records,
+                receipt.bytes,
+            )
+            .ok_or_else(invalid)?;
         }
         Ok((directory_identity, file_identity, records, bytes))
     }
     .await;
     let closed = archive.close().await;
-    let (directory_identity, file_identity, records, bytes) = initialized?;
-    closed?;
+    let (directory_identity, file_identity, records, bytes) =
+        retirement_close_result(initialized, closed)?;
     boundary(Boundary::Closed)?;
     output.verify_database(&database)?;
     let mut budget = budget.lock().map_err(|_| invalid())?;
@@ -133,10 +142,16 @@ pub(super) async fn create_checked(
     database.0.sync_all().map_err(|_| invalid())?;
     let closed_directory = database.identity()?;
     let closed_file = database.file_identity("ledger.sqlite3")?;
-    if (directory_identity.device, directory_identity.inode)
-        != (closed_directory.device, closed_directory.inode)
-        || (file_identity.device, file_identity.inode) != (closed_file.device, closed_file.inode)
-    {
+    if !stage_database_pair_unchanged(
+        [
+            (directory_identity.device, directory_identity.inode),
+            (file_identity.device, file_identity.inode),
+        ],
+        [
+            (closed_directory.device, closed_directory.inode),
+            (closed_file.device, closed_file.inode),
+        ],
+    ) {
         return Err(changed());
     }
     let database_sha256 = database.hash_file(
@@ -154,8 +169,11 @@ pub(super) async fn create_checked(
     )?;
     boundary(Boundary::Ready)?;
     output.verify_database(&database)?;
-    if database.identity()? != closed_directory
-        || database.file_identity("ledger.sqlite3")? != closed_file
+    if !artifact_file_unchanged(closed_directory.observed(), database.identity()?.observed())
+        || !artifact_file_unchanged(
+            closed_file.observed(),
+            database.file_identity("ledger.sqlite3")?.observed(),
+        )
     {
         return Err(changed());
     }
@@ -181,39 +199,54 @@ pub(super) async fn create_checked(
     Ok(summary)
 }
 
+// formal: core — Hash the original seals in the proved identity order. | retirement_stage_rules::retirement_identity_fields
 fn archive_identity(input: &Input<'_>) -> Uuid {
     // Both independent seals are checked before staging. They identify the
     // exact historical input pair even when it is reopened at another path.
     let mut identity = Sha256::new();
-    identity.update(b"chrono.runtime.ledger.retirement.archive.v1\0");
-    identity.update(input.plan_sha256);
-    identity.update(input.observation_sha256);
+    for part in retirement_identity_fields(
+        input.plan_sha256.as_bytes(),
+        input.observation_sha256.as_bytes(),
+    ) {
+        identity.update(part);
+    }
     Uuid::new_v5(&Uuid::NAMESPACE_OID, &identity.finalize())
 }
 
+// formal: core — Project the source scope, canonical kind and original name into its sort key. | retirement_stage_rules::retirement_source_kind
 fn ordering(inventory: &Inventory, index: usize) -> (u64, u8, &str) {
     let entry = &inventory.entries[index];
     let root = &inventory.roots[entry.directory];
     (root.scope, kind(root.kind), &entry.name)
 }
 
-fn kind(value: Kind) -> u8 {
+// formal: no decision — Project each inventory kind to its matching tag.
+fn source_kind(value: Kind) -> SourceKind {
     match value {
-        Kind::Journal => 1,
-        Kind::Authority => 2,
-        _ => 0,
+        Kind::Journal => SourceKind::Journal,
+        Kind::Authority => SourceKind::Authority,
+        Kind::Workspace => SourceKind::Workspace,
+        Kind::Installation => SourceKind::Installation,
+        Kind::Ownership => SourceKind::Ownership,
     }
 }
 
+// formal: core — Map the observed inventory kind to the canonical ordering tag. | retirement_stage_rules::retirement_source_kind
+fn kind(value: Kind) -> u8 {
+    retirement_source_kind(source_kind(value))
+}
+
+// formal: core — Choose from the observed inventory kind and temporary status before reading the retained entry. | retirement_stage_rules::retirement_source
 fn source(inventory: &Inventory, index: usize, budget: &mut Budget) -> Result<SourceRecord> {
-    let (scope, kind, name) = ordering(inventory, index);
-    if kind == 0 || inventory.entries[index].temporary {
-        return Err(invalid());
-    }
+    let entry = &inventory.entries[index];
+    let root = &inventory.roots[entry.directory];
+    let kind = retirement_source(source_kind(root.kind), entry.temporary).ok_or_else(invalid)?;
+    let scope = root.scope;
+    let name = &entry.name;
     Ok(SourceRecord {
         scope,
         kind,
-        name: name.into(),
+        name: name.clone(),
         bytes: inventory.read(index, budget)?,
     })
 }
