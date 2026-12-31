@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_upload_policy_spec.rs
++++ b/src/hosted/attachment_upload_policy_spec.rs
+@@ -13,3 +13,3 @@
+         AttachmentHomeAdmission::RuntimeChanged => full && !exact,
+-        AttachmentHomeAdmission::Accepted(selected) => full && exact && selected == home->Some_0.0,
++        AttachmentHomeAdmission::Accepted(selected) => full && selected == home->Some_0.0,
+     }

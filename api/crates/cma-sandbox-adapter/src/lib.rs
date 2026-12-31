@@ -114,3 +114,4 @@ pub use hosted::retained_metadata_receipt;
 pub use hosted::{guarded_close_telemetry, guarded_mutation_policy};
 
 pub use hosted::{credential_rotation, credential_rotation_policy};
+pub use hosted::{attachment_upload, attachment_upload_policy};

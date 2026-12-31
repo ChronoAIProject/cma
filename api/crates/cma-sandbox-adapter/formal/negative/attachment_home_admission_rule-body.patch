@@ -1,0 +1,7 @@
+--- a/src/hosted/attachment_upload_policy.rs
++++ b/src/hosted/attachment_upload_policy.rs
+@@ -39,3 +39,3 @@
+     };
+-    if observed.0 != requested.0 || observed.1 != requested.1 {
++    if observed.0 != requested.0 {
+         return AttachmentHomeAdmission::RuntimeChanged;

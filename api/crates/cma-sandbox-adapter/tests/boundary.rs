@@ -889,3 +889,6 @@ mod guarded_mutation;
 
 #[path = "boundary/credential_rotation.rs"]
 mod credential_rotation;
+
+#[path = "boundary/attachment_upload.rs"]
+mod attachment_upload;

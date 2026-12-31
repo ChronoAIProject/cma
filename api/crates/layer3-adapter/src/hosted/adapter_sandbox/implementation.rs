@@ -60,7 +60,44 @@ impl SandboxAdapter for HostedAdapter {
         request: &crate::AgentAttachmentRequest,
         content: Vec<u8>,
     ) -> Result<crate::AgentAttachmentReceipt> {
-        self.upload_attachment(handle, request, content).await
+        use cma_sandbox_adapter::attachment_upload::{
+            upload_attachment, AttachmentRuntime, AttachmentUploadRefusal,
+        };
+
+        upload_attachment(
+            request,
+            content,
+            async {
+                let state = self.known_state(handle).await?;
+                Ok(AttachmentRuntime {
+                    sandbox_id: state.provision.sandbox_id,
+                    generation: state.provision.generation,
+                    home: state.home_volume.map(|home| {
+                        let mode = home.request.policy.mode;
+                        (home, mode)
+                    }),
+                })
+            },
+            || self.inspect_runtime_status(handle),
+            |frame| self.exchange(handle, frame),
+            |home| async move { self.verify_home(&home).await },
+            |refusal| match refusal {
+                AttachmentUploadRefusal::Unsupported => AdapterError::Unsupported(
+                    "agent attachments require a current runtime with the complete persistent home"
+                        .into(),
+                ),
+                AttachmentUploadRefusal::RuntimeChanged => {
+                    AdapterError::Rejected("attachment runtime identity changed".into())
+                }
+                AttachmentUploadRefusal::ProcessChanged => {
+                    AdapterError::Rejected("attachment runtime is not the admitted process".into())
+                }
+                AttachmentUploadRefusal::UnexpectedReply => {
+                    AdapterError::unexpected_reply("upload agent attachment")
+                }
+            },
+        )
+        .await
     }
     async fn list_agent_files(
         &self,

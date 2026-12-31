@@ -21,3 +21,7 @@ pub mod guarded_mutation_policy;
 #[path = "adapter_credential.rs"]
 pub mod credential_rotation;
 pub mod credential_rotation_policy;
+
+#[path = "adapter_attachment.rs"]
+pub mod attachment_upload;
+pub mod attachment_upload_policy;
