@@ -1,8 +1,12 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use cma_sandbox_ops::credential_provided::{self, SuppliedCredentialStore};
+use layer2_core::sandbox::binding::{
+    BindingCredentialCustody, ProvidedCredential, ProviderBinding,
+};
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
-use layer2_core::{rfc3339_at, SandboxId, SubjectId};
+use layer2_core::{rfc3339_at, CoreError, SandboxId, ServiceId, SubjectId};
 
 use crate::auth::keys::{KeyIssuer, KeyIssuerError};
 use crate::auth::persistence::SecretValue;
@@ -13,7 +17,6 @@ mod issuance;
 pub(crate) use issuance::IssuanceObservation;
 pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 pub(crate) mod owner_tokens;
-mod provided;
 mod retirement_reauthorization;
 pub(crate) use contracts::*;
 #[cfg(test)]
@@ -260,6 +263,61 @@ fn classify_issuer(error: KeyIssuerError) -> CredentialError {
             CredentialError::Security(format!("identity service returned HTTP {status}"))
         }
         other => CredentialError::Security(other.to_string()),
+    }
+}
+
+#[async_trait::async_trait]
+impl BindingCredentialCustody for ManagedSandboxCredentials {
+    // formal: core — Construct the original supplied material, then retain it through the existing custody port. | credential_provided::provided_material
+    async fn retain(
+        &self,
+        sandbox_id: &SandboxId,
+        owner: &SubjectId,
+        services: &[ServiceId],
+        credential: &ProvidedCredential,
+    ) -> Result<(), CoreError> {
+        let material = Self::provided_material(sandbox_id, owner, services, credential)?;
+        credential_provided::retain_supplied(&SuppliedCustody(self.custody.as_ref()), material)
+            .await
+    }
+}
+
+struct SuppliedCustody<'a>(&'a dyn SandboxCredentialCustody);
+
+#[async_trait::async_trait]
+impl SuppliedCredentialStore for SuppliedCustody<'_> {
+    // formal: no decision — Forward the supplied record unchanged to the existing custody writer
+    async fn insert(&self, material: CredentialMaterial) -> Result<(), CredentialCustodyError> {
+        self.0.insert(material).await
+    }
+
+    // formal: no decision — Forward the original Sandbox ID and generation to the existing custody reader
+    async fn get(
+        &self,
+        sandbox_id: &SandboxId,
+        generation: u64,
+    ) -> Result<Option<CredentialMaterial>, CredentialCustodyError> {
+        self.0.get(sandbox_id, generation).await
+    }
+}
+
+impl ManagedSandboxCredentials {
+    // formal: core — Forward the original binding and credential to Sandbox Ops. | credential_provided::binding_material
+    pub(crate) fn binding_material(
+        binding: &ProviderBinding,
+        credential: &ProvidedCredential,
+    ) -> Result<CredentialMaterial, CoreError> {
+        credential_provided::binding_material(binding, credential)
+    }
+
+    // formal: core — Forward the supplied identity, services and credential to Sandbox Ops. | credential_provided::provided_material
+    pub(crate) fn provided_material(
+        sandbox_id: &SandboxId,
+        owner: &SubjectId,
+        services: &[ServiceId],
+        credential: &ProvidedCredential,
+    ) -> Result<CredentialMaterial, CoreError> {
+        credential_provided::provided_material(sandbox_id, owner, services, credential)
     }
 }
 

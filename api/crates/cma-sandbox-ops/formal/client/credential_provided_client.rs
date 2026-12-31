@@ -48,4 +48,15 @@ pub fn check_supplied_readback_rule(result: Result<Option<u64>, CredentialCustod
     let failed = supplied_readback_route::<u64>(Err(CredentialCustodyError::Duplicate));
     assert(missing is Missing && failed is Unavailable);
 }
+
+pub fn check_require_material_input_rule<T, E>(observed: Option<T>, refusal: E) {
+    let ghost original = observed;
+    let ghost missing = refusal;
+    let result = require_material_input(observed, refusal);
+    let admitted = require_material_input(Some(7_u64), 42_u64);
+    let refused = require_material_input(None::<u64>, 42_u64);
+    let ghost keeps_input = original.is_some() ==> result == Ok(original.unwrap());
+    let ghost keeps_refusal = original.is_none() ==> result == Err(missing);
+    assert(keeps_input && keeps_refusal && admitted == Ok(7_u64) && refused == Err(42_u64)); // checks require_material_input_rule with credential_provided_client::check_require_material_input_rule in credential_provided::material_uses_exact_binding_and_supplied_authority
+}
 }

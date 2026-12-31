@@ -1,0 +1,10 @@
+--- a/src/credential_provided_rules_spec.rs
++++ b/src/credential_provided_rules_spec.rs
+@@ -31,7 +31,6 @@
+     observed: Option<T>, missing: E, result: Result<T, E>,
+ ) -> bool {
+     &&& (result is Err) <==> observed.is_none()
+-    &&& observed.is_none() ==> result == Err(missing)
+     &&& match observed {
+         Some(value) => result == Ok(value),
+         None => true,

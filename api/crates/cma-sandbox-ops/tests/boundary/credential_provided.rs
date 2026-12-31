@@ -1,8 +1,12 @@
 use cma_auth::SecretValue;
 use cma_sandbox_ops::credential_material::{CredentialCustodyError, CredentialMaterial};
-use cma_sandbox_ops::credential_provided::{retain_supplied, SuppliedCredentialStore};
+use cma_sandbox_ops::credential_provided::{
+    binding_material, provided_material, retain_supplied, SuppliedCredentialStore,
+};
+use layer2_core::profiles::{content_digest, AgentProvider, ProfileCapacityBounds};
+use layer2_core::sandbox::binding::{map_profile, ProvidedCredential, ProviderBinding};
 use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
-use layer2_core::{CoreError, SandboxId, SubjectId};
+use layer2_core::{seconds_from_rfc3339, CoreError, SandboxId, ServiceId, SubjectId};
 use std::sync::Mutex;
 
 fn supplied() -> CredentialMaterial {
@@ -138,4 +142,102 @@ async fn supplied_custody_reads_back_only_a_duplicate() {
         Err(CoreError::RuntimeUnavailable(message)) if message == "provided credential custody is unavailable"
     ));
     assert_eq!(*failed.calls.lock().unwrap(), ["insert", "read"]);
+}
+
+#[test]
+fn material_uses_exact_binding_and_supplied_authority() {
+    let profile = serde_json::json!({
+        "schema_version": 1,
+        "metadata": {
+            "name": "fixture-binding",
+            "owner": {"kind": "human", "subject": "owner"},
+            "provider": "registered"
+        },
+        "model": {
+            "access": "managed", "service": AgentProvider::default().connection_services().managed,
+            "api_type": "supported", "model": "test", "thinking_effort": "medium"
+        },
+        "permission": {"action_mode": "guarded"}, "context": {},
+        "environment": {
+            "size": {"cpu_cores": 1, "memory_gib": 2},
+            "workspace": {"type": "directory", "name": "project"}
+        }
+    });
+    let profile_digest = format!("sha256:{}", content_digest(&profile).unwrap());
+    let plan = map_profile(
+        profile,
+        &profile_digest,
+        AgentProvider::default(),
+        "supported",
+        ProfileCapacityBounds {
+            min_cpu_millis: 250,
+            max_cpu_millis: 8_000,
+            min_memory_mib: 512,
+            max_memory_mib: 16_384,
+        },
+    )
+    .unwrap();
+    let mut binding = ProviderBinding::new(
+        "binding-fixture".into(),
+        SubjectId::new("manager"),
+        plan,
+        "a".repeat(64),
+        "2026-01-01T00:00:00Z".into(),
+    )
+    .unwrap();
+    binding.tool_endpoint = Some("https://example.com/tools".into());
+    let services = [
+        ServiceId::new("scope-b"),
+        ServiceId::new("scope-a"),
+        ServiceId::new("scope-b"),
+    ];
+    let mut environment = binding.profile.environment.take().unwrap();
+    environment.sandbox.service_scopes = services.to_vec();
+
+    let invalid = ProvidedCredential::new("wrong-format".into()).unwrap();
+    assert!(matches!(
+        binding_material(&binding, &invalid),
+        Err(CoreError::InvalidState(reason)) if reason == "missing binding environment"
+    ));
+    binding.profile.environment = Some(environment);
+    assert!(matches!(
+        binding_material(&binding, &invalid),
+        Err(CoreError::InvalidRequest(reason)) if reason == "invalid supplied agent key"
+    ));
+
+    let key = ProvidedCredential::new("nyx_0000000000000000".into()).unwrap();
+    let supplied_digest = "75f6f538988822baf4efb5373889d4cf0d9430673da4ff070b9fa2a931fdba75";
+    let provided = provided_material(&binding.sandbox_id, &binding.owner, &services, &key).unwrap();
+    assert_eq!(
+        provided.source,
+        SandboxCredentialSource::Provided {
+            key_sha256: supplied_digest.into(),
+        }
+    );
+    let bound = binding_material(&binding, &key).unwrap();
+    assert_eq!(
+        bound.source,
+        SandboxCredentialSource::Binding {
+            binding_id: "binding-fixture".into(),
+            tool_endpoint: Some("https://example.com/tools".into()),
+        }
+    );
+    for material in [provided, bound] {
+        assert_eq!(material.sandbox_id, binding.sandbox_id);
+        assert_eq!(material.owner.as_str(), "owner");
+        assert_eq!(material.value.expose(), "nyx_0000000000000000");
+        assert!(material.github_route.is_none());
+        assert_eq!(material.authority.generation, 1);
+        assert_eq!(material.authority.provider_state_version, 1);
+        assert_eq!(
+            material.authority.provider_key_id,
+            format!("provided-{supplied_digest}"),
+        );
+        assert_eq!(
+            material.authority.grant_fingerprint,
+            "429ea4d20ec65262c84022c7ddec730ce19f7b1ca30b98c10a2851dda76e3bf9",
+        );
+        assert!(seconds_from_rfc3339(&material.authority.issued_at).is_some());
+        assert_eq!(material.authority.expires_at, "");
+    }
 }

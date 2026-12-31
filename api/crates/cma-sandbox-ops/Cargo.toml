@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 cma-auth = { path = "../cma-auth" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
@@ -1820,6 +1821,8 @@ items = [
     "credential_provided::SuppliedCredentialStore::insert",
     "credential_provided::SuppliedCredentialStore::get",
     "credential_provided::retain_supplied",
+    "credential_provided::binding_material",
+    "credential_provided::provided_material",
     "credential_provided_rules",
     "credential_provided_rules::SuppliedIdentity",
     "credential_provided_rules::SuppliedIdentity::sandbox",
@@ -1830,6 +1833,7 @@ items = [
     "credential_provided_rules::supplied_replay_matches",
     "credential_provided_rules::supplied_insert_route",
     "credential_provided_rules::supplied_readback_route",
+    "credential_provided_rules::require_material_input",
     "credential_provided_rules::SuppliedInsert",
     "credential_provided_rules::SuppliedInsert::Stored",
     "credential_provided_rules::SuppliedInsert::Readback",
@@ -4306,4 +4310,6 @@ items = [
     "sandbox::reconciliation_startup_binding_rules::startup_inspection_matches",
     "sandbox::reconciliation_startup_binding_rules::startup_observed_lease_matches",
     "sandbox::reconciliation_startup_binding_rules::startup_publication_effect",
+    "sandbox::reconciliation_startup_inspection",
+    "sandbox::reconciliation_startup_inspection::inspect_retained_binding",
 ]

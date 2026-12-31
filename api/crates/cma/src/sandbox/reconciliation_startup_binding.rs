@@ -6,18 +6,16 @@ use super::Publication;
 use super::{bound_store_step, BindingObservation, ScopedBindingStore, STORE_STEP};
 #[cfg(test)]
 use crate::sandbox::reconciliation::binding_observation::MongoBindingPublisher;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
-    startup_binding_route, startup_inspection_effect, startup_inspection_generation,
-    startup_inspection_matches, startup_observed_lease_matches, startup_publication_effect,
-    BindingInspection, BindingPublication, BindingRoute, InspectionEffect,
+    startup_binding_route, startup_inspection_effect, startup_observed_lease_matches,
+    startup_publication_effect, BindingInspection, BindingPublication, BindingRoute,
+    InspectionEffect,
 };
+use cma_sandbox_ops::sandbox::reconciliation_startup_inspection::inspect_retained_binding;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 use layer3_adapter::binding_diagnostics::{measure, Stage};
-use layer3_adapter::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection};
-use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime};
 
 const OBSERVATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -129,7 +127,14 @@ impl SandboxReconciler {
         let observed_at = SystemTime::now();
         let observed = tokio::time::timeout(
             OBSERVATION_TIMEOUT,
-            transient::classify(self.inspect_retained_binding(sandbox, generation)),
+            transient::classify(inspect_retained_binding(
+                self.adapter.as_ref(),
+                &self.binding_holds,
+                sandbox,
+                &self.deployment_id,
+                generation,
+                |error| self.binding_error(sandbox, error),
+            )),
         )
         .await;
         let (inspection, failure) = match observed {
@@ -255,80 +260,24 @@ impl SandboxReconciler {
         Ok(settle_hold(&self.binding_holds, None, hold))
     }
 
-    /// Inspect the exact retained binding. Placement and a provider observation
-    /// are independent evidence. Publication must recheck both.
-    pub(in crate::sandbox::reconciliation) async fn inspect_retained_binding(
+    async fn binding_error(
         &self,
         sandbox: &Sandbox,
-        generation: u64,
-    ) -> Result<Option<RuntimeInspection>, SandboxStoreError> {
-        let Some(binding) = sandbox.runtime.as_ref().filter(|binding| {
-            startup_inspection_generation(binding.provision_generation, generation)
-        }) else {
-            return Ok(None);
-        };
-        let request = RuntimeAdoptionRequest::new(
-            generation,
-            RuntimeHandle::new(binding.runtime_id.clone()),
-            crate::sandbox::runtime_mapping::sandbox_spec(sandbox, &self.deployment_id)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-        )
-        .with_expected_image(&binding.runtime_version);
-        let observed = measure(
-            Stage::Adoption,
-            self.adapter.inspect_runtime(&request),
-            |result| match result {
-                Ok(None) => layer3_adapter::binding_diagnostics::Outcome::Absent,
-                result => layer3_adapter::binding_diagnostics::adapter_outcome(result),
-            },
-        )
-        .await;
-        let Some(inspection) = self.binding_result(sandbox, observed).await? else {
-            return Ok(None);
-        };
-        let observed = &inspection.observation;
-        self.binding_holds
-            .observe_inventory(sandbox, std::slice::from_ref(observed));
-        let expected_image =
-            URL_SAFE_NO_PAD.encode(Sha256::digest(binding.runtime_version.as_bytes()));
-        if !startup_inspection_matches(
-            (
-                sandbox.id.as_str(),
-                request.handle.as_str(),
-                generation,
-                &expected_image,
-            ),
-            (
-                observed.sandbox_id.as_str(),
-                observed.handle.as_str(),
-                observed.generation,
-                &observed.image_sha256,
-            ),
-            observed.lifecycle.is_running(),
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(Some(inspection))
-    }
-
-    pub(in crate::sandbox::reconciliation) async fn binding_result<T>(
-        &self,
-        sandbox: &Sandbox,
-        result: layer3_adapter::Result<T>,
-    ) -> Result<T, SandboxStoreError> {
-        let error = match result {
-            Ok(value) => return Ok(value),
-            Err(error) => error,
-        };
+        error: layer3_adapter::AdapterError,
+    ) -> SandboxStoreError {
         if error.is_native_home_identity_refusal() {
-            let current = measure(
+            let current = match measure(
                 Stage::DurableRead,
                 self.store.reconciliation_sandbox(&sandbox.id),
                 diagnostics::store_outcome,
             )
-            .await?;
+            .await
+            {
+                Ok(current) => current,
+                Err(error) => return error,
+            };
             match current {
-                ReconciliationSandbox::Quarantined => return Err(SandboxStoreError::Conflict),
+                ReconciliationSandbox::Quarantined => return SandboxStoreError::Conflict,
                 ReconciliationSandbox::Present(row)
                     if row.revision > sandbox.revision
                         && (row.runtime != sandbox.runtime
@@ -336,13 +285,13 @@ impl SandboxReconciler {
                                 != sandbox.lifecycle.suspended_runtime
                             || row.lifecycle.home != sandbox.lifecycle.home) =>
                 {
-                    return Err(SandboxStoreError::Conflict);
+                    return SandboxStoreError::Conflict;
                 }
                 _ => {}
             }
-            return Err(transient::native_home_identity(error));
+            return transient::native_home_identity(error);
         }
-        Err(provider_error(error))
+        provider_error(error)
     }
 }
 

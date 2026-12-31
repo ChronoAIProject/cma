@@ -1,4 +1,4 @@
-//! Duplicate replay authority for supplied Sandbox credentials.
+//! Admission and duplicate replay authority for supplied Sandbox credentials.
 
 use crate::credential_material::CredentialCustodyError;
 
@@ -69,5 +69,14 @@ pub fn supplied_readback_route<T>(
         Ok(Some(material)) => SuppliedReadback::Present(material),
         Ok(None) => SuppliedReadback::Missing,
         Err(_) => SuppliedReadback::Unavailable,
+    }
+}
+
+// Rule — Carry the exact observed input forward, or return the refusal for the missing input.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures require_material_input_rule(observed, missing, result)))]
+pub fn require_material_input<T, E>(observed: Option<T>, missing: E) -> Result<T, E> {
+    match observed {
+        Some(input) => Ok(input),
+        None => Err(missing),
     }
 }

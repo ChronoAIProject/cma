@@ -1,12 +1,14 @@
-//! Retain and replay the original supplied credential through the custody store.
+//! Construct, retain and replay the original supplied credential.
 
 use crate::credential_material::{CredentialCustodyError, CredentialMaterial};
 use crate::credential_provided_rules::{
-    supplied_insert_route, supplied_readback_route, supplied_replay_matches, SuppliedIdentity,
-    SuppliedInsert, SuppliedReadback,
+    require_material_input, supplied_insert_route, supplied_readback_route,
+    supplied_replay_matches, SuppliedIdentity, SuppliedInsert, SuppliedReadback,
 };
-use layer2_core::sandbox::SandboxCredentialSource;
-use layer2_core::{CoreError, SandboxId};
+use cma_auth::auth::keys::KeyIssuer;
+use layer2_core::sandbox::binding::{ProvidedCredential, ProviderBinding};
+use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
+use layer2_core::{CoreError, SandboxId, ServiceId, SubjectId};
 
 #[async_trait::async_trait]
 pub trait SuppliedCredentialStore: Send + Sync {
@@ -64,4 +66,61 @@ fn identity(material: &CredentialMaterial) -> SuppliedIdentity<'_> {
 // formal: no decision — Construct the fixed store refusal
 fn custody_unavailable() -> CoreError {
     CoreError::RuntimeUnavailable("provided credential custody is unavailable".into())
+}
+
+// formal: core — Refuse a missing environment before validating the key, then use the original binding source. | credential_provided_rules::require_material_input
+pub fn binding_material(
+    binding: &ProviderBinding,
+    credential: &ProvidedCredential,
+) -> Result<CredentialMaterial, CoreError> {
+    let environment = require_material_input(
+        binding.profile.environment.as_ref(),
+        "missing binding environment",
+    )
+    .map_err(|reason| CoreError::InvalidState(reason.into()))?;
+    let services = &environment.sandbox.service_scopes;
+    let mut material =
+        provided_material(&binding.sandbox_id, &binding.owner, services, credential)?;
+    material.source = binding.credential_source();
+    Ok(material)
+}
+
+// formal: core — Preserve key validation and scope digest refusals while building the first supplied generation. | credential_provided_rules::require_material_input
+pub fn provided_material(
+    sandbox_id: &SandboxId,
+    owner: &SubjectId,
+    services: &[ServiceId],
+    credential: &ProvidedCredential,
+) -> Result<CredentialMaterial, CoreError> {
+    let supplied = require_material_input(
+        KeyIssuer::provided(credential.expose()).ok(),
+        "invalid supplied agent key",
+    )
+    .map_err(|reason| CoreError::InvalidRequest(reason.into()))?;
+    let hash = credential.sha256();
+    let mut services = services.to_vec();
+    services.sort();
+    services.dedup();
+    let material = CredentialMaterial {
+        github_route: None,
+        source: SandboxCredentialSource::Provided {
+            key_sha256: hash.clone(),
+        },
+        sandbox_id: sandbox_id.clone(),
+        owner: owner.clone(),
+        authority: SandboxCredentialAuthority {
+            generation: 1,
+            provider_key_id: format!("provided-{hash}"),
+            provider_state_version: 1,
+            issued_at: layer2_core::now_rfc3339(),
+            expires_at: String::new(),
+            grant_fingerprint: require_material_input(
+                layer2_core::profiles::content_digest(&services).ok(),
+                "invalid credential service scope",
+            )
+            .map_err(|reason| CoreError::InvalidRequest(reason.into()))?,
+        },
+        value: supplied,
+    };
+    Ok(material)
 }

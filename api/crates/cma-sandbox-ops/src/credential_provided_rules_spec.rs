@@ -26,4 +26,15 @@ pub open spec fn supplied_readback_rule<T>(
         _ => true,
     }
 }
+
+pub open spec fn require_material_input_rule<T, E>(
+    observed: Option<T>, missing: E, result: Result<T, E>,
+) -> bool {
+    &&& (result is Err) <==> observed.is_none()
+    &&& observed.is_none() ==> result == Err(missing)
+    &&& match observed {
+        Some(value) => result == Ok(value),
+        None => true,
+    }
+}
 }

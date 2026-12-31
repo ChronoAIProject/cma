@@ -4,12 +4,14 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use cma_sandbox_ops::reconciliation_binding_holds::BindingHolds;
 use cma_sandbox_ops::sandbox::{
     reconciliation_loss_observation::{
         recover_missing, scoped_binding_page, BindingPagePort, LossRecoveryStore, LossTarget,
         RegisteredLossRecovery,
     },
     reconciliation_loss_rules::StartupPage,
+    reconciliation_startup_inspection::inspect_retained_binding,
 };
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
@@ -21,7 +23,8 @@ use layer2_core::{
 };
 use layer3_adapter::{
     AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
-    ResourceReading, RetainedAgentSettings, RuntimeHandle, RuntimeTermination, SandboxAdapter,
+    ResourceReading, RetainedAgentSettings, RuntimeAdoptionRequest, RuntimeHandle,
+    RuntimeInspection, RuntimeLifecycle, RuntimeObservation, RuntimeTermination, SandboxAdapter,
     SandboxSpec,
 };
 
@@ -248,6 +251,7 @@ async fn startup_page_preserves_cursor_and_records_only_final_settlement() {
 
 #[derive(Debug, PartialEq, Eq)]
 enum LossCall {
+    Inspect(RuntimeHandle, u64, String, Option<String>),
     Termination(RuntimeHandle),
     Placement(SandboxId),
     Fallback(Box<SandboxRuntimeLossRequest>),
@@ -259,6 +263,7 @@ struct LossRecorder {
     current: bool,
     inspection_delay: Duration,
     fallback_delay: Duration,
+    foreign_image: bool,
 }
 
 #[async_trait::async_trait]
@@ -311,6 +316,41 @@ impl SandboxAdapter for LossRecorder {
         AdapterCapabilities::default()
     }
 
+    async fn inspect_runtime(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeInspection>> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+
+        self.seen.lock().unwrap().push(LossCall::Inspect(
+            request.handle.clone(),
+            request.generation,
+            request.spec.sandbox_id.clone(),
+            request.expected_image.clone(),
+        ));
+        let image = if self.foreign_image {
+            "foreign-fixture-image"
+        } else {
+            request.expected_image.as_deref().unwrap()
+        };
+        Ok(Some(RuntimeInspection {
+            observation: RuntimeObservation {
+                sandbox_id: request.spec.sandbox_id.clone(),
+                handle: request.handle.clone(),
+                generation: request.generation,
+                image_sha256: URL_SAFE_NO_PAD.encode(Sha256::digest(image.as_bytes())),
+                spec_fingerprint: "fixture-spec".into(),
+                runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                lifecycle: RuntimeLifecycle {
+                    state: "Running".into(),
+                    reason: None,
+                },
+            },
+            status: None,
+        }))
+    }
+
     async fn runtime_termination(
         &self,
         handle: &RuntimeHandle,
@@ -351,6 +391,70 @@ impl SandboxAdapter for LossRecorder {
 }
 
 #[tokio::test]
+async fn retained_inspection_uses_the_admitted_request_and_refuses_the_foreign_image() {
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let binding = sandbox.runtime.as_ref().unwrap();
+    let generation = binding.provision_generation.unwrap();
+    let holds = BindingHolds::default();
+    let _hold = holds.begin(&sandbox, &[]).unwrap();
+    let port = LossRecorder {
+        seen: Mutex::new(Vec::new()),
+        current: true,
+        inspection_delay: Duration::ZERO,
+        fallback_delay: Duration::ZERO,
+        foreign_image: true,
+    };
+    let unexpected_error =
+        |error| async move { panic!("unexpected provider error after inspection: {error}") };
+    assert!(
+        inspect_retained_binding(&port, &holds, &sandbox, "fixture", 0, unexpected_error)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(port.seen.lock().unwrap().is_empty());
+
+    assert!(matches!(
+        inspect_retained_binding(
+            &port,
+            &holds,
+            &sandbox,
+            "fixture",
+            generation,
+            unexpected_error
+        )
+        .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(holds.contains(sandbox.id.as_str()));
+    assert_eq!(
+        *port.seen.lock().unwrap(),
+        [LossCall::Inspect(
+            RuntimeHandle::new(binding.runtime_id.clone()),
+            generation,
+            sandbox.id.to_string(),
+            Some(binding.runtime_version.clone())
+        )]
+    );
+
+    let exact = LossRecorder {
+        foreign_image: false,
+        ..port
+    };
+    assert!(inspect_retained_binding(
+        &exact,
+        &holds,
+        &sandbox,
+        "fixture",
+        generation,
+        unexpected_error
+    )
+    .await
+    .unwrap()
+    .is_some());
+}
+
+#[tokio::test]
 async fn loss_checks_placement_before_writing_the_original_observation() {
     let (mut sandbox, _) = super::runtime_authority_fixture();
     let native = "agent-sandbox:bound";
@@ -367,6 +471,7 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         current: true,
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
+        foreign_image: false,
     };
     let target = || LossTarget {
         sandbox: &sandbox,
@@ -411,6 +516,7 @@ async fn loss_checks_placement_before_writing_the_original_observation() {
         current: false,
         inspection_delay: Duration::ZERO,
         fallback_delay: Duration::ZERO,
+        foreign_image: false,
     };
     assert!(matches!(
         recover_missing(&stale, &stale, Some((&stale, true)), target(), &scope).await,
@@ -439,6 +545,7 @@ async fn loss_fallback_deadline_includes_the_provider_observation() {
         current: true,
         inspection_delay: Duration::from_secs(1),
         fallback_delay: Duration::from_secs(8),
+        foreign_image: false,
     };
     let started = tokio::time::Instant::now();
     let result = recover_missing(

@@ -1,0 +1,11 @@
+--- a/src/credential_provided_rules.rs
++++ b/src/credential_provided_rules.rs
+@@ -76,7 +76,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures require_material_input_rule(observed, missing, result)))]
+ pub fn require_material_input<T, E>(observed: Option<T>, missing: E) -> Result<T, E> {
+     match observed {
+-        Some(input) => Ok(input),
++        Some(_) => Err(missing),
+         None => Err(missing),
+     }
+ }
