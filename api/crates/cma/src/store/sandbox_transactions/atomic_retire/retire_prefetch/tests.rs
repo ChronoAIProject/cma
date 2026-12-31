@@ -1,6 +1,6 @@
 use super::super::{build_retiring_sandbox, Parent};
 use super::sandbox_projection_stage;
-use crate::sandbox::native_retire::{RetireAdmission, RetireRequest};
+use crate::sandbox::native_retire::{admit_retirement, RetireAdmission, RetireRequest};
 use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
 use crate::store::sandboxes::admitted_sandbox_document;
 use layer2_core::profiles::{content_digest, EnvironmentVariable};
@@ -100,7 +100,8 @@ fn retires_active_machine_with_its_original_admission_profile() {
         member: "worker",
         now_ms,
     };
-    let RetireAdmission::Seal(lease) = request.admit(parent.status, parent.lease.as_ref()).unwrap()
+    let RetireAdmission::Seal(lease) =
+        admit_retirement(&request, parent.status, parent.lease.as_ref()).unwrap()
     else {
         panic!("an active Machine must admit a new retirement");
     };
