@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -152,3 +152,3 @@
+         let byte = id[index];
+-        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
++        if !matches!(byte, b'0'..=b'9' | b'a'..=b'g') {
+             return false;

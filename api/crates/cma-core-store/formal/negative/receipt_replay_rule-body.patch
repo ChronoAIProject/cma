@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -293,3 +293,3 @@
+             stored.0 == given.0
+-                && stored.1 >= 0
++                && stored.1 >= 1
+                 && stored.1 as u64 == given.1

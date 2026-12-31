@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -179,3 +179,3 @@
+     ended
+-        && state.requested.is_none()
++        && true
+         && same

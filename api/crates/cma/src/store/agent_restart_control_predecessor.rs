@@ -1,7 +1,7 @@
 //! Keep the Stop consumed by Agent restart separate from current control work.
 use super::{
     corrupt, receipt_belongs_to_agent, validate_receipt, Agent, AgentControlStoreError,
-    AgentStatus, ControlReceipt, ControlRequest, ControlSnapshot, Document,
+    AgentStatus, ControlKind, ControlReceipt, ControlRequest, ControlSnapshot, Document,
 };
 use crate::store::agent_control_transaction::restart::{
     qualified_restart_source, ACTIVE_RESTART_FIELD,
@@ -157,7 +157,7 @@ pub(super) fn validate_predecessor(
         mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
     let restart_revision = u64::try_from(predecessor.restart_revision).map_err(|_| invalid())?;
     if let Some(receipt) = &predecessor.stop {
-        validate_receipt(receipt, FIELD, true)?;
+        validate_receipt(receipt, FIELD, ControlKind::Stop)?;
         if !matches!(&receipt.request, ControlRequest::Stop(request) if request.reason == AgentStopReason::Owner)
             || !receipt_belongs_to_agent(receipt, agent)
             || predecessor.restart_revision <= receipt.scheduled_revision

@@ -663,6 +663,8 @@ async fn transaction_page_reports_exact_limits_and_driver_errors() {
     );
 }
 
+#[path = "boundary/control_receipt.rs"]
+mod control_receipt;
 #[path = "boundary/retained_decisions.rs"]
 mod retained_decisions;
 

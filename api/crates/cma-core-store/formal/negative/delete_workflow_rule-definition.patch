@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules_spec.rs
++++ b/src/agent_control_receipt/rules_spec.rs
+@@ -63,3 +63,3 @@
+         &&& state.deleted <==> state.status is Deleted
+-        &&& !(scheduled_from is Deleting || scheduled_from is Deleted)
++        &&& result
+     }
