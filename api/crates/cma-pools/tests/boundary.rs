@@ -26,6 +26,59 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn release_pointer_port_preserves_the_observed_lane_and_wire_outcome() {
+    use async_trait::async_trait;
+    use cma_pools::runtime_pointer_source::{
+        PointerObservation, PointerUnavailable, RuntimePointerSource,
+    };
+    use std::task::{Context, Poll, Waker};
+
+    struct Reader;
+
+    #[async_trait]
+    impl RuntimePointerSource for Reader {
+        async fn observe(
+            &self,
+            lane: ReleasedLane,
+        ) -> Result<Option<PointerObservation>, PointerUnavailable> {
+            Ok(Some(match lane {
+                ReleasedLane::Agent => PointerObservation::Verified("agent@sha256:tag".into()),
+                ReleasedLane::Machine => PointerObservation::Refused {
+                    image: "machine@sha256:tag".into(),
+                    reason: "contract mismatch",
+                },
+            }))
+        }
+    }
+
+    let port: &dyn RuntimePointerSource = &Reader;
+    let cx = &mut Context::from_waker(Waker::noop());
+    let observed = match port.observe(ReleasedLane::Agent).as_mut().poll(cx) {
+        Poll::Ready(result) => result.unwrap(),
+        Poll::Pending => panic!("recorded observation must already be ready"),
+    };
+    assert_eq!(
+        observed,
+        Some(PointerObservation::Verified("agent@sha256:tag".into()))
+    );
+    let observed = match port.observe(ReleasedLane::Machine).as_mut().poll(cx) {
+        Poll::Ready(result) => result.unwrap(),
+        Poll::Pending => panic!("recorded observation must already be ready"),
+    };
+    assert_eq!(
+        observed,
+        Some(PointerObservation::Refused {
+            image: "machine@sha256:tag".into(),
+            reason: "contract mismatch",
+        })
+    );
+    assert_eq!(
+        PointerUnavailable.to_string(),
+        "released runtime pointer read is unavailable"
+    );
+}
+
+#[test]
 fn qualification_target_read_preserves_raw_bytes() {
     use cma_pools::qualification_read::target_document_bytes;
     use std::future::{ready, Future};

@@ -20,6 +20,7 @@ pub mod release_step;
 pub mod released_runtime;
 mod runtime_image;
 pub mod runtime_pointer;
+pub mod runtime_pointer_source;
 pub mod selection;
 pub mod warm_pool;
 

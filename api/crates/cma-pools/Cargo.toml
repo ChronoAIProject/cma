@@ -44,6 +44,16 @@ items = [
 check = "exports"
 text = "Define retained warm-pool and released-runtime values, admissions, leases, lane release selection, and runtime canary keys."
 items = [
+    "runtime_pointer_source",
+    "runtime_pointer_source::PointerObservation",
+    "runtime_pointer_source::PointerObservation::Verified",
+    "runtime_pointer_source::PointerObservation::Verified::0",
+    "runtime_pointer_source::PointerObservation::Refused",
+    "runtime_pointer_source::PointerObservation::Refused::image",
+    "runtime_pointer_source::PointerObservation::Refused::reason",
+    "runtime_pointer_source::PointerUnavailable",
+    "runtime_pointer_source::RuntimePointerSource",
+    "runtime_pointer_source::RuntimePointerSource::observe",
     "runtime_pointer",
     "runtime_pointer::valid_digest",
     "selection",
