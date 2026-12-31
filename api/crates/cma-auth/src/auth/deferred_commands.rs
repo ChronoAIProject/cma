@@ -30,6 +30,8 @@ mod human_verification;
 mod human_verification_tests;
 #[cfg(test)]
 mod input_receipt_custody_tests;
+#[cfg(test)]
+mod owner_link_tests;
 mod owner_service_access;
 mod personal_owner;
 mod proxy_approval;
@@ -170,6 +172,7 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         self.admit_owner_service_access(context, credential).await
     }
 
+    // formal: core — Project the credential source and read approval evidence only for the selected source. | approval_consent_read_rule
     async fn owner_service_consent_id(
         &self,
         context: &layer2_core::resource_access::CallerContext,
@@ -177,10 +180,11 @@ impl PersonalCommandAdmissionAuthority for AuthState {
     ) -> Result<Option<[u8; 16]>, layer2_core::sandbox::agent_access::AgentAccessError> {
         use layer2_core::resource_access::CredentialSource;
         use layer2_core::sandbox::agent_access::AgentAccessError;
-        if !matches!(
-            context.credential_source,
-            CredentialSource::Independent { .. }
-        ) {
+        let independent = match context.credential_source {
+            CredentialSource::Independent { expires_at } => Some(expires_at),
+            _ => None,
+        };
+        if !super::owner_renewal_rules::should_read_approval_consent(independent) {
             return Ok(None);
         }
         self.observe_sandbox_approval_consent(credential)
