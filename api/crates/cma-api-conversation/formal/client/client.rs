@@ -1711,8 +1711,10 @@ verus! {
 
     pub fn check_text_step() {
         let data = [b'a'; 8193];
-        let partial = text_step(1, &data, 0);
-        assert(data@[8192] == b'a');
+        let bytes: &[u8] = &data;
+        let partial = text_step(1, bytes, 0);
+        assert(bytes@.len() == 8193);
+        assert(bytes@[8192] == b'a');
         assert(partial is Delta);
         assert(match partial {
             TextStep::Delta { end, .. } => end == 8192,
