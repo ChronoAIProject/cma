@@ -448,7 +448,7 @@ pub async fn migrate(db: &Database, collection: &str) -> Result<(), mongodb::err
     let policy = browser_schema_policy();
     cma_service_migrations::collection(db, collection, validator(), policy.create).await?;
     let keys = Document::from_iter([(
-        policy.expiration_field,
+        policy.expiration_field.to_owned(),
         mongodb::bson::Bson::Int32(policy.expiration_order),
     )]);
     cma_service_migrations::indexes(
