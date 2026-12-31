@@ -1,23 +1,30 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use cma_core_store::agent_log_segments::TransactionLogError;
 use cma_core_store::workspace_operation_custody;
+use cma_core_store::workspace_removal_cascade::{self, CascadePort};
+use cma_core_store::workspace_removal_children::RemovalChildren;
 use cma_core_store::workspace_worker_store::due_page::{self, DueKey, DueWorkPage, EmptyDiscovery};
 use futures_util::{future::BoxFuture, TryStreamExt as _};
 use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
 };
-use layer2_core::ids::WorkspaceId;
+use layer2_core::ids::{SandboxId, WorkspaceId};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
-    SandboxStoreError, WorkAuthority, WorkspaceStore, WorkspaceWorkerStore,
+    AgentControlResult, AgentDeleteRequest, AgentStopRequest, SandboxStoreError, WorkAuthority,
+    WorkspaceStore, WorkspaceWorkerStore,
 };
 use layer2_core::sandbox::{Agent, Sandbox, Workspace, WorkspaceStatus};
 use mongodb::bson::{doc, Bson, Document};
 
-use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS};
+use super::agent_control_receipt::ControlRequest;
+use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::work_publication::workspace::{commit_effect, WorkspaceEffect};
 use super::work_schema;
+use super::workspace_admission::{commit::parse_removal_children, ApplyError};
 
-pub(super) mod cascade;
 pub(super) mod orphan;
 mod scoped;
 
@@ -56,6 +63,38 @@ impl EmptyDiscovery for MongoSandboxStore {
     }
 }
 
+impl CascadePort for MongoSandboxStore {
+    fn parse_children(
+        workspace: &Workspace,
+        worktrees: Vec<Document>,
+        agents: Vec<Document>,
+    ) -> Result<RemovalChildren, ApplyError> {
+        parse_removal_children(workspace, worktrees, agents)
+    }
+
+    fn stage_child_stop<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
+        request: AgentStopRequest,
+        lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
+        self.stage_workspace_child_control(scope, ControlRequest::Stop(request), lease)
+    }
+
+    fn stage_child_delete<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
+        request: AgentDeleteRequest,
+        lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>> {
+        self.stage_workspace_child_control(scope, ControlRequest::Delete(request), lease)
+    }
+
+    fn child_control_admitted(&self, sandbox: &SandboxId) {
+        self.notify_agent_admitted(sandbox);
+    }
+}
+
 #[async_trait::async_trait]
 impl WorkspaceWorkerStore for MongoSandboxStore {
     async fn workspace_operation(
@@ -88,7 +127,16 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
         at: &str,
     ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
-        cascade::advance(self, claimed, parent, lease, at).await
+        workspace_removal_cascade::advance(
+            &self.client,
+            self.core(),
+            self,
+            claimed,
+            parent,
+            lease,
+            at,
+        )
+        .await
     }
 
     async fn fence_expired_workspace_effect(

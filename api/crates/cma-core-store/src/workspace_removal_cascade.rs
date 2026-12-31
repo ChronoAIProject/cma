@@ -1,81 +1,136 @@
 //! Advance the Agent controls admitted by one guarded Workspace removal.
 
-use crate::store::agent_control_receipt::ControlRequest;
-use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome, MongoSandboxStore};
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::workspace_admission::{
-    commit::{live_workspace_operation_claim, parse_removal_children},
-    ApplyError,
-};
 use cma_operation_runner::removal::{removal_cascade, RemovalCascade};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
     SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{
-    Agent, AgentStatus, AgentStopReason, Sandbox, SandboxStatus, Workspace,
+use layer2_core::sandbox::{Agent, AgentStopReason, Sandbox, SandboxStatus, Workspace};
+use layer2_core::SandboxId;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    Client, Collection,
 };
-use mongodb::bson::{doc, Bson, Document};
-use mongodb::Collection;
 
-use super::TRANSACTION_ATTEMPTS;
+use crate::agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError};
+use crate::owner_hierarchy::unavailable;
+use crate::sandbox_storage::{retirement_receipt::TRANSACTION_ATTEMPTS, signed};
+use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::work_claim_authority::workspace_claim;
+use crate::workspace_admission_retry::ApplyError;
+use crate::workspace_numbered_renewal::live_workspace_operation_claim;
+use crate::workspace_prepare_recovery::RecoveryPort;
+use crate::workspace_removal_children::RemovalChildren;
+use crate::worktrees::rules::cas_matched_one;
+use crate::CoreStore;
+use cma_kit_mongo::{retry::contention_backoff, transactions::is_transient};
+
+pub mod rules;
+use rules::{
+    another_page_follows, attempt_is_repeated, cascade_custody_terms, cascade_parent_terms,
+    child_control, origin_is_unchanged, phase_proof, removal_may_cascade, AttemptFailure,
+    CascadeParent, ChildControl, CustodyTerm, ParentTerm, PhaseGuard,
+};
+
+/// What the application lends beside its Sandbox reader.
+pub trait CascadePort: RecoveryPort {
+    /// Read the exact children of the removal from the rows of the caller's snapshot.
+    fn parse_children(
+        workspace: &Workspace,
+        worktrees: Vec<Document>,
+        agents: Vec<Document>,
+    ) -> Result<RemovalChildren, ApplyError>;
+    /// Stage the Stop of one child in the transaction of the removal.
+    fn stage_child_stop<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
+        request: AgentStopRequest,
+        lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>>;
+    /// Stage the Delete of one child in the transaction of the removal.
+    fn stage_child_delete<'a>(
+        &'a self,
+        scope: &'a mut TransactionScope<'_>,
+        request: AgentDeleteRequest,
+        lease: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, Result<AgentControlResult, TransactionLogError>>;
+    /// Wake the workers after a committed child control.
+    fn child_control_admitted(&self, sandbox: &SandboxId);
+}
 
 enum CascadeProgress {
     Terminal(Vec<Agent>),
     Pending { admitted: bool },
 }
 
-pub(super) async fn advance(
-    store: &MongoSandboxStore,
+/// Return the children once all are final. Otherwise stage their next controls and return nothing.
+// formal: core — Advance one removal in at most the shared number of attempts. | MongoDB client, session and task-local work authority | The Kit reports a transient driver error and the outcome of the commit. No new transaction starts after an uncertain commit. Also decided by workspace_removal_cascade::rules::attempt_is_repeated. | workspace_removal_cascade::rules::removal_may_cascade
+pub async fn advance<P: CascadePort>(
+    client: &Client,
+    store: &CoreStore,
+    port: &P,
     workspace: &Workspace,
     parent: &Sandbox,
     lease: &ActiveOpLease,
     at: &str,
 ) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
-    if lease.op_kind != MajorOpKind::RemoveWorkspace
-        || parent.status != SandboxStatus::Active
-        || parent.id != workspace.sandbox_id
-        || parent.owner != workspace.owner
-    {
+    if !removal_may_cascade(CascadeParent {
+        kind: lease.op_kind,
+        status: parent.status,
+        sandbox: parent.id.as_str(),
+        claimed_sandbox: workspace.sandbox_id.as_str(),
+        owner: parent.owner.as_str(),
+        claimed_owner: workspace.owner.as_str(),
+    }) {
         return Err(SandboxStoreError::Conflict);
     }
 
     for attempt in 0..TRANSACTION_ATTEMPTS {
-        crate::store::contention::backoff(attempt).await;
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        contention_backoff(attempt).await;
+        let mut session = client.start_session().await.map_err(unavailable)?;
         let mut scope = match TransactionScope::start(&mut session).await {
             Ok(scope) => scope,
-            Err(error) if crate::store::sandbox_mongo::is_transient(&error) => continue,
-            Err(error) => return Err(unavailable(error)),
+            Err(error) => {
+                if attempt_is_repeated(AttemptFailure::Driver {
+                    transient: is_transient(&error),
+                }) {
+                    continue;
+                }
+                return Err(unavailable(error));
+            }
         };
-        let result = advance_in_scope(store, &mut scope, workspace, parent, lease, at).await;
+        let result = advance_in_scope(store, port, &mut scope, workspace, parent, lease, at).await;
         let session = scope.release();
-        let result = match result {
-            Ok(result) => result,
+        let progress = match result {
+            Ok(progress) => progress,
             Err(error) => {
                 let _ = session.abort_guarded().await;
-                match error {
-                    ApplyError::Driver(error) | ApplyError::Retry(error)
-                        if crate::store::sandbox_mongo::is_transient(&error) =>
-                    {
-                        continue;
-                    }
-                    ApplyError::Domain(error) => return Err(error),
+                let failure = match &error {
+                    ApplyError::Domain(_) => AttemptFailure::Refused,
                     ApplyError::Driver(error) | ApplyError::Retry(error) => {
-                        return Err(unavailable(error));
+                        AttemptFailure::Driver {
+                            transient: is_transient(error),
+                        }
                     }
+                };
+                if attempt_is_repeated(failure) {
+                    continue;
                 }
+                return Err(match error {
+                    ApplyError::Domain(error) => error,
+                    ApplyError::Driver(error) | ApplyError::Retry(error) => unavailable(error),
+                });
             }
         };
         match commit_transaction(session).await {
-            CommitOutcome::Committed => match result {
+            CommitOutcome::Committed => match progress {
                 CascadeProgress::Terminal(agents) => return Ok(Some(agents)),
                 CascadeProgress::Pending { admitted } => {
                     if admitted {
-                        store.notify_agent_admitted(&parent.id);
+                        port.child_control_admitted(&parent.id);
                     }
                     return Ok(None);
                 }
@@ -89,76 +144,49 @@ pub(super) async fn advance(
     Err(SandboxStoreError::Conflict)
 }
 
-async fn advance_in_scope(
-    store: &MongoSandboxStore,
+// formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, worktrees::rules::cas_matched_one. | workspace_removal_cascade::rules::origin_is_unchanged
+async fn advance_in_scope<P: CascadePort>(
+    store: &CoreStore,
+    port: &P,
     scope: &mut TransactionScope<'_>,
     workspace: &Workspace,
     parent: &Sandbox,
     lease: &ActiveOpLease,
     at: &str,
 ) -> Result<CascadeProgress, ApplyError> {
-    let workspace_fence = crate::store::work_claim_authority::workspace_claim(workspace)
-        .map_err(ApplyError::Domain)?;
-    let (phase, phase_guard) = match lease.phase {
-        OpExecPhase::Executing => (
-            "executing",
-            doc! {"$expr": {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}},
-        ),
-        OpExecPhase::FencingRollback => (
-            "fencing_rollback",
-            doc! {"workspace_effect_target": {"$type": "object"}},
-        ),
-    };
-    let filter = doc! {"$and": [workspace_fence, phase_guard, {
-        "revision": revision(workspace.revision)?,
-        "status": "removing",
-        "op_lease.op_kind": "remove_workspace",
-        "op_lease.op_id": &lease.op_id,
-        "op_lease.op_fence": revision(lease.op_fence)?,
-        "op_lease.owner_member": &lease.owner_member,
-        "op_lease.phase": phase,
-        "op_lease.deadline_at_ms": lease.deadline_at_ms,
-        "$expr": live_workspace_operation_claim(),
-    }]};
+    let filter = custody_filter(workspace, lease)?;
     let row = scope
-        .find_one(&store.workspaces, filter.clone())
+        .find_one(&store.workspace_rows(), filter.clone())
         .await
         .map_err(ApplyError::Driver)?
-        .ok_or_else(conflict)?;
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let current_lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
         row.get_document("op_lease")
-            .map_err(|_| conflict())?
+            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?
             .clone(),
     )
     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if current_lease.originating_fence() != lease.originating_fence() {
-        return Err(conflict());
+    if !origin_is_unchanged(current_lease.originating_fence(), lease.originating_fence()) {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let parent_filter = doc! {
-        "_id": parent.id.as_str(),
-        "owner": parent.owner.as_str(),
-        "status": "active",
-        "revision": revision(parent.revision)?,
-        "ledger_maintenance": {"$exists": false},
-        "record.lifecycle.checkpoint_capture": Bson::Null,
-    };
+    let parent_filter = parent_filter(parent)?;
     let parent_row = scope
-        .find_one(&store.sandboxes, parent_filter.clone())
+        .find_one(&store.sandboxes(), parent_filter.clone())
         .await
         .map_err(ApplyError::Driver)?
-        .ok_or_else(conflict)?;
-    if crate::store::sandboxes::read_sandbox(&parent_row).map_err(ApplyError::Domain)? != *parent {
-        return Err(conflict());
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    if P::read_sandbox(&parent_row).map_err(ApplyError::Domain)? != *parent {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let trees = workspace_rows(scope, &store.worktrees, workspace).await?;
-    let agents = workspace_rows(scope, &store.agents, workspace).await?;
-    let children = parse_removal_children(workspace, trees, agents)?;
+    let trees = workspace_rows(scope, &store.worktree_rows(), workspace).await?;
+    let agents = workspace_rows(scope, &store.agents(), workspace).await?;
+    let children = P::parse_children(workspace, trees, agents)?;
     match removal_cascade(
         children.matches_admitted(row.get_document("workspace_removal_victims").ok()),
         children.is_terminal(),
         lease.phase == OpExecPhase::FencingRollback,
     ) {
-        RemovalCascade::Refuse => return Err(conflict()),
+        RemovalCascade::Refuse => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
         RemovalCascade::Terminal => return Ok(CascadeProgress::Terminal(children.agents)),
         RemovalCascade::WaitForFinality => return Ok(CascadeProgress::Pending { admitted: false }),
         RemovalCascade::StageChildControls => {}
@@ -166,7 +194,7 @@ async fn advance_in_scope(
 
     let locked_parent = scope
         .update_one(
-            &store.sandboxes,
+            &store.sandboxes(),
             parent_filter,
             doc! {"$inc": {"workspace_admission_fence": 1_i64}},
         )
@@ -174,17 +202,19 @@ async fn advance_in_scope(
         .map_err(ApplyError::Driver)?;
     let locked_workspace = scope
         .update_one(
-            &store.workspaces,
+            &store.workspace_rows(),
             filter,
             doc! {"$inc": {"removal_lock_fence": 1_i64}},
         )
         .await
         .map_err(ApplyError::Driver)?;
-    if locked_parent.matched_count != 1 || locked_workspace.matched_count != 1 {
-        return Err(conflict());
+    if !cas_matched_one(locked_parent.matched_count)
+        || !cas_matched_one(locked_workspace.matched_count)
+    {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let admitted = stage_child_controls(
-        store,
+        port,
         scope,
         &current_lease,
         parent.status,
@@ -195,8 +225,10 @@ async fn advance_in_scope(
     Ok(CascadeProgress::Pending { admitted })
 }
 
-pub(in crate::store) async fn stage_child_controls(
-    store: &MongoSandboxStore,
+/// The caller holds the locks of the Sandbox and the Workspace and has proved the exact victims.
+// formal: core — Stage the next control of every child in order and report whether one was newly scheduled. | Agent control transaction of the application | A control that was scheduled before counts as not admitted here. | workspace_removal_cascade::rules::child_control
+pub async fn stage_child_controls<P: CascadePort>(
+    port: &P,
     scope: &mut TransactionScope<'_>,
     lease: &ActiveOpLease,
     parent_status: SandboxStatus,
@@ -205,37 +237,94 @@ pub(in crate::store) async fn stage_child_controls(
 ) -> Result<bool, ApplyError> {
     let mut admitted = false;
     for child in children {
-        let kind = match (parent_status, child.status) {
-            (SandboxStatus::Active, AgentStatus::Stopping) => Some(MajorOpKind::StopAgent),
-            (SandboxStatus::Active, AgentStatus::Deleting) => Some(MajorOpKind::DeleteAgent),
-            _ => Workspace::removal_agent_action(parent_status, child.status),
+        let selected = Workspace::removal_agent_action(parent_status, child.status);
+        let staged = match child_control(parent_status, child.status, selected) {
+            ChildControl::Nothing => continue,
+            ChildControl::Stop => {
+                let request = AgentStopRequest {
+                    target: AgentControlTarget::from(child),
+                    reason: AgentStopReason::Owner,
+                    requested_at: at.to_owned(),
+                };
+                port.stage_child_stop(scope, request, lease)
+            }
+            ChildControl::Delete => {
+                let request = AgentDeleteRequest {
+                    target: AgentControlTarget::from(child),
+                    requested_at: at.to_owned(),
+                };
+                port.stage_child_delete(scope, request, lease)
+            }
+            ChildControl::Refuse => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
         };
-        let Some(kind) = kind else { continue };
-        let target = AgentControlTarget::from(child);
-        let request = match kind {
-            MajorOpKind::StopAgent => ControlRequest::Stop(AgentStopRequest {
-                target,
-                reason: AgentStopReason::Owner,
-                requested_at: at.to_owned(),
-            }),
-            MajorOpKind::DeleteAgent => ControlRequest::Delete(AgentDeleteRequest {
-                target,
-                requested_at: at.to_owned(),
-            }),
-            _ => return Err(conflict()),
-        };
-        let result = store
-            .stage_workspace_child_control(scope, request, lease)
-            .await
-            .map_err(|error| match error {
-                TransactionLogError::Domain(error) => ApplyError::Domain(error),
-                TransactionLogError::Driver(error) => ApplyError::Driver(error),
-            })?;
+        let result = staged.await.map_err(|error| match error {
+            TransactionLogError::Domain(error) => ApplyError::Domain(error),
+            TransactionLogError::Driver(error) => ApplyError::Driver(error),
+        })?;
         admitted |= matches!(result, AgentControlResult::Scheduled(_));
     }
     Ok(admitted)
 }
 
+/// The stored Workspace of the claimed removal, under its live claim and in its claimed phase.
+// formal: core — Write each condition under its stored path. | BSON Document and MongoDB expressions | The work claim and the live operation claim come from their own rules. Also decided by workspace_removal_cascade::rules::phase_proof, cma_kit_mongo::integer::signed_value. | workspace_removal_cascade::rules::cascade_custody_terms
+pub fn custody_filter(
+    workspace: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<Document, ApplyError> {
+    let claim = workspace_claim(workspace).map_err(ApplyError::Domain)?;
+    let phase = phase_proof(lease.phase);
+    let guard = match phase.guard {
+        PhaseGuard::DeadlineIsAhead => {
+            doc! {"$expr": {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]}}
+        }
+        PhaseGuard::TargetIsPinned => doc! {"workspace_effect_target": {"$type": "object"}},
+    };
+    let stored = |value| {
+        signed(value, "Workspace removal number")
+            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))
+    };
+    let mut custody = Document::new();
+    for term in cascade_custody_terms() {
+        match term {
+            CustodyTerm::Revision => custody.insert("revision", stored(workspace.revision)?),
+            CustodyTerm::Status(status) => custody.insert("status", status),
+            CustodyTerm::Kind(kind) => custody.insert("op_lease.op_kind", kind),
+            CustodyTerm::Operation => custody.insert("op_lease.op_id", &lease.op_id),
+            CustodyTerm::Fence => custody.insert("op_lease.op_fence", stored(lease.op_fence)?),
+            CustodyTerm::Member => custody.insert("op_lease.owner_member", &lease.owner_member),
+            CustodyTerm::Phase => custody.insert("op_lease.phase", phase.stored),
+            CustodyTerm::Deadline => {
+                custody.insert("op_lease.deadline_at_ms", lease.deadline_at_ms)
+            }
+        };
+    }
+    custody.insert("$expr", live_workspace_operation_claim());
+    Ok(doc! {"$and": [claim, guard, custody]})
+}
+
+/// The stored Sandbox of the removal, exactly as it was read.
+// formal: core — Write each condition under its stored path. | BSON Document | A null condition also matches a missing field. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_cascade::rules::cascade_parent_terms
+pub fn parent_filter(parent: &Sandbox) -> Result<Document, ApplyError> {
+    let stored = |value| {
+        signed(value, "Workspace removal number")
+            .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))
+    };
+    let mut filter = Document::new();
+    for term in cascade_parent_terms() {
+        match term {
+            ParentTerm::Id => filter.insert("_id", parent.id.as_str()),
+            ParentTerm::Owner => filter.insert("owner", parent.owner.as_str()),
+            ParentTerm::Status(status) => filter.insert("status", status),
+            ParentTerm::Revision => filter.insert("revision", stored(parent.revision)?),
+            ParentTerm::Absent(field) => filter.insert(field, doc! {"$exists": false}),
+            ParentTerm::Unset(field) => filter.insert(field, Bson::Null),
+        };
+    }
+    Ok(filter)
+}
+
+// formal: core — Read every child row of the Workspace in the order of its ID. | MongoDB cursor and BSON Document | A full page needs the ID of its last row, and the next page starts after it. | workspace_removal_cascade::rules::another_page_follows
 async fn workspace_rows(
     scope: &mut TransactionScope<'_>,
     collection: &Collection<Document>,
@@ -253,35 +342,21 @@ async fn workspace_rows(
             )
             .await
             .map_err(ApplyError::Driver)?;
-        let full = page.len() == usize::from(MAX_PAGE_SIZE);
-        if full {
+        let more = another_page_follows(page.len(), MAX_PAGE_SIZE);
+        if more {
             let next = page
                 .last()
                 .and_then(|row| row.get_str("_id").ok())
-                .ok_or_else(invalid_lineage)?;
+                .ok_or_else(|| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt(
+                        "Workspace removal child lineage is inconsistent".into(),
+                    ))
+                })?;
             filter.insert("_id", doc! {"$gt": next});
         }
         rows.extend(page);
-        if !full {
+        if !more {
             return Ok(rows);
         }
     }
-}
-
-fn revision(value: u64) -> Result<i64, ApplyError> {
-    i64::try_from(value).map_err(|_| conflict())
-}
-
-fn conflict() -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::Conflict)
-}
-
-fn invalid_lineage() -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::Corrupt(
-        "Workspace removal child lineage is inconsistent".into(),
-    ))
-}
-
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
