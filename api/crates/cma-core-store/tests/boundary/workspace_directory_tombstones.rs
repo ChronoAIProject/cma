@@ -61,9 +61,11 @@ fn tombstone_text_preserves_home_and_component_rules() {
         }]
     )
     .is_err());
-    assert!(append_dir_tombstones("home-a", &[]).unwrap().is_none());
+    assert!(append_dir_tombstones("home-a", &[]).ok().unwrap().is_none());
     assert_eq!(
-        append_dir_tombstones("home-a", &[good.clone(), good]).unwrap(),
+        append_dir_tombstones("home-a", &[good.clone(), good])
+            .ok()
+            .unwrap(),
         Some(doc! {
             "$addToSet":{"pending_dir_tombstones":{"$each":[
                 {"home_identity":"home-a", "incarnation_id":"run-1", "path":"/home/cma/.project/tree"},
@@ -81,7 +83,9 @@ fn tombstone_text_preserves_home_and_component_rules() {
     };
     assert!(clear_dir_tombstones("home-a", &[local.clone(), foreign]).is_err());
     assert_eq!(
-        clear_dir_tombstones("home-a", &[local.clone()]).unwrap(),
+        clear_dir_tombstones("home-a", &[local.clone()])
+            .ok()
+            .unwrap(),
         Some(doc! {
             "$pull":{"pending_dir_tombstones":{"$in":[
                 {"home_identity":"home-a", "incarnation_id":"run-1", "path":"/home/cma/.project/tree"},
@@ -93,7 +97,9 @@ fn tombstone_text_preserves_home_and_component_rules() {
         {"home_identity":"home-a", "incarnation_id":"run-1", "path":"/home/cma/.project/tree"},
     ]};
     assert_eq!(
-        parse_dir_tombstones(stored.get("rows"), "home-a").unwrap(),
+        parse_dir_tombstones(stored.get("rows"), "home-a")
+            .ok()
+            .unwrap(),
         vec![local]
     );
     assert!(parse_dir_tombstones(Some(&Bson::Null), "home-a").is_err());
