@@ -1156,7 +1156,7 @@ fn issuance_record_resumes_under_its_original_custody() {
         resume_credential_issuance(&foreign, &sandbox, "original-operation", 7, true),
         Foreign
     );
-    record.sandbox_id = layer2_core::SandboxId::new("sbx_foreign");
+    record.sandbox_id = layer2_core::SandboxId("sbx_foreign".into());
     assert_eq!(
         resume_credential_issuance(&record, &sandbox, "original-operation", 7, true),
         Foreign
@@ -1205,6 +1205,7 @@ fn issuance_record_keeps_durable_wire_forms() {
 
 #[test]
 fn issuance_resume_reads_the_retained_record_and_live_sandbox() {
+    use cma_sandbox_ops::credential_material::resume_credential_issuance;
     use IssuanceResume::{Foreign, New, Observe, Replay, Uncertain};
 
     let (mut sandbox, _) = super::runtime_authority_fixture();
@@ -1222,24 +1223,54 @@ fn issuance_resume_reads_the_retained_record_and_live_sandbox() {
         next_check_at: "2026-12-31T02:00:30Z".into(),
         state: IssuanceState::Unknown,
     };
-    assert_eq!(record.resume(&sandbox, "original", 7, true), Uncertain);
-    assert_eq!(record.resume(&sandbox, "original", 7, false), Observe);
-    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original", 7, true),
+        Uncertain
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original", 7, false),
+        Observe
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "successor", 8, true),
+        Uncertain
+    );
 
     record.state = IssuanceState::Accepted;
-    assert_eq!(record.resume(&sandbox, "original", 7, true), Replay);
-    assert_eq!(record.resume(&sandbox, "foreign", 7, true), Uncertain);
-    assert_eq!(record.resume(&sandbox, "foreign", 7, false), Replay);
-    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original", 7, true),
+        Replay
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "foreign", 7, true),
+        Uncertain
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "foreign", 7, false),
+        Replay
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "successor", 8, true),
+        Uncertain
+    );
     sandbox.credential.key_generation = record.generation;
-    assert_eq!(record.resume(&sandbox, "successor", 8, true), New);
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "successor", 8, true),
+        New
+    );
 
     let mut foreign = record.clone();
     foreign.sandbox_id.0.push_str("-other");
-    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
+    assert_eq!(
+        resume_credential_issuance(&foreign, &sandbox, "original", 7, true),
+        Foreign
+    );
     foreign.sandbox_id = record.sandbox_id.clone();
     foreign.owner.0.push_str("-other");
-    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
+    assert_eq!(
+        resume_credential_issuance(&foreign, &sandbox, "original", 7, true),
+        Foreign
+    );
 }
 
 #[test]

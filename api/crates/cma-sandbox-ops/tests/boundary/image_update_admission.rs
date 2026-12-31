@@ -439,7 +439,7 @@ fn parked_probe_requires_missing_primary_and_keeps_original_binding() {
         generation: 11,
     };
     let stopped = "verified-primary";
-    assert_eq!(image_parked_probe(None::<&str>, Some(parked)), Some(parked));
+    assert_eq!(image_parked_probe::<&str>(None, Some(parked)), Some(parked));
     assert_eq!(image_parked_probe(Some(&stopped), Some(parked)), None);
     assert_eq!(image_parked_probe::<&str>(None, None), None);
 }

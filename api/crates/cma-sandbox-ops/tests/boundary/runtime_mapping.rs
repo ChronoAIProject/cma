@@ -20,7 +20,7 @@ const CLAIM_IMAGE: &str =
 const CUSTOM_IMAGE: &str =
     "registry.example/runtime@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
 
-fn add_pool_home(sandbox: &mut Sandbox) {
+pub(super) fn add_pool_home(sandbox: &mut Sandbox) {
     let home = sandbox.lifecycle.home.as_mut().unwrap();
     home.request.policy.mode = HomeVolumeMode::NativeVctFullHomeV2;
     home.request.policy.template_name.clear();
