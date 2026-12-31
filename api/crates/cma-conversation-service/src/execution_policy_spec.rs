@@ -122,4 +122,26 @@ pub open spec fn conflict_target_outcome_rule<C>(
         _ => true,
     }
 }
+
+pub open spec fn current_command_target_rule<A, S>(
+    agent: Option<&A>,
+    sandbox: &S,
+    result: Option<(&A, &S)>,
+) -> bool {
+    match result {
+        Some((target, parent)) => agent == Some(target) && sandbox == parent,
+        None => agent is None,
+    }
+}
+
+pub open spec fn trigger_claim_readiness_rule<C>(
+    observed: Result<(), Option<C>>,
+    result: TriggerClaimReadiness<C>,
+) -> bool {
+    match result {
+        TriggerClaimReadiness::Ready => observed is Ok,
+        TriggerClaimReadiness::Retry => observed == Err(None),
+        TriggerClaimReadiness::Reject(code) => observed == Err(Some(code)),
+    }
+}
 } // verus!

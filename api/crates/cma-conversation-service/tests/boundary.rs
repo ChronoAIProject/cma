@@ -563,6 +563,30 @@ fn command_dispatch_rechecks_only_an_in_window_conflict() {
 }
 
 #[test]
+fn command_target_requires_an_agent_in_the_current_snapshot() {
+    use cma_conversation_service::execution_policy::current_command_target;
+
+    let agent = 17u64;
+    let sandbox = 23u64;
+    let (target, parent) = current_command_target(Some(&agent), &sandbox).expect("current target");
+    assert!(std::ptr::eq(target, &agent));
+    assert!(std::ptr::eq(parent, &sandbox));
+    assert_eq!(current_command_target::<u64, u64>(None, &sandbox), None);
+}
+
+#[test]
+fn trigger_claim_readiness_keeps_the_original_refusal() {
+    use cma_conversation_service::execution_policy::{trigger_claim_readiness, TriggerClaimReadiness};
+
+    assert_eq!(trigger_claim_readiness::<u32>(Ok(())), TriggerClaimReadiness::Ready);
+    assert_eq!(
+        trigger_claim_readiness(Err(Some(43u32))),
+        TriggerClaimReadiness::Reject(43)
+    );
+    assert_eq!(trigger_claim_readiness::<u32>(Err(None)), TriggerClaimReadiness::Retry);
+}
+
+#[test]
 fn failure_policies_preserve_refusals_and_retries() {
     use cma_conversation_service::failure_policy::*;
 

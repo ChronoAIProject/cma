@@ -13,11 +13,12 @@ use crate::AgentOperationService;
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
     authorized_command_route, cached_lineage_route, command_dispatch_result, command_readback_route,
-    conflict_target_outcome, interrupt_queue_expired, queued_authority_readiness,
-    requested_execution_authority, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute,
-    CachedLineage, CachedLineageRoute, CommandDispatchAction, CommandDispatchObservation,
-    CommandReadbackRoute, ConflictTargetOutcome, QueueLeaseWindow, QueuedAuthorityReadiness,
-    ReadbackClaim,
+    conflict_target_outcome, current_command_target, interrupt_queue_expired,
+    queued_authority_readiness, requested_execution_authority, same_readback_claim,
+    trigger_claim_readiness, AuthorizedCommand, AuthorizedCommandRoute, CachedLineage,
+    CachedLineageRoute, CommandDispatchAction, CommandDispatchObservation, CommandReadbackRoute,
+    ConflictTargetOutcome, QueueLeaseWindow, QueuedAuthorityReadiness, ReadbackClaim,
+    TriggerClaimReadiness,
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
@@ -106,6 +107,7 @@ impl ResourceCommandExecution {
         Ok(AuthorizedCommand::Execute(authority))
     }
 
+    // formal: core — Inspect the Agent and Sandbox from the same current authorized snapshot. | execution_policy::current_command_target
     async fn inspect_target(
         &self,
         authority: &CommandExecutionAuthorization,
@@ -116,8 +118,9 @@ impl ResourceCommandExecution {
             .await
             .map_err(|error| authority_readiness(error.into()))?
             .lineage;
-        let agent = lineage.agent.ok_or(CommandReadiness::Retry)?;
-        inspect_lineage_target(&agent, &lineage.sandbox, command)
+        let (agent, sandbox) = current_command_target(lineage.agent.as_ref(), &lineage.sandbox)
+            .ok_or(CommandReadiness::Retry)?;
+        inspect_lineage_target(agent, sandbox, command)
     }
 }
 
@@ -174,6 +177,7 @@ fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
+    // formal: core — Return the readiness from the same checked queued command. | execution_policy::queued_authority_readiness
     async fn check_queued(&self, command: &AdmittedAgentCommand) -> CommandReadiness {
         self.check_queued_with_authority(command).await.0
     }
@@ -191,15 +195,20 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 );
             }
             CommandEntry::FirstMessage => {
-                let readiness = self
-                    .operations
-                    .trigger_ready_for_claim(command)
-                    .await
-                    .map(|_| CommandReadiness::Ready)
-                    .unwrap_or_else(|error| match classify(error) {
-                        CommandAttempt::Reject(code) => CommandReadiness::Reject(code),
-                        _ => CommandReadiness::Retry,
-                    });
+                let observed = match self.operations.trigger_ready_for_claim(command).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => match classify(error) {
+                        CommandAttempt::Reject(code) => Err(Some(code)),
+                        CommandAttempt::Finished
+                        | CommandAttempt::Retry
+                        | CommandAttempt::RetryAttachment => Err(None),
+                    },
+                };
+                let readiness = match trigger_claim_readiness(observed) {
+                    TriggerClaimReadiness::Ready => CommandReadiness::Ready,
+                    TriggerClaimReadiness::Retry => CommandReadiness::Retry,
+                    TriggerClaimReadiness::Reject(code) => CommandReadiness::Reject(code),
+                };
                 return (readiness, None);
             }
             CommandEntry::ResourceAuthority => {}

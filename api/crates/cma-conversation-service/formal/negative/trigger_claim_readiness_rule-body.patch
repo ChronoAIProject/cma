@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -294,3 +294,3 @@
+         Ok(()) => TriggerClaimReadiness::Ready,
+-        Err(Some(code)) => TriggerClaimReadiness::Reject(code),
++        Err(Some(_)) => TriggerClaimReadiness::Retry,
+         Err(None) => TriggerClaimReadiness::Retry,

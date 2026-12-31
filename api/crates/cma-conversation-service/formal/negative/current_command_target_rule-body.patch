@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -274,3 +274,3 @@
+     match agent {
+-        Some(agent) => Some((agent, sandbox)),
++        Some(_) => None,
+         None => None,

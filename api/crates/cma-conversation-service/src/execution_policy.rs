@@ -262,3 +262,37 @@ pub fn conflict_target_outcome<C>(observed: Result<(), Option<C>>) -> ConflictTa
         Ok(()) | Err(None) => ConflictTargetOutcome::Retry,
     }
 }
+
+// Rule — Only the Agent in the current snapshot may be inspected with its original Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures current_command_target_rule(agent, sandbox, result),
+))]
+pub fn current_command_target<'a, A, S>(
+    agent: Option<&'a A>,
+    sandbox: &'a S,
+) -> Option<(&'a A, &'a S)> {
+    match agent {
+        Some(agent) => Some((agent, sandbox)),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerClaimReadiness<C> {
+    Ready,
+    Retry,
+    Reject(C),
+}
+
+// Rule — An affirmative Trigger reply is Ready. Keep terminal refusals and retry other failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures trigger_claim_readiness_rule(observed, result),
+))]
+pub fn trigger_claim_readiness<C>(observed: Result<(), Option<C>>) -> TriggerClaimReadiness<C> {
+    match observed {
+        Ok(()) => TriggerClaimReadiness::Ready,
+        Err(Some(code)) => TriggerClaimReadiness::Reject(code),
+        Err(None) => TriggerClaimReadiness::Retry,
+    }
+}

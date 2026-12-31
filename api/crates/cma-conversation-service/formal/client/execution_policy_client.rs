@@ -133,4 +133,28 @@ pub fn conflict_recheck_returns_the_original_terminal_code(observed: Result<(), 
         assert(observed == Err(Some(code)));
     }
 }
+
+pub fn snapshot_target_requires_the_original_agent_and_parent(agent: Option<&u64>, parent: &u64) {
+    let present = current_command_target(Some(&17u64), &23u64);
+    assert(present == Some((&17u64, &23u64))); // checks current_command_target_rule with snapshot_target_requires_the_original_agent_and_parent in command_target_requires_an_agent_in_the_current_snapshot
+    let missing = current_command_target::<u64, u64>(None, &23u64);
+    assert(missing is None);
+    let actual = current_command_target(agent, parent);
+    if let Some((target, sandbox)) = actual {
+        assert(agent == Some(target) && sandbox == parent);
+    }
+}
+
+pub fn trigger_readiness_retains_the_actual_result(observed: Result<(), Option<u32>>) {
+    let rejected = trigger_claim_readiness(Err(Some(43u32)));
+    assert(rejected == TriggerClaimReadiness::Reject(43)); // checks trigger_claim_readiness_rule with trigger_readiness_retains_the_actual_result in trigger_claim_readiness_keeps_the_original_refusal
+    let ready = trigger_claim_readiness::<u32>(Ok(()));
+    assert(ready is Ready);
+    let temporary = trigger_claim_readiness::<u32>(Err(None));
+    assert(temporary is Retry);
+    let actual = trigger_claim_readiness(observed);
+    if let TriggerClaimReadiness::Reject(code) = actual {
+        assert(observed == Err(Some(code)));
+    }
+}
 } // verus!
