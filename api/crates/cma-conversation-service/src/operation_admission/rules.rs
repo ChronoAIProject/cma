@@ -25,6 +25,20 @@ pub fn no_recorded_turn(turn: Option<u64>) -> bool {
     turn.is_none()
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentRefusal {
+    Missing,
+    StaleGeneration,
+    Unavailable,
+}
+
+// Rule — Only an admitted command can recover a missing or superseded runtime attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recover_runtime_attachment_rule(claim, refusal, result)))]
+pub fn recover_runtime_attachment<C>(claim: Option<C>, refusal: AttachmentRefusal) -> bool {
+    claim.is_some() && matches!(refusal, AttachmentRefusal::Missing | AttachmentRefusal::StaleGeneration)
+}
+
 // Rule — Text contains content exactly when it has a non-whitespace Unicode scalar.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_text_content_rule(text, result)))]
 pub fn agent_text_content(text: &str) -> bool {

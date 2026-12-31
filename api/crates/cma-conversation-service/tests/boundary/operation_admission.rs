@@ -4,6 +4,18 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn only_claimed_missing_or_stale_attachments_recover() {
+    for (refusal, recover_when_claimed) in [
+        (AttachmentRefusal::Missing, true),
+        (AttachmentRefusal::StaleGeneration, true),
+        (AttachmentRefusal::Unavailable, false),
+    ] {
+        assert_eq!(recover_runtime_attachment(Some(7), refusal), recover_when_claimed);
+        assert!(!recover_runtime_attachment(None::<u64>, refusal));
+    }
+}
+
+#[test]
 fn active_turn_presence_and_usable_sequence_are_distinct() {
     assert!(no_recorded_turn(None));
     assert!(!no_recorded_turn(Some(0)));

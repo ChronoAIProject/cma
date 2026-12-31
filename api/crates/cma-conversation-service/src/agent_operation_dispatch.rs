@@ -4,7 +4,8 @@ pub(super) use layer2_core::sandbox::{new_operation, operation_log};
 use crate::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
     agent_message_valid, no_recorded_turn, positive_active_turn, queue_admission,
-    runtime_coordinates, MissingRuntime, QueueAdmission,
+    recover_runtime_attachment, runtime_coordinates, AttachmentRefusal, MissingRuntime,
+    QueueAdmission,
 };
 use crate::operation_commit::rules::operation_last_sequence;
 
@@ -406,6 +407,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Recover only the original claimed command's missing or stale attachment. | operation_admission::rules::recover_runtime_attachment
     pub(super) async fn require_runtime(
         &self,
         target: &AgentRuntimeTarget,
@@ -414,13 +416,12 @@ impl AgentOperationService {
         let connection = match self.runtimes.resolve(target).await {
             Ok(connection) => connection,
             Err(error) => {
-                if self.command_claim.is_some()
-                    && matches!(
-                        error,
-                        super::AgentRuntimeError::NotFound
-                            | super::AgentRuntimeError::StaleGeneration
-                    )
-                {
+                let refusal = match &error {
+                    super::AgentRuntimeError::NotFound => AttachmentRefusal::Missing,
+                    super::AgentRuntimeError::StaleGeneration => AttachmentRefusal::StaleGeneration,
+                    super::AgentRuntimeError::Unavailable(_) => AttachmentRefusal::Unavailable,
+                };
+                if recover_runtime_attachment(self.command_claim.as_ref(), refusal) {
                     self.runtimes.recover_missing_attachment(target).await;
                     return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
                 }

@@ -13,6 +13,15 @@ pub open spec fn no_recorded_turn_rule(turn: Option<u64>, result: bool) -> bool 
     result <==> !(turn is Some)
 }
 
+pub open spec fn recover_runtime_attachment_rule<C>(
+    claim: Option<C>, refusal: AttachmentRefusal, result: bool,
+) -> bool {
+    match refusal {
+        AttachmentRefusal::Unavailable => !result,
+        _ => result <==> claim is Some,
+    }
+}
+
 pub open spec fn agent_text_content_rule(text: &str, result: bool) -> bool {
     result <==> exists|i: int| 0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()
 }

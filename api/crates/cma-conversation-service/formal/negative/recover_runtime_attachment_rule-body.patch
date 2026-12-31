@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn recover_runtime_attachment<C>(claim: Option<C>, refusal: AttachmentRefusal) -> bool {
+-    claim.is_some() && matches!(refusal, AttachmentRefusal::Missing | AttachmentRefusal::StaleGeneration)
++    claim.is_some() && matches!(refusal, AttachmentRefusal::Missing)
+ }

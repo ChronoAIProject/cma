@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -20,3 +20,3 @@
+         AttachmentRefusal::Unavailable => !result,
+-        _ => result <==> claim is Some,
++        _ => result ==> claim is Some,
+     }

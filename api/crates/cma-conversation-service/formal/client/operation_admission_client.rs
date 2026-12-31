@@ -7,6 +7,19 @@ use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_recover_runtime_attachment<C>(claim: Option<C>, refusal: AttachmentRefusal) {
+    let stale = recover_runtime_attachment(Some(1u64), AttachmentRefusal::StaleGeneration);
+    assert(stale); // checks recover_runtime_attachment_rule with operation_admission_client::check_recover_runtime_attachment in operation_admission::only_claimed_missing_or_stale_attachments_recover
+    let missing = recover_runtime_attachment(Some(1u64), AttachmentRefusal::Missing);
+    assert(missing);
+    let unclaimed = recover_runtime_attachment(None::<u64>, AttachmentRefusal::Missing);
+    assert(!unclaimed);
+    let unavailable = recover_runtime_attachment(Some(1u64), AttachmentRefusal::Unavailable);
+    assert(!unavailable);
+    let recover = recover_runtime_attachment(claim, refusal);
+    assert(recover <==> (claim is Some) && (refusal is Missing || refusal is StaleGeneration));
+}
+
 pub fn check_positive_active_turn(turn: Option<u64>) {
     let valid = positive_active_turn(Some(21));
     assert(valid == Some(21u64)); // checks positive_active_turn_rule with operation_admission_client::check_positive_active_turn in operation_admission::active_turn_presence_and_usable_sequence_are_distinct
