@@ -919,3 +919,5 @@ mod home_backup_discovery_client;
 mod legacy_answer_client;
 
 mod title_purge_client;
+
+mod title_write_errors_client;

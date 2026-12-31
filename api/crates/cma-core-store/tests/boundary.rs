@@ -1328,3 +1328,5 @@ mod legacy_answer;
 mod legacy_answer_event;
 #[path = "boundary/title_purge.rs"]
 mod title_purge;
+#[path = "boundary/title_write_errors.rs"]
+mod title_write_errors;

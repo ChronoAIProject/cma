@@ -4,6 +4,9 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use cma_core_store::agent_title_state::mutation::{CompletionProof, TitleMutation, TitleOutcome};
+use cma_core_store::agent_titles::write_errors::{
+    map_domain, map_reconciliation_log, map_transaction_log, ApplyError,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -15,7 +18,7 @@ use mongodb::bson::{doc, Bson, Document, Timestamp};
 use mongodb::options::ReadConcern;
 
 use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
-use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary, TransactionLogError};
+use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
 use super::agent_title_claims::{
     current_agent_filter, title_lineage, title_parent_filter, CLAIM_LINEAGE,
 };
@@ -26,11 +29,6 @@ use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
     CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
-
-enum ApplyError {
-    Domain(AgentTitleStoreError),
-    Driver(mongodb::error::Error),
-}
 
 enum TitleApply {
     Settled(TitleOutcome),
@@ -439,6 +437,3 @@ mod scoped;
 
 mod integrity;
 use integrity::transaction_log;
-
-mod errors;
-use errors::{map_domain, map_reconciliation_log, map_transaction_log};

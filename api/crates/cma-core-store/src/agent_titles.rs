@@ -25,6 +25,7 @@ use crate::{
 mod bounded;
 pub mod rules;
 pub mod title_evidence;
+pub mod write_errors;
 
 use rules::{
     title_candidate_needed, title_failure, title_page_lookahead, title_read, title_row,
