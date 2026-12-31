@@ -21,6 +21,8 @@ use cma_core_store::agent_restart_predecessor::predecessor_fields;
 pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
     qualified_restart_source, ACTIVE_RESTART_FIELD,
 };
+use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
+pub(in crate::store) use cma_core_store::agent_stop_evidence::ROLLBACK_STOP_FINALITY;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
@@ -34,9 +36,6 @@ use mongodb::{
 
 pub(in crate::store) mod plan;
 use plan::plan;
-
-const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
-pub(in crate::store) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
 
 /// Read what the last settled Restart left; a settled Stop leaves nothing for a relay.
 fn settled_restart(

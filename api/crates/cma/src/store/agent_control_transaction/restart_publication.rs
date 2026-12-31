@@ -169,7 +169,7 @@ pub(in crate::store) async fn record_legacy(
 
 /// Receiver authority reserved before issuing a rollback Stop. Admission of a
 /// successor control compares this witness and advances above its authority.
-pub(in crate::store) const RESTART_ROLLBACK_STOP: &str = "restart_rollback_stop";
+pub(in crate::store) use cma_core_store::agent_stop_evidence::RESTART_ROLLBACK_STOP;
 pub(in crate::store) const RESTART_ROLLBACK_RESERVATION: &str = "restart_rollback_reservation";
 
 pub(super) fn rollback_db_error(error: mongodb::error::Error) -> SandboxStoreError {
