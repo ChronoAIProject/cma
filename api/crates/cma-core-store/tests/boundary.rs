@@ -1203,6 +1203,8 @@ mod recovery_authority;
 mod recovery_carrier_fixture;
 #[path = "boundary/recovery_receipts.rs"]
 mod recovery_receipts;
+#[path = "boundary/recovery_settlement.rs"]
+mod recovery_settlement;
 #[path = "boundary/recovery_source.rs"]
 mod recovery_source;
 #[path = "boundary/recovery_status.rs"]

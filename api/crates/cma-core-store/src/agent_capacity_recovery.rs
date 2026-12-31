@@ -30,6 +30,7 @@ pub mod receipts;
 pub mod records;
 pub mod restart_route;
 pub mod result_rules;
+pub mod settlement;
 pub mod settlement_claim;
 pub mod settlement_quota;
 pub mod source;

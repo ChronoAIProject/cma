@@ -58,7 +58,72 @@ mod preparation;
 mod restart;
 pub(crate) use restart::RestartDecision;
 mod service;
-pub(super) mod settlement;
+pub(super) mod settlement {
+    //! Give the settlement of Core Store this store's writer and its count of live Agents.
+    use super::authority::{self, RecoveryAuthority};
+    use crate::store::{
+        agent_log_integrity::TransactionLogError,
+        agent_log_segments::transaction_scope::{StoreScope, TransactionScope},
+        MongoSandboxStore,
+    };
+    pub(in crate::store) use cma_core_store::agent_capacity_recovery::settlement::ClaimRequest;
+    use cma_core_store::agent_capacity_recovery::settlement::{self, SettlementStore};
+    use futures_util::future::BoxFuture;
+    use layer2_core::{
+        sandbox::agent_capacity_recovery::{
+            ports::ClaimOutcome,
+            state::{RecoveryClaim, RecoveryConfirmation, RecoveryWork},
+        },
+        SandboxId, WorkspaceId,
+    };
+
+    impl SettlementStore for MongoSandboxStore {
+        // formal: no decision — Count with the shared reservations of the application.
+        fn live_agents<'a>(
+            &'a self,
+            sandbox: &'a SandboxId,
+            workspace: &'a WorkspaceId,
+            scope: &'a mut TransactionScope<'_>,
+        ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
+            Box::pin(StoreScope::live_agents(scope, self, sandbox, workspace))
+        }
+    }
+
+    // formal: no decision — Supply the application's stores.
+    pub(in crate::store) async fn claim(
+        store: &MongoSandboxStore,
+        input: ClaimRequest<'_>,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<ClaimOutcome, TransactionLogError> {
+        settlement::claim(&authority::store(store), input, scope).await
+    }
+
+    // formal: no decision — Supply the application's stores.
+    pub(in crate::store) async fn complete(
+        store: &MongoSandboxStore,
+        authorized: &dyn RecoveryAuthority,
+        claim: &RecoveryClaim,
+        confirmation: &RecoveryConfirmation,
+        now: &str,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<RecoveryWork, TransactionLogError> {
+        let store = authority::store(store);
+        settlement::complete(&store, authorized, claim, confirmation, now, scope).await
+    }
+
+    // formal: no decision — Supply the application's stores.
+    pub(in crate::store) async fn retry(
+        store: &MongoSandboxStore,
+        authorized: &dyn RecoveryAuthority,
+        claim: &RecoveryClaim,
+        now: &str,
+        retry_at: &str,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<RecoveryWork, TransactionLogError> {
+        let store = authority::store(store);
+        settlement::retry(&store, authorized, claim, now, retry_at, scope).await
+    }
+}
 pub(super) mod source {
     //! Name the recovery source of Core Store with this store's row reader.
     use crate::store::agent_log_segments::source_keys::CmaReadPort;

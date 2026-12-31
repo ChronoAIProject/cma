@@ -721,6 +721,7 @@ mod inactivity_precheck_client;
 mod maintenance_reconciliation_client;
 mod recovery_accepted_authority_client;
 mod recovery_authority_client;
+mod recovery_settlement_client;
 mod recovery_source_client;
 mod reopen_history_client;
 mod reopen_receipt_client;
