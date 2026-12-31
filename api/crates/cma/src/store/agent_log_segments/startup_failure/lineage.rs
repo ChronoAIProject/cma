@@ -302,7 +302,7 @@ async fn publish(
         },
     )
     .await
-    .map_err(super::event_error)?;
+    .map_err(ApplyError::event)?;
     if let Some(receipt) = &claim.first_command {
         store
             .settle_startup_failure(

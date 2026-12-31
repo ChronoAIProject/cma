@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -51,4 +51,2 @@
+         StartingWrite::Segments
+-    } else if rows == 0 {
+-        StartingWrite::Revision
+     } else {

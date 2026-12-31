@@ -2,15 +2,15 @@
 use cma_kit_mongo::{record_bson, signed};
 use cma_operation_runner::fenced_timeout::OperationContext;
 use layer2_core::sandbox::{
-    agent_io::{AdmissionReceipt, CommandFailure},
+    agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
     lifecycle::{ActiveOpLease, OpExecPhase},
-    store::AgentStartupClaim,
-    Agent, Sandbox, Workspace, Worktree,
+    store::{AgentStartupClaim, SandboxStoreError},
+    Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind, Workspace, Worktree,
 };
-use layer2_core::AgentId;
+use layer2_core::{AgentId, SandboxId};
 use mongodb::{
     bson::{doc, serialize_to_document, Bson, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
 use std::future::Future;
 
@@ -24,8 +24,10 @@ use super::{
 };
 use crate::{
     agent_commands::ApplyError as CommandApplyError,
-    agent_log_segments::transaction_scope::TransactionScope,
-    agent_log_storage::legacy_proof::LegacyProofStore, guarded::GuardedWriteError,
+    agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
+    agent_log_storage::{legacy_proof::LegacyProofStore, summary::LogSummary},
+    guarded::GuardedWriteError,
+    sandbox_storage::event_append::EventAppendError,
 };
 
 /// The parent rows of a starting Agent, with the fences that guard them.
@@ -46,6 +48,46 @@ pub struct StartupCommandWitness {
 
 /// What the end of a startup asks of its application besides the Agent log.
 pub trait StartupStore: LegacyProofStore {
+    /// The field that names the last settled operation of an Agent.
+    const SETTLED_OPERATION: &'static str;
+
+    fn worktrees(&self) -> &Collection<Document>;
+    fn sandbox_events(&self) -> &Collection<Document>;
+
+    /// Read every row of a log without segments. Damage is reported and not quarantined.
+    fn complete_log<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError>> + Send + 'a;
+
+    /// Append one event of the Sandbox with the usage that follows from it.
+    fn append_event<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        sandbox: &'a SandboxId,
+        at: String,
+        kind: SandboxEventKind,
+    ) -> impl Future<Output = Result<SandboxEvent, EventAppendError>> + Send + 'a;
+
+    /// Read the permanent Trigger binding of the first message.
+    fn first_message_binding<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = Result<Option<TriggerFirstMessageBinding>, SandboxStoreError>> + Send + 'a;
+
+    /// Compare the durable first command with the failure that this startup gave it.
+    fn failed_command_matches<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        startup: &'a Document,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
+    ) -> impl Future<Output = Result<bool, CommandApplyError>> + Send + 'a;
+
     /// Read the live parents of this Agent on the caller's session.
     fn startup_hierarchy<'a>(
         &'a self,

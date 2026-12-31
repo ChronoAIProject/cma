@@ -33,7 +33,7 @@ const AT: &str = "2026-09-05T00:00:09Z";
 const RESERVATION: &str = "startup_purge_reservation";
 
 /// The evidence of the receiver that it purged the slot of this operation.
-fn purged(context: &OperationContext) -> StartupRollbackProof {
+pub(super) fn purged(context: &OperationContext) -> StartupRollbackProof {
     let QuiescenceTarget::AgentSlot {
         runtime_id,
         boot_id,
@@ -71,11 +71,11 @@ fn refusal(context: &OperationContext, observed_on_purge: bool) -> StartupWorktr
     }
 }
 
-fn refused(context: &OperationContext, observed_on_purge: bool) -> StartupRollbackProof {
+pub(super) fn refused(context: &OperationContext, observed_on_purge: bool) -> StartupRollbackProof {
     StartupRollbackProof::Worktree(refusal(context, observed_on_purge))
 }
 
-fn failed<'a>(
+pub(super) fn failed<'a>(
     claim: &'a AgentStartupClaim,
     context: &'a OperationContext,
     proof: &'a StartupRollbackProof,

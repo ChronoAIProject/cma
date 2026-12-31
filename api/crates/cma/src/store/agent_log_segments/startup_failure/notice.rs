@@ -15,7 +15,6 @@ use crate::store::agent_log_segments::{
 use crate::store::agents::agent_replacement_fields;
 use crate::store::sandboxes::sandbox_replacement_fields;
 
-pub(super) use evidence::starting_agent_for_failed_readback;
 pub(crate) use evidence::startup_revision_filter;
 use shared::{evidence, NOTICE};
 
@@ -424,7 +423,7 @@ async fn record_sandbox_sign_in(
     }
     crate::store::sandbox_usage::save::record_saved(store, scope.session(), &next, sandbox.revision)
         .await
-        .map_err(event_error)
+        .map_err(ApplyError::event)
 }
 
 pub(in crate::store) async fn record_startup_sign_in_complete(

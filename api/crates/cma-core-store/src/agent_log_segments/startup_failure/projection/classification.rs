@@ -8,6 +8,7 @@ use crate::{
     agent_commands::ApplyError as AgentCommandApplyError,
     agent_log_segments::TransactionLogError,
     guarded::GuardedWriteError,
+    sandbox_storage::event_append::EventAppendError,
     startup_open::{StartupSkillFailure, SKILL_FAILURE},
 };
 
@@ -28,6 +29,13 @@ impl ApplyError {
         match error {
             TransactionLogError::Driver(error) => Self::Driver(error),
             TransactionLogError::Domain(error) => Self::Domain(error),
+        }
+    }
+    // formal: blocked — Keep the kind of a refused event. | MongoDB driver error | Both kinds keep their own error. | agent_startup_failure_class::every_refusal_keeps_its_kind_and_error
+    pub fn event(error: EventAppendError) -> Self {
+        match error {
+            EventAppendError::Driver(error) => Self::Driver(error),
+            EventAppendError::Domain(error) => Self::Domain(error),
         }
     }
     // formal: blocked — Keep the kind of a refused command step. | MongoDB driver error | Both kinds keep their own error. | agent_startup_failure_class::every_refusal_keeps_its_kind_and_error

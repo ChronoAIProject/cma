@@ -1,0 +1,8 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -27,4 +27,4 @@
+     match (held, claimed) {
+-        (None, None) => true,
+         (Some(held), Some(claimed)) => same(held, claimed),
++        (_, None) => true,
+         _ => false,

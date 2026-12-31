@@ -11,8 +11,11 @@ use cma_core_store::{
             claim_rules::*,
         },
         transaction_scope::TransactionScope,
+        TransactionLogError,
     },
+    agent_log_storage::summary::LogSummary,
     guarded::GuardedWriteError,
+    sandbox_storage::event_append::EventAppendError,
 };
 use cma_operation_runner::{
     fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
@@ -25,15 +28,15 @@ use cma_sandbox_domain::{
 };
 use layer2_core::{
     sandbox::{
-        agent_io::{AdmissionReceipt, CommandFailure},
-        store::AgentStartupClaim,
-        Agent,
+        agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
+        store::{AgentStartupClaim, SandboxStoreError},
+        Agent, AgentLogEntry, SandboxEvent, SandboxEventKind,
     },
-    AgentId,
+    AgentId, SandboxId,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
 use std::{cell::Cell, sync::Mutex};
 
@@ -354,6 +357,48 @@ pub(super) static COMMAND: Mutex<Option<StartupCommandWitness>> = Mutex::new(Non
 pub(super) static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>> = Mutex::new(None);
 
 impl StartupStore for UnansweredStore {
+    const SETTLED_OPERATION: &'static str = "settled";
+
+    fn worktrees(&self) -> &Collection<Document> {
+        unreachable!("no projection is written here")
+    }
+    fn sandbox_events(&self) -> &Collection<Document> {
+        unreachable!("no projection is written here")
+    }
+    async fn complete_log<'a>(
+        &'a self,
+        _: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError> {
+        unreachable!("no projection is written here")
+    }
+    async fn append_event<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        _: &'a SandboxId,
+        _: String,
+        _: SandboxEventKind,
+    ) -> Result<SandboxEvent, EventAppendError> {
+        unreachable!("no projection is written here")
+    }
+    async fn first_message_binding<'a>(
+        &'a self,
+        _: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<Option<TriggerFirstMessageBinding>, SandboxStoreError> {
+        unreachable!("no projection is read here")
+    }
+    async fn failed_command_matches<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        _: &'a Document,
+        _: u64,
+        _: &'a AdmissionReceipt,
+        _: Option<&'a str>,
+        _: &'a CommandFailure,
+    ) -> Result<bool, CommandApplyError> {
+        unreachable!("no projection is read here")
+    }
     async fn startup_hierarchy<'a>(
         &'a self,
         agent: &'a Agent,

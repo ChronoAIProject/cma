@@ -7,6 +7,7 @@ use cma_core_store::{
         TransactionLogError,
     },
     guarded::GuardedWriteError,
+    sandbox_storage::event_append::EventAppendError,
     startup_open::{StartupSkillFailure, SKILL_FAILURE},
 };
 use cma_operation_runner::fenced_timeout::RollbackCause;
@@ -117,6 +118,9 @@ fn every_refusal_keeps_its_kind_and_error() {
     assert!(is_driver(ApplyError::command(CommandApplyError::Driver(
         driver()
     ))));
+    assert!(is_driver(ApplyError::event(EventAppendError::Driver(
+        driver()
+    ))));
     assert!(is_driver(GuardedWriteError::Mongo(driver()).into()));
     assert!(is_driver(driver().into()));
     let domain = |error| match error {
@@ -126,6 +130,8 @@ fn every_refusal_keeps_its_kind_and_error() {
     let conflict = SandboxStoreError::SequenceConflict;
     let log = ApplyError::log(TransactionLogError::Domain(conflict.clone()));
     assert_eq!(domain(log), conflict);
+    let event = ApplyError::event(EventAppendError::Domain(conflict.clone()));
+    assert_eq!(domain(event), conflict);
     assert_eq!(domain(conflict.clone().into()), conflict);
     let corrupt = SandboxStoreError::Corrupt("damaged".into());
     let guarded = GuardedWriteError::Invalid("damaged".into());

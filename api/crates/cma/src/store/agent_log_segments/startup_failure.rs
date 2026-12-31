@@ -4,12 +4,15 @@ use std::sync::Arc;
 use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::agent_io::{AdmissionReceipt, CommandFailure};
+use layer2_core::sandbox::agent_io::{
+    AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxEvent};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, SandboxEvent, SandboxEventKind};
 use layer3_adapter::wire::v4::MutationProvenance;
 use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
+use mongodb::Collection;
 
 use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{
@@ -18,11 +21,16 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::store::agent_commands::ApplyError as CommandApplyError;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
+use crate::store::agent_log_integrity::{
+    scan_complete_log_with_policy, IntegrityFailurePolicy, LogSummary, TransactionLogError,
+};
+use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_worker_transaction::{
     fence_startup_receiver, pin_startup_hierarchy, startup_hierarchy,
 };
 use crate::store::agents::read_agent;
+use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
@@ -56,12 +64,9 @@ mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worktree_refusal;
-use projection::{invalid, unavailable, ApplyError, FailedProjection};
 #[cfg(test)]
-use reservation::binding;
-use reservation::matches_agent_record;
-
-const WITNESS: &str = "startup_failure_receipt";
+use cma_core_store::agent_log_segments::startup_failure::projection::binding;
+use projection::{invalid, unavailable, ApplyError, FailedProjection, WITNESS};
 
 pub(crate) struct MongoAgentStartupCustody {
     store: Arc<MongoSandboxStore>,
@@ -112,6 +117,69 @@ impl<'a> std::ops::Deref for Rollback<'a> {
 }
 
 impl StartupStore for MongoSandboxStore {
+    const SETTLED_OPERATION: &'static str = SETTLED_OPERATION;
+
+    fn worktrees(&self) -> &Collection<Document> {
+        &self.worktrees
+    }
+
+    fn sandbox_events(&self) -> &Collection<Document> {
+        &self.sandbox_events
+    }
+
+    async fn complete_log<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError> {
+        let mut entries = Vec::new();
+        let summary = scan_complete_log_with_policy(
+            ScanCaller::Other,
+            self,
+            &agent.id,
+            agent.conversation.last_seq,
+            session,
+            IntegrityFailurePolicy::ReportOnly,
+            |entry| {
+                entries.push(entry);
+                Ok(())
+            },
+        )
+        .await?;
+        Ok((summary, entries))
+    }
+
+    async fn append_event<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+        sandbox: &'a layer2_core::SandboxId,
+        at: String,
+        kind: SandboxEventKind,
+    ) -> Result<SandboxEvent, TransactionEventError> {
+        append_in_transaction(self, session, sandbox, at, kind).await
+    }
+
+    async fn first_message_binding<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<Option<TriggerFirstMessageBinding>, SandboxStoreError> {
+        crate::store::trigger_first_messages::require_receipt(self, agent, session).await
+    }
+
+    async fn failed_command_matches<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+        startup: &'a Document,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
+    ) -> Result<bool, CommandApplyError> {
+        self.startup_failure_matches(session, startup, fence, command, hold, failure)
+            .await
+    }
+
     async fn startup_hierarchy<'a>(
         &'a self,
         agent: &'a Agent,
@@ -224,7 +292,7 @@ impl Failure<'_> {
         self.check_startup_command(store, scope, &row, &current)
             .await?;
         let projection = FailedProjection::new(&current, &claim.worktree, self, &reservation)?;
-        let witness = projection.witness(self, &reservation)?;
+        let witness = projection.witness::<MongoSandboxStore>(self, &reservation)?;
 
         let guarded = transition_with_fence_where(
             &store.agents,
@@ -520,23 +588,4 @@ impl MongoAgentStartupCustody {
         }
         Err(SandboxStoreError::Conflict)
     }
-}
-
-fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> ApplyError {
-    use crate::store::sandbox_events::TransactionEventError;
-    match error {
-        TransactionEventError::Driver(error) => ApplyError::Driver(error),
-        TransactionEventError::Domain(error) => ApplyError::Domain(error),
-    }
-}
-
-async fn recorded_event_matches(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    event: &SandboxEvent,
-) -> Result<bool, ApplyError> {
-    use crate::store::sandbox_events::{event_id, read_event};
-    let filter = doc! {"_id": event_id(&event.sandbox_id, event.seq)};
-    let row = scope.find_one(&store.sandbox_events, filter).await?;
-    Ok(row.as_ref().map(read_event).transpose()?.as_ref() == Some(event))
 }
