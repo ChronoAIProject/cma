@@ -1,27 +1,14 @@
 use std::{cell::RefCell, future::IntoFuture, time::Duration};
 use tokio::time::Instant;
 
+use super::{
+    report::update_count,
+    rules::{partial_evidence_read, EvidenceRead},
+};
+use crate::child_writer_claim_diagnostics::rules::claim_elapsed_millis;
+
 tokio::task_local! {
     static CURRENT: RefCell<EvidenceTiming>;
-}
-
-#[derive(Clone, Copy)]
-pub enum EvidenceRead {
-    Agent,
-    SegmentedPoint,
-    LegacyIntegrityPoint,
-    LegacyScan,
-}
-
-impl EvidenceRead {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Agent => "agent_lookup",
-            Self::SegmentedPoint => "segmented_point_lookup",
-            Self::LegacyIntegrityPoint => "legacy_integrity_point_lookup",
-            Self::LegacyScan => "legacy_scan",
-        }
-    }
 }
 
 #[derive(Default)]
@@ -37,34 +24,40 @@ pub(super) struct ReadTotal {
 }
 
 impl ReadTotal {
+    // formal: core — Report the accumulated duration in the existing unsigned milliseconds. | child_writer_claim_diagnostics::rules::claim_elapsed_millis
     pub(super) fn elapsed_ms(self) -> u64 {
-        self.elapsed.as_millis() as u64
+        claim_elapsed_millis(self.elapsed.as_millis())
     }
 }
 
 impl EvidenceTiming {
+    // formal: no decision — Run the operation with its own empty timing.
     pub(super) async fn scope<F: IntoFuture>(operation: F) -> F::Output {
         CURRENT
             .scope(RefCell::default(), operation.into_future())
             .await
     }
 
+    // formal: no decision — Take the timing of the current scope.
     pub(super) fn take() -> Self {
         CURRENT.with(|timing| timing.take())
     }
 
+    // formal: no decision — Copy the total retained for the read kind.
     pub(super) fn total(&self, kind: EvidenceRead) -> ReadTotal {
         self.totals[kind as usize]
     }
 
+    // formal: core — Report the read still active at the deadline with its elapsed time. | task_audit::rules::partial_evidence_read
     pub(super) fn partial(&self, now: Instant) -> (Option<&'static str>, Option<u64>) {
-        let Some((kind, started)) = self.active else {
-            return (None, None);
-        };
-        (Some(kind.name()), Some((now - started).as_millis() as u64))
+        partial_evidence_read(
+            self.active
+                .map(|(kind, started)| (kind, claim_elapsed_millis((now - started).as_millis()))),
+        )
     }
 }
 
+// formal: core — Time one serial read inside an active scope and count its completion. | task_audit::rules::audit_counter_next
 pub async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
     // The sampled database reads run serially. Keep the in-flight start in
     // the invocation's scope so the deadline can drop this future safely.
@@ -82,7 +75,7 @@ pub async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
             let (kind, started) = timing.active.take().expect("observed read started");
             let total = &mut timing.totals[kind as usize];
             total.elapsed += started.elapsed();
-            total.completed += 1;
+            update_count(&mut total.completed, true);
         });
     }
     result

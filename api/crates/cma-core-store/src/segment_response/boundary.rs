@@ -52,6 +52,7 @@ pub(super) async fn next_turn(
     Ok(result)
 }
 
+// formal: no decision — Keep the driver error text as storage unavailability.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

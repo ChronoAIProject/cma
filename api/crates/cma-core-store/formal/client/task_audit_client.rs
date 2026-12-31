@@ -409,4 +409,23 @@ verus! {
         assert(aborted.is_ok() ==> actual == sample);
         assert(aborted.is_err() ==> (actual matches Err(label) && label@ == "database"@));
     }
+
+    fn evidence_name(kind: EvidenceRead) {
+        proof! {
+            reveal_strlit("agent_lookup"); reveal_strlit("segmented_point_lookup");
+            reveal_strlit("legacy_integrity_point_lookup"); reveal_strlit("legacy_scan");
+        }
+        let scan = evidence_read_name(EvidenceRead::LegacyScan);
+        assert(scan@ == "legacy_scan"@); // checks evidence_read_name_rule with task_audit_client::evidence_name in task_audit::each_evidence_read_keeps_its_label
+        let actual = evidence_read_name(kind);
+        assert((actual@ == "legacy_scan"@) == (kind == EvidenceRead::LegacyScan));
+    }
+
+    fn partial_read(active: Option<(EvidenceRead, u64)>) {
+        let cut = partial_evidence_read(Some((EvidenceRead::Agent, 1200u64)));
+        assert(cut.1 == Some(1200u64)); // checks partial_evidence_read_rule with task_audit_client::partial_read in task_audit::only_an_active_read_reports_its_label_and_elapsed_time
+        assert(cut.0.is_some() && cut.0.unwrap()@ == "agent_lookup"@);
+        let actual = partial_evidence_read(active);
+        assert(actual.0.is_some() == active.is_some() && actual.1.is_some() == active.is_some());
+    }
 }

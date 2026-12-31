@@ -76,4 +76,21 @@ verus! {
         &&& observed matches Some(Err(error)) ==> sample.outcome@ == error@ && sample.result == Err(error)
         &&& observed.is_none() ==> sample.outcome@ == "timeout"@ && sample.result == Err("timeout")
     }
+
+    pub open spec fn evidence_read_name_rule(kind: EvidenceRead, name: &str) -> bool {
+        match kind {
+            EvidenceRead::Agent => name@ == "agent_lookup"@,
+            EvidenceRead::SegmentedPoint => name@ == "segmented_point_lookup"@,
+            EvidenceRead::LegacyIntegrityPoint => name@ == "legacy_integrity_point_lookup"@,
+            EvidenceRead::LegacyScan => name@ == "legacy_scan"@,
+        }
+    }
+
+    pub open spec fn partial_evidence_read_rule(
+        active: Option<(EvidenceRead, u64)>, partial: (Option<&'static str>, Option<u64>),
+    ) -> bool {
+        &&& active.is_none() ==> partial.0.is_none() && partial.1.is_none()
+        &&& active matches Some((kind, elapsed)) ==> partial.0.is_some()
+            && evidence_read_name_rule(kind, partial.0.unwrap()) && partial.1 == Some(elapsed)
+    }
 }

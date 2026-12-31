@@ -158,9 +158,11 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
 
 #[async_trait::async_trait]
 impl<P: ReadPort> AgentOutputReader for Reader<P> {
+    // formal: no decision — Borrow the captured metadata.
     fn metadata(&self) -> &AgentOutputMetadata {
         &self.metadata
     }
+    // formal: no decision — Forward the cursor and limit to the checked change page.
     async fn changes(
         &mut self,
         from: u64,
@@ -187,6 +189,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
         }
         Ok(tool)
     }
+    // formal: no decision — Forward the requested sequences to the certified point read.
     async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         self.source_points(sequences).await
     }
@@ -255,17 +258,20 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     }
 }
 
+// formal: no decision — Record the checkpoint branch and return the fixed corrupt-index error.
 #[track_caller]
 fn checkpoint_error() -> SandboxStoreError {
     Branch::Checkpoint.record();
     corrupt()
 }
 
+// formal: no decision — Record the index branch and return the fixed corrupt-index error.
 #[track_caller]
 fn corrupt() -> SandboxStoreError {
     Branch::Index.record();
     SandboxStoreError::Corrupt("indexed Agent output evidence is inconsistent".into())
 }
+// formal: no decision — Keep the driver error text as storage unavailability.
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

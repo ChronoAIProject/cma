@@ -1,0 +1,5 @@
+--- a/src/segment_response/rules_spec.rs
++++ b/src/segment_response/rules_spec.rs
+@@ -4,1 +4,1 @@
+-        &&& access matches ResponseAccess::Capture { turn } ==> scope.turn == turn && scope.allow_advance
++        &&& access matches ResponseAccess::Capture { turn } ==> scope.turn == turn

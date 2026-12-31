@@ -1,8 +1,9 @@
 use super::{
-    evidence_timing::{EvidenceRead, EvidenceTiming},
-    rules::{audit_sample_deadline, audit_sample_outcome},
+    evidence_timing::EvidenceTiming,
+    rules::{audit_sample_deadline, audit_sample_outcome, EvidenceRead},
     Result,
 };
+use crate::child_writer_claim_diagnostics::rules::claim_elapsed_millis;
 use std::time::Duration;
 use tokio::time::{timeout, Instant};
 
@@ -26,6 +27,7 @@ pub struct SampleTiming {
 }
 
 impl SampleTiming {
+    // formal: no decision — Start the sample and its first phase at one instant.
     pub fn new() -> Self {
         let now = Instant::now();
         Self {
@@ -36,10 +38,13 @@ impl SampleTiming {
         }
     }
 
+    // formal: core — Record the active phase in the existing unsigned milliseconds. | child_writer_claim_diagnostics::rules::claim_elapsed_millis
     fn record_elapsed(&mut self, now: Instant) {
-        self.elapsed_ms[self.active as usize] = Some((now - self.phase_started).as_millis() as u64);
+        self.elapsed_ms[self.active as usize] =
+            Some(claim_elapsed_millis((now - self.phase_started).as_millis()));
     }
 
+    // formal: no decision — Record the phase that ends, then start the next at the same instant.
     pub fn enter(&mut self, phase: Phase) {
         let now = Instant::now();
         self.record_elapsed(now);
@@ -47,6 +52,7 @@ impl SampleTiming {
         self.phase_started = now;
     }
 
+    // formal: core — Report every recorded phase and evidence total in the existing unsigned milliseconds. | child_writer_claim_diagnostics::rules::claim_elapsed_millis
     fn log(mut self, outcome: &'static str) {
         let now = Instant::now();
         self.record_elapsed(now);
@@ -62,7 +68,7 @@ impl SampleTiming {
             event = "task_audit_sample_timing",
             outcome,
             last_phase = ?self.active,
-            elapsed_ms = (now - self.started).as_millis() as u64,
+            elapsed_ms = claim_elapsed_millis((now - self.started).as_millis()),
             index_check_ms = self.elapsed_ms[Phase::IndexCheck as usize],
             snapshot_setup_ms = self.elapsed_ms[Phase::SnapshotSetup as usize],
             admission_count_ms = self.elapsed_ms[Phase::AdmissionCount as usize],

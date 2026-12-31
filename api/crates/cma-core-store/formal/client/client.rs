@@ -65,6 +65,7 @@ mod segment_source_points_client;
 mod segment_output_page_client;
 mod segment_response_advance_client;
 mod segment_response_boundary_client;
+mod segment_response_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
 mod title_mutation_client;

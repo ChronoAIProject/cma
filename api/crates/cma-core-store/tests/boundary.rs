@@ -717,6 +717,9 @@ mod title_mutation;
 #[path = "boundary/legacy_reuse_lifecycle.rs"]
 mod legacy_reuse_lifecycle;
 
+#[path = "boundary/segment_response.rs"]
+mod segment_response;
+
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
 

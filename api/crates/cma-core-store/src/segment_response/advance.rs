@@ -8,14 +8,17 @@ use crate::segment_response_advance::{
 
 pub(super) use crate::segment_response_advance::classify;
 
+// formal: no decision — Forward the original Agent pair to the domain output-head comparison.
 pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {
     before.has_same_output_head(after)
 }
 
+// formal: no decision — Forward the original Agent pair and turn to the domain advancement check.
 pub(super) fn may_have_advanced(before: &Agent, after: &Agent, turn: Option<u64>) -> bool {
     before.may_have_output_advance(after, turn)
 }
 
+// formal: core — Trace the observed change, then return the proved capture disposition. | segment_response_advance::rules::advance_disposition
 pub(super) fn check(
     before: &Agent,
     after: &Agent,

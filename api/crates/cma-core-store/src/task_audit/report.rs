@@ -36,6 +36,7 @@ impl Entry {
         matches!(audit_report_class(self.result), AuditReportClass::Terminal)
     }
 
+    // formal: no decision — Construct the fixed invalid-record entry for the supplied command.
     pub fn invalid(id: &str) -> Self {
         Self {
             command_id: id.into(),
@@ -87,6 +88,7 @@ pub struct Report {
     writes: bool,
 }
 impl Report {
+    // formal: no decision — Bind the observed cohort to empty counters.
     pub fn new(selection: Selection, from: u64, to: u64, observed: u64, accepted: u64) -> Self {
         Self {
             format: "cma-message-task-audit-v1",

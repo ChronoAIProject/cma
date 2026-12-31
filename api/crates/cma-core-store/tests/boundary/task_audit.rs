@@ -194,6 +194,38 @@ fn audit_sampling_keeps_payload_and_maps_the_deadline_to_timeout() {
 }
 
 #[test]
+fn each_evidence_read_keeps_its_label() {
+    assert_eq!(
+        [
+            EvidenceRead::Agent,
+            EvidenceRead::SegmentedPoint,
+            EvidenceRead::LegacyIntegrityPoint,
+            EvidenceRead::LegacyScan,
+        ]
+        .map(evidence_read_name),
+        [
+            "agent_lookup",
+            "segmented_point_lookup",
+            "legacy_integrity_point_lookup",
+            "legacy_scan",
+        ]
+    );
+}
+
+#[test]
+fn only_an_active_read_reports_its_label_and_elapsed_time() {
+    assert_eq!(partial_evidence_read(None), (None, None));
+    assert_eq!(
+        partial_evidence_read(Some((EvidenceRead::LegacyScan, 0))),
+        (Some("legacy_scan"), Some(0))
+    );
+    assert_eq!(
+        partial_evidence_read(Some((EvidenceRead::Agent, 1200))),
+        (Some("agent_lookup"), Some(1200))
+    );
+}
+
+#[test]
 fn audit_driver_errors_abort_before_legacy_entries_can_be_classified() {
     assert_eq!(
         audit_legacy_scan(Err(AuditReadError::Driver)),
