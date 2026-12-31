@@ -3193,3 +3193,6 @@ mod poke_outbound_policy;
 
 #[path = "boundary/file_identity.rs"]
 mod file_identity;
+
+#[path = "boundary/relay_diagnostic_policy.rs"]
+mod relay_diagnostic_policy;

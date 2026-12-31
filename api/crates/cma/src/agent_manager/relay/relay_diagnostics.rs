@@ -362,11 +362,9 @@ impl RelayDiagnostic {
     }
 
     pub(super) fn recovery(&self, trigger: RecoveryTrigger, status: Option<StatusCode>) {
-        let outcome = match status {
-            None => "started",
-            Some(status) if status.is_success() => "recovered",
-            Some(_) => "refused",
-        };
+        let outcome = cma_conversation_service::relay_diagnostic_policy::relay_recovery_outcome(
+            status.map(|status| status.as_u16()),
+        );
         tracing::info!(
             target: "cma::agent_manager::file_relay",
             parent: None,

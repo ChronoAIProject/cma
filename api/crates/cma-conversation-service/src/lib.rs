@@ -163,3 +163,6 @@ pub mod poke_inbound_policy;
 pub mod poke_outbound;
 /// Admission and routing of an outbound poke.
 pub mod poke_outbound_policy;
+
+/// Diagnostic labels for the relay recovery status.
+pub mod relay_diagnostic_policy;
