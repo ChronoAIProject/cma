@@ -14,12 +14,13 @@ use serde::{Deserialize, Serialize};
 pub mod rules;
 
 use rules::{
-    dispatched_loss_rollback_matches, loss_rollback_path, pause_source_authority_matches,
-    provider_permit_matches, retained_provider_counters_match,
-    revive_credential_generation_matches, revive_publication_matches,
-    revive_source_authority_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
-    ExpectedRevivePublication, LossRollbackPath, PermitAction, ProviderPermit, RetainedPauseSource,
-    RetainedReviveSource, RevivePublication, StoredCounter, UnlaunchedLossRollback,
+    dispatched_loss_rollback_matches, loss_rollback_evidence, loss_rollback_path,
+    next_credential_generation, pause_source_authority_matches, provider_permit_matches,
+    retained_provider_counters_match, revive_credential_generation_matches,
+    revive_publication_matches, revive_source_authority_matches, unlaunched_loss_rollback_matches,
+    DispatchedLossRollback, ExpectedRevivePublication, LossRollbackEvidence, PermitAction,
+    ProviderPermit, RetainedPauseSource, RetainedReviveSource, RevivePublication, StoredCounter,
+    UnlaunchedLossRollback,
 };
 pub use rules::{
     ExpectedProviderPermit, PauseReplayTarget, ProviderClaimVersion, ReviveAllocation,
@@ -81,12 +82,10 @@ impl ReviveCredentialRenewal {
         Ok(Some(renewal.generation))
     }
 
-    // formal: blocked — Preserve domain generation selection and the stored scope identity. | Sandbox aggregates and profile serializer | retained_provider_readback::revive_credential_generation_requires_the_exact_successor
+    // formal: blocked — Name the successor of the stored generation, then digest the scope. | profile serializer and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::next_credential_generation. | retained_provider_readback::a_renewal_names_the_exact_successor_generation
     pub fn for_next_generation(sandbox: &Sandbox) -> Result<Self, SandboxStoreError> {
         Ok(Self {
-            generation: sandbox
-                .credential
-                .next_generation()
+            generation: next_credential_generation(sandbox.credential.key_generation)
                 .ok_or(SandboxStoreError::Conflict)?,
             scope_sha256: Self::scope_fingerprint(sandbox)?,
         })
@@ -145,7 +144,7 @@ pub fn check_revive_publication(
 }
 
 /// Read the settled rollback evidence used to readmit a lost Revive.
-// formal: blocked — Decode the evidence for the selected terminal rollback path in its original order. | BSON and Sandbox aggregates | retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
+// formal: blocked — Decode the evidence of the selected path in its original order. | BSON and Sandbox aggregates without a verified export | Decided by retained_provider_readback::rules::loss_rollback_path, retained_provider_readback::rules::loss_rollback_evidence, retained_provider_readback::rules::unlaunched_loss_rollback_matches and retained_provider_readback::rules::dispatched_loss_rollback_matches. | retained_provider_readback::settled_loss_rollback_preserves_evidence_paths
 pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, SandboxStoreError> {
     let dispatch = row.get("op_revive_dispatch");
     let permit = row.get("op_runtime_transition_permit");
@@ -159,12 +158,9 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
     let source = sandbox.lifecycle.suspended_runtime.as_deref();
     let home = sandbox.retained_home_recovery();
     let generation = sandbox.lifecycle.runtime_generation_high_water;
-    match path {
-        LossRollbackPath::Refused => Ok(false),
-        LossRollbackPath::Unlaunched => {
-            let (Some(source), Some(home)) = (source, home) else {
-                return Ok(false);
-            };
+    match loss_rollback_evidence(path, source, home, dispatch, permit) {
+        LossRollbackEvidence::Incomplete => Ok(false),
+        LossRollbackEvidence::Unlaunched { source, home } => {
             Ok(unlaunched_loss_rollback_matches(&UnlaunchedLossRollback {
                 cause: row.get_str("op_rollback_cause").ok(),
                 stored_image: row.get_str("runtime_image").ok(),
@@ -174,12 +170,12 @@ pub fn settled_loss_rollback(sandbox: &Sandbox, row: &Document) -> Result<bool, 
                 high_water: generation,
             }))
         }
-        LossRollbackPath::Dispatched => {
-            let (Some(source), Some(home), Some(dispatch), Some(permit)) =
-                (source, home, dispatch, permit)
-            else {
-                return Ok(false);
-            };
+        LossRollbackEvidence::Dispatched {
+            source,
+            home,
+            dispatch,
+            permit,
+        } => {
             let corrupt = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
             let dispatch = decode_revive_dispatch(dispatch).map_err(corrupt)?;
             let permit: RuntimeTransitionPermit =
@@ -267,7 +263,7 @@ pub fn verified_revive_source<'a>(
 }
 
 /// Return the Pause source only when the durable Home and runtime match the request.
-// formal: blocked — Read and validate Home before matching the retained runtime. | BSON and Sandbox aggregate validation | retained_provider_readback::pause_source_requires_exact_retained_provider_authority
+// formal: blocked — Read the retained Home before matching the retained runtime. | BSON and Sandbox aggregates without a verified export | Decided by cma_sandbox_domain::home_recovery::home_recovery_valid and retained_provider_readback::rules::pause_source_authority_matches. | retained_provider_readback::a_pause_source_needs_a_valid_retained_home
 pub fn check_pause_provider_source<'a>(
     sandbox: &'a Sandbox,
     row: &Document,
@@ -298,7 +294,7 @@ pub fn check_pause_provider_source<'a>(
 }
 
 /// Check the retained provider source after reading the exact admitted operation.
-// formal: blocked — Read the retained Home evidence and validate the matched source. | BSON and Sandbox aggregate validation | retained_provider_readback::revive_source_requires_exact_retained_provider_authority
+// formal: blocked — Read the verified image, the claim and receipt, the Home and the unpublished runtime in this order. | BSON and Sandbox aggregates without a verified export | Decided by rules::retained_text, cma_sandbox_domain::home_recovery::claim_is_retained, cma_sandbox_domain::home_recovery::native_claim_source, cma_sandbox_domain::home_recovery::received_claim_named, retained_provider_readback::rules::revive_source_authority_matches, cma_sandbox_domain::home_recovery::home_recovery_valid and cma_sandbox_domain::home_recovery::unpublished_runtime_stopped. | retained_provider_readback::a_revive_source_needs_a_retained_claim_and_a_valid_home
 pub fn check_revive_provider_source(
     sandbox: &Sandbox,
     row: &Document,

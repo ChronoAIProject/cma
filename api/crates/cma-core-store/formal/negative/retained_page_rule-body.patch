@@ -1,0 +1,9 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -101,5 +101,5 @@
+     match further {
+         None => Ok(true),
+-        Some(Ok(_)) => Ok(false),
++        Some(Ok(_)) => Ok(true),
+         Some(Err(error)) => Err(error),
+     }
