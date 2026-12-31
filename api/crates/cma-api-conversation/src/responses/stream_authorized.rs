@@ -1,7 +1,9 @@
 use super::*;
+use crate::replay_rules::projection_turn;
 use crate::{conversation::read_failure, AuthenticatedResourceCaller};
 use layer2_core::sandbox::{AgentLogEntry, AgentReadError};
 
+// formal: core — Require the original authorized turn before opening a history-backed stream. | replay_rules::projection_turn
 pub(in crate::responses) async fn open(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -30,10 +32,15 @@ pub(in crate::responses) async fn open(
             Ok(value) => value,
             Err(error) => return read_failure(error, "response_not_found"),
         };
-        if !snapshot.history.iter().any(|entry| entry.seq == turn
-        && matches!(entry.kind, Some(AgentLogKind::TurnStarted { turn_sequence, .. }) if turn_sequence == turn)) {
-        return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
-    }
+        if !snapshot.history.iter().any(|entry| {
+            let declared = match entry.kind.as_ref() {
+                Some(AgentLogKind::TurnStarted { turn_sequence, .. }) => Some(*turn_sequence),
+                _ => None,
+            };
+            projection_turn(turn, entry.seq, declared)
+        }) {
+            return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
+        }
     }
     open_inner(
         state,
@@ -47,6 +54,7 @@ pub(in crate::responses) async fn open(
 }
 
 impl Open {
+    // formal: no decision — Forward the correct owner or authorized snapshot and retained source fields.
     pub(super) async fn read(&self) -> Result<(Agent, Vec<AgentLogEntry>), AgentReadError> {
         let Some(authorization) = &self.authorization else {
             return self

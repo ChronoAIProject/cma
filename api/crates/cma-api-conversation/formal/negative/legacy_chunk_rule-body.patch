@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5714,3 +5714,3 @@
+ pub fn legacy_chunk(bytes: &[u8], used: usize, limit: usize) -> usize {
+-    let bound = limit.saturating_sub(used).min(bytes.len());
++    let bound = limit.saturating_sub(used).saturating_sub(1).min(bytes.len());
+     let mut end = bound;

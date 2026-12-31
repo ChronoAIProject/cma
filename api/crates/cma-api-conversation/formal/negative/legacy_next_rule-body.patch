@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5774,3 +5774,3 @@
+ ) -> LegacyNext {
+-    if indexed && (tools.is_none() || tools.unwrap() > 4 * 1024 * 1024
++    if indexed && (tools.is_none() || tools.unwrap() > 5 * 1024 * 1024
+         || frames.is_none() || frames.unwrap() > 24 * 1024 * 1024) {

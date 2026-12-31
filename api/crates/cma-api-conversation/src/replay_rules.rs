@@ -5652,3 +5652,159 @@ pub fn legacy_input(decoded: DecodedResponseInput<'_>) -> Option<&str> {
     };
     if responses_input_text(text) { Some(text) } else { None }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyFeed {
+    Deliver,
+    Pagination,
+    Close,
+    Poll,
+}
+
+// Rule — Drain already-buffered frames before publishing a pagination error or closing the response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_feed_rule(count, pagination, ended, result)))]
+pub fn legacy_feed(count: usize, pagination: bool, ended: bool) -> LegacyFeed {
+    if count > 0 { LegacyFeed::Deliver }
+    else if pagination { LegacyFeed::Pagination }
+    else if ended { LegacyFeed::Close }
+    else { LegacyFeed::Poll }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyStreamRow {
+    Ignore,
+    Stop,
+    Count,
+    Deliver,
+    Message,
+}
+
+// Rule — Count earlier messages without delivering them twice, and stop at the first later turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_stream_row_rule(turn, cursor, seq, start, message, result)))]
+pub fn legacy_stream_row(
+    turn: u64, cursor: u64, seq: u64, start: Option<u64>, message: bool,
+) -> LegacyStreamRow {
+    if seq < turn { return LegacyStreamRow::Ignore; }
+    if let Some(other) = start {
+        if other != turn { return LegacyStreamRow::Stop; }
+    }
+    match (seq > cursor, message) {
+        (true, true) => LegacyStreamRow::Message,
+        (true, false) => LegacyStreamRow::Deliver,
+        (false, true) => LegacyStreamRow::Count,
+        (false, false) => LegacyStreamRow::Ignore,
+    }
+}
+
+// Rule — Only a current fragment can be held. Old message text is discarded, while reasoning remains ephemeral.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_fragment_rule(header, turn, source, result)))]
+pub fn legacy_fragment(header: LiveHeader<'_>, turn: u64, source: LiveSource<'_>) -> AguiFragment {
+    if header.agent != source.agent || header.generation != Some(source.generation)
+        || header.turn != Some(turn) || source.turn != turn {
+        return AguiFragment::Ignore;
+    }
+    if source.after > header.head { return AguiFragment::Hold; }
+    if current_live(header, source) { AguiFragment::Publish } else { AguiFragment::Ignore }
+}
+
+// Rule — Consume the longest valid UTF-8 prefix within the remaining byte budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_chunk_rule(bytes@, used, limit, result)))]
+pub fn legacy_chunk(bytes: &[u8], used: usize, limit: usize) -> usize {
+    let bound = limit.saturating_sub(used).min(bytes.len());
+    let mut end = bound;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= bound <= bytes.len(),
+            forall|i: int| end < i <= bound ==> !text_boundary(bytes@, i),
+        decreases end
+    ))]
+    while end > 0 && end < bytes.len() && (128..192).contains(&bytes[end]) {
+        end -= 1;
+    }
+    end
+}
+
+// Rule — Only an already-announced message at the same output ordinal can reuse its live item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_live_slot_rule(announced, ordinal, count, live, next, result)))]
+pub fn legacy_live_slot(announced: bool, ordinal: usize, count: usize, live: usize, next: usize) -> (bool, usize) {
+    if announced && ordinal == count { (true, live) } else { (false, next) }
+}
+
+// Rule — A partially emitted message releases only a nonempty suffix of its durable text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_delta_rule(text@, prior@, result)))]
+pub fn legacy_delta(text: &[u8], prior: &[u8]) -> Option<usize> {
+    if prior.len() >= text.len() { return None; }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= prior.len() < text.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] prior@[j] == text@[j],
+        decreases prior.len() - i
+    ))]
+    while i < prior.len() {
+        if prior[i] != text[i] { return None; }
+        i += 1;
+    }
+    Some(i)
+}
+
+// Rule — Only the first observation emits the ordered creation and progress events.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_opening_rule(announced, result)))]
+pub fn legacy_opening(announced: bool) -> Option<(&'static str, &'static str)> {
+    if announced { None } else { Some(("response.created", "response.in_progress")) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyNext {
+    PendingError,
+    Overflow,
+    Continue,
+    Terminal,
+    Live,
+}
+
+// Rule — Enforce the indexed budgets before completing the stream or polling live fragments.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_next_rule(indexed, tools, frames, pagination, more, status, result)))]
+pub fn legacy_next(
+    indexed: bool, tools: Option<usize>, frames: Option<usize>,
+    pagination: bool, more: bool, status: IndexedStatus,
+) -> LegacyNext {
+    if indexed && (tools.is_none() || tools.unwrap() > 4 * 1024 * 1024
+        || frames.is_none() || frames.unwrap() > 24 * 1024 * 1024) {
+        return LegacyNext::Overflow;
+    }
+    if pagination { return LegacyNext::PendingError; }
+    if more { return LegacyNext::Continue; }
+    if matches!(status, IndexedStatus::Completed | IndexedStatus::Failed | IndexedStatus::Incomplete) {
+        LegacyNext::Terminal
+    } else {
+        LegacyNext::Live
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyPoll {
+    Immediate,
+    Pause,
+    Continue(usize),
+    Yield,
+}
+
+// Rule — Yield after eight quiet indexed pages, pause at a quiet head and deliver queued output immediately.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_poll_rule(indexed, pending, more, quiet, result)))]
+pub fn legacy_poll(indexed: bool, pending: usize, more: bool, quiet: usize) -> LegacyPoll {
+    if pending != 0 { return LegacyPoll::Immediate; }
+    if !more { return LegacyPoll::Pause; }
+    if !indexed { return LegacyPoll::Immediate; }
+    if quiet == 7 { LegacyPoll::Yield } else { LegacyPoll::Continue(quiet.saturating_add(1)) }
+}
+
+// Rule — The source position still advances when all rows on the indexed page were private.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_page_cursor_rule(before, observed, visible, result)))]
+pub fn legacy_page_cursor(before: u64, observed: u64, visible: usize) -> u64 {
+    if visible == 0 { observed } else { before }
+}

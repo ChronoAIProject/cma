@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5703,3 +5703,3 @@
+ pub fn legacy_fragment(header: LiveHeader<'_>, turn: u64, source: LiveSource<'_>) -> AguiFragment {
+-    if header.agent != source.agent || header.generation != Some(source.generation)
++    if header.agent != source.agent || header.generation == Some(source.generation)
+         || header.turn != Some(turn) || source.turn != turn {

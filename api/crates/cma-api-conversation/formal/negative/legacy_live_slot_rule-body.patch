@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5731,3 +5731,3 @@
+ pub fn legacy_live_slot(announced: bool, ordinal: usize, count: usize, live: usize, next: usize) -> (bool, usize) {
+-    if announced && ordinal == count { (true, live) } else { (false, next) }
++    if announced && ordinal != count { (true, live) } else { (false, next) }
+ }

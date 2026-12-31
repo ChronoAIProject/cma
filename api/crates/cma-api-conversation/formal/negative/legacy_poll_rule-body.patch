@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5802,3 +5802,3 @@
+     if !indexed { return LegacyPoll::Immediate; }
+-    if quiet == 7 { LegacyPoll::Yield } else { LegacyPoll::Continue(quiet.saturating_add(1)) }
++    if quiet == 8 { LegacyPoll::Yield } else { LegacyPoll::Continue(quiet.saturating_add(1)) }
+ }

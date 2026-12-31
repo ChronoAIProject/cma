@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2908,3 +2908,3 @@
+             None => announced,
+-            Some((created, progress)) => !announced && created@ == "response.created"@ && progress@ == "response.in_progress"@,
++            Some((created, progress)) => created@ == "response.created"@ && progress@ == "response.in_progress"@,
+         }

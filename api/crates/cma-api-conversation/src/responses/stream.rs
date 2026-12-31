@@ -1,3 +1,8 @@
+use crate::replay_rules::{
+    indexed_kind, legacy_delta, legacy_feed, legacy_live_slot, legacy_next, legacy_opening,
+    legacy_poll, legacy_stream_row, IndexedStatus, LegacyFeed, LegacyNext, LegacyPoll,
+    LegacyStreamRow,
+};
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
 use std::{
     collections::{HashMap, VecDeque},
@@ -49,6 +54,7 @@ pub(super) fn open(
     open_inner(state, caller, agent, turn, watching, None, false)
 }
 
+// formal: core — Preserve pending frames, authorize every delivery and stop at the first later turn. | replay_rules::legacy_feed
 fn open_inner(
     state: AgentConversationState,
     caller: Caller,
@@ -83,7 +89,9 @@ fn open_inner(
         async move {
             let mut quiet_pages = 0;
             loop {
-                if let Some(value) = open.pending.pop_front() {
+                let step = legacy_feed(open.pending.len(), open.pagination_required, open.ended);
+                if step == LegacyFeed::Deliver {
+                    let value = open.pending.pop_front().expect("pending frame");
                     if let Some(authorization) = &open.authorization {
                         if let Err(error) =
                             open.state.reads.validate_event_stream(authorization).await
@@ -94,7 +102,7 @@ fn open_inner(
                     }
                     return Some((Ok::<_, Infallible>(sse_event(value)), open));
                 }
-                if open.pagination_required {
+                if step == LegacyFeed::Pagination {
                     if let Some(held) = &open.authorization {
                         if let Err(error) = open.state.reads.validate_event_stream(held).await {
                             evidence.record(CloseReason::read(&error));
@@ -111,7 +119,7 @@ fn open_inner(
                     );
                     return Some((Ok(sse_event(value)), open));
                 }
-                if open.ended {
+                if step == LegacyFeed::Close {
                     evidence.record(CloseReason::NormalTerminal);
                     return None;
                 }
@@ -147,16 +155,26 @@ fn open_inner(
                 open.announce(&response);
                 let mut message_count = 0;
                 let turn = open.turn;
-                for entry in history.iter().filter(|entry| entry.seq >= turn) {
-                    if matches!(entry.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence != open.turn)
-                    {
-                        break;
-                    }
-                    if matches!(entry.kind, AgentLogKind::AgentMessage { .. }) {
-                        message_count += 1;
-                    }
-                    if entry.seq <= open.cursor {
-                        continue;
+                for entry in &history {
+                    let started = match &entry.kind {
+                        AgentLogKind::TurnStarted { turn_sequence, .. } => Some(*turn_sequence),
+                        _ => None,
+                    };
+                    match legacy_stream_row(
+                        turn,
+                        open.cursor,
+                        entry.seq,
+                        started,
+                        matches!(entry.kind, AgentLogKind::AgentMessage { .. }),
+                    ) {
+                        LegacyStreamRow::Stop => break,
+                        LegacyStreamRow::Ignore => continue,
+                        LegacyStreamRow::Count => {
+                            message_count += 1;
+                            continue;
+                        }
+                        LegacyStreamRow::Message => message_count += 1,
+                        LegacyStreamRow::Deliver => {}
                     }
                     open.cursor = entry.seq;
                     match &entry.kind {
@@ -215,27 +233,42 @@ fn open_inner(
                         _ => {}
                     }
                 }
-                if open.indexed
-                    && (serde_json::to_vec(&open.tools).map_or(true, |b| b.len() > 4 * 1024 * 1024)
-                        || serde_json::to_vec(&open.pending)
-                            .map_or(true, |b| b.len() > 6 * 4 * 1024 * 1024))
-                {
+                let (tools, frames) = if open.indexed {
+                    (
+                        serde_json::to_vec(&open.tools)
+                            .ok()
+                            .map(|bytes| bytes.len()),
+                        serde_json::to_vec(&open.pending)
+                            .ok()
+                            .map(|bytes| bytes.len()),
+                    )
+                } else {
+                    (None, None)
+                };
+                let status = match response.status {
+                    ResponseStatus::Completed => IndexedStatus::Completed,
+                    ResponseStatus::Failed => IndexedStatus::Failed,
+                    ResponseStatus::Incomplete => IndexedStatus::Incomplete,
+                    ResponseStatus::InProgress => IndexedStatus::InProgress,
+                };
+                let action = legacy_next(
+                    open.indexed,
+                    tools,
+                    frames,
+                    open.pagination_required,
+                    more,
+                    status,
+                );
+                if action == LegacyNext::Overflow {
                     open.pending.clear();
                     open.pagination_required = true;
                 }
-                if response.status != ResponseStatus::InProgress
-                    && !more
-                    && !open.pagination_required
-                {
+                if action == LegacyNext::Terminal {
                     open.finish_reasoning();
-                    let kind = match response.status {
-                        ResponseStatus::Completed => "response.completed",
-                        ResponseStatus::Failed => "response.failed",
-                        _ => "response.incomplete",
-                    };
+                    let kind = indexed_kind(status);
                     open.push(kind, json!({"response": response}));
                     open.ended = true;
-                } else if !more && !open.pagination_required {
+                } else if action == LegacyNext::Live {
                     let committed = history
                         .iter()
                         .rev()
@@ -244,17 +277,13 @@ fn open_inner(
                     open.drain_live(&agent, committed);
                 }
                 poll.complete(!open.pending.is_empty());
-                if open.indexed && open.pending.is_empty() && more {
-                    quiet_pages += 1;
-                    if quiet_pages == 8 {
-                        // A sparse turn must not scan its entire prefix in one
-                        // body poll. SSE comments preserve event numbering and
-                        // every intermediate update while yielding to backpressure.
+                match legacy_poll(open.indexed, open.pending.len(), more, quiet_pages) {
+                    LegacyPoll::Yield => {
                         return Some((Ok(Event::default().comment("keep-alive")), open));
                     }
-                }
-                if open.pending.is_empty() && !more {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    LegacyPoll::Continue(count) => quiet_pages = count,
+                    LegacyPoll::Pause => tokio::time::sleep(Duration::from_millis(100)).await,
+                    LegacyPoll::Immediate => {}
                 }
             }
         }
@@ -284,6 +313,7 @@ struct Open {
 }
 
 impl Open {
+    // formal: no decision — Forward the original tool item and response ID.
     fn push_tool(&mut self, response_id: &str, item: Value) {
         self.push(
             "response.cma_chat.tool_activity",
@@ -291,26 +321,29 @@ impl Open {
         );
     }
 
+    // formal: core — Emit the initial response pair only once. | replay_rules::legacy_opening
     fn announce(&mut self, response: &ResponseObject) {
-        if self.announced {
+        let Some((created, progress)) = legacy_opening(self.announced) else {
             return;
-        }
+        };
         let mut opening = response.clone();
         opening.status = ResponseStatus::InProgress;
         opening.error = None;
         opening.incomplete_details = None;
         opening.output.clear();
         opening.usage = None;
-        self.push("response.created", json!({"response": opening}));
-        self.push("response.in_progress", json!({"response": opening}));
+        self.push(created, json!({"response": opening}));
+        self.push(progress, json!({"response": opening}));
         self.announced = true;
     }
 
+    // formal: no decision — Append the original payload and advance its saturated sequence.
     fn push(&mut self, kind: &str, body: Value) {
         self.pending.push_back(envelope(kind, self.sequence, body));
         self.sequence = self.sequence.saturating_add(1);
     }
 
+    // formal: no decision — Forward the new durable output range in order.
     fn append_output(&mut self, response: &ResponseObject, count: usize) {
         for (ordinal, message) in response
             .output
@@ -324,16 +357,17 @@ impl Open {
         self.output_count = count;
     }
 
+    // formal: core — Reuse an exact live slot and emit only the missing durable suffix. | replay_rules::legacy_live_slot
     fn append_message(&mut self, message: &super::OutputMessage, ordinal: usize) {
-        let announced = self.live.message_announced && ordinal == self.output_count;
-        let index = if announced {
-            self.live.message_index
-        } else {
-            let index = self.next_output_index;
-            self.next_output_index += 1;
-            index
-        };
+        let (announced, index) = legacy_live_slot(
+            self.live.message_announced,
+            ordinal,
+            self.output_count,
+            self.live.message_index,
+            self.next_output_index,
+        );
         if !announced {
+            self.next_output_index += 1;
             let mut opening = message.clone();
             opening.status = "in_progress";
             opening.content.clear();
@@ -352,12 +386,13 @@ impl Open {
                         "content_index": content_index, "part": empty}),
                 );
             }
-            let delta = if announced {
-                content.text.strip_prefix(&self.live.message_text)
+            let prior = if announced {
+                self.live.message_text.as_bytes()
             } else {
-                Some(content.text.as_str())
+                &[]
             };
-            if let Some(delta) = delta.filter(|delta| !delta.is_empty()) {
+            if let Some(offset) = legacy_delta(content.text.as_bytes(), prior) {
+                let delta = &content.text[offset..];
                 self.push(
                     "response.output_text.delta",
                     json!({"output_index": index, "item_id": message.id,
@@ -384,12 +419,14 @@ impl Open {
     }
 }
 
+// formal: no decision — Attach the original kind and sequence number.
 fn envelope(kind: &str, sequence: u64, mut body: Value) -> Value {
     body["type"] = kind.into();
     body["sequence_number"] = sequence.into();
     body
 }
 
+// formal: no decision — Render the event name and JSON value.
 fn sse_event(value: Value) -> Event {
     Event::default()
         .event(value["type"].as_str().unwrap_or("response.failed"))
@@ -397,6 +434,7 @@ fn sse_event(value: Value) -> Event {
         .expect("Responses events are serializable")
 }
 
+// formal: no decision — Attach the fixed stream telemetry and headers.
 fn sse_response<S: Stream<Item = Result<Event, Infallible>> + Send + 'static>(
     stream: S,
 ) -> Response {

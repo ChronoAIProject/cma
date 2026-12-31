@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5692,3 +5692,3 @@
+     }
+-    match (seq > cursor, message) {
++    match (seq >= cursor, message) {
+         (true, true) => LegacyStreamRow::Message,

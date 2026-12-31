@@ -2849,4 +2849,96 @@ verus! {
             _ => result is None,
         }
     }
+
+    pub open spec fn legacy_feed_rule(count: usize, pagination: bool, ended: bool, result: LegacyFeed) -> bool {
+        match result {
+            LegacyFeed::Deliver => count > 0,
+            LegacyFeed::Pagination => count == 0 && pagination,
+            LegacyFeed::Close => count == 0 && !pagination && ended,
+            LegacyFeed::Poll => count == 0 && !pagination && !ended,
+        }
+    }
+
+    pub open spec fn legacy_stream_row_rule(
+        turn: u64, cursor: u64, seq: u64, start: Option<u64>, message: bool, result: LegacyStreamRow,
+    ) -> bool {
+        let later = start is Some && start != Some(turn);
+        let visible = seq >= turn && !later;
+        match result {
+            LegacyStreamRow::Ignore => seq < turn || (visible && seq <= cursor && !message),
+            LegacyStreamRow::Stop => seq >= turn && later,
+            LegacyStreamRow::Count => visible && seq <= cursor && message,
+            LegacyStreamRow::Deliver => visible && seq > cursor && !message,
+            LegacyStreamRow::Message => visible && seq > cursor && message,
+        }
+    }
+
+    pub open spec fn legacy_fragment_rule(header: LiveHeader<'_>, turn: u64, source: LiveSource<'_>, result: AguiFragment) -> bool {
+        let scoped = header.agent@ == source.agent@ && header.generation == Some(source.generation)
+            && header.turn == Some(turn) && turn == source.turn;
+        let admitted = source.kind is Thought || source.after >= header.committed;
+        match result {
+            AguiFragment::Ignore => !scoped || (source.after <= header.head && !admitted),
+            AguiFragment::Hold => scoped && source.after > header.head,
+            AguiFragment::Publish => scoped && source.after <= header.head && admitted,
+        }
+    }
+
+    pub open spec fn legacy_chunk_rule(bytes: Seq<u8>, used: usize, limit: usize, result: usize) -> bool {
+        let budget = if used > limit { 0int } else { limit as int - used as int };
+        result <= bytes.len() && result <= budget && (result == 0 || text_boundary(bytes, result as int))
+            && forall|j: int| result < j <= bytes.len() && j <= budget ==> !text_boundary(bytes, j)
+    }
+
+    pub open spec fn legacy_live_slot_rule(announced: bool, ordinal: usize, count: usize, live: usize, next: usize, result: (bool, usize)) -> bool {
+        result.0 == (announced && ordinal == count)
+            && (result.0 ==> result.1 == live) && (!result.0 ==> result.1 == next)
+    }
+
+    pub open spec fn legacy_delta_rule(text: Seq<u8>, prior: Seq<u8>, result: Option<usize>) -> bool {
+        let extends = prior.len() < text.len() && (forall|j: int| 0 <= j < prior.len() ==> #[trigger] prior[j] == text[j]);
+        match result {
+            None => !extends,
+            Some(offset) => extends && offset == prior.len(),
+        }
+    }
+
+    pub open spec fn legacy_opening_rule(announced: bool, result: Option<(&'static str, &'static str)>) -> bool {
+        match result {
+            None => announced,
+            Some((created, progress)) => !announced && created@ == "response.created"@ && progress@ == "response.in_progress"@,
+        }
+    }
+
+    pub open spec fn legacy_next_rule(
+        indexed: bool, tools: Option<usize>, frames: Option<usize>,
+        pagination: bool, more: bool, status: IndexedStatus, result: LegacyNext,
+    ) -> bool {
+        let fits = !indexed || (tools is Some && tools->Some_0 <= 4194304
+            && frames is Some && frames->Some_0 <= 25165824);
+        let release = fits && !pagination;
+        let final_status = status is Completed || status is Failed || status is Incomplete;
+        match result {
+            LegacyNext::Overflow => !fits,
+            LegacyNext::PendingError => fits && pagination,
+            LegacyNext::Continue => release && more,
+            LegacyNext::Terminal => release && !more && final_status,
+            LegacyNext::Live => release && !more && !final_status,
+        }
+    }
+
+    pub open spec fn legacy_poll_rule(indexed: bool, pending: usize, more: bool, quiet: usize, result: LegacyPoll) -> bool {
+        match result {
+            LegacyPoll::Immediate => pending > 0 || (more && !indexed),
+            LegacyPoll::Pause => !more && pending == 0,
+            LegacyPoll::Yield => pending == 0 && indexed && more && quiet == 7,
+            LegacyPoll::Continue(count) => pending == 0 && indexed && more && quiet != 7
+                && (quiet < usize::MAX ==> count as int == quiet as int + 1)
+                && (quiet == usize::MAX ==> count == usize::MAX),
+        }
+    }
+
+    pub open spec fn legacy_page_cursor_rule(before: u64, observed: u64, visible: usize, result: u64) -> bool {
+        (visible == 0 ==> result == observed) && (visible > 0 ==> result == before)
+    }
 }

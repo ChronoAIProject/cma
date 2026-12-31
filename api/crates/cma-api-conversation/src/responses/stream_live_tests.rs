@@ -100,6 +100,7 @@ async fn foreign_stale_and_superseded_fragments_are_discarded() {
     let valid = fragment(&agent, 5, AgentLiveFragmentKind::Message);
     let mut stale = valid.clone();
     stale.runtime_generation = 2;
+    stale.after_seq = 8;
     let mut prior = valid.clone();
     prior.turn_sequence = 2;
     let mut foreign = valid.clone();
@@ -109,6 +110,7 @@ async fn foreign_stale_and_superseded_fragments_are_discarded() {
     for rejected in [stale, prior, foreign, superseded] {
         open.live.held = Some(rejected.into());
         open.drain_live(&agent, 4);
+        assert!(open.live.held.is_none());
         assert!(open.pending.is_empty());
     }
     let mut terminal = agent.clone();
@@ -142,7 +144,10 @@ async fn live_assembly_is_utf8_bounded_and_reasoning_remains_ephemeral() {
     let text = "\u{20ac}".repeat(MAX_LIVE_REASONING_BYTES);
     open.thought_delta(&text);
     open.thought_delta(&text);
-    assert!(open.live.reasoning_text.len() <= MAX_LIVE_REASONING_BYTES);
+    assert_eq!(
+        open.live.reasoning_text.len(),
+        MAX_LIVE_REASONING_BYTES / 3 * 3
+    );
     assert!(open.live.reasoning_truncated);
     open.finish_reasoning();
     let done = open
@@ -199,5 +204,28 @@ async fn responses_v1_buffered_frames_recheck_deleting_recipient_and_owner() {
         } else {
             assert!(next.is_none(), "a buffered frame escaped after {deleting}");
         }
+    }
+}
+
+#[tokio::test]
+async fn opening_pair_is_emitted_once_before_live_and_durable_output() {
+    let (mut open, agent) = opening().await;
+    open.announced = false;
+    let durable = response(&agent, "Live text");
+    open.announce(&durable);
+    open.announce(&durable);
+    assert_eq!(open.pending.len(), 2);
+    assert_eq!(open.pending[0]["type"], "response.created");
+    assert_eq!(open.pending[1]["type"], "response.in_progress");
+    assert_eq!(open.pending[0]["response"]["output"], serde_json::json!([]));
+    open.message_delta("Live text");
+    open.append_output(&durable, 1);
+    let deltas = open
+        .pending
+        .iter()
+        .filter(|frame| frame["type"] == "response.output_text.delta");
+    assert_eq!(deltas.count(), 1);
+    for (sequence, frame) in open.pending.iter().enumerate() {
+        assert_eq!(frame["sequence_number"], sequence);
     }
 }

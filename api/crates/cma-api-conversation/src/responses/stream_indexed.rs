@@ -1,7 +1,9 @@
 use super::*;
+use crate::replay_rules::{indexed_more, legacy_page_cursor, projected_terminal};
 use layer2_core::sandbox::{AgentLogEntry, AgentReadError};
 
 impl Open {
+    // formal: core — Advance past private rows and retrieve the full response only after the final indexed page. | replay_rules::indexed_more
     pub(super) async fn read_indexed(
         &mut self,
     ) -> Result<(Agent, ResponseObject, Vec<AgentLogEntry>, bool), AgentReadError> {
@@ -33,9 +35,15 @@ impl Open {
                         .as_ref()
                         .ok_or(AgentReadError::NotFound)?
                         .through_sequence;
-                    let more = cursor < through;
+                    let more = indexed_more(Some(cursor), through);
                     let mut pagination = false;
-                    if !more && response.status != ResponseStatus::InProgress {
+                    let status = match response.status {
+                        ResponseStatus::Completed => IndexedStatus::Completed,
+                        ResponseStatus::Failed => IndexedStatus::Failed,
+                        ResponseStatus::Incomplete => IndexedStatus::Incomplete,
+                        ResponseStatus::InProgress => IndexedStatus::InProgress,
+                    };
+                    if !more && projected_terminal(status) {
                         match retrieve::indexed::complete(source, &origin, &agent, turn).await? {
                             Some(complete) => response = complete,
                             None => pagination = true,
@@ -62,9 +70,7 @@ impl Open {
         self.pagination_required = result.4;
         // Redacted rows still advance the source coordinate. The caller consumes
         // this page before the next read; never rescan those private rows.
-        if result.2.is_empty() {
-            self.cursor = result.5;
-        }
+        self.cursor = legacy_page_cursor(self.cursor, result.5, result.2.len());
         Ok((result.0, result.1, result.2, result.3))
     }
 }

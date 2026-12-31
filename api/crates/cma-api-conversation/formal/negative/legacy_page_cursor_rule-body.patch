@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5808,3 +5808,3 @@
+ pub fn legacy_page_cursor(before: u64, observed: u64, visible: usize) -> u64 {
+-    if visible == 0 { observed } else { before }
+-}
++    if visible != 0 { observed } else { before }
++}

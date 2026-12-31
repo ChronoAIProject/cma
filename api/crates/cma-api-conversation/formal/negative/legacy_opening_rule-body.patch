@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5755,3 +5755,3 @@
+ pub fn legacy_opening(announced: bool) -> Option<(&'static str, &'static str)> {
+-    if announced { None } else { Some(("response.created", "response.in_progress")) }
++    if !announced { None } else { Some(("response.created", "response.in_progress")) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5749,3 +5749,3 @@
+     }
+-    Some(i)
++    Some(0)
+ }

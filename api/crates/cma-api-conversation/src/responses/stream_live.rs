@@ -1,3 +1,6 @@
+use crate::replay_rules::{
+    legacy_chunk, legacy_fragment, AguiFragment, LiveHeader, LiveKind, LiveSource,
+};
 use layer2_core::sandbox::{
     Agent, AgentLiveDelivery, AgentLiveFragmentKind, AgentLiveSubscription,
     MAX_DURABLE_AGENT_MESSAGE_BYTES,
@@ -26,6 +29,7 @@ pub(super) struct LiveState {
 }
 
 impl LiveState {
+    // formal: no decision — Initialize the original live state and empty output buffers.
     pub(super) fn new(watching: Option<AgentLiveSubscription>) -> Self {
         Self {
             watching,
@@ -42,6 +46,7 @@ impl LiveState {
 }
 
 impl Open {
+    // formal: core — Discard obsolete identities before the durable high water mark and retain only a current future fragment. | replay_rules::legacy_fragment
     pub(super) fn drain_live(&mut self, agent: &Agent, committed: u64) {
         let Some(mut watching) = self.live.watching.take() else {
             return;
@@ -58,32 +63,44 @@ impl Open {
                 Err(TryRecvError::Lagged(_)) => continue,
                 Err(_) => break,
             };
-            if fragment.agent_id != agent.id
-                || Some(fragment.runtime_generation) != agent.conversation.runtime_generation
-                || fragment.turn_sequence != self.turn
-                || Some(self.turn) != agent.conversation.active_turn
-            {
-                continue;
-            }
-            if fragment.after_seq > agent.conversation.last_seq {
-                self.live.held = Some(fragment);
-                break;
-            }
-            match fragment.kind {
-                AgentLiveFragmentKind::Message if fragment.after_seq >= committed => {
-                    self.message_delta(&fragment.delta)
+            let header = LiveHeader {
+                agent: agent.id.as_str(),
+                generation: agent.conversation.runtime_generation,
+                turn: agent.conversation.active_turn,
+                head: agent.conversation.last_seq,
+                committed,
+            };
+            let source = LiveSource {
+                agent: fragment.agent_id.as_str(),
+                generation: fragment.runtime_generation,
+                turn: fragment.turn_sequence,
+                after: fragment.after_seq,
+                kind: match fragment.kind {
+                    AgentLiveFragmentKind::Message => LiveKind::Message,
+                    AgentLiveFragmentKind::Thought => LiveKind::Thought,
+                },
+            };
+            match legacy_fragment(header, self.turn, source) {
+                AguiFragment::Ignore => continue,
+                AguiFragment::Hold => {
+                    self.live.held = Some(fragment);
+                    break;
                 }
-                AgentLiveFragmentKind::Thought => self.thought_delta(&fragment.delta),
-                AgentLiveFragmentKind::Message => {}
+                AguiFragment::Publish => match source.kind {
+                    LiveKind::Message => self.message_delta(&fragment.delta),
+                    LiveKind::Thought => self.thought_delta(&fragment.delta),
+                },
             }
         }
         self.live.watching = Some(watching);
     }
 
+    // formal: core — Apply the durable message byte limit before emitting an item. | replay_rules::legacy_chunk
     fn message_delta(&mut self, delta: &str) {
         let delta = bounded_delta(
             delta,
-            MAX_DURABLE_AGENT_MESSAGE_BYTES.saturating_sub(self.live.message_text.len()),
+            self.live.message_text.len(),
+            MAX_DURABLE_AGENT_MESSAGE_BYTES,
         );
         if delta.is_empty() {
             return;
@@ -108,10 +125,12 @@ impl Open {
         );
     }
 
+    // formal: core — Apply the independent reasoning byte limit and record lost content. | replay_rules::legacy_chunk
     fn thought_delta(&mut self, delta: &str) {
         let bounded = bounded_delta(
             delta,
-            MAX_LIVE_REASONING_BYTES.saturating_sub(self.live.reasoning_text.len()),
+            self.live.reasoning_text.len(),
+            MAX_LIVE_REASONING_BYTES,
         );
         self.live.reasoning_truncated |= bounded.len() != delta.len();
         let delta = bounded;
@@ -139,6 +158,7 @@ impl Open {
         );
     }
 
+    // formal: no decision — Emit the original closing frames for the announced ephemeral item.
     pub(super) fn finish_reasoning(&mut self) {
         if !self.live.reasoning_announced {
             return;
@@ -164,10 +184,8 @@ impl Open {
     }
 }
 
-fn bounded_delta(value: &str, limit: usize) -> &str {
-    let mut end = value.len().min(limit);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
+// formal: core — Keep the maximal complete UTF-8 prefix inside the remaining budget. | replay_rules::legacy_chunk
+fn bounded_delta(value: &str, used: usize, limit: usize) -> &str {
+    let end = legacy_chunk(value.as_bytes(), used, limit);
     &value[..end]
 }

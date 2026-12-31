@@ -1,4 +1,9 @@
 use cma_api_conversation::{
+    LegacyFeed, legacy_feed, LegacyStreamRow, legacy_stream_row, legacy_fragment, legacy_chunk,
+    legacy_live_slot, legacy_delta, legacy_opening, LegacyNext, legacy_next, LegacyPoll,
+    legacy_poll, legacy_page_cursor,
+};
+use cma_api_conversation::{
     legacy_priority, legacy_field, legacy_previous, legacy_override, LegacyToolRow,
     LegacyToolAction, legacy_tool, legacy_annotations, legacy_options, legacy_input,
 };
@@ -4430,5 +4435,102 @@ verus! {
                 assert(count == 1 && first is Some);
             }
         }
+    }
+
+    pub fn check_legacy_feed(count: usize, pagination: bool, ended: bool) {
+        let ready = legacy_feed(1, true, true);
+        assert(ready == LegacyFeed::Deliver); // checks legacy_feed_rule with check_legacy_feed in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let stop = legacy_feed(0, true, true);
+        assert(stop == LegacyFeed::Pagination);
+        let result = legacy_feed(count, pagination, ended);
+        assert((result is Deliver) == (count > 0));
+        assert(result is Poll ==> !pagination && !ended);
+    }
+
+    pub fn check_legacy_stream_row(turn: u64, cursor: u64, seq: u64, start: Option<u64>, message: bool) {
+        let old = legacy_stream_row(3, 4, 4, None, true);
+        assert(old == LegacyStreamRow::Count); // checks legacy_stream_row_rule with check_legacy_stream_row in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let later = legacy_stream_row(3, 4, 5, Some(5), false);
+        assert(later == LegacyStreamRow::Stop);
+        let result = legacy_stream_row(turn, cursor, seq, start, message);
+        assert(result is Message ==> seq > cursor && seq >= turn && message);
+        assert(result is Deliver ==> seq > cursor && seq >= turn && !message);
+    }
+
+    pub fn check_legacy_fragment(header: LiveHeader<'_>, turn: u64, source: LiveSource<'_>) {
+        let head = LiveHeader { agent: "a", generation: Some(1), turn: Some(3), head: 8, committed: 5 };
+        let future = LiveSource { agent: "a", generation: 2, turn: 3, after: 9, kind: LiveKind::Message };
+        let refused = legacy_fragment(head, 3, future);
+        assert(refused == AguiFragment::Ignore); // checks legacy_fragment_rule with check_legacy_fragment in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_fragment(header, turn, source);
+        assert(result is Hold ==> header.generation == Some(source.generation) && source.after > header.head);
+        assert(result is Publish ==> source.turn == turn && source.after <= header.head);
+    }
+
+    pub fn check_legacy_chunk(bytes: &[u8], used: usize, limit: usize) {
+        let text = [97u8, 195u8, 164u8];
+        let prefix = legacy_chunk(&text, 0, 2);
+        assert(text@[0] == 97 && text@[1] == 195 && text@[2] == 164);
+        assert(text_boundary(text@, 1));
+        assert(!text_boundary(text@, 2));
+        assert(prefix == 1); // checks legacy_chunk_rule with check_legacy_chunk in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_chunk(bytes, used, limit);
+        assert(result <= bytes.len());
+        assert(used >= limit ==> result == 0);
+    }
+
+    pub fn check_legacy_live_slot(announced: bool, ordinal: usize, count: usize, live: usize, next: usize) {
+        let same = legacy_live_slot(true, 1, 1, 4, 7);
+        assert(same == (true, 4)); // checks legacy_live_slot_rule with check_legacy_live_slot in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_live_slot(announced, ordinal, count, live, next);
+        assert(result.0 ==> announced && ordinal == count && result.1 == live);
+        assert(!result.0 ==> result.1 == next);
+    }
+
+    pub fn check_legacy_delta(text: &[u8], prior: &[u8]) {
+        let current = [97u8, 98u8];
+        let original = [97u8];
+        let suffix = legacy_delta(&current, &original);
+        assert(current@[0] == original@[0]);
+        assert(suffix == Some(1)); // checks legacy_delta_rule with check_legacy_delta in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_delta(text, prior);
+        assert(result is Some ==> result->Some_0 == prior.len() && prior.len() < text.len());
+    }
+
+    pub fn check_legacy_opening(announced: bool) {
+        let repeated = legacy_opening(true);
+        assert(repeated.is_none()); // checks legacy_opening_rule with check_legacy_opening in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let first = legacy_opening(false);
+        assert(first is Some);
+        assert(first->Some_0.0@ == "response.created"@);
+        assert(first->Some_0.1@ == "response.in_progress"@);
+        let result = legacy_opening(announced);
+        assert(result.is_some() == !announced);
+    }
+
+    pub fn check_legacy_next(indexed: bool, tools: Option<usize>, frames: Option<usize>, pagination: bool, more: bool, status: IndexedStatus) {
+        let too_large = legacy_next(true, Some(4194305), Some(1), false, false, IndexedStatus::Completed);
+        assert(too_large == LegacyNext::Overflow); // checks legacy_next_rule with check_legacy_next in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let pending = legacy_next(true, Some(0), Some(512), true, false, IndexedStatus::Completed);
+        assert(pending == LegacyNext::PendingError);
+        let final_page = legacy_next(true, Some(4194304), Some(25165824), false, false, IndexedStatus::Completed);
+        assert(final_page == LegacyNext::Terminal);
+        let result = legacy_next(indexed, tools, frames, pagination, more, status);
+        assert(result is Live ==> !more && !pagination);
+        assert(result is Terminal ==> !more && !pagination);
+    }
+
+    pub fn check_legacy_poll(indexed: bool, pending: usize, more: bool, quiet: usize) {
+        let eighth = legacy_poll(true, 0, true, 7);
+        assert(eighth == LegacyPoll::Yield); // checks legacy_poll_rule with check_legacy_poll in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_poll(indexed, pending, more, quiet);
+        assert(result is Yield ==> pending == 0 && more && quiet == 7);
+    }
+
+    pub fn check_legacy_page_cursor(before: u64, observed: u64, visible: usize) {
+        let hidden = legacy_page_cursor(4, 8, 0);
+        assert(hidden == 8); // checks legacy_page_cursor_rule with check_legacy_page_cursor in responses_v1_retrieve_keeps_original_turn_and_output_ids
+        let result = legacy_page_cursor(before, observed, visible);
+        assert(visible > 0 ==> result == before);
     }
 }
