@@ -340,6 +340,12 @@ pub open spec fn launch_resource_identity_result(expected: LaunchResourceIdentit
         && same_optional_resource(expected.agent, actual.agent))
 }
 
+pub open spec fn worker_profile_reference_result(
+    expected: (&str, u32), loaded: (&str, u32), reuse: bool,
+) -> bool {
+    !reuse == (expected.0@ != loaded.0@ || expected.1 != loaded.1)
+}
+
 pub open spec fn frozen_resource_pin_result(expected: LaunchProfilePin, actual: LaunchProfilePin, content_matches: bool, result: bool) -> bool {
     !result == (expected.id@ != actual.id@ || expected.revision != actual.revision || expected.digest@ != actual.digest@ || !content_matches)
 }

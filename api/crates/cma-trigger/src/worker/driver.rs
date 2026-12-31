@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::rules::{driver_failure, DriverFailureKind};
+use crate::rules::{driver_failure, worker_profile_reference_matches, DriverFailureKind};
 
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore};
@@ -183,7 +183,10 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
         let agent = agent.ok_or_else(missing_frozen_profile)?;
         let mut sandbox_workspaces = Vec::with_capacity(sandbox.content.workspace_profiles.len());
         for reference in &sandbox.content.workspace_profiles {
-            if reference.id == workspace.profile_id && reference.revision == workspace.revision {
+            if worker_profile_reference_matches(
+                (reference.id.as_str(), reference.revision),
+                (workspace.profile_id.as_str(), workspace.revision),
+            ) {
                 sandbox_workspaces.push(workspace.clone());
                 continue;
             }

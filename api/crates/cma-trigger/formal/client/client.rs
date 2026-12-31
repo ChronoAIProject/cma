@@ -426,6 +426,18 @@ pub fn check_launch_resource_identity() {
     assert(matching);
 }
 
+pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)) {
+    let same_id = worker_profile_reference_matches(("wkp_frozen", 4), ("wkp_frozen", 5));
+    assert(!same_id); // checks worker_profile_reference_result with check_worker_profile_reference in nested_workspace_requires_the_exact_profile_revision
+    assert("wkp_frozen"@ != "wkp_foreign"@) by(compute);
+    let same_revision = worker_profile_reference_matches(("wkp_frozen", 4), ("wkp_foreign", 4));
+    assert(!same_revision);
+    let exact = worker_profile_reference_matches(("wkp_frozen", 4), ("wkp_frozen", 4));
+    assert(exact);
+    let selected = worker_profile_reference_matches(expected, loaded);
+    assert(selected ==> expected.0@ == loaded.0@ && expected.1 == loaded.1);
+}
+
 pub fn check_frozen_resource_pin() {
     let expected = LaunchProfilePin { id: "agp_x", revision: 3, digest: "digest" };
     let actual = LaunchProfilePin { id: "agp_x", revision: 4, digest: "digest" };

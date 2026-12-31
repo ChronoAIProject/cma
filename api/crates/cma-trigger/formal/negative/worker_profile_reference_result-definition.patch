@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -344,5 +344,5 @@
+     expected: (&str, u32), loaded: (&str, u32), reuse: bool,
+ ) -> bool {
+-    !reuse == (expected.0@ != loaded.0@ || expected.1 != loaded.1)
++    expected.1 == loaded.1 ==> reuse == (expected.0@ == loaded.0@)
+ }
+ 

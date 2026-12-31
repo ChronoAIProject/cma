@@ -1320,6 +1320,12 @@ pub struct LaunchProfilePin<'a> {
     pub digest: &'a str,
 }
 
+// Rule — Reuse the already loaded Workspace revision only for the exact referenced ID and revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(reuse => ensures worker_profile_reference_result(expected, loaded, reuse)))]
+pub fn worker_profile_reference_matches(expected: (&str, u32), loaded: (&str, u32)) -> bool {
+    expected.0 == loaded.0 && expected.1 == loaded.1
+}
+
 // Rule — An observed resource must keep the exact frozen profile ID, revision, digest and content.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures frozen_resource_pin_result(expected, actual, content_matches, result)))]
 pub fn frozen_resource_pin_matches(

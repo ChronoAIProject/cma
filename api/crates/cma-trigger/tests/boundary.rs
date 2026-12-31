@@ -1322,6 +1322,22 @@ fn launch_hierarchy_is_exact() {
 }
 
 #[test]
+fn nested_workspace_requires_the_exact_profile_revision() {
+    assert!(worker_profile_reference_matches(
+        ("wkp_frozen", 4),
+        ("wkp_frozen", 4)
+    ));
+    assert!(!worker_profile_reference_matches(
+        ("wkp_frozen", 4),
+        ("wkp_frozen", 5)
+    ));
+    assert!(!worker_profile_reference_matches(
+        ("wkp_frozen", 4),
+        ("wkp_foreign", 4)
+    ));
+}
+
+#[test]
 fn frozen_resource_pin_includes_content_and_revision() {
     let expected = || LaunchProfilePin {
         id: "agp_x",

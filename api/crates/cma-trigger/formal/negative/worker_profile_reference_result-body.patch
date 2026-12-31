@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1324,5 +1324,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(reuse => ensures worker_profile_reference_result(expected, loaded, reuse)))]
+ pub fn worker_profile_reference_matches(expected: (&str, u32), loaded: (&str, u32)) -> bool {
+-    expected.0 == loaded.0 && expected.1 == loaded.1
++    expected.0 == loaded.0
+ }
+ 
