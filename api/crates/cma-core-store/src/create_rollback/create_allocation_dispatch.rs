@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    lifecycle::{ActiveOpLease, OpExecPhase},
     store::SandboxStoreError,
 };
 use layer3_adapter::create_allocation::{
@@ -19,7 +19,14 @@ use mongodb::{
 };
 use serde::Deserialize;
 
-use crate::{sandbox_storage::signed, work_schema::numbered_phase, CoreStore};
+use crate::{work_schema::numbered_phase, CoreStore};
+
+pub mod rules;
+
+use rules::{
+    allocation_marker_forms, cold_dispatch_identity, journaled_marker, AllocationMarker,
+    ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+};
 
 struct MongoAllocationDispatch {
     sandboxes: Collection<Document>,
@@ -37,7 +44,7 @@ struct RecordedPost {
 }
 
 impl CoreStore {
-    // formal: open — Bind the provider journal to the exact admitted cold Create and its Sandbox collection.
+    // formal: core — Bind the admitted allocation and original context to the Sandbox collection. | BSON collection and journal trait object | create_identity uses rules::cold_dispatch_identity for admission. | create_allocation_dispatch::journal_binds_the_admitted_cold_allocation
     pub fn create_allocation_journal(
         &self,
         context: &OperationContext,
@@ -369,18 +376,15 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
     }
 }
 
-// formal: open — Validate cold dispatch authority then retain the complete allocation identity and originating fence.
+// formal: core — Convert the qualified identity into the original owned provider fields. | legacy allocation record | rules::cold_dispatch_identity qualifies the original allocation.
 fn create_identity(context: &OperationContext) -> Result<CreateAllocation> {
-    let QuiescenceTarget::Allocation { allocation_id, .. } = &context.quiescence_target else {
-        return Err(invalid());
-    };
-    cold_allocation_dispatch(context).map_err(|_| invalid())?;
+    let dispatch = cold_dispatch_parts(context).map_err(|_| invalid())?;
     Ok(CreateAllocation {
-        sandbox_id: context.sandbox_id.to_string(),
-        allocation_id: allocation_id.clone(),
-        operation_id: context.lease.op_id.clone(),
-        originating_fence: context.lease.originating_fence(),
-        runtime_generation: context.runtime_generation,
+        sandbox_id: dispatch.sandbox_id.into(),
+        allocation_id: dispatch.allocation_id.into(),
+        operation_id: dispatch.operation_id.into(),
+        originating_fence: dispatch.originating_fence,
+        runtime_generation: dispatch.runtime_generation,
     })
 }
 
@@ -412,39 +416,53 @@ fn majority() -> WriteConcern {
     WriteConcern::builder().w(Acknowledgment::Majority).build()
 }
 
-// formal: open — Admit only the original cold Sandbox allocation with valid signed origin and generation.
+// formal: core — Encode the qualified original cold Sandbox marker. | BSON | rules::cold_dispatch_identity binds the marker fields and their signed widths.
 pub fn cold_allocation_dispatch(
     ctx: &OperationContext,
 ) -> std::result::Result<Document, SandboxStoreError> {
-    let invalid = || SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch");
-    let QuiescenceTarget::Allocation {
-        allocation_id,
-        claim: None,
-        controller: None,
-    } = &ctx.quiescence_target
-    else {
-        return Err(invalid());
+    Ok(render_marker(AllocationMarker {
+        dispatch: cold_dispatch_parts(ctx)?,
+        version: None,
+    }))
+}
+
+// formal: core — Borrow the original context and translate the qualified refusal. | Runner context and BSON error type | rules::cold_dispatch_identity selects the exact identity or refusal.
+fn cold_dispatch_parts(
+    ctx: &OperationContext,
+) -> std::result::Result<ColdDispatch<'_>, SandboxStoreError> {
+    let target = match &ctx.quiescence_target {
+        QuiescenceTarget::Allocation {
+            allocation_id,
+            claim,
+            controller,
+        } => Some(ColdAllocationTarget {
+            allocation_id,
+            has_claim: claim.is_some(),
+            has_controller: controller.is_some(),
+        }),
+        _ => None,
     };
-    if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-        || !matches!(ctx.resource, OperationResource::Sandbox)
-        || ctx.lease.op_id.is_empty()
-        || ctx.lease.originating_fence() == 0
-        || ctx.lease.originating_fence() > ctx.lease.op_fence
-        || ctx.runtime_generation == 0
-        || allocation_id
-            != &layer2_core::operation_keys::DeterministicKeyTree::runtime_allocation_name(
-                ctx.sandbox_id.as_str(),
-            )
-    {
-        return Err(invalid());
-    }
-    Ok(allocation_marker(
-        &ctx.lease.op_id,
-        signed(ctx.lease.originating_fence(), "origin_fence")
-            .map_err(SandboxStoreError::Corrupt)?,
-        allocation_id,
-        signed(ctx.runtime_generation, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
-    ))
+    cold_dispatch_identity(ColdDispatchContext {
+        sandbox_id: ctx.sandbox_id.as_str(),
+        operation_id: &ctx.lease.op_id,
+        originating_fence: ctx.lease.originating_fence(),
+        write_fence: ctx.lease.op_fence,
+        runtime_generation: ctx.runtime_generation,
+        kind: ctx.lease.op_kind,
+        uses_sandbox_resource: matches!(&ctx.resource, OperationResource::Sandbox),
+        target,
+    })
+    .map_err(|error| match error {
+        ColdDispatchRefusal::Invalid => {
+            SandboxStoreError::InvalidTransaction("invalid cold allocation dispatch")
+        }
+        ColdDispatchRefusal::OriginFence => {
+            SandboxStoreError::Corrupt("origin_fence exceeds the BSON integer range".into())
+        }
+        ColdDispatchRefusal::RuntimeGeneration => {
+            SandboxStoreError::Corrupt("runtime_generation exceeds the BSON integer range".into())
+        }
+    })
 }
 
 // formal: no decision — Encode each supplied field unchanged in the stored allocation marker.
@@ -457,21 +475,31 @@ pub fn allocation_marker(
     doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
 }
 
-// formal: open — Extend the canonical accepted cold allocation marker with the stored provider POST schema version.
+// formal: core — Encode the qualified original marker with its historical provider POST version. | BSON | rules::cold_dispatch_identity and rules::journaled_marker.
 pub fn journaled_cold_allocation_dispatch(
     ctx: &OperationContext,
 ) -> std::result::Result<Document, SandboxStoreError> {
-    let mut marker = cold_allocation_dispatch(ctx)?;
-    marker.insert("provider_post_version", 1_i32);
-    Ok(marker)
+    Ok(render_marker(journaled_marker(cold_dispatch_parts(ctx)?)))
 }
 
-// formal: open — Accept the plain and journaled stored forms of the same validated cold allocation, in that order.
+// formal: core — Encode both qualified forms in their checked order. | BSON | rules::cold_dispatch_identity and rules::allocation_marker_forms.
 pub fn cold_allocation_dispatch_forms(
     ctx: &OperationContext,
 ) -> std::result::Result<[Document; 2], SandboxStoreError> {
-    let plain = cold_allocation_dispatch(ctx)?;
-    let mut journaled = plain.clone();
-    journaled.insert("provider_post_version", 1_i32);
-    Ok([plain, journaled])
+    Ok(allocation_marker_forms(cold_dispatch_parts(ctx)?).map(render_marker))
+}
+
+// formal: blocked — Render the original signed fields and the supplied optional BSON version tag. | BSON Document | rules::cold_dispatch_identity supplies the fields and rules::allocation_marker_forms supplies the presence and order.
+fn render_marker(marker: AllocationMarker<'_>) -> Document {
+    let dispatch = marker.dispatch;
+    let mut document = allocation_marker(
+        dispatch.operation_id,
+        dispatch.bson_origin_fence,
+        dispatch.allocation_id,
+        dispatch.bson_runtime_generation,
+    );
+    if let Some(version) = marker.version {
+        document.insert(version.field, version.value);
+    }
+    document
 }
