@@ -8,7 +8,7 @@ use layer2_core::sandbox::agent_access::AgentAccessError;
 use crate::quiet_access_rules::{quiet_access_probe_lease, quiet_access_ready_grant};
 
 /// Schedule an in-place scope grant for the retained access lease.
-// formal: blocked — Await provider readiness and the scoped store write | blocked | quiet_access_probe_lease and quiet_access_ready_grant | quiet_access_grant_requires_active_sandbox_and_ready_connections
+// formal: core — Probe readiness only for an Active Sandbox with a retained lease. | quiet_access_rules::quiet_access_probe_lease
 pub async fn schedule<'a, L, R>(
     lease: Option<&'a L>,
     status: SandboxStatus,

@@ -10,7 +10,7 @@ use super::{NyxidTransport, ServiceConnectionError};
 
 impl NyxidTransport<'_> {
     /// Prefer presented authority. Otherwise resolve the retained owner credential.
-    // formal: blocked — Await the credential source before reqwest reads | blocked | nyxid_requestable_credential and requestable_catalog | owner_authority_selects_the_exact_catalog_credential
+    // formal: core — Select the exact credential before requesting the catalog. | nyxid::requestable_rules::nyxid_requestable_credential
     pub async fn read_requestable_catalog<C>(
         &self,
         presented: Option<&AuthoringCredential>,
