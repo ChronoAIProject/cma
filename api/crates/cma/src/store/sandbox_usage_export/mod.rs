@@ -11,9 +11,39 @@ pub(crate) use measured::{retain_binding_bridge, run_repair_command};
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
 mod payload;
 mod project;
-mod records;
+mod records {
+    use super::{corrupt, Document, SandboxStoreError};
+    use cma_usage::allocated_stream_records;
+    pub(super) use cma_usage::allocated_stream_records::{hash, Captured, ResourceSnapshot, Stream};
+    use mongodb::bson::Bson;
+    use serde::{de::DeserializeOwned, Serialize};
+
+    // formal: no decision — Give the Usage codec's error its existing CMA representation.
+    pub(super) fn encode<T: Serialize>(record: &T) -> Result<Bson, SandboxStoreError> {
+        allocated_stream_records::encode(record).map_err(|_| corrupt())
+    }
+
+    // formal: no decision — Give the Usage codec's error its existing CMA representation.
+    pub(super) fn decode<T: DeserializeOwned>(document: &Document) -> Result<T, SandboxStoreError> {
+        allocated_stream_records::decode(document).map_err(|_| corrupt())
+    }
+
+    // formal: no decision — Give signed BSON coordinate overflow its existing CMA representation.
+    pub(super) fn number(value: u64) -> Result<i64, SandboxStoreError> {
+        allocated_stream_records::number(value).map_err(|_| corrupt())
+    }
+
+    // formal: no decision — Give the Usage stream reader's error its existing CMA representation.
+    pub(super) fn read_stream(document: &Document) -> Result<Stream, SandboxStoreError> {
+        Stream::read(document).map_err(|_| corrupt())
+    }
+
+    // formal: no decision — Give the Usage stream writer's error its existing CMA representation.
+    pub(super) fn stream_document(stream: &Stream) -> Result<Document, SandboxStoreError> {
+        stream.document().map_err(|_| corrupt())
+    }
+}
 pub(in crate::store) mod schema;
-mod streams;
 mod worker;
 
 use super::{durability::majority_collection, sandbox_mongo::MongoSandboxStore};

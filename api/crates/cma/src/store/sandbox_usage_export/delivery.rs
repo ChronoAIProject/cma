@@ -83,7 +83,7 @@ impl CaptureStore {
             .map_err(unavailable)?;
         let mut streams = Vec::new();
         while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
-            let stream = records::Stream::read(&row)?;
+            let stream = records::read_stream(&row)?;
             if stream.namespace != self.config.namespace {
                 return Err(corrupt());
             }

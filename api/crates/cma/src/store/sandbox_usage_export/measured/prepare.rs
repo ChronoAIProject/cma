@@ -125,7 +125,7 @@ impl CaptureStore {
         if revision < 0 {
             return Err(corrupt());
         }
-        let source = Stream::read(
+        let source = read_stream(
             &self
                 .collection(STREAMS)
                 .find_one(doc! {"_id":&stream.source_stream})

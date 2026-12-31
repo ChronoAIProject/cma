@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod allocated_evidence;
+pub mod allocated_stream_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
@@ -117,6 +118,8 @@ pub use store::usage_reports::{
 
 #[cfg(feature = "reporting")]
 pub mod allocated_outbox;
+#[cfg(feature = "reporting")]
+pub mod allocated_stream_records;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

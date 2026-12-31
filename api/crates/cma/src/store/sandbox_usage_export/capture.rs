@@ -1,9 +1,17 @@
 use super::super::sandbox_events::TransactionEventError;
 use super::{
-    records::{encode, hash, number, Captured},
+    records::{encode, hash, number, Captured, ResourceSnapshot, Stream},
     *,
 };
-use layer2_core::sandbox_usage::{SandboxUsage, UsageEvent};
+use cma_usage::{
+    allocated_stream_records::{load_allocated_stream, AllocatedStreamStoreError},
+    allocated_stream_rules::allocated_resource_receipt,
+};
+use layer2_core::{
+    operation_keys::DeterministicKeyTree,
+    sandbox::Sandbox,
+    sandbox_usage::{SandboxUsage, UsageEvent},
+};
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -66,8 +74,8 @@ impl CaptureStore {
             .map_err(Driver)?;
         stream.last_revision = event.revision;
         stream.last_ended_at = event.ended_at;
-        stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
-        let document = stream.document().map_err(Domain)?;
+        stream.resource = resource_snapshot(sandbox);
+        let document = records::stream_document(&stream).map_err(Domain)?;
         if fresh {
             self.collection(STREAMS)
                 .insert_one(document)
@@ -87,5 +95,56 @@ impl CaptureStore {
         }
         self.fence_completeness_source(session, &stream).await?;
         Ok(())
+    }
+
+    // formal: core — Supply the original collection, transaction and deterministic ID derivation. | allocated_stream_records::load_allocated_stream
+    async fn stream(
+        &self,
+        session: &mut ClientSession,
+        state: &SandboxUsage,
+        event: &UsageEvent,
+    ) -> Result<(Stream, bool), TransactionEventError> {
+        load_allocated_stream(
+            &self.collection(STREAMS),
+            session,
+            &self.config.namespace,
+            &self.config.owner_issuer,
+            state,
+            event,
+            || {
+                let identity = DeterministicKeyTree::new(
+                    event.sandbox_id.as_str(),
+                    &self.config.namespace,
+                    state.created_at,
+                );
+                (
+                    payload::billing_id(&identity, "allocated-stream", ""),
+                    payload::billing_id(&identity, "allocated-source", ""),
+                )
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            AllocatedStreamStoreError::Driver(error) => TransactionEventError::Driver(error),
+            AllocatedStreamStoreError::Corrupt(_) => TransactionEventError::Domain(corrupt()),
+        })
+    }
+}
+
+// formal: core — Project Layer 2 fields after excluding a released home through the Usage rule. | allocated_stream_rules::allocated_resource_receipt
+pub(super) fn resource_snapshot(sandbox: &Sandbox) -> ResourceSnapshot {
+    let home = sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| allocated_resource_receipt(home.released, home.receipt.as_ref()));
+    ResourceSnapshot {
+        runtime_id: sandbox.runtime.as_ref().map(|r| r.runtime_id.clone()),
+        runtime_generation: sandbox
+            .runtime
+            .as_ref()
+            .and_then(|r| r.provision_generation),
+        home_id: home.map(|h| h.volume_id.clone()),
+        home_generation: home.map(|h| h.storage_generation.clone()),
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -56,3 +56,3 @@
+         || progress.last_ended_at > i64::MAX as u64 / 1000
+-        || progress.first_revision == 0
++        || progress.first_revision == u64::MAX
+         || progress.first_revision > progress.last_revision

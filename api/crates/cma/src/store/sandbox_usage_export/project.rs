@@ -69,7 +69,7 @@ impl CaptureStore {
         {
             return Ok(false);
         }
-        let mut stream = Stream::read(
+        let mut stream = records::read_stream(
             &self
                 .collection(STREAMS)
                 .find_one(doc! {"_id":&capture.stream_id})
@@ -154,7 +154,7 @@ impl CaptureStore {
         }
         let changed = self
             .collection(STREAMS)
-            .replace_one(doc! {"_id":&stream.id}, stream.document().map_err(Domain)?)
+            .replace_one(doc! {"_id":&stream.id}, records::stream_document(&stream).map_err(Domain)?)
             .session(&mut *session)
             .await
             .map_err(Driver)?;

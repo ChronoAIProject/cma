@@ -14,7 +14,7 @@ impl DiscoverySources for AllocatedDiscoverySources {
 
     // formal: core — Project the checked allocated record for the Usage issuer and initial minute rules. | measured_discovery_plan::discovery_issuer_matches | measured_discovery_plan::discovery_minute
     fn decode_source(&self, row: &Document) -> Result<DiscoverySource, Self::Error> {
-        let row = Stream::read(row)?;
+        let row = read_stream(row)?;
         Ok(DiscoverySource {
             id: row.id,
             source_epoch: row.source_epoch,

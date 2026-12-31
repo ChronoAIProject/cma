@@ -121,7 +121,7 @@ pub(crate) use cli::run_repair_command;
 pub(crate) use prepare::MeasuredInput;
 pub(crate) use records::MeasuredLease;
 
-use super::records::{decode, encode, hash, number, Captured, ResourceSnapshot, Stream};
+use super::records::{decode, encode, hash, number, read_stream, Captured, ResourceSnapshot, Stream};
 use super::{CaptureStore, CAPTURES, EVIDENCE, INVENTORY, OUTBOX, STREAMS};
 use crate::store::sandbox_events::TransactionEventError;
 use layer2_core::sandbox::store::SandboxStoreError;
