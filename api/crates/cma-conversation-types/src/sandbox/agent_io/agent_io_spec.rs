@@ -7,6 +7,9 @@ pub mod checked {
         replay_principal_bytes_allowed, replay_principal_length, replay_principal_text,
         scope_input, ScopeInput,
     };
+    pub use super::command_authority::{
+        authority_prefix, guild_authority_suffix, startup_authority_present, startup_operation_suffix,
+    };
     pub use super::event_result;
     pub use super::external_event::{
         event_fields_valid, event_text, external_event_bytes_allowed, external_event_key_fields,

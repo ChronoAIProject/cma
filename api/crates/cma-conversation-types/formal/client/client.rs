@@ -100,3 +100,5 @@ include!("scope_inputs_client.rs");
 include!("event_key_inputs_client.rs");
 include!("replay_text_client.rs");
 include!("event_validation_client.rs");
+
+include!("command_authority_client.rs");

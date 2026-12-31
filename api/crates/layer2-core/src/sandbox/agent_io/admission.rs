@@ -13,7 +13,7 @@ pub use crate::resource_access::{ResourceActor as AgentActor, ResourceOwner as A
 
 pub use cma_conversation_types::sandbox::agent_io::{
     AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
-    GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX,
+    GUILD_LAUNCH_AUTHORITY_PREFIX,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,31 +37,19 @@ impl AgentCommandEnvelope {
     /// The actor of such a command is the owner, as for the owner's own
     /// input, so only this authority tells the two apart.
     pub fn has_guild_launch_authority(&self) -> bool {
-        self.guild_launch_grant().is_some()
+        self.authorization.has_guild_launch_authority()
     }
 
     pub fn guild_launch_grant(&self) -> Option<&str> {
-        self.authorization
-            .authority_id
-            .strip_prefix(GUILD_LAUNCH_AUTHORITY_PREFIX)
+        self.authorization.guild_launch_grant()
     }
 
     pub fn has_startup_command_authority(&self) -> bool {
-        self.authorization
-            .authority_id
-            .starts_with(STARTUP_COMMAND_AUTHORITY_PREFIX)
+        self.authorization.has_startup_command_authority()
     }
 
     pub fn startup_command_operation(&self) -> Option<&str> {
-        self.authorization
-            .authority_id
-            .strip_prefix(STARTUP_COMMAND_AUTHORITY_PREFIX)
-            .filter(|operation| {
-                operation.len() == 64
-                    && operation
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
+        self.authorization.startup_command_operation()
     }
 
     pub fn is_first_message(&self) -> bool {

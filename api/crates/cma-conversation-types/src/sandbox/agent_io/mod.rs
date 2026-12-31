@@ -3,14 +3,15 @@ include!("agent_io_spec.rs");
 
 mod admission;
 mod command;
+mod command_authority;
 mod external_event;
 mod input;
 
 pub use admission::{
     AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
-    GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX,
 };
 pub use command::AgentInputOrder;
+pub use command_authority::{GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX};
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent};
 
