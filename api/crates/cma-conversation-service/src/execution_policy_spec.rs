@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn credit_authority_route_rule<A, E>(read: Result<Option<A>, E>, result: CreditAuthority<A, E>) -> bool {
+    match result {
+        CreditAuthority::Execute(authority) => read == Ok(Some(authority)),
+        CreditAuthority::Ordinary => read == Ok(None),
+        CreditAuthority::Refuse(error) => read == Err(error),
+    }
+}
+
 pub open spec fn command_readback_route_rule(
     current: bool, interrupt_target: bool, window: Option<QueueLeaseWindow>, result: CommandReadbackRoute,
 ) -> bool {

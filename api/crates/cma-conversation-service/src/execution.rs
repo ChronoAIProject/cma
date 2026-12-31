@@ -12,8 +12,8 @@ use layer2_core::sandbox::{
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
     authorized_command_route, cached_lineage_route, command_readback_route,
-    interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage, CachedLineageRoute,
-    CommandReadbackRoute, QueueLeaseWindow,
+    credit_authority_route, interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage,
+    CachedLineageRoute, CommandReadbackRoute, CreditAuthority, QueueLeaseWindow,
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
@@ -95,13 +95,18 @@ impl ResourceCommandExecution {
         Ok(QueuedCommandAuthorization::Execute(authority))
     }
 
+    // formal: core — Read scoped authority only for a validated Interrupt and preserve the exact result. | execution_policy::credit_authority_route
     async fn authorize_validated_command(
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
         if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
-            if let Some(authority) = self.access.authorize_credit_interrupt(command).await? {
-                return Ok(QueuedCommandAuthorization::Execute(authority));
+            match credit_authority_route(self.access.authorize_credit_interrupt(command).await) {
+                CreditAuthority::Execute(authority) => {
+                    return Ok(QueuedCommandAuthorization::Execute(authority));
+                }
+                CreditAuthority::Refuse(error) => return Err(error.into()),
+                CreditAuthority::Ordinary => {}
             }
         }
         self.authority
