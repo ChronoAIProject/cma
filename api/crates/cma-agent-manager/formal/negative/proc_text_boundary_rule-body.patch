@@ -1,7 +1,7 @@
 --- a/src/observation_decision.rs
 +++ b/src/observation_decision.rs
-@@ -128,3 +128,3 @@
-         let found = match kind {
--            ProcBoundary::Colon => byte == b':',
-+            ProcBoundary::Colon => byte == b';',
-             ProcBoundary::TokenStart => !space,
+@@ -134,3 +134,3 @@
+         if found {
+-            return Some(index);
++            return None;
+         }
