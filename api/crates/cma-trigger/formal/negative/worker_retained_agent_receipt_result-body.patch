@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2313,3 +2313,3 @@
+ ) -> bool {
+-    !matches!(state, WorkerEffectState::Applied) || retained == Some(admitted)
++    !matches!(state, WorkerEffectState::Applied) || retained == Some(admitted) || retained.is_some()
+ }

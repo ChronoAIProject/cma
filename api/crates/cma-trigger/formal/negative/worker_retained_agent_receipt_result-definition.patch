@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -718,2 +718,3 @@
+     !matches == (state is Applied && (retained is None || retained->0@ != admitted@))
++        || (state is Applied && retained is Some && retained->0@ != admitted@)
+ }

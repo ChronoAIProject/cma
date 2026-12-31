@@ -1,11 +1,12 @@
 //! An existing visitor Agent supplies its retained pins after publisher erasure.
 use super::agent::valid_creation_key;
 use super::effects::worker_effect_state;
-use super::support::{corrupt, missing_resource, valid_origin_id};
+use super::support::{corrupt, missing_resource};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
 use crate::rules::{
     publisher_recheck_observation, publisher_retired_refusal, should_recheck_publisher,
-    worker_retained_agent_recovery, RetainedAgentRecovery,
+    worker_agent_origin, worker_retained_agent_receipt_matches, worker_retained_agent_recovery,
+    RetainedAgentRecovery,
 };
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
@@ -75,20 +76,12 @@ impl LaunchWorker {
             return Err(retired());
         };
         let (agent, reused) = self.retained_agent(launch).await?;
-        let valid_origin = match &agent.origin {
-            AgentOrigin::Trigger {
-                trigger_id,
-                launch_id,
-            } => {
-                trigger_id == launch.trigger_id.as_str()
-                    && if reused {
-                        valid_origin_id(launch_id)
-                    } else {
-                        launch_id == launch.id.as_str()
-                    }
-            }
-            _ => reused,
-        };
+        let valid_origin = worker_agent_origin(
+            retained_trigger_origin(&agent.origin),
+            reused,
+            launch.trigger_id.as_str(),
+            launch.id.as_str(),
+        );
         let sandbox = self
             .resources
             .sandbox(sandbox_id)
@@ -164,13 +157,19 @@ impl LaunchWorker {
             .admitted_trigger_agent(launch)
             .await?
             .ok_or_else(retired)?;
-        if effect.state == LaunchEffectState::Applied
-            && effect.result_id.as_deref() != Some(agent.id.as_str())
-        {
+        if !worker_retained_agent_receipt_matches(
+            worker_effect_state(effect.state),
+            effect.result_id.as_deref(),
+            agent.id.as_str(),
+        ) {
             return Err(invalid_existing());
         }
-        let created_here = matches!(&agent.origin, AgentOrigin::Trigger {trigger_id,launch_id}
-            if trigger_id==launch.trigger_id.as_str() && launch_id==launch.id.as_str());
+        let created_here = worker_agent_origin(
+            retained_trigger_origin(&agent.origin),
+            false,
+            launch.trigger_id.as_str(),
+            launch.id.as_str(),
+        );
         Ok((agent, !created_here))
     }
 
@@ -227,6 +226,19 @@ impl LaunchWorker {
             vec![]
         };
         Ok(Some(self.commit(expected, launch, at, events).await?))
+    }
+}
+
+// formal: no decision — Borrow the two stored Trigger origin fields when they exist.
+fn retained_trigger_origin(origin: &AgentOrigin) -> Option<(&str, &str)> {
+    match origin {
+        AgentOrigin::Trigger {
+            trigger_id,
+            launch_id,
+        } => Some((trigger_id.as_str(), launch_id.as_str())),
+        AgentOrigin::Manual
+        | AgentOrigin::Lifecycle { .. }
+        | AgentOrigin::WorkspaceProfile { .. } => None,
     }
 }
 

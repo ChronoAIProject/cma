@@ -7,7 +7,8 @@ use cma_trigger::rules::{
     worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
     worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
-    worker_retained_agent_recovery, RetainedAgentRecovery, WorkerEffectState,
+    worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
+    WorkerEffectState,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -62,6 +63,21 @@ pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {
     assert(action is KeepApplied <==> state == Some(WorkerEffectState::Applied));
     let executing = worker_retained_agent_recovery(Some(WorkerEffectState::Executing));
     assert(executing == (RetainedAgentRecovery::Record { reconcile: false }));
+}
+
+pub fn check_worker_retained_agent_receipt(state: WorkerEffectState, retained: Option<&str>, admitted: &str) {
+    proof {
+        reveal_strlit("agt_crossed_long");
+        reveal_strlit("agt_retained");
+    }
+    let crossed = worker_retained_agent_receipt_matches(WorkerEffectState::Applied, Some("agt_crossed_long"), "agt_retained");
+    let current = worker_retained_agent_receipt_matches(state, retained, admitted);
+    assert(!crossed && (state is Applied && retained is Some && retained->0@ != admitted@ ==> !current)); // checks worker_retained_agent_receipt_result with check_worker_retained_agent_receipt in worker_retained_agent_requires_the_exact_applied_receipt
+    let exact = worker_retained_agent_receipt_matches(WorkerEffectState::Applied, Some("agt_retained"), "agt_retained");
+    assert(exact);
+    let missing = worker_retained_agent_receipt_matches(WorkerEffectState::Applied, None, "agt_retained");
+    assert(!missing);
+    assert(!(state is Applied) ==> current);
 }
 
 pub fn check_worker_agent_creation_target(workspace: Option<u32>) {

@@ -712,6 +712,12 @@ pub open spec fn worker_retained_agent_recovery_result(
         == (state == Some(WorkerEffectState::RecoveryRequired))
 }
 
+pub open spec fn worker_retained_agent_receipt_result(
+    state: WorkerEffectState, retained: Option<&str>, admitted: &str, matches: bool,
+) -> bool {
+    !matches == (state is Applied && (retained is None || retained->0@ != admitted@))
+}
+
 pub open spec fn launch_enabled_result<E>(enabled: bool, disabled: E, result: Result<(), E>) -> bool {
     &&& (result == Ok(())) == enabled
     &&& (result == Err(disabled)) == !enabled

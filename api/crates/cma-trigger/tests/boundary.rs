@@ -2255,6 +2255,21 @@ fn worker_retained_agent_recovery_preserves_settlement_kind() {
 }
 
 #[test]
+fn worker_retained_agent_requires_the_exact_applied_receipt() {
+    use WorkerEffectState::{Applied, Executing, Prepared, RecoveryRequired};
+
+    assert!(worker_retained_agent_receipt_matches(
+        Applied, Some("agt_retained"), "agt_retained",
+    ));
+    for receipt in [None, Some("agt_retaineD"), Some("agt_crossed_long")] {
+        assert!(!worker_retained_agent_receipt_matches(Applied, receipt, "agt_retained"));
+        for unfinished in [Prepared, Executing, RecoveryRequired] {
+            assert!(worker_retained_agent_receipt_matches(unfinished, receipt, "agt_retained"));
+        }
+    }
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

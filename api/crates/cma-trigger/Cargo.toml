@@ -430,6 +430,7 @@ items = [
     "rules::RetainedAgentRecovery::Record",
     "rules::RetainedAgentRecovery::Record::reconcile",
     "rules::worker_retained_agent_recovery",
+    "rules::worker_retained_agent_receipt_matches",
     "CreateOrResumeLaunch",
     "CreateOrResumeLaunch::choice",
     "CreateOrResumeLaunch::idempotency_key",

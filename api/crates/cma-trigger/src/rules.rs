@@ -2304,6 +2304,16 @@ pub fn worker_retained_agent_recovery(state: Option<WorkerEffectState>) -> Retai
     }
 }
 
+// Rule — An applied Agent effect must retain the exact admitted Agent ID. Earlier effect states have no result to compare.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_retained_agent_receipt_result(state, retained, admitted, matches)))]
+pub fn worker_retained_agent_receipt_matches(
+    state: WorkerEffectState,
+    retained: Option<&str>,
+    admitted: &str,
+) -> bool {
+    !matches!(state, WorkerEffectState::Applied) || retained == Some(admitted)
+}
+
 // Rule — New work and explicit starts require the current Launch service to be enabled.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_enabled_result(enabled, disabled, r)))]
 pub fn require_launch_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {
