@@ -10,6 +10,7 @@ include!("pause_authority_client.rs");
 include!("pause_child_client.rs");
 include!("pause_marker_client.rs");
 include!("pause_logs_client.rs");
+include!("lifecycle_write_client.rs");
 
 verus! {
 

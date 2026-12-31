@@ -114,11 +114,12 @@ pub(in crate::sandbox::store::memory) fn record_cancellation(
 
 // formal: open — Project the interrupted turn, first-message outcome and status change into the ordered append.
 fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, SandboxStoreError> {
-    let last_seq =
-        super::super::maintenance::newest_agent_log(candidate, agent)?.map_or(0, |entry| entry.seq);
-    if last_seq != agent.conversation.last_seq {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
+    use super::super::super::pause_logs::pause_log_tail;
+
+    let observed =
+        super::super::maintenance::newest_agent_log(candidate, agent)?.map(|entry| entry.seq);
+    let last_seq = pause_log_tail(observed, agent.conversation.last_seq)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
     let (operation_fence, work_fence) = super::super::super::pause_fences::advance_pause_fences(
         agent.operation_fence(),
         agent.work.next_fence,

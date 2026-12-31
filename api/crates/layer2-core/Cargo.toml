@@ -14872,6 +14872,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Match the actual Agent journal tail and reserve its next sequence for Pause parking and restoration."
+items = [
+    "sandbox::store::pause_logs::pause_log_tail",
+    "sandbox::store::pause_logs::pause_log_successor",
+    "sandbox::store::lifecycle_write",
+    "sandbox::store::lifecycle_write::lifecycle_agent_revision",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal::Missing",
+    "sandbox::store::lifecycle_write::LifecycleWriteRefusal::Conflict",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve existing lifecycle request admission paths for cma-sandbox-domain."
 items = [
     "sandbox::lifecycle::AdmissionDecision",

@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs.rs
+@@ -41,3 +41,3 @@
+     let tail = observed.unwrap_or(0);
+-    if tail == recorded {
++    if tail >= recorded {
+         Some(tail)

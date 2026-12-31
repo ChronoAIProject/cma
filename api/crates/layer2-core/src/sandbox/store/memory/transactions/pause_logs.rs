@@ -35,6 +35,23 @@ pub fn pause_log_order<E>(interrupted: Option<E>, first_message: Option<E>, stat
     logs
 }
 
+/// Rule — Accept the exact Agent journal tail, using zero only for an absent journal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_log_tail_result(observed, recorded, result)))]
+pub fn pause_log_tail(observed: Option<u64>, recorded: u64) -> Option<u64> {
+    let tail = observed.unwrap_or(0);
+    if tail == recorded {
+        Some(tail)
+    } else {
+        None
+    }
+}
+
+/// Rule — The next Agent log sequence is one past the confirmed tail, without wrapping.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_log_successor_result(tail, result)))]
+pub fn pause_log_successor(tail: u64) -> Option<u64> {
+    tail.checked_add(1)
+}
+
 /// Number each entry in input order. Overflow refuses the entire append.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_log_append_result(stored, events@, result)))]
 pub fn pause_log_append<E>(stored: u64, events: &[E]) -> Option<PauseLogAppend<'_, E>> {
@@ -49,7 +66,7 @@ pub fn pause_log_append<E>(stored: u64, events: &[E]) -> Option<PauseLogAppend<'
         decreases events.len() - index,
     ))]
     while index < events.len() {
-        last_sequence = last_sequence.checked_add(1)?;
+        last_sequence = pause_log_successor(last_sequence)?;
         entries.push(PauseLogEntry {
             sequence: last_sequence,
             event: &events[index],

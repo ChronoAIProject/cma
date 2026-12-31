@@ -45,7 +45,7 @@ impl MemoryPauseAuthority {
         })
     }
 
-    // formal: open — Bind the Sandbox's stored runtime, Home and in-flight lease to the readback rule.
+    // formal: core — Read the current in-flight lease using the actual Sandbox, runtime and retained Home. | sandbox::store::pause_authority::observed_pause_lease
     pub(super) fn observed_lease<'a>(&self, sandbox: &'a Sandbox) -> Option<&'a ActiveOpLease> {
         observed_pause_lease(
             self.context.receiver_claim(),

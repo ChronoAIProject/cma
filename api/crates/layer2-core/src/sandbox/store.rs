@@ -470,6 +470,9 @@ impl InMemorySandboxStore {
 
 mod admin_memory;
 mod hierarchy_memory;
+#[doc(hidden)]
+#[path = "store/memory/transactions/lifecycle_write.rs"]
+pub mod lifecycle_write;
 mod memory;
 #[doc(hidden)]
 #[path = "store/memory/transactions/pause_authority.rs"]

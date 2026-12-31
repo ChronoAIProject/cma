@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_logs_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_logs_spec.rs
+@@ -21,3 +21,3 @@
+         Some(sequence) => sequence as int == tail as int + 1,
+-        None => tail == u64::MAX,
++        None => true,
+     }

@@ -387,17 +387,17 @@ fn restore_parked_agent(
     parked: &Agent,
     at: &str,
 ) -> Result<SandboxLifecycleAgentMutation, SandboxStoreError> {
-    let tail = super::maintenance::newest_agent_log(state, parked)?.map_or(0, |entry| entry.seq);
-    if tail != parked.conversation.last_seq {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
+    use super::super::pause_logs::{pause_log_successor, pause_log_tail};
+
+    let observed = super::maintenance::newest_agent_log(state, parked)?.map(|entry| entry.seq);
+    let tail = pause_log_tail(observed, parked.conversation.last_seq)
+        .ok_or(SandboxStoreError::SequenceConflict)?;
     let mut agent = parked.clone();
     agent
         .transition(AgentStatus::Ready, at.to_owned(), None)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    agent.conversation.last_seq = tail
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    agent.conversation.last_seq =
+        pause_log_successor(tail).ok_or(SandboxStoreError::SequenceConflict)?;
     agent
         .validate_conversation()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -411,38 +411,38 @@ fn restore_parked_agent(
     })
 }
 
-// formal: blocked — Apply the validated Agent revision and gap-free logs in the staged memory transaction. | In-memory state and event journal
+// formal: core — Apply the checked Agent revision and append the submitted journal entries on the same staged candidate. | BTreeMap and candidate State writes | Advance the checkpoint through AgentMessageCheckpoint::advance using the same predecessor and proposed Agent, then require the checked revision before append. | sandbox::store::lifecycle_write::lifecycle_agent_revision
 fn write_lifecycle_agent(
     candidate: &mut State,
     change: SandboxLifecycleAgentMutation,
     at: &str,
 ) -> Result<(), SandboxStoreError> {
+    use super::super::lifecycle_write::{lifecycle_agent_revision, LifecycleWriteRefusal};
+
     let id = change.agent.id.clone();
+    let current = candidate.agents.get(&id);
     if let Some(checkpoint) = candidate
         .agent_message_checkpoints
         .get(&id)
         .and_then(|checkpoint| {
-            candidate
-                .agents
-                .get(&id)
-                .and_then(|current| checkpoint.advance(current, &change.agent))
+            current.and_then(|current| checkpoint.advance(current, &change.agent))
         })
     {
         candidate
             .agent_message_checkpoints
             .insert(id.clone(), checkpoint);
     }
-    save_record!(
-        candidate,
-        agents,
-        id.clone(),
+    lifecycle_agent_revision(
+        current.map(|row| row.revision),
         change.expected_revision,
-        change.agent
-    )?;
-    for kind in change.logs {
-        append_lifecycle_agent_log(candidate, &id, at.to_owned(), kind)?;
-    }
-    Ok(())
+        change.agent.revision,
+    )
+    .map_err(|refusal| match refusal {
+        LifecycleWriteRefusal::Missing => SandboxStoreError::NotFound,
+        LifecycleWriteRefusal::Conflict => SandboxStoreError::Conflict,
+    })?;
+    candidate.agents.insert(id.clone(), change.agent);
+    append_lifecycle_agent_logs(candidate, &id, at, &change.logs)
 }
 
 fn sandbox_agent_rows(state: &State, sandbox_id: &SandboxId) -> Vec<Agent> {
@@ -468,26 +468,35 @@ fn sandbox_agent_log_rows(state: &State, sandbox_id: &SandboxId) -> Vec<(Agent, 
         .collect()
 }
 
-fn append_lifecycle_agent_log(
+// formal: core — Append the numbered plan for the supplied events starting at the actual journal length. | sandbox::store::pause_logs::pause_log_append
+fn append_lifecycle_agent_logs(
     state: &mut State,
     agent_id: &AgentId,
-    appended_at: String,
-    kind: AgentLogKind,
+    appended_at: &str,
+    events: &[AgentLogKind],
 ) -> Result<(), SandboxStoreError> {
+    if events.is_empty() {
+        return Ok(());
+    }
     let log = state.agent_logs.entry(agent_id.clone()).or_default();
-    let seq = u64::try_from(log.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?
-        .checked_add(1)
+    let tail = u64::try_from(log.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
+    let plan = super::super::pause_logs::pause_log_append(tail, events)
         .ok_or(SandboxStoreError::SequenceConflict)?;
-    log.push(AgentLogEntry {
-        agent_id: agent_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    });
+    for entry in plan.entries {
+        log.push(AgentLogEntry {
+            agent_id: agent_id.clone(),
+            seq: entry.sequence,
+            appended_at: appended_at.to_owned(),
+            kind: entry.event.clone(),
+        });
+    }
     Ok(())
 }
 
 fn checkpoint_key(sandbox: &Sandbox) -> (SandboxId, u64) {
     (sandbox.id.clone(), sandbox.revision)
 }
+
+#[cfg(test)]
+#[path = "lifecycle_write_tests.rs"]
+mod lifecycle_write_tests;

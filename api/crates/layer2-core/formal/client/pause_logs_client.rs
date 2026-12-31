@@ -1,4 +1,4 @@
-use layer2_core::sandbox::store::pause_logs::{pause_log_append, pause_log_order};
+use layer2_core::sandbox::store::pause_logs::{pause_log_append, pause_log_order, pause_log_successor, pause_log_tail};
 
 verus! {
 
@@ -35,6 +35,28 @@ pub fn check_pause_log_append(stored: u64, events: &[u8]) {
     assert(exact->Some_0.entries@[2].sequence == 9 && *exact->Some_0.entries@[2].event == 8);
     let overflow = pause_log_append(u64::MAX - 1, &[1u8, 2u8]);
     assert(overflow is None);
+}
+
+pub fn check_pause_log_tail(observed: Option<u64>, recorded: u64) {
+    let selected = pause_log_tail(observed, recorded);
+    let empty = pause_log_tail(None, 0);
+    let missing = pause_log_tail(None, 1);
+    let same = pause_log_tail(Some(7), 7);
+    let different = pause_log_tail(Some(7), 6);
+    let ghost agrees = observed == Some(recorded) || (observed is None && recorded == 0);
+    assert((agrees ==> selected == Some(recorded)) && (!agrees ==> selected is None) && empty == Some(0u64) && missing is None && same == Some(7u64) && different is None); // checks pause_log_tail_result with check_pause_log_tail in pause_log_tail_distinguishes_empty_mismatch_and_exact_tail
+}
+
+pub fn check_pause_log_successor(tail: u64) {
+    let selected = pause_log_successor(tail);
+    let first = pause_log_successor(0);
+    let last = pause_log_successor(u64::MAX - 1);
+    let overflow = pause_log_successor(u64::MAX);
+    let ghost exact = match selected {
+        Some(sequence) => sequence as int == tail as int + 1,
+        None => tail == u64::MAX,
+    };
+    assert(exact && first == Some(1u64) && last == Some(u64::MAX) && overflow is None); // checks pause_log_successor_result with check_pause_log_successor in pause_log_tail_distinguishes_empty_mismatch_and_exact_tail
 }
 
 } // verus!

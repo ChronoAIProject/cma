@@ -507,6 +507,31 @@ async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once
         store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
         event_before
     );
+    let parent_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    {
+        let mut state = store.lock();
+        state.agents.get_mut(&ready.id).unwrap().conversation.last_seq += 1;
+    }
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap().as_ref(),
+        Some(&parent_before)
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        event_before
+    );
+    {
+        let mut state = store.lock();
+        assert_eq!(state.agent_logs.get(&ready.id), Some(&before_log));
+        assert!(state.pause_parking.contains_key(&parent.id));
+        let row = state.agents.get_mut(&ready.id).unwrap();
+        row.conversation.last_seq = parked.conversation.last_seq;
+        assert_eq!(&*row, &parked);
+    }
     assert_eq!(
         store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
         Ok(Confirmed::Applied(()))
