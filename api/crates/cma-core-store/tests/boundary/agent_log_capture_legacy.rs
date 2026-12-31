@@ -1,0 +1,101 @@
+use cma_core_store::{
+    agent_log_codec::log_document,
+    agent_log_segments::{
+        capture_legacy::{
+            capture_rows,
+            rules::{observe_generation, Generation},
+            LegacyRows,
+        },
+        digest, TransactionLogError, MAX_ENTRIES,
+    },
+};
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
+use mongodb::bson::RawDocumentBuf;
+use std::collections::VecDeque;
+
+#[derive(Debug, PartialEq)]
+enum Read {
+    Next,
+    Complete,
+}
+
+struct Reader {
+    rows: VecDeque<RawDocumentBuf>,
+    calls: Vec<Read>,
+}
+
+impl LegacyRows for Reader {
+    async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.calls.push(Read::Next);
+        Ok(self.rows.pop_front())
+    }
+
+    fn complete(&mut self) {
+        self.calls.push(Read::Complete);
+    }
+}
+
+#[tokio::test]
+async fn legacy_capture_qualifies_complete_original_rows() {
+    let mut agent = super::retained_decisions::agent();
+    agent.conversation.last_seq = 1;
+    agent.conversation.runtime_generation = None;
+    let entry = AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: 1,
+        appended_at: agent.created_at.clone(),
+        kind: AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+    };
+    let raw = RawDocumentBuf::try_from(log_document(&entry).unwrap()).unwrap();
+    let mut reader = Reader {
+        rows: [raw.clone()].into(),
+        calls: Vec::new(),
+    };
+    let captured = capture_rows(&mut reader, &agent).await.unwrap();
+    assert_eq!(captured.latest_entry.unwrap().seq, 1);
+    assert_eq!(
+        captured.active_head.active_bytes,
+        raw.as_bytes().len() as i64
+    );
+    assert_eq!(
+        captured.active_leaf_digests,
+        digest::leaf(agent.id.as_str(), &captured.incarnation, 1, raw.as_bytes())
+    );
+    assert_eq!(
+        std::mem::take(&mut reader.calls),
+        [Read::Next, Read::Next, Read::Complete]
+    );
+    assert_eq!(observe_generation(4, 2, Generation::Retired(3)), (4, 3));
+
+    reader.rows = [raw].into();
+    agent.conversation.last_seq = MAX_ENTRIES as u64 + 1;
+    assert!(matches!(
+        capture_rows(&mut reader, &agent).await,
+        Err(TransactionLogError::Domain(
+            SandboxStoreError::AgentLogCapacityExceeded
+        ))
+    ));
+    assert!(reader.calls.is_empty());
+
+    agent.conversation.last_seq = 2;
+    assert!(matches!(
+        capture_rows(&mut reader, &agent).await,
+        Err(TransactionLogError::Domain(
+            SandboxStoreError::SequenceConflict
+        ))
+    ));
+    assert_eq!(std::mem::take(&mut reader.calls), [Read::Next, Read::Next]);
+
+    let wrong = AgentLogEntry { seq: 2, ..entry };
+    reader.rows = [RawDocumentBuf::try_from(log_document(&wrong).unwrap()).unwrap()].into();
+    assert!(matches!(
+        capture_rows(&mut reader, &agent).await,
+        Err(TransactionLogError::Domain(
+            SandboxStoreError::SequenceConflict
+        ))
+    ));
+    assert_eq!(reader.calls, [Read::Next]);
+}

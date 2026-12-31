@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules.rs
++++ b/src/agent_log_segments/capture_legacy/rules.rs
+@@ -26,3 +26,3 @@
+     let next = count.checked_add(1)?;
+-    if next < 0 || next > max || agent != observed || sequence != next as u64 || sequence > through
++    if next < 0 || next > max || agent != observed || sequence != next as u64 || sequence >= through
+     {

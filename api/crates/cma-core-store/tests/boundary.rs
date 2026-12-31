@@ -1120,3 +1120,6 @@ mod agent_log_transcript_header;
 
 #[path = "boundary/recovery_carrier_key.rs"]
 mod recovery_carrier_key;
+
+#[path = "boundary/agent_log_capture_legacy.rs"]
+mod agent_log_capture_legacy;
