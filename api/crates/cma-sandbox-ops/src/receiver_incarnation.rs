@@ -8,6 +8,7 @@ use layer3_adapter::{
     owner_protocol::SandboxOwnerWatermark, wire::v4::RuntimeIdentity, AdapterError, RuntimeHandle,
     RuntimeStatus, SandboxAdapter,
 };
+use tokio::time::Instant;
 
 use crate::{
     receiver_incarnation_rules::{
@@ -20,6 +21,20 @@ use crate::{
 pub struct VerifiedReviveCustody {
     pub now_ms: i64,
     pub lease: ActiveOpLease,
+}
+
+// formal: blocked — Reuse the exact attempt clock sample or take a local timestamp before one Store read and cache only its success. | Tokio Instant and Store clock future | The existing pair is returned intact and no missing or failed observation is cached. | receiver_incarnation::receiver_clock_caches_only_a_successful_server_observation
+pub async fn resolve_receiver_server_clock<E>(
+    cache: &mut Option<(i64, Instant)>,
+    server_time: impl Future<Output = Result<i64, E>>,
+) -> Result<(i64, Instant), E> {
+    if let Some(sampled) = *cache {
+        return Ok(sampled);
+    }
+    let sampled_at = Instant::now();
+    let sampled = (server_time.await?, sampled_at);
+    *cache = Some(sampled);
+    Ok(sampled)
 }
 
 /// Take the ownership watermark from the authenticated, verified replacement.

@@ -3,8 +3,37 @@ use cma_operation_runner::{
     receiver::{ReceiverClaim, ReceiverIdentity, ReceiverQuiescence},
 };
 use cma_sandbox_domain::lease::ActiveOpLease;
+use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use cma_sandbox_ops::receiver_incarnation_rules::*;
 use layer2_core::SandboxId;
+
+#[tokio::test(start_paused = true)]
+async fn receiver_clock_caches_only_a_successful_server_observation() {
+    use std::time::Duration;
+    use tokio::time::{sleep, Instant};
+
+    let mut cache = None;
+    let unavailable = resolve_receiver_server_clock(&mut cache, async { Err("offline") }).await;
+    assert_eq!(unavailable, Err("offline"));
+    assert_eq!(cache, None);
+
+    let before = Instant::now();
+    let sampled = resolve_receiver_server_clock(&mut cache, async {
+        sleep(Duration::from_millis(9)).await;
+        Ok::<_, &str>(417)
+    })
+    .await
+    .unwrap();
+    assert_eq!(sampled, (417, before));
+    assert_eq!(cache, Some(sampled));
+    assert!(Instant::now().duration_since(before) >= Duration::from_millis(9));
+    let cached = resolve_receiver_server_clock::<&str>(&mut cache, async {
+        panic!("cached receiver clock polled the Store again")
+    })
+    .await;
+    assert_eq!(cached, Ok(sampled));
+    assert_eq!(cache, Some(sampled));
+}
 
 fn lease(origin: Option<u64>, expiry: i64) -> ActiveOpLease {
     serde_json::from_value(serde_json::json!({

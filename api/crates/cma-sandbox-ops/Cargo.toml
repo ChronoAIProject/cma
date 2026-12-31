@@ -275,6 +275,7 @@ items = [
     "receiver_incarnation::VerifiedReviveCustody::now_ms",
     "receiver_incarnation::bind_verified_receiver",
     "receiver_incarnation::verify_bound_revive_custody",
+    "receiver_incarnation::resolve_receiver_server_clock",
     "receiver_incarnation_rules",
     "receiver_incarnation_rules::receiver_watermark_plan",
     "receiver_incarnation_rules::receiver_watermark_failure",

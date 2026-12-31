@@ -4,6 +4,7 @@ use cma_operation_runner::receiver::{
     cached_receiver_has_headroom, cached_receiver_matches, receiver_placement_renewal,
     receiver_window_live, CachedReceiver, ReceiverIdentity, ReceiverPlacementRenewal,
 };
+use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
@@ -17,18 +18,16 @@ use layer2_core::sandbox::store::SandboxStoreError;
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
+// formal: core — Supply the original Sandbox phase's server clock. | resolve_receiver_server_clock
 pub(super) async fn resolve_server_clock(
     store: &MongoSandboxStore,
     status: &'static str,
     clock: &mut Option<(i64, Instant)>,
 ) -> Result<(i64, Instant), SandboxStoreError> {
-    if let Some(sampled) = *clock {
-        return Ok(sampled);
-    }
-    let sampled_at = Instant::now();
-    let now_ms = store.sandbox_phases(status).server_time_ms().await?;
-    *clock = Some((now_ms, sampled_at));
-    Ok((now_ms, sampled_at))
+    resolve_receiver_server_clock(clock, async {
+        store.sandbox_phases(status).server_time_ms().await
+    })
+    .await
 }
 
 impl ReceiverScope {
