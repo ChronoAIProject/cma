@@ -81,15 +81,59 @@ fn receipt_transition_boundaries() {
     assert!(!debit_applied(0));
     assert!(debit_applied(1));
     assert!(!debit_applied(2));
-    assert_eq!(recovery_error(true, None), TicketAction::ReturnError);
-    assert_eq!(recovery_error(false, None), TicketAction::Observe);
-    assert_eq!(recovery_error(false, Some(true)), TicketAction::Absorb);
-    assert_eq!(recovery_error(true, Some(true)), TicketAction::ReturnError);
-    assert_eq!(
-        recovery_error(false, Some(false)),
-        TicketAction::ReturnError
-    );
-    assert_eq!(publish_commit(Some(17), true), Some(17));
-    assert_eq!(publish_commit(Some(17), false), None);
-    assert_eq!(publish_commit(None::<u8>, true), None);
+    let sample = FenceView {
+        store_id: "",
+        generation: 1,
+        workspace_id: "",
+        slot_id: "",
+        operation: "",
+        fenced_at: 1,
+        originating_fence: 1,
+        sandbox_barrier: 1,
+        workspace_barrier: 1,
+        admission_rank: 1,
+    };
+    let changed = FenceView {
+        admission_rank: 2,
+        ..sample
+    };
+    assert!(same_fence(sample, sample));
+    assert!(!same_fence(sample, changed));
+
+    let sample = RecordView {
+        version: 1,
+        sandbox_id: "",
+        runtime_generation: None,
+        operation_id: "",
+        request_sha256: "",
+        payload_sha256: "",
+        status: 1,
+        failure: None,
+    };
+    let changed = RecordView {
+        status: 2,
+        ..sample
+    };
+    assert!(same_record(sample, sample));
+    assert!(!same_record(sample, changed));
+    let failed = RecordView {
+        status: 3,
+        failure: Some(("denied", "first", false)),
+        ..sample
+    };
+    assert!(same_record(failed, failed));
+    assert!(!same_record(
+        failed,
+        RecordView {
+            failure: Some(("denied", "second", false)),
+            ..failed
+        }
+    ));
+    assert!(!same_record(
+        failed,
+        RecordView {
+            failure: Some(("denied", "first", true)),
+            ..failed
+        }
+    ));
 }

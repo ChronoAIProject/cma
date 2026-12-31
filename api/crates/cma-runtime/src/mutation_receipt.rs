@@ -181,34 +181,6 @@ pub fn debit_applied(rows: usize) -> bool {
     rows == 1
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TicketAction {
-    Observe,
-    ReturnError,
-    Absorb,
-}
-
-/// Only read the commit flag on a nonretryable error. Only a positive acknowledgement can absorb that error.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_error_rule(retryable, observed, result)))]
-pub fn recovery_error(retryable: bool, observed: Option<bool>) -> TicketAction {
-    match (retryable, observed) {
-        (true, _) | (false, Some(false)) => TicketAction::ReturnError,
-        (false, None) => TicketAction::Observe,
-        (false, Some(true)) => TicketAction::Absorb,
-    }
-}
-
-/// Publish the ticket acknowledgement only after successful storage.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publish_commit_rule(tracking, success, result)))]
-pub fn publish_commit<T>(tracking: Option<T>, success: bool) -> Option<T> {
-    if success {
-        tracking
-    } else {
-        None
-    }
-}
-
 /// A decoded operation must belong to the indexed ID and generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_operation_key_rule(stored_id, requested_id, stored_scope, requested_scope, result)))]
 pub fn indexed_operation_key(
@@ -218,4 +190,62 @@ pub fn indexed_operation_key(
     requested_scope: u64,
 ) -> bool {
     stored_id == requested_id && stored_scope == requested_scope
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FenceView<'a> {
+    pub store_id: &'a str,
+    pub generation: u64,
+    pub workspace_id: &'a str,
+    pub slot_id: &'a str,
+    pub operation: &'a str,
+    pub fenced_at: u64,
+    pub originating_fence: u64,
+    pub sandbox_barrier: i64,
+    pub workspace_barrier: i64,
+    pub admission_rank: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_fence_rule(a, b, result)))]
+pub fn same_fence(a: FenceView<'_>, b: FenceView<'_>) -> bool {
+    a.store_id == b.store_id
+        && a.generation == b.generation
+        && a.workspace_id == b.workspace_id
+        && a.slot_id == b.slot_id
+        && a.operation == b.operation
+        && a.fenced_at == b.fenced_at
+        && a.originating_fence == b.originating_fence
+        && a.sandbox_barrier == b.sandbox_barrier
+        && a.workspace_barrier == b.workspace_barrier
+        && a.admission_rank == b.admission_rank
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecordView<'a> {
+    pub version: u32,
+    pub sandbox_id: &'a str,
+    pub runtime_generation: Option<u64>,
+    pub operation_id: &'a str,
+    pub request_sha256: &'a str,
+    pub payload_sha256: &'a str,
+    pub status: i64,
+    pub failure: Option<(&'a str, &'a str, bool)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_record_rule(a, b, result)))]
+pub fn same_record(a: RecordView<'_>, b: RecordView<'_>) -> bool {
+    a.version == b.version
+        && a.sandbox_id == b.sandbox_id
+        && a.runtime_generation == b.runtime_generation
+        && a.operation_id == b.operation_id
+        && a.request_sha256 == b.request_sha256
+        && a.payload_sha256 == b.payload_sha256
+        && a.status == b.status
+        && match (a.failure, b.failure) {
+            (None, None) => true,
+            (Some((c, d, r)), Some((x, y, s))) => c == x && d == y && r == s,
+            _ => false,
+        }
 }

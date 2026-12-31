@@ -1,7 +1,6 @@
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal::{self as v1, Record};
 use crate::mutation_ledger::Ledger;
-use cma_runtime::mutation_receipt::{publish_commit, recovery_error, TicketAction};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -19,17 +18,10 @@ pub(crate) struct Ticket {
 pub(crate) struct TerminalCommit(Arc<AtomicBool>);
 
 impl TerminalCommit {
-    // formal: core — Observe only this ticket by acquire load and preserve the exact unacknowledged or retryable error. | mutation_receipt::recovery_error
     pub(crate) fn absorb<T>(self, result: Result<T>) -> Result<()> {
         match result {
             Ok(_) => Ok(()),
-            Err(error)
-                if recovery_error(error.retryable, None) == TicketAction::Observe
-                    && recovery_error(error.retryable, Some(self.0.load(Ordering::Acquire)))
-                        == TicketAction::Absorb =>
-            {
-                Ok(())
-            }
+            Err(error) if !error.retryable && self.0.load(Ordering::Acquire) => Ok(()),
             Err(error) => Err(error),
         }
     }
@@ -77,10 +69,11 @@ impl Ticket {
     }
 }
 
-// formal: core — Publish success to the bound atomic flag by release store and return the original result. | mutation_receipt::publish_commit
 fn confirm<T>(terminal: Option<Arc<AtomicBool>>, result: Result<T>) -> Result<T> {
-    if let Some(flag) = publish_commit(terminal, result.is_ok()) {
-        flag.store(true, Ordering::Release);
+    if result.is_ok() {
+        if let Some(terminal) = terminal {
+            terminal.store(true, Ordering::Release);
+        }
     }
     result
 }

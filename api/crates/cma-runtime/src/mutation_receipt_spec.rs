@@ -82,18 +82,35 @@ pub open spec fn debit_applied_rule(rows: usize, result: bool) -> bool {
     result <==> 0 < rows < 2
 }
 
-pub open spec fn recovery_error_rule(retryable: bool, observed: Option<bool>, result: TicketAction) -> bool {
-    &&& (result is Observe <==> !retryable && observed is None)
-    &&& (result is Absorb <==> !retryable && observed == Some(true))
-    &&& (result is ReturnError <==> retryable || observed == Some(false))
-}
-
-pub open spec fn publish_commit_rule<T>(tracking: Option<T>, success: bool, result: Option<T>) -> bool {
-    result == if success { tracking } else { None }
-}
-
 pub open spec fn indexed_operation_key_rule(stored_id: &str, requested_id: &str, stored_scope: u64, requested_scope: u64, result: bool) -> bool {
     result <==> (stored_id@ == requested_id@ && stored_scope == requested_scope)
+}
+
+pub open spec fn same_fence_rule(a: FenceView<'_>, b: FenceView<'_>, result: bool) -> bool {
+    result <==> (a.store_id@ == b.store_id@
+        && a.generation == b.generation
+        && a.workspace_id@ == b.workspace_id@
+        && a.slot_id@ == b.slot_id@
+        && a.operation@ == b.operation@
+        && a.fenced_at == b.fenced_at
+        && a.originating_fence == b.originating_fence
+        && a.sandbox_barrier == b.sandbox_barrier
+        && a.workspace_barrier == b.workspace_barrier
+        && a.admission_rank == b.admission_rank)
+}
+
+pub open spec fn same_record_rule(a: RecordView<'_>, b: RecordView<'_>, result: bool) -> bool {
+    result <==> (a.version == b.version
+        && a.sandbox_id@ == b.sandbox_id@
+        && a.runtime_generation == b.runtime_generation
+        && a.operation_id@ == b.operation_id@
+        && a.request_sha256@ == b.request_sha256@
+        && a.payload_sha256@ == b.payload_sha256@
+        && a.status == b.status
+        && match (a.failure, b.failure) {
+            (Some(x), Some(y)) => (x.0@, x.1@, x.2) == (y.0@, y.1@, y.2),
+            _ => a.failure is None && b.failure is None,
+        })
 }
 
 }

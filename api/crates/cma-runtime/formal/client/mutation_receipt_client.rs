@@ -102,23 +102,6 @@ pub fn check_debit_applied(rows: usize) {
     assert(!empty && one && !many && (result ==> rows == 1)); // checks debit_applied_rule with mutation_receipt_client::check_debit_applied in mutation_receipt::receipt_transition_boundaries
 }
 
-pub fn check_recovery_error(retryable: bool, observed: Option<bool>) {
-    let result = recovery_error(retryable, observed);
-    let read = recovery_error(false, None);
-    let retry = recovery_error(true, Some(true));
-    let settled = recovery_error(false, Some(true));
-    let lost = recovery_error(false, Some(false));
-    assert(read is Observe && retry is ReturnError && settled is Absorb && lost is ReturnError && (result is Absorb ==> !retryable && observed == Some(true))); // checks recovery_error_rule with mutation_receipt_client::check_recovery_error in mutation_receipt::receipt_transition_boundaries
-}
-
-pub fn check_publish_commit(tracking: Option<u64>, success: bool) {
-    let result = publish_commit(tracking, success);
-    let saved = publish_commit(Some(9u64), true);
-    let failed = publish_commit(Some(9u64), false);
-    let ignored = publish_commit(None::<u64>, true);
-    assert(saved == Some(9u64) && failed is None && ignored is None && (result is Some ==> success && result == tracking)); // checks publish_commit_rule with mutation_receipt_client::check_publish_commit in mutation_receipt::receipt_transition_boundaries
-}
-
 pub fn check_indexed_operation_key(stored_id: &str, requested_id: &str, stored_scope: u64, requested_scope: u64) {
     let result = indexed_operation_key(stored_id, requested_id, stored_scope, requested_scope);
     let binding = 1u64;
@@ -127,6 +110,24 @@ pub fn check_indexed_operation_key(stored_id: &str, requested_id: &str, stored_s
     let foreign = indexed_operation_key("a", "a", binding, other);
     proof { reveal_strlit("a"); }
     assert(same && !foreign && (result ==> stored_id@ == requested_id@ && stored_scope == requested_scope)); // checks indexed_operation_key_rule with mutation_receipt_client::check_indexed_operation_key in mutation_receipt::receipt_transition_boundaries
+}
+
+pub fn check_same_fence(a: FenceView<'_>, b: FenceView<'_>) {
+    let sample = FenceView { store_id: "", generation: 1, workspace_id: "", slot_id: "", operation: "", fenced_at: 1, originating_fence: 1, sandbox_barrier: 1, workspace_barrier: 1, admission_rank: 1 };
+    let changed = FenceView { admission_rank: 2, ..sample };
+    let exact = same_fence(sample, sample);
+    let different = same_fence(sample, changed);
+    let result = same_fence(a, b);
+    assert(exact && !different && (result ==> a.admission_rank == b.admission_rank)); // checks same_fence_rule with mutation_receipt_client::check_same_fence in mutation_receipt::receipt_transition_boundaries
+}
+
+pub fn check_same_record(a: RecordView<'_>, b: RecordView<'_>) {
+    let sample = RecordView { version: 1, sandbox_id: "", runtime_generation: None, operation_id: "", request_sha256: "", payload_sha256: "", status: 1, failure: None };
+    let changed = RecordView { status: 2, ..sample };
+    let exact = same_record(sample, sample);
+    let different = same_record(sample, changed);
+    let result = same_record(a, b);
+    assert(exact && !different && (result ==> a.status == b.status)); // checks same_record_rule with mutation_receipt_client::check_same_record in mutation_receipt::receipt_transition_boundaries
 }
 
 }
