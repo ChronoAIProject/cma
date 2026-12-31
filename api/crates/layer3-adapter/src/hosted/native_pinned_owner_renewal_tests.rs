@@ -33,7 +33,7 @@ async fn timed_exchange(
     let started = tokio::time::Instant::now();
     let challenge = fixture
         .transport
-        .challenge_sandbox_owner(&handle(), owner)
+        .challenge_sandbox_owner(&handle(), owner, false)
         .await?;
     let challenged = tokio::time::Instant::now();
     crate::hosted::bind_prepared_revive_placement(|| true);
@@ -141,7 +141,7 @@ async fn renewal_rejects_replacement_after_confirmation() {
         async {
             let challenge = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &owner)
+                .challenge_sandbox_owner(&runtime, &owner, false)
                 .await?;
             fixture
                 .state
@@ -248,7 +248,7 @@ async fn renewal_only_confirms_the_issued_nonce_once() {
         async {
             let issued = fixture
                 .transport
-                .challenge_sandbox_owner(&handle, &owner)
+                .challenge_sandbox_owner(&handle, &owner, false)
                 .await?;
             let wrong = SandboxOwnerConfirmation {
                 owner: owner.clone(),
@@ -309,7 +309,7 @@ async fn renewal_never_reconnects_after_its_challenge() {
         async {
             let challenge = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &owner)
+                .challenge_sandbox_owner(&runtime, &owner, false)
                 .await?;
             fixture.state.stop_forwarders.notify_waiters();
             fixture.drained().await;
@@ -579,7 +579,7 @@ async fn prepared_revive_checks_pod_after_nonce_and_preconfirm_custody() {
             let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
             let nonce = fixture
                 .transport
-                .challenge_sandbox_owner(&runtime, &admitted)
+                .challenge_sandbox_owner(&runtime, &admitted, false)
                 .await?
                 .nonce;
             assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), reads);
