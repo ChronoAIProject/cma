@@ -1233,3 +1233,5 @@ mod snapshot_batched_children;
 mod snapshot_sandbox_read;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
+#[path = "boundary/snapshot_batch_page.rs"]
+mod snapshot_batch_page;

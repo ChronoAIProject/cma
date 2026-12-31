@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules_spec.rs
++++ b/src/snapshot_batch_page/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn page_envelope_rule(tag: &str, result: PageEnvelope) -> bool {
+-    &&& (result is Sandbox <==> tag@ == "sandbox"@)
++    &&& (result is Sandbox ==> tag@ == "sandbox"@)
+     &&& (result matches PageEnvelope::Child(child) ==>

@@ -1563,3 +1563,33 @@ items = [
     "work_claim_authority::rules::AcquisitionDeadline::Due",
     "work_claim_authority::rules::AcquisitionDeadline::Future",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded owner Sandbox pages with their exact projected hierarchy in a caller snapshot."
+items = [
+    "snapshot_batch_page",
+    "snapshot_batch_page::BatchPageCollections",
+    "snapshot_batch_page::BatchPageCollections::sandboxes",
+    "snapshot_batch_page::BatchPageCollections::workspaces",
+    "snapshot_batch_page::BatchPageCollections::worktrees",
+    "snapshot_batch_page::BatchPageCollections::agents",
+    "snapshot_batch_page::SummaryReaders",
+    "snapshot_batch_page::SummaryReaders::read_summary",
+    "snapshot_batch_page::SummaryReaders::validate_policy",
+    "snapshot_batch_page::SummaryReaders::require_workspace_schema",
+    "snapshot_batch_page::read",
+    "snapshot_batch_page::list_owner_details_once",
+    "snapshot_batch_page::rules",
+    "snapshot_batch_page::rules::PageEnvelope",
+    "snapshot_batch_page::rules::PageEnvelope::Sandbox",
+    "snapshot_batch_page::rules::PageEnvelope::Child",
+    "snapshot_batch_page::rules::InventoryPageWindow",
+    "snapshot_batch_page::rules::InventoryPageWindow::query_limit",
+    "snapshot_batch_page::rules::InventoryPageWindow::cursor_batch",
+    "snapshot_batch_page::rules::page_envelope",
+    "snapshot_batch_page::rules::union_batch_size",
+    "snapshot_batch_page::rules::inventory_window",
+    "snapshot_batch_page::rules::inventory_has_next",
+    "snapshot_batch_page::rules::uses_bson_size_fallback",
+]

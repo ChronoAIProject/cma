@@ -17,10 +17,18 @@ use mongodb::{
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxHierarchyRecord};
 
 use crate::{
-    sandbox_storage::{i64_field_matches, require_version, signed, string_field_matches},
+    rules::retained_text,
+    sandbox_storage::require_version,
     sandbox_summary_projection,
-    snapshot_agent_projection::{AgentReader as _, Projected},
+    snapshot_agent_projection::{rules::projection_revision_matches, AgentReader as _, Projected},
+    snapshot_batched_children::rules::ChildEnvelope,
     worktrees::read_worktree,
+};
+
+pub mod rules;
+use rules::{
+    inventory_has_next, inventory_window, page_envelope, union_batch_size, uses_bson_size_fallback,
+    PageEnvelope,
 };
 
 pub struct BatchPageCollections<'a> {
@@ -42,6 +50,7 @@ pub struct SummaryReaders {
 // Leave more than the fixed envelope overhead under Mongo's per-document limit.
 const ENVELOPE_SAFE_BYTES: i32 = 16 * 1024 * 1024 - 256;
 
+// formal: core — Read the requested Sandbox page in one caller snapshot. | MongoDB cursor and legacy aggregate decoders | Preserve the sole oversized-child compatibility result and its same-session fallback. | rules::page_envelope, rules::union_batch_size
 pub async fn read<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -81,6 +90,7 @@ where
     .await
 }
 
+// formal: no decision — Render the original literal envelope and size threshold.
 fn tag_stage(kind: &str) -> Document {
     doc! {
         "$replaceWith": {
@@ -93,6 +103,7 @@ fn tag_stage(kind: &str) -> Document {
     }
 }
 
+// formal: core — Classify and decode the joined page at the existing bounds. | BSON envelopes and MongoDB session | Keep child parent-membership and exact decoder errors, and the sole oversized envelope fallback. | rules::page_envelope, rules::union_batch_size
 async fn read_union<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -130,7 +141,7 @@ where
     let mut cursor = collections
         .sandboxes
         .aggregate(pipeline)
-        .batch_size((unique_ids.len() * 16 + 64) as u32)
+        .batch_size(union_batch_size(unique_ids.len()).ok_or(SandboxStoreError::InvalidPage)?)
         .max_time(duration)
         .session(&mut *session)
         .await?;
@@ -140,21 +151,21 @@ where
     let mut raw_agents = Vec::new();
     while cursor.advance(&mut *session).await? {
         let mut row = cursor.deserialize_current()?;
-        let kind = row.get_str("kind").map_err(|_| corrupt_row())?.to_owned();
-        if kind == "oversized" {
+        let kind = page_envelope(row.get_str("kind").map_err(|_| corrupt_row())?);
+        if kind == PageEnvelope::Child(ChildEnvelope::Oversized) {
             return Ok(None);
         }
         let Some(Bson::Document(value)) = row.remove("value") else {
             return Err(corrupt_row().into());
         };
-        match kind.as_str() {
-            "sandbox" => {
+        match kind {
+            PageEnvelope::Sandbox => {
                 let sandbox = read_sandbox(&value)?;
                 sandboxes.insert(sandbox.id.clone(), sandbox);
             }
-            "workspace" => raw_workspaces.push(value),
-            "worktree" => raw_worktrees.push(value),
-            "agent" => raw_agents.push(value),
+            PageEnvelope::Child(ChildEnvelope::Workspace) => raw_workspaces.push(value),
+            PageEnvelope::Child(ChildEnvelope::Worktree) => raw_worktrees.push(value),
+            PageEnvelope::Child(ChildEnvelope::Agent) => raw_agents.push(value),
             _ => return Err(corrupt_row().into()),
         }
     }
@@ -211,6 +222,7 @@ where
     )))
 }
 
+// formal: core — Read each child collection on the caller session for a joined fallback. | MongoDB cursor and aggregate decoders | Use only parents read in this snapshot and keep the original order of collections and requested results. | assemble_results
 async fn read_separate<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -289,6 +301,7 @@ where
     ))
 }
 
+// formal: no decision — Assemble decoded records in request order using the original parent map and per-collection identifier sort.
 fn assemble_results(
     ids: &[SandboxId],
     sandboxes: HashMap<SandboxId, Sandbox>,
@@ -324,6 +337,7 @@ fn assemble_results(
 /// projections in one snapshot aggregate. Returns `Ok(None)` only when a joined
 /// row exceeds Mongo's 16 MiB BSON ceiling so the caller can fall back to the
 /// unjoined root + `$unionWith` detail path.
+// formal: core — Resolve bounded owner summary pages with the original continuation. | MongoDB cursor, BSON and policy decoder | Strictly preserve errors and the selected command-size fallback. | rules::inventory_window, rules::inventory_has_next, rules::uses_bson_size_fallback
 pub async fn list_owner_details_once<E>(
     collections: &BatchPageCollections<'_>,
     page: &PageRequest,
@@ -335,9 +349,8 @@ pub async fn list_owner_details_once<E>(
 where
     E: From<mongodb::error::Error> + From<SandboxStoreError>,
 {
-    if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
-        return Err(SandboxStoreError::InvalidPage.into());
-    }
+    let window =
+        inventory_window(page.limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
     let filter = owner_filter();
     let mut agent_lookup = doc! {
         "from": collections.agents.name(),
@@ -359,7 +372,7 @@ where
             "as": "inventory_policy",
         } },
         doc! { "$match": { "inventory_policy.owner_kind": { "$ne": "organization" } } },
-        doc! { "$limit": i64::from(page.limit) + 1 },
+        doc! { "$limit": window.query_limit },
         sandbox_summary_projection::root_projection_stage(),
         doc! { "$lookup": {
             "from": collections.workspaces.name(),
@@ -380,7 +393,7 @@ where
     let cursor = collections
         .sandboxes
         .aggregate(pipeline)
-        .batch_size(u32::from(page.limit) + 2)
+        .batch_size(window.cursor_batch)
         .max_time(Duration::from_secs(10))
         .session(&mut *session)
         .await;
@@ -412,7 +425,7 @@ where
             agents,
         });
     }
-    let has_more = items.len() > usize::from(page.limit);
+    let has_more = inventory_has_next(items.len(), page.limit);
     if has_more {
         items.pop();
     }
@@ -427,6 +440,7 @@ where
     Ok(Some(Page { items, next }))
 }
 
+// formal: no decision — Return the literal Workspace lineage projection.
 fn workspace_lineage_projection() -> Document {
     doc! {
         "_id": 1, "document_schema_version": 1,
@@ -435,6 +449,7 @@ fn workspace_lineage_projection() -> Document {
     }
 }
 
+// formal: no decision — Return the literal Worktree lineage projection.
 fn worktree_lineage_projection() -> Document {
     doc! {
         "_id": 1, "document_schema_version": 1,
@@ -444,6 +459,7 @@ fn worktree_lineage_projection() -> Document {
     }
 }
 
+// formal: core — Match the indexed Workspace identity to the decoded lineage. | BSON and Work Schema | Check exact strings and signed revision. | retained_text, projection_revision_matches
 fn read_workspace_lineage(
     document: &Document,
     require_workspace_schema: fn(&Document) -> Result<(), String>,
@@ -452,34 +468,46 @@ fn read_workspace_lineage(
     let record = document.get_document("record").map_err(|_| corrupt_row())?;
     let workspace: SandboxWorkspaceLineage =
         mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
-    let revision = signed(workspace.revision, "workspace revision").map_err(|_| corrupt_row())?;
-    if !string_field_matches(document, "_id", workspace.id.as_str())
-        || !string_field_matches(document, "sandbox_id", workspace.sandbox_id.as_str())
-        || !string_field_matches(document, "owner", workspace.owner.as_str())
-        || !i64_field_matches(document, "revision", revision)
+    if retained_text(document.get_str("_id").ok(), workspace.id.as_str()).is_err()
+        || retained_text(
+            document.get_str("sandbox_id").ok(),
+            workspace.sandbox_id.as_str(),
+        )
+        .is_err()
+        || retained_text(document.get_str("owner").ok(), workspace.owner.as_str()).is_err()
+        || !projection_revision_matches(workspace.revision, document.get_i64("revision").ok())
     {
         return Err(corrupt_row());
     }
     Ok(workspace)
 }
 
+// formal: core — Match the indexed Worktree lineage to the decoded record. | BSON and version reader | Check exact strings and signed revision. | retained_text, projection_revision_matches
 fn read_worktree_lineage(document: &Document) -> Result<SandboxWorktreeLineage, SandboxStoreError> {
     require_version(document).map_err(SandboxStoreError::Corrupt)?;
     let record = document.get_document("record").map_err(|_| corrupt_row())?;
     let worktree: SandboxWorktreeLineage =
         mongodb::bson::deserialize_from_document(record.clone()).map_err(|_| corrupt_row())?;
-    let revision = signed(worktree.revision, "worktree revision").map_err(|_| corrupt_row())?;
-    if !string_field_matches(document, "_id", worktree.id.as_str())
-        || !string_field_matches(document, "workspace_id", worktree.workspace_id.as_str())
-        || !string_field_matches(document, "sandbox_id", worktree.sandbox_id.as_str())
-        || !string_field_matches(document, "owner", worktree.owner.as_str())
-        || !i64_field_matches(document, "revision", revision)
+    if retained_text(document.get_str("_id").ok(), worktree.id.as_str()).is_err()
+        || retained_text(
+            document.get_str("workspace_id").ok(),
+            worktree.workspace_id.as_str(),
+        )
+        .is_err()
+        || retained_text(
+            document.get_str("sandbox_id").ok(),
+            worktree.sandbox_id.as_str(),
+        )
+        .is_err()
+        || retained_text(document.get_str("owner").ok(), worktree.owner.as_str()).is_err()
+        || !projection_revision_matches(worktree.revision, document.get_i64("revision").ok())
     {
         return Err(corrupt_row());
     }
     Ok(worktree)
 }
 
+// formal: no decision — Convert the original BSON array and invoke the caller decoder on each document.
 fn decode_docs<T>(
     row: &mut Document,
     field: &str,
@@ -497,13 +525,16 @@ fn decode_docs<T>(
         .collect()
 }
 
+// formal: core — Fall back only on the existing MongoDB command codes. | MongoDB driver error | Pass the code from a command reply to the original case table. | rules::uses_bson_size_fallback
 fn is_bson_size_limit(error: &mongodb::error::Error) -> bool {
-    matches!(
-        error.kind.as_ref(),
-        ErrorKind::Command(command) if matches!(command.code, 4568 | 10334 | 17419)
-    )
+    let command_code = match error.kind.as_ref() {
+        ErrorKind::Command(command) => Some(command.code),
+        _ => None,
+    };
+    uses_bson_size_fallback(command_code)
 }
 
+// formal: no decision — Render the existing batched row corruption.
 fn corrupt_row() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid batched Sandbox hierarchy row".into())
 }
