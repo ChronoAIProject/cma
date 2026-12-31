@@ -817,10 +817,8 @@ pub fn check_turn_custody_rule(
 pub fn check_first_dispatch_rule(observed: DispatchObservation<'_>, current: DispatchObservation<'_>) {
     let ghost observed_absent = observed.message.is_none();
     let ghost current_absent = current.message.is_none();
-    let ghost unissued = match current.message {
-        Some((_, identity)) => identity.dispatch_generation == 0,
-        None => false,
-    };
+    let ghost unissued = current.message.is_some()
+        && current.message.unwrap().1.dispatch_generation == 0;
     let disposition = first_dispatch(observed, current);
     assert((disposition matches FirstDispatch::ValidateNew { eligible: true }) ==> unissued); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
     assert((disposition is ValidateNew) <==> (observed_absent && !current_absent));
