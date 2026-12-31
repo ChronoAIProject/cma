@@ -1,6 +1,6 @@
 use cma_core_store::legacy_reuse_lifecycle::{
     reuse_filter,
-    rules::{requires_pending_check, Phase},
+    rules::{phase_from_status, requires_pending_check, Phase},
 };
 use mongodb::bson::doc;
 
@@ -26,4 +26,23 @@ fn reuse_filter_preserves_sandbox_and_unfinished_phase() {
             "channel_reuse.phase": {"$ne": "ready"},
         }
     );
+}
+
+#[test]
+fn original_sandbox_statuses_keep_their_reuse_phase() {
+    use cma_sandbox_domain::status::SandboxStatus;
+    for (status, expected) in [
+        (SandboxStatus::Provisioning, Phase::Other),
+        (SandboxStatus::Active, Phase::Active),
+        (SandboxStatus::Pausing, Phase::Pausing),
+        (SandboxStatus::Paused, Phase::Other),
+        (SandboxStatus::Reviving, Phase::Other),
+        (SandboxStatus::Rotating, Phase::Rotating),
+        (SandboxStatus::Retiring, Phase::Other),
+        (SandboxStatus::Failed, Phase::Other),
+        (SandboxStatus::Retired, Phase::Other),
+    ] {
+        assert_eq!(phase_from_status(status), expected);
+        assert_eq!(Phase::from(status), expected);
+    }
 }

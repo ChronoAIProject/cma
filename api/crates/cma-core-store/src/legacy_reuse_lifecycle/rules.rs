@@ -1,3 +1,5 @@
+use cma_sandbox_domain::status::SandboxStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -36,5 +38,16 @@ pub fn pending_filter(sandbox_id: &str) -> PendingFilter<'_> {
         sandbox_id,
         requires_reuse_marker: true,
         excluded_phase: "ready",
+    }
+}
+
+// Rule — Project the complete canonical Sandbox status to the retained reuse phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures legacy_reuse_phase_rule(status, phase)))]
+pub fn phase_from_status(status: SandboxStatus) -> Phase {
+    match status {
+        SandboxStatus::Active => Phase::Active,
+        SandboxStatus::Pausing => Phase::Pausing,
+        SandboxStatus::Rotating => Phase::Rotating,
+        _ => Phase::Other,
     }
 }
