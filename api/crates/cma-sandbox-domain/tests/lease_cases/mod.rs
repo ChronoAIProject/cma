@@ -278,6 +278,36 @@ fn renewal_equivalence_compares_every_field_except_a_longer_expiry() {
 }
 
 #[test]
+fn only_the_executing_operation_itself_begins_its_rollback() {
+    let mut executing = retained();
+    executing["phase"] = json!("executing");
+    let stored: ActiveOpLease = from_value(executing.clone()).unwrap();
+    let mut started = executing;
+    started["phase"] = json!("fencing_rollback");
+    let rollback: ActiveOpLease = from_value(started.clone()).unwrap();
+    assert!(rollback.begins_rollback(&stored));
+    // The same phase twice and the way back are no start.
+    assert!(!stored.begins_rollback(&stored));
+    assert!(!rollback.begins_rollback(&rollback));
+    assert!(!stored.begins_rollback(&rollback));
+    for (field, other) in [
+        ("op_id", json!(" operation ")),
+        ("op_kind", json!("remove_workspace")),
+        ("op_fence", json!(8)),
+        ("admitted_fence", json!(null)),
+        ("admitted_fence", json!(4)),
+        ("owner_member", json!(" member ")),
+        ("lease_until_ms", json!(10_001)),
+        ("deadline_at_ms", json!(8_001)),
+    ] {
+        let mut changed = started.clone();
+        changed[field] = other;
+        let foreign: ActiveOpLease = from_value(changed).unwrap();
+        assert!(!foreign.begins_rollback(&stored), "{field}");
+    }
+}
+
+#[test]
 fn lease_codec_keeps_required_fields_and_optional_origin() {
     let original = retained();
     let lease: ActiveOpLease = from_value(original.clone()).unwrap();

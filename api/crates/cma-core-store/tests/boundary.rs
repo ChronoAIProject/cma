@@ -2,6 +2,8 @@
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
+#[path = "boundary/lifecycle_rollback.rs"]
+mod lifecycle_rollback;
 
 use cma_core_store::{
     admission_retry::AdmissionRetries,

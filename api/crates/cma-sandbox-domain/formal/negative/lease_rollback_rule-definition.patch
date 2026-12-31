@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -94,3 +94,3 @@
+     let new = lease_facts(started);
+-    result == (old.7 is Executing && new.7 is FencingRollback && new.0 == old.0 && new.1 == old.1 && new.2 == old.2
++    result == (new.7 is FencingRollback && new.0 == old.0 && new.1 == old.1 && new.2 == old.2
+         && new.3 == old.3 && new.4 == old.4 && new.5 == old.5 && new.6 == old.6)

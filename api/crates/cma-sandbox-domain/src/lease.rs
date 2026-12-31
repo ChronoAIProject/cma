@@ -259,6 +259,22 @@ impl ActiveOpLease {
         )
     }
 
+    /// Whether this is `earlier` at the start of its rollback. A store that
+    /// keeps the operation beside its aggregate must write this change too.
+    // Rule — The executing operation enters its rollback with every other field unchanged, its expiry included.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_rollback_rule(earlier, self, result)))]
+    pub fn begins_rollback(&self, earlier: &Self) -> bool {
+        matches!(earlier.phase, OpExecPhase::Executing)
+            && matches!(self.phase, OpExecPhase::FencingRollback)
+            && self.op_id.as_str() == earlier.op_id.as_str()
+            && self.op_kind as u8 == earlier.op_kind as u8
+            && self.op_fence == earlier.op_fence
+            && self.admitted_fence == earlier.admitted_fence
+            && self.owner_member.as_str() == earlier.owner_member.as_str()
+            && self.lease_until_ms == earlier.lease_until_ms
+            && self.deadline_at_ms == earlier.deadline_at_ms
+    }
+
     /// Rule — Project the exact custody fields read by the claim planner.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(self, result)))]
     pub fn observe(&self) -> LeaseObservation<'_> {

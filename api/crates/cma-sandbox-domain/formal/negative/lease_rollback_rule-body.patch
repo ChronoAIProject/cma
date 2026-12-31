@@ -1,0 +1,8 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -266,4 +266,3 @@
+     pub fn begins_rollback(&self, earlier: &Self) -> bool {
+-        matches!(earlier.phase, OpExecPhase::Executing)
+-            && matches!(self.phase, OpExecPhase::FencingRollback)
++        matches!(self.phase, OpExecPhase::FencingRollback)
+             && self.op_id.as_str() == earlier.op_id.as_str()

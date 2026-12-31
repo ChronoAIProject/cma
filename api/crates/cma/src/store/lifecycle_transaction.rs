@@ -1,6 +1,6 @@
 //! Atomic Mongo publication for one sandbox lifecycle phase.
 
-use crate::sandbox::worker::fenced_timeout::OperationContext;
+use crate::sandbox::worker::fenced_timeout::{OperationContext, RollbackCause};
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filter;
@@ -16,6 +16,7 @@ use integrity_write::{
     advance_agent, classify_aggregate_write, classify_log_write, materialize_logs,
 };
 
+use cma_core_store::lifecycle_rollback::store_rollback_start;
 use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
 };
@@ -471,6 +472,11 @@ async fn advance_sandbox(
             .map_err(ApplyError::Domain)?;
         filter = doc! {"$and":[filter, claim]};
     }
+    let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
+    let cause = mongodb::bson::serialize_to_bson(&RollbackCause::EffectRefused)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let filter = store_rollback_start(current, next, cause, filter, &mut fields)
+        .map_err(ApplyError::Domain)?;
     let advanced = store
         .sandboxes
         .update_one(
@@ -478,9 +484,7 @@ async fn advance_sandbox(
                 crate::store::work_publication::sandbox(filter, current.id.as_str())
                     .map_err(ApplyError::Domain)?,
             ),
-            crate::store::work_lease_update::replacement(
-                sandbox_replacement_fields(next).map_err(ApplyError::Domain)?,
-            ),
+            crate::store::work_lease_update::replacement(fields),
         )
         .session(&mut *session)
         .await

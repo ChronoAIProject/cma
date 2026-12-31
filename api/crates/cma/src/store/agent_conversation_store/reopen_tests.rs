@@ -501,5 +501,16 @@ async fn prove_refusal_fences(
         store.get_sandbox(&parent.id).await.unwrap().unwrap(),
         parked
     );
+    // The worker resumes the rollback only from the stored phase and its cause.
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": parent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let operation = row.get_document("op_lease").unwrap();
+    assert_eq!(operation.get_str("phase").unwrap(), "fencing_rollback");
+    assert_eq!(operation.get_str("op_id").unwrap(), lease.op_id);
+    assert_eq!(row.get_str("op_rollback_cause").unwrap(), "effect_refused");
     assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), *agent);
 }

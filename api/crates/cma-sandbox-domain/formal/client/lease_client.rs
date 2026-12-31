@@ -173,6 +173,15 @@ pub fn check_lease_renews(earlier: &ActiveOpLease, current: &ActiveOpLease) {
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7));
 }
 
+pub fn check_lease_rollback(earlier: &ActiveOpLease, current: &ActiveOpLease) {
+    use cma_sandbox_domain::lease::lease_facts;
+    let result = current.begins_rollback(earlier);
+    let ghost old = lease_facts(earlier);
+    let ghost new = lease_facts(current);
+    assert(result == (old.7 is Executing && new.7 is FencingRollback && new.0 == old.0 && new.1 == old.1 && new.2 == old.2 // checks lease_rollback_rule with check_lease_rollback in lease_cases::only_the_executing_operation_itself_begins_its_rollback
+        && new.3 == old.3 && new.4 == old.4 && new.5 == old.5 && new.6 == old.6));
+}
+
 pub fn check_lease_origin(incumbent: &ActiveOpLease) {
     use cma_sandbox_domain::lease::lease_facts;
     let origin = incumbent.originating_fence();
