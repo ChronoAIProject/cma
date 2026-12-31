@@ -1,10 +1,11 @@
 //! Credit checks at the caller's durable admission and stop boundaries.
 
 use async_trait::async_trait;
-use layer2_core::{AgentId, SandboxId, SubjectId};
+use layer2_core::{SandboxId, SubjectId};
 use mongodb::{error::Result, ClientSession};
 
 pub use cma_sandbox_domain::owner_pause;
+pub use owner_pause::CreditStopAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreditStart {
@@ -50,17 +51,6 @@ pub struct CreditStopTarget {
     pub sandbox_created_at: String,
     pub runtime_generation: u64,
     pub action: CreditStopAction,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CreditStopAction {
-    Interrupt {
-        agent: AgentId,
-        agent_created_at: String,
-        agent_runtime_generation: u64,
-        turn: u64,
-    },
-    Pause,
 }
 
 /// The composition supplies the standing owner. A caller holds its own transaction.

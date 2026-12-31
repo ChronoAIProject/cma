@@ -1,6 +1,7 @@
 //! Credit decisions for owner Pause and retained Revive admission.
 
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
+use cma_types::AgentId;
 
 pub mod episode_receipts;
 pub mod interrupt_authority;
@@ -8,6 +9,19 @@ pub mod interrupt_reservation;
 pub mod pause_admission;
 pub mod source_terminal;
 pub mod stop_commit;
+
+/// The action authorized against the exact observed Sandbox runtime.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CreditStopAction {
+    Interrupt {
+        agent: AgentId,
+        agent_created_at: String,
+        agent_runtime_generation: u64,
+        turn: u64,
+    },
+    Pause,
+}
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn credit_pause_transaction_rule<P, R, E>(
+    staged: Result<CreditPauseStage<P, R>, CreditPauseFailure<E>>,
+    effect: CreditPauseTransaction<P, R, E>,
+) -> bool {
+    match staged {
+        Ok(CreditPauseStage::NoWrite(progress)) => effect == CreditPauseTransaction::AbortWithProgress(progress),
+        Ok(CreditPauseStage::Staged(receipt)) => effect == CreditPauseTransaction::Commit(receipt),
+        Err(CreditPauseFailure::Conflict) => effect is AbortAndWait,
+        Err(CreditPauseFailure::Driver { error, confirmed_retry }) =>
+            if confirmed_retry { effect is AbortAndWait } else { effect == CreditPauseTransaction::AbortAndPropagate(error) },
+        Err(CreditPauseFailure::Domain(error)) => effect == CreditPauseTransaction::AbortAndPropagate(error),
+    }
+}
+
 pub open spec fn credit_stop_commit_rule<E>(
     write: CreditStopWrite, commit: CreditStopCommit<E>, effect: CreditStopCommitEffect<E>,
 ) -> bool {

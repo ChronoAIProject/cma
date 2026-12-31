@@ -1,17 +1,24 @@
 //! Exact replay and fresh admission decisions for an owner Credit Pause.
 
-use crate::status::SandboxStatus;
-use super::{CreditPauseCoordinates, CreditPauseSnapshot};
+use super::{CreditPauseCoordinates, CreditPauseSnapshot, CreditStopAction};
+use crate::{lease::MajorOpKind, status::SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("pause_admission_spec.rs");
 
+// Rule — Only a Pause request can begin a credit Pause transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures credit_pause_action_rule(action, allowed)))]
+pub fn credit_pause_action_allowed(action: &CreditStopAction) -> bool {
+    matches!(action, CreditStopAction::Pause)
+}
+
 // Rule — Check the original Sandbox identity, birth and high-water generation before inspecting its retained Pause.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_pause_incarnation_rule(target, observed, accepted)))]
 pub fn credit_pause_incarnation_matches(
-    target: CreditPauseCoordinates<'_>, observed: CreditPauseSnapshot<'_>,
+    target: CreditPauseCoordinates<'_>,
+    observed: CreditPauseSnapshot<'_>,
 ) -> bool {
     observed.payer == target.payer
         && observed.sandbox == target.sandbox
@@ -21,13 +28,16 @@ pub fn credit_pause_incarnation_matches(
 }
 
 // Rule — An exact credit-owned Pause in progress or completed can replay its original operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(replay => ensures credit_pause_retained_replay_rule(status, credit_cause, operation, expected, replay)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(replay => ensures credit_pause_retained_replay_rule(status, cause, operation, expected, replay)))]
 pub fn credit_pause_retained_replay(
-    status: SandboxStatus, credit_cause: bool, operation: Option<&str>, expected: &str,
+    status: SandboxStatus,
+    cause: Option<&str>,
+    operation: Option<(MajorOpKind, &str)>,
+    expected: &str,
 ) -> bool {
     matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused)
-        && credit_cause
-        && matches!(operation, Some(id) if id == expected)
+        && matches!(cause, Some(value) if value == "credit_stop")
+        && matches!(operation, Some((MajorOpKind::PauseSandbox, id)) if id == expected)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

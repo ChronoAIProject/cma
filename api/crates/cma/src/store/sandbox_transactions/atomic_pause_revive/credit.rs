@@ -1,15 +1,16 @@
 use cma_core_store::credit_standing::owner_pause::pause_admission::{
-    credit_pause_fresh_route, credit_pause_incarnation_matches, credit_pause_owner_epoch,
-    credit_pause_retained_replay, CreditPauseFreshRoute,
+    credit_pause_action_allowed, credit_pause_fresh_route, credit_pause_incarnation_matches,
+    credit_pause_owner_epoch, credit_pause_retained_replay, CreditPauseFreshRoute,
 };
 use cma_core_store::credit_standing::owner_pause::stop_commit::{
-    credit_stop_commit_effect, CreditStopCommitEffect, CreditStopWrite,
+    credit_pause_transaction, credit_stop_commit_effect, CreditPauseFailure, CreditPauseStage,
+    CreditPauseTransaction, CreditStopCommitEffect, CreditStopWrite,
 };
 use cma_core_store::credit_standing::owner_pause::{
     credit_pause_agent_ready, credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort,
     CreditPauseCohortMember, CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
 };
-use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
+use cma_core_store::credit_standing::CreditStopTarget;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -41,13 +42,8 @@ pub(in crate::store) struct GuardedCreditPause<'a> {
     pub(super) settled: &'a [CreditInterruptReceipt],
 }
 
-enum CreditPauseStage {
-    NoWrite(CreditPauseProgress),
-    Staged(LifecycleCommandReceipt),
-}
-
 impl MongoSandboxStore {
-    // formal: blocked — Commit a credit-owned retained Pause and confirm its exact receipt on an uncertain commit. | MongoDB driver | Apply credit_stop_commit_effect and confirm the exact retained lifecycle receipt before notifying. | credit_pause_requires_current_standing_and_replays_exact_target
+    // formal: blocked — Commit a credit-owned retained Pause and confirm its exact receipt on an uncertain commit. | MongoDB driver | Apply credit_pause_action_allowed before opening a session and credit_pause_transaction before credit_stop_commit_effect. | credit_pause_requires_current_standing_and_replays_exact_target
     pub(crate) async fn admit_owner_credit_pause(
         &self,
         target: &CreditStopTarget,
@@ -56,7 +52,7 @@ impl MongoSandboxStore {
     ) -> Result<CreditPauseProgress, SandboxStoreError> {
         use CreditPauseProgress::{Admitted, PendingDrain, TargetChanged};
 
-        if target.action != CreditStopAction::Pause {
+        if !credit_pause_action_allowed(&target.action) {
             return Ok(TargetChanged);
         }
         let member = self.sandbox_admission_member(&target.sandbox)?;
@@ -79,22 +75,28 @@ impl MongoSandboxStore {
                     &member,
                 )
                 .await;
-            let receipt = match staged {
-                Ok(CreditPauseStage::NoWrite(progress)) => {
+            let staged = staged.map_err(|error| match error {
+                ApplyError::Domain(SandboxStoreError::Conflict) => CreditPauseFailure::Conflict,
+                ApplyError::Driver(error) => CreditPauseFailure::Driver {
+                    confirmed_retry: is_confirmed_body_retry(&error),
+                    error: ApplyError::Driver(error),
+                },
+                error @ ApplyError::Domain(_) => CreditPauseFailure::Domain(error),
+            });
+            let receipt = match credit_pause_transaction(staged) {
+                CreditPauseTransaction::AbortWithProgress(progress) => {
                     session.abort_guarded().await.map_err(db_unavailable)?;
                     return Ok((progress, None));
                 }
-                Ok(CreditPauseStage::Staged(receipt)) => receipt,
-                Err(error) => {
+                CreditPauseTransaction::AbortAndWait => {
                     let _ = session.abort_guarded().await;
-                    return match error {
-                        ApplyError::Domain(SandboxStoreError::Conflict) => Ok((PendingDrain, None)),
-                        ApplyError::Driver(error) if is_confirmed_body_retry(&error) => {
-                            Ok((PendingDrain, None))
-                        }
-                        error => Err(domain_error(error)),
-                    };
+                    return Ok((PendingDrain, None));
                 }
+                CreditPauseTransaction::AbortAndPropagate(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(domain_error(error));
+                }
+                CreditPauseTransaction::Commit(receipt) => receipt,
             };
             let commit = credit_commit(commit_transaction(&mut session).await);
             match credit_stop_commit_effect(CreditStopWrite::Pause, commit) {
@@ -123,7 +125,7 @@ impl MongoSandboxStore {
         mut scope: TransactionScope<'_>,
         credit: GuardedCreditPause<'_>,
         member: &str,
-    ) -> Result<CreditPauseStage, ApplyError> {
+    ) -> Result<CreditPauseStage<CreditPauseProgress, LifecycleCommandReceipt>, ApplyError> {
         use CreditPauseProgress::{Admitted, PendingDrain, StandingUnconfirmed, TargetChanged};
 
         let target = credit.target;
@@ -172,11 +174,10 @@ impl MongoSandboxStore {
                 .to_string();
         if credit_pause_retained_replay(
             durable.status,
-            row.get_str("op_pause_cause").ok() == Some("credit_stop"),
+            row.get_str("op_pause_cause").ok(),
             durable
                 .operation_lease()
-                .filter(|lease| lease.op_kind == MajorOpKind::PauseSandbox)
-                .map(|lease| lease.op_id.as_str()),
+                .map(|lease| (lease.op_kind, lease.op_id.as_str())),
             &operation_id,
         ) {
             return Ok(CreditPauseStage::NoWrite(Admitted));

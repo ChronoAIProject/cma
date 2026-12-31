@@ -1,6 +1,20 @@
 use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
+fn credit_source_keeps_the_actual_terminal_evidence() {
+    use cma_sandbox_domain::owner_pause::source_terminal::{
+        credit_source_terminal_result, CreditSourceEvidenceError::{Apply, Block, LegacyContradiction},
+    };
+    let route = credit_source_terminal_result::<u64, u64>;
+    assert_eq!(route(Ok(Ok(true))), Ok(true));
+    assert_eq!(route(Ok(Ok(false))), Ok(false));
+    assert_eq!(route(Ok(Err(11))), Err(11));
+    assert_eq!(route(Err(Apply(13))), Err(13));
+    assert_eq!(route(Err(Block(15))), Ok(false));
+    assert_eq!(route(Err(LegacyContradiction(17))), Ok(false));
+}
+
+#[test]
 fn credit_source_requires_terminal_dispatch_generation() {
     use cma_sandbox_domain::owner_pause::source_terminal::credit_source_dispatch_matches;
 
@@ -514,14 +528,52 @@ fn credit_pause_replay_requires_same_incarnation() {
     ] {
         assert!(!credit_pause_incarnation_matches(target, changed));
     }
-    assert!(credit_pause_retained_replay(Paused, true, Some("operation"), "operation"));
-    assert!(credit_pause_retained_replay(Pausing, true, Some("operation"), "operation"));
-    assert!(!credit_pause_retained_replay(Active, true, Some("operation"), "operation"));
-    assert!(!credit_pause_retained_replay(Pausing, false, Some("operation"), "operation"));
-    assert!(!credit_pause_retained_replay(Pausing, true, Some("other"), "operation"));
-    assert!(!credit_pause_retained_replay(Pausing, true, None, "operation"));
+    use cma_sandbox_domain::lease::MajorOpKind::{PauseSandbox, ReviveSandbox};
+    let cause = Some("credit_stop");
+    let operation = Some((PauseSandbox, "operation"));
+    assert!(credit_pause_retained_replay(Paused, cause, operation, "operation"));
+    assert!(credit_pause_retained_replay(Pausing, cause, operation, "operation"));
+    assert!(!credit_pause_retained_replay(Active, cause, operation, "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, None, operation, "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, Some("manual"), operation, "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, cause, operation, "other"));
+    assert!(!credit_pause_retained_replay(Pausing, cause, None, "operation"));
+    assert!(!credit_pause_retained_replay(
+        Pausing, cause, Some((ReviveSandbox, "operation")), "operation",
+    ));
 }
 
+#[test]
+fn credit_pause_opens_only_for_pause() {
+    use cma_sandbox_domain::owner_pause::{pause_admission::credit_pause_action_allowed, CreditStopAction};
+    assert!(credit_pause_action_allowed(&CreditStopAction::Pause));
+    assert!(!credit_pause_action_allowed(&CreditStopAction::Interrupt {
+        agent: cma_types::AgentId("agent".to_owned()),
+        agent_created_at: "birth".to_owned(),
+        agent_runtime_generation: 15,
+        turn: 9,
+    }));
+}
+
+#[test]
+fn credit_pause_aborts_without_a_staged_receipt() {
+    use cma_sandbox_domain::owner_pause::stop_commit::{
+        credit_pause_transaction, CreditPauseFailure, CreditPauseStage, CreditPauseTransaction,
+    };
+    let route = credit_pause_transaction::<u64, u64, u64>;
+    assert!(matches!(route(Ok(CreditPauseStage::NoWrite(2))), CreditPauseTransaction::AbortWithProgress(2)));
+    assert!(matches!(route(Ok(CreditPauseStage::Staged(3))), CreditPauseTransaction::Commit(3)));
+    assert!(matches!(route(Err(CreditPauseFailure::Conflict)), CreditPauseTransaction::AbortAndWait));
+    assert!(matches!(
+        route(Err(CreditPauseFailure::Driver { error: 9, confirmed_retry: true })),
+        CreditPauseTransaction::AbortAndWait,
+    ));
+    assert!(matches!(
+        route(Err(CreditPauseFailure::Driver { error: 4, confirmed_retry: false })),
+        CreditPauseTransaction::AbortAndPropagate(4),
+    ));
+    assert!(matches!(route(Err(CreditPauseFailure::Domain(5))), CreditPauseTransaction::AbortAndPropagate(5)));
+}
 #[test]
 fn credit_pause_fresh_work_qualifies_owner_and_epoch() {
     use cma_sandbox_domain::owner_pause::pause_admission::{

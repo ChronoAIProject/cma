@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn credit_pause_action_rule(action: &CreditStopAction, allowed: bool) -> bool {
+    allowed <==> (action is Pause)
+}
+
 pub open spec fn credit_pause_incarnation_rule(
     target: CreditPauseCoordinates<'_>, observed: CreditPauseSnapshot<'_>, accepted: bool,
 ) -> bool {
@@ -9,10 +13,12 @@ pub open spec fn credit_pause_incarnation_rule(
 }
 
 pub open spec fn credit_pause_retained_replay_rule(
-    status: SandboxStatus, credit_cause: bool, operation: Option<&str>, expected: &str, replay: bool,
+    status: SandboxStatus, cause: Option<&str>,
+    operation: Option<(MajorOpKind, &str)>, expected: &str, replay: bool,
 ) -> bool {
-    replay <==> ((status is Pausing || status is Paused) && credit_cause
-        && (operation matches Some(id) && id@ == expected@))
+    replay <==> ((status is Pausing || status is Paused)
+        && (cause matches Some(value) && value@ == "credit_stop"@)
+        && (operation matches Some((kind, id)) && kind is PauseSandbox && id@ == expected@))
 }
 
 pub open spec fn credit_pause_fresh_route_rule(

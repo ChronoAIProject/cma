@@ -13,6 +13,28 @@ pub struct CreditSourceCustody<'a> {
     pub agent_created_at: &'a str,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CreditSourceEvidenceError<E, B> {
+    Apply(E),
+    Block(B),
+    LegacyContradiction(u64),
+}
+
+// Rule — Carry the terminal verifier result or its error. An evidence block or contradiction cannot certify a drain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credit_source_terminal_result_rule(evidence, result)))]
+pub fn credit_source_terminal_result<E, B>(
+    evidence: Result<Result<bool, E>, CreditSourceEvidenceError<E, B>>,
+) -> Result<bool, E> {
+    match evidence {
+        Ok(verified) => verified,
+        Err(CreditSourceEvidenceError::Apply(error)) => Err(error),
+        Err(
+            CreditSourceEvidenceError::Block(_) | CreditSourceEvidenceError::LegacyContradiction(_),
+        ) => Ok(false),
+    }
+}
+
 // Rule — Terminal evidence can refer only to a terminal response dispatched in the original generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_source_dispatch_rule(terminal, dispatch_generation, expected_generation, accepted)))]
 pub fn credit_source_dispatch_matches(

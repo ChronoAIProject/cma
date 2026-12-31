@@ -2,13 +2,13 @@ use cma_sandbox_domain::owner_pause::interrupt_authority::{
     credit_interrupt_lookup_error, CreditInterruptLookupError, CreditInterruptLookupFailure,
 };
 use cma_sandbox_domain::owner_pause::pause_admission::{
-    credit_pause_fresh_route, credit_pause_incarnation_matches, credit_pause_owner_epoch,
+    credit_pause_action_allowed, credit_pause_fresh_route, credit_pause_incarnation_matches, credit_pause_owner_epoch,
     credit_pause_retained_replay, CreditPauseFreshRoute,
 };
 use cma_sandbox_domain::owner_pause::stop_commit::{
-    credit_interrupt_admission_effect, credit_interrupt_body_error, credit_stop_commit_effect,
+    credit_interrupt_admission_effect, credit_interrupt_body_error, credit_pause_transaction, credit_stop_commit_effect,
     CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditStopCommit, CreditStopCommitEffect,
-    CreditStopWrite,
+    CreditPauseFailure, CreditPauseStage, CreditPauseTransaction, CreditStopWrite,
 };
 use cma_sandbox_domain::owner_pause::interrupt_authority::{
     credit_interrupt_candidate_matches, credit_interrupt_identity_matches, credit_interrupt_live_custody,
@@ -28,13 +28,14 @@ use cma_sandbox_domain::owner_pause::{
     credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
     CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
-    CreditPauseSnapshot, OwnerPauseCause,
+    CreditPauseSnapshot, CreditStopAction, OwnerPauseCause,
 };
 use cma_sandbox_domain::owner_pause::source_terminal::{
-    credit_source_custody_matches, credit_source_dispatch_matches, CreditSourceCustody,
+    credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
+    CreditSourceCustody, CreditSourceEvidenceError,
 };
 
-use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
+use cma_sandbox_domain::{lease::MajorOpKind, status::{AgentStatus, SandboxStatus}, OpExecPhase};
 use cma_sandbox_domain::owner_pause::{
     credit_cohort_has_birth, credit_dispatch_route, credit_dispatch_write_accepted, credit_pause_cohort,
     CreditDispatchRoute, CreditPauseAgentBirth, CreditPauseCohort, CreditPauseCohortMember,
@@ -42,6 +43,16 @@ use cma_sandbox_domain::owner_pause::{
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_source_terminal_result(evidence: Result<Result<bool, u64>, CreditSourceEvidenceError<u64, u64>>) {
+    let result = credit_source_terminal_result(evidence);
+    let ghost expected = match evidence {
+        Ok(Ok(true)) => Ok(true),
+        Ok(Err(error)) | Err(CreditSourceEvidenceError::Apply(error)) => Err(error),
+        _ => Ok(false),
+    };
+    assert(result == expected); // checks credit_source_terminal_result_rule with owner_pause_client::check_credit_source_terminal_result in owner_pause::credit_source_keeps_the_actual_terminal_evidence
+}
 
 fn check_credit_interrupt_lookup_error(failure: CreditInterruptLookupFailure) {
     let error = credit_interrupt_lookup_error(failure);
@@ -61,10 +72,19 @@ fn check_credit_pause_incarnation(target: CreditPauseCoordinates<'_>, observed: 
     assert(accepted == !changed); // checks credit_pause_incarnation_rule with owner_pause_client::check_credit_pause_incarnation in owner_pause::credit_pause_replay_requires_same_incarnation
 }
 
-fn check_credit_pause_retained_replay(status: SandboxStatus, cause: bool, operation: Option<&str>, expected: &str) {
+fn check_credit_pause_action(action: &CreditStopAction) {
+    let allowed = credit_pause_action_allowed(action);
+    assert(allowed == !(action is Interrupt)); // checks credit_pause_action_rule with owner_pause_client::check_credit_pause_action in owner_pause::credit_pause_opens_only_for_pause
+}
+
+fn check_credit_pause_retained_replay(status: SandboxStatus, cause: Option<&str>, operation: Option<(MajorOpKind, &str)>, expected: &str) {
     let replay = credit_pause_retained_replay(status, cause, operation, expected);
-    let ghost exact_operation = match operation { Some(id) => id@ == expected@, None => false };
-    assert(replay == (cause && exact_operation && matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused))); // checks credit_pause_retained_replay_rule with owner_pause_client::check_credit_pause_retained_replay in owner_pause::credit_pause_replay_requires_same_incarnation
+    let ghost exact_operation = match operation {
+        Some((MajorOpKind::PauseSandbox, id)) => id@ == expected@,
+        _ => false,
+    };
+    let ghost exact_cause = match cause { Some(label) => label@ == "credit_stop"@, _ => false };
+    assert(replay == (exact_cause && exact_operation && matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused))); // checks credit_pause_retained_replay_rule with owner_pause_client::check_credit_pause_retained_replay in owner_pause::credit_pause_replay_requires_same_incarnation
 }
 
 fn check_credit_pause_fresh_route(personal: Option<bool>, eligible: bool) {
@@ -96,6 +116,18 @@ fn check_credit_stop_commit(write: CreditStopWrite, commit: CreditStopCommit<u64
         CreditStopCommit::Failed(original) => effect matches CreditStopCommitEffect::Unavailable(error) && error == original,
     };
     assert(exact); // checks credit_stop_commit_rule with owner_pause_client::check_credit_stop_commit in owner_pause::credit_stop_commit_requires_exact_confirmation
+}
+
+fn check_credit_pause_transaction(staged: Result<CreditPauseStage<u64, u64>, CreditPauseFailure<u64>>) {
+    let effect = credit_pause_transaction(staged);
+    let ghost exact = match staged {
+        Ok(CreditPauseStage::Staged(expected)) => effect matches CreditPauseTransaction::Commit(receipt) && receipt == expected,
+        Ok(CreditPauseStage::NoWrite(expected)) => effect matches CreditPauseTransaction::AbortWithProgress(progress) && progress == expected,
+        Err(CreditPauseFailure::Domain(expected) | CreditPauseFailure::Driver { error: expected, confirmed_retry: false }) =>
+            effect matches CreditPauseTransaction::AbortAndPropagate(error) && error == expected,
+        _ => effect is AbortAndWait,
+    };
+    assert(exact); // checks credit_pause_transaction_rule with owner_pause_client::check_credit_pause_transaction in owner_pause::credit_pause_aborts_without_a_staged_receipt
 }
 
 fn check_credit_interrupt_admission(staged: bool, pending: bool) {

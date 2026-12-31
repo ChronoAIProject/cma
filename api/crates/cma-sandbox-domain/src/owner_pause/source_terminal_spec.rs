@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn credit_source_terminal_result_rule<E, B>(
+    evidence: Result<Result<bool, E>, CreditSourceEvidenceError<E, B>>,
+    result: Result<bool, E>,
+) -> bool {
+    match evidence {
+        Ok(verified) => result == verified,
+        Err(CreditSourceEvidenceError::Apply(error)) => result == Err(error),
+        Err(_) => result == Ok(false),
+    }
+}
+
 pub open spec fn credit_source_dispatch_rule(
     terminal: bool,
     dispatch_generation: Option<u64>,

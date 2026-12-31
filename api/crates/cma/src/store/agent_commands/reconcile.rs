@@ -1,6 +1,7 @@
 use crate::telemetry::command_reconcile::Outcome;
 use cma_core_store::credit_standing::owner_pause::source_terminal::{
-    credit_source_custody_matches, credit_source_dispatch_matches, CreditSourceCustody,
+    credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
+    CreditSourceCustody, CreditSourceEvidenceError,
 };
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
@@ -442,13 +443,9 @@ async fn reconcile_record(
     Ok((command, outcome))
 }
 
-enum EvidenceError {
-    Apply(ApplyError),
-    Block(Reason),
-    LegacyContradiction(u64),
-}
+type EvidenceError = CreditSourceEvidenceError<ApplyError, Reason>;
 
-// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Apply credit_source_dispatch_matches and credit_source_custody_matches before reading the original terminal evidence. | credit_pause_verifies_exact_settled_interrupt
+// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Apply custody and generation checks, then pass the reader and verifier results to credit_source_terminal_result. | credit_pause_verifies_exact_settled_interrupt
 pub(super) async fn credit_source_drained(
     store: &MongoSandboxStore,
     interrupt: &AdmittedAgentCommand,
@@ -503,11 +500,14 @@ pub(super) async fn credit_source_drained(
     ) {
         return Ok(false);
     }
-    match load_evidence(store, &agent, &row, &source, None, session).await {
-        Ok((evidence, _)) => Ok(evidence.matches_terminal_observation(&source, &agent)?),
-        Err(EvidenceError::Apply(error)) => Err(error),
-        Err(EvidenceError::Block(_) | EvidenceError::LegacyContradiction(_)) => Ok(false),
-    }
+    let verified = load_evidence(store, &agent, &row, &source, None, session)
+        .await
+        .map(|(evidence, _)| {
+            evidence
+                .matches_terminal_observation(&source, &agent)
+                .map_err(ApplyError::from)
+        });
+    credit_source_terminal_result(verified)
 }
 
 async fn load_evidence(
