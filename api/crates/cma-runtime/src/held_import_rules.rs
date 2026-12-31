@@ -41,12 +41,16 @@ pub fn ledger_component(path: Option<&[u8]>) -> Option<LedgerComponent> {
         reveal_byteslit(b"/ledger.sqlite3-journal");
         reveal_byteslit(b"/ledger.sqlite3-wal");
         reveal_byteslit(b"/ledger.sqlite3-shm");
-        assert(b"/ledger.sqlite3-wal"@[16] != b"/ledger.sqlite3-shm"@[16]);
-        if same_bytes(path@, b"/ledger.sqlite3-wal"@)
-            && same_bytes(path@, b"/ledger.sqlite3-shm"@)
-        {
-            assert(path@[16] == b"/ledger.sqlite3-wal"@[16]);
-            assert(path@[16] == b"/ledger.sqlite3-shm"@[16]);
+        let wal = b"/ledger.sqlite3-wal"@;
+        let shared = b"/ledger.sqlite3-shm"@;
+        assert(wal[16] != shared[16]);
+        if same_bytes(path@, wal) && same_bytes(path@, shared) {
+            assert forall|i: int| 0 <= i < wal.len()
+                implies #[trigger] wal[i] == shared[i] by {
+                    assert(path@[0 + i] == wal[i]);
+                    assert(path@[0 + i] == shared[i]);
+                }
+            assert(wal[16] == shared[16]);
         }
     }
     if exact_bytes(path, b"/ledger.sqlite3") {
