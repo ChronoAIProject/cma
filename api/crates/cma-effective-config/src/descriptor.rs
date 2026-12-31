@@ -136,11 +136,6 @@ impl Descriptor {
     pub const fn name(&self) -> &'static str {
         self.name
     }
-
-    // formal: core — Apply the exact name and kind protection rule to the original descriptor. | observation_rules::descriptor_protected
-    pub(crate) fn protected(&self) -> bool {
-        is_protected(self)
-    }
 }
 
 // Rule — Compute protection for the original descriptor name and kind.
