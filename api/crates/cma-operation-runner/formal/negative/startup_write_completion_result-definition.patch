@@ -1,11 +1,11 @@
 --- a/src/fenced_timeout/driver_spec.rs
 +++ b/src/fenced_timeout/driver_spec.rs
 @@ -180,6 +180,6 @@
-         StartupOpenPinCompletion::Confirmed(confirmed) =>
+         StartupWriteCompletion::Confirmed(confirmed) =>
              attempt matches StartupTransactionOutcome::Settled((saved, _)) && confirmed == saved,
--        StartupOpenPinCompletion::Readback(witness) =>
+-        StartupWriteCompletion::Readback(witness) =>
 -            attempt matches StartupTransactionOutcome::Unknown((_, Some(saved)), _) && witness == saved,
-+        StartupOpenPinCompletion::Readback(_) =>
++        StartupWriteCompletion::Readback(_) =>
 +            attempt matches StartupTransactionOutcome::Unknown((_, Some(_)), _),
-         StartupOpenPinCompletion::DriverError(error) =>
+         StartupWriteCompletion::DriverError(error) =>
              (attempt matches StartupTransactionOutcome::Exhausted(saved) && error == saved)

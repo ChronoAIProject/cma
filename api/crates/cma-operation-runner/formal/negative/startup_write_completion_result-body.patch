@@ -1,11 +1,11 @@
 --- a/src/fenced_timeout/driver.rs
 +++ b/src/fenced_timeout/driver.rs
 @@ -455,6 +455,6 @@
-             StartupOpenPinCompletion::Confirmed(confirmation)
+             StartupWriteCompletion::Confirmed(confirmation)
          }
 -        StartupTransactionOutcome::Unknown((_, Some(witness)), _) => {
--            StartupOpenPinCompletion::Readback(witness)
+-            StartupWriteCompletion::Readback(witness)
 +        StartupTransactionOutcome::Unknown((_, Some(_)), error) => {
-+            StartupOpenPinCompletion::DriverError(error)
++            StartupWriteCompletion::DriverError(error)
          }
          StartupTransactionOutcome::Exhausted(error)

@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
     require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
-    startup_open_origin, startup_open_pin_completion, startup_open_transition_witness,
+    startup_open_origin, startup_write_completion, startup_open_transition_witness,
     startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
     startup_store_context_matches, startup_store_owner_matches,
@@ -9,7 +9,7 @@ use cma_operation_runner::fenced_timeout::{
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
     StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
-    StartupOpenPinCompletion, StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction,
+    StartupWriteCompletion, StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction,
     StartupTransactionOutcome, TimeoutError, TimeoutPersistence,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -20,31 +20,45 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_retry_accepts_deadline_equality_without_overflow() {
+    use cma_operation_runner::fenced_timeout::startup_retry_within_deadline;
+
+    for (ready_at_ms, deadline_ms, expected) in [
+        (300, 300, true),
+        (301, 300, false),
+        (i64::MIN, i64::MAX, true),
+        (i64::MAX, i64::MIN, false),
+    ] {
+        assert_eq!(startup_retry_within_deadline(ready_at_ms, deadline_ms), expected);
+    }
+}
+
+#[test]
 fn startup_open_pin_only_reads_back_an_unknown_write_with_a_witness() {
     let witness = String::from("exact Open witness");
     for (attempt, expected) in [
         (
             StartupTransactionOutcome::Settled((Confirmed::Replayed(()), Some(witness.clone()))),
-            StartupOpenPinCompletion::Confirmed(Confirmed::Replayed(())),
+            StartupWriteCompletion::Confirmed(Confirmed::Replayed(())),
         ),
         (
             StartupTransactionOutcome::Unknown((Confirmed::Applied(()), Some(witness.clone())), "unknown"),
-            StartupOpenPinCompletion::Readback(witness),
+            StartupWriteCompletion::Readback(witness),
         ),
         (
             StartupTransactionOutcome::Unknown((Confirmed::Applied(()), None), "no witness"),
-            StartupOpenPinCompletion::DriverError("no witness"),
+            StartupWriteCompletion::DriverError("no witness"),
         ),
         (
             StartupTransactionOutcome::Exhausted("retry exhausted"),
-            StartupOpenPinCompletion::DriverError("retry exhausted"),
+            StartupWriteCompletion::DriverError("retry exhausted"),
         ),
         (
             StartupTransactionOutcome::Deadline,
-            StartupOpenPinCompletion::Deadline,
+            StartupWriteCompletion::Deadline,
         ),
     ] {
-        assert_eq!(startup_open_pin_completion(attempt), expected);
+        assert_eq!(startup_write_completion(attempt), expected);
     }
 }
 

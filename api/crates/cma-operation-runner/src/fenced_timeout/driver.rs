@@ -435,34 +435,40 @@ pub enum StartupTransactionOutcome<T, E> {
     Deadline,
 }
 
-/// The effect that follows the attempted Open pin transaction.
+/// The effect that follows an attempted startup write.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum StartupOpenPinCompletion<W, E> {
+pub enum StartupWriteCompletion<W, E> {
     Confirmed(Confirmed<()>),
     Readback(W),
     DriverError(E),
     Deadline,
 }
 
-/// Rule — An unknown Open commit can request readback only with its exact witness.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_completion_result(attempt, result)))]
-pub fn startup_open_pin_completion<W, E>(
+/// Rule — An unknown startup commit can request readback only with its exact witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_write_completion_result(attempt, result)))]
+pub fn startup_write_completion<W, E>(
     attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
-) -> StartupOpenPinCompletion<W, E> {
+) -> StartupWriteCompletion<W, E> {
     match attempt {
         StartupTransactionOutcome::Settled((confirmation, _)) => {
-            StartupOpenPinCompletion::Confirmed(confirmation)
+            StartupWriteCompletion::Confirmed(confirmation)
         }
         StartupTransactionOutcome::Unknown((_, Some(witness)), _) => {
-            StartupOpenPinCompletion::Readback(witness)
+            StartupWriteCompletion::Readback(witness)
         }
         StartupTransactionOutcome::Exhausted(error)
         | StartupTransactionOutcome::Unknown((_, None), error) => {
-            StartupOpenPinCompletion::DriverError(error)
+            StartupWriteCompletion::DriverError(error)
         }
-        StartupTransactionOutcome::Deadline => StartupOpenPinCompletion::Deadline,
+        StartupTransactionOutcome::Deadline => StartupWriteCompletion::Deadline,
     }
+}
+
+/// Rule — A startup retry may be recorded at or before the exact lease deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retry_within_deadline_result(ready_at_ms, deadline_ms, result)))]
+pub fn startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) -> bool {
+    ready_at_ms <= deadline_ms
 }
 
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.

@@ -172,20 +172,26 @@ pub open spec fn startup_open_transition_witness_result<W>(
     &&& (result.0.1 is Some ==> result.0.1 == Some(witness))
 }
 
-pub open spec fn startup_open_pin_completion_result<W, E>(
+pub open spec fn startup_write_completion_result<W, E>(
     attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
-    result: StartupOpenPinCompletion<W, E>,
+    result: StartupWriteCompletion<W, E>,
 ) -> bool {
     match result {
-        StartupOpenPinCompletion::Confirmed(confirmed) =>
+        StartupWriteCompletion::Confirmed(confirmed) =>
             attempt matches StartupTransactionOutcome::Settled((saved, _)) && confirmed == saved,
-        StartupOpenPinCompletion::Readback(witness) =>
+        StartupWriteCompletion::Readback(witness) =>
             attempt matches StartupTransactionOutcome::Unknown((_, Some(saved)), _) && witness == saved,
-        StartupOpenPinCompletion::DriverError(error) =>
+        StartupWriteCompletion::DriverError(error) =>
             (attempt matches StartupTransactionOutcome::Exhausted(saved) && error == saved)
                 || (attempt matches StartupTransactionOutcome::Unknown((_, None), saved) && error == saved),
-        StartupOpenPinCompletion::Deadline => attempt is Deadline,
+        StartupWriteCompletion::Deadline => attempt is Deadline,
     }
+}
+
+pub open spec fn startup_retry_within_deadline_result(
+    ready_at_ms: i64, deadline_ms: i64, result: bool,
+) -> bool {
+    result <==> ready_at_ms <= deadline_ms
 }
 
 pub open spec fn startup_readback_confirmation_result<T, E>(

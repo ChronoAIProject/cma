@@ -1,7 +1,8 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
-    startup_open_origin, startup_snapshot_action, StartupOpenOrigin, StartupSnapshotAction,
+    startup_open_origin, startup_retry_within_deadline, startup_snapshot_action,
+    startup_write_completion, StartupOpenOrigin, StartupSnapshotAction, StartupWriteCompletion,
 };
 use mongodb::bson::serialize_to_bson;
 
@@ -381,6 +382,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         }
     }
 
+    // formal: blocked — Apply startup_retry_within_deadline before BSON conversion and startup_write_completion after the guarded Store transaction. | fenced_timeout::driver::startup_retry_accepts_deadline_equality_without_overflow
     async fn schedule_retry(
         &self,
         context: &OperationContext,
@@ -401,7 +403,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 )
                 .await;
         }
-        if ready_at_ms > context.lease.deadline_at_ms {
+        if !startup_retry_within_deadline(ready_at_ms, context.lease.deadline_at_ms) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent retry exceeds deadline",
             ));
@@ -459,14 +461,15 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             },
         )
         .await?;
-        match attempt {
-            Outcome::Settled((confirmed, _)) => Ok(confirmed),
-            Outcome::Deadline => Err(startup_transaction::deadline_error()),
-            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
-            Outcome::Unknown((_, Some(witness)), _) => {
+        match startup_write_completion(attempt) {
+            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
+            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
+            StartupWriteCompletion::DriverError(error) => {
+                Err(startup_transaction::driver_error(error))
+            }
+            StartupWriteCompletion::Readback(witness) => {
                 self.reconcile_update(context, witness).await
             }
-            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
         }
     }
 }

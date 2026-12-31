@@ -6,8 +6,8 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_open_pin_completion, startup_open_transition_witness, startup_store_context_matches,
-    startup_store_owner_matches, StartupOpenPinCompletion,
+    startup_write_completion, startup_open_transition_witness, startup_store_context_matches,
+    startup_store_owner_matches, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
@@ -21,6 +21,7 @@ pub(super) fn fields() -> Document {
 type OpenPin = (Confirmed<()>, Option<Document>);
 
 impl ScopedTimeout<'_> {
+    // formal: blocked — Await the guarded write, then apply startup_write_completion to the Store outcome. | fenced_timeout::driver::startup_open_pin_only_reads_back_an_unknown_write_with_a_witness
     pub(super) async fn pin_open(
         &self,
         context: &OperationContext,
@@ -46,13 +47,13 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match startup_open_pin_completion(attempt) {
-            StartupOpenPinCompletion::Confirmed(confirmed) => Ok(confirmed),
-            StartupOpenPinCompletion::Deadline => Err(startup_transaction::deadline_error()),
-            StartupOpenPinCompletion::DriverError(error) => {
+        match startup_write_completion(attempt) {
+            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
+            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
+            StartupWriteCompletion::DriverError(error) => {
                 Err(startup_transaction::driver_error(error))
             }
-            StartupOpenPinCompletion::Readback(witness) => {
+            StartupWriteCompletion::Readback(witness) => {
                 self.reconcile_update(context, witness).await
             }
         }

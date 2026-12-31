@@ -1,18 +1,20 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_agent_slot, startup_notice_action, startup_open_origin, startup_open_pin_completion,
+    startup_agent_slot, startup_notice_action, startup_open_origin,
     startup_open_transition_witness,
     startup_purge_action, startup_purge_custody,
-    startup_purge_reservation, startup_readback_confirmation, startup_snapshot_action,
+    startup_purge_reservation, startup_readback_confirmation, startup_retry_within_deadline,
+    startup_snapshot_action,
     startup_store_context_matches, startup_store_owner_matches,
     startup_worktree_rollback_evidence,
     QuiescenceTarget as StartupSlotTarget,
-    startup_worktree_rollback_scope,
+    startup_worktree_rollback_scope, startup_write_completion,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
-    StartupOpenOrigin, StartupOpenPinCompletion, StartupOpenPinRefusal, StartupPurgeAction,
+    StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, StartupTransactionOutcome,
+    StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 
@@ -21,25 +23,32 @@ use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
 
-pub fn check_startup_open_pin_completion<W, E>(
+pub fn check_startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) {
+    let recorded = startup_retry_within_deadline(ready_at_ms, deadline_ms);
+    let at_deadline = startup_retry_within_deadline(300, 300);
+    let too_late = startup_retry_within_deadline(301, 300);
+    assert(at_deadline && !too_late && (recorded <==> ready_at_ms <= deadline_ms)); // checks startup_retry_within_deadline_result with check_startup_retry_within_deadline in fenced_timeout::driver::startup_retry_accepts_deadline_equality_without_overflow
+}
+
+pub fn check_startup_write_completion<W, E>(
     attempt: StartupTransactionOutcome<(StartupReadbackConfirmed<()>, Option<W>), E>,
 ) {
     let ghost original = attempt;
-    let actual = startup_open_pin_completion(attempt);
+    let actual = startup_write_completion(attempt);
     let ghost action = actual;
-    let known = startup_open_pin_completion(StartupTransactionOutcome::<_, u8>::Settled((StartupReadbackConfirmed::Replayed(()), Some(27u8))));
-    let witnessed = startup_open_pin_completion(StartupTransactionOutcome::Unknown((StartupReadbackConfirmed::Applied(()), Some(29u8)), 8u8));
-    let unproven = startup_open_pin_completion(StartupTransactionOutcome::<(StartupReadbackConfirmed<()>, Option<u8>), u8>::Unknown((StartupReadbackConfirmed::Applied(()), None), 9u8));
-    let exhausted = startup_open_pin_completion::<u8, u8>(StartupTransactionOutcome::Exhausted(11u8));
-    let late = startup_open_pin_completion::<u8, u8>(StartupTransactionOutcome::Deadline);
-    let ghost original_witness = (action matches StartupOpenPinCompletion::Readback(witness) ==>
+    let known = startup_write_completion(StartupTransactionOutcome::<_, u8>::Settled((StartupReadbackConfirmed::Replayed(()), Some(27u8))));
+    let witnessed = startup_write_completion(StartupTransactionOutcome::Unknown((StartupReadbackConfirmed::Applied(()), Some(29u8)), 8u8));
+    let unproven = startup_write_completion(StartupTransactionOutcome::<(StartupReadbackConfirmed<()>, Option<u8>), u8>::Unknown((StartupReadbackConfirmed::Applied(()), None), 9u8));
+    let exhausted = startup_write_completion::<u8, u8>(StartupTransactionOutcome::Exhausted(11u8));
+    let late = startup_write_completion::<u8, u8>(StartupTransactionOutcome::Deadline);
+    let ghost original_witness = (action matches StartupWriteCompletion::Readback(witness) ==>
         original matches StartupTransactionOutcome::Unknown((_, Some(saved)), _) && witness == saved)
         && (action is Readback <==> original matches StartupTransactionOutcome::Unknown((_, Some(_)), _));
-    let ghost examples = known == StartupOpenPinCompletion::Confirmed(StartupReadbackConfirmed::Replayed(()))
-        && witnessed == StartupOpenPinCompletion::Readback(29u8)
-        && unproven == StartupOpenPinCompletion::DriverError(9u8)
-        && exhausted == StartupOpenPinCompletion::DriverError(11u8) && late is Deadline;
-    assert(original_witness && examples); // checks startup_open_pin_completion_result with check_startup_open_pin_completion in fenced_timeout::driver::startup_open_pin_only_reads_back_an_unknown_write_with_a_witness
+    let ghost examples = known == StartupWriteCompletion::Confirmed(StartupReadbackConfirmed::Replayed(()))
+        && witnessed == StartupWriteCompletion::Readback(29u8)
+        && unproven == StartupWriteCompletion::DriverError(9u8)
+        && exhausted == StartupWriteCompletion::DriverError(11u8) && late is Deadline;
+    assert(original_witness && examples); // checks startup_write_completion_result with check_startup_write_completion in fenced_timeout::driver::startup_open_pin_only_reads_back_an_unknown_write_with_a_witness
 }
 
 pub fn check_startup_open_transition_witness<W>(observed: StartupReadbackConfirmed<()>, witness: W) {

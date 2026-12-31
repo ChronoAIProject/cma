@@ -19,7 +19,7 @@ pub use driver::{
     constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
     require_startup_open_material, require_startup_open_pin, retry_wake_ms, rollback_fence_cause,
     rollback_finality_read, startup_agent_slot, startup_notice_action, startup_open_origin,
-    startup_open_pin_completion,
+    startup_retry_within_deadline, startup_write_completion,
     startup_open_transition_witness, startup_purge_action,
     startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
@@ -27,7 +27,7 @@ pub use driver::{
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
     Confirmed, ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, RollbackCause, RollbackConfirmation, StartupAgentSlot, StartupNoticeAction,
-    StartupOpenMaterialRefusal, StartupOpenOrigin, StartupOpenPinCompletion, StartupOpenPinRefusal,
+    StartupOpenMaterialRefusal, StartupOpenOrigin, StartupWriteCompletion, StartupOpenPinRefusal,
     StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction,
     StartupTransactionOutcome, TimeoutError, TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };
