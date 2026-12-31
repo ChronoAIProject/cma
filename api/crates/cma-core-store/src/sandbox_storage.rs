@@ -5,6 +5,7 @@ mod event_retry;
 pub mod event_rules;
 pub mod executing_home_recovery;
 pub mod operation_readback;
+pub mod receiver_incarnation_readback;
 mod records;
 pub mod retirement_receipt;
 mod topology;

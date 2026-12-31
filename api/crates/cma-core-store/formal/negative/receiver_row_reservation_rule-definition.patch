@@ -1,0 +1,10 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -136,7 +136,6 @@
+         };
+         matches <==> {
+             &&& row_home@ == reserved_home@
+-            &&& row_revision as int == decoded_revision
+             &&& retained_runtime is Some ==> retained_runtime->0@ == reserved_runtime@
+         }
+     }

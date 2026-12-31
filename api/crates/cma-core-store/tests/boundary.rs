@@ -1159,3 +1159,6 @@ mod recovery_checkpoint_source;
 
 #[path = "boundary/recovery_agent_fence.rs"]
 mod recovery_agent_fence;
+
+#[path = "boundary/receiver_incarnation_readback.rs"]
+mod receiver_incarnation_readback;

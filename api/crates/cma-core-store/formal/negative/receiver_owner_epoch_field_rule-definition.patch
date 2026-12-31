@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -111,3 +111,3 @@
+         &&& field is Absent ==> epoch == Ok(None)
+-        &&& positive ==> epoch == Ok(Some(integer->0 as i64))
++        &&& positive ==> epoch is Ok
+         &&& !(field is Absent) && !positive ==> epoch == Err(())

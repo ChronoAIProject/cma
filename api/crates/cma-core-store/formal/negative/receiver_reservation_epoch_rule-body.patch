@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -37,3 +37,3 @@
+         (Some(executing), Some(rollback)) => {
+-            if executing > rollback {
++            if executing < rollback {
+                 executing

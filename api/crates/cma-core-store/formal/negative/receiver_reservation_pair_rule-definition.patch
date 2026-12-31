@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -204,3 +204,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(second) => result == Ok((first, second)),
++                    Ok(second) => result is Ok,
+                 },

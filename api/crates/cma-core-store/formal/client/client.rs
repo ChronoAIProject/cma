@@ -814,3 +814,5 @@ mod capacity_restart_route_client;
 mod capacity_checkpoint_source_client;
 
 mod capacity_agent_fence_client;
+
+mod receiver_incarnation_readback_client;
