@@ -47,8 +47,8 @@ pub fn check_queue_id_available(queued: bool, active: bool) {
     let queued_duplicate = queue_id_available(true, false);
     let active_duplicate = queue_id_available(false, true);
     assert(!queued_duplicate && !active_duplicate);
-    let admit = queue_id_available(queued, active);
-    assert(admit ==> !queued && !active);
+    let allowed = queue_id_available(queued, active);
+    assert(allowed ==> !queued && !active);
 }
 
 pub fn check_queue_backoff_pending(remaining: Option<u128>) {
