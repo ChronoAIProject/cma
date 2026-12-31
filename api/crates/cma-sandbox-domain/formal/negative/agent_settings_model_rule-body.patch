@@ -1,0 +1,6 @@
+--- a/src/agent_settings_validation.rs
++++ b/src/agent_settings_validation.rs
+@@ -17,3 +17,2 @@
+     !first.is_whitespace()
+-        && !chars.next_back().unwrap_or(first).is_whitespace()
+         && model.as_bytes().len() <= 256

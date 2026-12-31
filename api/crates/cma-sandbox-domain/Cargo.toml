@@ -832,6 +832,16 @@ items = [
     "agent_input_idle::agent_input_idle",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate retained Agent model and prompt syntax and preserve the field refusal order."
+items = [
+    "agent_settings_validation",
+    "agent_settings_validation::valid_agent_settings_model",
+    "agent_settings_validation::valid_agent_settings_prompt",
+    "agent_settings_validation::validate_agent_settings",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

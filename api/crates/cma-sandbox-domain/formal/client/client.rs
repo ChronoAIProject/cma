@@ -1,3 +1,4 @@
+mod agent_settings_validation_client;
 mod agent_input_idle_client;
 mod first_message_shape_client;
 mod queued_message_equality_client;

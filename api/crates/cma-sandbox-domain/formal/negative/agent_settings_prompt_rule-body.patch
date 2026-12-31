@@ -1,0 +1,7 @@
+--- a/src/agent_settings_validation.rs
++++ b/src/agent_settings_validation.rs
+@@ -33,3 +33,3 @@
+     let bytes = prompt.as_bytes();
+-    bytes.len() <= 32 * 1024
++    bytes.len() < 32 * 1024
+         && bytes.iter().all(

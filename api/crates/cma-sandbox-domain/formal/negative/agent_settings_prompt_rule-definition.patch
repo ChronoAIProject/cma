@@ -1,0 +1,7 @@
+--- a/src/agent_settings_validation_spec.rs
++++ b/src/agent_settings_validation_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn agent_settings_prompt_rule(prompt: &str, valid: bool) -> bool {
+-    valid == agent_settings_prompt_text(prompt@)
++    valid == agent_settings_prompt_text(prompt@) || valid
+ }

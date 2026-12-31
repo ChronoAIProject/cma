@@ -16,24 +16,12 @@ pub struct AgentSettings {
 }
 
 impl AgentSettings {
+    // formal: core — Preserve the model and optional prompt and return the exact validation result. | cma_sandbox_domain::agent_settings_validation::validate_agent_settings
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || self.model.trim() != self.model
-            || self.model.chars().any(char::is_control)
-        {
-            return Err(SandboxModelError::invalid_value("agent.settings.model"));
-        }
-        if self
-            .system_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.len() > 32 * 1024 || prompt.contains('\0'))
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.settings.system_prompt",
-            ));
-        }
-        Ok(())
+        cma_sandbox_domain::agent_settings_validation::validate_agent_settings(
+            &self.model,
+            self.system_prompt.as_deref(),
+        )
     }
 
     pub fn runtime_input(&self) -> layer3_adapter::ConversationInput {

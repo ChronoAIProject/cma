@@ -8,6 +8,7 @@ pub mod admission;
 pub mod agent_access;
 pub mod agent_input_idle;
 pub mod agent_operation_delivery;
+pub mod agent_settings_validation;
 pub mod agent_skill_status;
 pub mod backup_retention;
 pub mod capacity_recovery;
