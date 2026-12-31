@@ -106,3 +106,5 @@ include!("command_authority_client.rs");
 include!("first_message_client.rs");
 
 include!("interaction_input_client.rs");
+
+include!("interaction_command_client.rs");

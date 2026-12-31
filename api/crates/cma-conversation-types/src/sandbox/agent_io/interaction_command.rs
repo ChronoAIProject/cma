@@ -1,29 +1,35 @@
 use std::collections::BTreeMap;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("interaction_command_spec.rs");
+
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-use super::super::{
-    AgentApprovalDecision, AgentOperationError, AgentOperationIntent, AgentOperationKind,
-};
-use super::input::{invalid, AgentInputPolicy};
-use super::AgentInput;
-
-pub use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
+use super::interaction_input::{first_input_event, input_from_text};
+use super::{AgentInput, AgentInputOrder, ExternalEventContext};
+use crate::sandbox::task_acceptance::TaskAcceptanceIntent;
+use crate::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
 /// Client-supplied intent only. No authority fields can be deserialized here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentCommand {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum AgentCommand<Context = ExternalEventContext, Metadata = BTreeMap<String, String>> {
     Message {
-        input: AgentInput,
-        #[serde(default)]
+        input: AgentInput<Context>,
+        #[cfg_attr(not(verus_keep_ghost), serde(default))]
         order: AgentInputOrder,
-        #[serde(default)]
-        metadata: BTreeMap<String, String>,
+        #[cfg_attr(not(verus_keep_ghost), serde(default))]
+        metadata: Metadata,
     },
     Steer {
-        input: AgentInput,
+        input: AgentInput<Context>,
     },
     Interrupt,
     AnswerApproval {
@@ -33,138 +39,92 @@ pub enum AgentCommand {
 }
 
 impl AgentCommand {
+    // formal: core — Create a message with exact text, Append order and empty metadata. | Into<String> and BTreeMap | Supply the converted original string and a new empty map to the checked constructor. | sandbox::agent_io::interaction_command::command_message
     pub fn message(text: impl Into<String>) -> Self {
-        Self::Message {
-            input: AgentInput::text(text),
-            order: AgentInputOrder::Append,
-            metadata: BTreeMap::new(),
-        }
+        command_message(text.into(), BTreeMap::new())
     }
 
+    // formal: core — Return the operation of the original command. | serde_json::Value and BTreeMap | Forward the entire concrete command without a projected tag. | sandbox::agent_io::interaction_command::command_kind
     pub const fn kind(&self) -> AgentOperationKind {
-        match self {
-            Self::Message { .. } => AgentOperationKind::SendMessage,
-            Self::Steer { .. } => AgentOperationKind::Steer,
-            Self::Interrupt => AgentOperationKind::Interrupt,
-            Self::AnswerApproval { .. } => AgentOperationKind::AnswerApproval,
-        }
+        command_kind(self)
     }
 
-    pub fn canonical(&self) -> Result<Self, AgentOperationError> {
-        super::AnswerContext::from_command(self)
-            .map_err(|_| invalid("answer context is invalid"))?;
-        Ok(match self {
-            Self::Message {
-                input,
-                order,
-                metadata,
-            } => {
-                if metadata.len() > 16
-                    || metadata
-                        .iter()
-                        .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
-                {
-                    return Err(invalid("turn metadata is invalid"));
-                }
-                if matches!(
-                    order,
-                    AgentInputOrder::AfterTurn {
-                        turn_sequence: Some(0)
-                    }
-                ) {
-                    return Err(invalid("previous turn sequence is invalid"));
-                }
-                if matches!(order, AgentInputOrder::AfterLatestTurn { turn_sequence } if !(1..=i64::MAX as u64).contains(turn_sequence))
-                {
-                    return Err(invalid("previous turn sequence is invalid"));
-                }
-                if matches!(order, AgentInputOrder::InterruptAfterTurn { turn_sequence }
-                    if !(1..=i64::MAX as u64).contains(turn_sequence))
-                {
-                    return Err(invalid("interrupted turn sequence is invalid"));
-                }
-                Self::Message {
-                    input: input.canonical()?,
-                    order: *order,
-                    metadata: metadata.clone(),
-                }
-            }
-            Self::Steer { input } => {
-                if input.task_acceptance.is_some() {
-                    return Err(invalid("task acceptance requires a new turn"));
-                }
-                if input.external_event().is_some() {
-                    return Err(invalid("external events require a message"));
-                }
-                Self::Steer {
-                    input: input.canonical()?,
-                }
-            }
-            Self::Interrupt => Self::Interrupt,
-            Self::AnswerApproval {
-                approval_id,
-                decision,
-            } => {
-                AgentOperationIntent::answer_approval(approval_id.clone(), *decision)
-                    .map_err(|_| invalid("approval identity is invalid"))?;
-                self.clone()
-            }
-        })
+    // formal: core — Borrow the original task intent only for a Message. | serde_json::Value and BTreeMap | Forward the entire concrete command to the checked selector. | sandbox::agent_io::interaction_command::command_task_acceptance
+    pub fn task_acceptance(&self) -> Option<&TaskAcceptanceIntent> {
+        command_task_acceptance(self)
     }
 
-    pub(crate) fn task_acceptance(
-        &self,
-    ) -> Option<&crate::sandbox::task_acceptance::TaskAcceptanceIntent> {
-        match self {
-            Self::Message { input, .. } => input.task_acceptance.as_ref(),
-            _ => None,
-        }
+    // formal: core — Borrow the first external event of the original Message or Steer input. | serde_json::Value and BTreeMap | Forward the entire concrete command to the checked selector. | sandbox::agent_io::interaction_command::command_external_event
+    pub fn external_event(&self) -> Option<&ExternalEventContext> {
+        command_external_event(self)
     }
 
-    /// Stable across object-key order and equivalent adjacent text partitions.
-    /// Attribution, credentials and transport timestamps are outside the input.
-    pub fn fingerprint(&self) -> Result<String, AgentOperationError> {
-        let value = serde_json::to_value(self.canonical()?)
-            .map_err(|_| invalid("command cannot be encoded"))?;
-        let mut bytes = b"cma.agent-command.v1\n".to_vec();
-        write_canonical(&value, &mut bytes).map_err(|_| invalid("command cannot be encoded"))?;
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+    // formal: core — Lend the first retained event of the original Message or Steer input. | serde_json::Value and BTreeMap | Forward the original concrete command as an exclusive borrow. | sandbox::agent_io::interaction_command::command_external_event_mut
+    pub fn external_event_mut(&mut self) -> Option<&mut ExternalEventContext> {
+        command_external_event_mut(self)
     }
 }
 
-// Explicit recursive key ordering makes the persisted fingerprint independent
-// of Rust field declaration order and dependency feature unification.
-pub(super) fn write_canonical(
-    value: &serde_json::Value,
-    output: &mut Vec<u8>,
-) -> Result<(), serde_json::Error> {
-    use serde_json::Value;
-    match value {
-        Value::Object(object) => {
-            output.push(b'{');
-            let mut entries: Vec<_> = object.iter().collect();
-            entries.sort_unstable_by_key(|(key, _)| *key);
-            for (index, (key, value)) in entries.into_iter().enumerate() {
-                if index > 0 {
-                    output.push(b',');
-                }
-                serde_json::to_writer(&mut *output, key)?;
-                output.push(b':');
-                write_canonical(value, output)?;
-            }
-            output.push(b'}');
-        }
-        Value::Array(values) => {
-            output.push(b'[');
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    output.push(b',');
-                }
-                write_canonical(value, output)?;
-            }
-            output.push(b']');
-        }
-        value => serde_json::to_writer(output, value)?,
+// Rule — Construct a Message with one original text item, absent task acceptance, Append order and the exact supplied metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_message_rule(&text, &metadata, &result)))]
+pub fn command_message<Context, Metadata>(
+    text: String,
+    metadata: Metadata,
+) -> AgentCommand<Context, Metadata> {
+    AgentCommand::Message {
+        input: input_from_text(text),
+        order: AgentInputOrder::Append,
+        metadata,
     }
-    Ok(())
+}
+
+// Rule — The operation matches the exact original command variant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_kind_rule(command, result)))]
+pub const fn command_kind<Context, Metadata>(
+    command: &AgentCommand<Context, Metadata>,
+) -> AgentOperationKind {
+    match command {
+        AgentCommand::Message { .. } => AgentOperationKind::SendMessage,
+        AgentCommand::Steer { .. } => AgentOperationKind::Steer,
+        AgentCommand::Interrupt => AgentOperationKind::Interrupt,
+        AgentCommand::AnswerApproval { .. } => AgentOperationKind::AnswerApproval,
+    }
+}
+
+// Rule — Return the original Message task intent, and return absence for every other command.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_task_rule(command, result)))]
+pub fn command_task_acceptance<Context, Metadata>(
+    command: &AgentCommand<Context, Metadata>,
+) -> Option<&TaskAcceptanceIntent> {
+    match command {
+        AgentCommand::Message { input, .. } => input.task_acceptance.as_ref(),
+        _ => None,
+    }
+}
+
+// Rule — Return the earliest retained event of the actual Message or Steer input, or absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_event_rule(command, result)))]
+pub fn command_external_event<Context, Metadata>(
+    command: &AgentCommand<Context, Metadata>,
+) -> Option<&Context> {
+    match command {
+        AgentCommand::Message { input, .. } | AgentCommand::Steer { input } => {
+            first_input_event(input)
+        }
+        _ => None,
+    }
+}
+
+// Rule — Lend the first retained event, with all other command fields and content slots preserved.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_event_mut_rule(old(command), final(command), result)))]
+pub fn command_external_event_mut<Context, Metadata>(
+    command: &mut AgentCommand<Context, Metadata>,
+) -> Option<&mut Context> {
+    match command {
+        AgentCommand::Message { input, .. } => {
+            super::interaction_input::first_input_event_mut(input)
+        }
+        AgentCommand::Steer { input } => super::interaction_input::first_input_event_mut(input),
+        _ => None,
+    }
 }

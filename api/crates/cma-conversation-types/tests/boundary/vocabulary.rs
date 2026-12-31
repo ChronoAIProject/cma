@@ -86,6 +86,25 @@ fn operation_labels_and_indices() {
             (RefreshContext, "refresh_context", "RefreshContext"),
         ],
     );
+    assert_eq!(
+        [
+            SendMessage,
+            Steer,
+            Interrupt,
+            AnswerApproval,
+            UpdateSettings,
+            RefreshContext
+        ]
+        .map(AgentOperationKind::wire_tag),
+        [
+            "send_message",
+            "steer",
+            "interrupt",
+            "answer_approval",
+            "update_settings",
+            "refresh_context"
+        ]
+    );
     rejects::<AgentOperationKind>(r#""message""#);
     rejects::<AgentOperationKind>(r#""cancel""#);
 }

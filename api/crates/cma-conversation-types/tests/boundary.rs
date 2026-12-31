@@ -5,6 +5,7 @@ use std::fmt::Debug;
 mod boundary {
     mod events;
     mod independent;
+    mod interaction;
     mod orders;
     mod records;
     mod scopes;

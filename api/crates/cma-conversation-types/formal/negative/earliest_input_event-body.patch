@@ -1,7 +1,7 @@
 --- a/src/sandbox/agent_io/interaction_input.rs
 +++ b/src/sandbox/agent_io/interaction_input.rs
-@@ -69,3 +69,3 @@
+@@ -61,3 +61,3 @@
              }
--            return selected;
-+            return None;
+-            Some(context)
++            None
          }

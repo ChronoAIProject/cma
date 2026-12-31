@@ -51,6 +51,47 @@ pub fn input_from_text<Context>(text: String) -> AgentInput<Context> {
 // Rule — Borrow the external-event context of the earliest event item, or return absence if no event exists.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures earliest_input_event(input, result)))]
 pub fn first_input_event<Context>(input: &AgentInput<Context>) -> Option<&Context> {
+    let index = first_input_event_index(input)?;
+    match &input.content[index] {
+        AgentContent::ExternalEvent { context } => {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(event_at(input, index as int, *context));
+                assert(any_earliest_event(input, *context));
+            }
+            Some(context)
+        }
+        _ => None,
+    }
+}
+
+// Rule — Lend the earliest event in place and preserve the task intent and every other item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_input_event_mut_rule(old(input), final(input), result)))]
+pub fn first_input_event_mut<Context>(input: &mut AgentInput<Context>) -> Option<&mut Context> {
+    let index = first_input_event_index(input)?;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(first_event_slot(input) == index as int) by {
+            let chosen = first_event_slot(input);
+            assert(earliest_event_index(input, index as int));
+            assert(earliest_event_index(input, chosen));
+            if chosen < index as int {
+                assert(!is_event(input.content@[chosen]));
+            }
+            if chosen > index as int {
+                assert(!is_event(input.content@[index as int]));
+            }
+        }
+    }
+    match &mut input.content[index] {
+        AgentContent::ExternalEvent { context } => Some(context),
+        _ => None,
+    }
+}
+
+// Rule — Locate the earliest event slot, or return absence if the ordered input contains none.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures event_index_rule(input, result)))]
+pub fn first_input_event_index<Context>(input: &AgentInput<Context>) -> Option<usize> {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -59,15 +100,8 @@ pub fn first_input_event<Context>(input: &AgentInput<Context>) -> Option<&Contex
         decreases input.content.len() - index,
     ))]
     while index < input.content.len() {
-        if let AgentContent::ExternalEvent { context } = &input.content[index] {
-            let selected = Some(context);
-            #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! {
-                assert(selected matches Some(value) && *value == *context);
-                assert(event_at(input, index as int, *context));
-                assert(any_earliest_event(input, *context));
-            }
-            return selected;
+        if matches!(input.content[index], AgentContent::ExternalEvent { .. }) {
+            return Some(index);
         }
         index += 1;
     }

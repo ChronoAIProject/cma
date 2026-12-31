@@ -19,8 +19,13 @@ pub mod checked {
         ExternalEventField,
     };
     pub use super::input::AgentContent as AgentContentValue;
+    pub use super::interaction_command::{
+        command_external_event, command_external_event_mut, command_kind, command_message,
+        command_task_acceptance, AgentCommand as AgentCommandValue,
+    };
     pub use super::interaction_input::{
-        first_input_event, input_from_text, AgentInput as AgentInputValue,
+        first_input_event, first_input_event_index, first_input_event_mut, input_from_text,
+        AgentInput as AgentInputValue,
     };
 }
 

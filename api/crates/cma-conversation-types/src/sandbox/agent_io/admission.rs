@@ -82,7 +82,7 @@ impl AgentAuthorizationRevision {
             &self.authority_id,
             &self.replay_principal,
             &agent_id.0,
-            kind,
+            kind.wire_tag(),
         );
         self.scope_digest(&legacy, &replay)
     }
