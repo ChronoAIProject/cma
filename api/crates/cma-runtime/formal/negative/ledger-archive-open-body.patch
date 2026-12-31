@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -44,5 +44,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(opened => ensures ledger_archive_open_rule(fd, opened)))]
+ pub fn archive_opened_descriptor(fd: i32) -> Option<i32> {
+-    if fd >= 0 {
++    if fd > 0 {
+         Some(fd)
+     } else {

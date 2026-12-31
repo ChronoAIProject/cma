@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -103,5 +103,5 @@
+     match publication {
+         Ok(()) => None,
+-        Err(error) => Some((error, [Neutralize, FileSync, DirectorySync])),
++        Err(error) => Some((error, [FileSync, Neutralize, DirectorySync])),
+     }
+ }

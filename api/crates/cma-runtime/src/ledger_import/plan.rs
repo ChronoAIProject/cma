@@ -1,6 +1,7 @@
 //! A sealed byte backup is inspection evidence, never maintenance authority.
 use std::path::{Path, PathBuf};
 
+use cma_runtime::enforcement::exact_bytes;
 use serde::{Deserialize, Serialize};
 
 use super::inventory::{self, Inventory};
@@ -31,10 +32,12 @@ pub(super) enum Boundary {
     Seal,
 }
 
+// formal: core — Create a plan with the checked source revalidation and fixed successful boundary callback. | enforcement::exact_bytes
 pub(super) fn create(config: &RuntimeConfig, destination: &Path) -> Result<serde_json::Value> {
     create_checked(config, destination, |_| Ok(()))
 }
 
+// formal: core — Re-enumerate the original roots and require exact inventory digest equality before sealing. | enforcement::exact_bytes
 pub(super) fn create_checked(
     config: &RuntimeConfig,
     destination: &Path,
@@ -68,7 +71,8 @@ pub(super) fn create_checked(
     boundary(Boundary::Seal)?;
     // Re-enumerate to detect added/deleted entries, root replacement or drift
     // after an earlier file was copied. This is not old-writer exclusion.
-    if inventory::scan(config, budget.remaining_limits()?)?.digest != inventory.digest {
+    let observed = inventory::scan(config, budget.remaining_limits()?)?.digest;
+    if !exact_bytes(inventory.digest.as_bytes(), observed.as_bytes()) {
         return Err(changed());
     }
     budget.check()?;

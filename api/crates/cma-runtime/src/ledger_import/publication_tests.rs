@@ -286,3 +286,33 @@ fn failed_neutralization_reports_cleanup_failure_and_preserves_original_error() 
         }
     }
 }
+
+#[test]
+fn descriptor_publication_can_use_the_last_temporary_attempt() {
+    let fixture = Fixture::new();
+    let directory = fixture.directory();
+    let digest = Sha256::digest(b"ready.json");
+    for index in 0..255 {
+        let occupied = fixture.0.join(format!(".publish-{digest:x}-{index}.tmp"));
+        std::fs::write(occupied, REPLACEMENT).unwrap();
+    }
+
+    write(&directory, "ready.json", contents, || Ok(()), |_| Ok(())).unwrap();
+
+    assert_eq!(
+        std::fs::read(fixture.0.join("ready.json")).unwrap(),
+        COMPLETE
+    );
+    for index in 0..255 {
+        let occupied = fixture.0.join(format!(".publish-{digest:x}-{index}.tmp"));
+        assert_eq!(std::fs::read(occupied).unwrap(), REPLACEMENT);
+    }
+    assert!(!fixture
+        .0
+        .join(format!(".publish-{digest:x}-255.tmp"))
+        .exists());
+    assert!(!fixture
+        .0
+        .join(format!(".publish-{digest:x}-256.tmp"))
+        .exists());
+}

@@ -1958,3 +1958,12 @@ mod writer_map_inventory;
 
 #[path = "boundary/manager_ownership_plan.rs"]
 mod manager_ownership_plan;
+
+#[path = "boundary/held_storage_rules.rs"]
+mod held_storage_rules;
+
+#[path = "boundary/retirement_stage_rules.rs"]
+mod retirement_stage_rules;
+
+#[path = "boundary/ledger_archive_rules.rs"]
+mod ledger_archive_rules;

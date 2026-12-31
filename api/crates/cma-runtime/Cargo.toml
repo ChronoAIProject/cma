@@ -2023,3 +2023,56 @@ items = [
     "manager_ownership_plan::ManagerDeadline::Prior",
     "manager_ownership_plan::ManagerDeadline::Challenge",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare observed and held file identities."
+items = [
+    "held_storage_rules",
+    "held_storage_rules::same_held_file",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit and count bytes for detached archive publication."
+items = [
+    "retirement_stage_rules",
+    "retirement_stage_rules::ManifestWriteError",
+    "retirement_stage_rules::ManifestWriteError::FileTooLarge",
+    "retirement_stage_rules::ManifestWriteError::Other",
+    "retirement_stage_rules::retirement_private_directory",
+    "retirement_stage_rules::stage_remaining_bytes",
+    "retirement_stage_rules::manifest_capacity_error",
+    "retirement_stage_rules::artifact_directory_created",
+]
+
+++ b/api/crates/cma-runtime/Cargo.toml
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide detached archive publication, retry and withdrawal order."
+items = [
+    "ledger_archive_rules",
+    "ledger_archive_rules::ArchiveEntry",
+    "ledger_archive_rules::ArchiveEntry::Invalid",
+    "ledger_archive_rules::ArchiveEntry::Ordinary",
+    "ledger_archive_rules::ArchiveEntry::Completion",
+    "ledger_archive_rules::archive_entry",
+    "ledger_archive_rules::archive_opened_descriptor",
+    "ledger_archive_rules::ArchiveTemporary",
+    "ledger_archive_rules::ArchiveTemporary::Opened",
+    "ledger_archive_rules::ArchiveTemporary::Retry",
+    "ledger_archive_rules::ArchiveTemporary::Hold",
+    "ledger_archive_rules::archive_temporary",
+    "ledger_archive_rules::ArchiveBarrier",
+    "ledger_archive_rules::ArchiveBarrier::FileSync",
+    "ledger_archive_rules::ArchiveBarrier::Rename",
+    "ledger_archive_rules::ArchiveBarrier::FinalSync",
+    "ledger_archive_rules::ArchiveBarrier::DirectorySync",
+    "ledger_archive_rules::archive_barriers",
+    "ledger_archive_rules::ArchiveWithdrawal",
+    "ledger_archive_rules::ArchiveWithdrawal::Neutralize",
+    "ledger_archive_rules::ArchiveWithdrawal::FileSync",
+    "ledger_archive_rules::ArchiveWithdrawal::DirectorySync",
+    "ledger_archive_rules::archive_withdrawal",
+    "ledger_archive_rules::archive_rename_succeeded",
+]

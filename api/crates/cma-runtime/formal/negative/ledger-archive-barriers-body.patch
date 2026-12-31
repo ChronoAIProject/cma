@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -87,4 +87,4 @@
+ pub fn archive_barriers() -> [ArchiveBarrier; 4] {
+     use ArchiveBarrier::{DirectorySync, FileSync, FinalSync, Rename};
+-    [FileSync, Rename, FinalSync, DirectorySync]
++    [FileSync, FinalSync, Rename, DirectorySync]
+ }

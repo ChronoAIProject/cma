@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -68,5 +68,5 @@
+     if let Some(opened) = archive_opened_descriptor(fd) {
+         ArchiveTemporary::Opened(opened)
+-    } else if errno == Some(already_exists) && index < 255 {
++    } else if errno == Some(already_exists) && index < 254 {
+         ArchiveTemporary::Retry
+     } else {

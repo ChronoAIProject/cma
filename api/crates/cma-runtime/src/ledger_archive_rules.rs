@@ -1,0 +1,112 @@
+//! Exact admission and durability order for a detached ledger archive.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+use crate::enforcement::exact_bytes;
+
+#[cfg(verus_keep_ghost)]
+include!("ledger_archive_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveEntry {
+    Invalid,
+    Ordinary,
+    Completion,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures ledger_archive_entry_rule(name@, entry)))]
+pub fn archive_entry(name: &[u8]) -> ArchiveEntry {
+    if name.is_empty() || exact_bytes(name, b".") || exact_bytes(name, b"..") {
+        return ArchiveEntry::Invalid;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= name@.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] name@[i] != b'/',
+        decreases name@.len() - index,
+    ))]
+    while index < name.len() {
+        if name[index] == b'/' {
+            return ArchiveEntry::Invalid;
+        }
+        index += 1;
+    }
+    if exact_bytes(name, b"ready.json") || exact_bytes(name, b"sealed.json") {
+        ArchiveEntry::Completion
+    } else {
+        ArchiveEntry::Ordinary
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(opened => ensures ledger_archive_open_rule(fd, opened)))]
+pub fn archive_opened_descriptor(fd: i32) -> Option<i32> {
+    if fd >= 0 {
+        Some(fd)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveTemporary {
+    Opened(i32),
+    Retry,
+    Hold,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures ledger_archive_temporary_rule(index, fd, errno, already_exists, action)))]
+pub fn archive_temporary(
+    index: u16,
+    fd: i32,
+    errno: Option<i32>,
+    already_exists: i32,
+) -> ArchiveTemporary {
+    if let Some(opened) = archive_opened_descriptor(fd) {
+        ArchiveTemporary::Opened(opened)
+    } else if errno == Some(already_exists) && index < 255 {
+        ArchiveTemporary::Retry
+    } else {
+        ArchiveTemporary::Hold
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveBarrier {
+    FileSync,
+    Rename,
+    FinalSync,
+    DirectorySync,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(steps => ensures ledger_archive_barriers_rule(steps)))]
+pub fn archive_barriers() -> [ArchiveBarrier; 4] {
+    use ArchiveBarrier::{DirectorySync, FileSync, FinalSync, Rename};
+    [FileSync, Rename, FinalSync, DirectorySync]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveWithdrawal {
+    Neutralize,
+    FileSync,
+    DirectorySync,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(withdrawal => ensures ledger_archive_withdrawal_rule(publication, withdrawal)))]
+pub fn archive_withdrawal<E>(publication: Result<(), E>) -> Option<(E, [ArchiveWithdrawal; 3])> {
+    use ArchiveWithdrawal::{DirectorySync, FileSync, Neutralize};
+    match publication {
+        Ok(()) => None,
+        Err(error) => Some((error, [Neutralize, FileSync, DirectorySync])),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(renamed => ensures ledger_archive_rename_rule(status, renamed)))]
+pub fn archive_rename_succeeded(status: i64) -> bool {
+    status == 0
+}

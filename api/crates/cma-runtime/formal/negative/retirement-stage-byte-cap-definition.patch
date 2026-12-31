@@ -1,0 +1,5 @@
+--- a/src/retirement_stage_rules_spec.rs
++++ b/src/retirement_stage_rules_spec.rs
+@@ -7,1 +7,1 @@
+-        &&& (remaining is Some <==> length <= limit)
++        &&& (remaining is Some ==> length <= limit)

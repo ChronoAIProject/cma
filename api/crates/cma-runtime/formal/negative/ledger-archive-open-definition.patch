@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -12,5 +12,5 @@
+
+     pub open spec fn ledger_archive_open_rule(fd: i32, opened: Option<i32>) -> bool {
+-        &&& (opened is Some <==> fd >= 0)
++        &&& (fd >= 0 ==> opened is Some)
+         &&& (opened is Some ==> opened == Some(fd))
+     }

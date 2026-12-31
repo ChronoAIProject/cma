@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -28,6 +28,4 @@
+     pub open spec fn ledger_archive_barriers_rule(steps: [ArchiveBarrier; 4]) -> bool {
+         &&& steps@[0] is FileSync
+-        &&& steps@[1] is Rename
+-        &&& steps@[2] is FinalSync
+         &&& steps@[3] is DirectorySync
+     }

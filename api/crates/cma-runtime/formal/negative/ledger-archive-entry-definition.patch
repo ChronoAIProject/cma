@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -3,5 +3,5 @@
+ verus! {
+     pub open spec fn ledger_archive_entry_rule(name: Seq<u8>, entry: ArchiveEntry) -> bool {
+-        let invalid = name.len() == 0 || same_bytes(name, b"."@) || same_bytes(name, b".."@)
++        let invalid = (name.len() == 0 && entry is Invalid) || same_bytes(name, b"."@) || same_bytes(name, b".."@)
+             || (exists|i: int| 0 <= i < name.len() && #[trigger] name[i] == b'/');
+         let completion = same_bytes(name, b"ready.json"@) || same_bytes(name, b"sealed.json"@);

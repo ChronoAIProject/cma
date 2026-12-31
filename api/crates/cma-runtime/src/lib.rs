@@ -69,3 +69,8 @@ pub mod writer_map_inventory;
 
 #[path = "manager_ownership/manager_plan.rs"]
 pub mod manager_ownership_plan;
+
+pub mod held_storage_rules;
+pub mod retirement_stage_rules;
+
+pub mod ledger_archive_rules;

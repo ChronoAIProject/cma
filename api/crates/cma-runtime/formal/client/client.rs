@@ -1210,3 +1210,8 @@ mod writer_map_parser_client;
 mod writer_map_inventory_client;
 
 mod manager_ownership_plan_client;
+
+mod held_storage_rules_client;
+mod retirement_stage_rules_client;
+
+mod ledger_archive_rules_client;
