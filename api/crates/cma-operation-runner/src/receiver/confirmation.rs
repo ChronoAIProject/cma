@@ -196,10 +196,19 @@ impl ReceiverExchange {
         })
     }
 
+    /// Carry the observed grant with its window. The clock is read only for an
+    /// observed grant, and one sample decides the window and its time left.
     // formal: core — Give the time that the window leaves at this sample to the readback rule. | receiver::receiver_readback_plan
-    fn readback(&self, observed: Option<Instant>, now: Instant) -> ReceiverReadbackPlan<Instant> {
+    fn readback(
+        &self,
+        observed: Option<Instant>,
+        clock: impl FnOnce() -> Instant,
+    ) -> ReceiverReadbackPlan<(Instant, Option<Instant>)> {
         receiver_readback_plan(
-            observed.map(|until| (until, self.remaining(now, until))),
+            observed.map(|until| {
+                let now = clock();
+                ((until, self.window(now, until)), self.remaining(now, until))
+            }),
             None,
         )
     }
@@ -304,16 +313,16 @@ where
         nonce: challenge.nonce,
     };
     let acknowledgement = tokio::time::timeout_at(confirmation_deadline(valid_until, deadline), async {
-        match exchange.readback(port.readback_grant(scope, request, &grant).await?, Instant::now()) {
+        match exchange.readback(port.readback_grant(scope, request, &grant).await?, Instant::now) {
             ReceiverReadbackPlan::Missing => {
                 tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
-            ReceiverReadbackPlan::Refuse(proved_until) => {
+            ReceiverReadbackPlan::Refuse((proved_until, _)) => {
                 tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms, reason = "pre_confirm_window_refused", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
-            ReceiverReadbackPlan::Grant(proved_until) => port.arm_confirmation(confirmation_deadline(
+            ReceiverReadbackPlan::Grant((proved_until, _)) => port.arm_confirmation(confirmation_deadline(
                 confirmation_deadline(valid_until, deadline),
                 proved_until,
             )),
@@ -327,7 +336,7 @@ where
         }
         match exchange.readback(
             port.readback_acknowledged_grant(scope, request, &grant, &acknowledgement).await?,
-            Instant::now(),
+            Instant::now,
         ) {
             ReceiverReadbackPlan::Missing => {
                 tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
@@ -358,7 +367,7 @@ where
 /// `grant.until`. The Store supplies a fresh grant deadline for the extension
 /// and for the final readback. The runtime starts its lease between the
 /// dispatch of the challenge and its reply.
-// formal: core — Extend the live grant before the pinned challenge, then sample the window only after both exchanges and the connection proof. | receiver_renewal::pinned_renewal_challenge
+// formal: core — Extend the live grant before the pinned challenge, then sample the window only after both exchanges and the connection proof. | receiver::receiver_readback_plan
 pub async fn refresh_receiver<P, R>(
     port: &P,
     scope: &WorkScope<'_>,
@@ -438,9 +447,8 @@ where
     let Some((exchange, observed)) = finished else {
         return Ok(None);
     };
-    let now = Instant::now();
-    Ok(match exchange.readback(observed, now) {
-        ReceiverReadbackPlan::Grant(until) => exchange.window(now, until),
+    Ok(match exchange.readback(observed, Instant::now) {
+        ReceiverReadbackPlan::Grant((_, window)) => window,
         ReceiverReadbackPlan::Missing | ReceiverReadbackPlan::Refuse(_) => None,
     })
 }
