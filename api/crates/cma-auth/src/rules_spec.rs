@@ -156,7 +156,7 @@ pub open spec fn local_key_name_fields_rule(
 pub open spec fn local_key_prefix_edges(name: Seq<u8>, deployment: Seq<u8>) -> bool {
     &&& 5 + deployment.len() <= name.len()
     &&& name[0] == b'c' && name[1] == b'm' && name[2] == b'a' && name[3] == b':'
-    &&& name[4 + deployment.len()] == b':'
+    &&& name[4 + deployment.len() as int] == b':'
 }
 
 pub open spec fn local_key_name_prefix_rule(
