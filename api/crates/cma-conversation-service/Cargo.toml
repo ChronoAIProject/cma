@@ -75,6 +75,7 @@ items = [
     "operation_admission",
     "operation_admission::rules",
     "operation_admission::rules::active_turn",
+    "operation_admission::rules::control_dispatch_result",
     "operation_admission::rules::positive_active_turn",
     "operation_admission::rules::no_recorded_turn",
     "operation_admission::rules::AttachmentRefusal",

@@ -4,6 +4,12 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn control_dispatch_requires_the_original_receipt() {
+    assert_eq!(control_dispatch_result(Some((7, "accepted"))), Ok((7, "accepted")));
+    assert_eq!(control_dispatch_result(None::<u64>), Err("a control or linear input was incorrectly queued"));
+}
+
+#[test]
 fn only_claimed_missing_or_stale_attachments_recover() {
     for (refusal, recover_when_claimed) in [
         (AttachmentRefusal::Missing, true),

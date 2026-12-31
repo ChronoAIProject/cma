@@ -7,6 +7,21 @@ use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_control_dispatch_result<R>(receipt: Option<R>) {
+    let exact = control_dispatch_result(Some(73u64));
+    assert(exact == Ok(73)); // checks control_dispatch_result_rule with operation_admission_client::check_control_dispatch_result in operation_admission::control_dispatch_requires_the_original_receipt
+    let queued = control_dispatch_result(None::<u64>);
+    assert(match queued {
+        Err(detail) => detail@ == "a control or linear input was incorrectly queued"@,
+        Ok(_) => false,
+    });
+    let actual = control_dispatch_result(receipt);
+    assert(match actual {
+        Ok(original) => receipt == Some(original),
+        Err(detail) => receipt is None && detail@ == "a control or linear input was incorrectly queued"@,
+    });
+}
+
 pub fn check_recover_runtime_attachment<C>(claim: Option<C>, refusal: AttachmentRefusal) {
     let stale = recover_runtime_attachment(Some(1u64), AttachmentRefusal::StaleGeneration);
     assert(stale); // checks recover_runtime_attachment_rule with operation_admission_client::check_recover_runtime_attachment in operation_admission::only_claimed_missing_or_stale_attachments_recover

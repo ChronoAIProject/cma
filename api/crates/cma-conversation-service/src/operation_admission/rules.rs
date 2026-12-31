@@ -10,6 +10,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Preserve a dispatched receipt. A control or linear input cannot return a queued result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_dispatch_result_rule(receipt, result)))]
+pub fn control_dispatch_result<R>(receipt: Option<R>) -> Result<R, &'static str> {
+    match receipt {
+        Some(receipt) => Ok(receipt),
+        None => Err("a control or linear input was incorrectly queued"),
+    }
+}
+
 // Rule — Preserve the active turn exactly when its recorded sequence is positive.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures positive_active_turn_rule(turn, result)))]
 pub fn positive_active_turn(turn: Option<u64>) -> Option<u64> {

@@ -2,6 +2,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn control_dispatch_result_rule<R>(receipt: Option<R>, result: Result<R, &'static str>) -> bool {
+    match result {
+        Ok(original) => receipt == Some(original),
+        Err(detail) => receipt is None && detail@ == "a control or linear input was incorrectly queued"@,
+    }
+}
+
 pub open spec fn positive_active_turn_rule(turn: Option<u64>, result: Option<u64>) -> bool {
     match result {
         Some(sequence) => sequence != 0 && turn == Some(sequence),

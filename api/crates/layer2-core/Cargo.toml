@@ -7193,6 +7193,7 @@ items = [
     "sandbox::agent_io::AgentEventKind::UsageUpdated::turn_sequence",
     "sandbox::agent_io::AgentInput",
     "sandbox::agent_io::AgentInput::canonical",
+    "sandbox::agent_io::AgentInput::into_text",
     "sandbox::agent_io::AgentInput::content",
     "sandbox::agent_io::AgentInput::external_event",
     "sandbox::agent_io::AgentInput::task_acceptance",

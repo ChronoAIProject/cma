@@ -1,18 +1,18 @@
 use std::collections::BTreeMap;
 
-use crate::{AgentId, Caller};
-use crate::operation_admission::rules::{command_evidence, message_route, CommandEvidence, MessageRoute};
-
-use super::super::{
-    AgentApprovalDecision, AgentMessageOutcome, AgentOperationError, AgentOperationReceipt,
-    AgentOperationService,
+use crate::agent_operation_service::{AgentMessageOutcome, AgentOperationReceipt, AgentOperationService};
+use crate::operation_admission::rules::{
+    command_evidence, control_dispatch_result, message_route, CommandEvidence, MessageRoute,
 };
-use super::{AgentCommand, AgentInput, AgentInputOrder};
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, AgentCommand, AgentInput, AgentInputOrder};
+use layer2_core::sandbox::{AgentApprovalDecision, AgentOperationError};
+use layer2_core::{AgentId, Caller};
 
 impl AgentOperationService {
     /// Common typed entry point for interaction adapters. The authenticated
     /// caller is supplied separately from untrusted intent and checked again
     /// against retained ownership and dispatch fences by each operation.
+    // formal: core — Route the original caller and command without an admitted receipt. | operation_admission::rules::command_evidence
     pub async fn execute_command(
         &self,
         caller: &Caller,
@@ -28,7 +28,7 @@ impl AgentOperationService {
         caller: &Caller,
         id: &AgentId,
         command: AgentCommand,
-        admitted: Option<&super::AdmittedAgentCommand>,
+        admitted: Option<&AdmittedAgentCommand>,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
         self.require_owner_authority(caller)?;
         command_evidence(
@@ -88,6 +88,7 @@ impl AgentOperationService {
         }
     }
 
+    // formal: core — Submit the caller's exact text as an ordinary command. | operation_admission::rules::command_evidence
     pub async fn send_message(
         &self,
         caller: &Caller,
@@ -98,6 +99,7 @@ impl AgentOperationService {
             .await
     }
 
+    // formal: core — Retain the supplied previous turn and metadata and require a dispatched result. | operation_admission::rules::control_dispatch_result
     pub async fn send_linear_message(
         &self,
         caller: &Caller,
@@ -122,6 +124,7 @@ impl AgentOperationService {
         )
     }
 
+    // formal: core — Retain the exact steering text and require a dispatched result. | operation_admission::rules::control_dispatch_result
     pub async fn steer(
         &self,
         caller: &Caller,
@@ -140,6 +143,7 @@ impl AgentOperationService {
         )
     }
 
+    // formal: core — Interrupt the specified Agent and require a dispatched result. | operation_admission::rules::control_dispatch_result
     pub async fn interrupt(
         &self,
         caller: &Caller,
@@ -151,6 +155,7 @@ impl AgentOperationService {
         )
     }
 
+    // formal: core — Retain the exact approval identity and decision and require a dispatched result. | operation_admission::rules::control_dispatch_result
     pub async fn answer_approval(
         &self,
         caller: &Caller,
@@ -172,11 +177,11 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Return the original dispatch receipt or refuse the queued outcome. | operation_admission::rules::control_dispatch_result
 fn dispatched(outcome: AgentMessageOutcome) -> Result<AgentOperationReceipt, AgentOperationError> {
-    match outcome {
-        AgentMessageOutcome::Dispatched(receipt) => Ok(receipt),
-        AgentMessageOutcome::Queued { .. } => Err(AgentOperationError::Corrupt(
-            "a control or linear input was incorrectly queued".into(),
-        )),
-    }
+    let receipt = match outcome {
+        AgentMessageOutcome::Dispatched(receipt) => Some(receipt),
+        AgentMessageOutcome::Queued { .. } => None,
+    };
+    control_dispatch_result(receipt).map_err(|detail| AgentOperationError::Corrupt(detail.into()))
 }

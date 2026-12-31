@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Ok(original) => receipt == Some(original),
++        Ok(_) => receipt is Some,
+         Err(detail) => receipt is None && detail@ == "a control or linear input was incorrectly queued"@,
