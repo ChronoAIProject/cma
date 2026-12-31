@@ -411,3 +411,68 @@ fn binding_conversation_starts_only_from_ready_with_original_custody() {
     assert!(!provision.agent_id.as_str().is_empty());
     assert!(!provision.worktree_id.as_str().is_empty());
 }
+
+#[test]
+fn binding_construction_preserves_initial_stage_and_custody() {
+    use cma_sandbox_domain::binding::model::BindingWork;
+
+    let original = binding();
+    let mut profile = original.profile.clone();
+    profile.profile_digest = format!("sha256:{}", "b".repeat(64));
+    let endpoint = Some("https://tool.example.test".to_owned());
+    let create = |profile| {
+        ProviderBinding::new_with_tool_endpoint(
+            original.binding_id.clone(),
+            original.manager.clone(),
+            profile,
+            "a".repeat(64),
+            endpoint.clone(),
+            original.created_at.clone(),
+        )
+        .unwrap()
+    };
+    let failed = create(profile.clone());
+    assert_eq!(
+        failed.state,
+        BindingState::Failed {
+            reason: "environment is required".into()
+        }
+    );
+    assert_eq!(failed.work, BindingWork::Idle);
+    assert_eq!(failed.profile, profile);
+    assert_eq!(failed.tool_endpoint, endpoint);
+    assert_eq!(failed.manager, original.manager);
+    assert_eq!(failed.owner, profile.owner);
+    assert_eq!(failed.revision, 1);
+    assert_eq!(failed.generation, 1);
+    assert!(failed.generation_guard.is_none());
+    assert!(failed.previous.is_none());
+    assert!(failed.existing_agent.is_none());
+
+    profile.environment = Some(
+        serde_json::from_value(serde_json::json!({
+            "sandbox": {
+                "cpu_millis": 1000,
+                "memory_mib": 2048,
+                "agent_provider": "codex",
+                "model_access": "chronoai_managed",
+                "max_workspaces": 4,
+                "max_agents_per_workspace": 8
+            },
+            "workspace": {
+                "location": {"type": "directory", "name": "project"},
+                "name": "project"
+            }
+        }))
+        .unwrap(),
+    );
+    let ready = create(profile.clone());
+    assert_eq!(ready.state, BindingState::Provisioning);
+    assert_eq!(ready.work, BindingWork::AwaitingCredential);
+    assert_eq!(ready.honoured, profile.honoured);
+    assert_eq!(ready.refused, profile.refused);
+    assert_eq!(ready.profile, profile);
+    assert!(!ready.sandbox_id.as_str().is_empty());
+    assert!(!ready.workspace_id.as_str().is_empty());
+    assert_eq!(ready.updated_at, original.created_at);
+}

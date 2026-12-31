@@ -381,3 +381,18 @@ pub fn plan_binding_conversation_start(
         None => BindingConversationStart::Provision,
     })
 }
+
+/// Select the initial work using the retained environment observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures binding_initial_stage_rule(profile, &plan)))]
+pub fn binding_initial_stage(profile: &BindingProfilePlan) -> (BindingState, BindingWork) {
+    if profile.environment.is_some() {
+        (BindingState::Provisioning, BindingWork::AwaitingCredential)
+    } else {
+        (
+            BindingState::Failed {
+                reason: "environment is required".to_owned(),
+            },
+            BindingWork::Idle,
+        )
+    }
+}

@@ -192,4 +192,18 @@ pub open spec fn binding_conversation_start_rule(
     }
 }
 
+pub open spec fn binding_initial_stage_rule(
+    profile: &BindingProfilePlan, plan: &(BindingState, BindingWork),
+) -> bool {
+    if profile.environment is Some {
+        plan.0 is Provisioning && plan.1 is AwaitingCredential
+    } else {
+        &&& plan.1 is Idle
+        &&& match &plan.0 {
+            BindingState::Failed { reason } => reason@ == "environment is required"@,
+            _ => false,
+        }
+    }
+}
+
 }

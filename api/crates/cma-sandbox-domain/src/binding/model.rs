@@ -9,7 +9,7 @@ pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 pub use super::model_identity::{
-    next_retained_binding_revision, plan_binding_conversation_start,
+    binding_initial_stage, next_retained_binding_revision, plan_binding_conversation_start,
     retained_binding_fields_allowed, retained_binding_lifecycle_allowed,
     retained_binding_reconfigure_allowed, same_provider_binding, BindingConversationStart,
     BindingState, BindingWork, ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
@@ -27,7 +27,7 @@ impl ProviderBinding {
         Self::new_with_tool_endpoint(binding_id, manager, profile, key_sha256, None, at)
     }
 
-    // formal: open — Prove initial state, work stage and the exact generated record fields.
+    // formal: core — Apply the initial stage, generate the hierarchy IDs in order and validate the complete record. | binding::model_identity::binding_initial_stage
     pub fn new_with_tool_endpoint(
         binding_id: String,
         manager: SubjectId,
@@ -36,16 +36,7 @@ impl ProviderBinding {
         tool_endpoint: Option<String>,
         at: String,
     ) -> Result<Self, String> {
-        let (state, work) = if profile.environment.is_some() {
-            (BindingState::Provisioning, BindingWork::AwaitingCredential)
-        } else {
-            (
-                BindingState::Failed {
-                    reason: "environment is required".into(),
-                },
-                BindingWork::Idle,
-            )
-        };
+        let (state, work) = binding_initial_stage(&profile);
         let result = Self {
             binding_id,
             reset_format: None,

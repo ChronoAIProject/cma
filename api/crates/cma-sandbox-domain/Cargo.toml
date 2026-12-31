@@ -4775,6 +4775,7 @@ items = [
     "binding::model::BindingConversationStart::Borrowed",
     "binding::model::BindingConversationStart::Provision",
     "binding::model::plan_binding_conversation_start",
+    "binding::model::binding_initial_stage",
     "binding::model::ProviderBinding::require_credential_admission",
     "binding::model::ProviderBinding::require_credential_retirement",
     "binding::model::ProviderBinding::require_generation",

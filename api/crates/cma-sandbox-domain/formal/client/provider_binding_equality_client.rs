@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::model::binding_initial_stage;
 use cma_sandbox_domain::binding::model::{plan_binding_conversation_start, BindingConversationStart};
 use cma_sandbox_domain::binding::model::{next_retained_binding_revision, retained_binding_reconfigure_allowed};
 use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
@@ -144,6 +145,13 @@ pub fn check_binding_conversation_start(binding: &ProviderBinding) {
             && agent.worktree_id.0@ == binding.existing_agent->0.worktree_id.0@,
         None => true,
     });
+}
+
+pub fn check_binding_initial_stage(profile: &BindingProfilePlan) {
+    let (state, work) = binding_initial_stage(profile);
+    assert((state is Provisioning) == (profile.environment is Some)); // checks binding_initial_stage_rule with provider_binding_equality_client::check_binding_initial_stage in binding_provider_equality::binding_construction_preserves_initial_stage_and_custody
+    assert((work is AwaitingCredential) == (profile.environment is Some));
+    assert(profile.environment is None ==> state is Failed && work is Idle);
 }
 
 }
