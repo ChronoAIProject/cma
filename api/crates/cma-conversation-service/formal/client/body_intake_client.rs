@@ -22,7 +22,6 @@ pub fn check_retained_charge(reserved: usize, observed: usize) {
     let shorter = retained_charge(8, 2);
     let exact = retained_charge(8, 8);
     let excess = retained_charge(8, 9);
-    assert(shorter == Some(2usize) && exact == Some(8usize) && excess is None
-        && (actual is Some ==> actual->Some_0 == observed && observed <= reserved)); // checks retained_charge_rule with check_retained_charge in body_intake_boundaries
+    assert(shorter == Some(2usize) && exact == Some(8usize) && excess is None && (actual is Some ==> actual->Some_0 == observed && observed <= reserved)); // checks retained_charge_rule with check_retained_charge in body_intake_boundaries
 }
 }
