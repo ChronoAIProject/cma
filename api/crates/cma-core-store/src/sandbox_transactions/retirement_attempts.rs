@@ -7,21 +7,17 @@ use mongodb::{error::Error, ClientSession};
 
 use super::ApplyError;
 use crate::operation_claims::folded_retirement::OperationClaimCollision;
-use crate::transaction_terminal::publication::{
-    commit_transaction, start_transaction, CommitOutcome,
-};
+use crate::transaction_terminal::publication::{commit_transaction, start_transaction};
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::CoreStore;
 
-/// Concurrent same-owner retirements contend on `allocation_buckets`. Match
-/// admission retry headroom with tight low-millisecond initial backoff so
-/// bursts of 7-10 concurrent DELETEs resolve without 503s.
-const RETIRE_TRANSACTION_ATTEMPTS: usize = 16;
-
-pub enum RetirementTransactionStart {
-    Runner,
-    CallerScope,
-}
+pub mod rules;
+pub use rules::RetirementTransactionStart;
+use rules::{
+    retirement_attempt, retirement_body_retries, retirement_commit_step, retirement_confirmation,
+    retirement_failure_step, retirement_pause, RetirementAttempt, RetirementCommit,
+    RetirementFailure, RetirementFailureStep, RetirementPause,
+};
 
 pub enum RetirementAttemptError {
     Start(Error),
@@ -29,6 +25,7 @@ pub enum RetirementAttemptError {
 }
 
 impl From<ApplyError> for RetirementAttemptError {
+    // formal: no decision — Keep the error of the transaction body as it is.
     fn from(error: ApplyError) -> Self {
         Self::Body(error)
     }
@@ -38,17 +35,23 @@ impl From<ApplyError> for RetirementAttemptError {
 #[derive(Debug)]
 pub struct OutboxIdentityCollision(pub Error);
 
+/// Whether a failed transaction body left nothing behind and may run again.
+// formal: core — Accept a transient label or one of the two identity markers. | MongoDB driver | The driver holds the labels and the marker of its custom error. | sandbox_transactions::retirement_attempts::rules::retirement_body_retries
 pub fn retryable_body_error(error: &Error) -> bool {
-    is_transient(error)
-        || error.get_custom::<OutboxIdentityCollision>().is_some()
-        || error.get_custom::<OperationClaimCollision>().is_some()
+    retirement_body_retries(
+        is_transient(error),
+        error.get_custom::<OutboxIdentityCollision>().is_some(),
+        error.get_custom::<OperationClaimCollision>().is_some(),
+    )
 }
 
-fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
+enum AttemptStep<T> {
+    Finished(Result<T, SandboxStoreError>),
+    Again,
 }
 
 impl CoreStore {
+    // formal: core — Start every attempt here and leave all bounds to the shared runner. | sandbox_transactions::retirement_attempts::rules::retirement_attempt
     pub async fn retirement_transaction<T>(
         &self,
         apply: impl AsyncFn(&mut ClientSession) -> Result<T, ApplyError>,
@@ -58,6 +61,7 @@ impl CoreStore {
             .await
     }
 
+    // formal: core — Run the attempts on one session until one finishes, and report an unconfirmed commit after the last one. | MongoDB driver, tokio time and UUID | A finished attempt is returned as it is. A session or transaction that cannot start is unavailable. | sandbox_transactions::retirement_attempts::rules::retirement_attempt
     pub async fn retirement_transaction_attempts<T, E>(
         &self,
         start: RetirementTransactionStart,
@@ -72,64 +76,103 @@ impl CoreStore {
             .client()
             .start_session()
             .await
-            .map_err(unavailable)?;
-        for attempt in 0..RETIRE_TRANSACTION_ATTEMPTS {
-            if attempt > 0 {
-                let jitter = uuid::Uuid::new_v4().as_u128() as u64;
-                let delay = match attempt {
-                    1 => Duration::from_micros(500 + (jitter % 1_000)),
-                    2 => Duration::from_micros(1_000 + (jitter % 2_000)),
-                    3 => Duration::from_micros(2_000 + (jitter % 3_000)),
-                    4 => Duration::from_micros(3_000 + (jitter % 4_000)),
-                    5 => Duration::from_micros(5_000 + (jitter % 5_000)),
-                    _ => contention_delay(attempt - 3, jitter),
-                };
-                tokio::time::sleep(delay).await;
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let mut attempt = 0;
+        while let RetirementAttempt::Run { pause, begin } = retirement_attempt(attempt, start) {
+            if pause {
+                let seed = uuid::Uuid::new_v4().as_u128() as u64;
+                tokio::time::sleep(pause_duration(attempt, seed)).await;
             }
-            if matches!(start, RetirementTransactionStart::Runner) {
-                start_transaction(&mut tx).await.map_err(unavailable)?;
+            if begin {
+                start_transaction(&mut tx)
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
             }
-            let result = match apply(&mut tx).await.map_err(Into::into) {
-                Ok(result) => result,
-                // The starter owns cleanup for a failed snapshot barrier.
-                Err(RetirementAttemptError::Start(error)) => return Err(unavailable(error)),
-                Err(RetirementAttemptError::Body(error)) => {
-                    let aborted = tx.abort_guarded().await;
-                    match error {
-                        ApplyError::Driver(error)
-                            if retryable_body_error(&error)
-                                && attempt + 1 < RETIRE_TRANSACTION_ATTEMPTS =>
-                        {
-                            aborted.map_err(unavailable)?;
-                            continue;
-                        }
-                        ApplyError::Driver(error) => {
-                            let original = error
-                                .get_custom::<OutboxIdentityCollision>()
-                                .map(|collision| &collision.0)
-                                .or_else(|| {
-                                    error
-                                        .get_custom::<OperationClaimCollision>()
-                                        .map(|collision| &collision.0)
-                                })
-                                .unwrap_or(&error);
-                            return Err(unavailable(original));
-                        }
-                        ApplyError::Domain(error) => return Err(error),
-                    }
-                }
+            let step = match apply(&mut tx).await {
+                Ok(sealed) => settle_commit(&mut tx, sealed, &confirm).await,
+                Err(error) => settle_failure(&mut tx, error.into(), attempt).await,
             };
-            match commit_transaction(&mut tx).await {
-                CommitOutcome::Committed => return Ok(result),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(error) => {
-                    return confirm(result).await?.ok_or_else(|| unavailable(error));
-                }
-                CommitOutcome::Failed(error) => return Err(unavailable(error)),
+            if let AttemptStep::Finished(result) = step {
+                return result;
             }
+            attempt += 1;
         }
         Err(SandboxStoreError::Unavailable(
             "retirement commit could not be confirmed".into(),
         ))
+    }
+}
+
+// formal: core — Use the short jittered pause first and the shared contention pause later. | Duration | The kit proves the shared pause. | sandbox_transactions::retirement_attempts::rules::retirement_pause
+fn pause_duration(attempt: usize, seed: u64) -> Duration {
+    match retirement_pause(attempt, seed) {
+        RetirementPause::Micros(micros) => Duration::from_micros(micros),
+        RetirementPause::Contention(step) => contention_delay(step, seed),
+    }
+}
+
+// formal: core — Commit the applied body and act on the resolved commit. | MongoDB driver | An unknown commit is judged by its durable confirmation. | sandbox_transactions::retirement_attempts::rules::retirement_commit_step
+async fn settle_commit<T>(
+    tx: &mut ClientSession,
+    sealed: T,
+    confirm: &impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
+) -> AttemptStep<T> {
+    match retirement_commit_step(commit_transaction(tx).await, sealed) {
+        RetirementCommit::Sealed(sealed) => AttemptStep::Finished(Ok(sealed)),
+        RetirementCommit::Again => AttemptStep::Again,
+        RetirementCommit::Confirm(sealed, error) => {
+            AttemptStep::Finished(confirm_commit(sealed, error, confirm).await)
+        }
+        RetirementCommit::Unavailable(error) => {
+            AttemptStep::Finished(Err(SandboxStoreError::Unavailable(error.to_string())))
+        }
+    }
+}
+
+// formal: core — Accept an unknown commit only when the durable record confirms it. | caller's confirmation read | An unconfirmed commit keeps the driver's text. | sandbox_transactions::retirement_attempts::rules::retirement_confirmation
+async fn confirm_commit<T>(
+    sealed: T,
+    error: Error,
+    confirm: &impl AsyncFn(T) -> Result<Option<T>, SandboxStoreError>,
+) -> Result<T, SandboxStoreError> {
+    let observed = confirm(sealed).await;
+    retirement_confirmation(observed, SandboxStoreError::Unavailable(error.to_string()))
+}
+
+// formal: core — Abort a failed body and decide whether it runs again. | MongoDB driver | The starter owns the cleanup of a failed start. The text of an identity collision is the driver's original one. | sandbox_transactions::retirement_attempts::rules::retirement_failure_step
+async fn settle_failure<T>(
+    tx: &mut ClientSession,
+    error: RetirementAttemptError,
+    attempt: usize,
+) -> AttemptStep<T> {
+    let unavailable = |error: &Error| SandboxStoreError::Unavailable(error.to_string());
+    let failure = match error {
+        RetirementAttemptError::Start(error) => RetirementFailure::Start(unavailable(&error)),
+        RetirementAttemptError::Body(error) => {
+            let aborted = tx.abort_guarded().await;
+            match error {
+                ApplyError::Driver(error) => {
+                    let original = error
+                        .get_custom::<OutboxIdentityCollision>()
+                        .map(|collision| &collision.0)
+                        .or_else(|| {
+                            error
+                                .get_custom::<OperationClaimCollision>()
+                                .map(|collision| &collision.0)
+                        })
+                        .unwrap_or(&error);
+                    RetirementFailure::Driver {
+                        error: unavailable(original),
+                        retryable: retryable_body_error(&error),
+                        aborted: aborted.map_err(|abort| unavailable(&abort)),
+                    }
+                }
+                ApplyError::Domain(error) => RetirementFailure::Domain(error),
+            }
+        }
+    };
+    match retirement_failure_step(failure, attempt) {
+        RetirementFailureStep::Again => AttemptStep::Again,
+        RetirementFailureStep::Refused(error) => AttemptStep::Finished(Err(error)),
     }
 }

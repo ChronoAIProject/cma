@@ -42,10 +42,10 @@ mod sandbox_colors;
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
 
-#[path = "boundary/sandbox_transaction_validation.rs"]
-mod sandbox_transaction_validation;
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
+#[path = "boundary/sandbox_transaction_validation.rs"]
+mod sandbox_transaction_validation;
 
 #[path = "boundary/creation_startup.rs"]
 mod creation_startup;
@@ -1358,6 +1358,9 @@ mod agent_operation;
 
 #[path = "boundary/event_append.rs"]
 mod event_append;
+
+#[path = "boundary/retirement_attempts.rs"]
+mod retirement_attempts;
 
 #[path = "boundary/exclusive_claim.rs"]
 mod exclusive_claim;

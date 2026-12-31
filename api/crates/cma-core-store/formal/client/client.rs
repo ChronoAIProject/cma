@@ -905,6 +905,8 @@ mod retained_provider_readback_client;
 
 mod retained_revive_agents_client;
 
+mod retirement_attempts_client;
+
 mod retirement_prefetch_client;
 
 mod folded_claim_client;

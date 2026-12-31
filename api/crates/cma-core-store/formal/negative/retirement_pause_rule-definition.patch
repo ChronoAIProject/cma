@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules_spec.rs
+@@ -27,3 +27,3 @@
+             Some((base, window)) => pause matches RetirementPause::Micros(micros)
+-                && micros as int == base + seed as int % window,
++                && micros as int >= base,
+             None => pause matches RetirementPause::Contention(step)

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_attempts/rules.rs
++++ b/src/sandbox_transactions/retirement_attempts/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn retirement_attempt(attempt: usize, start: RetirementTransactionStart) -> RetirementAttempt {
+-    if attempt >= 16 {
++    if attempt > 16 {
+         return RetirementAttempt::Stop;
