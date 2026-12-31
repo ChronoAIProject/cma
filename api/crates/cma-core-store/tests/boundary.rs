@@ -1105,3 +1105,6 @@ mod agent_log_capture_tail;
 
 #[path = "boundary/recovery_carrier_discriminators.rs"]
 mod recovery_carrier_discriminators;
+
+#[path = "boundary/agent_log_transcript_points.rs"]
+mod agent_log_transcript_points;

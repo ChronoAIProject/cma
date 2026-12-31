@@ -4,6 +4,8 @@ use layer2_core::sandbox::{
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
 };
 
+pub mod rules;
+
 pub struct TranscriptHeaderRequest<'a> {
     facts: &'a AgentLogTurnFacts,
     owner: u64,
@@ -11,15 +13,16 @@ pub struct TranscriptHeaderRequest<'a> {
 }
 
 impl<'a> TranscriptHeaderRequest<'a> {
-    // formal: open — Validate exact turn facts and select ordered unique source positions.
+    // formal: core — Validate the original domain facts, then select their exact source positions. | Layer 2 turn facts | AgentLogTurnFacts::validate, rules::header_points
     pub fn new(facts: &'a AgentLogTurnFacts, through: u64) -> Result<Self, SandboxStoreError> {
         facts.validate(through).map_err(|_| corrupt())?;
         let owner = facts.owner_sequence.ok_or_else(corrupt)?;
-        let mut sequences = vec![facts.turn_sequence, owner];
-        sequences.extend(facts.metadata_sequence);
-        sequences.extend(facts.end_sequence);
-        sequences.sort_unstable();
-        sequences.dedup();
+        let sequences = rules::header_points(
+            facts.turn_sequence,
+            owner,
+            facts.metadata_sequence,
+            facts.end_sequence,
+        );
         Ok(Self {
             facts,
             owner,

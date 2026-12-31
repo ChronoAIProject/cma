@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/rules.rs
++++ b/src/agent_log_segments/transcript_materialize/rules.rs
+@@ -69,3 +69,3 @@
+     let required = earlier_point(Some(turn), Some(owner), Some(after));
+-    let optional = earlier_point(metadata, ending, Some(after));
++    let optional = earlier_point(metadata, None, Some(after));
+     earlier_point(required, optional, Some(after))
