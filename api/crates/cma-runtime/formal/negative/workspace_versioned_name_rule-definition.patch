@@ -1,5 +1,5 @@
 --- a/src/workspace_name_spec.rs
 +++ b/src/workspace_name_spec.rs
-@@ -13 +13 @@
+@@ -13,1 +13,1 @@
 -    result =~= workspace_name_text(workspace, kind)
 +    (workspace@.len() != 0 || kind@.len() != 0) ==> result =~= workspace_name_text(workspace, kind)
