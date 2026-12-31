@@ -116,6 +116,7 @@ impl DesktopReceiver {
         while self.tasks.lock().await.join_next().await.is_some() {}
     }
 
+    // formal: core — Observe and apply the checked retained floor disposition. | desktop_custody::desktop_retained_custody
     fn verify(&self, state: &mut State) -> Result<()> {
         if !desktop_observe_custody(state.poisoned) {
             return Err(unavailable());
@@ -179,8 +180,9 @@ impl DesktopReceiver {
         Ok(())
     }
 
+    // formal: core — Apply the poison gate, observed lease time and checked retained owner. | desktop_admission::desktop_live_floor
     fn live(&self, state: &State, owner: &DesktopOwnership) -> bool {
-        !state.poisoned
+        desktop_observe_custody(state.poisoned)
             && desktop_deadline_current(state.deadline.and_then(remaining_ns))
             && desktop_live_floor(
                 state.record.as_ref().map(|record| {

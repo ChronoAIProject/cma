@@ -184,6 +184,7 @@ impl DesktopReceiver {
         Ok(DesktopAcknowledgement { ownership: owner })
     }
 
+    // formal: core — Apply checked revocation authority before draining and confirm the retained retirement afterwards. | desktop_admission::desktop_can_revoke
     pub(crate) async fn revoke(&self, owner: DesktopOwnership) -> Result<DesktopAcknowledgement> {
         self.check_owner(&owner)?;
         let mut tasks = self.tasks.lock().await;
@@ -220,6 +221,7 @@ impl DesktopReceiver {
         Ok(DesktopAcknowledgement { ownership: owner })
     }
 
+    // formal: core — Clear the admission state and persist the selected retirement. | desktop_custody::desktop_retire_floor
     pub(super) fn retire(&self, state: &mut State) -> Result<()> {
         state.deadline = None;
         state.challenges.clear();
