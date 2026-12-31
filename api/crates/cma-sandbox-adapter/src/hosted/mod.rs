@@ -17,3 +17,7 @@ pub mod retained_metadata_receipt;
 
 pub mod guarded_close_telemetry;
 pub mod guarded_mutation_policy;
+
+#[path = "adapter_credential.rs"]
+pub mod credential_rotation;
+pub mod credential_rotation_policy;

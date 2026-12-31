@@ -518,3 +518,5 @@ mod resume_affinity;
 mod resume_placement;
 
 mod guarded_mutation;
+
+mod credential_rotation;

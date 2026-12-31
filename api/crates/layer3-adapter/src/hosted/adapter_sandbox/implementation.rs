@@ -349,7 +349,15 @@ impl SandboxAdapter for HostedAdapter {
         handle: &RuntimeHandle,
         request: &v4::RotateCredentialRequest,
     ) -> Result<v4::RotateCredentialResponse> {
-        self.rotate_credential_exact(handle, request).await
+        cma_sandbox_adapter::credential_rotation::rotate_credential_exact(
+            request,
+            async { self.verify_mutation_target(handle, request).await.map(|_| ()) },
+            || self.inspect_mutation_receiver(handle, request),
+            || self.backend.rotate_credential(handle, request),
+            |detail| crate::AdapterError::Unsupported(detail.into()),
+            |detail| crate::AdapterError::Rejected(detail.into()),
+        )
+        .await
     }
 
     async fn bootstrap_prepared_runtime(

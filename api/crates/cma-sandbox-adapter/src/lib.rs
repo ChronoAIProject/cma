@@ -112,3 +112,5 @@ pub use agent_sandbox::pool::{pod_policy as native_pool_pod_policy, pod_policy_r
 pub use hosted::retained_metadata_receipt;
 
 pub use hosted::{guarded_close_telemetry, guarded_mutation_policy};
+
+pub use hosted::{credential_rotation, credential_rotation_policy};

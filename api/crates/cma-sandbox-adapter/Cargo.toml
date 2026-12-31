@@ -1253,3 +1253,16 @@ items = [
     "guarded_mutation_policy::GuardedFence::Stale::0", "guarded_mutation_policy::GuardedFence::Acknowledged",
     "guarded_mutation_policy::GuardedFence::Acknowledged::0",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify the original Hosted receiver and qualify the exact route capability and credential rotation acknowledgement."
+items = [
+    "credential_rotation", "credential_rotation::rotate_credential_exact",
+    "credential_rotation_policy", "credential_rotation_policy::credential_route_allowed",
+    "credential_rotation_policy::credential_receipt_disposition",
+    "credential_rotation_policy::CredentialReceiptDisposition",
+    "credential_rotation_policy::CredentialReceiptDisposition::AuthorityMismatch",
+    "credential_rotation_policy::CredentialReceiptDisposition::NotInstalled",
+    "credential_rotation_policy::CredentialReceiptDisposition::Installed",
+]

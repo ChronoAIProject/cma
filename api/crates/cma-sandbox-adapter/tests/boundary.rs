@@ -886,3 +886,6 @@ mod resume_placement;
 
 #[path = "boundary/guarded_mutation.rs"]
 mod guarded_mutation;
+
+#[path = "boundary/credential_rotation.rs"]
+mod credential_rotation;
