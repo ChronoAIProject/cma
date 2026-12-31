@@ -226,6 +226,13 @@ impl AgentService {
             .require([RuntimeCapability::Conversation])
             .map_err(|capability| AgentServiceError::CapabilityUnsupported { capability })?;
         validate_title(request.title.as_deref())?;
+        if let Some(reason) = request
+            .title
+            .as_deref()
+            .and_then(super::AgentTitle::creation_name_error)
+        {
+            return Err(AgentServiceError::InvalidRequest(reason.into()));
+        }
         let (workspace, revision) =
             tokio::join!(self.owned_workspace(caller, workspace_id), async {
                 if frozen_profile {

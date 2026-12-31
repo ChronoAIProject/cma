@@ -1227,6 +1227,7 @@ items = [
     "sandbox::AgentTaskStatus::relevant",
     "sandbox::AgentTitle",
     "sandbox::AgentTitle::as_str",
+    "sandbox::AgentTitle::creation_name_error",
     "sandbox::AgentTitle::fallback",
     "sandbox::AgentTitle::new",
     "sandbox::AgentTitle::sanitize",
