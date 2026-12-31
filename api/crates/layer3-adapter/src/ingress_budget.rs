@@ -9,7 +9,9 @@ const PROCESS_BYTES: usize = 128 * 1024 * 1024;
 mod attachment;
 mod classes;
 mod component;
-pub(crate) mod custody;
+pub(crate) mod custody {
+    pub(crate) use cma_sandbox_contract::ingress_budget::custody::SharedCustody;
+}
 pub(crate) mod diagnostic;
 pub mod failure;
 pub mod observation;
