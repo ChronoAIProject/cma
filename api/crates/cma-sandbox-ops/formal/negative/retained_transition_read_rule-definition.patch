@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_transition_rules_spec.rs
++++ b/src/worker/lifecycle/home_transition_rules_spec.rs
+@@ -11,3 +11,3 @@
+         Confirmed::Applied(Some(actual)) | Confirmed::Replayed(Some(actual)) => {
+-            let same_evidence = launch_permit_facts(actual) == launch_permit_facts(expected);
++            let same_evidence = launch_permit_facts(actual) == launch_permit_facts(expected) || result is Authorized;
+             &&& (result is Authorized <==> same_evidence)

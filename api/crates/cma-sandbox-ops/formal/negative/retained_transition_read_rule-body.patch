@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/home_transition_rules.rs
++++ b/src/worker/lifecycle/home_transition_rules.rs
+@@ -38,3 +38,3 @@
+                 Some(expected),
+-                ImageLaunchPermitRead::Live(Some(actual)),
++                ImageLaunchPermitRead::Live(Some(expected)),
+             ) {

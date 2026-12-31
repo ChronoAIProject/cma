@@ -2765,3 +2765,6 @@ mod startup_publication;
 
 #[path = "boundary/recovery_quiescence_error.rs"]
 mod recovery_quiescence_error;
+
+#[path = "boundary/home_transition.rs"]
+mod home_transition;

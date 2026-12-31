@@ -2,11 +2,18 @@ use cma_operation_runner::fenced_timeout::{
     revive::{resume_retained, RetainedRevivePort},
     revive_rules::{revive_boot_allowed, revive_inspection_matches, ReviveBoot, ReviveInspection},
 };
-use cma_sandbox_ops::worker::lifecycle::reopen_rules::reopen_handle_matches;
 pub(super) use cma_sandbox_ops::worker::lifecycle::revive::retained_revive_successor;
 use cma_sandbox_ops::worker::lifecycle::revive::{
     admits_successor, revive_authority_matches, select_recorded_image, stopped_predecessor_matches,
     RetainedSource, StoppedPredecessor,
+};
+use cma_sandbox_ops::worker::lifecycle::{
+    home_transition::{
+        retained_stopped_revision_matches, retained_transition_matches,
+        retained_transition_readback,
+    },
+    home_transition_rules::TransitionPermitStage,
+    reopen_rules::reopen_handle_matches,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
@@ -323,8 +330,7 @@ impl SandboxWorker {
         effect: &str,
     ) -> std::result::Result<layer3_adapter::RuntimeTransitionPermit, RetainedEffectError> {
         use crate::sandbox::worker::{
-            fenced_timeout::Confirmed, pause_suspend_replay_permit, revive_resume_replay_permit,
-            stopped_sandbox_provider,
+            pause_suspend_replay_permit, revive_resume_replay_permit, stopped_sandbox_provider,
         };
         use layer3_adapter::RuntimeTransitionAction;
 
@@ -347,18 +353,15 @@ impl SandboxWorker {
         // Fresh attempts already proved no prior transition permit in Mongo;
         // the fenced reservation below rejects any unexpected pre-existing permit.
         if let Some(expected_replay) = &scoped_replay {
-            return match store
+            let observed = store
                 .retained_transition_permit(ctx, sandbox, None)
                 .await
-                .map_err(super::support::retained_store_error)?
-            {
-                Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
-                    if permit == *expected_replay =>
-                {
-                    Ok(permit)
-                }
-                _ => Err(RetainedEffectError::CustodyLost),
-            };
+                .map_err(super::support::retained_store_error)?;
+            return retained_transition_readback(
+                TransitionPermitStage::Replay,
+                expected_replay,
+                observed,
+            );
         }
         let key = ctx.keys().supervisor_operation_key(effect);
         let proposed = self
@@ -367,9 +370,11 @@ impl SandboxWorker {
             .prepare_runtime_transition(adoption, key.as_str(), action)
             .await?;
         if let Some(stopped) = &stopped {
-            if proposed.controller_uid != stopped.uid
-                || proposed.resource_version != stopped.resource_version
-            {
+            if !retained_stopped_revision_matches(
+                &proposed,
+                &stopped.uid,
+                &stopped.resource_version,
+            ) {
                 return Err(AdapterError::Rejected(
                     "Op 7 retained provider revision changed before Resume admission".into(),
                 )
@@ -377,25 +382,11 @@ impl SandboxWorker {
             }
         }
         require_provider_placement(ctx)?;
-        match store
+        let observed = store
             .retained_transition_permit(ctx, sandbox, Some(&proposed))
             .await
-            .map_err(super::support::retained_store_error)?
-        {
-            Confirmed::Applied(Some(permit)) | Confirmed::Replayed(Some(permit))
-                if permit == proposed =>
-            {
-                Ok(permit)
-            }
-            Confirmed::StaleFence
-            | Confirmed::Superseded
-            | Confirmed::Applied(Some(_))
-            | Confirmed::Replayed(Some(_)) => Err(RetainedEffectError::CustodyLost),
-            Confirmed::Applied(None) | Confirmed::Replayed(None) => Err(AdapterError::Rejected(
-                "retained transition permit is absent after reservation".into(),
-            )
-            .into()),
-        }
+            .map_err(super::support::retained_store_error)?;
+        retained_transition_readback(TransitionPermitStage::Fresh, &proposed, observed)
     }
 }
 
@@ -422,7 +413,9 @@ pub(super) fn provider_replay_authorized(
         layer3_adapter::RuntimeTransitionAction::Suspend => pause_suspend_replay_permit(ctx),
         layer3_adapter::RuntimeTransitionAction::Resume => revive_resume_replay_permit(ctx),
     };
-    if !rollback_scope_result(scoped.map(|scoped| scoped.as_ref() == Some(permit)))? {
+    if !rollback_scope_result(
+        scoped.map(|scoped| retained_transition_matches(permit, scoped.as_ref())),
+    )? {
         return Ok(false);
     }
     rollback_provider_placement(ctx)

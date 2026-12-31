@@ -1651,3 +1651,6 @@ mod recovery_quiescence_error;
 
 #[path = "unpublished_recovery_driver.rs"]
 mod unpublished_recovery_driver;
+
+#[path = "home_transition.rs"]
+mod home_transition;
