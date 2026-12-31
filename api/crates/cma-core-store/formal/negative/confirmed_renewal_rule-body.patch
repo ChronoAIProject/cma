@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -176,5 +176,5 @@
+     same: impl FnOnce(&R) -> bool,
+ ) -> Option<R> {
+-    if same(&stored) && stored_ms >= renewed_ms {
++    if same(&stored) && stored_ms >= stored_ms {
+         Some(stored)
+     } else {

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -25,5 +25,5 @@
+     policy: ClaimPolicy, holder: &str, holder_read: Option<&str>,
+ ) -> bool {
+-    &&& (holder_read is Some) == (policy is TerminatedOwner)
++    &&& (holder_read is Some) ==> (policy is TerminatedOwner)
+     &&& holder_read matches Some(read) ==> read@ == holder@
+ }
