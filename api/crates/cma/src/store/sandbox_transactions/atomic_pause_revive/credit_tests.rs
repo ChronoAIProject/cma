@@ -766,7 +766,9 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_interrupt_retry_refuses_a_newer_yes() {
-    use crate::store::credit_stop::CreditInterruptProgress::{Pending, StandingUnconfirmed};
+    use cma_core_store::credit_standing::owner_pause::CreditInterruptProgress::{
+        Pending, StandingUnconfirmed,
+    };
 
     let fixture = InterruptFixture::new().await;
     let (_, target, _) = fixture.start_turn().await;
@@ -812,7 +814,7 @@ async fn credit_interrupt_retry_refuses_a_newer_yes() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_interrupt_successor_reaches_pause_after_the_exact_cutoff() {
-    use crate::store::credit_stop::CreditInterruptProgress::{Pending, Settled};
+    use cma_core_store::credit_standing::owner_pause::CreditInterruptProgress::{Pending, Settled};
 
     let fixture = InterruptFixture::new().await;
     let (active, target, _) = fixture.start_turn().await;
