@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1137,2 +1137,2 @@
+         && generation > source
+-        && generation <= high_water
++        && generation < high_water

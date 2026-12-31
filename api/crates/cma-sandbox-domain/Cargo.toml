@@ -4163,6 +4163,8 @@ items = [
     "sandbox::SandboxLimits",
     "sandbox_operation",
     "sandbox_operation::operation_owns_work",
+    "sandbox_operation::observed_recovery_valid",
+    "sandbox_operation::reserved_recovery_valid",
     "sandbox_operation::provider_plan_object",
     "sandbox_operation::provider_plan_bytes",
     "sandbox_operation::provider_plan_inputs",

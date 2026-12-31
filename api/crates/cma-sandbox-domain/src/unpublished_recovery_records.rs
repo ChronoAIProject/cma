@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::binding::validation::valid_sha256;
 use crate::home_recovery_records::SandboxHomeRecovery;
-use crate::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::lease::{ActiveOpLease, MajorOpKind};
 use crate::recovery_generation::provider_source_generation;
 use crate::rotation_records::SandboxRotationIdentity;
 use crate::runtime_binding::RuntimeBinding;
@@ -259,43 +259,23 @@ impl SandboxUnpublishedRecoveryState {
 }
 
 impl SandboxUnpublishedRecoveryState {
-    // formal: open — Prove predecessor, generation, fence and quiescence conditions.
+    // formal: core — Check observed generation first, then the original reservation, predecessor and successor. | sandbox_operation::reserved_recovery_valid
     fn validate_reserved_provision_for(
         &self,
         source: &UnpublishedRecoverySourceView<'_>,
     ) -> Result<(), SandboxModelError> {
         self.validate_observed_provision_for(source.generation_high_water)?;
-        let Some(reservation) = &self.proof.reserved_provision else {
-            return if self.reserved_predecessor.is_none() {
-                Ok(())
-            } else {
-                Err(invalid_reservation())
-            };
-        };
-        let operation = source
-            .operation
-            .filter(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
-            .ok_or_else(invalid_reservation)?;
-        let predecessor = self
-            .reserved_predecessor
-            .as_ref()
-            .ok_or_else(invalid_reservation)?;
-        // Admission validated the old operation before allocating this recovery
-        // operation. Its immutable proof is retained even after the old pending
-        // reservation is cleared and a later replacement reservation is made.
-        if self.proof.boot_id.is_some()
-            || !self.proof.runtime_process_absent
-            || !self.proof.conversations.is_empty()
-            || predecessor.op_kind != MajorOpKind::ReviveSandbox
-            || predecessor.phase != OpExecPhase::Executing
-            || predecessor.op_id != reservation.operation_id
-            || predecessor.op_id == operation.op_id
-            || predecessor.originating_fence() == 0
-            || predecessor.op_fence.checked_add(1) != Some(operation.originating_fence())
-            || reservation.generation <= self.proof.runtime_generation
-            || reservation.generation > source.generation_high_water
-            || (self.quiescence.is_none() && reservation.generation != source.generation_high_water)
-        {
+        if !crate::sandbox_operation::reserved_recovery_valid(
+            self.proof.reserved_provision.as_ref(),
+            self.reserved_predecessor.as_ref(),
+            source.operation,
+            self.proof.boot_id.as_ref(),
+            self.proof.runtime_process_absent,
+            &self.proof.conversations,
+            self.proof.runtime_generation,
+            source.generation_high_water,
+            self.quiescence.as_ref(),
+        ) {
             return Err(invalid_reservation());
         }
         Ok(())
@@ -303,24 +283,24 @@ impl SandboxUnpublishedRecoveryState {
 }
 
 impl SandboxUnpublishedRecoveryState {
-    // formal: open — Prove the observed generation is bounded by the current Sandbox.
+    // formal: core — Compare the observed allocation to the original source and current high-water mark. | sandbox_operation::observed_recovery_valid
     fn validate_observed_provision_for(
         &self,
         generation_high_water: u64,
     ) -> Result<(), SandboxModelError> {
-        if let Some(generation) = self.proof.observed_provision_generation {
-            if self.proof.reserved_provision.is_some()
-                || self.proof.boot_id.is_some()
-                || !self.proof.runtime_process_absent
-                || !self.proof.conversations.is_empty()
-                || generation <= self.proof.runtime_generation
-                || generation > generation_high_water
-                || (self.quiescence.is_none() && generation != generation_high_water)
-            {
-                return Err(SandboxModelError::invalid_value(
-                    "sandbox.unpublished_runtime_recovery.observed_provision_generation",
-                ));
-            }
+        if !crate::sandbox_operation::observed_recovery_valid(
+            self.proof.observed_provision_generation,
+            self.proof.reserved_provision.as_ref(),
+            self.proof.boot_id.as_ref(),
+            self.proof.runtime_process_absent,
+            &self.proof.conversations,
+            self.proof.runtime_generation,
+            generation_high_water,
+            self.quiescence.as_ref(),
+        ) {
+            return Err(SandboxModelError::invalid_value(
+                "sandbox.unpublished_runtime_recovery.observed_provision_generation",
+            ));
         }
         Ok(())
     }

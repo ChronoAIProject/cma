@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1172,2 +1172,2 @@
+         && old.origin != 0
+-        && old.fence.checked_add(1) == Some(next.origin)
++        && old.fence.checked_add(2) == Some(next.origin)
