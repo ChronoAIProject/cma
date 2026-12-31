@@ -261,3 +261,42 @@ fn scope_digest_reports_selected_principal_serialization_failure() {
     auth.replay_principal = Some("P".into());
     auth.scope_digest(&MustNotSerialize, &Unserializable::default());
 }
+
+#[test]
+fn retained_command_authority_preserves_namespace_and_suffix() {
+    let mut auth = authority();
+    for (text, grant) in [
+        ("guild-launch:", Some("")),
+        ("guild-launch:grant:é", Some("grant:é")),
+        ("Guild-launch:grant", None),
+        ("pre:guild-launch:grant", None),
+        ("guild-launch", None),
+    ] {
+        auth.authority_id = text.into();
+        assert_eq!(auth.has_guild_launch_authority(), grant.is_some(), "{text}");
+        assert_eq!(auth.guild_launch_grant(), grant, "{text}");
+        assert!(!auth.has_startup_command_authority(), "{text}");
+    }
+
+    let valid = "0123456789abcdef".repeat(4);
+    for (suffix, valid_operation) in [
+        (valid.as_str(), true),
+        (&valid[..63], false),
+        ("", false),
+        (&format!("{valid}a"), false),
+        (&format!("{}{suffix}", &valid[..63], suffix = "A"), false),
+        (&format!("{}é", &valid[..62]), false),
+    ] {
+        auth.authority_id = format!("agent-startup:{suffix}");
+        assert!(auth.has_startup_command_authority(), "{suffix}");
+        assert_eq!(
+            auth.startup_command_operation(),
+            valid_operation.then_some(suffix),
+            "{suffix}",
+        );
+        assert!(!auth.has_guild_launch_authority());
+    }
+    auth.authority_id = format!("prefix:agent-startup:{valid}");
+    assert!(!auth.has_startup_command_authority());
+    assert_eq!(auth.startup_command_operation(), None);
+}

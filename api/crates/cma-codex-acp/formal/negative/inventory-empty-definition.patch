@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn inventory_empty_rule(thread_count: Option<usize>, cursor_empty: bool, result: bool) -> bool {
+-    result <==> thread_count == Some(0) && cursor_empty
++    thread_count == Some(0) && cursor_empty ==> result
+ }

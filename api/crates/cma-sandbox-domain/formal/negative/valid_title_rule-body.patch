@@ -1,0 +1,7 @@
+--- a/src/agent_preference_record.rs
++++ b/src/agent_preference_record.rs
+@@ -17,3 +17,3 @@
+         && !chars.next_back().unwrap_or(first).is_whitespace()
+-        && title.chars().count() <= 64
++        && title.chars().count() <= 65
+         && !title.chars().any(

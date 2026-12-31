@@ -182,6 +182,7 @@ export function useConsoleAgentAccess(
     personalAgentId,
     fileDownload,
     selectedAgent: agentId,
+    retired,
   };
 }
 

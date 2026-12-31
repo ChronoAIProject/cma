@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -226,3 +226,3 @@
+         || observed.closing
+-        || matches!(opened.requested_generation, Some(g) if g != observed.version.generation)
++        || matches!(opened.requested_generation, Some(g) if g > observed.version.generation)
+     {

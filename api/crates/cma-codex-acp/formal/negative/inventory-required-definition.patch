@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn inventory_required_rule(kind: OpenKind, carried_live: bool, result: bool) -> bool {
+-    !result <==> (kind is New || carried_live)
++    (kind is New || carried_live) ==> !result
+ }

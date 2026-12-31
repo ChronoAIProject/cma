@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -9,3 +9,3 @@
+         Ok(process) => result == &InitPhase::Ready(*process),
+-        Err(()) => result is Failed,
++        Err(()) => !(result is Starting),
+     }

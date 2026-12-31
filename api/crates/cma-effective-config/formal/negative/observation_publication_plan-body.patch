@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -433,3 +433,3 @@
+             State::Deferred(Reason::MissingObservation),
+-            Some(Code::UnresolvedRead),
++            Some(Code::MissingObservation),
+         ),

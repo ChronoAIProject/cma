@@ -1,0 +1,7 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn convergence_shard_rule<T>(stored: &Option<T>, result: &ConvergenceShard<T>) -> bool {
+-    &&& result is DeriveFromId <==> stored is None
++    &&& stored is None ==> result is DeriveFromId
+     &&& result matches ConvergenceShard::Preserve(value) ==> stored == &Some(*value)

@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -37,3 +37,3 @@
+     match state {
+-        InitPhase::Ready(process) => Some(process),
++        InitPhase::Ready(_) => None,
+         _ => None,

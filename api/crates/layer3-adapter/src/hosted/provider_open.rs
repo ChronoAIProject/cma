@@ -127,7 +127,17 @@ impl ProviderHostedControlTransport {
                 authority.as_ref().and(slot),
                 || {
                     dispatch_started.store(true, Ordering::Relaxed);
-                    crate::runtime_request_audit::record_mutation_attempt(mutation, provenance);
+                    let removal = match mutation {
+                        HostedMutation::RemoveWorkspace(remove) => Some((
+                            remove.request.workspace_id.as_str(),
+                            remove.request.rt_op_id.as_str(),
+                        )),
+                        _ => None,
+                    };
+                    cma_sandbox_contract::runtime_request_audit::record_mutation_attempt(
+                        removal,
+                        provenance.runtime.sandbox_id.as_str(),
+                    );
                     self.mutation_http(&endpoint, url, body, Some(mutation))
                 },
             )

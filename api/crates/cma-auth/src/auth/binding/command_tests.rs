@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::tests::{key, reserved_with_owner};
 use super::*;
 use crate::auth::{persistence::MemoryAuthStore, AuthMode};

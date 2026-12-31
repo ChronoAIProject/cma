@@ -1,0 +1,6 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -186,3 +186,2 @@
+     &&& view.scope == header.scope
+-    &&& view.digest == header.digest
+     &&& forall |slot: int| 0 <= slot < INSTALLATION_SWITCH_COUNT ==>

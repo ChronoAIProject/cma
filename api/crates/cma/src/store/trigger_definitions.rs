@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use cma_trigger::trigger_definition_indexes as indexes;
 use layer2_core::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 use layer2_core::trigger_domain::{
     Placement, PlacementId, PlacementUpdate, PublicTrigger, PublicTriggerId, Trigger,
@@ -13,7 +14,7 @@ use layer2_core::trigger_domain::{
 };
 use layer2_core::{SandboxId, StoreError};
 use mongodb::bson::Document;
-use mongodb::{Client, ClientSession, Collection};
+use mongodb::{Client, ClientSession, Collection, IndexModel};
 
 use super::outbox_debts::UnbindTarget;
 use super::sandbox_mongo::MongoSandboxStore;
@@ -30,7 +31,6 @@ mod admission;
 pub(in crate::store) use admission::{fence_new_agent_publisher, surviving_launch_revision};
 pub(in crate::store) mod documents;
 mod draft_admission;
-mod indexes;
 mod launches;
 mod mutations;
 mod profile_resolution;
@@ -53,6 +53,17 @@ pub struct MongoTriggerDefinitionStore {
     pub(super) global_sandbox_limit: u16,
     pub(super) launch_admission_policy: layer2_core::trigger_domain::LaunchAdmissionPolicy,
     pub(super) launch_data: launches::LaunchCollections,
+}
+
+// formal: no decision — Register the supplied indexes and preserve startup error context.
+async fn create_indexes(
+    collection: &Collection<Document>,
+    indexes: Vec<IndexModel>,
+    context: &str,
+) -> Result<(), StoreError> {
+    crate::store::schema::startup_indexes(collection, indexes)
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("{context} indexes: {error}")))
 }
 
 impl MongoTriggerDefinitionStore {
@@ -103,7 +114,19 @@ impl MongoTriggerDefinitionStore {
         .await?;
         launches::LaunchCollections::prepare_schema(database).await?;
         let profiles = Arc::new(MongoProfileStore::handles(database));
-        indexes::ensure(&Self::handles(database, profiles)).await
+        let store = Self::handles(database, profiles);
+        create_indexes(
+            &store.definitions,
+            indexes::definition_indexes(),
+            "Trigger definition",
+        )
+        .await?;
+        create_indexes(
+            &store.revisions,
+            indexes::revision_indexes(),
+            "Trigger definition revision",
+        )
+        .await
     }
 
     pub(super) fn handles(database: &mongodb::Database, profiles: Arc<MongoProfileStore>) -> Self {

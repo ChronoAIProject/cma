@@ -881,8 +881,6 @@ items = [
     "connection_scope::connection_matches_scope",
 ]
 
-
-
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Name an immutable profile by its ID and revision."
@@ -895,6 +893,14 @@ items = [
     "profiles::ProfileRef::revision",
     "profiles::SandboxProfileRef",
     "profiles::WorkspaceProfileRef",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
+items = [
+    "agent_creation_title",
+    "agent_creation_title::creation_title",
 ]
 
 [[package.metadata.cma.does]]
@@ -914,6 +920,14 @@ items = [
     "mutation_guard::same_record",
     "mutation_guard::lease_unchanged",
     "mutation_guard::custody_unchanged",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate a user-supplied Agent title at creation, rename and record validation."
+items = [
+    "agent_preference_record",
+    "agent_preference_record::valid_title",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,5 +1,7 @@
 //! Registry and snapshot checks over validated names and measured lengths.
 
+use crate::observation::Row;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -122,4 +124,37 @@ pub fn complete_registry_bound(rows: &[usize]) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// Retain each original row in its published settings or effects sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(groups => ensures crate::checked_snapshot::row_partition_rule(rows@, groups.0@, groups.1@)))]
+pub fn partition_rows(rows: &[Row]) -> (Vec<&Row>, Vec<&Row>) {
+    let mut effects = Vec::new();
+    let mut settings = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= rows.len(),
+            crate::checked_snapshot::row_sequence(effects@, crate::checked_snapshot::rows_with_effect(rows@.take(index as int), true)),
+            crate::checked_snapshot::row_sequence(settings@, crate::checked_snapshot::rows_with_effect(rows@.take(index as int), false)),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        if row.effect {
+            effects.push(row);
+        } else {
+            settings.push(row);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = rows@.take(index as int + 1);
+            assert(prefix.drop_last() =~= rows@.take(index as int));
+            assert(prefix.last() == *row);
+            reveal_with_fuel(crate::checked_snapshot::rows_with_effect, 2);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(rows@.take(index as int) =~= rows@); }
+    (effects, settings)
 }

@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -87,3 +87,3 @@
+ pub fn purge_completed_persist(observed: Option<bool>) -> bool {
+-    matches!(observed, Some(true))
++    matches!(observed, Some(_))
+ }

@@ -7,6 +7,13 @@ use cma_service_migrations::{
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+#[path = "capture_client.rs"]
+mod capture;
+#[path = "capture_validation_client.rs"]
+mod validation;
+#[path = "convergence_client.rs"]
+mod convergence;
+
 verus! {
 
 pub fn check_claim_observations() {

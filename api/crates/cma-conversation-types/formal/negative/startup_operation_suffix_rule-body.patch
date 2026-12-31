@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority.rs
++++ b/src/sandbox/agent_io/command_authority.rs
+@@ -95,3 +95,3 @@
+     }
+-    Some(start)
++    None
+ }

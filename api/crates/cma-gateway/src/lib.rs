@@ -10,7 +10,7 @@ pub mod binding_documents;
 pub mod delegation;
 pub mod gateway;
 mod rules;
-pub use rules::{continuation_status, ContinuationStatus};
+pub use rules::{continuation_status, removal_inventory, ContinuationStatus};
 
 mod response_rules;
 mod response_text;

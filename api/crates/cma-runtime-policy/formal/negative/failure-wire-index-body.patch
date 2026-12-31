@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -56,3 +56,3 @@
+ pub fn failure_wire(policy: FailurePolicy) -> (u32, &'static str) {
+-    let index = matches!(policy, FailurePolicy::DenyNewWhenStale) as u32;
++    let index = matches!(policy, FailurePolicy::HoldLastValid) as u32;
+     (index, failure_tag(policy))

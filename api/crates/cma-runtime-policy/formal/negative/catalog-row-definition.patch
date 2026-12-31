@@ -4,4 +4,4 @@
      &&& row.description@ == key_description(key)@
 -    &&& row.owner == key_owner(key)
 +    &&& row.owner == Scope::AgentManager
-     &&& row.default == (key is SandboxDetailTimings || key is OutboundMessages)
+     &&& row.default == key_default(key)

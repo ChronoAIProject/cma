@@ -12,9 +12,10 @@ export const TriggerPublisherPage = lazyRoute(() =>
 
 export const Documents = lazyRoute(() => import('./documents/Documents'));
 
+const loadAgentRoutes = () => import('./agent/AgentRoutes');
 export const AgentSurface = lazyRoute(() =>
-  import('./agent/AgentRoutes').then((module) => ({ default: module.AgentSurface })),
+  loadAgentRoutes().then((module) => ({ default: module.AgentSurface })),
 );
 export const SharedAgent = lazyRoute(() =>
-  import('./agent/AgentRoutes').then((module) => ({ default: module.SharedAgent })),
+  loadAgentRoutes().then((module) => ({ default: module.SharedAgent })),
 );

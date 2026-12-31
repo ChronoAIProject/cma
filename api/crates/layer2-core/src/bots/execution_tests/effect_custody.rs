@@ -252,3 +252,63 @@ async fn pending_effect_cannot_change_owner_operation_generation_or_identity() {
     );
     assert_eq!(f.bot().await, settled);
 }
+
+#[tokio::test]
+async fn replied_removal_retries_the_exact_target_before_completing_work() {
+    for operation in [BotOperation::Rotate, BotOperation::Delete] {
+        let f = Fixture::fenced().await;
+        f.worker.run(&f.bot_id).await.unwrap();
+        let active = f.bot().await;
+        let target = match operation {
+            BotOperation::Rotate => BotRemoval::Key {
+                id: active.resources.credentials.agent_key_id.clone().unwrap(),
+            },
+            BotOperation::Delete => BotRemoval::Route {
+                id: active.resources.route_id.clone().unwrap(),
+                key: active.resources.credentials.route_key_id.clone().unwrap(),
+            },
+            _ => unreachable!(),
+        };
+        f.external.0.lock().unwrap().deferred_removal = Some(target.clone());
+        f.admit(operation).await;
+
+        assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
+        let pending = f.bot().await;
+        let work = pending.work.as_ref().unwrap();
+        assert_eq!(work.pending_removal.as_ref(), Some(&target));
+        assert!(work.effect.is_none());
+        assert!(work.holder.is_none());
+        assert_eq!(pending.resources.credentials, active.resources.credentials);
+        if operation == BotOperation::Rotate {
+            assert!(pending.resources.replacement.is_some());
+        } else {
+            assert_eq!(pending.resources.route_id, active.resources.route_id);
+            assert_eq!(pending.state, BotState::Deleting);
+        }
+
+        f.ready().await;
+        assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
+        assert_eq!(
+            f.bot().await.work.unwrap().pending_removal.as_ref(),
+            Some(&target)
+        );
+
+        f.external.0.lock().unwrap().deferred_removal = None;
+        f.ready().await;
+        let worker = BotWorker::new(f.service.clone(), f.external.clone(), "successor".into());
+        worker.run(&f.bot_id).await.unwrap();
+        let finished = f.bot().await;
+        assert!(finished.work.is_none());
+        let remote = f.external.0.lock().unwrap();
+        match target {
+            BotRemoval::Key { id } => {
+                assert!(!remote.keys.contains_key(&id));
+                assert_ne!(finished.resources.credentials, active.resources.credentials);
+            }
+            BotRemoval::Route { .. } => {
+                assert!(remote.route.is_none());
+                assert_eq!(finished.state, BotState::Deleted);
+            }
+        }
+    }
+}

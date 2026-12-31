@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_operation_spec.rs
++++ b/src/sandbox/agent_operation_spec.rs
+@@ -17,3 +17,3 @@
+     };
+-    result@ == expected@
++    kind is SendMessage || result@ == expected@
+ }

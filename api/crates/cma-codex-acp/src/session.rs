@@ -1,3 +1,9 @@
+use cma_codex_acp::{
+    allows_reasoning_effort, first_exact_name, initialize_admitted, provider_request,
+    release_close_fence, reserve_open_slot, same_session_instance, session_access, session_closing,
+    session_config, session_probe, ProviderRequest, ReleasedCloseFence, SessionAccess,
+    SessionConfig,
+};
 #[path = "session_lifecycle.rs"]
 mod lifecycle;
 #[path = "session_open.rs"]
@@ -104,64 +110,65 @@ impl BridgeState {
         self.codex_alive.load(Ordering::SeqCst)
     }
 
+    // formal: core — Read the map entries and apply the observed session probe projection. | session_rules::session_probe
     pub fn probe_session(&self, session_id: &str) -> SessionProbe {
         let generation = self
             .session_generations
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(session_id)
-            .copied()
-            .unwrap_or(0);
+            .copied();
         let closing = self.is_session_closing(session_id);
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        match sessions.get(session_id) {
-            Some(entry) => SessionProbe {
-                exists: true,
-                closing,
-                cwd: Some(entry.cwd.clone()),
-                generation,
-                instance_id: entry.instance_id,
-            },
-            None => SessionProbe {
-                exists: false,
-                closing,
-                cwd: None,
-                generation,
-                instance_id: 0,
-            },
+        let fields = session_probe(
+            sessions
+                .get(session_id)
+                .map(|entry| (entry.cwd.as_str(), entry.instance_id)),
+            generation,
+            closing,
+        );
+        SessionProbe {
+            exists: fields.exists,
+            closing: fields.closing,
+            cwd: fields.cwd.map(str::to_owned),
+            generation: fields.generation,
+            instance_id: fields.instance,
         }
     }
 
+    // formal: core — Observe instruction refresh before reading the session and apply the exact admission result. | session_rules::session_access
     pub fn ensure_session_accessible(&self, session_id: &str) -> Result<(), RpcError> {
-        if self
+        let refreshing = self
             .refreshing_instructions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(session_id)
-        {
+            .contains(session_id);
+        if session_access(refreshing, None) == SessionAccess::Refreshing {
             return Err(RpcError::invalid_request(
                 "Agent instructions are being refreshed",
             ));
         }
-        if !self
+
+        let exists = self
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains_key(session_id)
-        {
+            .contains_key(session_id);
+        if session_access(refreshing, Some(exists)) == SessionAccess::Missing {
             return Err(RpcError::session_not_found(session_id));
         }
         Ok(())
     }
 
+    // formal: core — Read the close fence and project its held state through the checked count rule. | session_rules::session_closing
     pub fn is_session_closing(&self, session_id: &str) -> bool {
-        self.closing_fences
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session_id)
-            .copied()
-            .unwrap_or(0)
-            > 0
+        session_closing(
+            self.closing_fences
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session_id)
+                .copied(),
+        )
     }
 
     pub fn begin_close_fence(&self, session_id: &str) {
@@ -169,18 +176,26 @@ impl BridgeState {
             .closing_fences
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        *fences.entry(session_id.to_owned()).or_insert(0) += 1;
+        let count = fences.entry(session_id.to_owned()).or_insert(0);
+        // Keep the native overflow behavior when the counter is exhausted.
+        *count = reserve_open_slot(*count, usize::MAX).unwrap_or_else(|| *count + 1);
     }
 
+    // formal: core — Read the current close fence and apply the checked release disposition under the map lock. | session_rules::release_close_fence
     pub fn end_close_fence(&self, session_id: &str) {
         let mut fences = self
             .closing_fences
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(count) = fences.get_mut(session_id) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+        match release_close_fence(fences.get(session_id).copied()) {
+            ReleasedCloseFence::Missing => {}
+            ReleasedCloseFence::Remove => {
                 fences.remove(session_id);
+            }
+            ReleasedCloseFence::Keep(remaining) => {
+                if let Some(count) = fences.get_mut(session_id) {
+                    *count = remaining;
+                }
             }
         }
     }
@@ -239,7 +254,12 @@ impl BridgeState {
                             &cwd,
                             account_type.as_deref(),
                             true,
-                            move || st.probe_session(&sid_probe).instance_id == inst,
+                            move || {
+                                same_session_instance(
+                                    inst,
+                                    st.probe_session(&sid_probe).instance_id,
+                                )
+                            },
                         )
                         .await;
                     }
@@ -284,8 +304,8 @@ impl BridgeState {
             let Ok(codex) = state.require_codex().await else {
                 return;
             };
-            match req.method.as_str() {
-                "account/chatgptAuthTokens/refresh" => {
+            match provider_request(&req.method) {
+                ProviderRequest::Refresh => {
                     match state
                         .auth
                         .handle_token_refresh(&state.client, &req.params)
@@ -295,13 +315,15 @@ impl BridgeState {
                         Err(err) => codex.send_error(req.id, err),
                     }
                 }
-                "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                    match handle_approval_request(&state.client, &req.method, &req.params).await {
+                ProviderRequest::Approval(method) => {
+                    match handle_approval_request(&state.client, method, &req.params).await {
                         Ok(res) => codex.send_response(req.id, res),
                         Err(err) => codex.send_error(req.id, err),
                     }
                 }
-                _ => codex.send_error(req.id, RpcError::method_not_found(&req.method)),
+                ProviderRequest::Unknown(method) => {
+                    codex.send_error(req.id, RpcError::method_not_found(method));
+                }
             }
         });
     }
@@ -313,7 +335,7 @@ impl BridgeState {
     }
 
     pub async fn handle_initialize(self: &Arc<Self>, params: &Value) -> Result<Value, RpcError> {
-        if self.initialized.swap(true, Ordering::SeqCst) {
+        if !initialize_admitted(self.initialized.swap(true, Ordering::SeqCst)) {
             return Err(RpcError::already_initialized());
         }
         self.mark_initialize_queued();
@@ -401,18 +423,25 @@ impl BridgeState {
             .ok_or_else(|| RpcError::invalid_params("Missing value"))?;
         self.ensure_session_accessible(session_id)?;
         let codex = self.require_codex().await?;
-        match config_id {
-            "reasoning_effort" => {
+        match session_config(config_id) {
+            SessionConfig::ReasoningEffort => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 let session = sessions
                     .get_mut(session_id)
                     .ok_or_else(|| RpcError::session_not_found(session_id))?;
-                let supported = session
+                let model_ids: Vec<_> = session
                     .models_cache
                     .iter()
-                    .find(|m| m.id == session.model)
-                    .map(|m| m.supported_reasoning_efforts.is_empty() || m.supports_effort(value))
-                    .unwrap_or_else(|| matches!(value, "low" | "medium" | "high" | "xhigh"));
+                    .map(|model| model.id.as_str())
+                    .collect();
+                let efforts = first_exact_name(&model_ids, &session.model).map(|index| {
+                    session.models_cache[index]
+                        .supported_reasoning_efforts
+                        .iter()
+                        .map(|option| option.reasoning_effort.as_str())
+                        .collect::<Vec<_>>()
+                });
+                let supported = allows_reasoning_effort(efforts.as_deref(), value);
                 if !supported {
                     return Err(RpcError::invalid_params(format!(
                         "Unsupported reasoning effort: {value}"
@@ -423,9 +452,10 @@ impl BridgeState {
                     json!({ "configOptions": build_config_options(&session.models_cache, &session.model, &session.effort) }),
                 )
             }
-            "model" => {
+            SessionConfig::Model => {
                 let mut models = fetch_available_models(&codex).await?;
-                if !models.iter().any(|m| m.id == value) {
+                let model_ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
+                if first_exact_name(&model_ids, value).is_none() {
                     if let Some(m) = fetch_managed_model(&codex, value).await {
                         models.push(m);
                     } else {
@@ -442,7 +472,7 @@ impl BridgeState {
                     json!({ "configOptions": build_config_options(&session.models_cache, &session.model, &session.effort) }),
                 )
             }
-            other => Err(RpcError::invalid_params(format!(
+            SessionConfig::Unknown(other) => Err(RpcError::invalid_params(format!(
                 "Unknown configId: {other}"
             ))),
         }

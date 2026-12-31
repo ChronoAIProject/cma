@@ -7,6 +7,7 @@ use serde::{
 use sha2::{Digest, Sha256};
 
 use crate::{
+    authority,
     digest::{write_registry, ByteSink},
     rules,
 };
@@ -44,11 +45,17 @@ pub enum FailurePolicy {
 }
 
 impl Serialize for FailurePolicy {
-    // formal: blocked — Preserve the typed policy's Serde unit variant. | Serde dispatch | The generic serializer has no resolved body in the inventory. | registry_wire_names_match_the_catalog
+    // formal: core — Give Serde the checked unit variant of the original failure policy. | registry::failure_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let index = matches!(self, Self::DenyNewWhenStale) as u32;
-        serializer.serialize_unit_variant("FailurePolicy", index, failure_tag(*self))
+        let (index, name) = failure_wire(*self);
+        serializer.serialize_unit_variant("FailurePolicy", index, name)
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures failure_wire_rule(policy, wire)))]
+pub fn failure_wire(policy: FailurePolicy) -> (u32, &'static str) {
+    let index = matches!(policy, FailurePolicy::DenyNewWhenStale) as u32;
+    (index, failure_tag(policy))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +78,9 @@ macro_rules! switches {
         }
 
         mod wire_key {
-            use serde::{Deserialize, Serialize};
+            use serde::Deserialize;
 
-            #[derive(Serialize, Deserialize)]
+            #[derive(Deserialize)]
             pub(super) enum RuntimeSwitchKey {
                 $(#[serde(rename = $wire)] $key),+,
                 #[serde(rename = "CMAEG_CONTEXT_RETRY_ENABLED")]
@@ -83,25 +90,25 @@ macro_rules! switches {
         use wire_key::RuntimeSwitchKey as WireSwitchKey;
 
         impl Serialize for RuntimeSwitchKey {
-            // formal: blocked — Serialize the matching wire unit variant. | Serde dispatch | The generic serializer owns the encoding. | registry_wire_names_match_the_catalog
+            // formal: core — Serialize the checked original wire key index and name. | registry::serialized_key
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let wire = match self {
-                    $(Self::$key => WireSwitchKey::$key),+,
-                    Self::RetiredContextRetry => WireSwitchKey::RetiredContextRetry,
-                };
-                wire.serialize(serializer)
+                let (index, name) = serialized_key(*self);
+                serializer.serialize_unit_variant("RuntimeSwitchKey", index, name)
             }
         }
 
         impl<'de> Deserialize<'de> for RuntimeSwitchKey {
-            // formal: blocked — Decode the matching wire unit variant and return its typed key. | Serde dispatch | The generic deserializer owns the encoding. | registry_wire_names_match_the_catalog
+            // formal: core — Decode the existing wire unit variant and return its checked catalog key. | registry::key_from_wire_position
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                match WireSwitchKey::deserialize(deserializer)? {
-                    $(WireSwitchKey::$key => Ok(Self::$key)),+,
-                    WireSwitchKey::RetiredContextRetry => Ok(Self::RetiredContextRetry),
-                }
+                let wire = WireSwitchKey::deserialize(deserializer)?;
+                Ok(key_from_wire_position(wire as u32).expect("decoded runtime policy key"))
             }
         }
+
+        const _: () = assert!(
+            $(WireSwitchKey::$key as u32 == RuntimeSwitchKey::$key as u32 &&)+
+            WireSwitchKey::RetiredContextRetry as u32 == RuntimeSwitchKey::RetiredContextRetry as u32
+        );
 
         #[cfg_attr(verus_keep_ghost, verus_verify)]
         pub const ACTIVE_CATALOG: [RuntimeSwitchKey; 12] = [$(RuntimeSwitchKey::$key),+];
@@ -146,23 +153,43 @@ switches! {
     OutboundMessages => ("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", EventGateway, true, DenyNewWhenStale, "Admit new outbound messages."),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures wire_key_rule(key, wire)))]
+pub fn serialized_key(key: RuntimeSwitchKey) -> (u32, &'static str) {
+    (key_slot(key) as u32, key.spec().name)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(position => ensures key_slot_rule(key, position)))]
+pub fn key_slot(key: RuntimeSwitchKey) -> usize {
+    key as usize
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures decoded_wire_key(position, result)))]
+pub fn key_from_wire_position(position: u32) -> Option<RuntimeSwitchKey> {
+    if position < ACTIVE_CATALOG.len() as u32 {
+        Some(ACTIVE_CATALOG[position as usize])
+    } else if position == RuntimeSwitchKey::RetiredContextRetry as u32 {
+        Some(RuntimeSwitchKey::RetiredContextRetry)
+    } else {
+        None
+    }
+}
+
 pub struct RegistryV1;
 
-impl RegistryV1 {
-    pub const VERSION: u16 = 1;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CURRENT_REGISTRY_VERSION: u16 = 1;
 
-    // formal: blocked — Select the ordered keys for the scope. | Iterator::filter | The iterator dispatches the scoped predicate through a closure. Scope::includes carries the typed inclusion rule. | registry_membership_and_retired_visibility
+impl RegistryV1 {
+    pub const VERSION: u16 = CURRENT_REGISTRY_VERSION;
+
+    // formal: core — Expose the exact ordered scoped catalog as an iterator. | authority::catalog_for_scope
     pub fn keys(scope: Scope) -> impl Iterator<Item = RuntimeSwitchKey> {
-        RuntimeSwitchKey::ALL
-            .into_iter()
-            .filter(move |key| scope.includes(*key))
+        authority::catalog_for_scope(scope).into_iter()
     }
 
-    // formal: blocked — Build the scoped catalog with each included key’s default. | FromIterator for BTreeMap | The standard map collects the scoped entries. The catalog row supplies the default bit. | registry_membership_and_retired_visibility
+    // formal: core — Collect only the checked scoped catalog and its original default values. | authority::catalog_defaults
     pub fn defaults(scope: Scope) -> SwitchValues {
-        Self::keys(scope)
-            .map(|key| (key, key.spec().default))
-            .collect()
+        authority::catalog_defaults(scope).into_iter().collect()
     }
 
     // formal: blocked — Cache and format the digest of the verified registry byte stream. | OnceLock and sha2 | The cache and hash are library effects. | snapshot_digests_preserve_registry_scope_and_retained_values
@@ -211,12 +238,10 @@ impl SwitchValues {
         self.check_keys(scope, false)
     }
 
-    // formal: core — Compare ordered active keys and check retry presence against the registry generation. | rules::valid_key_set
+    // formal: core — The map supplies its original ordered keys to the exact registry admission. | authority::installed_key_set
     pub(super) fn check_keys(&self, scope: Scope, retained: bool) -> Result<(), ContractError> {
-        let retry = RuntimeSwitchKey::RetiredContextRetry;
-        let has_retry = self.0.contains_key(&retry);
-        let active = self.0.keys().copied().filter(|key| key.active());
-        if rules::valid_key_set(retained, has_retry, active.eq(RegistryV1::keys(scope))) {
+        let offered: Vec<_> = self.0.keys().copied().collect();
+        if authority::installed_key_set(retained, &offered, scope) {
             Ok(())
         } else {
             Err(ContractError::InvalidScope)
@@ -295,10 +320,14 @@ impl Ord for RuntimeSwitchKey {
         compare_keys(*self, *other)
     }
 }
+#[allow(
+    clippy::non_canonical_partial_ord_impl,
+    reason = "Ord and PartialOrd call the same verified comparator directly so the inventory can resolve both calls"
+)]
 impl PartialOrd for RuntimeSwitchKey {
-    // formal: blocked — Wrap the checked catalog-name ordering of the original keys in Some. | Ord dispatch | The standard trait call invokes cmp, which forwards both inputs to compare_keys. | registry_membership_and_retired_visibility
+    // formal: core — Wrap the exact catalog-name ordering of the original keys in Some. | registry::compare_keys
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
+        Some(compare_keys(*self, *other))
     }
 }
 

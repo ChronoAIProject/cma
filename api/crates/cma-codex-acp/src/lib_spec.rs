@@ -8,3 +8,6 @@ pub use stop_plan::{fence_matches_rule, stop_plan_rule};
 pub use mode_preset::{approval_policy_rule, default_mode_rule, mode_id_format_rule, mode_id_rule, sandbox_mode_rule};
 pub use wire_ids::{dispatch_key_rule, receipt_rule, binding_digest_rule};
 pub use bridge_open_rules::*;
+pub use auth_rules::*;
+pub use mcp_rules::*;
+pub use session_rules::*;

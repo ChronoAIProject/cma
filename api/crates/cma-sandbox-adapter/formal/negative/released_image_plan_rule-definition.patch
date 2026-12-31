@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -31,3 +31,3 @@
+     &&& plan.labels[1] == (keys[1], "1")
+-    &&& plan.labels[2] == (keys[2], "2")
++    &&& plan.labels[2] == (keys[2], "1")
+ }

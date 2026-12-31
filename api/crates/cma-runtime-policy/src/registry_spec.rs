@@ -50,9 +50,13 @@ pub open spec fn catalog_row(key: RuntimeSwitchKey, row: SwitchSpec) -> bool {
     &&& row.name@ == key_name(key)@
     &&& row.description@ == key_description(key)@
     &&& row.owner == key_owner(key)
-    &&& row.default == (key is SandboxDetailTimings || key is OutboundMessages)
+    &&& row.default == key_default(key)
     &&& row.failure == if key is OutboundMessages { FailurePolicy::DenyNewWhenStale }
         else { FailurePolicy::HoldLastValid }
+}
+
+pub open spec fn key_default(key: RuntimeSwitchKey) -> bool {
+    key is SandboxDetailTimings || key is OutboundMessages
 }
 
 pub open spec fn scope_includes_key(scope: Scope, key: RuntimeSwitchKey, included: bool) -> bool {
@@ -82,6 +86,44 @@ pub open spec fn active_catalog() -> Seq<RuntimeSwitchKey> {
         RuntimeSwitchKey::GatewayContextDiagnostics,
         RuntimeSwitchKey::OutboundMessages,
     ]
+}
+
+pub open spec fn key_position(key: RuntimeSwitchKey) -> int {
+    match key {
+        RuntimeSwitchKey::ActivityReadSampling => 0,
+        RuntimeSwitchKey::AgentFileReadTimings => 1,
+        RuntimeSwitchKey::ManagerContextDiagnostics => 2,
+        RuntimeSwitchKey::ObservationOpenTrace => 3,
+        RuntimeSwitchKey::ReadFrameBudget => 4,
+        RuntimeSwitchKey::SandboxAgentProjection => 5,
+        RuntimeSwitchKey::SandboxBindingHoldMetrics => 6,
+        RuntimeSwitchKey::SandboxDetailEnrichmentConcurrent => 7,
+        RuntimeSwitchKey::SandboxDetailTimings => 8,
+        RuntimeSwitchKey::SilentSignIn => 9,
+        RuntimeSwitchKey::GatewayContextDiagnostics => 10,
+        RuntimeSwitchKey::OutboundMessages => 11,
+        RuntimeSwitchKey::RetiredContextRetry => 12,
+    }
+}
+
+pub open spec fn wire_key_rule(key: RuntimeSwitchKey, wire: (u32, &'static str)) -> bool {
+    wire.0 as int == key_position(key) && wire.1@ == key_name(key)@
+}
+
+pub open spec fn key_slot_rule(key: RuntimeSwitchKey, position: usize) -> bool {
+    position as int == key_position(key) && position < 13
+}
+
+pub open spec fn decoded_wire_key(tag: u32, result: Option<RuntimeSwitchKey>) -> bool {
+    match result {
+        Some(key) => tag as int == key_position(key),
+        None => tag > 12,
+    }
+}
+
+pub open spec fn failure_wire_rule(policy: FailurePolicy, wire: (u32, &'static str)) -> bool {
+    &&& wire.0 == if policy is DenyNewWhenStale { 1u32 } else { 0u32 }
+    &&& crate::proofs::typed_failure_tag(policy, wire.1)
 }
 
 }

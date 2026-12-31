@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -113,3 +113,3 @@
+ pub fn release_work_lease_valid(field_count: usize, fence: i64, next_fence: i64) -> bool {
+-    field_count == 3 && fence > 0 && fence < next_fence
++    field_count == 3 && fence > 0 && fence <= next_fence
+ }

@@ -1,0 +1,9 @@
+--- a/src/file_read_diagnostics_spec.rs
++++ b/src/file_read_diagnostics_spec.rs
+@@ -32,4 +32,4 @@
+ ) -> bool {
+-    &&& (stage == Some(Stage::StatusEndpoint) <==> operation is Status && phase is Endpoint)
+-    &&& (stage == Some(Stage::ReadEndpoint) <==> operation is Read && phase is Endpoint)
++    &&& (stage == Some(Stage::ReadEndpoint) <==> operation is Status && phase is Endpoint)
++    &&& (stage == Some(Stage::StatusEndpoint) <==> operation is Read && phase is Endpoint)
+     &&& (stage == Some(Stage::StatusControl) <==> operation is Status && phase is Control)

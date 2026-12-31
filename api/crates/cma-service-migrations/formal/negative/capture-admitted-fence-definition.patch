@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn admitted_fence_rule(fence: i64, admitted: Option<i64>, result: bool) -> bool {
+-    result <==> fence >= 1 && (admitted matches Some(number) ==> 1 <= number <= fence)
++    fence >= 1 && (admitted matches Some(number) ==> 1 <= number <= fence) ==> result
+ }

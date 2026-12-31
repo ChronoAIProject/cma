@@ -1,4 +1,7 @@
 use super::bot;
+
+#[path = "removal_membership.rs"]
+mod removal_membership;
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -6,7 +9,7 @@ use axum::{
     Json, Router,
 };
 use cma_gateway::gateway::nyxid::NyxidClient;
-use layer2_core::bots::BotError;
+use layer2_core::bots::{BotError, BotRemovalOutcome};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -180,7 +183,7 @@ async fn key_revocation_refuses_a_reference_on_an_inactive_route() {
     provider.lock().unwrap().routes = vec![decoy];
     assert_eq!(
         client.revoke_key("fixture", &bot, "held-key", None).await,
-        Ok(())
+        Ok(BotRemovalOutcome::Complete)
     );
     assert_eq!(provider.lock().unwrap().deletes, ["held-key"]);
     task.abort();
@@ -243,4 +246,81 @@ async fn callback_requires_exact_key_and_url_readback() {
         vec![("held-key".into(), json!({"callback_url":url})); 5]
     );
     task.abort();
+}
+
+#[test]
+fn removal_inventory_binds_exact_owner_and_target() {
+    use cma_gateway::removal_inventory::{
+        removal_decision, InventoryOwner, RemovalDecision, RemovalInventory,
+    };
+    let expected = || InventoryOwner::Organization("owner");
+    let confirm = |scope, total, ids| {
+        removal_decision(
+            Some(404),
+            expected(),
+            "target",
+            Some(RemovalInventory {
+                owner: scope,
+                total,
+                ids,
+            }),
+        )
+    };
+    assert_eq!(
+        confirm(expected(), 1, &["target-other"]),
+        RemovalDecision::Complete
+    );
+    assert_eq!(
+        confirm(expected(), 1, &["target"]),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        confirm(expected(), 2, &["target-other"]),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        confirm(expected(), 2, &["other", "other"]),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        confirm(InventoryOwner::Organization("other-owner"), 0, &[]),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        confirm(InventoryOwner::Person("owner"), 0, &[]),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        removal_decision(Some(404), expected(), "target", None),
+        RemovalDecision::Pending
+    );
+    assert_eq!(
+        removal_decision(Some(204), expected(), "target", None),
+        RemovalDecision::Complete
+    );
+    assert_eq!(
+        removal_decision(Some(503), expected(), "target", None),
+        RemovalDecision::Unanswered
+    );
+    for (owner, result) in [
+        (expected(), RemovalDecision::Complete),
+        (
+            InventoryOwner::Organization("another-owner"),
+            RemovalDecision::Pending,
+        ),
+    ] {
+        assert_eq!(
+            removal_decision(
+                None,
+                expected(),
+                "target",
+                Some(RemovalInventory {
+                    owner,
+                    total: 0,
+                    ids: &[]
+                }),
+            ),
+            result
+        );
+    }
 }

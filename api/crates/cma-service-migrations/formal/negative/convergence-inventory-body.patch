@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -93,3 +93,3 @@
+ pub fn requires_predecessor_inventory(completed: bool) -> bool {
+-    !completed
++    completed
+ }

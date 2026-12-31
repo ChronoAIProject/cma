@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -237,3 +237,3 @@
+         };
+-        optional_text(value, expected)
++        value.is_some() == expected.is_some()
+     }

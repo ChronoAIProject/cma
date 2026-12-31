@@ -1,0 +1,7 @@
+--- a/src/snapshot.rs
++++ b/src/snapshot.rs
+@@ -114,3 +114,3 @@
+         revision,
+-        document_schema_version: 1,
++        document_schema_version: 2,
+         registry_version: crate::registry::CURRENT_REGISTRY_VERSION,

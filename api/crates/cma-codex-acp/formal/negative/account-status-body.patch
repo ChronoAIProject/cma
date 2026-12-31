@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -67,3 +67,3 @@
+         AccountStatus::ChatGpt
+-    } else if kind == "apiKey" {
++    } else if kind == "ApiKey" {
+         AccountStatus::ApiKey

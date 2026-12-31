@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody_spec.rs
++++ b/src/ingress_budget/custody_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn custody_identity_rule(left: usize, right: usize, same: bool) -> bool {
+-    same <==> left == right
++    same <==> left <= right
+ }

@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn equal_policy_keys_rule(left: Seq<RuntimeSwitchKey>, right: Seq<RuntimeSwitchKey>, result: bool) -> bool {
+-    result <==> left == right
++    left == right ==> result
+ }
