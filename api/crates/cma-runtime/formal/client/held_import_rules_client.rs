@@ -62,6 +62,15 @@ verus! {
         assert(temporary is None && wal is None);
     }
 
+    pub fn check_access_observation(status: i32, errno: Option<i32>) {
+        let result = ledger_access_observation(status, errno, 2);
+        assert(result is Missing <==> status != 0 && errno == Some(2i32)); // checks vfs_access_observation_rule as held-vfs-access-observation with held_import_rules_client::check_access_observation in held_import_rules::vfs_access_observation_contract
+        let missing = ledger_access_observation(-1, Some(2), 2);
+        let denied = ledger_access_observation(-1, Some(13), 2);
+        let stale = ledger_access_observation(0, Some(2), 2);
+        assert(missing is Missing && denied is Refuse && stale is Entry);
+    }
+
     pub fn check_access_shape() {
         assert(0o100600u32 & (0o170000u32 | 0o077u32) == 0o100000u32) by (bit_vector);
         assert(0o100640u32 & (0o170000u32 | 0o077u32) != 0o100000u32) by (bit_vector);

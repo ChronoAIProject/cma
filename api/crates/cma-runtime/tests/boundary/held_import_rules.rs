@@ -114,3 +114,23 @@ fn vfs_registry_contract() {
     assert!(!registry_lookup_allowed(RegistryLookup::Candidate, true));
     assert!(registry_lookup_allowed(RegistryLookup::Candidate, false));
 }
+
+#[test]
+fn vfs_access_observation_contract() {
+    assert_eq!(
+        ledger_access_observation(0, Some(2), 2),
+        AccessObservation::Entry
+    );
+    assert_eq!(
+        ledger_access_observation(-1, Some(2), 2),
+        AccessObservation::Missing
+    );
+    assert_eq!(
+        ledger_access_observation(-1, Some(13), 2),
+        AccessObservation::Refuse
+    );
+    assert_eq!(
+        ledger_access_observation(-1, None, 2),
+        AccessObservation::Refuse
+    );
+}

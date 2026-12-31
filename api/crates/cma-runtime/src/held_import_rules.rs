@@ -117,6 +117,29 @@ pub fn ledger_open_mode(
     Some(read | create | exclusive)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessObservation {
+    Entry,
+    Missing,
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(observed => ensures vfs_access_observation_rule(status, errno, no_entry, observed)))]
+pub fn ledger_access_observation(
+    status: i32,
+    errno: Option<i32>,
+    no_entry: i32,
+) -> AccessObservation {
+    if status == 0 {
+        AccessObservation::Entry
+    } else if errno == Some(no_entry) {
+        AccessObservation::Missing
+    } else {
+        AccessObservation::Refuse
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures vfs_access_shape_rule(mode, links, allowed)))]
 pub fn ledger_access_shape(mode: u32, links: u64) -> bool {
     #[cfg(verus_keep_ghost)]

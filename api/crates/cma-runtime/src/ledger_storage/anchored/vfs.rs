@@ -4,9 +4,10 @@
 use super::super::storage_error;
 use crate::failure::Result;
 use cma_runtime::held_import_rules::{
-    journal_unlink_result, ledger_access_shape, ledger_component, ledger_delete, ledger_full_path,
-    ledger_name, ledger_open_mode, ledger_owned_entry, registry_lookup_allowed, sqlite_succeeded,
-    JournalUnlink, LedgerComponent, RegistryLookup,
+    journal_unlink_result, ledger_access_observation, ledger_access_shape, ledger_component,
+    ledger_delete, ledger_full_path, ledger_name, ledger_open_mode, ledger_owned_entry,
+    registry_lookup_allowed, sqlite_succeeded, AccessObservation, JournalUnlink, LedgerComponent,
+    RegistryLookup,
 };
 use rusqlite::ffi;
 use std::ffi::{c_char, c_int, CStr, CString};
@@ -159,7 +160,7 @@ unsafe extern "C" fn open(
     }
     ffi::SQLITE_OK
 }
-// formal: blocked — std::io::ErrorKind distinguishes a missing entry from a failed observation. The metadata branch applies ledger_access_shape and ledger_owned_entry. | held_import_rules::vfs_access_contract
+// formal: core — Classify fstatat and captured errno before checking the observed entry metadata. | held_import_rules::ledger_access_observation
 #[allow(clippy::useless_conversion)] // libc stat member widths differ on macOS and Linux.
 unsafe extern "C" fn access(
     vfs: *mut ffi::sqlite3_vfs,
@@ -174,34 +175,38 @@ unsafe extern "C" fn access(
         CStr::from_bytes_with_nul(ledger_name(component)).expect("canonical ledger component");
     let directory = unsafe { &(*vfs.cast::<Registration>()).directory };
     let mut meta = std::mem::MaybeUninit::<libc::stat>::uninit();
-    if unsafe {
+    let status = unsafe {
         libc::fstatat(
             directory.as_raw_fd(),
             name.as_ptr(),
             meta.as_mut_ptr(),
             libc::AT_SYMLINK_NOFOLLOW,
         )
-    } != 0
-    {
-        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::NotFound {
-            return ffi::SQLITE_IOERR_ACCESS;
-        }
-        unsafe {
-            *exists = 0;
-        }
+    };
+    // Unix std maps ENOENT to NotFound. Capture errno before any other call.
+    let errno = if status != 0 {
+        std::io::Error::last_os_error().raw_os_error()
     } else {
-        let meta = unsafe { meta.assume_init() };
-        if !ledger_access_shape(meta.st_mode.into(), meta.st_nlink.into()) {
-            return ffi::SQLITE_IOERR_ACCESS;
+        None
+    };
+    let present = match ledger_access_observation(status, errno, libc::ENOENT) {
+        AccessObservation::Missing => 0,
+        AccessObservation::Refuse => return ffi::SQLITE_IOERR_ACCESS,
+        AccessObservation::Entry => {
+            let meta = unsafe { meta.assume_init() };
+            if !ledger_access_shape(meta.st_mode.into(), meta.st_nlink.into()) {
+                return ffi::SQLITE_IOERR_ACCESS;
+            }
+            let Some(nonempty) =
+                ledger_owned_entry(meta.st_uid, unsafe { libc::geteuid() }, meta.st_size)
+            else {
+                return ffi::SQLITE_IOERR_ACCESS;
+            };
+            nonempty
         }
-        let Some(nonempty) =
-            ledger_owned_entry(meta.st_uid, unsafe { libc::geteuid() }, meta.st_size)
-        else {
-            return ffi::SQLITE_IOERR_ACCESS;
-        };
-        unsafe {
-            *exists = nonempty;
-        }
+    };
+    unsafe {
+        *exists = present;
     }
     ffi::SQLITE_OK
 }

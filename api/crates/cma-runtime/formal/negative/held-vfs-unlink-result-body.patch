@@ -1,5 +1,5 @@
 --- a/src/held_import_rules.rs
 +++ b/src/held_import_rules.rs
-@@ -164,1 +164,1 @@
+@@ -187,1 +187,1 @@
 -    if status != 0 {
 +    if status < 0 {

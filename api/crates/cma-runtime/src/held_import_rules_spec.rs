@@ -60,6 +60,14 @@ verus! {
         &&& (mode is Some ==> mode.unwrap() == (read | create | exclusive))
     }
 
+    pub open spec fn vfs_access_observation_rule(
+        status: i32, errno: Option<i32>, no_entry: i32, observed: AccessObservation,
+    ) -> bool {
+        &&& (observed is Entry <==> status == 0)
+        &&& (observed is Missing <==> status != 0 && errno == Some(no_entry))
+        &&& (observed is Refuse <==> status != 0 && errno != Some(no_entry))
+    }
+
     pub open spec fn vfs_access_shape_rule(mode: u32, links: u64, allowed: bool) -> bool {
         allowed <==> links == 1 && mode & (FILE_TYPE_MASK | 0o077) == REGULAR_FILE
     }

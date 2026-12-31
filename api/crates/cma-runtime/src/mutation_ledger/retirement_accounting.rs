@@ -226,6 +226,10 @@ pub(in crate::mutation_ledger) mod historical_sample {
                     .map_err(|_| storage_error())?;
                 }
                 ReservationStep::Record(change) => {
+                    // One VALUES row either inserts once or conflicts.
+                    if inserted_parent > 1 {
+                        return Err(invalid());
+                    }
                     let reserved = historical_reservation_bytes(change, inserted_parent);
                     db.execute(
                         "UPDATE accounting SET reserved=reserved+?,operations=operations+1 WHERE singleton=1",
