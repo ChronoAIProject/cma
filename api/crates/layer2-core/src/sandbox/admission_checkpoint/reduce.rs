@@ -4,26 +4,37 @@ use crate::sandbox::queued_message::queued_message_origin_sequence;
 use cma_conversation_domain::checkpoint::{
     finish_checkpoint_turn, CheckpointTurn, CheckpointTurnMismatch,
 };
+use cma_conversation_domain::checkpoint_log::{
+    accept_checkpoint_row, answers_checkpoint_turn, checkpoint_fence, checkpoint_owner_step,
+    CheckpointFenceRefusal, CheckpointOwnerStep, CheckpointRowRefusal,
+};
+use cma_conversation_domain::log_projection::{
+    plan_gap_projection, plan_native_retirement, valid_metadata_count, valid_metadata_pair,
+    valid_native_open_generation, valid_retained_model, valid_retained_native_id,
+    valid_turn_metadata_target, GapProjection, NativeRetirement,
+};
+use cma_conversation_domain::transcript_rows::{
+    transcript_creation, valid_transcript_turn, TranscriptCreation,
+};
 
 impl AgentLogCheckpoint {
     pub(super) fn apply_entry(&mut self, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
         use crate::sandbox::{AgentLogKind, AgentOperationDelivery, AgentOperationKind};
-        if seconds_from_rfc3339(&entry.appended_at).is_none() {
-            return Err(SandboxStoreError::Corrupt(
-                "agent log timestamp is invalid".into(),
-            ));
-        }
-        if self
-            .steering_expected_sequence
-            .is_some_and(|expected| expected != entry.seq)
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "steering fence has no adjacent owner message".into(),
-            ));
-        }
+        let dated = seconds_from_rfc3339(&entry.appended_at).is_some();
+        accept_checkpoint_row(dated, self.steering_expected_sequence, entry.seq).map_err(
+            |refusal| {
+                SandboxStoreError::Corrupt(match refusal {
+                    CheckpointRowRefusal::Undated => "agent log timestamp is invalid".into(),
+                    CheckpointRowRefusal::FenceWithoutMessage => {
+                        "steering fence has no adjacent owner message".into()
+                    }
+                })
+            },
+        )?;
         match &entry.kind {
             AgentLogKind::Created { .. } => {
-                if self.creation_seen || entry.seq != 1 {
+                let creation = transcript_creation(entry.seq, true, self.creation_seen);
+                if creation != TranscriptCreation::Accept {
                     return Err(SandboxStoreError::Corrupt(
                         "agent log contains duplicate creation".into(),
                     ));
@@ -34,13 +45,12 @@ impl AgentLogCheckpoint {
                 conversation_id,
                 runtime_generation,
             } => {
-                if self.active_turn_sequence.is_some()
-                    || conversation_id.trim().is_empty()
-                    || conversation_id.len() > 512
-                    || *runtime_generation == 0
-                    || self
-                        .runtime_generation
-                        .is_some_and(|previous| *runtime_generation <= previous)
+                if !valid_retained_native_id(conversation_id)
+                    || !valid_native_open_generation(
+                        self.active_turn_sequence,
+                        self.runtime_generation,
+                        *runtime_generation,
+                    )
                 {
                     return Err(SandboxStoreError::Corrupt(
                         "invalid conversation boundary".into(),
@@ -53,10 +63,13 @@ impl AgentLogCheckpoint {
                 previous_generation,
                 runtime_generation,
             } => {
-                if self.active_turn_sequence.is_some()
-                    || self.runtime_generation != Some(*previous_generation)
-                    || previous_generation.checked_add(1) != Some(*runtime_generation)
-                {
+                let retirement = plan_native_retirement(
+                    self.active_turn_sequence,
+                    self.runtime_generation,
+                    *previous_generation,
+                    *runtime_generation,
+                );
+                if !matches!(retirement, NativeRetirement::Advance { .. }) {
                     return Err(SandboxStoreError::Corrupt(
                         "invalid runtime generation transition".into(),
                     ));
@@ -70,17 +83,13 @@ impl AgentLogCheckpoint {
                 ..
             } => {
                 if self.conversation_id.is_none()
-                    || self.active_turn_sequence.is_some()
-                    || *turn_sequence == 0
                     || *turn_sequence != entry.seq
-                    || self
-                        .latest_started_turn_sequence
-                        .is_some_and(|previous| previous >= *turn_sequence)
-                    || model.as_ref().is_some_and(|model| {
-                        model.len() > 256
-                            || model.trim() != model
-                            || model.chars().any(char::is_control)
-                    })
+                    || !valid_transcript_turn(
+                        self.active_turn_sequence.is_some(),
+                        self.latest_started_turn_sequence,
+                        *turn_sequence,
+                    )
+                    || !valid_retained_model(model.as_deref())
                 {
                     return Err(SandboxStoreError::Corrupt("nested or invalid turn".into()));
                 }
@@ -117,7 +126,9 @@ impl AgentLogCheckpoint {
                 }
             }
             AgentLogKind::TurnMetadataSet { turn_sequence, .. } => {
-                if self.active_turn_sequence != Some(*turn_sequence) || self.turn_metadata_set {
+                let assigned = self.turn_metadata_set.then_some(entry.seq);
+                let active = self.active_turn_sequence.map(|turn| (turn, assigned));
+                if !valid_turn_metadata_target(active, *turn_sequence) {
                     return Err(SandboxStoreError::Corrupt(
                         "invalid turn metadata transition".into(),
                     ));
@@ -125,11 +136,10 @@ impl AgentLogCheckpoint {
                 let AgentLogKind::TurnMetadataSet { metadata, .. } = &entry.kind else {
                     unreachable!()
                 };
-                if metadata.is_empty()
-                    || metadata.len() > 16
+                if !valid_metadata_count(metadata.len())
                     || metadata
                         .iter()
-                        .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
+                        .any(|(key, value)| !valid_metadata_pair(key, value))
                 {
                     return Err(SandboxStoreError::Corrupt("invalid turn metadata".into()));
                 }
@@ -137,11 +147,6 @@ impl AgentLogCheckpoint {
             }
             AgentLogKind::OwnerMessage { content } => {
                 let steering = self.steering_expected_sequence == Some(entry.seq);
-                if self.steering_expected_sequence.is_some() && !steering {
-                    return Err(SandboxStoreError::Corrupt(
-                        "steering fence has no owner message".into(),
-                    ));
-                }
                 if steering
                     && self.steering_fence_appended_at.as_deref()
                         != Some(entry.appended_at.as_str())
@@ -152,42 +157,51 @@ impl AgentLogCheckpoint {
                 }
                 self.steering_expected_sequence = None;
                 self.steering_fence_appended_at = None;
-                if self.active_turn_sequence.is_none() {
-                    if self
-                        .queued_owner_messages
-                        .iter()
-                        .any(|message| message.sequence == entry.seq)
-                    {
+                let queued = self
+                    .queued_owner_messages
+                    .iter()
+                    .any(|message| message.sequence == entry.seq);
+                let nonempty = !content.trim().is_empty();
+                match checkpoint_owner_step(
+                    self.active_turn_sequence.is_some(),
+                    steering,
+                    queued,
+                    self.active_owner_message,
+                    self.active_agent_message_count > 0,
+                ) {
+                    CheckpointOwnerStep::DuplicateQueued => {
                         return Err(SandboxStoreError::Corrupt(
                             "duplicate queued owner message".into(),
                         ));
                     }
-                    self.queued_owner_messages.push(QueuedOwnerMessage {
-                        sequence: entry.seq,
-                        content_sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
-                        nonempty: !content.trim().is_empty(),
-                    });
-                } else {
-                    if !steering
-                        && (self.active_owner_message || self.active_agent_message_count > 0)
-                    {
+                    CheckpointOwnerStep::Unexpected => {
                         return Err(SandboxStoreError::Corrupt(
                             "invalid owner message transition".into(),
                         ));
                     }
-                    if !steering {
-                        self.active_owner_message = true;
+                    CheckpointOwnerStep::Queue => {
+                        self.queued_owner_messages.push(QueuedOwnerMessage {
+                            sequence: entry.seq,
+                            content_sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+                            nonempty,
+                        });
                     }
-                    self.latest_message_sequence = Some(entry.seq);
-                    self.latest_message_role = Some(MessageRole::Owner);
-                    self.latest_message_nonempty = !content.trim().is_empty();
+                    step @ (CheckpointOwnerStep::Open | CheckpointOwnerStep::Steer) => {
+                        if step == CheckpointOwnerStep::Open {
+                            self.active_owner_message = true;
+                        }
+                        self.latest_message_sequence = Some(entry.seq);
+                        self.latest_message_role = Some(MessageRole::Owner);
+                        self.latest_message_nonempty = nonempty;
+                    }
                 }
             }
             AgentLogKind::AgentMessage { content } => {
-                if self.active_turn_sequence.is_none()
-                    || !self.active_owner_message
-                    || self.steering_expected_sequence.is_some()
-                {
+                if !answers_checkpoint_turn(
+                    self.active_turn_sequence.is_some(),
+                    self.active_owner_message,
+                    self.steering_expected_sequence.is_some(),
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "agent message has no owner turn".into(),
                     ));
@@ -201,23 +215,19 @@ impl AgentLogCheckpoint {
                 operation_sequence,
                 operation: AgentOperationKind::Steer,
                 state: AgentOperationDelivery::DispatchFenced,
-            } if *operation_sequence == entry.seq && self.active_owner_message => {
-                self.steering_expected_sequence = Some(
-                    entry
-                        .seq
-                        .checked_add(1)
-                        .ok_or(SandboxStoreError::SequenceConflict)?,
-                );
-                self.steering_fence_appended_at = Some(entry.appended_at.clone());
-            }
-            AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::Steer,
-                state: AgentOperationDelivery::DispatchFenced,
-                ..
             } => {
-                return Err(SandboxStoreError::Corrupt(
-                    "invalid steering dispatch fence".into(),
-                ));
+                let expected =
+                    checkpoint_fence(*operation_sequence, entry.seq, self.active_owner_message)
+                        .map_err(|refusal| match refusal {
+                            CheckpointFenceRefusal::Misplaced => {
+                                SandboxStoreError::Corrupt("invalid steering dispatch fence".into())
+                            }
+                            CheckpointFenceRefusal::NoNextRow => {
+                                SandboxStoreError::SequenceConflict
+                            }
+                        })?;
+                self.steering_expected_sequence = Some(expected);
+                self.steering_fence_appended_at = Some(entry.appended_at.clone());
             }
             AgentLogKind::OperationDeliveryChanged { .. } => {}
             AgentLogKind::TurnCompleted { turn_sequence } => {
@@ -230,18 +240,24 @@ impl AgentLogCheckpoint {
                 self.finish_turn(*turn_sequence, TurnOutcome::Interrupted)?;
             }
             AgentLogKind::ConversationGap { frames } => {
-                if self.conversation_id.is_none() || *frames == 0 {
-                    return Err(SandboxStoreError::Corrupt(
-                        "invalid conversation gap".into(),
-                    ));
-                }
-                if self.active_turn_sequence.is_some() {
-                    self.active_gap_frames =
-                        self.active_gap_frames.checked_add(*frames).ok_or_else(|| {
-                            SandboxStoreError::Corrupt(
-                                "agent conversation gap count overflowed".into(),
-                            )
-                        })?;
+                // The rule asks only whether a conversation is open here.
+                let opened = self.conversation_id.as_ref().map(|_| entry.seq);
+                let active = self
+                    .active_turn_sequence
+                    .map(|_| (None, self.active_gap_frames));
+                match plan_gap_projection(opened, active, entry.seq, *frames) {
+                    GapProjection::InvalidSource => {
+                        return Err(SandboxStoreError::Corrupt(
+                            "invalid conversation gap".into(),
+                        ));
+                    }
+                    GapProjection::Overflow { .. } => {
+                        return Err(SandboxStoreError::Corrupt(
+                            "agent conversation gap count overflowed".into(),
+                        ));
+                    }
+                    GapProjection::Add { lost, .. } => self.active_gap_frames = lost,
+                    GapProjection::Idle => {}
                 }
             }
             AgentLogKind::Usage { .. } if self.conversation_id.is_none() => {

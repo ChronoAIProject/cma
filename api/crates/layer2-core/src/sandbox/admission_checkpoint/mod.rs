@@ -3,6 +3,11 @@ use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::{Agent, AgentLogEntry};
 use crate::seconds_from_rfc3339;
 use cma_conversation_domain::checkpoint::{MessageRole, TurnOutcome};
+use cma_conversation_domain::checkpoint_log::{
+    matches_checkpoint_agent, valid_checkpoint_state, valid_log_positions, valid_queued_rows,
+    CheckpointHead, CheckpointState,
+};
+use cma_conversation_domain::output_pages::valid_output_source_row;
 use sha2::{Digest, Sha256};
 const SEMANTIC_FORMAT: u32 = 1;
 use serde::{Deserialize, Serialize};
@@ -104,7 +109,7 @@ impl AgentLogCheckpoint {
         }
 
         for entry in entries {
-            if checkpoint.through_seq.checked_add(1) != Some(entry.seq) {
+            if !valid_output_source_row(checkpoint.through_seq, 0, entry.seq, true) {
                 return Err(SandboxStoreError::SequenceConflict);
             }
             if checkpoint.apply_entry(entry).is_err() {
@@ -152,7 +157,7 @@ impl AgentLogCheckpoint {
     ) -> Result<Self, SandboxStoreError> {
         let mut next = self.clone();
         for entry in entries {
-            if next.through_seq.checked_add(1) != Some(entry.seq) {
+            if !valid_output_source_row(next.through_seq, 0, entry.seq, true) {
                 return Err(SandboxStoreError::SequenceConflict);
             }
             if next.through_seq == 0 && !next.creation_seen {
@@ -182,67 +187,43 @@ impl AgentLogCheckpoint {
     }
 
     fn validate_internal(&self) -> Result<(), SandboxStoreError> {
-        let active = self.active_turn_sequence.is_some();
-        let outcome_active = matches!(self.latest_outcome, Some(TurnOutcome::Active));
-        let has_message = self.latest_message_sequence.is_some();
-        let has_role = self.latest_message_role.is_some();
-        let has_fence = self.steering_expected_sequence.is_some();
-        let has_fence_timestamp = self.steering_fence_appended_at.is_some();
-        let invalid_sequence = [
+        let positions = [
             self.latest_started_turn_sequence,
             self.active_turn_sequence,
             self.latest_message_sequence,
             self.answer_turn_sequence,
             self.answer_sequence,
-        ]
-        .into_iter()
-        .flatten()
-        .any(|sequence| sequence == 0 || sequence > self.through_seq);
-        let invalid = invalid_sequence
-            || self
-                .active_turn_sequence
-                .is_some_and(|turn| Some(turn) != self.latest_started_turn_sequence)
-            || self.answer_context().is_some_and(|answer| {
-                answer.validate().is_err()
-                    || Some(answer.turn_sequence) != self.latest_started_turn_sequence
-                    || !matches!(self.latest_outcome, Some(TurnOutcome::Completed))
-            })
-            || self.format != SEMANTIC_FORMAT
-            || (self.through_seq > 0 && !self.creation_seen)
-            || has_message != has_role
-            || self.answer_turn_sequence.is_some() != self.answer_sequence.is_some()
-            || (self.active_agent_message_count > 0 && !self.active_owner_message)
-            || active != outcome_active
-            || (!active
-                && (self.active_owner_message
-                    || self.active_agent_message_count != 0
-                    || self.active_gap_frames != 0
-                    || self.turn_metadata_set
-                    || has_message
-                    || has_role
-                    || self.latest_message_nonempty
-                    || has_fence
-                    || has_fence_timestamp))
-            || (active && self.answer_context().is_some())
-            || has_fence != has_fence_timestamp
-            || self
+        ];
+        let queued: Vec<_> = self
+            .queued_owner_messages
+            .iter()
+            .map(|message| message.sequence)
+            .collect();
+        let state = CheckpointState {
+            created: self.through_seq == 0 || self.creation_seen,
+            latest_turn: self.latest_started_turn_sequence,
+            active: self.active_turn_sequence,
+            outcome: self.latest_outcome,
+            message: self.latest_message_sequence,
+            message_role: self.latest_message_role.is_some(),
+            message_text: self.latest_message_nonempty,
+            owner: self.active_owner_message,
+            answers: self.active_agent_message_count,
+            lost_frames: self.active_gap_frames,
+            metadata: self.turn_metadata_set,
+            fenced: self.steering_expected_sequence.is_some(),
+            fence_dated: self
                 .steering_fence_appended_at
                 .as_deref()
-                .is_some_and(|timestamp| seconds_from_rfc3339(timestamp).is_none())
-            || self
-                .queued_owner_messages
-                .iter()
-                .enumerate()
-                .any(|(index, message)| {
-                    message.sequence == 0
-                        || self.through_seq < message.sequence
-                        || self
-                            .queued_owner_messages
-                            .iter()
-                            .take(index)
-                            .any(|previous| previous.sequence == message.sequence)
-                });
-        if invalid {
+                .map(|timestamp| seconds_from_rfc3339(timestamp).is_some()),
+            answer_turn: self.answer_turn_sequence,
+            answer: self.answer_sequence,
+        };
+        if self.format != SEMANTIC_FORMAT
+            || !valid_log_positions(self.through_seq, &positions)
+            || !valid_checkpoint_state(state)
+            || !valid_queued_rows(self.through_seq, &queued)
+        {
             return Err(SandboxStoreError::Corrupt(
                 "semantic checkpoint state is internally inconsistent".into(),
             ));
@@ -257,14 +238,19 @@ impl AgentLogCheckpoint {
     }
 
     fn validate_agent_state(&self, agent: &Agent) -> Result<(), SandboxStoreError> {
-        if self.through_seq != agent.conversation.last_seq
-            || self.active_turn_sequence != agent.conversation.active_turn
-            || self.conversation_id != agent.conversation.conversation_id
-            || self.runtime_generation != agent.conversation.runtime_generation
-            || self
-                .steering_expected_sequence
-                .is_some_and(|expected| expected <= self.through_seq)
-        {
+        let held = CheckpointHead {
+            through: self.through_seq,
+            active: self.active_turn_sequence,
+            generation: self.runtime_generation,
+        };
+        let current = CheckpointHead {
+            through: agent.conversation.last_seq,
+            active: agent.conversation.active_turn,
+            generation: agent.conversation.runtime_generation,
+        };
+        let same_conversation = self.conversation_id == agent.conversation.conversation_id;
+        let expected = self.steering_expected_sequence;
+        if !matches_checkpoint_agent(held, current, same_conversation, expected) {
             return Err(SandboxStoreError::Corrupt(
                 "semantic checkpoint disagrees with Agent conversation state".into(),
             ));

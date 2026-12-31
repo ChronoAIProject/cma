@@ -126,16 +126,22 @@ mod message_checkpoint;
 #[path = "boundary/pending_approvals.rs"]
 mod pending_approvals;
 
+#[path = "boundary/capacity_settlement.rs"]
+mod capacity_settlement;
 #[path = "boundary/capture_replay.rs"]
 mod capture_replay;
 #[path = "boundary/capture_window.rs"]
 mod capture_window;
+#[path = "boundary/checkpoint_log.rs"]
+mod checkpoint_log;
 #[path = "boundary/command_evidence.rs"]
 mod command_evidence;
 #[path = "boundary/feedback_page.rs"]
 mod feedback_page;
 #[path = "boundary/live_fragment_text.rs"]
 mod live_fragment_text;
+#[path = "boundary/mutation_admission.rs"]
+mod mutation_admission;
 #[path = "boundary/output_evidence.rs"]
 mod output_evidence;
 #[path = "boundary/output_pages.rs"]

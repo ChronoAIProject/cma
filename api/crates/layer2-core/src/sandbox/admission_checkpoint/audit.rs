@@ -1,6 +1,7 @@
 //! Distinguish a known unfinished boundary from damaged retained semantics.
 use super::*;
 use crate::sandbox::AgentLogKind;
+use cma_conversation_domain::checkpoint_log::awaits_owner_input;
 
 impl AgentLogCheckpoint {
     /// An existing trusted checkpoint must be revoked when a complete audit
@@ -20,8 +21,8 @@ impl AgentLogCheckpoint {
         }
         let mut observed = Self::empty();
         for entry in entries {
-            if entry.agent_id != agent.id || observed.through_seq.checked_add(1) != Some(entry.seq)
-            {
+            let same_agent = entry.agent_id == agent.id;
+            if !valid_output_source_row(observed.through_seq, 0, entry.seq, same_agent) {
                 return Err(SandboxStoreError::SequenceConflict);
             }
             observed.apply_entry(entry)?;
@@ -33,9 +34,11 @@ impl AgentLogCheckpoint {
                 "retained semantic history disagrees with the Agent".into(),
             ));
         }
-        if (observed.active_turn_sequence.is_some() && !observed.active_owner_message)
-            || observed.steering_expected_sequence.is_some()
-        {
+        if awaits_owner_input(
+            observed.active_turn_sequence.is_some(),
+            observed.active_owner_message,
+            observed.steering_expected_sequence.is_some(),
+        ) {
             // These low-level legacy batches can end before the adjacent input
             // arrives. Their incomplete projection cannot authorize a shortcut.
             return Ok(());

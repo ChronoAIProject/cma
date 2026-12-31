@@ -1,4 +1,8 @@
 use async_trait::async_trait;
+use cma_conversation_domain::mutation_admission::{
+    admit_under_parent, admits_new_input, interrupt_outlived_turn, valid_mutation_proofs,
+    AdmittingParent, InputMarks, MutationProofs, ParentRefusal,
+};
 
 use crate::ids::AgentId;
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxStatus};
@@ -43,13 +47,16 @@ impl AgentConversationMutation {
     pub fn ended_interrupt(current: &Agent, at: String) -> Option<Self> {
         use crate::sandbox::{AgentOperationFailure, AgentOperationKind, AgentStatus};
         let operation = current.conversation.operation.as_ref()?;
-        if current.status != AgentStatus::Ready
-            || current.requested_stop_reason.is_some()
-            || current.conversation.active_turn.is_some()
-            || current.conversation.runtime_generation != Some(operation.runtime_generation)
-            || operation.intent.kind() != AgentOperationKind::Interrupt
-            || !operation.blocks_dispatch()
-        {
+        let unconfirmed =
+            operation.intent.kind() == AgentOperationKind::Interrupt && operation.blocks_dispatch();
+        if !interrupt_outlived_turn(
+            unconfirmed,
+            current.status == AgentStatus::Ready,
+            current.requested_stop_reason.is_some(),
+            current.conversation.active_turn,
+            current.conversation.runtime_generation,
+            operation.runtime_generation,
+        ) {
             return None;
         }
         let mut agent = current.clone();
@@ -163,27 +170,17 @@ pub fn validate_agent_conversation_admission(
     let admission = skill_admission
         || current.conversation.preferences.title != mutation.agent.conversation.preferences.title
         || admits_input(current, mutation);
-    if [
-        mutation.settings_fence.is_some(),
-        mutation.execution_fence.is_some(),
-        mutation.trigger_execution_fence.is_some(),
-    ]
-    .into_iter()
-    .filter(|present| *present)
-    .count()
-        > 1
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if (mutation.execution_fence.is_some() || mutation.trigger_execution_fence.is_some())
-        && (mutation.command_claim.is_none() || mutation.admission_guard.is_none() || !admission)
-    {
+    let proofs = MutationProofs {
+        settings: mutation.settings_fence.is_some(),
+        execution: mutation.execution_fence.is_some(),
+        trigger: mutation.trigger_execution_fence.is_some(),
+        claim: mutation.command_claim.is_some(),
+        guard: mutation.admission_guard.is_some(),
+    };
+    if !valid_mutation_proofs(proofs, admission) {
         return Err(SandboxStoreError::Conflict);
     }
     if let Some(fence) = &mutation.settings_fence {
-        if mutation.command_claim.is_some() || mutation.admission_guard.is_none() || !admission {
-            return Err(SandboxStoreError::Conflict);
-        }
         fence.validate_mutation(mutation)?;
     }
     let Some(guard) = mutation.admission_guard.as_ref() else {
@@ -195,37 +192,32 @@ pub fn validate_agent_conversation_admission(
     };
     let parent = parent.ok_or(SandboxStoreError::Conflict)?;
     let queued_recovery = queued_dispatch_recovery(current, parent, mutation);
-    if !(admission || queued_recovery)
-        || parent.id != current.sandbox_id
-        || parent.owner != current.owner
-        || parent.id != mutation.agent.sandbox_id
-        || parent.owner != mutation.agent.owner
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if parent.lifecycle.checkpoint_capture.is_some() {
-        return Err(SandboxStoreError::CheckpointInProgress);
-    }
     // Recheck inside the dispatch transaction, even if a caller observed an
     // active parent before lifecycle work started. Legacy lifecycle queues do
     // not carry a common command claim and retain their existing admission.
-    if (mutation.command_claim.is_some() || queued_recovery)
-        && parent.status != SandboxStatus::Active
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    if *guard != SandboxMutationGuard::capture(parent)
-        || !matches!(
+    let admitting = AdmittingParent {
+        same_parent: parent.id == current.sandbox_id
+            && parent.owner == current.owner
+            && parent.id == mutation.agent.sandbox_id
+            && parent.owner == mutation.agent.owner,
+        capturing: parent.lifecycle.checkpoint_capture.is_some(),
+        unchanged: *guard == SandboxMutationGuard::capture(parent),
+        active: parent.status == SandboxStatus::Active,
+        transitional: matches!(
             parent.status,
-            SandboxStatus::Active
-                | SandboxStatus::Pausing
+            SandboxStatus::Pausing
                 | SandboxStatus::Paused
                 | SandboxStatus::Reviving
                 | SandboxStatus::Rotating
-        )
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
+        ),
+    };
+    let claimed = mutation.command_claim.is_some();
+    admit_under_parent(admission, queued_recovery, claimed, admitting).map_err(|refusal| {
+        match refusal {
+            ParentRefusal::Conflict => SandboxStoreError::Conflict,
+            ParentRefusal::CheckpointInProgress => SandboxStoreError::CheckpointInProgress,
+        }
+    })?;
     parent
         .validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
@@ -269,26 +261,29 @@ fn queued_dispatch_recovery(
 fn admits_input(current: &Agent, mutation: &AgentConversationMutation) -> bool {
     let next = &mutation.agent.conversation;
     let previous = &current.conversation;
-    mutation.agent_logs.iter().any(|kind| {
+    let logged = mutation.agent_logs.iter().any(|kind| {
         matches!(
             kind,
             AgentLogKind::OwnerMessage { .. } | AgentLogKind::TurnStarted { .. }
         )
-    }) || next.operation.as_ref().is_some_and(|operation| {
-        previous
-            .operation
-            .as_ref()
-            .is_none_or(|old| old.sequence != operation.sequence)
-    }) || next.queued_messages.iter().any(|message| {
+    });
+    let queued = next.queued_messages.iter().any(|message| {
         !previous
             .queued_messages
             .iter()
             .any(|old| old.sequence == message.sequence)
-    }) || next.first_message.as_ref().is_some_and(|message| {
-        previous.first_message.as_ref().is_none_or(|old| {
-            old.attempt != message.attempt || old.recovery_generation != message.recovery_generation
-        })
-    })
+    });
+    let marks = |conversation: &crate::sandbox::ConversationState| InputMarks {
+        operation: conversation
+            .operation
+            .as_ref()
+            .map(|operation| operation.sequence),
+        attempt: conversation
+            .first_message
+            .as_ref()
+            .map(|message| (message.attempt, message.recovery_generation)),
+    };
+    admits_new_input(logged, queued, marks(previous), marks(next))
 }
 
 /// Durable agent conversation state and its gap-free semantic log.

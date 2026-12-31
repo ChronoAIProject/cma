@@ -7,14 +7,11 @@ use crate::sandbox::conversation_fold::{fold_update, FoldedConversationUpdate};
 use crate::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus, TypedFailure,
 };
+use cma_conversation_domain::capacity_settlement::{
+    capacity_settlement, settles_full_log, smaller_settlement, CapacitySettlement as Settlement,
+    FullLogTurn,
+};
 use layer3_adapter::{ConversationUpdate, PromptIdentity};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Settlement {
-    Native,
-    Failure,
-    Private,
-}
 
 /// Opaque recorder proof. Stores must recheck the exact snapshot and the rejected
 /// append's normal capacity before spending the stop/failure reserve.
@@ -62,18 +59,20 @@ impl AgentConversationCapacitySettlement {
             .conversation
             .active_turn
             .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-        if !matches!(
-            current.status,
-            AgentStatus::Working | AgentStatus::WaitingApproval
-        ) || current.failure.is_some()
-            || current.requested_stop_reason.is_some()
-            || current.work.cleanup_not_before.is_some()
-            || !current.work.is_settled()
-            || previous
+        let full = FullLogTurn {
+            running: matches!(
+                current.status,
+                AgentStatus::Working | AgentStatus::WaitingApproval
+            ),
+            failed: current.failure.is_some(),
+            stopping: current.requested_stop_reason.is_some(),
+            cleaning: current.work.cleanup_not_before.is_some(),
+            settled: current.work.is_settled(),
+            output_current: previous
                 .as_ref()
-                .is_some_and(|value| !value.matches(&current) && !value.assembly.is_empty())
-            || attempted.outcome.appended.is_empty()
-        {
+                .is_none_or(|value| value.matches(&current) || value.assembly.is_empty()),
+        };
+        if !settles_full_log(full, attempted.outcome.appended.len()) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded);
         }
         let original_mutation = attempted_mutation.clone();
@@ -83,27 +82,25 @@ impl AgentConversationCapacitySettlement {
             class: AGENT_LOG_CAPACITY_FAILURE.into(),
             detail: "Durable Agent history reached its lifetime budget. Retained output and runtime identity are preserved. This Agent cannot continue under the current limits; inspect capacity before explicit recovery or replacement.".into(),
         };
-        let native_terminal = attempted.outcome.appended.len() <= super::MAX_AGENT_LOG_BATCH_SIZE
-            && settlement == Settlement::Native
-            && attempted.outcome.turn_closed
-            && attempted_mutation.agent.status == AgentStatus::Ready
-            && attempted_mutation
-                .agent_logs
-                .iter()
-                .filter(|kind| {
-                    matches!(kind,
-                        AgentLogKind::TurnCompleted { turn_sequence }
-                        | AgentLogKind::TurnInterrupted { turn_sequence }
-                        | AgentLogKind::TurnFailed { turn_sequence, .. } if *turn_sequence == turn
-                    )
-                })
-                .count()
-                == 1;
-        let settlement = if settlement == Settlement::Native && !native_terminal {
-            Settlement::Failure
-        } else {
-            settlement
-        };
+        let terminals = attempted_mutation
+            .agent_logs
+            .iter()
+            .filter(|kind| {
+                matches!(kind,
+                    AgentLogKind::TurnCompleted { turn_sequence }
+                    | AgentLogKind::TurnInterrupted { turn_sequence }
+                    | AgentLogKind::TurnFailed { turn_sequence, .. } if *turn_sequence == turn
+                )
+            })
+            .count();
+        let settlement = capacity_settlement(
+            settlement,
+            attempted.outcome.appended.len(),
+            super::MAX_AGENT_LOG_BATCH_SIZE,
+            attempted.outcome.turn_closed && attempted_mutation.agent.status == AgentStatus::Ready,
+            terminals,
+        );
+        let native_terminal = settlement == Settlement::Native;
         let mut mutation = if native_terminal {
             attempted_mutation
         } else {
@@ -240,17 +237,12 @@ impl AgentConversationCapacitySettlement {
     /// failure with the visible prefix, then fixed failure/private retention.
     /// An unknown commit must reconcile the exact original candidate instead.
     pub fn compact_failure(&self) -> Result<Option<Self>, SandboxStoreError> {
-        let next = match self.settlement {
-            Settlement::Native => Settlement::Failure,
-            Settlement::Failure
-                if self
-                    .previous
-                    .as_ref()
-                    .is_some_and(|p| !p.assembly.is_empty()) =>
-            {
-                Settlement::Private
-            }
-            _ => return Ok(None),
+        let output = self
+            .previous
+            .as_ref()
+            .is_some_and(|value| !value.assembly.is_empty());
+        let Some(next) = smaller_settlement(self.settlement, output) else {
+            return Ok(None);
         };
         Self::build(
             self.current.clone(),
