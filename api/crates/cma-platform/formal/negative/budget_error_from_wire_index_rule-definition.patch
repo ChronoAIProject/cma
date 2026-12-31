@@ -1,15 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1450,6 +1450,7 @@
+@@ -1450,4 +1450,5 @@
      &&& (result == Some(crate::budget::BudgetError::InvalidPolicy)) == (index == 3)
 -    &&& (result == Some(crate::budget::BudgetError::PlatformExhausted)) == (index == 4)
 -    &&& (result is None) == (index > 4)
--}
--
--}
 +    &&& (result == Some(crate::budget::BudgetError::PlatformExhausted)) == (index == 4
 +        || index > 4 && result is Some)
 +    &&& (result is None) ==> (index > 4)
-+}
-+
-+}
+ }
