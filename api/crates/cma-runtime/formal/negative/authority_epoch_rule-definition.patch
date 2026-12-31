@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn authority_epoch_rule(fence: u64, result: bool) -> bool {
+-    result <==> fence > 0
++    result ==> fence > 0
+ }

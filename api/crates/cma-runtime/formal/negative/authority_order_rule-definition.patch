@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn authority_order_rule(fence: u64, disposition: Disposition, result: (u64,bool)) -> bool {
+-    result.0 == fence && (result.1 <==> disposition is Absent)
++    result.0 == fence && (result.1 ==> disposition is Absent)
+ }

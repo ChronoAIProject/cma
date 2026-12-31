@@ -1,14 +1,15 @@
 use std::path::Path;
 
 use cma_runtime::indexed_authority::{
-    self as indexed, Endpoint, PendingRead, Resource, Scope, TargetRead,
+    self as indexed, Endpoint, PendingRead, Scope, TargetRead,
 };
+use cma_runtime::authority_admission::{authority_kind, authority_stamp};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{fence, invalid, storage_error};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
-use crate::mutation_authority::{self as v1, Disposition, Record, ResourceKey};
+use crate::mutation_authority::{self as v1, Record, ResourceKey};
 use crate::mutation_journal::{Operation, Subject};
 
 // formal: no decision — Borrow each lookup scope tag and the slot key carried by its wire variant.
@@ -19,27 +20,6 @@ fn scope_view(scope: &super::MutationScope) -> Scope<'_> {
         MutationScope::Credential => Scope::Credential,
         MutationScope::Workspace { .. } => Scope::Workspace,
         MutationScope::AgentSlot { slot, .. } => Scope::Slot(slot),
-    }
-}
-
-// formal: no decision — Project the resource's tagged SQLite key.
-fn resource_view(resource: &ResourceKey) -> Resource<'_> {
-    match resource {
-        ResourceKey::Worktree { workspace, name } => Resource::Worktree(workspace, name),
-        ResourceKey::AgentHome { agent_id } => Resource::Home(agent_id),
-        ResourceKey::AgentSkill { agent_id, skill_id } => Resource::Skill(agent_id, skill_id),
-        ResourceKey::AgentProcess {
-            agent_id,
-            incarnation,
-        } => Resource::Process(agent_id, *incarnation),
-    }
-}
-
-// formal: no decision — Carry the stored wire tag to the checked indexed selection.
-fn disposition_view(disposition: Disposition) -> indexed::Disposition {
-    match disposition {
-        Disposition::Present => indexed::Disposition::Present,
-        Disposition::Absent => indexed::Disposition::Absent,
     }
 }
 
@@ -77,7 +57,7 @@ pub(super) fn admit(
     let mut first_absent = None;
     let mut last_absent = None;
     for record in &records {
-        let disposition = disposition_view(record.disposition);
+        let disposition = record.disposition.observed();
         for (endpoint, selection) in [
             (Endpoint::LatestPresent, &mut present),
             (Endpoint::FirstAbsent, &mut first_absent),
@@ -158,14 +138,17 @@ pub(super) fn decode(
             crate::mutation_journal::validate_operation(config, &operation)
                 .map_err(|_| invalid())?;
             let (expected, absence_slot) = indexed::authority_column(column);
-            if record != Record::new(config, record.authority_fence, &operation)
-                || !indexed::resource_matches(
-                    resource_view(&record.resource),
-                    resource_view(resource),
-                )
+            let (operation_key, disposition) = v1::resource_operation(&operation);
+            if !authority_stamp(
+                record.stamp(),
+                &config.sandbox_id,
+                crate::mutation_scope::generation(config, &operation.subject),
+            ) || !indexed::resource_matches(record.resource.observed(), operation_key.observed())
+                || !authority_kind(record.disposition.observed(), disposition.observed())
+                || !indexed::resource_matches(record.resource.observed(), resource.observed())
                 || !indexed::row_lineage(
                     record.authority_fence,
-                    disposition_view(record.disposition),
+                    record.disposition.observed(),
                     expected,
                     crate::mutation_scope::generation(config, &operation.subject).unwrap_or(0),
                     u64::from_be_bytes(*scope),

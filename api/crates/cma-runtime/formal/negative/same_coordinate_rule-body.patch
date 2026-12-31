@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -64,3 +64,3 @@
+ pub fn same_coordinate(stored: (u64,Disposition), incoming: (u64,Disposition)) -> bool {
+-    stored.0 == incoming.0 && authority_kind(stored.1,incoming.1)
++    stored.0 != incoming.0 && authority_kind(stored.1,incoming.1)
+ }

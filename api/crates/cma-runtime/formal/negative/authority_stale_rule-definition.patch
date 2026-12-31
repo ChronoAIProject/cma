@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn authority_stale_rule(offered: u64, current: u64, result: bool) -> bool {
+-    result <==> !(offered >= current)
++    result ==> !(offered >= current)
+ }

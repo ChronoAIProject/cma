@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -82,3 +82,3 @@
+ pub fn removed_home(resource: Resource<'_>, owner: &str, disposition: Disposition) -> bool {
+-    matches!(disposition, Disposition::Absent) && match resource { Resource::Home(agent) => agent == owner, _ => false }
++    matches!(disposition, Disposition::Absent) && match resource { Resource::Home(agent) => agent != owner, _ => false }
+ }

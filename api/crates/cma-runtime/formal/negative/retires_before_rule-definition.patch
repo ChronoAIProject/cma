@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn retires_before_rule(first_absent: u64, present: u64, result: bool) -> bool {
+-    result <==> !(first_absent < present)
++    result ==> !(first_absent < present)
+ }

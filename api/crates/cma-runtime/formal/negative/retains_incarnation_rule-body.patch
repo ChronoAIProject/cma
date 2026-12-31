@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -76,3 +76,3 @@
+ pub fn retains_incarnation(incarnation: Option<u64>) -> Option<u64> {
+-    match incarnation { Some(n) if n > 1 => Some(n), _ => None }
++    match incarnation { Some(n) if n >= 1 => Some(n), _ => None }
+ }

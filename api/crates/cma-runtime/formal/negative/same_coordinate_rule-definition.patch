@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn same_coordinate_rule(stored: (u64,Disposition), incoming: (u64,Disposition), result: bool) -> bool {
+-    result <==> stored.0 == incoming.0 && (stored.1 is Present <==> incoming.1 is Present)
++    result ==> stored.0 == incoming.0 && (stored.1 is Present <==> incoming.1 is Present)
+ }

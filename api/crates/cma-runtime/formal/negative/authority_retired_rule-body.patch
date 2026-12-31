@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -40,3 +40,3 @@
+ pub fn authority_retired(latest: Disposition, incoming: Disposition) -> bool {
+-    matches!((latest,incoming),(Disposition::Absent,Disposition::Present))
++    matches!((latest,incoming),(Disposition::Absent,Disposition::Absent))
+ }

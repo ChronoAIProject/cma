@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn authority_retired_rule(latest: Disposition, incoming: Disposition, result: bool) -> bool {
+-    result <==> latest is Absent && incoming is Present
++    result ==> latest is Absent && incoming is Present
+ }

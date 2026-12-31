@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -28,3 +28,3 @@
+ pub fn authority_kind(stored: Disposition, actual: Disposition) -> bool {
+-    matches!((stored,actual),(Disposition::Present,Disposition::Present) | (Disposition::Absent,Disposition::Absent))
++    matches!((stored,actual),(Disposition::Present,Disposition::Present) | (Disposition::Absent,Disposition::Present))
+ }

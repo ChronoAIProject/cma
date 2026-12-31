@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -58,3 +58,3 @@
+ pub fn compare_latest_identity(current: Disposition, incoming: Disposition) -> bool {
+-    matches!((current,incoming),(Disposition::Present,Disposition::Present))
++    matches!((current,incoming),(Disposition::Absent,Disposition::Present))
+ }

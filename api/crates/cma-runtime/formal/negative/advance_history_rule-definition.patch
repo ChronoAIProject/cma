@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn advance_history_rule(a: Option<u64>, b: Option<u64>, earlier: u64, later: u64, result: bool) -> bool {
+-    result <==> a is Some && b is Some && a->Some_0 < b->Some_0 && earlier < later
++    result ==> a is Some && b is Some && a->Some_0 < b->Some_0 && earlier < later
+ }

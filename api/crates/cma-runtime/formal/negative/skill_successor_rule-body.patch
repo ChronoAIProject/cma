@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -52,3 +52,3 @@
+ pub fn skill_successor(prior: Option<u64>, next: Option<u64>, previous_fence: u64, offered: u64) -> bool {
+-    match (prior,next) { (Some(a), Some(b)) => b > a && offered > previous_fence, _ => false }
++    match (prior,next) { (Some(a), Some(b)) => b > a && offered >= previous_fence, _ => false }
+ }

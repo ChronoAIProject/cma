@@ -2,6 +2,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use cma_runtime::authority_admission::{
+    advance_history, authority_epoch, authority_format, authority_kind, authority_order,
+    authority_retired, authority_stale, authority_stamp, compare_latest_identity, removed_home,
+    retains_incarnation, retires_before, same_coordinate, skill_successor,
+};
+use cma_runtime::indexed_authority::{self as indexed, resource_matches, Resource};
 use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +53,28 @@ pub(super) enum Disposition {
     Absent,
 }
 
+impl Disposition {
+    // formal: no decision — Carry the retained kind to its corresponding proof tag.
+    pub(super) fn observed(self) -> indexed::Disposition {
+        match self {
+            Self::Present => indexed::Disposition::Present,
+            Self::Absent => indexed::Disposition::Absent,
+        }
+    }
+}
+
+impl ResourceKey {
+    // formal: no decision — Borrow every field of the stored resource key.
+    pub(super) fn observed(&self) -> Resource<'_> {
+        match self {
+            Self::Worktree { workspace, name } => Resource::Worktree(workspace, name),
+            Self::AgentHome { agent_id } => Resource::Home(agent_id),
+            Self::AgentSkill { agent_id, skill_id } => Resource::Skill(agent_id, skill_id),
+            Self::AgentProcess { agent_id, incarnation } => Resource::Process(agent_id, *incarnation),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
@@ -64,17 +92,23 @@ pub(super) struct Record {
 }
 
 impl Record {
+    // formal: no decision — Borrow the immutable version, sandbox and generation from the decoded record.
+    pub(super) fn stamp(&self) -> (u32, &str, Option<u64>) {
+        (self.version, &self.sandbox_id, self.runtime_generation)
+    }
+
     pub(crate) fn inventory_name(&self, config: &RuntimeConfig) -> std::path::PathBuf {
         io::record_path(&crate::mutation_scope::root(config, &self.subject), self)
     }
 
     /// Validate a preserved V1 payload without invoking the mutating scanner.
+    // formal: core — Reject an oversized authority record before decoding and validating it. | authority_admission::authority_format
     pub(crate) fn decode_inventory(
         bytes: &[u8],
         config: &RuntimeConfig,
         path: &Path,
     ) -> Result<Self> {
-        if bytes.len() as u64 > MAX_AUTHORITY_BYTES {
+        if !authority_format(bytes.len() as u64) {
             return Err(corrupt("mutation authority record is oversized"));
         }
         let record = serde_json::from_slice(bytes)
@@ -208,28 +242,29 @@ pub(super) fn authorize(current_records: &[&Record], incoming: &Record) -> Resul
     let Some(latest) = current(current_records.iter().copied()) else {
         return Ok(true);
     };
-    if latest.disposition == Disposition::Absent && incoming.disposition == Disposition::Present {
+    if authority_retired(latest.disposition.observed(), incoming.disposition.observed()) {
         return Err(RuntimeError::rejected(
             "mutation_authority_retired",
             "resource cleanup permanently dominates later create authority",
         ));
     }
-    if incoming.authority_fence < latest.authority_fence {
+    if authority_stale(incoming.authority_fence, latest.authority_fence) {
         return Err(RuntimeError::rejected(
             "mutation_authority_stale",
             "runtime mutation authority fence is stale",
         ));
     }
-    if skill_sequence(&incoming.subject)
-        .zip(skill_sequence(&latest.subject))
-        .is_some_and(|(next, previous)| next > previous)
-        && incoming.authority_fence > latest.authority_fence
-    {
+    if skill_successor(
+        skill_sequence(&latest.subject),
+        skill_sequence(&incoming.subject),
+        latest.authority_fence,
+        incoming.authority_fence,
+    ) {
         return Ok(true);
     }
     let same_disposition = current_records
         .iter()
-        .filter(|record| record.disposition == incoming.disposition)
+        .filter(|record| authority_kind(record.disposition.observed(), incoming.disposition.observed()))
         .collect::<Vec<_>>();
     if let Some(identity) = same_disposition.first() {
         if identity.operation() != incoming.operation() {
@@ -239,8 +274,7 @@ pub(super) fn authorize(current_records: &[&Record], incoming: &Record) -> Resul
             ));
         }
     }
-    if incoming.disposition == Disposition::Present
-        && latest.disposition == Disposition::Present
+    if compare_latest_identity(latest.disposition.observed(), incoming.disposition.observed())
         && latest.operation() != incoming.operation()
     {
         return Err(RuntimeError::rejected(
@@ -249,19 +283,15 @@ pub(super) fn authorize(current_records: &[&Record], incoming: &Record) -> Resul
         ));
     }
     Ok(!current_records.iter().any(|record| {
-        record.authority_fence == incoming.authority_fence
-            && record.disposition == incoming.disposition
-            && record.operation() == incoming.operation()
+        same_coordinate(
+            (record.authority_fence, record.disposition.observed()),
+            (incoming.authority_fence, incoming.disposition.observed()),
+        ) && record.operation() == incoming.operation()
     }))
 }
 
 pub(super) fn current<'a>(records: impl Iterator<Item = &'a Record>) -> Option<&'a Record> {
-    records.max_by_key(|record| {
-        (
-            record.authority_fence,
-            record.disposition == Disposition::Absent,
-        )
-    })
+    records.max_by_key(|record| authority_order(record.authority_fence, record.disposition.observed()))
 }
 
 #[cfg(test)]
@@ -293,12 +323,13 @@ fn files(config: &RuntimeConfig) -> Result<Vec<io::AuthorityFile>> {
 fn validate_record(record: &Record, config: &RuntimeConfig, path: &Path) -> Result<()> {
     let operation = record.operation();
     let (resource, disposition) = resource_operation(&operation);
-    if record.version != AUTHORITY_VERSION
-        || record.sandbox_id != config.sandbox_id
-        || record.runtime_generation != crate::mutation_scope::generation(config, &record.subject)
-        || record.authority_fence == 0
-        || record.resource != resource
-        || record.disposition != disposition
+    if !authority_stamp(
+        record.stamp(),
+        &config.sandbox_id,
+        crate::mutation_scope::generation(config, &record.subject),
+    ) || !authority_epoch(record.authority_fence)
+        || !resource_matches(record.resource.observed(), resource.observed())
+        || !authority_kind(record.disposition.observed(), disposition.observed())
         || mutation_journal::validate_operation(config, &operation).is_err()
         || path != record.inventory_name(config)
     {
@@ -324,7 +355,7 @@ pub(super) fn validate_history(records: &[&Record]) -> Result<()> {
     if let Some(first_absent) = absent.iter().map(|record| record.authority_fence).min() {
         if present
             .iter()
-            .any(|record| record.authority_fence > first_absent)
+            .any(|record| !retires_before(first_absent, record.authority_fence))
         {
             return Err(corrupt(
                 "runtime mutation authority recreates a retired resource",
@@ -348,8 +379,12 @@ fn progressive_skills(records: &[&&Record]) -> bool {
             let a = pair[0];
             let b = pair[1];
             a.operation() == b.operation()
-                || (a.authority_fence < b.authority_fence
-                    && skill_sequence(&a.subject) < skill_sequence(&b.subject))
+                || advance_history(
+                    skill_sequence(&a.subject),
+                    skill_sequence(&b.subject),
+                    a.authority_fence,
+                    b.authority_fence,
+                )
         })
 }
 
@@ -409,6 +444,7 @@ pub(crate) fn resource_operation(operation: &Operation) -> (ResourceKey, Disposi
     }
 }
 
+// formal: core — Use the observed wire incarnation and preserve the legacy implicit first incarnation. | authority_admission::retains_incarnation
 fn process_resource(
     agent_id: &str,
     operation: &Operation,
@@ -416,9 +452,7 @@ fn process_resource(
 ) -> ResourceKey {
     ResourceKey::AgentProcess {
         agent_id: agent_id.into(),
-        incarnation: action
-            .incarnation(agent_id, &operation.operation_id)
-            .filter(|n| *n > 1),
+        incarnation: retains_incarnation(action.incarnation(agent_id, &operation.operation_id)),
     }
 }
 
@@ -438,11 +472,14 @@ pub(super) fn io_error(operation: &'static str, error: std::io::Error) -> Runtim
 #[path = "mutation_authority_tests.rs"]
 mod tests;
 
+// formal: core — Search only the exact retained Home owner for a dominating retirement. | authority_admission::removed_home
 pub(super) fn require_skill_parent(records: &[Record], operation: &Operation) -> Result<()> {
     let Subject::InstallAgentSkill { request } = &operation.subject else {
         return Ok(());
     };
-    if records.iter().any(|record| matches!(&record.resource, ResourceKey::AgentHome { agent_id } if agent_id == request.agent_id.as_str()) && record.disposition == Disposition::Absent) {
+    if records.iter().any(|record| {
+        removed_home(record.resource.observed(), request.agent_id.as_str(), record.disposition.observed())
+    }) {
         return Err(RuntimeError::rejected("mutation_authority_retired", "agent home cleanup dominates skill installation"));
     }
     Ok(())

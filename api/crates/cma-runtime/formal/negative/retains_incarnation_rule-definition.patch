@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn retains_incarnation_rule(incarnation: Option<u64>, result: Option<u64>) -> bool {
+-    (result is Some <==> incarnation is Some && incarnation->Some_0 > 1) && (result is Some ==> result == incarnation)
++    (result is Some ==> incarnation is Some && incarnation->Some_0 > 1) && (result is Some ==> result == incarnation)
+ }

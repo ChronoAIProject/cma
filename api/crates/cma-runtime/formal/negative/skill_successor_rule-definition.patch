@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn skill_successor_rule(prior: Option<u64>, next: Option<u64>, previous_fence: u64, offered: u64, result: bool) -> bool {
+-    result <==> prior is Some && next is Some && next->Some_0 > prior->Some_0 && offered > previous_fence
++    result ==> prior is Some && next is Some && next->Some_0 > prior->Some_0 && offered > previous_fence
+ }

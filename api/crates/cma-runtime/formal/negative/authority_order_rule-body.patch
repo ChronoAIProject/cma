@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -34,3 +34,3 @@
+ pub fn authority_order(fence: u64, disposition: Disposition) -> (u64,bool) {
+-    (fence, matches!(disposition, Disposition::Absent))
++    (fence, matches!(disposition, Disposition::Present))
+ }

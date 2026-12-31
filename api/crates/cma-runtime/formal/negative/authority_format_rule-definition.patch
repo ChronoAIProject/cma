@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn authority_format_rule(length: u64, result: bool) -> bool {
+-    result <==> length < 65537
++    result ==> length < 65537
+ }

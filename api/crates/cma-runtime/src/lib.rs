@@ -28,6 +28,7 @@ pub mod skill_publication;
 pub mod skill_limits;
 pub mod permit_evidence;
 pub mod ledger_format_checks;
+pub mod authority_admission;
 pub mod journal_recovery;
 pub mod skill_custody;
 pub mod skill_install_policy;

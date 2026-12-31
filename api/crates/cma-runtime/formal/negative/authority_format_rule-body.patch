@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -10,3 +10,3 @@
+ pub fn authority_format(length: u64) -> bool {
+-    length <= 65536
++    length < 65536
+ }

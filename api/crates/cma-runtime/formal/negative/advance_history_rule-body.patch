@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -94,3 +94,3 @@
+ pub fn advance_history(a: Option<u64>, b: Option<u64>, earlier: u64, later: u64) -> bool {
+-    skill_successor(a,b,earlier,later)
++    skill_successor(a,b,later,earlier)
+ }

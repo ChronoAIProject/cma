@@ -685,6 +685,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check the exact authority stamp and retained fence ordering before reusing a resource."
+items = [
+    "authority_admission",
+    "authority_admission::authority_format",
+    "authority_admission::authority_stamp",
+    "authority_admission::authority_epoch",
+    "authority_admission::authority_kind",
+    "authority_admission::authority_order",
+    "authority_admission::authority_retired",
+    "authority_admission::authority_stale",
+    "authority_admission::skill_successor",
+    "authority_admission::compare_latest_identity",
+    "authority_admission::same_coordinate",
+    "authority_admission::retires_before",
+    "authority_admission::retains_incarnation",
+    "authority_admission::removed_home",
+    "authority_admission::advance_history",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

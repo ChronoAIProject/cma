@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn authority_kind_rule(stored: Disposition, actual: Disposition, result: bool) -> bool {
+-    result <==> (stored is Present <==> actual is Present)
++    result ==> (stored is Present <==> actual is Present)
+ }

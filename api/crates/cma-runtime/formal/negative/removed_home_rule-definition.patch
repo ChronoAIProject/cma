@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn removed_home_rule(resource: Resource<'_>, owner: &str, disposition: Disposition, result: bool) -> bool {
+-    result <==> disposition is Absent && (match resource { Resource::Home(id) => id@ == owner@, _ => false })
++    result ==> disposition is Absent && (match resource { Resource::Home(id) => id@ == owner@, _ => false })
+ }

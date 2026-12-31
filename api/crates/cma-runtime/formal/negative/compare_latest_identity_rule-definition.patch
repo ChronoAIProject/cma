@@ -1,0 +1,7 @@
+--- a/src/authority_admission_spec.rs
++++ b/src/authority_admission_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn compare_latest_identity_rule(current: Disposition, incoming: Disposition, result: bool) -> bool {
+-    result <==> current is Present && incoming is Present
++    result ==> current is Present && incoming is Present
+ }

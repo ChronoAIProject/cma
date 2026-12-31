@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -46,3 +46,3 @@
+ pub fn authority_stale(offered: u64, current: u64) -> bool {
+-    offered < current
++    offered <= current
+ }

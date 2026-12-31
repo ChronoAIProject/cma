@@ -1,0 +1,7 @@
+--- a/src/authority_admission.rs
++++ b/src/authority_admission.rs
+@@ -22,3 +22,3 @@
+ pub fn authority_epoch(fence: u64) -> bool {
+-    fence != 0
++    fence == 0
+ }
