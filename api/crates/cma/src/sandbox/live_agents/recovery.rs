@@ -280,7 +280,7 @@ impl DurableAgentConnectionLossHandler {
 }
 
 impl LiveAgentRegistry {
-    // formal: blocked — Read channel and owner identity under the registry lock before retiring the exact recording.
+    // formal: core — Check the exact current owner after validating the target and the captured channel. | cma_conversation_service::ownership::recording_owner
     pub(super) async fn reconnect_target(
         &self,
         target: &AgentRuntimeTarget,
@@ -310,8 +310,11 @@ impl LiveAgentRegistry {
             };
             let owner = entry.manager_authority.clone();
             if owner.as_ref().is_some_and(|owner| {
-                layer2_core::agent_ownership::execution_authority()
-                    .is_none_or(|caller| owner.token != caller.token || !caller.is_current())
+                let caller = layer2_core::agent_ownership::execution_authority();
+                !cma_conversation_service::ownership::authority_is_current(
+                    &owner.token,
+                    caller.as_deref(),
+                )
             }) {
                 return Err(AgentRuntimeError::StaleGeneration);
             }

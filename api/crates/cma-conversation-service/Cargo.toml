@@ -738,6 +738,7 @@ items = [
     "ownership::recording_target",
     "ownership::local_owner",
     "ownership::recording_owner",
+    "ownership::authority_is_current",
     "ownership::attachment_owner_plan",
     "ownership::AttachmentOwner",
     "ownership::AttachmentOwner::Local",

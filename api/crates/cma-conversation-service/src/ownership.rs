@@ -116,6 +116,11 @@ pub fn owned_target_is_recording(
     ) {
         return false;
     }
+    authority_is_current(token, authority)
+}
+
+// formal: core — Read current status only after matching every field of the expected ownership token. | ownership::recording_owner
+pub fn authority_is_current(token: &OwnershipToken, authority: Option<&Authority>) -> bool {
     let expected = stamp(token);
     let captured = authority.map(|owner| stamp(&owner.token));
     let current = exact_owner(expected, captured) && authority.is_some_and(Authority::is_current);
