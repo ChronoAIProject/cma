@@ -1,3 +1,6 @@
+#[path = "boundary/provider_connection_routes.rs"]
+mod provider_connection_routes;
+
 mod boundary {
     mod decisions;
     mod errors;

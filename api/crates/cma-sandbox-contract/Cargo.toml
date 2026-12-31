@@ -105,6 +105,7 @@ items = [
     "provider_selection::AgentProvider::connection_services",
     "provider_selection::AgentProvider::reserved_environment_names",
     "provider_selection::AgentProvider::reserved_skill_ids",
+    "provider_selection::reserved_skill_values",
     "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
     "provider_selection::CONNECTION_SERVICES",
     "provider_selection::HOME_ENVIRONMENT_NAME",
