@@ -1654,6 +1654,155 @@ items = [
     "transcript_records::is_private_prefix_notice",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which uploaded files the environment of an Agent accepts."
+items = [
+    "attachment_admission",
+    "attachment_admission::MAX_ATTACHMENT_BYTES",
+    "attachment_admission::attachment_fits",
+    "attachment_admission::attachment_runtime_is_ready",
+    "attachment_admission::attachment_target_is_ready",
+    "attachment_admission::valid_attachment_id",
+    "attachment_admission::valid_attachment_key",
+    "attachment_admission::valid_attachment_media_type",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the lifecycle states that the conversation rules read."
+items = [
+    "lifecycle_states",
+    "lifecycle_states::AgentState",
+    "lifecycle_states::AgentState::Deleted",
+    "lifecycle_states::AgentState::Deleting",
+    "lifecycle_states::AgentState::Failed",
+    "lifecycle_states::AgentState::Paused",
+    "lifecycle_states::AgentState::Ready",
+    "lifecycle_states::AgentState::Restarting",
+    "lifecycle_states::AgentState::Starting",
+    "lifecycle_states::AgentState::Stopped",
+    "lifecycle_states::AgentState::Stopping",
+    "lifecycle_states::AgentState::WaitingApproval",
+    "lifecycle_states::AgentState::Working",
+    "lifecycle_states::LifecycleOperation",
+    "lifecycle_states::LifecycleOperation::Other",
+    "lifecycle_states::LifecycleOperation::PauseSandbox",
+    "lifecycle_states::LifecycleOperation::ReviveSandbox",
+    "lifecycle_states::LifecycleOperation::UpdateSandboxImage",
+    "lifecycle_states::OperationPhase",
+    "lifecycle_states::OperationPhase::Executing",
+    "lifecycle_states::OperationPhase::FencingRollback",
+    "lifecycle_states::SandboxState",
+    "lifecycle_states::SandboxState::Active",
+    "lifecycle_states::SandboxState::Failed",
+    "lifecycle_states::SandboxState::Paused",
+    "lifecycle_states::SandboxState::Pausing",
+    "lifecycle_states::SandboxState::Provisioning",
+    "lifecycle_states::SandboxState::Retired",
+    "lifecycle_states::SandboxState::Retiring",
+    "lifecycle_states::SandboxState::Reviving",
+    "lifecycle_states::SandboxState::Rotating",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which event a lifecycle change of a Sandbox reports."
+items = [
+    "lifecycle_report",
+    "lifecycle_report::ActivePublication",
+    "lifecycle_report::ActivePublication::PauseRolledBack",
+    "lifecycle_report::ActivePublication::Revived",
+    "lifecycle_report::ActivePublication::Rotated",
+    "lifecycle_report::AgentStatusSource",
+    "lifecycle_report::AgentStatusSource::Logged",
+    "lifecycle_report::AgentStatusSource::Paused",
+    "lifecycle_report::AgentStatusSource::Unreported",
+    "lifecycle_report::LifecycleReport",
+    "lifecycle_report::LifecycleReport::CredentialChanged",
+    "lifecycle_report::LifecycleReport::Failed",
+    "lifecycle_report::LifecycleReport::Nothing",
+    "lifecycle_report::LifecycleReport::RecoveryQuiesced",
+    "lifecycle_report::LifecycleReport::StatusChanged",
+    "lifecycle_report::active_publication",
+    "lifecycle_report::agent_status_source",
+    "lifecycle_report::lifecycle_report",
+    "lifecycle_report::turn_is_interruptible",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a queued message takes the place directly after an interrupted turn."
+items = [
+    "queued_promotion",
+    "queued_promotion::QUEUED_PROMOTION_VERSION",
+    "queued_promotion::QueuedPromotion",
+    "queued_promotion::QueuedPromotion::cancelled_unstarted",
+    "queued_promotion::QueuedPromotion::distinct",
+    "queued_promotion::QueuedPromotion::edited",
+    "queued_promotion::QueuedPromotion::expected",
+    "queued_promotion::QueuedPromotion::named",
+    "queued_promotion::QueuedPromotion::revision",
+    "queued_promotion::QueuedPromotion::same_actor",
+    "queued_promotion::QueuedPromotion::version",
+    "queued_promotion::input_is_promotable",
+    "queued_promotion::valid_queued_promotion",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether the rows of one turn, or a kept copy of them, can supply a response."
+items = [
+    "response_source",
+    "response_source::MAX_COVERED_READS",
+    "response_source::MAX_RESPONSE_ROWS",
+    "response_source::OutputMemoUse",
+    "response_source::OutputMemoUse::Compare",
+    "response_source::OutputMemoUse::Miss",
+    "response_source::OutputMemoUse::Serve",
+    "response_source::output_memo_use",
+    "response_source::remembers_covered_read",
+    "response_source::response_ends",
+    "response_source::response_source_is_current",
+    "response_source::valid_response_row",
+    "response_source::valid_response_start",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the progress of a task from the state of its Agent and its latest log row."
+items = [
+    "task_progress",
+    "task_progress::CompletedTurn",
+    "task_progress::CompletedTurn::Later",
+    "task_progress::CompletedTurn::Setup",
+    "task_progress::CompletedTurn::Task",
+    "task_progress::CompletedTurn::Unnamed",
+    "task_progress::TaskLogEvent",
+    "task_progress::TaskLogEvent::Created",
+    "task_progress::TaskLogEvent::Other",
+    "task_progress::TaskLogEvent::TurnCompleted",
+    "task_progress::TaskLogEvent::TurnFailed",
+    "task_progress::TaskLogEvent::TurnInterrupted",
+    "task_progress::TaskLogEvent::TurnStarted",
+    "task_progress::TaskProgress",
+    "task_progress::TaskProgress::Completed",
+    "task_progress::TaskProgress::Failed",
+    "task_progress::TaskProgress::NotStarted",
+    "task_progress::TaskProgress::Paused",
+    "task_progress::TaskProgress::Starting",
+    "task_progress::TaskProgress::Stopped",
+    "task_progress::TaskProgress::Unknown",
+    "task_progress::TaskProgress::WaitingApproval",
+    "task_progress::TaskProgress::Working",
+    "task_progress::agent_task_progress",
+    "task_progress::gap_damages_turn",
+    "task_progress::has_open_task_work",
+    "task_progress::inside_recorded_log",
+    "task_progress::logged_task_progress",
+    "task_progress::task_in_sandbox",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
