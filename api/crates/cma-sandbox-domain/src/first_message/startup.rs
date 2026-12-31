@@ -1,4 +1,5 @@
 use super::{FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord, SandboxModelError};
+use crate::first_message_shape::{first_message_startup_route, FirstMessageStartupRoute};
 
 impl FirstMessageRecord {
     pub fn refuse_budget(
@@ -14,6 +15,7 @@ impl FirstMessageRecord {
         self.refuse_before_dispatch(kind.code(), kind.guidance(), at)
     }
 
+    // formal: core — Validate the retained record, use its original delivery fields, and retain the existing refusal and failure write. | first_message_shape::first_message_startup_route
     fn refuse_before_dispatch(
         &mut self,
         code: &str,
@@ -21,7 +23,10 @@ impl FirstMessageRecord {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.state != FirstMessageDelivery::Queued || !self.unattempted() {
+        if !matches!(
+            first_message_startup_route(&self.delivery_shape()),
+            FirstMessageStartupRoute::FailQueued
+        ) {
             return Err(SandboxModelError::invalid_value(
                 "first_message.admission_refusal",
             ));
@@ -33,17 +38,15 @@ impl FirstMessageRecord {
     }
     /// Close a never-dispatched creation input when conversation startup ends.
     /// This does not authorize retry on the failed Agent or invent a turn.
+    // formal: core — Use the checked delivery route after the existing validation, then apply the selected startup failure. | first_message_shape::first_message_startup_route
     pub fn fail_startup(&mut self, at: String) -> Result<(), SandboxModelError> {
         self.validate()?;
-        // A bound creation command can finish before startup does. Keep its
-        // terminal evidence while allowing the Agent's failure to publish.
-        if self.state == FirstMessageDelivery::Failed && self.unattempted() {
-            return Ok(());
-        }
-        if self.state != FirstMessageDelivery::Queued || !self.unattempted() {
-            return Err(SandboxModelError::invalid_value(
-                "first_message.startup_failure",
-            ));
+        match first_message_startup_route(&self.delivery_shape()) {
+            FirstMessageStartupRoute::PreserveFailure => return Ok(()),
+            FirstMessageStartupRoute::Refuse => {
+                return Err(SandboxModelError::invalid_value("first_message.startup_failure"));
+            }
+            FirstMessageStartupRoute::FailQueued => {}
         }
         self.state = FirstMessageDelivery::Failed;
         self.failed_at = Some(at.clone());
@@ -56,14 +59,4 @@ impl FirstMessageRecord {
         self.validate()
     }
 
-    fn unattempted(&self) -> bool {
-        self.attempt == 0
-            && self.recovery_generation == 0
-            && self.fence_sequence == 0
-            && self.dispatch_generation == 0
-            && self.turn_sequence.is_none()
-            && self.dispatch_fenced_at.is_none()
-            && self.write_confirmed_at.is_none()
-            && self.execution_observed_at.is_none()
-    }
 }

@@ -119,3 +119,43 @@ fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
     wire["unknown"] = json!(true);
     assert!(serde_json::from_value::<TriggerFirstMessageBinding>(wire).is_err());
 }
+
+#[test]
+fn startup_failure_routes_exact_retained_delivery() {
+    let queued_at = "2026-01-02T03:04:05Z";
+    let failed_at = "2026-01-02T03:05:00Z";
+    let mut queued = FirstMessageRecord::new("creation", "hello", queued_at).unwrap();
+    let mut attempted = queued.clone();
+    attempted.fence_dispatch_for(1, 1, 1, failed_at.into()).unwrap();
+    for retry in [false, true] {
+        if retry {
+            attempted.retry_after_pre_write_failure().unwrap();
+        }
+        let retained = attempted.clone();
+        assert_eq!(
+            attempted.fail_startup(failed_at.into()),
+            Err(SandboxModelError::invalid_value("first_message.startup_failure"))
+        );
+        assert_eq!(attempted, retained);
+    }
+
+    queued.fail_startup(failed_at.into()).unwrap();
+    assert_eq!(queued.state, FirstMessageDelivery::Failed);
+    assert_eq!(queued.failed_at.as_deref(), Some(failed_at));
+    let failure = queued.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "agent_startup_failed");
+    assert_eq!(failure.occurred_at, failed_at);
+    assert!(!failure.retryable);
+    let retained = queued.clone();
+    queued.fail_startup("invalid".into()).unwrap();
+    assert_eq!(queued, retained);
+
+    let mut invalid = FirstMessageRecord::new("creation", "hello", queued_at).unwrap();
+    assert_eq!(
+        invalid.fail_startup("invalid".into()),
+        Err(SandboxModelError::invalid_value("agent.conversation.first_message.failure"))
+    );
+    assert_eq!(invalid.state, FirstMessageDelivery::Failed);
+    assert_eq!(invalid.failed_at.as_deref(), Some("invalid"));
+    assert!(invalid.failure.is_none());
+}

@@ -1,5 +1,5 @@
 use cma_sandbox_domain::first_message_shape::{
-    valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
+    first_message_startup_route, valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
     valid_first_message_text, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageRecordView,
     FirstMessageShape,
 };
@@ -151,3 +151,21 @@ pub fn check_initial_delivery(row: &FirstMessageShape) {
 }
 
 }
+
+verus! {
+
+pub fn check_first_message_startup_route() {
+    let failed = failed_before_dispatch("agent_startup_failed", "before", "before");
+    let queued = FirstMessageShape {
+        state: FirstMessageDelivery::Queued, failed_at: None, failure: None, ..failed
+    };
+    let before_first = first_message_startup_route(&queued);
+    let attempted = FirstMessageShape { attempt: 1, ..queued };
+    let rejected = first_message_startup_route(&attempted);
+    let recovered = FirstMessageShape { recovery_generation: 1, ..queued };
+    let rejected_retry = first_message_startup_route(&recovered);
+    let preserved = first_message_startup_route(&failed);
+    assert(before_first is FailQueued && rejected is Refuse && rejected_retry is Refuse && preserved is PreserveFailure); // checks first_message_startup_route_rule with first_message_shape_client::check_first_message_startup_route in first_message::startup_failure_routes_exact_retained_delivery
+}
+
+} // verus!

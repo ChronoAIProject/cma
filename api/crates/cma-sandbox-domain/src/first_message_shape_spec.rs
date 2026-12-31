@@ -13,6 +13,14 @@ pub open spec fn first_message_never_attempted(row: &FirstMessageShape<'_>) -> b
         && row.fence_sequence == 0 && row.turn_sequence is None
 }
 
+pub open spec fn first_message_startup_route_rule(
+    record: &FirstMessageShape<'_>, result: FirstMessageStartupRoute,
+) -> bool {
+    &&& (result is PreserveFailure) <==> (record.state is Failed && first_message_never_attempted(record))
+    &&& (result is FailQueued) <==> (record.state is Queued && first_message_never_attempted(record))
+    &&& (result is Refuse) <==> (!first_message_never_attempted(record) || !(record.state is Failed || record.state is Queued))
+}
+
 pub open spec fn first_message_fenced(row: &FirstMessageShape<'_>) -> bool {
     &&& row.attempt > 0
     &&& row.dispatch_generation > 0

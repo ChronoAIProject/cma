@@ -1,0 +1,10 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -59,6 +59,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_startup_route_rule(record, result)))]
+ pub fn first_message_startup_route(record: &FirstMessageShape<'_>) -> FirstMessageStartupRoute {
+-    if record.attempt != 0
+-        || record.recovery_generation != 0
++    if record.recovery_generation != 0
+         || record.fence_sequence != 0
+         || record.dispatch_generation != 0

@@ -1087,6 +1087,11 @@ items = [
     "first_message_shape::FirstMessageFormat::Failure::0",
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
+    "first_message_shape::first_message_startup_route",
+    "first_message_shape::FirstMessageStartupRoute",
+    "first_message_shape::FirstMessageStartupRoute::Refuse",
+    "first_message_shape::FirstMessageStartupRoute::PreserveFailure",
+    "first_message_shape::FirstMessageStartupRoute::FailQueued",
     "first_message_shape::valid_initial_first_message",
 ]
 

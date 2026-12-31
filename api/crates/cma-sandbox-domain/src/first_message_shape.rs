@@ -47,6 +47,35 @@ pub struct FirstMessageShape<'a> {
     pub failure: Option<FirstMessageFailureShape<'a>>,
 }
 
+/// Route a validated first-message record during startup failure.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FirstMessageStartupRoute {
+    Refuse,
+    PreserveFailure,
+    FailQueued,
+}
+
+/// Only a never-attempted first message can take a startup failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_startup_route_rule(record, result)))]
+pub fn first_message_startup_route(record: &FirstMessageShape<'_>) -> FirstMessageStartupRoute {
+    if record.attempt != 0
+        || record.recovery_generation != 0
+        || record.fence_sequence != 0
+        || record.dispatch_generation != 0
+        || record.turn_sequence.is_some()
+        || record.dispatch_fenced_at.is_some()
+        || record.write_confirmed_at.is_some()
+        || record.execution_observed_at.is_some()
+    {
+        return FirstMessageStartupRoute::Refuse;
+    }
+    match record.state {
+        FirstMessageDelivery::Failed => FirstMessageStartupRoute::PreserveFailure,
+        FirstMessageDelivery::Queued => FirstMessageStartupRoute::FailQueued,
+        _ => FirstMessageStartupRoute::Refuse,
+    }
+}
+
 /// Require a newly queued message with no issued dispatch or terminal evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_first_message_matches(record, result)))]
 pub fn valid_initial_first_message(record: &FirstMessageShape<'_>) -> bool {

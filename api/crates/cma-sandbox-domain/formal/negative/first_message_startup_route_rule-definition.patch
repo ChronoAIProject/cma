@@ -1,0 +1,11 @@
+--- a/src/first_message_shape_spec.rs
++++ b/src/first_message_shape_spec.rs
+@@ -18,6 +18,6 @@
+ ) -> bool {
+     &&& (result is PreserveFailure) <==> (record.state is Failed && first_message_never_attempted(record))
+-    &&& (result is FailQueued) <==> (record.state is Queued && first_message_never_attempted(record))
+-    &&& (result is Refuse) <==> (!first_message_never_attempted(record) || !(record.state is Failed || record.state is Queued))
++    &&& (result is FailQueued) ==> (record.state is Queued)
++    &&& (record.state is Queued && first_message_never_attempted(record)) ==> result is FailQueued
+ }
+ 
