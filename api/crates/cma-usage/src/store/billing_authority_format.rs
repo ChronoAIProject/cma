@@ -1,7 +1,8 @@
 use crate::billing_authority::AuthorityObservation;
 use crate::billing_format::{observe_pair, BillingAuthorityRow, PROTOCOL, VERSION};
 use cma_types::StoreError;
-use mongodb::bson::{doc, Document};
+use mongodb::{bson::{doc, Document}, Database};
+use std::time::Duration;
 
 pub use crate::billing_format::{FLOOR_ID, STATE_ID};
 
@@ -43,6 +44,52 @@ pub fn decode_pair(rows: Vec<Document>) -> Result<AuthorityObservation, StoreErr
     observe_pair(&fields).map_err(|_| {
         StoreError::Malformed("billing authority records are incomplete or unsupported".into())
     })
+}
+
+// formal: no decision — Combine the existing unsupported-row filter with the fixed format exclusion.
+pub fn exclude_known_envelopes(unsupported: Document) -> Document {
+    doc! {"$and":[unsupported,{"$nor":[recognized_envelopes()]}]}
+}
+
+// formal: core — Read the bounded MongoDB snapshot, then apply the exact pair and compatibility rules. | billing_format::observe_pair | billing_authority::AuthorityObservation::require_legacy_compatible
+pub async fn require_legacy_compatible(
+    database: &Database,
+    settings_collection: &str,
+    observe_driver_failure: impl Fn(&mongodb::error::Error),
+) -> Result<(), StoreError> {
+    let unavailable = |error| {
+        observe_driver_failure(&error);
+        StoreError::Unavailable("billing authority compatibility read unavailable".into())
+    };
+    let mut session = database
+        .client()
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(&unavailable)?;
+    let mut cursor = database
+        .collection::<Document>(settings_collection)
+        .find(doc! {"_id":{"$in":[STATE_ID,FLOOR_ID]}})
+        .hint(mongodb::options::Hint::Name("_id_".into()))
+        .limit(3)
+        .max_time(Duration::from_secs(2))
+        .session(&mut session)
+        .await
+        .map_err(&unavailable)?;
+    let mut rows = Vec::new();
+    while let Some(row) = cursor
+        .next(&mut session)
+        .await
+        .transpose()
+        .map_err(&unavailable)?
+    {
+        rows.push(row);
+    }
+    decode_pair(rows)?
+        .require_legacy_compatible()
+        .map_err(|_| {
+            StoreError::Malformed("billing authority execution protocol is unsupported".into())
+        })
 }
 
 #[cfg(test)]

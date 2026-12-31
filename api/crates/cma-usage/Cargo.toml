@@ -52,7 +52,8 @@ text = "Decode the exact retained billing-authority pair and supply the existing
 items = [
     "billing_authority_format::STATE_ID", "billing_authority_format::FLOOR_ID",
     "billing_authority_format::proposed_documents", "billing_authority_format::recognized_envelopes",
-    "billing_authority_format::decode_pair",
+    "billing_authority_format::decode_pair", "billing_authority_format::exclude_known_envelopes",
+    "billing_authority_format::require_legacy_compatible",
 ]
 
 [[package.metadata.cma.does]]
