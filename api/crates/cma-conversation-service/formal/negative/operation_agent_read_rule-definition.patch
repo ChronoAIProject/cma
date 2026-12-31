@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+     match result {
+-        Ok(agent) => observed == Some(agent),
++        Ok(_) => observed is Some,
+         Err(()) => observed is None,

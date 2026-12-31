@@ -2,6 +2,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn operation_agent_read_rule<A>(observed: Option<A>, result: Result<A, ()>) -> bool {
+    match result {
+        Ok(agent) => observed == Some(agent),
+        Err(()) => observed is None,
+    }
+}
+
 pub open spec fn trigger_readiness_current_rule(remaining: Option<u128>, result: bool) -> bool {
     result <==> remaining is Some && remaining->Some_0 != 0
 }

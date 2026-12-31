@@ -4,6 +4,12 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn operation_agent_read_preserves_the_stored_value_or_absence() {
+    assert_eq!(operation_agent_read(Some((43, "original owner"))), Ok((43, "original owner")));
+    assert_eq!(operation_agent_read(None::<u64>), Err(()));
+}
+
+#[test]
 fn trigger_claim_requires_a_current_ready_agent_without_dispatch() {
     assert!(trigger_readiness_current(Some(1)));
     assert!(!trigger_readiness_current(Some(0)));

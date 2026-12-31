@@ -10,6 +10,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Read back the exact Agent returned by the store, or report that the requested record is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_agent_read_rule(observed, result)))]
+pub fn operation_agent_read<A>(observed: Option<A>) -> Result<A, ()> {
+    match observed {
+        Some(agent) => Ok(agent),
+        None => Err(()),
+    }
+}
+
 // Rule — A readiness reply is current only while positive time remains on its original deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_readiness_current_rule(remaining, result)))]
 pub fn trigger_readiness_current(remaining: Option<u128>) -> bool {

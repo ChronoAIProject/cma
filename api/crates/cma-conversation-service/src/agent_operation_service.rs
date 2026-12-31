@@ -3,7 +3,8 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 use layer2_core::sandbox::model_credit::{AgentTurnFunding, FundedAgentMessage};
 
 use crate::operation_admission::rules::{
-    active_turn, first_message_reservation, message_dispatch, message_status, operation_available,
+    active_turn, first_message_reservation, message_dispatch, message_status, operation_agent_read,
+    operation_available,
     ActiveTurn, DispatchGate, FirstMessageBoundary, MessageDispatch,
 };
 use crate::operation_authority::rules::issued_interrupt_scope;
@@ -101,12 +102,12 @@ impl AgentOperationService {
         })
     }
 
-    // formal: no decision — Read the Agent by its caller-supplied identifier with the existing store error mapping.
+    // formal: core — Retain the exact Agent returned by the store or report that the record is absent. | operation_admission::rules::operation_agent_read
     pub(crate) async fn read_operation_agent(&self, id: &AgentId) -> Result<Agent, AgentOperationError> {
-        AgentStore::get_agent(self.store.as_ref(), id)
+        let observed = AgentStore::get_agent(self.store.as_ref(), id)
             .await
-            .map_err(operation_store_error)?
-            .ok_or(AgentOperationError::NotFound)
+            .map_err(operation_store_error)?;
+        operation_agent_read(observed).map_err(|()| AgentOperationError::NotFound)
     }
 
     pub fn with_connections(

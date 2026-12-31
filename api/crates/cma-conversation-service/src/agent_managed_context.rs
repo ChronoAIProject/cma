@@ -3,7 +3,7 @@ use super::agent_operation_dispatch::{
     new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
-use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
+use super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
 use super::agent_operation_settlement::should_reconnect_after_dispatch;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
@@ -64,12 +64,7 @@ impl AgentOperationService {
             ));
         }
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self
-                .store
-                .get_agent(id)
-                .await
-                .map_err(operation_store_error)?
-                .ok_or(AgentOperationError::NotFound)?;
+            let current = self.read_operation_agent(id).await?;
             if !refresh_pending(current.conversation.managed_guidance_revision, revision)
                 || !super::agent_live_skills::idle(&current)
             {
@@ -242,12 +237,7 @@ impl AgentOperationService {
         authorized: impl Fn(&Agent) -> bool,
     ) -> Result<Agent, AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self
-                .store
-                .get_agent(&target.agent_id)
-                .await
-                .map_err(operation_store_error)?
-                .ok_or(AgentOperationError::NotFound)?;
+            let current = self.read_operation_agent(&target.agent_id).await?;
             let at = now_rfc3339();
             if !authorized(&current) || runtime_target(&current)? != *target {
                 return Err(AgentOperationError::StaleWorkAuthority);

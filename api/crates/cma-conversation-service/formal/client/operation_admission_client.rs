@@ -7,6 +7,15 @@ use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_operation_agent_read<A>(observed: Option<A>) {
+    let found = operation_agent_read(Some(43u64));
+    assert(found == Ok(43)); // checks operation_agent_read_rule with operation_admission_client::check_operation_agent_read in operation_admission::operation_agent_read_preserves_the_stored_value_or_absence
+    let absent = operation_agent_read(None::<u64>);
+    assert(absent is Err);
+    let actual = operation_agent_read(observed);
+    assert(match actual { Ok(agent) => observed == Some(agent), Err(()) => observed is None });
+}
+
 pub fn check_trigger_readiness_current(remaining: Option<u128>) {
     let just_before = trigger_readiness_current(Some(1));
     assert(just_before); // checks trigger_readiness_current_rule with operation_admission_client::check_trigger_readiness_current in operation_admission::trigger_claim_requires_a_current_ready_agent_without_dispatch

@@ -75,6 +75,7 @@ items = [
     "operation_admission",
     "operation_admission::rules",
     "operation_admission::rules::active_turn",
+    "operation_admission::rules::operation_agent_read",
     "operation_admission::rules::trigger_readiness_current",
     "operation_admission::rules::trigger_ready_without_dispatch",
     "operation_admission::rules::control_dispatch_result",

@@ -10,9 +10,8 @@ use super::agent_operation_dispatch::{
     new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
-use super::agent_operation_service::operation_store_error;
 use super::queued_message::queued_message_origin;
-use super::store::{AgentStore, SandboxMutationGuard};
+use super::store::SandboxMutationGuard;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationIntent, AgentOperationReceipt,
     AgentOperationService, AgentStatus, Sandbox,
@@ -27,10 +26,7 @@ impl AgentOperationService {
         queued_message_sequence: u64,
         at: String,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
-        let current = AgentStore::get_agent(self.store.as_ref(), agent_id)
-            .await
-            .map_err(operation_store_error)?
-            .ok_or(AgentOperationError::NotFound)?;
+        let current = self.read_operation_agent(agent_id).await?;
         let prepared = self
             .fence_lifecycle_queue_item(sandbox, current, queued_message_sequence, at)
             .await?;
@@ -48,10 +44,7 @@ impl AgentOperationService {
         queued_message_sequence: u64,
         at: String,
     ) -> Result<(), AgentOperationError> {
-        let current = AgentStore::get_agent(self.store.as_ref(), agent_id)
-            .await
-            .map_err(operation_store_error)?
-            .ok_or(AgentOperationError::NotFound)?;
+        let current = self.read_operation_agent(agent_id).await?;
         let (next_agent, log) =
             propose_stale_queue_recovery(sandbox, &current, queued_message_sequence, &at)?;
         self.commit_admission(

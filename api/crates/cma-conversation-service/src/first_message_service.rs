@@ -45,10 +45,7 @@ impl AgentOperationService {
         authority: AgentWorkAuthority,
     ) -> Result<FirstMessageDispatchOutcome, AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = AgentStore::get_agent(self.store.as_ref(), id)
-                .await
-                .map_err(operation_store_error)?
-                .ok_or(AgentOperationError::NotFound)?;
+            let current = self.read_operation_agent(id).await?;
             require_work_authority(&current, &authority)?;
             current
                 .capabilities
