@@ -47,6 +47,8 @@ mod provider {
     mod home_export_pod_projection;
     pub mod home_snapshot_job_identity;
     pub mod home_creation_policy;
+    pub mod home_delete_policy;
+    pub mod home_finality_receipts;
     pub mod home_export_job_name;
     pub mod home_inventory;
     pub mod home_inventory_policy;
@@ -66,7 +68,7 @@ pub use provider::{
     home_snapshot_jobs, home_export_observation_policy,
     home_snapshot_job_transfer, home_export_transfer_policy,
     home_export_job_shape, home_export_phase, home_export_pod_identity, home_snapshot_job_identity,
-    home_creation_policy, home_original_claim,
+    home_creation_policy, home_delete_policy, home_finality_receipts, home_original_claim,
     home_export_job_name, home_snapshot_job_manifest as home_snapshot_job_spec,
     home_inventory, home_inventory_policy,
     home_native_recovery, home_native_recovery_policy,

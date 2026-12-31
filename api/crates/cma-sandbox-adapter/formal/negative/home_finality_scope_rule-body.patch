@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy.rs
++++ b/src/provider/home_delete_policy.rs
+@@ -25,3 +25,3 @@
+ pub fn home_finality_scope(original: &str, configured: &str) -> bool {
+-    original == configured
++    original != configured
+ }

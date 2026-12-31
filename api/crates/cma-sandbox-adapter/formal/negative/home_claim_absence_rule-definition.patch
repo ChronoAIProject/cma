@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy_spec.rs
++++ b/src/provider/home_delete_policy_spec.rs
+@@ -28,3 +28,3 @@
+         Ok(Some(_)) => result == Ok(false),
+-        Err(error) => result == Err(error),
++        Err(_) => result is Err,
+     }

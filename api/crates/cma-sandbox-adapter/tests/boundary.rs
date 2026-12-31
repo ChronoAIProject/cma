@@ -851,6 +851,8 @@ mod home_native_recovery;
 mod home_inventory;
 #[path = "boundary/home_creation.rs"]
 mod home_creation;
+#[path = "boundary/home_finality_receipts.rs"]
+mod home_finality_receipts;
 
 #[path = "boundary/idle_bootstrap.rs"]
 mod idle_bootstrap;

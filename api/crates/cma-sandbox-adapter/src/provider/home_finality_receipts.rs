@@ -1,83 +1,59 @@
-use super::*;
-use crate::{HomeCleanupScope, HomeDeleteReceipt, HomeFinalityReceipt, HomeProvisionReceipt};
+use cma_runtime_wire::provider_finality::provider_request_digest;
+use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+use kube::{
+    api::{DeleteParams, Preconditions, PropagationPolicy},
+    Api,
+};
 
-impl PersistentHomeVolumes {
-    pub(super) async fn delete_home_acknowledged(
-        &self,
-        original: &HomeProvisionReceipt,
-        operation_id: &str,
-    ) -> Result<HomeDeleteReceipt> {
-        original.validate()?;
-        if original.provider_scope() != &self.scope
-            || !crate::provider_finality::identifier(operation_id)
-        {
-            return Err(invalid());
-        }
-        let home = original.home();
-        let claim = self.read(&home.request).await?.ok_or_else(invalid)?;
-        if self.receipt(&home.request, &claim)? != home.receipt
-            || claim.metadata.deletion_timestamp.is_some()
-        {
-            return Err(invalid());
-        }
-        let version = claim
-            .metadata
-            .resource_version
-            .filter(|value| !value.is_empty())
-            .ok_or_else(invalid)?;
-        let params = DeleteParams {
-            preconditions: Some(Preconditions {
-                uid: Some(home.receipt.storage_generation.clone()),
-                resource_version: Some(version.clone()),
-            }),
-            propagation_policy: Some(kube::api::PropagationPolicy::Foreground),
-            ..DeleteParams::default()
-        };
-        let response = self
-            .claims
-            .delete(&home.receipt.storage_reference, &params)
-            .await
-            .map_err(|error| failure("delete exact original home claim", error))?;
-        let response_sha256 = response.either(
-            |row| crate::provider_request_digest(&row),
-            |row| crate::provider_request_digest(&row),
-        )?;
-        let receipt = HomeDeleteReceipt {
-            original: original.clone(),
-            operation_id: operation_id.to_owned(),
-            resource_version: version,
-            response_sha256,
-        };
-        receipt.validate()?;
-        Ok(receipt)
-    }
+use super::home_delete_policy::{home_delete_fence, HomeClaimFields};
 
-    pub(super) async fn observe_home_claim_absence(
-        &self,
-        delete: &HomeDeleteReceipt,
-    ) -> Result<HomeFinalityReceipt> {
-        delete.validate()?;
-        if delete.original.provider_scope() != &self.scope {
-            return Err(invalid());
-        }
-        let home = delete.original.home();
-        // Existing or rebound names remain held. An authorized namespaced GET
-        // must observe absence after the persisted original delete acknowledgement.
-        if self.read(&home.request).await?.is_some() {
-            return Err(AdapterError::Unavailable(
-                "original home claim deletion is pending".into(),
-            ));
-        }
-        let receipt = HomeFinalityReceipt {
-            delete: delete.clone(),
-            claim_absence_observation_sha256: HomeFinalityReceipt::absence_digest(delete)?,
-            cleanup_scope: HomeCleanupScope::NamespacedClaim,
-        };
-        receipt.validate()?;
-        Ok(receipt)
-    }
+#[derive(Debug)]
+pub struct HomeDeleteAcknowledgement {
+    pub resource_version: String,
+    pub response_sha256: String,
 }
 
-fn invalid() -> AdapterError {
-    AdapterError::Rejected("original home deletion identity is unavailable or changed".into())
+#[derive(Debug)]
+pub enum HomeDeleteRequestError {
+    Ineligible,
+    Kubernetes(kube::Error),
+    Digest(cma_runtime_wire::AdapterError),
+}
+
+// formal: core — Send exactly the reference, UID and resource version selected by the original Home fence. | provider::home_delete_policy::home_delete_fence
+pub async fn delete_original_home_claim(
+    claims: &Api<PersistentVolumeClaim>,
+    recorded: HomeClaimFields<'_>,
+    observed: HomeClaimFields<'_>,
+    claim: &PersistentVolumeClaim,
+) -> Result<HomeDeleteAcknowledgement, HomeDeleteRequestError> {
+    let fence = home_delete_fence(
+        recorded,
+        observed,
+        claim.metadata.deletion_timestamp.is_some(),
+        claim.metadata.resource_version.as_deref(),
+    )
+    .ok_or(HomeDeleteRequestError::Ineligible)?;
+    let params = DeleteParams {
+        preconditions: Some(Preconditions {
+            uid: Some(fence.uid.to_owned()),
+            resource_version: Some(fence.resource_version.to_owned()),
+        }),
+        propagation_policy: Some(PropagationPolicy::Foreground),
+        ..DeleteParams::default()
+    };
+    let response = claims
+        .delete(fence.reference, &params)
+        .await
+        .map_err(HomeDeleteRequestError::Kubernetes)?;
+    let response_sha256 = response
+        .either(
+            |claim| provider_request_digest(&claim),
+            |status| provider_request_digest(&status),
+        )
+        .map_err(HomeDeleteRequestError::Digest)?;
+    Ok(HomeDeleteAcknowledgement {
+        resource_version: fence.resource_version.to_owned(),
+        response_sha256,
+    })
 }

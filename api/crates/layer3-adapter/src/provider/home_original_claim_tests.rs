@@ -130,6 +130,25 @@ async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_auth
         body["preconditions"],
         json!({"uid":"original-claim-uid","resourceVersion":"12"})
     );
+    assert_eq!(body["propagationPolicy"], "Foreground");
+}
+
+#[tokio::test]
+async fn original_home_delete_refuses_an_unfenced_or_releasing_claim_before_delete() {
+    let empty_version = claim("", "original-claim-uid");
+    let mut missing_version = empty_version.clone();
+    missing_version.metadata.resource_version = None;
+    let mut deleting = claim("12", "original-claim-uid");
+    deleting.metadata.deletion_timestamp = serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+    for current in [empty_version, missing_version, deleting] {
+        let fixture = serve(vec![row(current)]).await;
+        let original = original(&fixture.store);
+        assert!(matches!(fixture.store.delete_original_home(&original, "delete-original-home").await,
+            Err(AdapterError::Rejected(message)) if message == "original home deletion identity is unavailable or changed"));
+        let requests = fixture.finish().await;
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET "));
+    }
 }
 
 #[tokio::test]

@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy.rs
++++ b/src/provider/home_delete_policy.rs
+@@ -61,3 +61,3 @@
+     match observed {
+-        Ok(claim) => Ok(claim.is_none()),
++        Ok(claim) => Ok(claim.is_some()),
+         Err(error) => Err(error),

@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy_spec.rs
++++ b/src/provider/home_delete_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn home_finality_scope_rule(original: &str, configured: &str, matched: bool) -> bool {
+-    matched <==> original@ == configured@
++    matched ==> original@ == configured@
+ }

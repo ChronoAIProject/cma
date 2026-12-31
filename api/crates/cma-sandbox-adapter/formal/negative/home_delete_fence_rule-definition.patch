@@ -1,0 +1,7 @@
+--- a/src/provider/home_delete_policy_spec.rs
++++ b/src/provider/home_delete_policy_spec.rs
+@@ -18,3 +18,3 @@
+     match fence {
+-        None => !qualified,
++        None => true,
+         Some(target) => qualified && target.reference == recorded.reference

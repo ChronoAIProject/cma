@@ -14,7 +14,7 @@ mod identity;
 #[path = "home_original_claim_caller.rs"]
 mod original_claim;
 
-#[path = "home_finality_receipts.rs"]
+#[path = "home_finality_caller.rs"]
 mod finality_receipts;
 
 #[path = "home_snapshots.rs"]

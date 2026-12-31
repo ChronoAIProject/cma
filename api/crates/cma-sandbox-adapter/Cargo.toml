@@ -2518,3 +2518,34 @@ items = [
     "home_snapshot_identity::HomeSnapshotStatusError::CaptureFailed",
     "home_snapshot_identity::HomeSnapshotStatusError::Conflict",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Delete only the original durable Home claim under the observed Kubernetes version and qualify later namespaced absence."
+items = [
+    "home_delete_policy",
+    "home_delete_policy::HomeClaimFields",
+    "home_delete_policy::HomeClaimFields::volume_id",
+    "home_delete_policy::HomeClaimFields::request_digest",
+    "home_delete_policy::HomeClaimFields::reference",
+    "home_delete_policy::HomeClaimFields::generation",
+    "home_delete_policy::HomeClaimFields::native",
+    "home_delete_policy::HomeDeleteFence",
+    "home_delete_policy::HomeDeleteFence::reference",
+    "home_delete_policy::HomeDeleteFence::resource_version",
+    "home_delete_policy::HomeDeleteFence::uid",
+    "home_delete_policy::home_claim_absence",
+    "home_delete_policy::home_delete_fence",
+    "home_delete_policy::home_finality_scope",
+    "home_finality_receipts",
+    "home_finality_receipts::HomeDeleteAcknowledgement",
+    "home_finality_receipts::HomeDeleteAcknowledgement::resource_version",
+    "home_finality_receipts::HomeDeleteAcknowledgement::response_sha256",
+    "home_finality_receipts::HomeDeleteRequestError",
+    "home_finality_receipts::HomeDeleteRequestError::Digest",
+    "home_finality_receipts::HomeDeleteRequestError::Digest::0",
+    "home_finality_receipts::HomeDeleteRequestError::Ineligible",
+    "home_finality_receipts::HomeDeleteRequestError::Kubernetes",
+    "home_finality_receipts::HomeDeleteRequestError::Kubernetes::0",
+    "home_finality_receipts::delete_original_home_claim",
+]
