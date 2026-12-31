@@ -23,23 +23,11 @@ pub enum CompletionProof {
     User(String),
 }
 
-pub enum TitleMutation {
-    Automatic {
-        claim: AgentTitleClaim,
-        title: AgentTitle,
-        source: AgentTitleSource,
-        set_at: String,
-    },
-    User {
-        id: AgentId,
-        title: AgentTitle,
-        set_at: String,
-        operation_token: String,
-    },
-}
+pub type TitleMutation =
+    rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSource>;
 
 impl TitleMutation {
-    // formal: core — Project decoded title state and invoke the settlement decision. | AgentTitle, BSON DateTime | agent_title_state::mutation::rules::settlement
+    // formal: core — Project decoded title state and invoke the settlement decision. | AgentTitle, BSON DateTime | Borrow the stored source, the retained effect, the completion and the lease. | agent_title_state::mutation::rules::settlement
     pub fn settled(&self, state: &TitleState) -> Option<TitleOutcome> {
         use rules::{Effect, Mutation, Settlement, Source};
 
@@ -81,41 +69,45 @@ impl TitleMutation {
         }
     }
 
+    // formal: core — Name the Agent of the claim or of the user request. | Layer 2 title types | Take the ID that the selected view borrows. | agent_title_state::mutation::rules::title_mutation_view
     pub fn id(&self) -> &AgentId {
-        match self {
-            Self::Automatic { claim, .. } => claim.agent_id(),
-            Self::User { id, .. } => id,
+        match rules::title_mutation_view(self) {
+            rules::TitleMutationView::Automatic { claim, .. } => claim.agent_id(),
+            rules::TitleMutationView::User { id, .. } => id,
         }
     }
 
+    // formal: core — Give the title of the change. | Layer 2 title types | Take the title that the selected view borrows. | agent_title_state::mutation::rules::title_mutation_view
     pub fn title(&self) -> &AgentTitle {
-        match self {
-            Self::Automatic { title, .. } | Self::User { title, .. } => title,
+        match rules::title_mutation_view(self) {
+            rules::TitleMutationView::Automatic { title, .. }
+            | rules::TitleMutationView::User { title, .. } => title,
         }
     }
 
+    // formal: core — Give an automatic title its own source and a user title the user source. | Layer 2 title types | Pass the change and the user source. | agent_title_state::mutation::rules::title_mutation_source
     pub fn source(&self) -> AgentTitleSource {
-        match self {
-            Self::Automatic { source, .. } => *source,
-            Self::User { .. } => AgentTitleSource::User,
-        }
+        *rules::title_mutation_source(self, &AgentTitleSource::User)
     }
 
+    // formal: core — Give the time of the change. | Layer 2 title types | Take the time that the selected view borrows. | agent_title_state::mutation::rules::title_mutation_view
     pub fn set_at(&self) -> &str {
-        match self {
-            Self::Automatic { set_at, .. } | Self::User { set_at, .. } => set_at,
+        match rules::title_mutation_view(self) {
+            rules::TitleMutationView::Automatic { set_at, .. }
+            | rules::TitleMutationView::User { set_at, .. } => set_at,
         }
     }
 
+    // formal: core — Write the completion of an automatic claim or of a user operation. | BSON document | Pass the values of the selected view to its writer. | agent_title_state::mutation::rules::title_mutation_view
     pub fn completion_fields(&self) -> Document {
-        match self {
-            Self::Automatic {
+        match rules::title_mutation_view(self) {
+            rules::TitleMutationView::Automatic {
                 claim,
                 title,
                 source,
                 set_at,
             } => automatic_completion_fields(claim, title, *source, set_at),
-            Self::User {
+            rules::TitleMutationView::User {
                 title,
                 set_at,
                 operation_token,
@@ -124,24 +116,29 @@ impl TitleMutation {
         }
     }
 
+    // formal: core — Prove an automatic change by its claim and a user change by its token. | Layer 2 title types | Copy the value of the selected view. | agent_title_state::mutation::rules::title_mutation_view
     pub fn proof(&self) -> CompletionProof {
-        match self {
-            Self::Automatic { claim, .. } => CompletionProof::Automatic(claim.clone()),
-            Self::User {
+        match rules::title_mutation_view(self) {
+            rules::TitleMutationView::Automatic { claim, .. } => {
+                CompletionProof::Automatic(claim.clone())
+            }
+            rules::TitleMutationView::User {
                 operation_token, ..
-            } => CompletionProof::User(operation_token.clone()),
+            } => CompletionProof::User(operation_token.to_owned()),
         }
     }
 
+    // formal: core — Report an automatic change as completed and a user change as set. | Layer 2 title types | Name the selected result with the public type. | agent_title_state::mutation::rules::title_mutation_success
     pub fn success_outcome(&self) -> TitleOutcome {
-        match self {
-            Self::Automatic { .. } => TitleOutcome::Automatic(true),
-            Self::User { .. } => TitleOutcome::User(SetAgentTitleOutcome::Set),
+        match rules::title_mutation_success(self) {
+            rules::TitlePublished::Automatic { completed } => TitleOutcome::Automatic(completed),
+            rules::TitlePublished::UserSet => TitleOutcome::User(SetAgentTitleOutcome::Set),
         }
     }
 }
 
 impl From<AgentTitleSource> for rules::Source {
+    // formal: no decision — Map the three unchanged domain sources to the rule input.
     fn from(source: AgentTitleSource) -> Self {
         match source {
             AgentTitleSource::Fallback => Self::Fallback,
@@ -152,6 +149,7 @@ impl From<AgentTitleSource> for rules::Source {
 }
 
 impl From<AgentTitleClaimMode> for rules::ClaimMode {
+    // formal: no decision — Map the two unchanged domain claim modes to the rule input.
     fn from(mode: AgentTitleClaimMode) -> Self {
         match mode {
             AgentTitleClaimMode::Generate => Self::Generate,

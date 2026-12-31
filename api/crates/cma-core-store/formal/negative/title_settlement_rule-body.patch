@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -129,7 +129,7 @@
+@@ -148,7 +148,7 @@
          Effect::Unresolved => {
              matches!(source, Source::Fallback) && matches!(requested.mode, ClaimMode::FallbackOnly)
          }

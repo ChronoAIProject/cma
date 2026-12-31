@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -574,3 +574,3 @@
+         fields.acquired_at,
+-        fields.expires_at,
++        fields.acquired_at,
+     ]
