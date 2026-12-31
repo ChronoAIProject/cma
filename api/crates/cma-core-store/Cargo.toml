@@ -5632,3 +5632,18 @@ items = [
     "workspace_admission::rules::stored_workspace_is_exact",
     "workspace_admission::validate_fresh",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the ordered Agents of a Sandbox with the caller's read accounting."
+items = [
+    "lifecycle_execution",
+    "lifecycle_execution::agent_rules",
+    "lifecycle_execution::agent_rules::decoded_rows",
+    "lifecycle_execution::agents",
+    "lifecycle_execution::agents::LifecycleLoadError",
+    "lifecycle_execution::agents::LifecycleLoadError::Domain",
+    "lifecycle_execution::agents::LifecycleLoadError::Driver",
+    "CoreStore::load_sandbox_agents",
+    "CoreStore::sandbox_agent_page",
+]

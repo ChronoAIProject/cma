@@ -12,7 +12,6 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::TransactionLogError;
-use super::super::lifecycle_execution::LifecycleLoadError;
 use super::super::native_retirement_action::{self, RetirementAction};
 use super::super::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
@@ -26,9 +25,12 @@ use super::agents::{
     RetiredStopReceipt,
 };
 use super::telemetry::measure;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_controls::atomic_pause_revive::{
     retained_command_epoch, retained_revive_fields, RETAINED_OPERATION_RESET_FIELDS,
 };
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 mod scoped;
 pub(super) use scoped::{apply_scoped, confirm_loss_member};
@@ -142,7 +144,9 @@ pub(super) async fn apply(
     let rows = if store.runtime_loss_bounded_proof_enabled {
         let agents = measure(
             "agent_rows",
-            super::super::lifecycle_execution::load_sandbox_agents(store, &current.id, session),
+            store
+                .core()
+                .load_sandbox_agents(&current.id, session, Read::find, read_agent),
         )
         .await?;
         super::telemetry::agent_counts(&agents);

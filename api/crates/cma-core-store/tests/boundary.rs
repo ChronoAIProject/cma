@@ -1471,3 +1471,6 @@ mod agent_worktree_recovery;
 mod bson_values;
 #[path = "boundary/segment_collection_lookup.rs"]
 mod segment_collection_lookup;
+
+#[path = "boundary/unanswered_reads.rs"]
+mod unanswered_reads;

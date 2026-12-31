@@ -961,3 +961,4 @@ mod log_adoption_client;
 mod log_checkpoint_client;
 mod ledger_collection_progress_client;
 mod agent_worktree_recovery_client;
+mod lifecycle_agent_list_client;

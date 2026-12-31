@@ -1,6 +1,8 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use std::time::Duration;
 
+use crate::sandbox_storage::event_append::EventAppendError;
+
 pub mod rules;
 
 // formal: core — Sleep according to the existing attempt schedule. | Tokio clock | Only a scheduled delay produces a sleep on the current task. | workspace_admission_retry::rules::admission_retry_delay
@@ -20,4 +22,14 @@ pub enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
     Retry(mongodb::error::Error),
+}
+
+impl From<EventAppendError> for ApplyError {
+    // formal: no decision — Keep the refusal and the driver error of the event write as they are.
+    fn from(error: EventAppendError) -> Self {
+        match error {
+            EventAppendError::Domain(error) => Self::Domain(error),
+            EventAppendError::Driver(error) => Self::Driver(error),
+        }
+    }
 }
