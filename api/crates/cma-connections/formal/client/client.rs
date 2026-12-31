@@ -2009,12 +2009,12 @@ pub fn check_native_request_wire() {
     let boot = native_request_wire(NativeRefreshRequest::Initialize { id: u64::MAX }, version);
     let ready = native_request_wire(NativeRefreshRequest::Initialized, version);
     let account = native_request_wire(NativeRefreshRequest::ReadAccount { id: 0 }, version);
-    assert(match boot {
+    assert(match boot { // checks native_request_wire_rule with check_native_request_wire in connections::native_codex::ingress_request::tests::all_messages_match_exact_legacy_bytes_at_id_boundaries
         NativeRequestWire::Initialize { id, method, client_name, version, experimental_api } =>
             id == u64::MAX && method@ == "initialize"@ && client_name@ == "cma_subscription_connection"@
                 && version@ == "synthetic"@ && !experimental_api,
         _ => false,
-    }); // checks native_request_wire_rule with check_native_request_wire in connections::native_codex::ingress_request::tests::all_messages_match_exact_legacy_bytes_at_id_boundaries
+    });
     assert(match ready {
         NativeRequestWire::Initialized { method } => method@ == "initialized"@,
         _ => false,
@@ -2030,14 +2030,14 @@ pub fn check_native_request_suffix() {
     let complete = native_request_suffix::<u64>(Ok(()));
     let failed = native_request_suffix(Err(17u64));
     assert(failed == Err(17));
-    assert(complete is Ok && complete->Ok_0@ =~= seq![10u8]); // checks native_request_suffix_rule with check_native_request_suffix in connections::native_codex::ingress_request::tests::exact_capacity_and_one_byte_short_include_newline
+    assert(complete == Ok(10u8)); // checks native_request_suffix_rule with check_native_request_suffix in connections::native_codex::ingress_request::tests::exact_capacity_and_one_byte_short_include_newline
 }
 
 pub fn check_native_opened_cache() {
     let regular = native_opened_cache(Some(true));
     let directory = native_opened_cache(Some(false));
     let lost_metadata = native_opened_cache(None);
-    assert(regular == Ok(()));
+    assert(regular is Ok);
     assert(directory == Err(SubscriptionError::InvalidAccount) && lost_metadata == directory); // checks native_opened_cache_rule with check_native_opened_cache in connections::native_codex::ingress_cache::tests::non_regular_opened_object_is_rejected
 }
 

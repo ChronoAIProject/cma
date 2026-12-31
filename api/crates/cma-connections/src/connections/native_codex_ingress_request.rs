@@ -154,7 +154,7 @@ impl RequestBuffer {
             let suffix = native_request_suffix(request.write(writer, version))
                 .map_err(|_| NativeFrameError::Unavailable)?;
             writer
-                .write_all(suffix)
+                .write_all(&[suffix])
                 .map_err(|_| NativeFrameError::Unavailable)
         })
     }

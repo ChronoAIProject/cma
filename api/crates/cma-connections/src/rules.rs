@@ -2243,9 +2243,9 @@ pub fn native_request_wire(request: NativeRefreshRequest, version: &str) -> Nati
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_suffix_rule(serialized, result)))]
-pub fn native_request_suffix<E>(serialized: Result<(), E>) -> Result<&'static [u8], E> {
+pub fn native_request_suffix<E>(serialized: Result<(), E>) -> Result<u8, E> {
     match serialized {
-        Ok(()) => Ok(b"\n"),
+        Ok(()) => Ok(b'\n'),
         Err(error) => Err(error),
     }
 }

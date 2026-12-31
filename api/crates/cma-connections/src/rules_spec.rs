@@ -1239,9 +1239,9 @@ pub open spec fn native_request_wire_rule(
     }
 }
 
-pub open spec fn native_request_suffix_rule<E>(serialized: Result<(), E>, result: Result<&[u8], E>) -> bool {
+pub open spec fn native_request_suffix_rule<E>(serialized: Result<(), E>, result: Result<u8, E>) -> bool {
     match result {
-        Ok(bytes) => serialized is Ok && bytes@ =~= seq![10u8],
+        Ok(suffix) => serialized is Ok && suffix == 10,
         Err(error) => serialized == Err(error),
     }
 }

@@ -2,6 +2,6 @@
 +++ b/src/rules.rs
 @@ -2247,3 +2247,3 @@
      match serialized {
--        Ok(()) => Ok(b"\n"),
-+        Ok(()) => Ok(b"\r"),
+-        Ok(()) => Ok(b'\n'),
++        Ok(()) => Ok(b'\r'),
          Err(error) => Err(error),
