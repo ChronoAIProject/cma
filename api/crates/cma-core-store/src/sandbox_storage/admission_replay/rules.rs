@@ -158,3 +158,58 @@ pub fn admission_settings_failure<E>(
         None => AdmissionSettingsFailure::Unreadable,
     }
 }
+
+/// Read the expected event only when the durable replay is this attempt's Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures admission_replay_event_rule(replayed_id, created, event)))]
+pub fn admission_replay_event<E>(replayed_id: &str, created: Option<(&str, E)>) -> Option<E> {
+    match created {
+        Some((id, event)) if id == replayed_id => Some(event),
+        _ => None,
+    }
+}
+
+/// Confirm a replay of this attempt from its exact stored event.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    requires stored matches Some(row) ==> same_event.requires((row, expected)),
+    ensures admission_event_confirmation_rule(stored, expected, same_event, confirmed)
+))]
+pub fn confirm_admission_event<E>(
+    stored: Option<&E>,
+    expected: &E,
+    same_event: impl FnOnce(&E, &E) -> bool,
+) -> bool {
+    match stored {
+        Some(row) => same_event(row, expected),
+        None => false,
+    }
+}
+
+/// Without a durable replay, require both the original Sandbox and its event.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    requires
+        stored_sandbox matches Some(row) ==> same_sandbox.requires((row, expected_sandbox)),
+        stored_event matches Some(row) ==> same_event.requires((row, expected_event)),
+    ensures admission_row_confirmation_rule(
+        stored_sandbox, expected_sandbox, same_sandbox,
+        stored_event, expected_event, same_event, confirmed,
+    )
+))]
+pub fn confirm_admission_rows<S, E, SandboxEq, EventEq>(
+    stored_sandbox: Option<&S>,
+    expected_sandbox: &S,
+    same_sandbox: SandboxEq,
+    stored_event: Option<&E>,
+    expected_event: &E,
+    same_event: EventEq,
+) -> bool
+where
+    SandboxEq: FnOnce(&S, &S) -> bool,
+    EventEq: FnOnce(&E, &E) -> bool,
+{
+    match stored_sandbox {
+        Some(row) if same_sandbox(row, expected_sandbox) => {
+            confirm_admission_event(stored_event, expected_event, same_event)
+        }
+        _ => false,
+    }
+}

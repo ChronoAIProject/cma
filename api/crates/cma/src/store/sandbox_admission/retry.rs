@@ -10,11 +10,18 @@ use crate::store::native_prepared::{PreparedCommit, PreparedConsumption};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
+use cma_core_store::sandbox_storage::admission_replay::rules::{
+    admission_replay_event, confirm_admission_event, confirm_admission_rows,
+};
 use layer2_core::warm_pool::WarmPoolLane;
 
 const TRANSACTION_ATTEMPTS: usize = 32;
 const PREPARED_WAIT: Duration = Duration::from_millis(2_500);
 const PREPARED_POLL: Duration = Duration::from_millis(50);
+
+#[cfg(test)]
+#[path = "commit_readback_tests.rs"]
+mod commit_readback_tests;
 
 fn jittered_retry_delay(attempt: usize) -> Duration {
     let jitter = (uuid::Uuid::new_v4().as_u128() as u64) & 31;
@@ -299,8 +306,12 @@ async fn reconcile(
     receipt: &AdmissionReceipt,
 ) -> Result<Option<SandboxAdmissionResult>, SandboxStoreError> {
     if let Some(current) = durable_replay(store, admission).await? {
-        return match receipt {
-            AdmissionReceipt::Created { sandbox, event, .. } if current.id == sandbox.id => {
+        let created = match receipt {
+            AdmissionReceipt::Created { sandbox, event, .. } => Some((sandbox.id.as_str(), event)),
+            AdmissionReceipt::Existing(_) => None,
+        };
+        return match admission_replay_event(current.id.as_str(), created) {
+            Some(event) => {
                 let stored_event = store
                     .sandbox_events
                     .find_one(doc! { "_id": format!("{}:{:020}", event.sandbox_id, 1) })
@@ -309,12 +320,12 @@ async fn reconcile(
                     .as_ref()
                     .map(read_event)
                     .transpose()?;
-                Ok((stored_event.as_ref() == Some(event))
-                    .then_some(SandboxAdmissionResult::Created(current)))
+                Ok(
+                    confirm_admission_event(stored_event.as_ref(), event, SandboxEvent::eq)
+                        .then_some(SandboxAdmissionResult::Created(current)),
+                )
             }
-            AdmissionReceipt::Created { .. } | AdmissionReceipt::Existing(_) => {
-                Ok(Some(SandboxAdmissionResult::Existing(current)))
-            }
+            None => Ok(Some(SandboxAdmissionResult::Existing(current))),
         };
     }
     let AdmissionReceipt::Created { sandbox, event, .. } = receipt else {
@@ -336,8 +347,13 @@ async fn reconcile(
         .as_ref()
         .map(read_event)
         .transpose()?;
-    Ok(
-        (stored_sandbox.as_ref() == Some(sandbox) && stored_event.as_ref() == Some(event))
-            .then(|| SandboxAdmissionResult::Created(sandbox.clone())),
+    Ok(confirm_admission_rows(
+        stored_sandbox.as_ref(),
+        sandbox,
+        Sandbox::eq,
+        stored_event.as_ref(),
+        event,
+        SandboxEvent::eq,
     )
+    .then(|| SandboxAdmissionResult::Created(sandbox.clone())))
 }

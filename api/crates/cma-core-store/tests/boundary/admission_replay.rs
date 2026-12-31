@@ -7,6 +7,86 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn unknown_admission_replay_checks_only_its_own_event() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        admission_replay_event, confirm_admission_event,
+    };
+
+    assert_eq!(
+        admission_replay_event("sandbox-one", Some(("sandbox-one", 51))),
+        Some(51)
+    );
+    assert_eq!(
+        admission_replay_event("sandbox-two", Some(("sandbox-one", 51))),
+        None
+    );
+    assert_eq!(admission_replay_event::<u32>("sandbox-one", None), None);
+    assert!(confirm_admission_event(
+        Some(&(51, "created")),
+        &(51, "created"),
+        PartialEq::eq
+    ));
+    assert!(!confirm_admission_event(
+        Some(&(51, "changed")),
+        &(51, "created"),
+        PartialEq::eq
+    ));
+    assert!(!confirm_admission_event(
+        None,
+        &(51, "created"),
+        |_, _| panic!("no stored event")
+    ));
+}
+
+#[test]
+fn unknown_admission_without_replay_requires_both_original_rows() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::confirm_admission_rows;
+
+    let sandbox = ("sandbox-one", "owner-one");
+    let event = (51, "created");
+    assert!(confirm_admission_rows(
+        Some(&sandbox),
+        &sandbox,
+        PartialEq::eq,
+        Some(&event),
+        &event,
+        PartialEq::eq
+    ));
+    assert!(!confirm_admission_rows(
+        Some(&("sandbox-one", "owner-two")),
+        &sandbox,
+        PartialEq::eq,
+        Some(&event),
+        &event,
+        |_, _| panic!("mismatched Sandbox")
+    ));
+    assert!(!confirm_admission_rows(
+        None,
+        &sandbox,
+        |_, _| panic!("no stored Sandbox"),
+        Some(&event),
+        &event,
+        |_, _| panic!("no stored Sandbox")
+    ));
+    assert!(!confirm_admission_rows(
+        Some(&sandbox),
+        &sandbox,
+        PartialEq::eq,
+        Some(&(51, "changed")),
+        &event,
+        PartialEq::eq
+    ));
+    assert!(!confirm_admission_rows(
+        Some(&sandbox),
+        &sandbox,
+        PartialEq::eq,
+        None,
+        &event,
+        |_, _| panic!("no stored event")
+    ));
+}
+
+#[test]
 fn admission_write_failures_keep_distinct_duplicate_outcomes() {
     use cma_core_store::sandbox_storage::admission_replay::rules::{
         admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,

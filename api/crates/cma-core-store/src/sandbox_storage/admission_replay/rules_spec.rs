@@ -1,4 +1,34 @@
 verus! {
+    pub open spec fn admission_replay_event_rule<E>(
+        replayed_id: &str, created: Option<(&str, E)>, event: Option<E>,
+    ) -> bool {
+        &&& ((event is Some) <==> (created matches Some((id, _)) && id@ == replayed_id@))
+        &&& (event matches Some(value) ==> (created matches Some((_, original)) && value == original))
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admission_event_confirmation_rule<E, F: FnOnce(&E, &E) -> bool>(
+        stored: Option<&E>, expected: &E, same_event: F, confirmed: bool,
+    ) -> bool {
+        match stored {
+            None => !confirmed,
+            Some(row) => same_event.ensures((row, expected), confirmed),
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admission_row_confirmation_rule<S, E, F: FnOnce(&S, &S) -> bool, G: FnOnce(&E, &E) -> bool>(
+        stored_sandbox: Option<&S>, expected_sandbox: &S, same_sandbox: F,
+        stored_event: Option<&E>, expected_event: &E, same_event: G, confirmed: bool,
+    ) -> bool {
+        match stored_sandbox {
+            None => !confirmed,
+            Some(row) => exists |equal: bool| #[trigger] same_sandbox.ensures((row, expected_sandbox), equal)
+                && (!equal ==> !confirmed)
+                && (equal ==> admission_event_confirmation_rule(stored_event, expected_event, same_event, confirmed)),
+        }
+    }
+
     #[verifier::prophetic]
     pub open spec fn admission_insert_failure_rule<E, F: FnOnce(&E) -> bool>(
         error: E, duplicate_key: F, result: Result<(), E>,

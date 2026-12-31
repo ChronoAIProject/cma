@@ -1,11 +1,57 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
-    admission_insert_failure, admission_settings_failure, decode_unique_replay, origin_query,
+    admission_insert_failure, admission_replay_event, admission_settings_failure,
+    confirm_admission_event, confirm_admission_rows, decode_unique_replay, origin_query,
     replay_fingerprint, replay_lookup_plan, required_replay_filter, unique_candidate,
     AdmissionSettingsFailure, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_admission_replay_event(replayed: &str, attempted: &str, event: u32) {
+        let selected = admission_replay_event(replayed, Some((attempted, event)));
+        let exact = admission_replay_event("sandbox-one", Some(("sandbox-one", 51u32)));
+        let competing = admission_replay_event("sandbox-two", Some(("sandbox-one", 51u32)));
+        let existing = admission_replay_event::<u32>("sandbox-one", None);
+        proof {
+            reveal_strlit("sandbox-one");
+            reveal_strlit("sandbox-two");
+        }
+        let ghost result = (replayed@ == attempted@ ==> selected == Some(event))
+            && (replayed@ != attempted@ ==> selected is None)
+            && exact == Some(51) && competing is None && existing is None;
+        assert(result); // checks admission_replay_event_rule with admission_replay_client::linked_admission_replay_event in admission_replay::unknown_admission_replay_checks_only_its_own_event
+    }
+
+    pub fn linked_confirm_admission_event(stored: u32, expected: u32) {
+        let actual = confirm_admission_event(Some(&stored), &expected,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let exact = confirm_admission_event(Some(&51u32), &51,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let changed = confirm_admission_event(Some(&52u32), &51,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let absent = confirm_admission_event(None, &51u32,
+            |_: &u32, _: &u32| -> bool requires false, { false });
+        let ghost result = actual == (stored == expected) && exact && !changed && !absent;
+        assert(result); // checks admission_event_confirmation_rule with admission_replay_client::linked_confirm_admission_event in admission_replay::unknown_admission_replay_checks_only_its_own_event
+    }
+
+    pub fn linked_confirm_admission_rows(stored_sandbox: u32, stored_event: u32) {
+        let actual = confirm_admission_rows(Some(&stored_sandbox), &27,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b },
+            Some(&stored_event), &51,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let exact = confirm_admission_rows(Some(&27u32), &27,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b },
+            Some(&51u32), &51,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b });
+        let missing_event = confirm_admission_rows(Some(&27u32), &27,
+            |a: &u32, b: &u32| -> (same: bool) ensures same == (*a == *b), { *a == *b },
+            None, &51u32, |_: &u32, _: &u32| -> bool requires false, { false });
+        let ghost result = actual == (stored_sandbox == 27 && stored_event == 51)
+            && exact && !missing_event;
+        assert(result); // checks admission_row_confirmation_rule with admission_replay_client::linked_confirm_admission_rows in admission_replay::unknown_admission_without_replay_requires_both_original_rows
+    }
+
     pub fn linked_admission_insert_failure(failure: u32) {
         let actual = admission_insert_failure(failure,
             |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
