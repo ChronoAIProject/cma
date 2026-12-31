@@ -322,19 +322,46 @@ pub fn provided_key_allowed(value: &[u8]) -> bool {
     let current = [b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
     let legacy = [b'n', b'y', b'x', b'_'];
     let offset = if value.starts_with(&current) {
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(value@[3] == b'i'); }
         current.len()
     } else if value.starts_with(&legacy) {
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(value@[3] == b'_'); }
         legacy.len()
     } else {
         return false;
     };
-    let suffix = &value[offset..];
-    suffix.len() >= 16 && suffix.len() <= 128 && suffix.iter().all(
-        #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == provided_key_byte(*byte)))]
-        |byte: &u8| -> bool {
-            byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-')
-        },
-    )
+    let size = value.len() - offset;
+    if size < 16 || size > 128 {
+        return false;
+    }
+    let mut index = offset;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            offset <= index <= value.len(),
+            (offset == current.len() && current@.is_prefix_of(value@)
+                && !legacy@.is_prefix_of(value@))
+            || (offset == legacy.len() && legacy@.is_prefix_of(value@)
+                && !current@.is_prefix_of(value@)),
+            16 <= value.len() - offset <= 128,
+            forall|i: int| offset <= i < index ==> provided_key_byte(#[trigger] value@[i]),
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        let byte = value[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!provided_key_byte(value@[index as int]));
+                assert(!(forall|i: int| offset <= i < value@.len()
+                    ==> provided_key_byte(#[trigger] value@[i])));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
