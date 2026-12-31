@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -95,3 +95,3 @@
+     match result {
+-        AgentCompletion::LeaveRecoverable(error) => admission == Err(error),
++        AgentCompletion::LeaveRecoverable(_) => admission.is_err(),
+         AgentCompletion::AlreadySealed(reply) => admission.is_ok()

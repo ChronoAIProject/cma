@@ -27,8 +27,9 @@ use super::{
 };
 use crate::{
     agent_admission_rules::{
-        agent_accepted_body, agent_body_intake, agent_command_step, agent_lookup_before_admit,
-        agent_receipt_step, AgentBodyIntake, AgentCommandStep, AgentReceiptStep,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
+        agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
+        AgentCompletion, AgentReceiptStep,
     },
     identity_custody::{legacy_command_source, required_observation, LegacyCommandSource},
     AuthenticatedResourceCaller,
@@ -349,18 +350,28 @@ async fn execute(
         }
         None => admission.await,
     };
-    match result {
-        Ok(_) => match preencoded {
-            Some((response, _, Some(completion))) if completion.is_sealed() => {
-                guard.mark_completed();
-                response
-            }
-            Some((response, outcome, _)) => guard.finish_encoded(response, outcome).await,
-            None => guard.finish(Ok::<_, Response>(accepted(&command))).await,
-        },
-        // An authority fence can fail after durable reservation. Keep the outer
-        // intent recoverable; never seal that uncertainty as a failed receipt.
-        Err(error) => admission_problem(error),
+    let admission = result.map(|_| ());
+    let encoded = if admission.is_ok() {
+        preencoded.map(|(response, outcome, completion)| {
+            let sealed = completion.is_some_and(|completion| completion.is_sealed());
+            (response, outcome, sealed)
+        })
+    } else {
+        None
+    };
+    match agent_completion(admission, encoded) {
+        AgentCompletion::AlreadySealed(response) => {
+            guard.mark_completed();
+            response
+        }
+        AgentCompletion::RecordEncoded(response, outcome) => {
+            guard.finish_encoded(response, outcome).await
+        }
+        AgentCompletion::RecordAcknowledgement => {
+            guard.finish(Ok::<_, Response>(accepted(&command))).await
+        }
+        // A fence can fail after durable reservation. Keep that claim recoverable.
+        AgentCompletion::LeaveRecoverable(error) => admission_problem(error),
     }
 }
 

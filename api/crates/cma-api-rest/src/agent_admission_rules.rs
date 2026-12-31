@@ -132,3 +132,27 @@ pub fn agent_folded_reply<R, E>(reply: R, observed: FoldedAdmission<E>) -> Resul
         FoldedAdmission::Failed { error, .. } => Err(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AgentCompletion<R, O, E> {
+    LeaveRecoverable(E),
+    AlreadySealed(R),
+    RecordEncoded(R, O),
+    RecordAcknowledgement,
+}
+
+/// Keep the original admission failure or select exactly one receipt action.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_completion_rule(admission, encoded, result)))]
+pub fn agent_completion<R, O, E>(
+    admission: Result<(), E>,
+    encoded: Option<(R, O, bool)>,
+) -> AgentCompletion<R, O, E> {
+    match admission {
+        Err(error) => AgentCompletion::LeaveRecoverable(error),
+        Ok(()) => match encoded {
+            Some((reply, _, true)) => AgentCompletion::AlreadySealed(reply),
+            Some((reply, outcome, false)) => AgentCompletion::RecordEncoded(reply, outcome),
+            None => AgentCompletion::RecordAcknowledgement,
+        },
+    }
+}

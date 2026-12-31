@@ -2365,3 +2365,34 @@ fn legacy_agent_folded_admission_keeps_sealed_reply_fallback_and_refusal() {
         );
     }
 }
+
+#[test]
+fn legacy_agent_completion_keeps_admission_failure_recoverable() {
+    use cma_api_rest::agent_admission_rules::{agent_completion, AgentCompletion};
+
+    assert!(matches!(
+        agent_completion(
+            Err("admission refusal"),
+            Some(("original response", "encoded", false))
+        ),
+        AgentCompletion::LeaveRecoverable("admission refusal")
+    ));
+    assert!(matches!(
+        agent_completion(
+            Ok::<(), &str>(()),
+            Some(("original response", "encoded", true))
+        ),
+        AgentCompletion::AlreadySealed("original response")
+    ));
+    assert!(matches!(
+        agent_completion(
+            Ok::<(), &str>(()),
+            Some(("original response", "encoded", false))
+        ),
+        AgentCompletion::RecordEncoded("original response", "encoded")
+    ));
+    assert!(matches!(
+        agent_completion::<&str, &str, &str>(Ok(()), None),
+        AgentCompletion::RecordAcknowledgement
+    ));
+}

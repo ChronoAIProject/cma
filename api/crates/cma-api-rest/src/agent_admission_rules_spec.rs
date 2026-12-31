@@ -89,4 +89,17 @@ pub open spec fn agent_folded_reply_rule<R, E>(
     }
 }
 
+pub open spec fn agent_completion_rule<R, O, E>(
+    admission: Result<(), E>, encoded: Option<(R, O, bool)>, result: AgentCompletion<R, O, E>,
+) -> bool {
+    match result {
+        AgentCompletion::LeaveRecoverable(error) => admission == Err(error),
+        AgentCompletion::AlreadySealed(reply) => admission.is_ok()
+            && encoded.is_some() && encoded.unwrap().0 == reply && encoded.unwrap().2,
+        AgentCompletion::RecordEncoded(reply, outcome) =>
+            admission.is_ok() && encoded == Some((reply, outcome, false)),
+        AgentCompletion::RecordAcknowledgement => admission.is_ok() && encoded.is_none(),
+    }
+}
+
 }

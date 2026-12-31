@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -150,3 +150,3 @@
+     match admission {
+-        Err(error) => AgentCompletion::LeaveRecoverable(error),
++        Err(_) => AgentCompletion::RecordAcknowledgement,
+         Ok(()) => match encoded {

@@ -1,8 +1,8 @@
 use cma_api_rest::{
     agent_admission_rules::{
-        agent_accepted_body, agent_body_intake, agent_command_step, agent_folded_reply,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_completion, agent_folded_reply,
         agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
-        AgentReceiptStep, FoldedAdmission,
+        AgentCompletion, AgentReceiptStep, FoldedAdmission,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -90,6 +90,17 @@ pub fn check_agent_folded_reply(response: u16, error: u32) {
     });
     assert(sealed == Ok(Some(response)));
     assert(unsealed == Ok(None) && early == Ok(None) && explicit == Ok(None));
+}
+
+pub fn check_agent_completion(response: u8, outcome: u16, error: u32) {
+    let failed = agent_completion(Err(error), Some((response, outcome, false)));
+    assert(failed == AgentCompletion::LeaveRecoverable(error)); // checks agent_completion_rule with agent_admission_client::check_agent_completion in legacy_agent_completion_keeps_admission_failure_recoverable
+    let sealed = agent_completion(Ok::<(), u32>(()), Some((response, outcome, true)));
+    let encoded = agent_completion(Ok::<(), u32>(()), Some((response, outcome, false)));
+    let unencoded = agent_completion::<u8, u16, u32>(Ok(()), None);
+    assert(sealed == AgentCompletion::AlreadySealed(response));
+    assert(encoded == AgentCompletion::RecordEncoded(response, outcome));
+    assert(unencoded == AgentCompletion::RecordAcknowledgement);
 }
 
 }
