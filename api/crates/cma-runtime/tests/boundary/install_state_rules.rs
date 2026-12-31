@@ -5,11 +5,14 @@ use cma_runtime::install_state_rules::{
     install_record_matches, install_recovery, install_replacement_request, install_request_matches,
     install_staged_suffix, install_terminal, legacy_partial_decode, legacy_partial_discard,
     InstallFile, InstallOutcomeView, InstallReconcile, InstallRecordView, InstallRecovery,
-    InstallRecoveryInput, InstallRequestView,
+    InstallRecoveryInput, InstallRequestView, STATE_FILE, TEMP_PREFIX, TEMP_SUFFIX,
 };
 
 #[test]
 fn install_filename_contract() {
+    assert_eq!(STATE_FILE, "install-v2.json");
+    assert_eq!(TEMP_PREFIX, ".install-");
+    assert_eq!(TEMP_SUFFIX, ".tmp");
     assert_eq!(
         install_filename(b"install-v2.json"),
         Some(InstallFile::Canonical)

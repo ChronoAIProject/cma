@@ -27,22 +27,14 @@ pub enum InstallFile {
 /// Classify only the journal's canonical name and its historical temporary namespace.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_filename_rule(name@, result)))]
 pub fn install_filename(name: &[u8]) -> Option<InstallFile> {
-    let canonical = STATE_FILE.as_bytes();
-    let prefix = TEMP_PREFIX.as_bytes();
-    let suffix = TEMP_SUFFIX.as_bytes();
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(canonical@ =~= b"install-v2.json"@) by (compute);
-        assert(prefix@ =~= b".install-"@) by (compute);
-        assert(suffix@ =~= b".tmp"@) by (compute);
-    }
-    if exact_bytes(name, canonical) {
+    if exact_bytes(name, b"install-v2.json") {
         return Some(InstallFile::Canonical);
     }
+    let suffix: &[u8] = b".tmp";
     if name.len() > 128 || name.len() < suffix.len() {
         return None;
     }
-    if !bytes_at(name, prefix, 0) || !bytes_at(name, suffix, name.len() - suffix.len()) {
+    if !bytes_at(name, b".install-", 0) || !bytes_at(name, suffix, name.len() - suffix.len()) {
         return None;
     }
     let mut index = 0;
