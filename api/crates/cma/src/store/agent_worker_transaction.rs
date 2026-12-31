@@ -7,7 +7,7 @@ use layer2_core::sandbox::store::{
     validate_agent_work_mutation_with_sandbox, AgentWorkMutation, AgentWorkPublication,
     AgentWorkPublicationParents, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Sandbox, SandboxEvent, Worktree};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, SandboxEvent, Worktree};
 use mongodb::bson::{doc, Bson, Document};
 
 use super::agent_log_integrity::{ensure_append_batch_size, prepare_append, TransactionLogError};
@@ -57,16 +57,9 @@ pub(crate) mod prepared_open_fixture;
 #[cfg(test)]
 mod prepared_open_ready_tests;
 
-#[cfg_attr(test, derive(Clone))]
-pub(super) struct PublicationReceipt {
-    pub(super) segmented: Option<super::agent_log_segments::writer_commit::Recorded>,
-    pub(super) agent: Agent,
-    pub(super) worktree: Option<Worktree>,
-    pub(super) logs: Vec<AgentLogEntry>,
-    pub(super) event: Option<SandboxEvent>,
-    pub(super) retirement_woken: bool,
-    pub(super) sign_in_sandbox: Option<Sandbox>,
-}
+/// The core store's receipt of a publication that this store recorded.
+pub(super) type PublicationReceipt =
+    cma_core_store::agent_worker_transaction::publication_receipt::PublicationReceipt;
 
 pub(super) async fn commit_agent_work(
     store: &MongoSandboxStore,

@@ -970,6 +970,7 @@ mod retry_history_client;
 mod title_history_client;
 mod retry_audit_telemetry_client;
 mod publication_log_client;
+mod publication_receipt_client;
 mod failure_pacing_client;
 mod work_discovery_client;
 mod hold_query_client;

@@ -1,6 +1,6 @@
 //! First adoption belongs to the original lifecycle publication and live lease.
 use super::*;
-use crate::store::agent_log_segments::{capture, writer_admission::PENDING_WORKER_PREFIX};
+use crate::store::agent_log_segments::capture;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::agent_worker_transaction::pending_adoption::{
     selection::{self, AdoptionStore, Selection},
@@ -76,12 +76,4 @@ pub(super) async fn capture_prepared(
     Ok(prepared
         .capture(&store, row, current, mutation, scope)
         .await?)
-}
-
-impl PublicationReceipt {
-    pub(in crate::store) fn pending_adoption(&self) -> bool {
-        self.segmented
-            .as_ref()
-            .is_some_and(|receipt| receipt.operation.key.starts_with(PENDING_WORKER_PREFIX))
-    }
 }

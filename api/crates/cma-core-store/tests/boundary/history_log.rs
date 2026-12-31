@@ -59,6 +59,23 @@ impl HistoryLog {
         }
     }
 
+    fn visit_all(
+        &self,
+        caller: ScanCaller,
+        agent_id: &AgentId,
+        through: u64,
+        policy: &'static str,
+        visit: &mut LogVisit<'_>,
+    ) -> Result<LogSummary, TransactionLogError> {
+        let scan = (caller, agent_id.to_string(), through, policy);
+        self.scans.lock().unwrap().push(scan);
+        let log = self.log.lock().unwrap().take().expect("one scan");
+        for entry in log? {
+            visit(entry).map_err(TransactionLogError::Domain)?;
+        }
+        Ok(summary())
+    }
+
     /// The caller, the Agent, the end and the damage policy of every scan.
     pub(super) fn scans(&self) -> Vec<(ScanCaller, String, u64, &'static str)> {
         std::mem::take(&mut *self.scans.lock().unwrap())
@@ -144,13 +161,14 @@ impl LegacyProofStore for HistoryLog {
 impl CompleteLogReader for HistoryLog {
     fn scan_complete<'a>(
         &'a self,
-        _: ScanCaller,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: &'a mut LogVisit<'a>,
+        caller: ScanCaller,
+        agent_id: &'a AgentId,
+        through: u64,
+        session: &'a mut ClientSession,
+        visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async { unreachable!("a history is read outside a snapshot") })
+        assert!(session.snapshot_time().is_some(), "the scan has a snapshot");
+        Box::pin(async move { self.visit_all(caller, agent_id, through, "snapshot", visit) })
     }
 
     fn scan_in_transaction<'a>(
@@ -162,18 +180,10 @@ impl CompleteLogReader for HistoryLog {
         failure_policy: IntegrityFailurePolicy,
         visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async move {
-            let policy = match failure_policy {
-                IntegrityFailurePolicy::Quarantine => "quarantine",
-                IntegrityFailurePolicy::ReportOnly => "report",
-            };
-            let scan = (caller, agent_id.to_string(), through, policy);
-            self.scans.lock().unwrap().push(scan);
-            let log = self.log.lock().unwrap().take().expect("one scan");
-            for entry in log? {
-                visit(entry).map_err(TransactionLogError::Domain)?;
-            }
-            Ok(summary())
-        })
+        let policy = match failure_policy {
+            IntegrityFailurePolicy::Quarantine => "quarantine",
+            IntegrityFailurePolicy::ReportOnly => "report",
+        };
+        Box::pin(async move { self.visit_all(caller, agent_id, through, policy, visit) })
     }
 }

@@ -234,7 +234,7 @@ impl Rows {
     }
 
     /// A peer that answers each find from these rows, by the identity when the filter names one.
-    async fn peer(self) -> Peer {
+    pub(super) async fn peer(self) -> Peer {
         Peer::start(move |command| self.answer(command)).await
     }
 
@@ -262,7 +262,7 @@ fn binding(admission: &AgentAdmission) -> Document {
     }
 }
 
-fn collections(commands: &[Document]) -> Vec<&str> {
+pub(super) fn collections(commands: &[Document]) -> Vec<&str> {
     let names = commands.iter().map(|command| command.get_str("find"));
     names.map(Result::unwrap).collect()
 }
