@@ -313,10 +313,199 @@ fn same_owner_scope_rule() {
 #[test]
 fn retirement_verdict_rule() {
     use RetirementVerdict::*;
-    assert_eq!(retirement_verdict(true, true, true), Admitted);
-    assert_eq!(retirement_verdict(false, true, true), Replaced);
-    assert_eq!(retirement_verdict(false, false, true), RenewObserved);
-    assert_eq!(retirement_verdict(false, false, false), RenewAdmitted);
+    let current = RetirementVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 11,
+        token_generation: Some(7),
+    };
+    let consent = [3; 32];
+    let legacy = RetirementVersion {
+        scope: consent,
+        token_generation: None,
+        ..current
+    };
+    let newer = RetirementVersion {
+        granted_at_ms: 12,
+        ..current
+    };
+    assert_eq!(
+        retirement_verdict(Some(legacy), Some(current), Some((current, consent))),
+        Admitted
+    );
+    assert_eq!(
+        retirement_verdict(Some(legacy), Some(current), Some((newer, consent))),
+        CheckReplacement {
+            observed: newer,
+            renewal: RetirementRenewal {
+                previous: newer,
+                missing: false
+            },
+        }
+    );
+    assert_eq!(
+        retirement_verdict(Some(current), Some(current), Some((newer, consent))),
+        CheckReplacement {
+            observed: newer,
+            renewal: RetirementRenewal {
+                previous: current,
+                missing: false
+            },
+        }
+    );
+    assert_eq!(
+        retirement_verdict(Some(legacy), Some(current), None),
+        Renew(RetirementRenewal {
+            previous: current,
+            missing: true
+        })
+    );
+    assert_eq!(retirement_verdict(None, Some(current), None), Unverified);
+    let foreign = RetirementVersion {
+        scope: consent,
+        ..current
+    };
+    assert_eq!(
+        retirement_verdict(Some(foreign), Some(current), Some((newer, consent))),
+        Unverified
+    );
+    let stale = RetirementVersion {
+        token_generation: Some(6),
+        ..current
+    };
+    assert_eq!(
+        retirement_verdict(Some(newer), Some(current), Some((stale, consent))),
+        Renew(RetirementRenewal {
+            previous: newer,
+            missing: false
+        })
+    );
+}
+
+#[test]
+fn retirement_authority_matches_rule() {
+    let current = RetirementVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 11,
+        token_generation: Some(7),
+    };
+    let mut altered_grant = current;
+    altered_grant.grant[15] = 4;
+    assert!(retirement_authority_matches(current, current, None));
+    assert!(!retirement_authority_matches(current, altered_grant, None));
+    assert!(!retirement_authority_matches(
+        current,
+        RetirementVersion {
+            granted_at_ms: 12,
+            ..current
+        },
+        None,
+    ));
+    let historical = RetirementVersion {
+        scope: [3; 32],
+        token_generation: None,
+        ..current
+    };
+    assert!(!retirement_authority_matches(historical, current, None));
+    assert!(retirement_authority_matches(
+        historical,
+        current,
+        Some(&historical.scope)
+    ));
+    assert!(!retirement_authority_matches(
+        historical,
+        current,
+        Some(&current.scope)
+    ));
+}
+
+#[test]
+fn retirement_replacement_rule() {
+    let previous = RetirementVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 11,
+        token_generation: Some(7),
+    };
+    let observed = RetirementVersion {
+        granted_at_ms: 12,
+        ..previous
+    };
+    let renewal = RetirementRenewal {
+        previous,
+        missing: false,
+    };
+    assert_eq!(
+        retirement_replacement(Some(()), observed, renewal),
+        Ok(observed)
+    );
+    assert_eq!(
+        retirement_replacement(None::<()>, observed, renewal),
+        Err(renewal)
+    );
+}
+
+#[test]
+fn retirement_admission_preserves_the_layer2_replacement_and_renewal() {
+    use cma_sandbox_ops::credential_material::{
+        verify_retirement_admission, CredentialError, RetirementAuthorityObservation,
+    };
+    use layer2_core::sandbox::{RetirementAuthorityVersion, RetirementCredentialRecovery};
+
+    let baseline = RetirementAuthorityVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 11,
+        token_generation: Some(7),
+    };
+    let consent = [3; 32];
+    let admitted = RetirementAuthorityVersion {
+        scope: consent,
+        token_generation: None,
+        ..baseline
+    };
+    let recovery = RetirementCredentialRecovery {
+        newer_than_ms: 0,
+        expected_scope: admitted.scope,
+        previous_token_generation: None,
+        authorization_updated: false,
+        admitted: Some(admitted),
+    };
+    let observe = |version| {
+        Some(RetirementAuthorityObservation {
+            version,
+            consent_scope: consent,
+        })
+    };
+    assert_eq!(
+        verify_retirement_admission(recovery, Some(baseline), observe(baseline)),
+        Ok(())
+    );
+    let newer = RetirementAuthorityVersion {
+        granted_at_ms: 12,
+        ..baseline
+    };
+    assert_eq!(
+        verify_retirement_admission(recovery, Some(baseline), observe(newer)),
+        Err(CredentialError::RetirementAuthorityReplaced(newer))
+    );
+    let mut changed = baseline;
+    changed.grant[15] = 4;
+    assert_eq!(
+        verify_retirement_admission(recovery, Some(baseline), observe(changed)),
+        Err(CredentialError::OwnerReauthorization {
+            previous: changed,
+            missing: false
+        })
+    );
+    assert_eq!(
+        verify_retirement_admission(recovery, Some(baseline), None),
+        Err(CredentialError::OwnerReauthorization {
+            previous: baseline,
+            missing: true
+        })
+    );
 }
 
 #[test]

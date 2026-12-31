@@ -85,11 +85,65 @@ pub open spec fn retirement_observation_current_rule(
     result == (owner_scopes_equal(observed_scope, baseline_scope)
         && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
 }
-pub open spec fn retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool, result: RetirementVerdict) -> bool {
-    (result is Admitted <==> unchanged)
-        && (result is Replaced <==> !unchanged && replaceable)
-        && (result is RenewObserved <==> !unchanged && !replaceable && legacy)
-        && (result is RenewAdmitted <==> !unchanged && !replaceable && !legacy)
+pub open spec fn matched_retirement_authority(
+    admitted: RetirementVersion, observed: RetirementVersion, legacy_scope: Option<&[u8; 32]>,
+) -> bool {
+    admitted.granted_at_ms == observed.granted_at_ms
+        && (forall|i: int| 0 <= i < 16 ==> #[trigger] admitted.grant@[i] == observed.grant@[i])
+        && match legacy_scope {
+            Some(scope) => admitted.token_generation.is_none() && owner_scopes_equal(&admitted.scope, scope),
+            None => admitted.token_generation == observed.token_generation
+                && owner_scopes_equal(&admitted.scope, &observed.scope),
+        }
+}
+pub open spec fn retirement_authority_matches_rule(
+    admitted: RetirementVersion, observed: RetirementVersion, legacy_scope: Option<&[u8; 32]>,
+    result: bool,
+) -> bool {
+    result == matched_retirement_authority(admitted, observed, legacy_scope)
+}
+pub open spec fn retirement_verdict_rule(
+    admitted: Option<RetirementVersion>, baseline: Option<RetirementVersion>,
+    observed: Option<(RetirementVersion, [u8; 32])>, result: RetirementVerdict,
+) -> bool {
+    if admitted.is_none() || baseline.is_none() {
+        result is Unverified
+    } else {
+        let admitted = admitted.unwrap();
+        let baseline = baseline.unwrap();
+        let legacy = admitted.token_generation.is_none() && baseline.token_generation.is_some();
+        let scoped = legacy || owner_scopes_equal(&admitted.scope, &baseline.scope);
+        let current = observed.is_some() && {
+            let version = observed.unwrap().0;
+            owner_scopes_equal(&version.scope, &baseline.scope)
+                && (baseline.token_generation.is_none()
+                    || (version.token_generation.is_some()
+                        && version.token_generation.unwrap() >= baseline.token_generation.unwrap()))
+        };
+        let matches = current && {
+            let (version, consent) = observed.unwrap();
+            matched_retirement_authority(admitted, version, if legacy { Some(&consent) } else { None })
+        };
+        match result {
+            RetirementVerdict::Unverified => !scoped,
+            RetirementVerdict::Admitted => scoped && matches,
+            RetirementVerdict::Renew(renewal) => scoped && !current
+                && renewal.previous == (if legacy { baseline } else { admitted })
+                && renewal.missing == legacy,
+            RetirementVerdict::CheckReplacement { observed: replacement, renewal } =>
+                scoped && current && !matches
+                    && replacement == observed.unwrap().0
+                    && renewal.previous == (if legacy { replacement } else { admitted })
+                    && !renewal.missing,
+        }
+    }
+}
+pub open spec fn retirement_replacement_rule<T>(
+    replacement: &Option<T>, observed: RetirementVersion, renewal: RetirementRenewal,
+    result: Result<RetirementVersion, RetirementRenewal>,
+) -> bool {
+    (replacement.is_some() ==> result == Ok(observed))
+        && (replacement.is_none() ==> result == Err(renewal))
 }
 pub open spec fn issuance_resume_rule(
     retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, state: IssuanceState,

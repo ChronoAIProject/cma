@@ -1,12 +1,8 @@
 //! Resolve authority from the same owner scope that admitted the managed Sandbox.
 use super::*;
-use cma_sandbox_ops::credential_material_rules::{
-    legacy_retirement_scope, material_owner, retirement_observation_current, retirement_verdict,
-    RetirementVerdict,
-};
-use layer2_core::sandbox::{
-    store::WorkAuthority, RetirementAuthorityVersion, RetirementCredentialRecovery,
-};
+use cma_sandbox_ops::credential_material::verify_retirement_admission;
+use cma_sandbox_ops::credential_material_rules::{legacy_retirement_scope, material_owner};
+use layer2_core::sandbox::{store::WorkAuthority, RetirementAuthorityVersion};
 
 impl ManagedSandboxCredentials {
     pub(crate) fn with_retirement_reauthorization(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -280,62 +276,6 @@ fn uses_legacy_consent_scope(
     baseline: &RetirementAuthorityVersion,
 ) -> bool {
     legacy_retirement_scope(admitted.token_generation, baseline.token_generation)
-}
-
-fn verify_retirement_admission(
-    recovery: RetirementCredentialRecovery,
-    baseline: Option<RetirementAuthorityVersion>,
-    observed: Option<RetirementAuthorityObservation>,
-) -> Result<(), CredentialError> {
-    let (Some(admitted), Some(baseline)) = (recovery.admitted, baseline) else {
-        return Err(CredentialError::Security(
-            "retirement credential scope could not be verified".into(),
-        ));
-    };
-    let legacy = uses_legacy_consent_scope(&admitted, &baseline);
-    if !legacy && baseline.scope != admitted.scope {
-        return Err(CredentialError::Security(
-            "retirement credential scope could not be verified".into(),
-        ));
-    }
-    if let Some(proof) = observed.filter(|proof| {
-        retirement_observation_current(
-            &proof.version.scope,
-            &baseline.scope,
-            proof.version.token_generation,
-            baseline.token_generation,
-        )
-    }) {
-        // Older admissions stored the full provider consent digest.
-        let current = if legacy {
-            RetirementAuthorityVersion {
-                scope: proof.consent_scope,
-                token_generation: None,
-                ..proof.version
-            }
-        } else {
-            proof.version
-        };
-        let unchanged = current == admitted;
-        let replaceable = !unchanged && recovery.replacement_admission(proof.version).is_some();
-        match retirement_verdict(unchanged, replaceable, legacy) {
-            RetirementVerdict::Admitted => return Ok(()),
-            RetirementVerdict::Replaced => {
-                return Err(CredentialError::RetirementAuthorityReplaced(proof.version));
-            }
-            RetirementVerdict::RenewObserved => {
-                return Err(CredentialError::OwnerReauthorization {
-                    previous: proof.version,
-                    missing: false,
-                });
-            }
-            RetirementVerdict::RenewAdmitted => {}
-        }
-    }
-    Err(CredentialError::OwnerReauthorization {
-        previous: if legacy { baseline } else { admitted },
-        missing: legacy,
-    })
 }
 
 #[cfg(test)]

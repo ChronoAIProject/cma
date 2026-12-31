@@ -1,0 +1,8 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -277,4 +277,3 @@
+     };
+-    if admitted.granted_at_ms != observed.granted_at_ms
+-        || admitted.token_generation != generation
++    if admitted.token_generation != generation
+         || !same_owner_scope(&admitted.scope, scope)

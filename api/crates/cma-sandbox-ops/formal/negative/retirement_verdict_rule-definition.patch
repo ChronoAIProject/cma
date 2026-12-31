@@ -1,7 +1,7 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -34,2 +34,2 @@
--        && (result is RenewObserved <==> !unchanged && !replaceable && legacy)
--        && (result is RenewAdmitted <==> !unchanged && !replaceable && !legacy)
-+        && (result is RenewObserved ==> !unchanged && !replaceable && legacy)
-+        && (result is RenewAdmitted <==> !unchanged && !replaceable && !(result is RenewObserved))
+@@ -129,3 +129,3 @@
+                 && renewal.previous == (if legacy { baseline } else { admitted })
+-                && renewal.missing == legacy,
++                && (renewal.missing == legacy || legacy),
+             RetirementVerdict::CheckReplacement { observed: replacement, renewal } =>

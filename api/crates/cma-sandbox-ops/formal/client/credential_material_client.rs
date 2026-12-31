@@ -160,13 +160,44 @@ pub fn check_retirement_observation_current_rule(
     let unversioned = retirement_observation_current(&scope, &scope, None, None);
     assert(unversioned);
 }
-pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool) {
-    let verdict = retirement_verdict(unchanged, replaceable, legacy);
-    assert(verdict is Admitted ==> unchanged);
-    let verdict = retirement_verdict(true, false, true);
+pub fn check_retirement_authority_matches_rule() {
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let matched = retirement_authority_matches(current, current, None);
+    assert(matched);
+    let later = RetirementVersion { granted_at_ms: 12, ..current };
+    let matched = retirement_authority_matches(later, current, None);
+    assert(!matched); // checks retirement_authority_matches_rule with check_retirement_authority_matches_rule in credential_material::retirement_authority_matches_rule
+    let legacy = RetirementVersion { scope: [3u8; 32], token_generation: None, ..current };
+    let matched = retirement_authority_matches(legacy, current, Some(&legacy.scope));
+    assert(matched);
+}
+pub fn check_retirement_verdict_rule(baseline: RetirementVersion) {
+    let verdict = retirement_verdict(None, Some(baseline), None);
+    assert(verdict is Unverified);
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let verdict = retirement_verdict(Some(current), Some(current), Some((current, [3u8; 32])));
     assert(verdict is Admitted);
-    let verdict = retirement_verdict(false, false, true);
-    assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
+    let legacy = RetirementVersion { scope: [3u8; 32], token_generation: None, ..current };
+    let verdict = retirement_verdict(Some(legacy), Some(current), None);
+    assert(verdict == RetirementVerdict::Renew(RetirementRenewal { previous: current, missing: true })); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
+    let verdict = retirement_verdict(Some(legacy), Some(current), Some((current, legacy.scope)));
+    assert(verdict is Admitted);
+    let changed = RetirementVersion { granted_at_ms: 12, ..current };
+    let verdict = retirement_verdict(Some(legacy), Some(current), Some((changed, legacy.scope)));
+    assert(verdict == RetirementVerdict::CheckReplacement {
+        observed: changed, renewal: RetirementRenewal { previous: changed, missing: false },
+    });
+}
+pub fn check_retirement_replacement_rule(observed: RetirementVersion) {
+    let renewal = RetirementRenewal { previous: observed, missing: true };
+    let result = retirement_replacement(Some(()), observed, renewal);
+    assert(result == Ok(observed));
+    let result = retirement_replacement(None::<()>, observed, renewal);
+    assert(result == Err(renewal)); // checks retirement_replacement_rule with check_retirement_replacement_rule in credential_material::retirement_replacement_rule
 }
 pub fn check_issuance_resume_rule(
     retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, published: u64,

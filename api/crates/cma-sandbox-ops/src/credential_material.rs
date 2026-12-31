@@ -1,14 +1,14 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
 use crate::credential_material_rules::{
     self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
-    IssuanceResume, IssuanceResumeIdentity,
-    MintMaterialIdentity, MintRepositoryIdentity, MintRouteIdentity,
+    IssuanceResume, IssuanceResumeIdentity, MintMaterialIdentity, MintRepositoryIdentity,
+    MintRouteIdentity, RetirementRenewal, RetirementVerdict, RetirementVersion,
 };
 use cma_auth::SecretValue;
 use layer2_core::{
     sandbox::{
-        RepositoryCredentialRequirement, RetirementAuthorityVersion, Sandbox,
-        SandboxCredentialAuthority, SandboxCredentialSource,
+        RepositoryCredentialRequirement, RetirementAuthorityVersion, RetirementCredentialRecovery,
+        Sandbox, SandboxCredentialAuthority, SandboxCredentialSource,
     },
     SandboxId, ServiceId, SubjectId,
 };
@@ -337,4 +337,82 @@ pub enum CredentialError {
 pub struct RetirementAuthorityObservation {
     pub version: RetirementAuthorityVersion,
     pub consent_scope: [u8; 32],
+}
+
+impl From<RetirementAuthorityVersion> for RetirementVersion {
+    // formal: no decision — Copy all four original authority fields.
+    fn from(version: RetirementAuthorityVersion) -> Self {
+        let RetirementAuthorityVersion {
+            grant,
+            scope,
+            granted_at_ms,
+            token_generation,
+        } = version;
+        Self {
+            grant,
+            scope,
+            granted_at_ms,
+            token_generation,
+        }
+    }
+}
+
+impl From<RetirementVersion> for RetirementAuthorityVersion {
+    // formal: no decision — Copy the authority selected by the retirement rule.
+    fn from(version: RetirementVersion) -> Self {
+        let RetirementVersion {
+            grant,
+            scope,
+            granted_at_ms,
+            token_generation,
+        } = version;
+        Self {
+            grant,
+            scope,
+            granted_at_ms,
+            token_generation,
+        }
+    }
+}
+
+// formal: core — Apply retirement_verdict and retirement_replacement to the original admission, baseline, observation and Layer 2 replacement result. | credential_material_rules::retirement_verdict
+pub fn verify_retirement_admission(
+    recovery: RetirementCredentialRecovery,
+    baseline: Option<RetirementAuthorityVersion>,
+    observed: Option<RetirementAuthorityObservation>,
+) -> Result<(), CredentialError> {
+    match credential_material_rules::retirement_verdict(
+        recovery.admitted.map(Into::into),
+        baseline.map(Into::into),
+        observed.map(|proof| (proof.version.into(), proof.consent_scope)),
+    ) {
+        RetirementVerdict::Unverified => Err(CredentialError::Security(
+            "retirement credential scope could not be verified".into(),
+        )),
+        RetirementVerdict::Admitted => Ok(()),
+        RetirementVerdict::Renew(renewal) => Err(retirement_renewal_error(renewal)),
+        RetirementVerdict::CheckReplacement { observed, renewal } => {
+            let replacement = recovery.replacement_admission(observed.into());
+            Err(
+                match credential_material_rules::retirement_replacement(
+                    replacement,
+                    observed,
+                    renewal,
+                ) {
+                    Ok(replacement) => {
+                        CredentialError::RetirementAuthorityReplaced(replacement.into())
+                    }
+                    Err(renewal) => retirement_renewal_error(renewal),
+                },
+            )
+        }
+    }
+}
+
+// formal: no decision — Convert the selected renewal authority into the existing error.
+fn retirement_renewal_error(renewal: RetirementRenewal) -> CredentialError {
+    CredentialError::OwnerReauthorization {
+        previous: renewal.previous.into(),
+        missing: renewal.missing,
+    }
 }

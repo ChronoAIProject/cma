@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -129,1 +129,1 @@
--        RetirementVerdict::RenewObserved
-+        RetirementVerdict::RenewAdmitted
+@@ -334,3 +334,3 @@
+         previous: if legacy { baseline } else { admitted },
+-        missing: legacy,
++        missing: !legacy,
+     })

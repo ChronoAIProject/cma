@@ -236,24 +236,118 @@ pub fn retirement_observation_current(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetirementVerdict {
-    Admitted,
-    Replaced,
-    RenewObserved,
-    RenewAdmitted,
+pub struct RetirementVersion {
+    pub grant: [u8; 16],
+    pub scope: [u8; 32],
+    pub granted_at_ms: u64,
+    pub token_generation: Option<u64>,
 }
 
-// Rule — A qualified observation honors the exact admission first, then a valid replacement, then renews the relevant scope.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_verdict_rule(unchanged, replaceable, legacy, result)))]
-pub fn retirement_verdict(unchanged: bool, replaceable: bool, legacy: bool) -> RetirementVerdict {
-    if unchanged {
-        RetirementVerdict::Admitted
-    } else if replaceable {
-        RetirementVerdict::Replaced
-    } else if legacy {
-        RetirementVerdict::RenewObserved
-    } else {
-        RetirementVerdict::RenewAdmitted
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetirementRenewal {
+    pub previous: RetirementVersion,
+    pub missing: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementVerdict {
+    Unverified,
+    Admitted,
+    Renew(RetirementRenewal),
+    CheckReplacement {
+        observed: RetirementVersion,
+        renewal: RetirementRenewal,
+    },
+}
+
+// Rule — An admitted authority matches all recorded evidence, in the historical full-consent format when required.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_authority_matches_rule(admitted, observed, legacy_scope, result)
+))]
+pub fn retirement_authority_matches(
+    admitted: RetirementVersion,
+    observed: RetirementVersion,
+    legacy_scope: Option<&[u8; 32]>,
+) -> bool {
+    let (scope, generation) = match legacy_scope {
+        Some(scope) => (scope, None),
+        None => (&observed.scope, observed.token_generation),
+    };
+    if admitted.granted_at_ms != observed.granted_at_ms
+        || admitted.token_generation != generation
+        || !same_owner_scope(&admitted.scope, scope)
+    {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] admitted.grant@[i] == observed.grant@[i],
+    ))]
+    for index in 0..16 {
+        if admitted.grant[index] != observed.grant[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!(forall|i: int| 0 <= i < 16 ==> #[trigger] admitted.grant@[i] == observed.grant@[i]));
+            }
+            return false;
+        }
+    }
+    true
+}
+
+// Rule — Require a scoped admission and a current observation. Honor the exact admission or check replacement and retain the correct renewal authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_verdict_rule(admitted, baseline, observed, result)))]
+pub fn retirement_verdict(
+    admitted: Option<RetirementVersion>,
+    baseline: Option<RetirementVersion>,
+    observed: Option<(RetirementVersion, [u8; 32])>,
+) -> RetirementVerdict {
+    let (Some(admitted), Some(baseline)) = (admitted, baseline) else {
+        return RetirementVerdict::Unverified;
+    };
+    let legacy = legacy_retirement_scope(admitted.token_generation, baseline.token_generation);
+    if !legacy && !same_owner_scope(&admitted.scope, &baseline.scope) {
+        return RetirementVerdict::Unverified;
+    }
+    if let Some((version, consent_scope)) = observed {
+        if retirement_observation_current(
+            &version.scope,
+            &baseline.scope,
+            version.token_generation,
+            baseline.token_generation,
+        ) {
+            let legacy_scope = if legacy { Some(&consent_scope) } else { None };
+            if retirement_authority_matches(admitted, version, legacy_scope) {
+                return RetirementVerdict::Admitted;
+            }
+            return RetirementVerdict::CheckReplacement {
+                observed: version,
+                renewal: RetirementRenewal {
+                    previous: if legacy { version } else { admitted },
+                    missing: false,
+                },
+            };
+        }
+    }
+    RetirementVerdict::Renew(RetirementRenewal {
+        previous: if legacy { baseline } else { admitted },
+        missing: legacy,
+    })
+}
+
+// Rule — A lower-layer replacement receipt selects the exact observed authority, otherwise retain the planned renewal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_replacement_rule(&replacement, observed, renewal, result)
+))]
+pub fn retirement_replacement<T>(
+    replacement: Option<T>,
+    observed: RetirementVersion,
+    renewal: RetirementRenewal,
+) -> Result<RetirementVersion, RetirementRenewal> {
+    match replacement {
+        Some(_) => Ok(observed),
+        None => Err(renewal),
     }
 }
 
