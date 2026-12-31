@@ -1256,3 +1256,5 @@ mod operator_retirement;
 mod reopen_refusal;
 #[path = "boundary/revive_command_settlement.rs"]
 mod revive_command_settlement;
+#[path = "boundary/image_update_permit.rs"]
+mod image_update_permit;

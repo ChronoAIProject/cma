@@ -17,6 +17,8 @@ pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
 #[doc(hidden)]
+pub mod image_update_permit;
+#[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;

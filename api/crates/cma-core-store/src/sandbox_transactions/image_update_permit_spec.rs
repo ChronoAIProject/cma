@@ -1,0 +1,51 @@
+verus! {
+
+pub open spec fn image_update_route_result(effect: ImageUpdateEffect, route: PermitRoute) -> bool {
+    let is_launch = effect is StartTarget || effect is StartAnchor;
+    let is_forward = effect is SuspendOriginal || effect is StartTarget;
+    ((route.action is Resume) == is_launch)
+        && ((route.phase is Executing) == is_forward)
+        && ((route.deadline is Operation) == is_forward)
+        && ((route.deadline is Rollback) == (effect is StartAnchor))
+        && match effect {
+            ImageUpdateEffect::SuspendOriginal =>
+                route.key@ == "update.suspend_original"@
+                    && route.field@ == "op_image_update_suspend_original"@,
+            ImageUpdateEffect::SuspendRollbackSource =>
+                route.key@ == "update.rollback_suspend_source"@
+                    && route.field@ == "op_image_update_suspend_rollback_source"@,
+            ImageUpdateEffect::StartTarget =>
+                route.key@ == "update.start_target"@
+                    && route.field@ == "op_image_update_start_target"@,
+            ImageUpdateEffect::SuspendTarget =>
+                route.key@ == "update.suspend_target"@
+                    && route.field@ == "op_image_update_suspend_target"@,
+            ImageUpdateEffect::StartAnchor =>
+                route.key@ == "update.start_anchor"@
+                    && route.field@ == "op_image_update_start_anchor"@,
+            ImageUpdateEffect::SuspendAnchor =>
+                route.key@ == "update.suspend_anchor"@
+                    && route.field@ == "op_image_update_suspend_anchor"@,
+        }
+}
+
+pub open spec fn image_update_rollback_read_result(
+    route: PermitRoute, phase: OpExecPhase, allowed: bool,
+) -> bool {
+    allowed == (phase is FencingRollback && route.action is Resume)
+}
+
+pub open spec fn image_update_row_access_result(
+    route: PermitRoute, kind: MajorOpKind, phase: OpExecPhase, for_rollback: bool, allowed: bool,
+) -> bool {
+    allowed == (kind is UpdateSandboxImage && (for_rollback || phase == route.phase))
+}
+
+pub open spec fn image_update_deadline_result(
+    route: PermitRoute, operation: i64, rollback: Option<i64>, for_rollback: bool, result: Option<i64>,
+) -> bool {
+    &&& (for_rollback || route.deadline is None) ==> result is None
+    &&& (!for_rollback && route.deadline is Operation) ==> result == Some(operation)
+    &&& (!for_rollback && route.deadline is Rollback) ==> result == rollback
+}
+}
