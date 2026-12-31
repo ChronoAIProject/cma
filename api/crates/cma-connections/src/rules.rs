@@ -2001,8 +2001,11 @@ pub fn connection_target_capability(target: ConnectionTargetKind) -> TargetCapab
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RETIRED_SANDBOX_TARGET_TAG: u8 = 8;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DELETED_AGENT_TARGET_TAG: u8 = 10;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PUBLIC_PROFILE_TARGET_TAG: u8 = 1;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
