@@ -239,12 +239,13 @@ async fn lifecycle_sandbox_names_preserve_full_operation_identity_with_maximum_u
     let caller = owner();
     for (title, operation_id) in [
         ("a".repeat(64), "00000000000040008000000000000011"),
-        ("测".repeat(26), "00000000000040008000000000000012"),
-        ("🦀".repeat(20), "00000000000040008000000000000013"),
+        ("测".repeat(64), "00000000000040008000000000000012"),
+        ("🦀".repeat(64), "00000000000040008000000000000013"),
     ] {
-        // Exercise the Sandbox's byte limit independently of the profile
-        // catalog's separate display-name limit.
-        let request = admission(&profiles, &caller, "Profile", operation_id).await;
+        let request = admission(&profiles, &caller, &title, operation_id).await;
+        let legacy = super::legacy_sandbox_name(&title);
+        assert!(legacy.len() <= 64);
+        assert!(title.starts_with(legacy.strip_suffix(" sandbox").unwrap()));
         let sandbox = create_sandbox(
             &service,
             &caller,

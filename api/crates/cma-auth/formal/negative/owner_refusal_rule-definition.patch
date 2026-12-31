@@ -1,0 +1,7 @@
+--- a/src/account_access_rules/owner_refusal_spec.rs
++++ b/src/account_access_rules/owner_refusal_spec.rs
+@@ -6,3 +6,3 @@
+     if json {
+-        result is KeepJson
++        result is KeepJson || result is Retry
+     } else {

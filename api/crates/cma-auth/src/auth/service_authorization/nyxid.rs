@@ -3,6 +3,8 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod protocol;
+#[cfg(test)]
+mod selection_tests;
 use protocol::{ConsentRead, Discovery, Service};
 
 pub(super) struct Nyxid {
