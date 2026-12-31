@@ -9,7 +9,7 @@ use cma_trigger::rules::{
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
     worker_assigned_agent_id_matches, worker_retained_admission_allowed,
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
-    WorkerEffectState, WorkerLaunchStep,
+    WorkerEffectKind, WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
