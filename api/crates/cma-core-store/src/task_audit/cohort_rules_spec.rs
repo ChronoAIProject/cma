@@ -74,4 +74,11 @@ verus! {
         &&& aborted.is_ok() ==> result == sample
         &&& aborted.is_err() ==> (result matches Err(label) && label@ == "database"@)
     }
+
+    pub open spec fn audit_cohort_row_rule<C, E>(decoded: Result<C, E>, row: CohortRow<C>) -> bool {
+        match row {
+            CohortRow::Invalid => decoded.is_err(),
+            CohortRow::Process(command) => decoded.is_ok() && decoded->Ok_0 == command,
+        }
+    }
 }

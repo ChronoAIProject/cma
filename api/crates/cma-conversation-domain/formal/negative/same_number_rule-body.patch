@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -46,1 +46,1 @@
+-        (None, None) => true,
++        (None, None) => false,

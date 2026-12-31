@@ -1,6 +1,7 @@
 use cma_core_store::worktrees::rules::{
     cas_matched_one, classify_unmatched_write, finish_page, metadata_mirrors_match, page_read_limit,
-    permits_create, permits_save, textual_mirrors_match, WorktreeMirrors, WorktreeMiss,
+    permits_create, permits_save, record_mirrors_match, textual_mirrors_match, WorktreeMirrors, WorktreeMiss,
+    WorktreeState,
 };
 use vstd::prelude::*;
 
@@ -91,5 +92,24 @@ verus! {
         let (complete, no_next) = finish_page(complete, 2);
         assert(complete@ == seq![11u8]);
         assert(next == Some(1usize) && no_next.is_none()); // checks worktree_page_continuation with worktrees_client::check_page_continuation in worktrees::worktree_continuation_uses_the_last_delivered_row
+    }
+
+    pub fn check_record_mirrors() {
+        proof! { reveal_strlit("owner"); reveal_strlit("other"); reveal_strlit("ready"); reveal_strlit("deleted"); }
+        let value = WorktreeMirrors {
+            id: "tree", workspace: "workspace", sandbox: "sandbox", owner: "owner", name: "wt-1",
+        };
+        let stored = WorktreeMirrors {
+            id: Some("tree"), workspace: Some("workspace"), sandbox: Some("sandbox"),
+            owner: Some("owner"), name: Some("wt-1"),
+        };
+        let state = WorktreeState { status: "ready", revision: 4i64 };
+        let stored_state = WorktreeState { status: Some("ready"), revision: Some(4i64) };
+        let exact = record_mirrors_match(stored, value, stored_state, state);
+        assert(exact); // checks worktree_record_mirrors with worktrees_client::check_record_mirrors in worktrees::either_mirror_mismatch_refuses_the_aggregate
+        let foreign = record_mirrors_match(WorktreeMirrors { owner: Some("other"), ..stored }, value, stored_state, state);
+        let status = record_mirrors_match(stored, value, WorktreeState { status: Some("deleted"), ..stored_state }, state);
+        let revision = record_mirrors_match(stored, value, WorktreeState { revision: None, ..stored_state }, state);
+        assert(!foreign && !status && !revision);
     }
 }

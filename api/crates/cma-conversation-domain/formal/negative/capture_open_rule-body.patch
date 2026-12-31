@@ -1,0 +1,7 @@
+--- a/src/conversation_capture.rs
++++ b/src/conversation_capture.rs
+@@ -32,3 +32,3 @@
+ pub fn accepts_captured_rows(status: AgentStatus) -> bool {
+-    status.is_live() && !matches!(status, AgentStatus::Starting)
++    status.is_live()
+ }

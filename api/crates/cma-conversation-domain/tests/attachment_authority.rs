@@ -1,5 +1,17 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
+#[path = "boundary/message_checkpoint.rs"]
+mod message_checkpoint;
+
+#[path = "boundary/capture_window.rs"]
+mod capture_window;
+
+#[path = "boundary/conversation_capture.rs"]
+mod conversation_capture;
+
+#[path = "boundary/turn_fact_rules.rs"]
+mod turn_fact_rules;
+
 #[test]
 fn exact_accepted_write_link() {
     for (view_write, selected_revision, accepted_link, expected) in [

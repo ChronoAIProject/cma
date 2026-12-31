@@ -862,3 +862,5 @@ mod retained_revive_agents_client;
 mod retirement_prefetch_client;
 
 mod folded_claim_client;
+
+mod writer_evidence_acceptance_client;

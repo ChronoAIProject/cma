@@ -1,4 +1,13 @@
-use super::super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
+use super::super::{Agent, AgentLogEntry, AgentLogKind};
+use cma_conversation_domain::{
+    capture_window::{
+        captured_row_matches, permits_capture_window, permits_captured_batch, permits_captured_turn,
+    },
+    conversation_capture::{
+        accepts_captured_rows, keeps_output_head, matches_captured_head, replay_capture_event,
+        CaptureHead, CaptureReplayEvent, CaptureReplayState,
+    },
+};
 
 #[cfg(test)]
 #[path = "conversation_capture_tests.rs"]
@@ -6,7 +15,6 @@ mod tests;
 
 // A single valid publication can span several indexed point reads.
 const MAX_OUTPUT_ADVANCE_ENTRIES: usize = crate::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
-const MAX_OUTPUT_ADVANCE_REVISIONS: u64 = 64;
 
 fn same_incarnation_lineage(before: &Agent, after: &Agent) -> bool {
     after.id == before.id
@@ -26,18 +34,48 @@ fn same_incarnation_lineage(before: &Agent, after: &Agent) -> bool {
         && after.conversation.runtime_generation == before.conversation.runtime_generation
 }
 
+fn capture_head(agent: &Agent) -> CaptureHead {
+    CaptureHead {
+        revision: agent.revision,
+        last_seq: agent.conversation.last_seq,
+        active_turn: agent.conversation.active_turn,
+        status: agent.status,
+    }
+}
+
+/// Keep only the turn, status or text that decides how one row changes the head.
+fn capture_event(kind: &AgentLogKind) -> CaptureReplayEvent<'_> {
+    match kind {
+        AgentLogKind::Created { .. }
+        | AgentLogKind::ConversationOpened { .. }
+        | AgentLogKind::RuntimeGenerationRetired { .. }
+        | AgentLogKind::Deleted => CaptureReplayEvent::IncarnationBoundary,
+        AgentLogKind::TurnStarted { turn_sequence, .. } => {
+            CaptureReplayEvent::Start(*turn_sequence)
+        }
+        AgentLogKind::TurnCompleted { turn_sequence }
+        | AgentLogKind::TurnFailed { turn_sequence, .. }
+        | AgentLogKind::TurnInterrupted { turn_sequence } => {
+            CaptureReplayEvent::End(*turn_sequence)
+        }
+        AgentLogKind::AgentMessageDelta { content, .. } => CaptureReplayEvent::Text(content),
+        AgentLogKind::ApprovalRequested { .. } | AgentLogKind::OwnerMessage { .. } => {
+            CaptureReplayEvent::ActiveTurnOnly
+        }
+        AgentLogKind::StatusChanged { from, to } => CaptureReplayEvent::Status(*from, *to),
+        AgentLogKind::Stopped { .. } => CaptureReplayEvent::Stop,
+        _ => CaptureReplayEvent::Unchanged,
+    }
+}
+
 impl Agent {
     /// Accept monotonic non-log revisions (for example title, work-state,
     /// task-receipt, or stop-intent updates) on the exact same incarnation,
     /// lineage, status, and output head.
     pub fn has_same_output_head(&self, after: &Agent) -> bool {
         after == self
-            || (after.revision > self.revision
-                && !after.updated_at.is_empty()
+            || (keeps_output_head(capture_head(self), capture_head(after), &after.updated_at)
                 && same_incarnation_lineage(self, after)
-                && after.status == self.status
-                && after.conversation.last_seq == self.conversation.last_seq
-                && after.conversation.active_turn == self.conversation.active_turn
                 && after.validate_conversation().is_ok())
     }
 
@@ -58,48 +96,41 @@ impl Agent {
         let Some(turn) = turn else {
             return false;
         };
-        turn > 0
-            && turn <= self.conversation.last_seq
-            && self
-                .conversation
-                .active_turn
-                .is_none_or(|active| turn <= active)
-            && self.conversation.conversation_id.is_some()
+        permits_captured_turn(
+            turn,
+            self.conversation.last_seq,
+            self.conversation.active_turn,
+        ) && self.conversation.conversation_id.is_some()
             && self.conversation.runtime_generation.is_some()
             && same_incarnation_lineage(self, after)
-            && matches!(
-                after.revision.checked_sub(self.revision),
-                Some(1..=MAX_OUTPUT_ADVANCE_REVISIONS)
-            )
-            && matches!(
-                after
-                    .conversation
-                    .last_seq
-                    .checked_sub(self.conversation.last_seq),
-                Some(delta) if (1..=MAX_OUTPUT_ADVANCE_ENTRIES as u64).contains(&delta)
+            && permits_capture_window(
+                self.revision,
+                after.revision,
+                self.conversation.last_seq,
+                after.conversation.last_seq,
+                MAX_OUTPUT_ADVANCE_ENTRIES as u64,
             )
     }
 
     /// Prove one or more ordinary commits on the same Agent incarnation using
     /// the bounded durable log interval (`self.last_seq + 1..=after.last_seq`).
     pub fn proves_output_advance(&self, after: &Agent, turn: u64, rows: &[AgentLogEntry]) -> bool {
-        if turn == 0
-            || turn > self.conversation.last_seq
-            || self
-                .conversation
-                .active_turn
-                .is_some_and(|active| turn > active)
-            || self.conversation.conversation_id.is_none()
+        if !permits_captured_turn(
+            turn,
+            self.conversation.last_seq,
+            self.conversation.active_turn,
+        ) || self.conversation.conversation_id.is_none()
             || self.conversation.runtime_generation.is_none()
             || after.updated_at.is_empty()
             || !same_incarnation_lineage(self, after)
-            || !matches!(
-                after.revision.checked_sub(self.revision),
-                Some(1..=MAX_OUTPUT_ADVANCE_REVISIONS)
+            || !permits_captured_batch(
+                self.revision,
+                after.revision,
+                self.conversation.last_seq,
+                after.conversation.last_seq,
+                rows.len() as u64,
+                MAX_OUTPUT_ADVANCE_ENTRIES as u64,
             )
-            || rows.len() > MAX_OUTPUT_ADVANCE_ENTRIES
-            || self.conversation.last_seq.checked_add(rows.len() as u64)
-                != Some(after.conversation.last_seq)
             || after.validate_conversation().is_err()
         {
             return false;
@@ -107,7 +138,7 @@ impl Agent {
         if rows.is_empty() {
             return self.has_same_output_head(after);
         }
-        if !self.status.is_live() || self.status == AgentStatus::Starting {
+        if !accepts_captured_rows(self.status) {
             return false;
         }
         let dispatch_blocked = self
@@ -115,83 +146,29 @@ impl Agent {
             .turn_timeout
             .as_ref()
             .is_some_and(|timeout| timeout.blocks_dispatch());
-        let mut active = self.conversation.active_turn;
-        let mut status = self.status;
-        let mut stopped = false;
+        let mut state = CaptureReplayState {
+            status: self.status,
+            active_turn: self.conversation.active_turn,
+            pending_stop: false,
+        };
         for (index, row) in rows.iter().enumerate() {
-            if row.agent_id != self.id
-                || row.appended_at.is_empty()
-                || row.seq != self.conversation.last_seq + index as u64 + 1
-            {
+            if !captured_row_matches(
+                self.id.as_str(),
+                row.agent_id.as_str(),
+                self.conversation.last_seq,
+                index as u64,
+                row.seq,
+                &row.appended_at,
+            ) {
                 return false;
             }
-            match &row.kind {
-                AgentLogKind::Created { .. }
-                | AgentLogKind::ConversationOpened { .. }
-                | AgentLogKind::RuntimeGenerationRetired { .. }
-                | AgentLogKind::Deleted => return false,
-                AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                    if dispatch_blocked
-                        || stopped
-                        || !status.is_live()
-                        || active.is_some()
-                        || *turn_sequence != row.seq
-                    {
-                        return false;
-                    }
-                    active = Some(*turn_sequence);
-                }
-                AgentLogKind::TurnCompleted { turn_sequence }
-                | AgentLogKind::TurnFailed { turn_sequence, .. }
-                | AgentLogKind::TurnInterrupted { turn_sequence } => {
-                    if active != Some(*turn_sequence) {
-                        return false;
-                    }
-                    active = None;
-                }
-                AgentLogKind::AgentMessageDelta { content, .. } => {
-                    if dispatch_blocked
-                        || stopped
-                        || !status.is_live()
-                        || active.is_none()
-                        || content.is_empty()
-                    {
-                        return false;
-                    }
-                }
-                AgentLogKind::ApprovalRequested { .. } | AgentLogKind::OwnerMessage { .. } => {
-                    if dispatch_blocked || stopped || !status.is_live() || active.is_none() {
-                        return false;
-                    }
-                }
-                AgentLogKind::StatusChanged { from, to } => {
-                    if stopped {
-                        if *from != status || *to != AgentStatus::Stopped {
-                            return false;
-                        }
-                        status = AgentStatus::Stopped;
-                        stopped = false;
-                    } else {
-                        if *from != status || status.transition(*to).is_err() {
-                            return false;
-                        }
-                        status = *to;
-                    }
-                }
-                AgentLogKind::Stopped { .. } => {
-                    if stopped || status.transition(AgentStatus::Stopped).is_err() {
-                        return false;
-                    }
-                    stopped = true;
-                }
-                _ => {}
-            }
+            let Some(next) =
+                replay_capture_event(state, dispatch_blocked, row.seq, capture_event(&row.kind))
+            else {
+                return false;
+            };
+            state = next;
         }
-        let expected_status = if stopped {
-            AgentStatus::Stopped
-        } else {
-            status
-        };
-        after.status == expected_status && after.conversation.active_turn == active
+        matches_captured_head(state, after.status, after.conversation.active_turn)
     }
 }

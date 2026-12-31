@@ -1,0 +1,7 @@
+--- a/src/retained_text.rs
++++ b/src/retained_text.rs
+@@ -12,3 +12,3 @@
+         Some(model) => {
+-            if model.as_bytes().len() > 256 {
++            if model.as_bytes().len() >= 256 {
+                 return false;

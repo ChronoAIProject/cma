@@ -2,8 +2,11 @@ use super::*;
 use mongodb::ClientSession;
 
 use crate::segment_response_advance::{
-    advance_result,
-    rules::{capture_check, should_read, CaptureCheck},
+    advance_result, history_proves_advance,
+    rules::{
+        capture_check, capture_continuation, should_read, CaptureCheck, CaptureContinuation,
+        CaptureObservation,
+    },
 };
 
 pub(super) use crate::segment_response_advance::classify;
@@ -24,6 +27,12 @@ pub(super) fn check(
     proven: bool,
     allow_advance: bool,
 ) -> Result<(), SandboxStoreError> {
+    trace_change(before, after, path, disposition);
+    advance_result(proven, allow_advance)
+}
+
+// formal: no decision — Trace both captured positions and revisions.
+fn trace_change(before: &Agent, after: &Agent, path: &'static str, disposition: &'static str) {
     tracing::debug!(
         target: "cma::store::segment_response::advance",
         path,
@@ -34,10 +43,9 @@ pub(super) fn check(
         after_revision = after.revision,
         "Responses v2 output capture changed"
     );
-    advance_result(proven, allow_advance)
 }
 
-// formal: blocked — The async certified log reader executes segment_response_advance::rules::should_read and returns rows for advance_proven.
+// formal: core — Read the bounded history only for a trusted prefix that may have advanced, then check its proof. | segment_response_advance::rules::should_read
 pub(super) async fn legacy<P: ReadPort>(
     store: &P,
     before: &Agent,
@@ -45,11 +53,11 @@ pub(super) async fn legacy<P: ReadPort>(
     head: &P::LegacyHead,
     turn: Option<u64>,
     session: &mut ClientSession,
-) -> Result<SandboxStoreError, SandboxStoreError> {
+) -> Result<bool, SandboxStoreError> {
     let verified_prefix = head.has_integrity_proof();
     let may_advance = verified_prefix && may_have_advanced(before, after, turn);
     if !should_read(verified_prefix, may_advance) {
-        return Ok(SandboxStoreError::SequenceConflict);
+        return Ok(false);
     }
     let rows = store
         .read_bounded(
@@ -61,7 +69,7 @@ pub(super) async fn legacy<P: ReadPort>(
             MAX_BYTES,
         )
         .await?;
-    Ok(classify(
+    Ok(history_proves_advance(
         before,
         after,
         turn,
@@ -69,7 +77,7 @@ pub(super) async fn legacy<P: ReadPort>(
     ))
 }
 
-// formal: blocked — ClientSession and the async certified log reader execute segment_response_advance::rules::capture_check and advance_disposition.
+// formal: core — Read the log history only for a changed cursor and return the checked continuation. | segment_response_advance::rules::capture_continuation
 pub(super) async fn check_legacy<P: ReadPort>(
     store: &P,
     before: &Agent,
@@ -79,34 +87,30 @@ pub(super) async fn check_legacy<P: ReadPort>(
     session: &mut ClientSession,
     allow_advance: bool,
 ) -> Result<bool, SandboxStoreError> {
-    match capture_check(
+    let observed = match capture_check(
         head.last_seq(),
         before.conversation.last_seq,
         after.revision,
         before.revision,
         allow_advance,
     ) {
-        CaptureCheck::Keep => return Ok(false),
-        CaptureCheck::RequireSameHead => {
-            return if same_output_head(before, after) {
-                Ok(false)
-            } else {
-                Err(SandboxStoreError::SequenceConflict)
-            };
+        CaptureCheck::Keep => CaptureObservation::Unread,
+        CaptureCheck::RequireSameHead => CaptureObservation::Head {
+            same: same_output_head(before, after),
+        },
+        CaptureCheck::ReadHistory => {
+            let proven = legacy(store, before, after, head, turn, session).await?;
+            let disposition = if proven { "proved" } else { "unproved" };
+            trace_change(before, after, "legacy_window", disposition);
+            CaptureObservation::History { proven }
         }
-        CaptureCheck::ReadHistory => {}
+    };
+    match capture_continuation(observed, allow_advance) {
+        CaptureContinuation::Unchanged => Ok(false),
+        CaptureContinuation::Advanced => Ok(true),
+        CaptureContinuation::CaptureAdvanced => Err(SandboxStoreError::CaptureAdvanced),
+        CaptureContinuation::SequenceConflict => Err(SandboxStoreError::SequenceConflict),
     }
-    let outcome = legacy(store, before, after, head, turn, session).await?;
-    let proven = outcome == SandboxStoreError::CaptureAdvanced;
-    check(
-        before,
-        after,
-        "legacy_window",
-        if proven { "proved" } else { "unproved" },
-        proven,
-        allow_advance,
-    )?;
-    Ok(true)
 }
 
 #[cfg(test)]

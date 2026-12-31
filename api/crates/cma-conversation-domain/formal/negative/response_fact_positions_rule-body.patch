@@ -1,0 +1,9 @@
+--- a/src/turn_fact_rules.rs
++++ b/src/turn_fact_rules.rs
+@@ -185,5 +185,5 @@
+         }
+         if let Some(terminal) = evidence.terminal {
+-            if seq >= terminal {
++            if seq > terminal {
+                 return false;
+             }

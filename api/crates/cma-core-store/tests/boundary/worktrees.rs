@@ -131,3 +131,60 @@ fn worktree_bson_mirrors_preserve_identity_and_types() {
         );
     }
 }
+
+#[test]
+fn either_mirror_mismatch_refuses_the_aggregate() {
+    use cma_core_store::worktrees::rules::{record_mirrors_match, WorktreeMirrors, WorktreeState};
+
+    let value = WorktreeMirrors {
+        id: "tree",
+        workspace: "workspace",
+        sandbox: "sandbox",
+        owner: "owner",
+        name: "wt-1",
+    };
+    let stored = WorktreeMirrors {
+        id: Some("tree"),
+        workspace: Some("workspace"),
+        sandbox: Some("sandbox"),
+        owner: Some("owner"),
+        name: Some("wt-1"),
+    };
+    let state = WorktreeState {
+        status: "ready",
+        revision: 4,
+    };
+    let stored_state = WorktreeState {
+        status: Some("ready"),
+        revision: Some(4),
+    };
+    assert!(record_mirrors_match(stored, value, stored_state, state));
+    for foreign in [
+        WorktreeMirrors {
+            owner: Some("other"),
+            ..stored
+        },
+        WorktreeMirrors {
+            name: None,
+            ..stored
+        },
+    ] {
+        assert!(!record_mirrors_match(foreign, value, stored_state, state));
+    }
+    for changed in [
+        WorktreeState {
+            status: Some("deleted"),
+            ..stored_state
+        },
+        WorktreeState {
+            revision: Some(5),
+            ..stored_state
+        },
+        WorktreeState {
+            revision: None,
+            ..stored_state
+        },
+    ] {
+        assert!(!record_mirrors_match(stored, value, changed, state));
+    }
+}

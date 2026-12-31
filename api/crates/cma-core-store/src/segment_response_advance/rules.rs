@@ -59,3 +59,47 @@ pub fn capture_check(
 pub fn should_read(verified_prefix: bool, potentially_advanced: bool) -> bool {
     verified_prefix && potentially_advanced
 }
+
+/// What a legacy capture observed after its cursor check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureObservation {
+    /// The cursor is equal and the head was not compared.
+    Unread,
+    Head {
+        same: bool,
+    },
+    History {
+        proven: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureContinuation {
+    Unchanged,
+    Advanced,
+    CaptureAdvanced,
+    SequenceConflict,
+}
+
+// Rule — A compared head must be the same. A read history must prove the advance, and the caller must accept it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_continuation_rule(observed, allow_advance, result)))]
+pub fn capture_continuation(
+    observed: CaptureObservation,
+    allow_advance: bool,
+) -> CaptureContinuation {
+    match observed {
+        CaptureObservation::Unread | CaptureObservation::Head { same: true } => {
+            CaptureContinuation::Unchanged
+        }
+        CaptureObservation::Head { same: false } => CaptureContinuation::SequenceConflict,
+        CaptureObservation::History { proven } => {
+            match advance_disposition(proven, allow_advance) {
+                AdvanceDisposition::Continue => CaptureContinuation::Advanced,
+                AdvanceDisposition::CaptureAdvanced => CaptureContinuation::CaptureAdvanced,
+                AdvanceDisposition::SequenceConflict => CaptureContinuation::SequenceConflict,
+            }
+        }
+    }
+}

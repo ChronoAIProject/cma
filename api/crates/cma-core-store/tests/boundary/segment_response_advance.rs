@@ -1,6 +1,9 @@
 use cma_core_store::segment_response_advance::{
     advance_result,
-    rules::{advance_proven, capture_check, should_read, CaptureCheck},
+    rules::{
+        advance_proven, capture_check, capture_continuation, should_read, CaptureCheck,
+        CaptureContinuation, CaptureObservation,
+    },
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 
@@ -48,4 +51,37 @@ fn only_trusted_potential_advances_read_history() {
     assert!(!should_read(false, true));
     assert!(!should_read(true, false));
     assert!(should_read(true, true));
+}
+
+#[test]
+fn a_changed_head_or_unproved_history_is_a_conflict() {
+    for allowed in [false, true] {
+        for observed in [
+            CaptureObservation::Unread,
+            CaptureObservation::Head { same: true },
+        ] {
+            assert_eq!(
+                capture_continuation(observed, allowed),
+                CaptureContinuation::Unchanged
+            );
+        }
+        for observed in [
+            CaptureObservation::Head { same: false },
+            CaptureObservation::History { proven: false },
+        ] {
+            assert_eq!(
+                capture_continuation(observed, allowed),
+                CaptureContinuation::SequenceConflict
+            );
+        }
+    }
+    let proven = CaptureObservation::History { proven: true };
+    assert_eq!(
+        capture_continuation(proven, true),
+        CaptureContinuation::Advanced
+    );
+    assert_eq!(
+        capture_continuation(proven, false),
+        CaptureContinuation::CaptureAdvanced
+    );
 }

@@ -22,8 +22,8 @@ use crate::agent_log_segments::{read_format, Head};
 use crate::segment_response_window::{
     lineage,
     rules::{
-        binding_matches, response_window_end, response_window_plan, response_window_witness,
-        WindowPlan, WindowWitness,
+        binding_matches, response_window_end, response_window_open, response_window_plan,
+        response_window_witness, WindowPlan, WindowWitness,
     },
 };
 
@@ -256,7 +256,7 @@ impl<P: ReadPort> ResponseReader<P> {
         self.response_window(agent, turn_sequence, true, None).await
     }
 
-    // formal: blocked — MongoDB ClientSession and the async certified Log port execute the proved window decisions. | segment_response_window::rules::binding_matches | segment_response_window::rules::response_window_plan | segment_response_window::rules::response_window_end | segment_response_window::rules::response_window_witness
+    // formal: core — Read the window of a selected Agent in one snapshot. The window rules fix its binding, plan, end and witness. | segment_response_window::rules::response_window_open
     async fn response_window(
         &self,
         agent: &Agent,
@@ -267,7 +267,9 @@ impl<P: ReadPort> ResponseReader<P> {
         // A legacy window is never trusted outside the bounded log cohort.
         // Read the authorized prefix directly, including its command proof,
         // instead of treating an append between snapshots as corruption.
-        if !self.0.bounded_response_reads() || !self.0.bounded_log_enabled(&agent.id) {
+        if !response_window_open(self.0.bounded_response_reads(), || {
+            self.0.bounded_log_enabled(&agent.id)
+        }) {
             return Ok(AgentResponseCapture::exact(None));
         }
         let mut attempt = Attempt::new();

@@ -1,6 +1,6 @@
 use cma_core_store::segment_response_window::rules::{
-    binding_matches, response_window_end, response_window_plan, response_window_witness, Lineage,
-    WindowPlan, WindowWitness,
+    binding_matches, response_window_end, response_window_open, response_window_plan,
+    response_window_witness, Lineage, WindowPlan, WindowWitness,
 };
 
 #[test]
@@ -111,4 +111,14 @@ fn a_missing_next_turn_requires_reading_through_the_head() {
     assert_eq!(response_window_end(None, 9, 10), None);
     assert_eq!(response_window_end(None, 10, 10), Some(10));
     assert_eq!(response_window_end(Some(8), 9, 10), Some(8));
+}
+
+#[test]
+fn a_window_needs_the_reader_and_the_selected_agent() {
+    assert!(response_window_open(true, || true));
+    assert!(!response_window_open(true, || false));
+    // The Agent selection is not asked while the bounded reader is off.
+    assert!(!response_window_open(false, || panic!(
+        "selection was read"
+    )));
 }

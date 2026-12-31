@@ -2,7 +2,12 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod capture_window;
 pub mod checkpoint;
+pub mod conversation_capture;
+pub mod message_checkpoint;
+pub mod retained_text;
+pub mod turn_fact_rules;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
