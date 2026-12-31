@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules.rs
++++ b/src/trigger_publish_rules.rs
+@@ -58,3 +58,3 @@
+         Err(response) => TriggerCommandStage::ReturnResponse(response),
+-        Ok((guard, Err(error))) => TriggerCommandStage::RetainBodyRefusal(guard, error),
++        Ok((_, Err(error))) => TriggerCommandStage::ReturnResponse(error),
+         Ok((guard, Ok(body))) => TriggerCommandStage::Execute(guard, body),

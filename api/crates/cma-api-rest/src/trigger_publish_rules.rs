@@ -41,3 +41,22 @@ pub fn trigger_write_authority(command: TriggerWrite<'_>) -> TriggerWriteAuthori
         | TriggerWrite::RetirePlacement(id) => TriggerWriteAuthority::ExistingOwner(id),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TriggerCommandStage<G, T, R> {
+    ReturnResponse(R),
+    RetainBodyRefusal(G, R),
+    Execute(G, T),
+}
+
+/// Select the original retained reply, body refusal or command with its acquired guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_command_stage_rule(claim, result)))]
+pub fn trigger_command_stage<G, T, R>(
+    claim: Result<(G, Result<T, R>), R>,
+) -> TriggerCommandStage<G, T, R> {
+    match claim {
+        Err(response) => TriggerCommandStage::ReturnResponse(response),
+        Ok((guard, Err(error))) => TriggerCommandStage::RetainBodyRefusal(guard, error),
+        Ok((guard, Ok(body))) => TriggerCommandStage::Execute(guard, body),
+    }
+}

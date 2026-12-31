@@ -79,6 +79,25 @@ async fn create_requires_publisher_authority_and_replays_exact_bytes() {
 }
 
 #[tokio::test]
+async fn trigger_create_replays_a_claimed_body_refusal() {
+    let app = TestApp::new().await;
+    let malformed = || {
+        publisher_request(
+            Method::POST,
+            "/api/v1/triggers",
+            Some(json!({})),
+            Some("trigger-invalid-body"),
+        )
+    };
+    let initial = raw_response(&app.router, malformed()).await;
+    assert_eq!(initial.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.operation_reservations(), 1);
+
+    let replay = raw_response(&app.router, malformed()).await;
+    assert_eq!(replay, initial);
+}
+
+#[tokio::test]
 async fn singular_trigger_routes_are_authorized_by_ownership() {
     let app = TestApp::new().await;
     let trigger = create_trigger(&app, "always_new", "create-owner-auth").await;

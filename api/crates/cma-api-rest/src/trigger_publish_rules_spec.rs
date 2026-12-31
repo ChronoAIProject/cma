@@ -20,4 +20,15 @@ pub open spec fn trigger_write_authority_rule(
     (publisher && result is Publisher) || (!publisher && same_owner_target)
 }
 
+pub open spec fn trigger_command_stage_rule<G, T, R>(
+    claim: Result<(G, Result<T, R>), R>,
+    result: TriggerCommandStage<G, T, R>,
+) -> bool {
+    match result {
+        TriggerCommandStage::ReturnResponse(response) => claim == Err(response),
+        TriggerCommandStage::RetainBodyRefusal(guard, body) => claim == Ok((guard, Err(body))),
+        TriggerCommandStage::Execute(guard, body) => claim == Ok((guard, Ok(body))),
+    }
+}
+
 }

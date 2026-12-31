@@ -13,7 +13,10 @@ use axum::{
 use layer2_core::trigger_domain::{TriggerId, TriggerPageRequest};
 use layer2_core::{Caller, Capability, OperationStore};
 
-use crate::trigger_publish_rules::{trigger_write_authority, TriggerWrite, TriggerWriteAuthority};
+use crate::trigger_publish_rules::{
+    trigger_command_stage, trigger_write_authority, TriggerCommandStage, TriggerWrite,
+    TriggerWriteAuthority,
+};
 use crate::{AuthenticatedCaller, DelegatedCredential};
 
 use super::idempotency::{self, IdempotencyKey, RequestBody};
@@ -114,6 +117,7 @@ pub(super) async fn require_trigger_write(
     }
 }
 
+// formal: core — Apply the proved command stage to the exact acquired claim, body or retained response. | trigger_publish_rules::trigger_command_stage
 pub(super) async fn execute_command<T, F, Fut>(
     state: &TriggerRoutesState,
     caller: &Caller,
@@ -127,25 +131,19 @@ where
     F: FnOnce(T) -> Fut,
     Fut: Future<Output = Result<Response, TriggerProblem>>,
 {
-    let (guard, body, _) = match idempotency::required_command(
+    let claim = idempotency::required_command(
         key,
         Arc::clone(&state.operations),
         caller,
         operation,
         body,
     )
-    .await
-    {
-        Ok(parts) => parts,
-        Err(response) => return response,
-    };
-    let result: Result<Response, Response> = match body {
-        Ok(body) => execute(body).await.map_err(IntoResponse::into_response),
-        Err(error) => Err(error.into_response()),
-    };
-    guard.finish(result).await
+    .await;
+    let claim = claim.map(|(guard, body, _)| (guard, body.map_err(IntoResponse::into_response)));
+    finish_trigger_claim(claim, execute).await
 }
 
+// formal: core — Apply the same claim stage to the original empty command and retain its result. | trigger_publish_rules::trigger_command_stage
 pub(super) async fn execute_empty_command<F, Fut>(
     state: &TriggerRoutesState,
     caller: &Caller,
@@ -157,18 +155,33 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<Response, TriggerProblem>>,
 {
-    let guard = match idempotency::required_empty_command(
+    let claim = idempotency::required_empty_command(
         key,
         Arc::clone(&state.operations),
         caller,
         operation,
     )
-    .await
-    {
-        Ok(guard) => guard,
-        Err(response) => return response,
+    .await;
+    finish_trigger_claim(claim.map(|guard| (guard, Ok(()))), |()| execute()).await
+}
+
+// formal: core — Execute or finish the exact proved stage and keep its original guard. | trigger_publish_rules::trigger_command_stage
+async fn finish_trigger_claim<T, F, Fut>(
+    claim: Result<(idempotency::Idempotency, Result<T, Response>), Response>,
+    execute: F,
+) -> Response
+where
+    F: FnOnce(T) -> Fut,
+    Fut: Future<Output = Result<Response, TriggerProblem>>,
+{
+    let (guard, result) = match trigger_command_stage(claim) {
+        TriggerCommandStage::ReturnResponse(response) => return response,
+        TriggerCommandStage::Execute(guard, body) => {
+            (guard, execute(body).await.map_err(IntoResponse::into_response))
+        }
+        TriggerCommandStage::RetainBodyRefusal(guard, response) => (guard, Err(response)),
     };
-    guard.finish(execute().await).await
+    guard.finish(result).await
 }
 
 #[utoipa::path(

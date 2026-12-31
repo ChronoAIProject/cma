@@ -1,4 +1,7 @@
-use cma_api_rest::trigger_publish_rules::{public_preview_cache, trigger_write_authority, TriggerWrite, TriggerWriteAuthority};
+use cma_api_rest::trigger_publish_rules::{
+    public_preview_cache, trigger_command_stage, trigger_write_authority, TriggerCommandStage,
+    TriggerWrite, TriggerWriteAuthority,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -22,6 +25,15 @@ pub fn check_trigger_write_authority(id: &str) {
     assert(publish == TriggerWriteAuthority::ExistingOwner(id));
     assert(update == TriggerWriteAuthority::ExistingOwner(id));
     assert(placement == TriggerWriteAuthority::ExistingOwner(id));
+}
+
+pub fn check_trigger_command_stage(guard: u8, body: u16, refusal: u32) {
+    let decoder = trigger_command_stage::<_, u16, _>(Ok((guard, Err(refusal))));
+    assert(decoder == TriggerCommandStage::RetainBodyRefusal(guard, refusal)); // checks trigger_command_stage_rule with trigger_publish_client::check_trigger_command_stage in trigger_stage_keeps_claim_for_decoding_refusal
+    let replay = trigger_command_stage::<u8, u16, _>(Err(refusal));
+    let fresh = trigger_command_stage(Ok((guard, Ok::<_, u32>(body))));
+    assert(replay == TriggerCommandStage::ReturnResponse(refusal));
+    assert(fresh == TriggerCommandStage::Execute(guard, body));
 }
 
 }

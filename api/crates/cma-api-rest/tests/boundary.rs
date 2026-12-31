@@ -1958,6 +1958,24 @@ fn trigger_write_authority_preserves_archive_replay() {
 }
 
 #[test]
+fn trigger_stage_keeps_claim_for_decoding_refusal() {
+    use cma_api_rest::trigger_publish_rules::{trigger_command_stage, TriggerCommandStage::*};
+
+    assert!(matches!(
+        trigger_command_stage::<u8, u16, _>(Err("original replay")),
+        ReturnResponse("original replay")
+    ));
+    assert!(matches!(
+        trigger_command_stage::<u8, u16, _>(Ok((17, Err("decoder refusal")))),
+        RetainBodyRefusal(17, "decoder refusal")
+    ));
+    assert!(matches!(
+        trigger_command_stage::<u8, u16, &str>(Ok((17, Ok(123)))),
+        Execute(17, 123)
+    ));
+}
+
+#[test]
 fn guild_share_route_recognizes_only_exact_path_boundaries() {
     use cma_api_rest::rest::guild_shares_matches_path;
 
