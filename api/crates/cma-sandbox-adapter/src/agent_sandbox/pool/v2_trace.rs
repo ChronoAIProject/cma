@@ -162,13 +162,24 @@ impl PoolReconcileTrace {
             decreases writes.len() - index,
         ))]
         for index in 0..writes.len() {
+            #[cfg(verus_keep_ghost)]
+            let ghost previous = output@;
             if index > 0 {
                 output.push_str(",");
             }
-            output.push_str(writes[index].as_str());
+            let label = writes[index].as_str();
+            output.push_str(label);
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                reveal_strlit(",");
+                assert(","@ =~= seq![',']);
                 reveal_with_fuel(pool_trace_labels, 2);
+                assert(label@ == pool_provider_label(writes@[index as int]));
+                if index == 0 {
+                    assert(previous =~= Seq::<char>::empty());
+                } else {
+                    assert(previous == pool_trace_labels(writes@, index as int));
+                }
                 assert(output@ =~= pool_trace_labels(writes@, index as int + 1));
             }
         }
