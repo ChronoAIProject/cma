@@ -203,3 +203,74 @@ fn sealed_credential_storage_preserves_the_typed_grant_and_absence() {
     extra.insert("extra", true);
     assert!(deserialize_from_document::<SealedCredentialAuthority<Grant>>(extra).is_err());
 }
+
+#[test]
+fn credential_seal_write_keeps_original_bson() {
+    use cma_core_store::outbox_debt_storage::credential_seal_write;
+
+    let identity = doc! {"_id":"debt", "owner_id":"owner", "op_fence":11_i64};
+    let authority = doc! {"owner_id":"owner", "sandbox_id":"sandbox", "targets":[]};
+    let (filter, update) = credential_seal_write(identity, authority.clone());
+    assert_eq!(
+        filter,
+        doc! {
+            "_id":"debt", "owner_id":"owner", "op_fence":11_i64, "status":"pending",
+            "credential_issuance_authority":{"$exists":false},
+        }
+    );
+    assert_eq!(
+        update,
+        doc! {"$set":{"credential_issuance_authority":authority}}
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn credential_seal_write_uses_original_session() {
+    use std::net::IpAddr;
+
+    use cma_core_store::outbox_debt_storage::{read_credential_seal_row, write_credential_seal};
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::{
+        bson::Document,
+        options::{ClientOptions, ServerAddress},
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
+    let options = ClientOptions::parse(uri).await.unwrap();
+    assert!(options.direct_connection == Some(true) && options.credential.is_none());
+    assert!(matches!(
+        options.hosts.as_slice(),
+        [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    ));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let db = client.database(&format!("outbox_seal_{}", uuid::Uuid::new_v4().simple()));
+    let rows = db.collection::<Document>("outbox_debts");
+    let identity = doc! {"_id":"debt", "owner_id":"owner", "op_fence":11_i64};
+    let original = doc! {"_id":"debt", "owner_id":"owner", "op_fence":11_i64, "status":"pending"};
+    let seal = doc! {"owner_id":"owner", "sandbox_id":"sandbox", "targets":[]};
+    rows.insert_one(&original).await.unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    let before = read_credential_seal_row(&rows, identity.clone(), &mut session).await;
+    let applied = write_credential_seal(&rows, identity.clone(), seal.clone(), &mut session).await;
+    let repeated = write_credential_seal(&rows, identity.clone(), seal.clone(), &mut session).await;
+    let within = read_credential_seal_row(&rows, identity.clone(), &mut session).await;
+    let outside = rows.find_one(identity).await;
+    session.abort_transaction().await.unwrap();
+    db.drop().await.unwrap();
+
+    assert_eq!(before.unwrap(), Some(original.clone()));
+    assert_eq!(applied.unwrap(), 1);
+    assert_eq!(repeated.unwrap(), 0);
+    assert_eq!(outside.unwrap(), Some(original));
+    assert_eq!(
+        within
+            .unwrap()
+            .unwrap()
+            .get_document("credential_issuance_authority")
+            .unwrap(),
+        &seal
+    );
+}

@@ -7,6 +7,8 @@ use super::*;
 use crate::store::sandbox_credentials::retirement_identity::{
     valid_issuance_digest, valid_issuance_mint_id,
 };
+use cma_core_store::outbox_debt_storage::{read_credential_seal_row, write_credential_seal};
+use cma_sandbox_ops::outbox_custody_rules::custody_write_matched;
 use cma_sandbox_ops::outbox_settlement_rules::{
     sealed_credential_entry, sealed_credential_roster, sealed_issuance_provider,
     SealedIssuanceTarget,
@@ -402,10 +404,7 @@ impl OutboxDebtStore {
         build: impl FnOnce(Vec<CredentialTarget>) -> SealedCredentialAuthority,
     ) -> Result<(), WriterError> {
         let envelope = origin.envelope(CREDENTIAL)?;
-        let row = self
-            .rows
-            .find_one(envelope.clone())
-            .session(&mut *tx)
+        let row = read_credential_seal_row(&self.rows, envelope.clone(), &mut *tx)
             .await?
             .ok_or(WriterError::Missing)?;
         let DebtPayload::Credentials(targets) =
@@ -427,20 +426,8 @@ impl OutboxDebtStore {
                 Err(WriterError::DuplicateConflict)
             };
         }
-        let mut filter = envelope;
-        filter.insert("status", PENDING.as_str());
-        filter.insert(CREDENTIAL_ISSUANCE_AUTHORITY, doc! {"$exists": false});
-        if self
-            .rows
-            .update_one(
-                filter,
-                doc! {"$set": {CREDENTIAL_ISSUANCE_AUTHORITY: encode(&authority)?}},
-            )
-            .session(tx)
-            .await?
-            .matched_count
-            != 1
-        {
+        let matched = write_credential_seal(&self.rows, envelope, encode(&authority)?, tx).await?;
+        if !custody_write_matched(matched) {
             return Err(WriterError::Superseded);
         }
         Ok(())

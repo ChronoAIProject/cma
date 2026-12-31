@@ -10,7 +10,7 @@ use crate::outbox_claim_metadata::ClaimMetadata;
 use crate::outbox_debt_rules::outbox_mint_anchor;
 use crate::outbox_rules::AttemptError;
 
-pub const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
+pub use cma_core_store::outbox_debt_storage::CREDENTIAL_ISSUANCE_AUTHORITY;
 pub const RETIREMENT_CREDENTIAL_SUPPLEMENT: &str = "retirement_credential_supplement";
 pub const CANDIDATE_LINEAGE_FIELDS: [&str; 2] = [
     CREDENTIAL_ISSUANCE_AUTHORITY,

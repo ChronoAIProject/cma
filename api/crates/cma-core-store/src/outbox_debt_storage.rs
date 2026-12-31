@@ -3,9 +3,14 @@
 use std::collections::BTreeSet;
 
 use cma_sandbox_domain::outbox_debt::CredentialTarget;
-use cma_types::{SandboxId, SubjectId};
-use mongodb::{bson::Document, ClientSession, Collection};
+use cma_types::{OutboxStatus, SandboxId, SubjectId};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 use serde::{Deserialize, Serialize};
+
+pub const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
 
 /// Prefetched retirement evidence from the caller's transaction.
 #[derive(Clone, Copy, Default)]
@@ -79,4 +84,34 @@ pub struct SealedCredentialIssuance {
     pub mint_op_id: String,
     pub request_digest: String,
     pub generation: u64,
+}
+
+// formal: blocked — Read the original credential row by its BSON identity on the caller's transaction session. | outbox_debt_storage::credential_seal_write_uses_original_session
+pub async fn read_credential_seal_row(
+    rows: &Collection<Document>,
+    identity: Document,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, WriterError> {
+    Ok(rows.find_one(identity).session(session).await?)
+}
+
+// formal: blocked — Encode the pending, unsealed credential row predicate and replace only the authority field. | outbox_debt_storage::credential_seal_write_keeps_original_bson
+pub fn credential_seal_write(identity: Document, authority: Document) -> (Document, Document) {
+    let mut filter = identity;
+    filter.insert("status", OutboxStatus::Pending.as_str());
+    filter.insert(CREDENTIAL_ISSUANCE_AUTHORITY, doc! {"$exists": false});
+    let update = doc! {"$set": {CREDENTIAL_ISSUANCE_AUTHORITY: authority}};
+    (filter, update)
+}
+
+// formal: blocked — Execute credential_seal_write against the original collection and session and return Mongo's matched count. | outbox_debt_storage::credential_seal_write_uses_original_session
+pub async fn write_credential_seal(
+    rows: &Collection<Document>,
+    identity: Document,
+    authority: Document,
+    session: &mut ClientSession,
+) -> Result<u64, WriterError> {
+    let (filter, update) = credential_seal_write(identity, authority);
+    let changed = rows.update_one(filter, update).session(session).await?;
+    Ok(changed.matched_count)
 }
