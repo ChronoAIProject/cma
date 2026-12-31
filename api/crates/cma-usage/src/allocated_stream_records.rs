@@ -2,7 +2,8 @@
 
 use crate::{
     allocated_stream_rules::{
-        allocated_record_payload, allocated_stream_continuity, allocated_stream_id_versions,
+        allocated_digest_hex, allocated_record_payload, allocated_stream_continuity,
+        allocated_stream_envelope_matches, allocated_stream_id_versions,
         allocated_stream_initial_position, allocated_stream_progress, AllocatedStreamAppend,
         AllocatedStreamEnd, StoredStreamProgress,
     },
@@ -11,9 +12,10 @@ use crate::{
     sandbox_usage::{SandboxUsage, UsageEvent},
 };
 use mongodb::{
-    bson::{doc, Bson, Document},
+    bson::{doc, Document},
     ClientSession, Collection,
 };
+pub use mongodb::bson::serialize_to_bson as encode;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -81,14 +83,10 @@ pub enum AllocatedStreamStoreError {
     Corrupt(InvalidAllocatedRecord),
 }
 
-// formal: blocked — sha2::Sha256 and std::fmt encode the existing digest. | allocated_stream_records::allocated_record_keeps_its_stored_shape
+// formal: core — Format the digest computed over the original bytes by sha2::Sha256. | allocated_stream_rules::allocated_digest_hex
 pub fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-// formal: blocked — mongodb::bson serializes the supplied record. | allocated_stream_records::allocated_record_keeps_its_stored_shape
-pub fn encode<T: Serialize>(record: &T) -> Result<Bson, InvalidAllocatedRecord> {
-    mongodb::bson::serialize_to_bson(record).map_err(|_| InvalidAllocatedRecord)
+    let digest = Sha256::digest(bytes).into();
+    String::from_utf8(allocated_digest_hex(&digest)).expect("hexadecimal digits are ASCII")
 }
 
 // formal: core — Decode the BSON payload selected by the record version rule. | allocated_stream_rules::allocated_record_payload
@@ -111,13 +109,13 @@ impl Stream {
     pub fn document(&self) -> Result<Document, InvalidAllocatedRecord> {
         Ok(doc! {"_id":&self.id, "document_schema_version":1_i64,
         "namespace":&self.namespace, "owner":&self.owner, "sandbox_id":&self.sandbox_id,
-        "created_at":number(self.created_at)?, "record":encode(self)?})
+        "created_at":number(self.created_at)?, "record":encode(self).map_err(|_| InvalidAllocatedRecord)?})
     }
 
-    // formal: core — The BSON codec and UUID parser supply the original fields and version tags. Apply the verified progress and version rules. | allocated_stream_rules::allocated_stream_progress
+    // formal: core — The BSON codec and UUID parser supply the original documents, fields and version tags. | allocated_stream_rules::allocated_stream_envelope_matches
     pub fn read(document: &Document) -> Result<Self, InvalidAllocatedRecord> {
         let stream: Self = decode(document)?;
-        if stream.document()? != *document {
+        if !allocated_stream_envelope_matches(document, &stream.document()?, Document::eq) {
             return Err(InvalidAllocatedRecord);
         }
         if !allocated_stream_progress(&StoredStreamProgress {

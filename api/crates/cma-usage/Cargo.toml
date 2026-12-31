@@ -2638,6 +2638,8 @@ items = [
     "allocated_stream_rules::allocated_stream_initial_position",
     "allocated_stream_rules::allocated_stream_id_versions",
     "allocated_stream_rules::allocated_record_payload",
+    "allocated_stream_rules::allocated_stream_envelope_matches",
+    "allocated_stream_rules::allocated_digest_hex",
     "allocated_stream_rules::allocated_resource_receipt",
     "allocated_stream_rules::StoredStreamProgress",
     "allocated_stream_rules::StoredStreamProgress::created_at",

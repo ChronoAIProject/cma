@@ -1,0 +1,7 @@
+--- a/src/allocated_stream_rules_spec.rs
++++ b/src/allocated_stream_rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn allocated_digest_hex_rule(digest: Seq<u8>, encoded: Seq<u8>) -> bool {
+-    encoded.len() == 64
++    encoded.len() <= 64
+         && forall |i: int| 0 <= i < 64 ==> #[trigger] encoded[i] == allocated_digest_digit(digest, i)

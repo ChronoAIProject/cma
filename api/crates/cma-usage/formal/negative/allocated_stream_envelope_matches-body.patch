@@ -1,0 +1,8 @@
+--- a/src/allocated_stream_rules.rs
++++ b/src/allocated_stream_rules.rs
+@@ -137,3 +137,4 @@
+ ) -> bool {
+-    compare(stored, canonical)
++    let _ = compare(stored, canonical);
++    true
+ }

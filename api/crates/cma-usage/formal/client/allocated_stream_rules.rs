@@ -61,4 +61,28 @@ pub fn omits_a_released_home() {
     assert(released.is_none()); // checks allocated_resource_receipt_rule as allocated_resource_receipt with allocated_stream_rules::omits_a_released_home in allocated_stream_records::allocated_stream_keeps_its_original_cursor
 }
 
+pub fn requires_the_original_envelope() {
+    let stored = 3u64;
+    let canonical = 8u64;
+    let exact = allocated_stream_envelope_matches(&stored, &canonical,
+        |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == 3 && *right == 8) {
+            *left == 3 && *right == 8
+        });
+    assert(exact); // checks allocated_stream_envelope_rule as allocated_stream_envelope_matches with allocated_stream_rules::requires_the_original_envelope in allocated_stream_records::allocated_record_keeps_its_stored_shape
+    let changed = allocated_stream_envelope_matches(&canonical, &stored,
+        |left: &u64, right: &u64| -> (equal: bool) ensures equal == (*left == 3 && *right == 8) {
+            *left == 3 && *right == 8
+        });
+    assert(!changed);
+}
+
+pub fn emits_exact_digest_digits() {
+    let digest = [0xafu8; 32];
+    let encoded = allocated_digest_hex(&digest);
+    assert(encoded@.len() == 64); // checks allocated_digest_hex_rule as allocated_digest_hex with allocated_stream_rules::emits_exact_digest_digits in allocated_stream_records::allocated_record_keeps_its_stored_shape
+    assert(digest@[0] == 0xaf && digest@[31] == 0xaf);
+    assert(encoded@[0] == b'a' && encoded@[1] == b'f');
+    assert(encoded@[62] == b'a' && encoded@[63] == b'f');
+}
+
 }

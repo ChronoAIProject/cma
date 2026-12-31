@@ -1,4 +1,5 @@
 use crate::completeness_contract::digest;
+use crate::measured_record_rules::hex_nibble;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -123,6 +124,38 @@ pub fn allocated_record_payload<T>(version: Option<i64>, record: Option<T>) -> O
     } else {
         None
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal =>
+    requires compare.requires((stored, canonical)),
+    ensures allocated_stream_envelope_rule(stored, canonical, compare, equal),
+))]
+pub fn allocated_stream_envelope_matches<'a, T, F: FnOnce(&'a T, &'a T) -> bool>(
+    stored: &'a T,
+    canonical: &'a T,
+    compare: F,
+) -> bool {
+    compare(stored, canonical)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(encoded => ensures
+    allocated_digest_hex_rule(digest_bytes@, encoded@),
+))]
+pub fn allocated_digest_hex(digest_bytes: &[u8; 32]) -> Vec<u8> {
+    let mut encoded = Vec::with_capacity(64);
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= 64, encoded@.len() == index,
+            forall |i: int| 0 <= i < index ==> #[trigger] encoded@[i] == allocated_digest_digit(digest_bytes@, i),
+        decreases 64 - index,
+    ))]
+    while index < 64 {
+        let value = digest_bytes[index / 2];
+        let nibble = if index % 2 == 0 { value / 16 } else { value % 16 };
+        encoded.push(hex_nibble(nibble));
+        index += 1;
+    }
+    encoded
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures

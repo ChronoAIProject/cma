@@ -3,8 +3,8 @@
 use cma_usage::{
     allocated_stream_records::{decode, encode, hash, ResourceSnapshot, Stream},
     allocated_stream_rules::{
-        allocated_resource_receipt, allocated_stream_continuity, allocated_stream_initial_position,
-        AllocatedStreamAppend, AllocatedStreamEnd,
+        allocated_digest_hex, allocated_resource_receipt, allocated_stream_continuity,
+        allocated_stream_initial_position, AllocatedStreamAppend, AllocatedStreamEnd,
     },
 };
 use mongodb::bson::doc;
@@ -45,6 +45,9 @@ fn allocated_record_keeps_its_stored_shape() {
     );
     assert_eq!(Stream::read(&document).unwrap(), stream);
     assert_eq!(decode::<Stream>(&document).unwrap(), stream);
+    document.insert("extra", "unexpected");
+    assert!(Stream::read(&document).is_err());
+    document.remove("extra");
     document.insert("owner", "unrelated owner");
     assert!(Stream::read(&document).is_err());
     assert_eq!(decode::<Stream>(&document).unwrap(), stream);
@@ -53,6 +56,13 @@ fn allocated_record_keeps_its_stored_shape() {
     assert_eq!(
         hash(b"allocated"),
         "1584570866884bb892dbf8bc693d7fbe28203b2ce90ab34642f92ba906781ac2"
+    );
+    let mut digest = [0; 32];
+    digest[0] = 0x0f;
+    digest[31] = 0xa0;
+    assert_eq!(
+        allocated_digest_hex(&digest).as_slice(),
+        b"0f000000000000000000000000000000000000000000000000000000000000a0"
     );
 }
 
