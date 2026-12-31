@@ -232,7 +232,7 @@ pub(crate) async fn always_on(
         .await
     {
         Ok(sandbox) => sandbox,
-        Err(error) => return Err(CollectionProblem::from(error)),
+        Err(error) => return Err(CollectionProblem::operator(error)),
     };
     Ok(Json(SandboxView::from(&sandbox)))
 }
@@ -297,7 +297,7 @@ pub(crate) async fn overview(
 ) -> Result<Json<SandboxOverviewView>, CollectionProblem> {
     let counts = match state.sandboxes.sandbox_overview(&caller).await {
         Ok(counts) => counts,
-        Err(error) => return Err(CollectionProblem::from(error)),
+        Err(error) => return Err(CollectionProblem::operator(error)),
     };
     Ok(Json(SandboxOverviewView {
         observed_at: layer2_core::now_rfc3339(),

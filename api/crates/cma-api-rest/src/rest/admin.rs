@@ -309,10 +309,17 @@ fn operator_failure(error: OperatorError) -> OperatorFailure {
     }
 }
 
+impl CollectionProblem {
+    // formal: core — Apply the checked operator-to-collection refusal. | admin_permission_rules::collection_operator
+    fn operator(error: OperatorError) -> Self {
+        Self::from_rule(collection_operator(operator_failure(error)))
+    }
+}
+
 impl From<OperatorError> for CollectionProblem {
     // formal: core — Apply the checked operator-to-collection refusal. | admin_permission_rules::collection_operator
     fn from(error: OperatorError) -> Self {
-        Self::from_rule(collection_operator(operator_failure(error)))
+        Self::operator(error)
     }
 }
 
