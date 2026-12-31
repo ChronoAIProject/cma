@@ -1,3 +1,4 @@
+use super::failure::build_operation_failure;
 use super::{AgentOperationDelivery, AgentOperationFailure};
 use crate::SandboxModelError;
 use crate::agent_operation_delivery::{OperationDeliveryAction, permits_operation_delivery};
@@ -51,5 +52,26 @@ pub fn record_operation_terminal_delivery(
     *state = next;
     *failed_at = Some(observed_failure.occurred_at.clone());
     *failure = Some(observed_failure);
+    Ok(())
+}
+
+/// Publish the exact pre-write failure after the retired-link eligibility check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retired_prompt_failure_publication_rule(
+    *old(failure), *final(state), *final(failed_at), *final(failure), at, result,
+)))]
+pub fn record_retired_prompt_failure(
+    state: &mut AgentOperationDelivery,
+    failed_at: &mut Option<String>,
+    failure: &mut Option<AgentOperationFailure>,
+    at: String,
+) -> Result<(), SandboxModelError> {
+    *state = AgentOperationDelivery::PreWriteFailed;
+    *failed_at = Some(at.clone());
+    let recorded = build_operation_failure(
+        "input_not_written".to_owned(),
+        "the retired conversation link refused this prompt before writing it".to_owned(),
+        at,
+    )?;
+    *failure = Some(recorded);
     Ok(())
 }

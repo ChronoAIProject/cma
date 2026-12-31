@@ -1,3 +1,5 @@
+use super::failure::operation_failure_fields;
+
 verus! {
 
 pub open spec fn operation_terminal_delivery_rule(
@@ -19,6 +21,33 @@ pub open spec fn operation_terminal_delivery_rule(
     } else {
         &&& new == old
         &&& result == Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.operation.state" })
+    }
+}
+
+pub open spec fn retired_prompt_failure_publication_rule(
+    old_failure: Option<AgentOperationFailure>,
+    state: AgentOperationDelivery,
+    failed_at: Option<String>,
+    failure: Option<AgentOperationFailure>,
+    at: String,
+    result: Result<(), SandboxModelError>,
+) -> bool {
+    let code = "input_not_written"@;
+    let detail = "the retired conversation link refused this prompt before writing it"@;
+    &&& state is PreWriteFailed
+    &&& failed_at is Some && failed_at->0@ == at@
+    &&& if operation_failure_fields(code, detail, at@) {
+        &&& result == Ok::<(), SandboxModelError>(())
+        &&& failure is Some
+        &&& failure->0.code@ == code
+        &&& failure->0.detail@ == detail
+        &&& failure->0.occurred_at@ == at@
+    } else {
+        &&& failure == old_failure
+        &&& match result {
+            Err(SandboxModelError::InvalidValue { field }) => field@ == "agent.operation.failure"@,
+            _ => false,
+        }
     }
 }
 

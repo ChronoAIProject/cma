@@ -2406,6 +2406,7 @@ items = [
     "agent_operation::failure",
     "agent_operation::terminal_delivery",
     "agent_operation::terminal_delivery::record_operation_terminal_delivery",
+    "agent_operation::terminal_delivery::record_retired_prompt_failure",
     "agent_operation::terminal_delivery::OperationTerminalDisposition",
     "agent_operation::terminal_delivery::OperationTerminalDisposition::PreWriteFailed",
     "agent_operation::terminal_delivery::OperationTerminalDisposition::RecoveryRequired",
