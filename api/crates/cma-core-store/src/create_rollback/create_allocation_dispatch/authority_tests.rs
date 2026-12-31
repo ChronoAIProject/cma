@@ -3,36 +3,7 @@ use layer2_core::SandboxId;
 
 #[tokio::test]
 async fn live_and_returning_post_bson_diverge_after_takeover() {
-    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
-        .await
-        .unwrap();
-    let mut journal = MongoAllocationDispatch {
-        sandboxes: client
-            .database("cold_create_fixture")
-            .collection("sandboxes"),
-        context: OperationContext {
-            sandbox_id: SandboxId("sbx-journal".into()),
-            resource: OperationResource::Sandbox,
-            lease: bson::deserialize_from_document(doc! {
-                "op_id": "create-journal",
-                "op_kind": "provision_sandbox",
-                "op_fence": 6_i64,
-                "owner_member": "member-a",
-                "lease_until_ms": 100_i64,
-                "deadline_at_ms": 200_i64,
-                "phase": "executing",
-            })
-            .unwrap(),
-            owner_epoch: 2,
-            runtime_generation: 7,
-            attempt: 3,
-            quiescence_target: QuiescenceTarget::Allocation {
-                allocation_id: "sbx-sbx-journal".into(),
-                claim: None,
-                controller: None,
-            },
-        },
-    };
+    let mut journal = fixture_journal().await;
 
     let marker = doc! {
         "op_id": "create-journal", "origin_fence": 6_i64,
@@ -129,5 +100,143 @@ async fn live_and_returning_post_bson_diverge_after_takeover() {
             Err(AdapterError::Rejected(ref message))
                 if message == "Create provider dispatch has no matching durable authority"
         ));
+    }
+}
+
+#[test]
+fn post_read_runtime_guard_preserves_absent_and_exact_shapes() {
+    let mut authority = doc! { "$and": [ { "_id": "sbx-journal" } ] };
+    render_runtime_filter(&mut authority, &provider_post_read(false, None));
+    assert!(authority.get("$expr").is_none());
+
+    render_runtime_filter(&mut authority, &provider_post_read(true, Some(None)));
+    assert_eq!(
+        authority.get_document("$expr").unwrap(),
+        &doc! { "$eq": [ { "$ifNull": ["$record.runtime.runtime_id", null] }, {"$literal": null} ] }
+    );
+
+    render_runtime_filter(
+        &mut authority,
+        &provider_post_read(true, Some(Some("runtime-a"))),
+    );
+    assert_eq!(
+        authority.get_document("$expr").unwrap(),
+        &doc! { "$eq": [ { "$ifNull": ["$record.runtime.runtime_id", null] }, {"$literal": "runtime-a"} ] }
+    );
+    assert_eq!(authority.get_array("$and").unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn post_read_decodes_only_the_original_resource_and_evidence() {
+    let journal = fixture_journal().await;
+    let read = provider_post_read(true, None);
+    assert!(journal.read_record(&read, None).unwrap().is_none());
+    for row in [
+        doc! {},
+        doc! { "op_create_provider_posts": { "sandbox": {} } },
+    ] {
+        assert!(journal.read_record(&read, Some(&row)).unwrap().is_none());
+    }
+    for row in [
+        doc! { "op_create_provider_posts": null },
+        doc! { "op_create_provider_posts": { "claim": 1 } },
+        doc! { "op_create_provider_posts": { "claim": { "refused": false } } },
+    ] {
+        assert_eq!(
+            journal
+                .read_record(&read, Some(&row))
+                .err()
+                .unwrap()
+                .to_string(),
+            invalid().to_string(),
+        );
+    }
+
+    let post = doc! {
+        "allocation": {
+            "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+            "operation_id": "create-journal", "originating_fence": 6_i64, "runtime_generation": 7_i64,
+        },
+        "scope": "a".repeat(64), "namespace": "fixture", "resource": "claim", "name": "claim-a",
+        "request_digest": "digest-original",
+    };
+    let object = doc! { "uid": "claim-uid", "resource_version": "3" };
+    let row = doc! {
+        "op_create_provider_posts": { "claim": { "post": post.clone(), "object": object.clone() } },
+    };
+    let held = journal.read_record(&read, Some(&row)).unwrap().unwrap();
+    assert_eq!(held.post.request_digest, "digest-original");
+    assert_eq!(held.object.unwrap().uid, "claim-uid");
+
+    let replay: AllocationPost = bson::deserialize_from_document(post.clone()).unwrap();
+    let observed = journal.read_record(&read, Some(&row)).unwrap();
+    assert!(match_recorded_post(&replay, observed).unwrap().is_some());
+    let observed = journal.read_record(&read, Some(&row)).unwrap();
+    let wrong = AllocationPost {
+        request_digest: "foreign-post".into(),
+        ..replay
+    };
+    assert_eq!(
+        match_recorded_post(&wrong, observed)
+            .err()
+            .unwrap()
+            .to_string(),
+        invalid().to_string()
+    );
+
+    let conflicting = doc! {
+        "op_create_provider_posts": { "claim": { "post": post.clone(), "object": object, "refused": true } },
+    };
+    assert_eq!(
+        journal
+            .read_record(&read, Some(&conflicting))
+            .err()
+            .unwrap()
+            .to_string(),
+        invalid().to_string()
+    );
+    let mut wrong_resource = post;
+    wrong_resource.insert("resource", "sandbox");
+    let row = doc! { "op_create_provider_posts": { "claim": { "post": wrong_resource } } };
+    assert_eq!(
+        journal
+            .read_record(&read, Some(&row))
+            .err()
+            .unwrap()
+            .to_string(),
+        invalid().to_string()
+    );
+}
+
+async fn fixture_journal() -> MongoAllocationDispatch {
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    MongoAllocationDispatch {
+        sandboxes: client
+            .database("cold_create_fixture")
+            .collection("sandboxes"),
+        context: OperationContext {
+            sandbox_id: SandboxId("sbx-journal".into()),
+            resource: OperationResource::Sandbox,
+            lease: bson::deserialize_from_document(doc! {
+                "op_id": "create-journal",
+                "op_kind": "provision_sandbox",
+                "op_fence": 6_i64,
+                "owner_member": "member-a",
+                "lease_until_ms": 100_i64,
+                "deadline_at_ms": 200_i64,
+                "phase": "executing",
+            })
+            .unwrap(),
+            owner_epoch: 2,
+            runtime_generation: 7,
+            attempt: 3,
+            quiescence_target: QuiescenceTarget::Allocation {
+                allocation_id: "sbx-sbx-journal".into(),
+                claim: None,
+                controller: None,
+            },
+        },
     }
 }

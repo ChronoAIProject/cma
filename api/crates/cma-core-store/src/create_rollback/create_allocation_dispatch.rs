@@ -27,9 +27,11 @@ pub mod rules;
 mod authority_tests;
 
 use rules::{
-    allocation_marker_forms, cold_dispatch_identity, journaled_marker, provider_live_authority,
-    provider_receipt_authority, AllocationMarker, ColdAllocationTarget, ColdDispatch,
-    ColdDispatchContext, ColdDispatchRefusal, ReceiptEquality,
+    allocation_marker_forms, cold_dispatch_identity, journaled_marker,
+    provider_journal_record_matches, provider_journal_slot, provider_live_authority,
+    provider_post_identity_matches, provider_post_read, provider_receipt_authority,
+    AllocationIdentity, AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext,
+    ColdDispatchRefusal, JournalSlot, ProviderPostIdentity, ProviderPostRead, ReceiptEquality,
 };
 
 struct MongoAllocationDispatch {
@@ -102,48 +104,55 @@ impl MongoAllocationDispatch {
         })
     }
 
-    // formal: open — Read the exact resource and reject mismatched allocation or conflicting refusal and object evidence.
+    // formal: blocked — Read the selected resource on the numbered lease and check its decoded record. | MongoDB and Serde | provider_post_read fixes the linearizable read inputs and read_record applies the proved slot and identity rules.
     async fn read_resource(
         &self,
         kind: AllocationResource,
         expected_runtime: Option<&Option<layer3_adapter::RuntimeHandle>>,
     ) -> Result<Option<RecordedPost>> {
-        let field = field(kind);
+        let read = provider_post_read(
+            matches!(kind, AllocationResource::Claim),
+            expected_runtime.map(|runtime| runtime.as_ref().map(|handle| handle.as_str())),
+        );
         let mut authority = self.authority()?;
-        if let Some(expected_runtime) = expected_runtime {
-            authority.insert(
-                "$expr",
-                doc! {"$eq": [
-                    {"$ifNull": ["$record.runtime.runtime_id", null]},
-                    {"$literal": expected_runtime.as_ref().map(|runtime| runtime.as_str())},
-                ]},
-            );
-        }
-        let Some(row) = self
+        render_runtime_filter(&mut authority, &read);
+        let row = self
             .sandboxes
             .find_one(authority)
-            .projection(doc! {field: 1})
+            .projection(doc! {read.projection: read.include_field})
             .read_concern(ReadConcern::linearizable())
-            .max_time(Duration::from_secs(2))
+            .max_time(Duration::from_secs(read.max_seconds))
             .await
-            .map_err(unavailable)?
-        else {
+            .map_err(unavailable)?;
+        self.read_record(&read, row.as_ref())
+    }
+
+    // formal: core — Decode the selected POST and return the original record only under its exact identity. | BSON and Serde | provider_journal_slot distinguishes absent slots from malformed evidence, and provider_journal_record_matches checks the typed record.
+    fn read_record(
+        &self,
+        read: &ProviderPostRead<'_>,
+        row: Option<&Document>,
+    ) -> Result<Option<RecordedPost>> {
+        let Some(row) = row else {
             return Ok(None);
         };
-        let Some(posts) = row.get("op_create_provider_posts") else {
+        let Some(posts) = decode_journal_slot(row.get(read.post_root))? else {
             return Ok(None);
         };
-        let posts = posts.as_document().ok_or_else(invalid)?;
-        let Some(record) = posts.get(resource(kind)) else {
+        let Some(record) = decode_journal_slot(posts.get(read.entry))? else {
             return Ok(None);
         };
-        let record = record.as_document().ok_or_else(invalid)?;
         let record: RecordedPost =
             bson::deserialize_from_document(record.clone()).map_err(|_| invalid())?;
-        if record.post.allocation != create_identity(&self.context)?
-            || record.post.resource != kind
-            || (record.refused && record.object.is_some())
-        {
+        let expected = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
+        if !provider_journal_record_matches(
+            &dispatch_identity(&expected),
+            &allocation_identity(&record.post.allocation),
+            read.claim,
+            matches!(record.post.resource, AllocationResource::Claim),
+            record.refused,
+            record.object.as_ref(),
+        ) {
             return Err(invalid());
         }
         Ok(Some(record))
@@ -157,13 +166,10 @@ impl MongoAllocationDispatch {
         post.scope.validate().map_err(Into::into)
     }
 
-    // formal: open — Reject an existing record if it belongs to a different POST.
+    // formal: blocked — Return the original read result only for the exact requested POST. | MongoDB driver and BSON record | provider_post_identity_matches checks every retained request field after read_resource.
     async fn read(&self, post: &AllocationPost) -> Result<Option<RecordedPost>> {
         let recorded = self.read_resource(post.resource, None).await?;
-        if recorded.as_ref().is_some_and(|record| record.post != *post) {
-            return Err(invalid());
-        }
-        Ok(recorded)
+        match_recorded_post(post, recorded)
     }
 }
 
@@ -376,6 +382,75 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
             .await
             .map_err(unavailable)?;
         Ok(result.matched_count == 1)
+    }
+}
+
+// formal: core — Forward the original decoded result after comparing the complete POST. | Adapter record | provider_post_identity_matches accepts absence and otherwise compares all request fields.
+fn match_recorded_post(
+    post: &AllocationPost,
+    recorded: Option<RecordedPost>,
+) -> Result<Option<RecordedPost>> {
+    let observed = recorded.as_ref().map(|record| post_identity(&record.post));
+    if !provider_post_identity_matches(&post_identity(post), observed) {
+        return Err(invalid());
+    }
+    Ok(recorded)
+}
+
+// formal: blocked — Encode the optional runtime guard from the original read plan. | BSON Document | provider_post_read retains the three runtime filter cases and exact runtime path.
+fn render_runtime_filter(authority: &mut Document, read: &ProviderPostRead<'_>) {
+    if let Some(guard) = &read.runtime {
+        authority.insert(
+            "$expr",
+            doc! {"$eq": [
+                {"$ifNull": [guard.path, null]},
+                {"$literal": guard.expected},
+            ]},
+        );
+    }
+}
+
+// formal: core — Distinguish missing, malformed and present journal BSON. | BSON value | provider_journal_slot selects absence, refusal or the original document.
+fn decode_journal_slot(value: Option<&bson::Bson>) -> Result<Option<&Document>> {
+    let slot = match value {
+        None => JournalSlot::Missing,
+        Some(bson::Bson::Document(document)) => JournalSlot::Document(document),
+        Some(_) => JournalSlot::NonDocument,
+    };
+    provider_journal_slot(slot).map_err(|_| invalid())
+}
+
+// formal: no decision — Borrow the five fields of the admitted allocation.
+fn dispatch_identity<'a>(dispatch: &ColdDispatch<'a>) -> AllocationIdentity<'a> {
+    AllocationIdentity {
+        sandbox_id: dispatch.sandbox_id,
+        allocation_id: dispatch.allocation_id,
+        operation_id: dispatch.operation_id,
+        originating_fence: dispatch.originating_fence,
+        runtime_generation: dispatch.runtime_generation,
+    }
+}
+
+// formal: no decision — Borrow the five fields of the stored allocation.
+fn allocation_identity(allocation: &CreateAllocation) -> AllocationIdentity<'_> {
+    AllocationIdentity {
+        sandbox_id: &allocation.sandbox_id,
+        allocation_id: &allocation.allocation_id,
+        operation_id: &allocation.operation_id,
+        originating_fence: allocation.originating_fence,
+        runtime_generation: allocation.runtime_generation,
+    }
+}
+
+// formal: no decision — Borrow the entire immutable POST and project its resource tag.
+fn post_identity(post: &AllocationPost) -> ProviderPostIdentity<'_> {
+    ProviderPostIdentity {
+        allocation: allocation_identity(&post.allocation),
+        scope: post.scope.as_str(),
+        namespace: &post.namespace,
+        is_claim: matches!(post.resource, AllocationResource::Claim),
+        name: &post.name,
+        request_digest: &post.request_digest,
     }
 }
 

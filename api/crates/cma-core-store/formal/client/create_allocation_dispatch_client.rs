@@ -1,7 +1,9 @@
 use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
-    allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
+    allocation_identity_matches, allocation_marker_forms, cold_allocation_name_matches, cold_dispatch_identity,
+    provider_journal_record_matches, provider_journal_slot, provider_post_identity_matches, provider_post_read,
     journaled_marker, provider_live_authority, provider_receipt_authority, ColdAllocationTarget,
-    ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, ReceiptEquality,
+    AllocationIdentity, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, JournalSlot,
+    ProviderPostIdentity, ReceiptEquality,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -120,5 +122,112 @@ verus! {
             && example.sandbox_id@ == "sbx-original"@
             && (example.terms@[2] matches ReceiptEquality::Operation { id, .. } && id@ == "create-a"@);
         assert(exact); // checks provider_receipt_authority_rule with create_allocation_dispatch_client::linked_provider_receipt_authority in create_allocation_dispatch::receipt_authority_keeps_the_original_sandbox_and_operation
+    }
+
+    pub fn linked_allocation_identity_match(expected: &AllocationIdentity<'_>, actual: &AllocationIdentity<'_>) {
+        let agrees = allocation_identity_matches(expected, actual);
+        let original = AllocationIdentity {
+            sandbox_id: "a", allocation_id: "sbx-a", operation_id: "op", originating_fence: 2, runtime_generation: 4,
+        };
+        let replacement = AllocationIdentity {
+            sandbox_id: "a", allocation_id: "sbx-a", operation_id: "op", originating_fence: 2, runtime_generation: 5,
+        };
+        let same = allocation_identity_matches(&original, &original);
+        let different = allocation_identity_matches(&original, &replacement);
+        let ghost exact = same && !different
+            && (agrees ==> expected.operation_id@ == actual.operation_id@
+                && expected.originating_fence == actual.originating_fence
+                && expected.runtime_generation == actual.runtime_generation);
+        assert(exact); // checks allocation_identity_match_rule with create_allocation_dispatch_client::linked_allocation_identity_match in create_allocation_dispatch::provider_journal_record_requires_original_allocation_and_resource
+    }
+
+
+    pub fn linked_provider_post_identity(original: &ProviderPostIdentity<'_>, observed: ProviderPostIdentity<'_>) {
+        let ghost view = observed;
+        let exact = provider_post_identity_matches(original, Some(observed));
+        let absent = provider_post_identity_matches(original, None);
+        let prior = ProviderPostIdentity {
+            allocation: AllocationIdentity { sandbox_id: "b", allocation_id: "sbx-b", operation_id: "op",
+                originating_fence: 6, runtime_generation: 7 },
+            scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "prior",
+        };
+        let changed = ProviderPostIdentity {
+            allocation: AllocationIdentity { sandbox_id: "b", allocation_id: "sbx-b", operation_id: "op",
+                originating_fence: 6, runtime_generation: 7 },
+            scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "changed",
+        };
+        let mismatch = provider_post_identity_matches(&prior, Some(changed));
+        let ghost equals = original.allocation.sandbox_id@ == view.allocation.sandbox_id@
+            && original.allocation.allocation_id@ == view.allocation.allocation_id@
+            && original.allocation.operation_id@ == view.allocation.operation_id@
+            && original.allocation.originating_fence == view.allocation.originating_fence
+            && original.allocation.runtime_generation == view.allocation.runtime_generation
+            && (original.scope@, original.namespace@, original.is_claim, original.name@, original.request_digest@)
+                == (view.scope@, view.namespace@, view.is_claim, view.name@, view.request_digest@);
+        assert(exact == equals && absent && !mismatch); // checks provider_post_identity_rule with create_allocation_dispatch_client::linked_provider_post_identity in create_allocation_dispatch::provider_post_replay_requires_the_whole_request
+    }
+
+    pub fn linked_provider_post_read(runtime: &str, claim: bool, input: Option<Option<&str>>) {
+        let plan = provider_post_read(claim, input);
+        let no_check = provider_post_read(false, None);
+        let runtime_absent = provider_post_read(true, Some(None));
+        let exact_runtime = provider_post_read(true, Some(Some(runtime)));
+        let ghost exact = no_check.entry@ == "sandbox"@ && no_check.projection@ == "op_create_provider_posts.sandbox"@
+            && no_check.runtime is None && no_check.include_field == 1
+            && runtime_absent.entry@ == "claim"@ && runtime_absent.projection@ == "op_create_provider_posts.claim"@
+            && (&runtime_absent.runtime matches Some(guard) && guard.expected is None)
+            && (&exact_runtime.runtime matches Some(guard)
+                && guard.path@ == "$record.runtime.runtime_id"@ && guard.expected == Some(runtime))
+            && plan.claim == claim && plan.post_root@ == "op_create_provider_posts"@
+            && plan.include_field == 1 && plan.max_seconds == 2
+            && match input {
+                None => plan.runtime is None,
+                Some(expected) => &plan.runtime matches Some(guard) && guard.expected == expected,
+            };
+        assert(exact); // checks provider_post_read_rule with create_allocation_dispatch_client::linked_provider_post_read in create_allocation_dispatch::provider_post_read_preserves_the_runtime_guard
+    }
+
+    pub fn linked_provider_journal_slot(slot: JournalSlot<u64>) {
+        let invalid = provider_journal_slot::<u64>(JournalSlot::NonDocument);
+        assert(invalid == Err(())); // checks provider_journal_slot_rule with create_allocation_dispatch_client::linked_provider_journal_slot in create_allocation_dispatch::provider_journal_slot_distinguishes_absent_and_malformed_evidence
+        let absent = provider_journal_slot::<u64>(JournalSlot::Missing);
+        assert(absent == Ok(None));
+        let present = provider_journal_slot(JournalSlot::Document(17u64));
+        assert(present == Ok(Some(17u64)));
+        let ghost original = slot;
+        let actual = provider_journal_slot(slot);
+        proof {
+            match original {
+                JournalSlot::Missing => assert(actual == Ok(None)),
+                JournalSlot::NonDocument => assert(actual == Err(())),
+                JournalSlot::Document(value) => assert(actual == Ok(Some(value))),
+            }
+        }
+    }
+
+    pub fn linked_provider_journal_record(
+        expected: &AllocationIdentity, actual: &AllocationIdentity,
+        requested_claim: bool, stored_claim: bool, refused: bool, object: Option<&u64>,
+    ) {
+        let held = AllocationIdentity {
+            sandbox_id: "sandbox", allocation_id: "sbx-sandbox", operation_id: "create",
+            originating_fence: 4, runtime_generation: 7,
+        };
+        let wrong_resource = provider_journal_record_matches::<u64>(&held, &held, true, false, false, None);
+        assert(!wrong_resource);
+        let uid = 9u64;
+        let competing_outcomes = provider_journal_record_matches(&held, &held, true, true, true, Some(&uid));
+        assert(!competing_outcomes);
+        let original = provider_journal_record_matches(&held, &held, true, true, false, Some(&uid));
+        assert(original); // checks provider_journal_record_rule with create_allocation_dispatch_client::linked_provider_journal_record in create_allocation_dispatch::provider_journal_record_requires_original_allocation_and_resource
+        let accepted = provider_journal_record_matches(expected, actual, requested_claim, stored_claim, refused, object);
+        if accepted {
+            assert(expected.sandbox_id@ == actual.sandbox_id@);
+            assert(expected.allocation_id@ == actual.allocation_id@);
+            assert(expected.operation_id@ == actual.operation_id@);
+            assert(expected.originating_fence == actual.originating_fence);
+            assert(expected.runtime_generation == actual.runtime_generation);
+            assert(requested_claim == stored_claim && !(refused && object.is_some()));
+        }
     }
 }

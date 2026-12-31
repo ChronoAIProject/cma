@@ -80,4 +80,57 @@ verus! {
         &&& (terms[2] matches ReceiptEquality::Operation { path, id }
             && path@ == "$op_lease.op_id"@ && id@ == dispatch.operation_id@)
     }
+
+    pub open spec fn allocation_identity_fields(identity: &AllocationIdentity<'_>)
+        -> (Seq<char>, Seq<char>, Seq<char>, u64, u64)
+    {
+        (identity.sandbox_id@, identity.allocation_id@, identity.operation_id@,
+            identity.originating_fence, identity.runtime_generation)
+    }
+
+    pub open spec fn allocation_identity_match_rule(
+        expected: &AllocationIdentity<'_>, actual: &AllocationIdentity<'_>, matches: bool,
+    ) -> bool {
+        matches <==> allocation_identity_fields(expected) == allocation_identity_fields(actual)
+    }
+
+    pub open spec fn provider_post_identity_rule(
+        original: &ProviderPostIdentity<'_>, observed: Option<ProviderPostIdentity<'_>>, matches: bool,
+    ) -> bool {
+        matches <==> match observed {
+            None => true,
+            Some(post) => allocation_identity_fields(&original.allocation)
+                == allocation_identity_fields(&post.allocation)
+                && (original.scope@, original.namespace@, original.is_claim, original.name@, original.request_digest@)
+                    == (post.scope@, post.namespace@, post.is_claim, post.name@, post.request_digest@),
+        }
+    }
+
+    pub open spec fn provider_post_read_rule(
+        claim: bool, expected_runtime: Option<Option<&str>>, read: &ProviderPostRead<'_>,
+    ) -> bool {
+        &&& read.claim == claim && read.post_root@ == "op_create_provider_posts"@
+        &&& claim ==> (read.entry@, read.projection@) == ("claim"@, "op_create_provider_posts.claim"@)
+        &&& !claim ==> (read.entry@, read.projection@) == ("sandbox"@, "op_create_provider_posts.sandbox"@)
+        &&& read.include_field == 1 && read.max_seconds == 2
+        &&& match expected_runtime {
+            None => read.runtime is None,
+            Some(expected) => read.runtime matches Some(guard)
+                && guard.path@ == "$record.runtime.runtime_id"@ && guard.expected == expected,
+        }
+    }
+
+    pub open spec fn provider_journal_slot_rule<T>(slot: JournalSlot<T>, result: Result<Option<T>, ()>) -> bool {
+        &&& slot is Missing ==> result == Ok(None)
+        &&& slot is NonDocument ==> result == Err(())
+        &&& slot matches JournalSlot::Document(document) ==> result == Ok(Some(document))
+    }
+
+    pub open spec fn provider_journal_record_rule<T>(
+        expected: &AllocationIdentity, actual: &AllocationIdentity,
+        requested_claim: bool, stored_claim: bool, refused: bool, object: Option<&T>, accepted: bool,
+    ) -> bool {
+        accepted <==> allocation_identity_fields(expected) == allocation_identity_fields(actual)
+            && requested_claim == stored_claim && !(refused && object.is_some())
+    }
 }

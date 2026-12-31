@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -132,3 +132,3 @@
+     ) -> bool {
+-        accepted <==> allocation_identity_fields(expected) == allocation_identity_fields(actual)
++        accepted ==> allocation_identity_fields(expected) == allocation_identity_fields(actual)
+             && requested_claim == stored_claim && !(refused && object.is_some())
