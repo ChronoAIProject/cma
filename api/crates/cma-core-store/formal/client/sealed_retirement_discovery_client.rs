@@ -22,4 +22,23 @@ verus! {
         let extra = retirement_page_checkpoint(51, 50);
         assert(!early && last && !extra); // checks retirement_page_checkpoint_rule as sealed-retirement-page-checkpoint with sealed_retirement_discovery_client::continuation_belongs_to_the_last_scanned_row in sealed_retirement_discovery::retirement_scan_uses_the_original_scope_and_boundary
     }
+
+    pub fn only_a_sealed_or_exactly_admitted_retirement_is_due() {
+        proof { reveal_strlit("retiring"); reveal_strlit("active"); reveal_strlit("retire_sandbox"); reveal_strlit("start_sandbox"); reveal_strlit("op"); reveal_strlit("other"); }
+        let query = retirement_query();
+        let ghost admitted = StoredRetirement {
+            status: "retiring"@, lease_kind: "retire_sandbox"@, seal: StoredSeal::Missing,
+            operator_id: Some("op"@), operator_fence: Some(7int), lease_id: Some("op"@), lease_fence: Some(7int),
+        };
+        let ghost sealed = StoredRetirement { seal: StoredSeal::WithReceipt, operator_id: None, operator_fence: None, ..admitted };
+        let ghost open_seal = StoredRetirement { seal: StoredSeal::WithoutReceipt, ..admitted };
+        let ghost active = StoredRetirement { status: "active"@, ..sealed };
+        let ghost started = StoredRetirement { lease_kind: "start_sandbox"@, ..sealed };
+        let ghost other_id = StoredRetirement { operator_id: Some("other"@), ..admitted };
+        let ghost older_fence = StoredRetirement { operator_fence: Some(6int), ..admitted };
+        let ghost no_admission = StoredRetirement { operator_id: None, operator_fence: None, lease_id: None, lease_fence: None, ..admitted };
+        assert("retiring"@.len() != "active"@.len() && "op"@.len() != "other"@.len());
+        assert("retire_sandbox"@[0] == 'r' && "start_sandbox"@[0] == 's');
+        assert(retirement_selected(query, admitted) && retirement_selected(query, sealed) && query.unsealed_type@ == "missing"@ && !retirement_selected(query, open_seal) && !retirement_selected(query, active) && !retirement_selected(query, started) && !retirement_selected(query, other_id) && !retirement_selected(query, older_fence) && !retirement_selected(query, no_admission)); // checks retirement_query_rule as sealed-retirement-query with sealed_retirement_discovery_client::only_a_sealed_or_exactly_admitted_retirement_is_due in sealed_retirement_discovery::due_query_and_projection_keep_the_original_documents
+    }
 }

@@ -48,3 +48,55 @@ pub fn retirement_page_key(after: Option<&str>) -> RetirementPageKey<'_> {
 pub fn retirement_page_checkpoint(scanned: u16, limit: u16) -> bool {
     scanned == limit
 }
+
+/// One condition of the query on a stored Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetirementTerm {
+    Status(&'static str),
+    LeaseKind(&'static str),
+    SealHasReceipt,
+    SealMissing,
+    OperatorIdIsText,
+    OperatorFenceIsInteger,
+    OperatorIdIsLeaseId,
+    OperatorFenceIsLeaseFence,
+}
+
+/// A due Sandbox meets `status` and `lease_kind` and either `sealed` or every term of `operator`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementQuery {
+    pub status: RetirementTerm,
+    pub lease_kind: RetirementTerm,
+    pub sealed: RetirementTerm,
+    pub operator: [RetirementTerm; 5],
+    /// The BSON type name of a seal that the operator still has to write.
+    pub unsealed_type: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(query => ensures retirement_query_rule(query)))]
+pub fn retirement_query() -> RetirementQuery {
+    let query = RetirementQuery {
+        status: RetirementTerm::Status("retiring"),
+        lease_kind: RetirementTerm::LeaseKind("retire_sandbox"),
+        sealed: RetirementTerm::SealHasReceipt,
+        operator: [
+            RetirementTerm::SealMissing,
+            RetirementTerm::OperatorIdIsText,
+            RetirementTerm::OperatorFenceIsInteger,
+            RetirementTerm::OperatorIdIsLeaseId,
+            RetirementTerm::OperatorFenceIsLeaseFence,
+        ],
+        unsealed_type: "missing",
+    };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        // The query asks for each of its five terms, whatever they are.
+        assert forall |row: StoredRetirement, i: int| 0 <= i < 5 && #[trigger] retirement_selected(query, row)
+            && !retirement_term_holds(query.sealed, row) implies retirement_term_holds(#[trigger] query.operator@[i], row) by {}
+        let ghost terms = query.operator@;
+        assert(terms.len() == 5 && terms[0] == query.operator@[0] && terms[1] == query.operator@[1] && terms[2] == query.operator@[2]
+            && terms[3] == query.operator@[3] && terms[4] == query.operator@[4]);
+    }
+    query
+}

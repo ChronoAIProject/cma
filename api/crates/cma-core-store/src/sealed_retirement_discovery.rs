@@ -9,8 +9,8 @@ use mongodb::{
 
 pub mod rules;
 use rules::{
-    retirement_page_checkpoint, retirement_page_key, retirement_page_mode, RetirementPageKey,
-    RetirementPageMode,
+    retirement_page_checkpoint, retirement_page_key, retirement_page_mode, retirement_query,
+    RetirementPageKey, RetirementPageMode, RetirementTerm,
 };
 
 #[derive(serde::Deserialize)]
@@ -29,7 +29,67 @@ pub struct RetirementPage {
     pub next: Option<ScopedCursor<SandboxId>>,
 }
 
-// formal: core — Discover sealed or exactly bound operator retirements. | BSON query and MongoDB cursor | Pass the original literal Mongo predicate to the shared scoped retirement read. | sealed_retirement_discovery::rules::retirement_page_mode
+// formal: no decision — Write the terms in the words of MongoDB. The two comparisons with the lease share one `$expr`.
+fn add_retirement_terms(filter: &mut Document, terms: &[RetirementTerm]) {
+    let mut same = Vec::new();
+    let lease = |field: &str| {
+        doc! { "$eq": [
+            format!("$operator_retirement_admission.{field}"),
+            format!("$op_lease.{field}"),
+        ] }
+    };
+    for term in terms {
+        match term {
+            RetirementTerm::Status(name) => filter.insert("status", *name),
+            RetirementTerm::LeaseKind(name) => filter.insert("op_lease.op_kind", *name),
+            RetirementTerm::SealHasReceipt => {
+                filter.insert("retirement_seal.receipt", doc! { "$type": "object" })
+            }
+            RetirementTerm::SealMissing => {
+                filter.insert("retirement_seal", doc! { "$exists": false })
+            }
+            RetirementTerm::OperatorIdIsText => filter.insert(
+                "operator_retirement_admission.op_id",
+                doc! { "$type": "string" },
+            ),
+            RetirementTerm::OperatorFenceIsInteger => filter.insert(
+                "operator_retirement_admission.op_fence",
+                doc! { "$type": ["int", "long"] },
+            ),
+            RetirementTerm::OperatorIdIsLeaseId => {
+                same.push(lease("op_id"));
+                None
+            }
+            RetirementTerm::OperatorFenceIsLeaseFence => {
+                same.push(lease("op_fence"));
+                None
+            }
+        };
+    }
+    if !same.is_empty() {
+        filter.insert("$expr", doc! { "$and": same });
+    }
+}
+
+// formal: core — Select a retiring Sandbox by its seal or by the exact admission of the operator. | BSON query | Write the proved terms in their original order. | sealed_retirement_discovery::rules::retirement_query
+pub fn due_retirement_filter() -> Document {
+    let query = retirement_query();
+    let (mut filter, mut sealed, mut operator) = (doc! {}, doc! {}, doc! {});
+    add_retirement_terms(&mut filter, &[query.status]);
+    add_retirement_terms(&mut sealed, &[query.sealed]);
+    add_retirement_terms(&mut operator, &query.operator);
+    filter.insert("$or", [sealed, operator]);
+    filter
+}
+
+// formal: core — Read the four fields of a candidate and whether its seal is still missing. | BSON projection | Compare the BSON type of the seal with the proved name. | sealed_retirement_discovery::rules::retirement_query
+pub fn retirement_projection() -> Document {
+    doc! { "_id": 1, "owner": 1, "shard_id": 1, "op_lease": 1,
+        "needs_operator_seal": { "$eq": [{ "$type": "$retirement_seal" }, retirement_query().unsealed_type] },
+    }
+}
+
+// formal: core — Discover sealed or exactly bound operator retirements. | BSON query and MongoDB cursor | Pass the proved query to the shared scoped retirement read. Also decided by sealed_retirement_discovery::rules::retirement_query. | sealed_retirement_discovery::rules::retirement_page_mode
 pub async fn due_sealed_retirements(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,
@@ -38,34 +98,19 @@ pub async fn due_sealed_retirements(
     exclude_quarantined: fn(Document) -> Document,
     log_held_document: fn(&str, Option<&Bson>),
 ) -> Result<RetirementPage, SandboxStoreError> {
-    let filter = doc! {
-        "status": "retiring",
-        "$or": [
-            { "retirement_seal.receipt": { "$type": "object" } },
-            {
-                "retirement_seal": { "$exists": false },
-                "operator_retirement_admission.op_id": { "$type": "string" },
-                "operator_retirement_admission.op_fence": { "$type": ["int", "long"] },
-                "$expr": { "$and": [
-                    { "$eq": ["$operator_retirement_admission.op_id", "$op_lease.op_id"] },
-                    { "$eq": ["$operator_retirement_admission.op_fence", "$op_lease.op_fence"] },
-                ] },
-            },
-        ],
-    };
     retirement_page(
         rows,
         scope,
         after,
         limit,
-        filter,
+        due_retirement_filter(),
         exclude_quarantined,
         log_held_document,
     )
     .await
 }
 
-// formal: core — Page the current placement and advance after the last scanned row. | MongoDB cursor and BSON decoding | Keep placement validation, query order and scanned position across malformed retirement leases. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_cursor, sealed_retirement_discovery::rules::retirement_page_key, sealed_retirement_discovery::rules::retirement_page_checkpoint. | sealed_retirement_discovery::rules::retirement_page_mode
+// formal: core — Page the current placement and advance after the last scanned row. | MongoDB cursor and BSON decoding | Keep placement validation, query order and scanned position across malformed retirement leases. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_cursor, sealed_retirement_discovery::rules::retirement_page_key, sealed_retirement_discovery::rules::retirement_page_checkpoint, sealed_retirement_discovery::rules::retirement_query. | sealed_retirement_discovery::rules::retirement_page_mode
 pub async fn retirement_page(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,
@@ -94,14 +139,12 @@ pub async fn retirement_page(
     filter.extend(doc! {
         "_id": id_filter,
         "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
-        "op_lease.op_kind": "retire_sandbox",
     });
+    add_retirement_terms(&mut filter, &[retirement_query().lease_kind]);
     let mut cursor = rows
         .clone_with_type::<SealedRetirement>()
         .find(exclude_quarantined(filter))
-        .projection(doc! { "_id": 1, "owner": 1, "shard_id": 1, "op_lease": 1,
-            "needs_operator_seal": { "$eq": [{ "$type": "$retirement_seal" }, "missing"] },
-        })
+        .projection(retirement_projection())
         .sort(doc! { "_id": 1 })
         .limit(i64::from(limit))
         .await

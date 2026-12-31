@@ -1,7 +1,39 @@
-use cma_core_store::sealed_retirement_discovery::rules::{
-    retirement_page_checkpoint, retirement_page_key, retirement_page_mode, RetirementPageKey,
-    RetirementPageMode,
+use cma_core_store::sealed_retirement_discovery::{
+    due_retirement_filter, retirement_projection,
+    rules::{
+        retirement_page_checkpoint, retirement_page_key, retirement_page_mode, RetirementPageKey,
+        RetirementPageMode,
+    },
 };
+use mongodb::bson::doc;
+
+#[test]
+fn due_query_and_projection_keep_the_original_documents() {
+    assert_eq!(
+        due_retirement_filter(),
+        doc! {
+            "status": "retiring",
+            "$or": [
+                { "retirement_seal.receipt": { "$type": "object" } },
+                {
+                    "retirement_seal": { "$exists": false },
+                    "operator_retirement_admission.op_id": { "$type": "string" },
+                    "operator_retirement_admission.op_fence": { "$type": ["int", "long"] },
+                    "$expr": { "$and": [
+                        { "$eq": ["$operator_retirement_admission.op_id", "$op_lease.op_id"] },
+                        { "$eq": ["$operator_retirement_admission.op_fence", "$op_lease.op_fence"] },
+                    ] },
+                },
+            ],
+        }
+    );
+    assert_eq!(
+        retirement_projection(),
+        doc! { "_id": 1, "owner": 1, "shard_id": 1, "op_lease": 1,
+            "needs_operator_seal": { "$eq": [{ "$type": "$retirement_seal" }, "missing"] },
+        }
+    );
+}
 
 #[test]
 fn retirement_scan_uses_the_original_scope_and_boundary() {

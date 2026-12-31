@@ -21,4 +21,60 @@ pub open spec fn retirement_page_checkpoint_rule(scanned: u16, limit: u16, resul
     result <==> (limit as int - scanned as int == 0)
 }
 
+/// `retirement_seal` as it is stored. The type name is the one that MongoDB reports.
+pub enum StoredSeal {
+    Missing,
+    WithoutReceipt,
+    WithReceipt,
+}
+
+/// The facts of one stored row that the query reads. An operator ID that is not text and an
+/// operator fence that is not an integer are `None`.
+pub ghost struct StoredRetirement {
+    pub status: Seq<char>,
+    pub lease_kind: Seq<char>,
+    pub seal: StoredSeal,
+    pub operator_id: Option<Seq<char>>,
+    pub operator_fence: Option<int>,
+    pub lease_id: Option<Seq<char>>,
+    pub lease_fence: Option<int>,
+}
+
+pub open spec fn retirement_term_holds(term: RetirementTerm, row: StoredRetirement) -> bool {
+    match term {
+        RetirementTerm::Status(name) => row.status == name@,
+        RetirementTerm::LeaseKind(name) => row.lease_kind == name@,
+        RetirementTerm::SealHasReceipt => row.seal is WithReceipt,
+        RetirementTerm::SealMissing => row.seal is Missing,
+        RetirementTerm::OperatorIdIsText => row.operator_id is Some,
+        RetirementTerm::OperatorFenceIsInteger => row.operator_fence is Some,
+        RetirementTerm::OperatorIdIsLeaseId => row.operator_id == row.lease_id,
+        RetirementTerm::OperatorFenceIsLeaseFence => row.operator_fence == row.lease_fence,
+    }
+}
+
+pub open spec fn retirement_selected(query: RetirementQuery, row: StoredRetirement) -> bool {
+    &&& retirement_term_holds(query.status, row)
+    &&& retirement_term_holds(query.lease_kind, row)
+    &&& retirement_term_holds(query.sealed, row)
+        || forall |i: int| 0 <= i < 5 ==> retirement_term_holds(#[trigger] query.operator@[i], row)
+}
+
+/// A retiring Sandbox is due when its seal has a receipt, or when it has no seal and the operator
+/// admitted exactly the retirement that now holds the lease.
+pub open spec fn retirement_due(row: StoredRetirement) -> bool {
+    &&& row.status == "retiring"@ && row.lease_kind == "retire_sandbox"@
+    &&& match row.seal {
+        StoredSeal::WithReceipt => true,
+        StoredSeal::WithoutReceipt => false,
+        StoredSeal::Missing => row.operator_id is Some && row.operator_fence is Some
+            && (row.operator_id, row.operator_fence) == (row.lease_id, row.lease_fence),
+    }
+}
+
+pub open spec fn retirement_query_rule(query: RetirementQuery) -> bool {
+    &&& forall |row: StoredRetirement| #[trigger] retirement_selected(query, row) <==> retirement_due(row)
+    &&& query.unsealed_type@ == "missing"@
+}
+
 }
