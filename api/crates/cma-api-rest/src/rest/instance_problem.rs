@@ -30,6 +30,7 @@ pub enum InstanceProblem {
     InvalidQuery,
     TranscriptPaginationRequired,
     InvalidRequest,
+    InvalidAgentName,
     WorkspaceNotReady,
     AgentNotReady,
     AgentNotStopped,
@@ -283,6 +284,12 @@ impl IntoResponse for InstanceProblem {
                 "The instance query parameters are not valid.",
                 "invalid_instance_query",
             ),
+            Self::InvalidAgentName => {
+                return super::AgentLifecycleProvisioningError::Invalid(
+                    layer2_core::INVALID_AGENT_NAME.into(),
+                )
+                .into_response();
+            }
             Self::InvalidRequest => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid-agent-request",

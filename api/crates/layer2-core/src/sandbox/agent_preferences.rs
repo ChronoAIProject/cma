@@ -1,4 +1,5 @@
 //! Mutable owner presentation and instruction preferences. Creation remains immutable.
+use cma_sandbox_domain::agent_preference_record::valid_title;
 use serde::{Deserialize, Serialize};
 
 use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService, SandboxModelError};
@@ -51,13 +52,6 @@ impl AgentPreferences {
     }
 }
 
-fn valid_title(title: &str) -> bool {
-    !title.is_empty()
-        && title.trim() == title
-        && title.chars().count() <= 64
-        && !title.chars().any(char::is_control)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentPreferencesUpdate {
     Title {
@@ -81,18 +75,17 @@ impl AgentPreferencesUpdate {
         }
     }
     pub fn validate(&self) -> Result<(), AgentOperationError> {
-        let valid = match self {
-            Self::Title { title, .. } => valid_title(title),
-            Self::SystemPrompt { system_prompt, .. } => {
-                system_prompt.len() <= 32 * 1024 && !system_prompt.contains('\0')
-            }
+        let (valid, refusal) = match self {
+            Self::Title { title, .. } => (valid_title(title), crate::INVALID_AGENT_NAME),
+            Self::SystemPrompt { system_prompt, .. } => (
+                system_prompt.len() <= 32 * 1024 && !system_prompt.contains('\0'),
+                "invalid Agent preference",
+            ),
         };
         if valid {
             Ok(())
         } else {
-            Err(AgentOperationError::InvalidRequest(
-                "invalid Agent preference".into(),
-            ))
+            Err(AgentOperationError::InvalidRequest(refusal.into()))
         }
     }
 }

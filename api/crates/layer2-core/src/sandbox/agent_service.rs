@@ -39,7 +39,6 @@ use super::{
     AgentRuntimeRegistry, AgentStatus, FirstMessageRecord, Sandbox, Workspace, WorkspaceStatus,
 };
 
-const MAX_TITLE_SCALARS: usize = 64;
 const MAX_TRIGGER_KEY_BYTES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

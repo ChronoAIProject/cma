@@ -852,6 +852,8 @@ items = [
     "sandbox::AgentPlanStep",
     "sandbox::AgentPlanStep::status",
     "sandbox::AgentPlanStep::title",
+    "INVALID_AGENT_NAME",
+    "valid_agent_title",
     "sandbox::AgentPreferences",
     "sandbox::AgentPreferences::is_empty",
     "sandbox::AgentPreferences::revision",

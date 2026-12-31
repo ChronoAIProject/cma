@@ -165,6 +165,7 @@ pub fn agent_router(state: AgentRoutesState) -> Router {
     responses(
         (status = 201, body = AgentView),
         (status = 409, body = crate::rest::ProblemDocument),
+        (status = 422, description = "invalid_request for an invalid Agent name", body = crate::rest::ProblemDocument),
         (status = 429, body = crate::rest::ProblemDocument)
     )
 )]
@@ -185,6 +186,13 @@ pub(crate) async fn create(
         format!("agent:create:{workspace_id}"),
         body,
         move |body| async move {
+            if body
+                .title
+                .as_deref()
+                .is_some_and(|title| !layer2_core::valid_agent_title(title))
+            {
+                return Err(InstanceProblem::InvalidAgentName);
+            }
             let request = CreateAgent {
                 profile: AgentProfileRef::new(
                     AgentProfileId(body.agent_profile.id),

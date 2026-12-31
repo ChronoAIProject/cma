@@ -30,6 +30,8 @@ use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredentia
 #[serde(deny_unknown_fields)]
 pub(crate) struct UpdateAgentPreferencesRequest {
     pub expected_revision: u64,
+    /// 1 to 64 Unicode characters, with no leading or trailing whitespace and no control characters.
+    #[schema(min_length = 1, max_length = 64)]
     pub title: Option<String>,
     pub system_prompt: Option<String>,
 }
@@ -50,7 +52,7 @@ impl TryFrom<UpdateAgentPreferencesRequest> for AgentPreferencesUpdate {
         let update = match (value.title, value.system_prompt) {
             (Some(title), None) => Self::Title {
                 expected_revision: value.expected_revision,
-                title: title.trim().to_owned(),
+                title,
             },
             (None, Some(system_prompt)) => Self::SystemPrompt {
                 expected_revision: value.expected_revision,
@@ -58,9 +60,10 @@ impl TryFrom<UpdateAgentPreferencesRequest> for AgentPreferencesUpdate {
             },
             _ => return Err(InstanceProblem::InvalidRequest),
         };
-        update
-            .validate()
-            .map_err(|_| InstanceProblem::InvalidRequest)?;
+        update.validate().map_err(|_| match &update {
+            Self::Title { .. } => InstanceProblem::InvalidAgentName,
+            Self::SystemPrompt { .. } => InstanceProblem::InvalidRequest,
+        })?;
         Ok(update)
     }
 }
@@ -125,7 +128,8 @@ pub(crate) async fn read(
         ("Prefer" = Option<String>, Header, description = "Use cma-settings-reasons for the original write reason")),
     request_body = UpdateAgentPreferencesRequest,
     responses((status = 200, body = AgentPreferencesView),
-    (status = 409, body = crate::rest::ProblemDocument)))]
+    (status = 409, body = crate::rest::ProblemDocument),
+    (status = 422, description = "invalid_request for an invalid Agent name", body = crate::rest::ProblemDocument)))]
 pub(crate) async fn update(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

@@ -234,3 +234,109 @@ async fn task_titles_queued_task_retains_a_bounded_preview_without_waiting_for_r
         "prompt_preview"
     );
 }
+
+#[tokio::test]
+async fn create_and_rename_preserve_64_unicode_scalars_on_read() {
+    for (initial, replacement) in [("测", "🦀"), ("🦀", "测")] {
+        let fixture = fixture().await;
+        let path = format!("/api/v1/workspaces/{}/agents", fixture.workspace_id);
+        let title = initial.repeat(64);
+        let (status, created) = json_response(
+            &fixture.router,
+            request(
+                Method::POST,
+                &path,
+                OWNER,
+                Some("create-unicode"),
+                Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let id = AgentId(created["id"].as_str().unwrap().into());
+        let detail = format!("/api/v1/agents/{id}");
+        assert_eq!(created["title"], title);
+        assert_eq!(read_title(&fixture, &detail).await["title"], title);
+
+        // Rename requires a live runtime generation on the created Agent.
+        let mut agent = fixture.store.get_agent(&id).await.unwrap().unwrap();
+        let revision = agent.revision;
+        agent.conversation.conversation_id = Some("unicode-conversation".into());
+        agent.conversation.runtime_generation = Some(1);
+        agent
+            .transition(AgentStatus::Ready, layer2_core::now_rfc3339(), None)
+            .unwrap();
+        fixture.store.save_agent(revision, agent).await.unwrap();
+        let name = replacement.repeat(64);
+        let preferences = format!("{detail}/preferences");
+        let (status, updated) = json_response(
+            &fixture.router,
+            request(
+                Method::PATCH,
+                &preferences,
+                OWNER,
+                Some("rename-unicode"),
+                Some(json!({"expected_revision":0,"title":name})),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{updated}");
+        assert_eq!(updated["title"], name);
+        assert_eq!(read_title(&fixture, &preferences).await["title"], name);
+        let detail = read_title(&fixture, &detail).await;
+        assert_eq!(detail["title"], title);
+        assert_eq!(detail["owner_title"], name);
+    }
+}
+
+#[tokio::test]
+async fn workspace_creation_and_rename_return_the_lifecycle_name_problem() {
+    let fixture = fixture().await;
+    let agent = seeded_agent("agt_invalid_title", AgentStatus::Ready, 2, None);
+    insert_agent(&fixture.store, agent, vec![]).await;
+    let workspace = format!("/api/v1/workspaces/{}/agents", fixture.workspace_id);
+    let preferences = "/api/v1/agents/agt_invalid_title/preferences";
+    let lifecycle = crate::rest::AgentLifecycleProvisioningError::Invalid(
+        layer2_core::INVALID_AGENT_NAME.into(),
+    )
+    .into_response();
+    assert_eq!(lifecycle.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = to_bytes(lifecycle.into_body(), usize::MAX).await.unwrap();
+    let expected: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(expected["code"], "invalid_request");
+
+    for (index, title) in [
+        "测".repeat(65),
+        "🦀".repeat(65),
+        "".into(),
+        "   ".into(),
+        " leading".into(),
+        "trailing ".into(),
+        "a\nb".into(),
+        "a\u{85}b".into(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let create = request(
+            Method::POST,
+            &workspace,
+            OWNER,
+            Some(&format!("invalid-create-{index}")),
+            Some(json!({"agent_profile":{"id":"agp_route","revision":1},"title":title})),
+        );
+        let rename = request(
+            Method::PATCH,
+            preferences,
+            OWNER,
+            Some(&format!("invalid-rename-{index}")),
+            Some(json!({"expected_revision":0,"title":title})),
+        );
+        for call in [create, rename] {
+            let (status, problem) = json_response(&fixture.router, call).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+            assert_eq!(problem, expected, "{title:?}");
+        }
+    }
+    assert_eq!(read_title(&fixture, preferences).await["revision"], 0);
+}

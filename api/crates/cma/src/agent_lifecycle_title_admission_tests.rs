@@ -335,31 +335,21 @@ impl AdmissionFixture {
         use layer2_core::sandbox::AgentStatus;
         use mongodb::bson::DateTime;
 
-        // Store an already admitted request so an older worker must handle
-        // the complete title even before its own admission limit is widened.
         let subject = &self.owner.caller.subject;
         let mut request = self.request(Some(context), None, false);
         request.name = title.into();
-        let input = LifecycleInput {
-            behavior: LifecycleBehavior::PromptRepository,
-            managed_agent_instructions: None,
-            setup_message: Some(validation::setup_message(&request)),
-            request,
-            resolved_image: None,
-            capacity: Some(Default::default()),
-            sandbox_availability: Default::default(),
-            capabilities: vec![Capability::UseOwnSandboxes],
-            actor: Some(self.owner.actor.clone()),
-        };
-        let CreateResult::Created(id) = self
-            .operations
-            .create(subject, "context-name", input)
+        let (first, _slots) = self.service(None).await;
+        let id = first
+            .create(
+                &self.owner.caller,
+                Some(&self.owner),
+                None,
+                request,
+                "context-name",
+            )
             .await
             .unwrap()
-        else {
-            panic!("expected a new operation");
-        };
-        let (first, _slots) = self.service(None).await;
+            .id;
         let agent_id = tokio::select! {
             result = first.run_worker(&id) => panic!("worker exited before readiness: {result:?}"),
             result = tokio::time::timeout(Duration::from_secs(10), self.wait_for_contextual_agent(&id)) => result.unwrap(),

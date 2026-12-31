@@ -30,14 +30,9 @@ pub(super) fn validate_request(
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), AgentLifecycleProvisioningError> {
     request.validate_template()?;
-    if request.name.trim() != request.name
-        || request.name.is_empty()
-        || request.name.len() > 80
-        || request.name.chars().count() > 64
-        || request.name.chars().any(char::is_control)
-    {
+    if !layer2_core::valid_agent_title(&request.name) {
         return Err(AgentLifecycleProvisioningError::Invalid(
-            "name must contain 1-80 non-control bytes".into(),
+            layer2_core::INVALID_AGENT_NAME.into(),
         ));
     }
     if let Some(message) = &request.initial_message {

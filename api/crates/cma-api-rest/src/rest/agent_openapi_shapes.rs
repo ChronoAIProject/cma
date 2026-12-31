@@ -11,22 +11,8 @@ use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AgentProfileReferenceBody {
-    pub(crate) id: String,
-    pub(crate) revision: u32,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CreateAgentRequest {
-    pub(crate) agent_profile: AgentProfileReferenceBody,
-    #[serde(default)]
-    pub(crate) title: Option<String>,
-    #[serde(default)]
-    pub(crate) first_message: Option<String>,
-}
+mod creation;
+pub(crate) use creation::{AgentProfileReferenceBody, CreateAgentRequest};
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
