@@ -1,0 +1,7 @@
+--- a/src/triggers.rs
++++ b/src/triggers.rs
+@@ -515,3 +515,3 @@
+             TextPart::Text(version),
+-            TextPart::Text(" and is paused."),
++            TextPart::Text(" and is running."),
+         ],

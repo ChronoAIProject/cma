@@ -1364,3 +1364,534 @@ fn admin_command_fields_preserve_audience_and_request_identity() {
         ("broadcast", Audience::Broadcast(41))
     );
 }
+
+#[test]
+fn automatic_notices_preserve_the_cause_and_destination() {
+    use cma_notifications::triggers::*;
+
+    for (origin, action) in [
+        (PauseOrigin::Inactivity, Some(AutomaticAction::Resume)),
+        (PauseOrigin::Credit, Some(AutomaticAction::AddCredit)),
+        (PauseOrigin::Manual, None),
+        (PauseOrigin::Other, None),
+    ] {
+        assert_eq!(
+            plan_automatic_notice(AutomaticTrigger::SandboxPaused {
+                sandbox: "s1",
+                operation: "p3",
+                origin,
+            }),
+            action.map(|action| AutomaticNotice {
+                cause: AutomaticCause::Pause {
+                    sandbox: "s1",
+                    operation: "p3"
+                },
+                destination: AutomaticDestination::Sandbox("s1"),
+                kind: AutomaticKind::SandboxPaused,
+                action,
+            })
+        );
+    }
+    for (number, kind) in [
+        (ReminderNumber::First, AutomaticKind::FirstReminder),
+        (ReminderNumber::Second, AutomaticKind::SecondReminder),
+    ] {
+        assert_eq!(
+            plan_automatic_notice(AutomaticTrigger::PauseReminder {
+                sandbox: "s1",
+                cycle: 5,
+                number
+            }),
+            Some(AutomaticNotice {
+                cause: AutomaticCause::Reminder {
+                    sandbox: "s1",
+                    cycle: 5,
+                    number
+                },
+                destination: AutomaticDestination::Sandbox("s1"),
+                kind,
+                action: AutomaticAction::Resume,
+            })
+        );
+    }
+    let update = AutomaticCause::RuntimeUpdate {
+        sandbox: "s1",
+        operation: "change",
+    };
+    assert_eq!(
+        plan_automatic_notice(AutomaticTrigger::RuntimeUpdateFailed {
+            sandbox: "s1",
+            operation: "change"
+        }),
+        Some(AutomaticNotice {
+            cause: update,
+            destination: AutomaticDestination::Sandbox("s1"),
+            kind: AutomaticKind::RuntimeUpdateFailed,
+            action: AutomaticAction::ReviewFailedUpdate
+        })
+    );
+    assert_eq!(
+        plan_automatic_notice(AutomaticTrigger::RuntimeUpdateFinished {
+            sandbox: "s1",
+            operation: "change"
+        }),
+        Some(AutomaticNotice {
+            cause: update,
+            destination: AutomaticDestination::Sandbox("s1"),
+            kind: AutomaticKind::RuntimeUpdateFinished,
+            action: AutomaticAction::OpenUpdatedSandbox,
+        })
+    );
+    assert_eq!(
+        plan_automatic_notice(AutomaticTrigger::AgentApproval {
+            agent: "a1",
+            request: "r1"
+        }),
+        Some(AutomaticNotice {
+            cause: AutomaticCause::Approval {
+                agent: "a1",
+                request: "r1"
+            },
+            destination: AutomaticDestination::Agent("a1"),
+            kind: AutomaticKind::AgentApprovalNeeded,
+            action: AutomaticAction::ReviewApproval,
+        })
+    );
+    assert_eq!(
+        plan_automatic_notice(AutomaticTrigger::CreditUsedUp {
+            issuer: "issuer",
+            service: "cma",
+            episode: "e1"
+        }),
+        Some(AutomaticNotice {
+            cause: AutomaticCause::ExhaustedCredit {
+                issuer: "issuer",
+                service: "cma",
+                episode: "e1"
+            },
+            destination: AutomaticDestination::Usage,
+            kind: AutomaticKind::CreditUsedUp,
+            action: AutomaticAction::AddCredit,
+        })
+    );
+}
+
+#[test]
+fn automatic_notices_require_the_exact_actionable_owner_and_cause() {
+    use cma_notifications::triggers::*;
+
+    let trigger = AutomaticTrigger::AgentApproval {
+        agent: "a1",
+        request: "r1",
+    };
+    let notice = plan_automatic_notice(trigger).unwrap();
+    let evidence = AvailableAction {
+        subject: "owner",
+        cause: AutomaticCause::Approval {
+            agent: "a1",
+            request: "r1",
+        },
+        action: AutomaticAction::ReviewApproval,
+    };
+    assert_eq!(
+        prepare_automatic_notice("owner", trigger, Some(evidence)),
+        Some(("owner", notice))
+    );
+    assert_eq!(
+        prepare_automatic_notice("other", trigger, Some(evidence)),
+        None
+    );
+    assert_eq!(prepare_automatic_notice("owner", trigger, None), None);
+    for cause in [
+        AutomaticCause::Approval {
+            agent: "a2",
+            request: "r1",
+        },
+        AutomaticCause::Approval {
+            agent: "a1",
+            request: "r2",
+        },
+        AutomaticCause::RuntimeUpdate {
+            sandbox: "a1",
+            operation: "r1",
+        },
+    ] {
+        assert_eq!(
+            prepare_automatic_notice(
+                "owner",
+                trigger,
+                Some(AvailableAction { cause, ..evidence })
+            ),
+            None
+        );
+    }
+    assert_eq!(
+        prepare_automatic_notice(
+            "owner",
+            trigger,
+            Some(AvailableAction {
+                action: AutomaticAction::Resume,
+                ..evidence
+            })
+        ),
+        None
+    );
+}
+
+#[test]
+fn credit_notice_staging_accepts_configured_bounds_and_requires_a_write() {
+    use cma_notifications::triggers::*;
+
+    let short = "a".repeat(255);
+    let edge = "é".repeat(128);
+    let long = format!("{edge}a");
+    for (issuer, service, valid) in [
+        (short.as_str(), edge.as_str(), true),
+        (edge.as_str(), short.as_str(), true),
+        (long.as_str(), short.as_str(), false),
+        (short.as_str(), long.as_str(), false),
+        ("", short.as_str(), false),
+        (short.as_str(), "", false),
+    ] {
+        assert_eq!(credit_notice_identities_valid(issuer, service), valid);
+        let trigger = AutomaticTrigger::CreditUsedUp { issuer, service, episode: "1" };
+        let evidence = AvailableAction {
+            subject: "payer",
+            cause: AutomaticCause::ExhaustedCredit { issuer, service, episode: "1" },
+            action: AutomaticAction::AddCredit,
+        };
+        let stage = plan_automatic_stage("payer", trigger, Some(evidence));
+        if valid {
+            assert_eq!(
+                stage,
+                Ok(Some(AutomaticUpsert {
+                    key: AutomaticKey {
+                        kind: "credit_used_up",
+                        object: issuer,
+                        cause: CauseIdentity::BillingEpisode { owner: "payer", service, id: "1" },
+                    },
+                    recipient: "payer",
+                    upsert: true,
+                    insert_only: "$setOnInsert",
+                }))
+            );
+        } else {
+            assert_eq!(stage, Err(MissingCreditNoticePlan));
+        }
+        assert_eq!(plan_automatic_stage("payer", trigger, None), Err(MissingCreditNoticePlan));
+    }
+    let approval = AutomaticTrigger::AgentApproval { agent: "a1", request: "r1" };
+    assert_eq!(plan_automatic_stage("payer", approval, None), Ok(None));
+}
+
+#[test]
+fn automatic_upsert_is_insert_only_and_scoped_to_the_cause() {
+    use cma_notifications::triggers::*;
+    let trigger = AutomaticTrigger::AgentApproval {
+        agent: "a1",
+        request: "r1",
+    };
+    let action = AvailableAction {
+        subject: "owner",
+        cause: AutomaticCause::Approval {
+            agent: "a1",
+            request: "r1",
+        },
+        action: AutomaticAction::ReviewApproval,
+    };
+    assert_eq!(
+        plan_automatic_upsert("owner", trigger, Some(action)),
+        Some(AutomaticUpsert {
+            key: AutomaticKey {
+                kind: "agent_approval_needed",
+                object: "a1",
+                cause: CauseIdentity::Id("r1")
+            },
+            recipient: "owner",
+            upsert: true,
+            insert_only: "$setOnInsert",
+        })
+    );
+    assert_eq!(plan_automatic_upsert("owner", trigger, None), None);
+    assert_eq!(
+        plan_automatic_upsert(
+            "owner",
+            AutomaticTrigger::AgentApproval {
+                agent: "a1",
+                request: ""
+            },
+            Some(AvailableAction {
+                cause: AutomaticCause::Approval {
+                    agent: "a1",
+                    request: ""
+                },
+                ..action
+            })
+        ),
+        None
+    );
+    for owner in ["first", "second"] {
+        let credit = AutomaticTrigger::CreditUsedUp {
+            issuer: "nyx",
+            service: "cma",
+            episode: "1",
+        };
+        let evidence = AvailableAction {
+            subject: owner,
+            cause: AutomaticCause::ExhaustedCredit {
+                issuer: "nyx",
+                service: "cma",
+                episode: "1",
+            },
+            action: AutomaticAction::AddCredit,
+        };
+        assert_eq!(
+            plan_automatic_upsert(owner, credit, Some(evidence))
+                .unwrap()
+                .key
+                .cause,
+            CauseIdentity::BillingEpisode {
+                owner,
+                service: "cma",
+                id: "1"
+            }
+        );
+    }
+}
+
+#[test]
+fn automatic_copy_uses_current_policy_and_retained_runtime() {
+    use cma_notifications::triggers::*;
+    for (kind, policy, copy) in [
+        (
+            AutomaticKind::FirstReminder,
+            DeletionPolicy::Off,
+            Some(AutomaticCopy::FirstReminder),
+        ),
+        (
+            AutomaticKind::SecondReminder,
+            DeletionPolicy::Off,
+            Some(AutomaticCopy::SecondReminder),
+        ),
+        (
+            AutomaticKind::FirstReminder,
+            DeletionPolicy::On { earliest_at: None },
+            Some(AutomaticCopy::FirstReminderWithDeletion),
+        ),
+        (
+            AutomaticKind::SecondReminder,
+            DeletionPolicy::On { earliest_at: None },
+            None,
+        ),
+        (
+            AutomaticKind::SecondReminder,
+            DeletionPolicy::On {
+                earliest_at: Some(90),
+            },
+            Some(AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 }),
+        ),
+    ] {
+        assert_eq!(
+            plan_automatic_copy(kind, policy, RetainedRuntime::Unavailable),
+            copy
+        );
+    }
+    for (runtime, copy) in [
+        (
+            RetainedRuntime::Running { version: "3.1" },
+            Some(AutomaticCopy::RuntimeUpdateFailedRunning { version: "3.1" }),
+        ),
+        (
+            RetainedRuntime::Paused { version: "2.9" },
+            Some(AutomaticCopy::RuntimeUpdateFailedPaused { version: "2.9" }),
+        ),
+        (RetainedRuntime::Paused { version: "" }, None),
+        (RetainedRuntime::Unavailable, None),
+    ] {
+        assert_eq!(
+            plan_automatic_copy(
+                AutomaticKind::RuntimeUpdateFailed,
+                DeletionPolicy::Off,
+                runtime
+            ),
+            copy
+        );
+    }
+}
+
+#[test]
+fn automatic_text_parts_use_name_date_and_retained_version() {
+    use cma_notifications::triggers::{automatic_text_parts, AutomaticCopy, TextPart};
+
+    assert_eq!(
+        automatic_text_parts(AutomaticCopy::FirstReminder, "Studio"),
+        [
+            TextPart::Text("Studio"),
+            TextPart::Text(" has been paused for 30 days. Resume it if you still need it."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ]
+    );
+    assert_eq!(
+        automatic_text_parts(
+            AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 },
+            "Studio"
+        ),
+        [
+            TextPart::Text("Studio"),
+            TextPart::Text(" is still paused and can be deleted from "),
+            TextPart::DeletionDate(90),
+            TextPart::Text(" on. Resume it to keep it."),
+            TextPart::Text(""),
+        ]
+    );
+    assert_eq!(
+        automatic_text_parts(
+            AutomaticCopy::RuntimeUpdateFailedPaused { version: "v1" },
+            "Studio"
+        ),
+        [
+            TextPart::Text("The runtime update for Sandbox "),
+            TextPart::Text("Studio"),
+            TextPart::Text(" failed. It is now on "),
+            TextPart::Text("v1"),
+            TextPart::Text(" and is paused."),
+        ]
+    );
+}
+
+#[test]
+fn automatic_publication_uses_only_actionable_post_images() {
+    use cma_notifications::triggers::*;
+
+    let before = ResourceObservation {
+        id: "s1",
+        owner: "owner",
+        status: "pausing",
+    };
+    let paused = ResourceObservation {
+        status: "paused",
+        ..before
+    };
+    for origin in [
+        None,
+        Some("manual"),
+        Some("spend_stop"),
+        Some("prepaid_funding"),
+    ] {
+        assert_eq!(
+            plan_published_notice(
+                before,
+                paused,
+                PublishedCause::SandboxPause {
+                    operation: "op",
+                    retained_origin: origin
+                }
+            ),
+            None
+        );
+    }
+    let pause = PublishedCause::SandboxPause {
+        operation: "op",
+        retained_origin: Some("inactivity"),
+    };
+    assert_eq!(
+        plan_published_notice(before, paused, pause)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::SandboxPaused {
+            sandbox: "s1",
+            operation: "op",
+            origin: PauseOrigin::Inactivity
+        }
+    );
+    assert_eq!(
+        plan_published_notice(
+            before,
+            ResourceObservation {
+                owner: "other",
+                ..paused
+            },
+            pause
+        ),
+        None
+    );
+    assert_eq!(
+        plan_published_notice(before, ResourceObservation { id: "s2", ..paused }, pause),
+        None
+    );
+
+    let rotating = ResourceObservation {
+        status: "rotating",
+        ..before
+    };
+    let active = ResourceObservation {
+        status: "active",
+        ..paused
+    };
+    let success = PublishedCause::RuntimeUpdate {
+        operation: "up",
+        rollback: false,
+    };
+    let failure = PublishedCause::RuntimeUpdate {
+        operation: "up",
+        rollback: true,
+    };
+    assert_eq!(
+        plan_published_notice(rotating, active, success)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::RuntimeUpdateFinished {
+            sandbox: "s1",
+            operation: "up"
+        }
+    );
+    assert_eq!(plan_published_notice(rotating, paused, success), None);
+    for after in [paused, active] {
+        assert_eq!(
+            plan_published_notice(rotating, after, failure)
+                .unwrap()
+                .trigger,
+            AutomaticTrigger::RuntimeUpdateFailed {
+                sandbox: "s1",
+                operation: "up"
+            }
+        );
+    }
+
+    let agent = ResourceObservation {
+        id: "a1",
+        owner: "owner",
+        status: "working",
+    };
+    let waiting = ResourceObservation {
+        status: "waiting_approval",
+        ..agent
+    };
+    let request = PublishedCause::PendingApproval {
+        agent: "a1",
+        request: "r1",
+    };
+    assert_eq!(
+        plan_published_notice(agent, waiting, request)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::AgentApproval {
+            agent: "a1",
+            request: "r1"
+        }
+    );
+    assert_eq!(plan_published_notice(agent, agent, request), None);
+    assert_eq!(
+        plan_published_notice(
+            agent,
+            waiting,
+            PublishedCause::PendingApproval {
+                agent: "a2",
+                request: "r1"
+            }
+        ),
+        None
+    );
+}

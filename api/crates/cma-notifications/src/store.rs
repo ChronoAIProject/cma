@@ -31,6 +31,8 @@ use crate::{
     },
 };
 
+mod automatic;
+pub use automatic::AutomaticNotifications;
 mod records;
 use records::{
     command_key, item_audience, preview_key, withdrawal_key, AdminItem, CommandRow, PreviewRow,
