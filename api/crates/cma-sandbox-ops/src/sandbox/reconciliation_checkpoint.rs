@@ -113,10 +113,20 @@ pub fn same_scope(expected: &WorkScope<'_>, observed: &WorkScope<'_>) -> bool {
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         before@.len() == after@.len(),
+        before@ == expected.buckets@,
+        after@ == observed.buckets@,
+        expected.member_instance_id@ == observed.member_instance_id@,
+        expected.protocol == observed.protocol,
+        expected.placement_revision == observed.placement_revision,
         forall|i: int| 0 <= i < index ==> #[trigger] before@[i] == after@[i],
     ))]
     for index in 0..before.len() {
         if before[index] != after[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(expected.buckets@[index as int] != observed.buckets@[index as int]);
+                assert(expected.buckets@ != observed.buckets@);
+            }
             return false;
         }
     }

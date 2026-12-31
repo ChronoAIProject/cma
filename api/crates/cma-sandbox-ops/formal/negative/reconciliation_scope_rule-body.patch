@@ -1,7 +1,8 @@
 --- a/src/sandbox/reconciliation_checkpoint.rs
 +++ b/src/sandbox/reconciliation_checkpoint.rs
-@@ -109,3 +109,3 @@
-     let before = expected.buckets;
--    let after = observed.buckets;
-+    let after = expected.buckets;
-     if before.len() != after.len() {
+@@ -113,2 +113,5 @@
+     }
++    if before.len() > 1 {
++        return true;
++    }
+     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
