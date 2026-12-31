@@ -5,8 +5,10 @@ use cma_core_store::{
         rules::{
             cold_allocation_name_matches, provider_journal_record_matches, provider_journal_slot,
             provider_live_authority, provider_post_identity_matches, provider_post_read,
-            provider_receipt_authority, AllocationIdentity, ColdDispatch, JournalSlot,
-            ProviderPostIdentity, ReceiptEquality,
+            provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
+            provider_receipt_write, AllocationIdentity, ColdDispatch, JournalSlot,
+            ProviderPostIdentity, ProviderReceiptObservation, ProviderReceiptWrite,
+            ReceiptEquality,
         },
     },
     CoreStore,
@@ -331,5 +333,72 @@ fn post(request_digest: &str) -> ProviderPostIdentity<'_> {
         is_claim: true,
         name: "claim-a",
         request_digest,
+    }
+}
+
+#[test]
+fn provider_receipt_update_keeps_both_outcomes_exclusive() {
+    let post = "immutable-post";
+    let object = "object-a";
+    let observed = provider_receipt_update(true, &post, Some(&object));
+    assert_eq!(observed.post_path, "$op_create_provider_posts.claim.post");
+    assert_eq!(observed.post, &post);
+    assert_eq!(
+        observed.other_outcome,
+        "op_create_provider_posts.claim.refused"
+    );
+    assert_eq!(observed.target, "op_create_provider_posts.claim.object");
+    assert_eq!(observed.observed, Some(&object));
+
+    let refusal = provider_receipt_update::<_, &str>(false, &post, None);
+    assert_eq!(refusal.post_path, "$op_create_provider_posts.sandbox.post");
+    assert_eq!(
+        refusal.other_outcome,
+        "op_create_provider_posts.sandbox.object"
+    );
+    assert_eq!(refusal.target, "op_create_provider_posts.sandbox.refused");
+    assert!(refusal.observed.is_none());
+}
+
+#[test]
+fn provider_receipt_replay_uses_original_observation() {
+    assert_eq!(
+        provider_receipt_write(1, Some("uid-a")),
+        ProviderReceiptWrite::Applied
+    );
+    for count in [0, 2, u64::MAX] {
+        assert_eq!(
+            provider_receipt_write(count, Some("uid-a")),
+            ProviderReceiptWrite::ReadExisting {
+                expected_uid: Some("uid-a")
+            },
+        );
+    }
+    assert!(!provider_receipt_matches(None, None));
+    assert!(provider_receipt_matches(
+        None,
+        Some(ProviderReceiptObservation {
+            refused: true,
+            object: None,
+        })
+    ));
+    assert!(!provider_receipt_matches(
+        None,
+        Some(ProviderReceiptObservation {
+            refused: false,
+            object: Some("uid-a"),
+        })
+    ));
+    for (uid, expected) in [("uid-a", true), ("uid-b", false)] {
+        assert_eq!(
+            provider_receipt_matches(
+                Some(uid),
+                Some(ProviderReceiptObservation {
+                    refused: false,
+                    object: Some("uid-a"),
+                })
+            ),
+            expected
+        );
     }
 }

@@ -240,3 +240,62 @@ async fn fixture_journal() -> MongoAllocationDispatch {
         },
     }
 }
+
+#[tokio::test]
+async fn receipt_update_binds_the_original_post_and_excludes_both_outcomes() {
+    let journal = fixture_journal().await;
+    let post: AllocationPost = bson::deserialize_from_document(doc! {
+        "allocation": {
+            "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+            "operation_id": "create-journal", "originating_fence": 6_i64, "runtime_generation": 7_i64,
+        },
+        "scope": "a".repeat(64), "namespace": "fixture", "resource": "claim", "name": "claim-a",
+        "request_digest": "digest-original",
+    }).unwrap();
+    let object = AllocationObject {
+        uid: "uid-a".into(),
+        resource_version: "3".into(),
+    };
+    let (observed, change) = journal.receipt_update(&post, Some(&object)).unwrap();
+    let expected = doc! { "$eq": [
+        "$op_create_provider_posts.claim.post",
+        { "$literal": bson::serialize_to_document(&post).unwrap() }
+    ] };
+    assert_eq!(observed.get_document("$expr").unwrap(), &expected);
+    assert_eq!(
+        observed
+            .get_document("op_create_provider_posts.claim.refused")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    assert_eq!(
+        observed
+            .get_document("op_create_provider_posts.claim.object")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    assert_eq!(
+        change,
+        doc! { "$set": {
+            "op_create_provider_posts.claim.object": { "uid": "uid-a", "resource_version": "3" }
+        }}
+    );
+    let (refused, change) = journal.receipt_update(&post, None).unwrap();
+    assert_eq!(refused.get_document("$expr").unwrap(), &expected);
+    assert_eq!(
+        refused
+            .get_document("op_create_provider_posts.claim.object")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    assert_eq!(
+        refused
+            .get_document("op_create_provider_posts.claim.refused")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    assert_eq!(
+        change,
+        doc! { "$set": { "op_create_provider_posts.claim.refused": true } }
+    );
+}

@@ -133,4 +133,39 @@ verus! {
         accepted <==> allocation_identity_fields(expected) == allocation_identity_fields(actual)
             && requested_claim == stored_claim && !(refused && object.is_some())
     }
+
+    pub open spec fn provider_receipt_update_rule<P, O>(
+        claim: bool, post: &P, observed: Option<&O>, update: &ProviderReceiptUpdate<'_, P, O>,
+    ) -> bool {
+        let (post_key, object_key, refusal_key) = if claim {
+            ("$op_create_provider_posts.claim.post"@, "op_create_provider_posts.claim.object"@,
+                "op_create_provider_posts.claim.refused"@)
+        } else {
+            ("$op_create_provider_posts.sandbox.post"@, "op_create_provider_posts.sandbox.object"@,
+                "op_create_provider_posts.sandbox.refused"@)
+        };
+        &&& update.post == post && update.observed == observed
+        &&& update.post_path@ == post_key
+        &&& (observed is Some) ==> update.other_outcome@ == refusal_key && update.target@ == object_key
+        &&& (observed is None) ==> update.other_outcome@ == object_key && update.target@ == refusal_key
+    }
+
+    pub open spec fn provider_receipt_write_rule(
+        modified: u64, expected_uid: Option<&str>, next: ProviderReceiptWrite<'_>,
+    ) -> bool {
+        &&& (next is Applied) <==> modified == 1
+        &&& (next matches ProviderReceiptWrite::ReadExisting { expected_uid: uid } ==> uid == expected_uid)
+    }
+
+    pub open spec fn provider_receipt_matches_rule(
+        expected_uid: Option<&str>, stored: Option<ProviderReceiptObservation<'_>>, matches: bool,
+    ) -> bool {
+        matches <==> match stored {
+            None => false,
+            Some(row) => match expected_uid {
+                None => row.refused,
+                Some(uid) => row.object matches Some(recorded) && recorded@ == uid@,
+            },
+        }
+    }
 }
