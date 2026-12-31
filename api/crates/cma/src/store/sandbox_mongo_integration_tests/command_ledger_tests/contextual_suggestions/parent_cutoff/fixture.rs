@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::suggestion_control::{Mode, Target};
+use crate::store::sandbox_mongo_integration_tests::released_runtime_revival_tests::retained_sandbox;
 use crate::store::suggestion_control::SuggestionControl;
 use layer2_core::sandbox::AgentReadError;
 use mongodb::{event::EventHandler, options::ClientOptions};
@@ -46,7 +47,17 @@ impl Fixture {
         } else {
             "parent_cutoff"
         };
-        let (parent, agent) = seed_identity(&store, suffix).await;
+        let retained = retained_sandbox(&format!("sbx_{suffix}"));
+        assert!(retained.pause_eligibility().is_ok());
+        assert!(retained.runtime.as_ref().unwrap().boot_id.is_some());
+        assert!(retained
+            .lifecycle
+            .home
+            .as_ref()
+            .unwrap()
+            .retained_native_claim()
+            .is_some());
+        let (parent, agent) = seed_identity_with_parent(&store, suffix, retained).await;
         if let Some(mode) = mode {
             let control = SuggestionControl::new(
                 &store,
