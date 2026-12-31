@@ -1,6 +1,6 @@
 use super::*;
 use crate::allocation_probe::AllocationProbe;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[test]
 fn quoted_utf8_and_escape_boundaries_keep_the_existing_encoded_limit() {
