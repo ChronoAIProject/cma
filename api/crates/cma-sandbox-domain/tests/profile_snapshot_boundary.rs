@@ -64,6 +64,31 @@ fn workspace_name_requires_an_ascii_letter_or_digit_first() {
 }
 
 #[test]
+fn profile_command_count_precedes_command_refusal() {
+    use cma_sandbox_domain::profiles::{ProfileCapacityBounds, ProfileError};
+
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 100,
+        max_cpu_millis: 8000,
+        min_memory_mib: 128,
+        max_memory_mib: 16_384,
+    };
+    let mut content = sandbox_content();
+    content.software_install_commands = vec!["echo ok".into(); 32];
+    assert_eq!(content.validate(bounds), Ok(()));
+    content.software_install_commands[31].clear();
+    assert_eq!(
+        content.validate(bounds),
+        Err(ProfileError::new("invalid_command", "commands")),
+    );
+    content.software_install_commands.push("echo ok".into());
+    assert_eq!(
+        content.validate(bounds),
+        Err(ProfileError::new("too_many_commands", "commands")),
+    );
+}
+
+#[test]
 fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
     use cma_sandbox_domain::profiles::ModelAccess;
     use cma_types::ServiceId;

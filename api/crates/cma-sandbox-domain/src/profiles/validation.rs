@@ -57,11 +57,13 @@ pub fn validate_workspace_name(name: &str) -> Result<(), ProfileError> {
     }
 }
 
+// formal: core — Check the stored command count and return the first command refusal in input order. | profiles::rules::require_profile_command_batch
 pub(super) fn validate_commands(commands: &[String], maximum: usize) -> Result<(), ProfileError> {
-    if commands.len() > maximum {
-        return Err(ProfileError::new("too_many_commands", "commands"));
-    }
-    commands
-        .iter()
-        .try_for_each(|command| validate_command(command))
+    super::rules::require_profile_command_batch(
+        commands,
+        maximum,
+        ProfileError::new("too_many_commands", "commands"),
+        ProfileError::new("invalid_command", "commands"),
+        |command: &String| validate_command(command).is_ok(),
+    )
 }

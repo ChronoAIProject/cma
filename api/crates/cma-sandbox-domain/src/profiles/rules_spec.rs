@@ -169,4 +169,32 @@ pub open spec fn sandbox_capacity_rule(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn profile_command_checks_defined<'a, T>(
+    commands: &'a [T], maximum: usize, validate: impl Fn(&'a T) -> bool,
+) -> bool {
+    commands@.len() <= maximum ==> forall|i: int| 0 <= i < commands@.len()
+        ==> #[trigger] validate.requires((&commands@[i],))
+}
+
+#[verifier::prophetic]
+pub open spec fn profile_command_batch_rule<'a, T, E>(
+    commands: &'a [T], maximum: usize, too_many: E, invalid: E,
+    validate: impl Fn(&'a T) -> bool, result: Result<(), E>,
+) -> bool {
+    let all_pass = forall|i: int| 0 <= i < commands@.len()
+        ==> #[trigger] validate.ensures((&commands@[i],), true);
+    if commands@.len() > maximum {
+        result == Err(too_many)
+    } else {
+        match result {
+            Ok(()) => all_pass,
+            Err(error) => error == invalid && (exists|i: int| 0 <= i < commands@.len()
+                && #[trigger] validate.ensures((&commands@[i],), false)
+                && (forall|j: int| 0 <= j < i
+                    ==> #[trigger] validate.ensures((&commands@[j],), true))),
+        }
+    }
+}
+
 }
