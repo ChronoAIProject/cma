@@ -275,7 +275,9 @@ function RunFailureCard({
   const creditsUrl = useModelCreditsManagementUrl();
   const creditsLabel = 'Check credits in NyxID';
   const url =
-    details.category === 'insufficient_credits' ? creditTopUpLink(creditsUrl, creditsUrl) : undefined;
+    details.category === 'insufficient_credits'
+      ? creditTopUpLink(creditsUrl, creditsUrl)
+      : undefined;
   return (
     <article className={cardStyles.card} aria-labelledby={titleId}>
       <span aria-hidden="true" className={cardStyles.icon}>

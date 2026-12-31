@@ -7,19 +7,16 @@ const checkout = billing + '?tab=billing&action=topup';
 
 describe('credit refusal recovery', () => {
   it('preserves the bare billing address in a Responses refusal and opens checkout', () => {
-    const problem = errorFromBody(
-      new Response(null, { status: 402 }),
-      {
-        error: {
-          type: 'invalid_request_error',
-          code: 'insufficient_credits',
-          message: 'Add credits before starting new work.',
-          param: null,
-          recovery_actions: ['top_up'],
-          top_up_url: billing,
-        },
+    const problem = errorFromBody(new Response(null, { status: 402 }), {
+      error: {
+        type: 'invalid_request_error',
+        code: 'insufficient_credits',
+        message: 'Add credits before starting new work.',
+        param: null,
+        recovery_actions: ['top_up'],
+        top_up_url: billing,
       },
-    );
+    });
     expect(problem).toMatchObject({
       status: 402,
       extensions: { recovery_actions: ['top_up'], top_up_url: billing },
