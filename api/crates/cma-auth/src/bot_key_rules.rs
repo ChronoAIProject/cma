@@ -299,7 +299,7 @@ pub fn exact_scope_id_list_allowed(ids: &[String]) -> bool {
     ids.len() <= 1000
         && ids.iter().all(
             #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool =>
-            ensures valid == crate::rules::provider_key_id_rule(id.as_str().spec_bytes()),
+            ensures valid == crate::rules::provider_key_id_rule(vstd::utf8::encode_utf8(id@)),
         ))]
             |id: &String| -> bool { crate::rules::valid_provider_key_id(id.as_str()) },
         )

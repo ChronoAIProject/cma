@@ -142,7 +142,7 @@ pub open spec fn approval_key_coverage_rule(
 
 pub open spec fn exact_scope_id_list_rule(ids: Seq<String>, accepted: bool) -> bool {
     accepted <==> ids.len() <= 1000 && forall|i: int| 0 <= i < ids.len()
-        ==> crate::rules::provider_key_id_rule(#[trigger] ids[i].as_str().spec_bytes())
+        ==> crate::rules::provider_key_id_rule(vstd::utf8::encode_utf8(#[trigger] ids[i]@))
 }
 
 pub open spec fn exact_scope_id_count_rule(rows: usize, distinct: usize, accepted: bool) -> bool {

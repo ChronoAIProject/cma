@@ -1,6 +1,10 @@
 use cma_auth::bot_key_rules::*;
 use cma_types::{resource_access::ResourceOwner, SubjectId};
-use vstd::prelude::*;
+use vstd::{
+    prelude::*,
+    string::StringSliceAdditionalSpecFns,
+    utf8::{is_ascii_chars, is_ascii_chars_encode_utf8},
+};
 
 verus! {
 
@@ -98,6 +102,11 @@ pub fn check_issued_key_metadata(id: &str, value: &str, scopes: &str) {
         reveal_strlit("read proxy");
         reveal_strlit("");
         assert("secret"@[0] == 's');
+        assert(!"secret"@[0].is_whitespace());
+        assert("key-1"@ =~= seq!['k', 'e', 'y', '-', '1']);
+        assert(is_ascii_chars("key-1"@));
+        is_ascii_chars_encode_utf8("key-1"@);
+        assert("key-1".spec_bytes() =~= seq![107u8, 101, 121, 45, 49]);
     }
     assert((accepted ==> scopes@ == "proxy read"@) && valid && !wrong_scope && !zero && !blank); // checks issued_key_metadata_rule with bot_key_owner_client::check_issued_key_metadata in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
 }
@@ -203,6 +212,10 @@ pub fn check_retirement_receipt(operation: &str, owner: &str, digest: &str) {
     proof {
         reveal_strlit("receipt");
         reveal_strlit("other");
+        assert("receipt"@ =~= seq!['r', 'e', 'c', 'e', 'i', 'p', 't']);
+        assert(is_ascii_chars("receipt"@));
+        is_ascii_chars_encode_utf8("receipt"@);
+        assert("receipt".spec_bytes() =~= seq![114u8, 101, 99, 101, 105, 112, 116]);
     }
     assert(accepted && (operation@ != "other"@ ==> !mismatch)); // checks retirement_receipt_rule with bot_key_owner_client::check_retirement_receipt in bot_key_owner::retirement_binds_operation_owner_request_and_terminal_state
 }
