@@ -1,7 +1,4 @@
-use crate::{
-    descriptor_validity::valid_descriptor,
-    observation_rules::{descriptor_protected, scope_applies},
-};
+use crate::{descriptor_validity::valid_descriptor, observation_rules::descriptor_protected};
 use serde::Serialize;
 use std::marker::PhantomData;
 use std::time::Duration;
@@ -27,13 +24,6 @@ pub enum Scope {
     Build,
 }
 
-impl Scope {
-    // formal: core — Apply the descriptor scope to the recorder mode. | observation_rules::scope_applies
-    pub(crate) const fn applies(self, mode: Mode) -> bool {
-        scope_applies(self, mode)
-    }
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum ReadPhase {
@@ -45,15 +35,9 @@ pub enum ReadPhase {
 }
 
 impl Serialize for ReadPhase {
-    // formal: blocked — Serialize the original phase using the legacy enum index and name. | Serde dispatch | Generic serialization is opaque to the verifier. | generated::typed_setting_constructors_keep_the_supplied_scope_and_phase
+    // formal: core — Serialize the checked original phase tag and ordinal. | wire_variants::phase_variant
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (index, tag) = match self {
-            Self::Startup => (0, "startup"),
-            Self::Conditional => (1, "conditional"),
-            Self::Deferred => (2, "deferred"),
-            Self::OperatorCommand => (3, "operator_command"),
-            Self::Build => (4, "build"),
-        };
+        let (index, tag) = crate::wire_variants::phase_variant(*self);
         serializer.serialize_unit_variant("ReadPhase", index, tag)
     }
 }
@@ -145,16 +129,6 @@ impl Descriptor {
     // formal: no decision — Return the stored descriptor spelling exactly.
     pub const fn name(&self) -> &'static str {
         self.name
-    }
-
-    // formal: core — Apply the exact name and kind protection rule to the original descriptor. | observation_rules::descriptor_protected
-    pub(crate) fn protected(&self) -> bool {
-        is_protected(self)
-    }
-
-    // formal: core — Validate the original descriptor. | descriptor::validate_descriptor
-    pub(crate) fn valid(&self) -> bool {
-        validate_descriptor(self)
     }
 }
 
@@ -276,13 +250,10 @@ pub enum Service {
 }
 
 impl Serialize for Service {
-    // formal: blocked — Encode the original service unit variant. | Serde dispatch | The generic serializer owns the token encoding. | observation::empty_registry_keeps_distinct_digests_for_each_service
+    // formal: core — Serialize the checked original service tag and ordinal. | wire_variants::service_variant
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::AgentManager => serializer.serialize_unit_variant("Service", 0, "agent-manager"),
-            Self::EventGateway => serializer.serialize_unit_variant("Service", 1, "event-gateway"),
-            Self::WebBuild => serializer.serialize_unit_variant("Service", 2, "web-build"),
-        }
+        let (index, tag) = crate::wire_variants::service_variant(*self);
+        serializer.serialize_unit_variant("Service", index, tag)
     }
 }
 
@@ -301,10 +272,12 @@ impl Registry {
         }
     }
 
-    // formal: blocked — Require an exact registered descriptor identity. | std::ptr::eq | Pointer identity of the static descriptor supplies the membership evidence. The traversal over those identity results still needs its own contract. | observation::descriptor_identity_refuses_same_name_but_still_performs_the_read
+    // formal: core — Require an exact registered pointer identity through the checked traversal. | observation_rules::contains_descriptor
     pub(crate) fn owns(self, descriptor: &Descriptor) -> bool {
-        self.descriptors
-            .iter()
-            .any(|registered| std::ptr::eq(*registered, descriptor))
+        crate::observation_rules::contains_descriptor(
+            self.descriptors,
+            descriptor,
+            |(registered, requested)| std::ptr::eq(registered, requested),
+        )
     }
 }

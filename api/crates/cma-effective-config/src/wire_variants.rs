@@ -5,7 +5,7 @@
 //! The indices and names are the original Serde unit-variant representation.
 
 use crate::observation::Code;
-use crate::{BundleId, Mode, Reason, Scope};
+use crate::{BundleId, Mode, ReadPhase, Reason, Scope, Service};
 use serde::{Serialize, Serializer};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -68,6 +68,26 @@ pub fn code_variant(code: Code) -> (u32, &'static str) {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(variant => ensures crate::checked_wire_variants::phase_variant_rule(phase, variant)))]
+pub fn phase_variant(phase: ReadPhase) -> (u32, &'static str) {
+    match phase {
+        ReadPhase::Startup => (0, "startup"),
+        ReadPhase::Conditional => (1, "conditional"),
+        ReadPhase::Deferred => (2, "deferred"),
+        ReadPhase::OperatorCommand => (3, "operator_command"),
+        ReadPhase::Build => (4, "build"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(variant => ensures crate::checked_wire_variants::service_variant_rule(service, variant)))]
+pub fn service_variant(service: Service) -> (u32, &'static str) {
+    match service {
+        Service::AgentManager => (0, "agent-manager"),
+        Service::EventGateway => (1, "event-gateway"),
+        Service::WebBuild => (2, "web-build"),
+    }
+}
+
 impl Serialize for Mode {
     // formal: core — Forward the original Mode unit variant to the supplied serializer. | wire_variants::mode_variant
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -109,11 +129,11 @@ impl Serialize for Code {
 }
 
 #[cfg(test)]
-mod serde_probe;
+mod serde_probe_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{serde_probe::UnitVariant, Code};
+    use super::{serde_probe_tests::UnitVariant, Code};
     use serde::Serialize;
 
     #[test]

@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -490,3 +490,3 @@
+ pub fn descriptor_bundle_value(descriptor: &Descriptor) -> Option<&'static str> {
+-    bundle_value(crate::descriptor::is_protected(descriptor))
++    bundle_value(false)
+ }

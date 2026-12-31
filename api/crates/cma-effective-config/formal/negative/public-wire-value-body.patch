@@ -1,0 +1,7 @@
+--- a/src/redaction.rs
++++ b/src/redaction.rs
+@@ -49,3 +49,3 @@
+         PublicValue::Null => PublicValueWire::Unit,
+-        PublicValue::Boolean(value) => PublicValueWire::Boolean(*value),
++        PublicValue::Boolean(value) => PublicValueWire::Boolean(!*value),
+         PublicValue::Text(value) => PublicValueWire::Text(value.as_str()),
