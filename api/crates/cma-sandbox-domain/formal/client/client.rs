@@ -1,4 +1,5 @@
 mod connection_scope_client;
+mod owner_pause_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
 

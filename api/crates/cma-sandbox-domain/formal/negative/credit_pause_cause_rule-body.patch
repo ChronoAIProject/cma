@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -38,3 +38,3 @@
+         service,
+-        restricted_since_revision: episode,
++        restricted_since_revision: standing_revision,
+     }))
