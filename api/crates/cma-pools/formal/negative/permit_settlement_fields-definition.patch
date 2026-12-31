@@ -1,0 +1,6 @@
+--- a/src/mutation_permit_bridge_spec.rs
++++ b/src/mutation_permit_bridge_spec.rs
+@@ -15,2 +15,2 @@
+-    &&& result.0@ == pool_id@
++    &&& result.0@ == result.0@
+     &&& result.1@ == permit_id@

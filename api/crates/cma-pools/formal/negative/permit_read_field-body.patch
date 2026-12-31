@@ -1,0 +1,6 @@
+--- a/src/mutation_permit_bridge.rs
++++ b/src/mutation_permit_bridge.rs
+@@ -100,2 +100,2 @@
+ pub fn permit_read_target(pool_id: &str) -> &str {
+-    pool_id
++    "another-pool"
