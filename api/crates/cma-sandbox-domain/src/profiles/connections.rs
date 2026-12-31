@@ -1,7 +1,5 @@
 //! Model access and service integrations have separate connection authority.
 
-use std::collections::BTreeSet;
-
 use cma_types::ServiceId;
 
 use super::sandbox::{ModelAccess, SandboxProfileContent};
@@ -54,18 +52,16 @@ impl SandboxProfileContent {
 
     /// The common authority calculation for cold and warmed-up admission.
     /// Subscription access never grants the managed LLM service implicitly.
+    // formal: core — Filter the original scopes and baseline, then use the checked sorted union. | profiles::connection_rules::profile_credential_candidates
     pub fn credential_services(&self, baseline: &[ServiceId]) -> Vec<ServiceId> {
-        let provider = self.agent_provider.connection_services();
-        let mut services = self
-            .service_scopes()
-            .iter()
-            .chain(baseline)
-            .filter(|service| !provider.contains(service.as_str()))
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        if self.model_access == ModelAccess::ChronoaiManaged {
-            services.insert(ServiceId::new(provider.managed));
-        }
-        services.into_iter().collect()
+        use crate::credential::service_reaches::{canonical_service_names, own_service_ids};
+
+        let names = super::connection_rules::profile_credential_candidates(
+            self.service_scopes(),
+            baseline,
+            self.model_access,
+            self.agent_provider.connection_services(),
+        );
+        own_service_ids(&canonical_service_names(names))
     }
 }

@@ -2,7 +2,7 @@ use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 use cma_sandbox_domain::profiles::connection_rules::{
     add_remaining_grants, append_profile_grant_model_requirement, append_profile_model_requirement,
     integration_service_names, profile_grant_integrations, profile_has_service, provider_service,
-    scoped_grant_names, service_in,
+    scoped_grant_names, service_in, append_profile_integration_names, profile_credential_candidates,
 };
 use cma_sandbox_domain::profiles::ModelAccess;
 use cma_types::ServiceId;
@@ -147,6 +147,44 @@ pub fn check_profile_grant_integrations(
         assert forall|i: int| 0 <= i < selected@.len() implies #[trigger] mapped[i] == selected@[i].0@ by { }
     }
     assert(selected@.len() == 3 && selected@[0].0@ == first.0@ && selected@[1].0@ == first.0@ && selected@[2].0@ == extra.0@); // checks profile_grant_integrations_rule with profile_connections_client::check_profile_grant_integrations in profile_snapshot_boundary::profile_grants_keep_scope_order_and_required_routes
+}
+
+pub fn check_append_profile_integration_names<'a>(
+    allowed: &'a ServiceId, reserved: &'a ServiceId, provider: ModelConnectionServices,
+)
+    requires
+        allowed.0@ != provider.managed@,
+        allowed.0@ != provider.legacy_managed@,
+        allowed.0@ != provider.subscription@,
+        reserved.0@ == provider.managed@,
+{
+    let scopes = [ServiceId(allowed.0.clone()), ServiceId(reserved.0.clone())];
+    let mut observed = Vec::new();
+    append_profile_integration_names(&mut observed, &scopes, provider);
+    proof {
+        let matches = |row: ServiceId| !provider_service(provider, row.0@);
+        let first = Seq::<ServiceId>::empty().push(scopes@[0]);
+        let both = first.push(scopes@[1]);
+        assert(scopes@ =~= both);
+        Seq::<ServiceId>::empty().lemma_filter_push(scopes@[0], matches);
+        first.lemma_filter_push(scopes@[1], matches);
+        let expected = seq![allowed.0@];
+        assert(both.filter(matches).map_values(|row: ServiceId| row.0@) =~= expected);
+        assert(observed@.map_values(|name: &str| name@).len() == observed@.len());
+        let projected = observed@.map_values(|name: &str| name@);
+        assert(0 < observed@.len() ==> projected[0] == observed@[0]@);
+    }
+    assert(observed@.len() == 1 && observed@[0]@ == allowed.0@); // checks profile_integration_names_appended with profile_connections_client::check_append_profile_integration_names in profile_snapshot_boundary::profile_credentials_keep_only_authorized_sorted_services
+}
+
+pub fn check_profile_credential_candidates(access: ModelAccess, provider: ModelConnectionServices) {
+    let observed = profile_credential_candidates(&[], &[], access, provider);
+    proof {
+        let mapped = observed@.map_values(|name: &str| name@);
+        assert(mapped.len() == observed@.len());
+        assert(0 < observed@.len() ==> mapped[0] == observed@[0]@);
+    }
+    assert(if access is ChronoaiManaged { observed@.len() == 1 && observed@[0]@ == provider.managed@ } else { observed@.len() == 0 }); // checks profile_credential_candidates_rule with profile_connections_client::check_profile_credential_candidates in profile_snapshot_boundary::profile_credentials_keep_only_authorized_sorted_services
 }
 
 } // verus!
