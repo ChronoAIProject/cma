@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -61,3 +61,3 @@
+     };
+-    (next, lease)
++    (next, None)
+ }

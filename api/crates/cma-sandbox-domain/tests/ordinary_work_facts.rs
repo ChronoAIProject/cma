@@ -32,3 +32,115 @@ fn ordinary_work_uses_exact_owner_and_last_fence() {
         assert_eq!(workspace.last_fence(), expected);
     }
 }
+
+#[test]
+fn operation_hydration_keeps_exact_record_and_monotone_fence() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+
+    let mut work = AgentWorkState::settled("ready".into());
+    let lease = ActiveOpLease::successor(
+        None, "operation".into(), MajorOpKind::ReviveSandbox, "holder".into(), 10,
+    )
+    .unwrap();
+    work.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(work.operation_lease(), Some(&lease));
+    assert_eq!(work.operation_fence(), lease.op_fence);
+    work.hydrate_operation_fence(lease.op_fence + 1);
+    work.hydrate_operation_lease(Some(lease.clone()));
+    assert_eq!(work.operation_lease(), Some(&lease));
+    work.hydrate_operation_lease(None);
+    assert_eq!(work.operation_lease(), None);
+    assert_eq!(work.operation_fence(), lease.op_fence + 1);
+}
+
+#[test]
+fn skill_claim_reserves_next_fence_before_writing() {
+    use cma_sandbox_domain::agent_skill_records::{AgentSkillAdmissionOrigin, AgentSkillInstallation};
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_sandbox_domain::SandboxModelError;
+    use cma_types::SkillId;
+
+    let start = "2026-01-02T03:04:05Z";
+    let expires = "2026-01-02T03:04:15Z";
+    let mut work = AgentWorkState::settled(start.into());
+    let mut skill = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId("skill".into()),
+        version: Some("v1".into()),
+    });
+    skill.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: 1,
+    });
+    work.live_skills.push(skill);
+    work.next_fence = u64::MAX;
+    let previous = work.clone();
+    assert_eq!(
+        work.claim_skill("owner".into(), start, expires.into()),
+        Err(SandboxModelError::invalid_value("agent.work.next_fence")),
+    );
+    assert_eq!(work, previous);
+
+    work.next_fence = 7;
+    assert_eq!(work.claim_skill("owner".into(), start, expires.into()), Ok(7));
+    assert_eq!(work.next_fence, 8);
+    assert_eq!(
+        work.lease,
+        Some(AgentWorkLease { holder: "owner".into(), fence: 7, expires_at: expires.into() }),
+    );
+    assert_eq!(work.live_skills, previous.live_skills);
+}
+
+#[test]
+fn retry_preserves_refusal_order_and_other_work() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let mut agent = AgentWorkState::settled("old".into());
+    agent.attempts = u32::MAX;
+    agent.next_fence = 9;
+    agent.lease = Some(AgentWorkLease {
+        holder: "owner".into(), fence: 7, expires_at: "original expiry".into(),
+    });
+    let mut workspace = WorkspaceWorkState::new("old".into());
+    workspace.attempts = u32::MAX;
+    workspace.next_fence = 9;
+    workspace.lease = Some(WorkspaceWorkLease {
+        holder: "owner".into(), fence: 7, expires_at: "original expiry".into(),
+    });
+
+    let original_agent = agent.clone();
+    let original_workspace = workspace.clone();
+    assert_eq!(
+        agent.retry("owner", 6, "new".into()),
+        Err(SandboxModelError::invalid_value("agent.work.fence")),
+    );
+    assert_eq!(
+        workspace.retry("owner", 6, "new".into()),
+        Err(SandboxModelError::invalid_value("workspace.work.fence")),
+    );
+    assert_eq!(
+        agent.retry("owner", 7, "new".into()),
+        Err(SandboxModelError::invalid_value("agent.work.attempts")),
+    );
+    assert_eq!(
+        workspace.retry("owner", 7, "new".into()),
+        Err(SandboxModelError::invalid_value("workspace.work.attempts")),
+    );
+    assert_eq!(agent, original_agent);
+    assert_eq!(workspace, original_workspace);
+
+    agent.attempts = 2;
+    workspace.attempts = 2;
+    assert_eq!(agent.retry("owner", 7, "new".into()), Ok(()));
+    assert_eq!(workspace.retry("owner", 7, "new".into()), Ok(()));
+    let mut expected_agent = original_agent;
+    expected_agent.attempts = 3;
+    expected_agent.ready_at = "new".into();
+    expected_agent.lease = None;
+    let mut expected_workspace = original_workspace;
+    expected_workspace.attempts = 3;
+    expected_workspace.ready_at = "new".into();
+    expected_workspace.lease = None;
+    assert_eq!(agent, expected_agent);
+    assert_eq!(workspace, expected_workspace);
+}

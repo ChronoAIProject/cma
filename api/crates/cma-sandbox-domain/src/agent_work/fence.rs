@@ -1,3 +1,5 @@
+use crate::{lease::ActiveOpLease, SandboxModelError};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -45,4 +47,49 @@ pub fn last_allocated_work_fence(next: u64) -> Option<u64> {
     } else {
         None
     }
+}
+
+/// Preserve the original retained lease and the highest observed operation fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_operation_fence_rule(recorded, &lease, &result)))]
+pub fn retained_operation_fence(
+    recorded: u64,
+    lease: Option<ActiveOpLease>,
+) -> (u64, Option<ActiveOpLease>) {
+    let next = match &lease {
+        Some(operation) => hydrated_operation_fence(recorded, operation.observe().fence),
+        None => recorded,
+    };
+    (next, lease)
+}
+
+/// Reserve the exact next ordinary work fence before publishing its claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_assignment_rule(next, holder@, expires_at@, &result)))]
+pub fn ordinary_work_assignment(
+    next: u64,
+    holder: String,
+    expires_at: String,
+) -> Option<(u64, u64, String, String)> {
+    Some((next, next.checked_add(1)?, holder, expires_at))
+}
+
+/// Refuse stale custody before incrementing the retry count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_retry_rule(
+    lease, holder, fence, attempts, ready_at@, fence_field, attempts_field, &result
+)))]
+pub fn ordinary_work_retry(
+    lease: Option<(&str, u64)>,
+    holder: &str,
+    fence: u64,
+    attempts: u32,
+    ready_at: String,
+    fence_field: &'static str,
+    attempts_field: &'static str,
+) -> Result<(u32, String), SandboxModelError> {
+    if !ordinary_work_owner_matches(lease, holder, fence) {
+        return Err(SandboxModelError::InvalidValue { field: fence_field });
+    }
+    let Some(next) = attempts.checked_add(1) else {
+        return Err(SandboxModelError::InvalidValue { field: attempts_field });
+    };
+    Ok((next, ready_at))
 }
