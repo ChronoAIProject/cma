@@ -1094,3 +1094,5 @@ mod money_client;
 mod release_client;
 
 mod refusal_client;
+
+mod operator_client;

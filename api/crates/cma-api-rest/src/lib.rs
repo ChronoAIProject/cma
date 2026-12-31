@@ -16,6 +16,8 @@ mod money_codec;
 #[doc(hidden)]
 pub mod money_rules;
 #[doc(hidden)]
+pub mod operator_rules;
+#[doc(hidden)]
 pub mod preference;
 pub use preference::prefer_field_matches;
 mod problem_response;

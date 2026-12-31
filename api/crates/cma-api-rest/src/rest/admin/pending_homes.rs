@@ -1,6 +1,9 @@
 //! Explicit, audited counter correction after receipt investigation.
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{
+    money_rules::{spend_admission, SpendAdmissionError},
+    AuthenticatedCaller,
+};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{header, HeaderValue, StatusCode},
@@ -96,18 +99,28 @@ impl From<PendingHomesReconciliation> for PendingHomesReconciliationView {
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument),
         (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the checked authority/service/body refusal precedence before submitting the original operator command. | money_rules::spend_admission
 async fn reconcile(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ReconcilePendingHomesRequest>, JsonRejection>,
 ) -> Result<Json<PendingHomesReconciliationView>, Failure> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service = state
-        .admission_ceilings
-        .as_ref()
-        .ok_or_else(|| CoreError::RuntimeUnavailable("admission ceilings unavailable".into()))?;
-    let Json(body) =
-        body.map_err(|_| CoreError::InvalidRequest("invalid pending home request".into()))?;
+    let (service, Json(body)) = match spend_admission(
+        caller.require(Capability::ConfigurePlatform),
+        state.admission_ceilings.as_ref(),
+        body,
+    ) {
+        Ok(inputs) => inputs,
+        Err(SpendAdmissionError::Authority(error)) => return Err(error.into()),
+        Err(SpendAdmissionError::Unavailable) => {
+            return Err(
+                CoreError::RuntimeUnavailable("admission ceilings unavailable".into()).into(),
+            )
+        }
+        Err(SpendAdmissionError::InvalidBody) => {
+            return Err(CoreError::InvalidRequest("invalid pending home request".into()).into())
+        }
+    };
     let result = service
         .reconcile_pending_homes(&caller, body.observed_pending, &body.reason, body.dry_run)
         .await?;

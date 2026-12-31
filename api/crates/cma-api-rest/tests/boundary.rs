@@ -2376,14 +2376,219 @@ fn model_funding_refusals_keep_the_original_request_guidance() {
 fn revocation_refusals_preserve_retry_guards() {
     use cma_api_rest::refusal_rules::{revocation_refusal, RevocationRefusal::*};
     for (input, status, code, detail) in [
-        (AuthorityChanged, 404, "resource_not_found", "Resource not found."),
-        (IdempotencyConflict, 409, "idempotency_key_reused", "The key was used for another share command."),
-        (Closing, 409, "resource_revocation_conflict", "Another share change is pending. Keep the original command key."),
-        (Capacity, 429, "resource_revocation_capacity", "Revocation capacity is temporarily unavailable. Retry the same command key."),
+        (
+            AuthorityChanged,
+            404,
+            "resource_not_found",
+            "Resource not found.",
+        ),
+        (
+            IdempotencyConflict,
+            409,
+            "idempotency_key_reused",
+            "The key was used for another share command.",
+        ),
+        (
+            Closing,
+            409,
+            "resource_revocation_conflict",
+            "Another share change is pending. Keep the original command key.",
+        ),
+        (
+            Capacity,
+            429,
+            "resource_revocation_capacity",
+            "Revocation capacity is temporarily unavailable. Retry the same command key.",
+        ),
     ] {
         assert_eq!(revocation_refusal(input), (status, code, detail, code));
     }
-    for input in [Disabled, EvidenceMismatch, Corrupt, Unknown, Unavailable, Protocol] {
+    for input in [
+        Disabled,
+        EvidenceMismatch,
+        Corrupt,
+        Unknown,
+        Unavailable,
+        Protocol,
+    ] {
         assert_eq!(revocation_refusal(input), (503, "resource_revocation_unavailable", "Revocation could not be confirmed. Keep the original command key and check its status or retry.", "resource_revocation_unavailable"));
+    }
+}
+
+#[test]
+fn operator_admission_precedes_key_body_and_service_observations() {
+    use cma_api_rest::operator_rules::*;
+    assert_eq!(operator_service(Err("denied"), None::<u8>), Err(OperatorServiceError::Authority("denied")));
+    assert_eq!(operator_service(Ok::<_,&str>(()), None::<u8>), Err(OperatorServiceError::Unavailable));
+    assert_eq!(operator_service(Ok::<_,&str>(()), Some(17u8)), Ok(17));
+    assert_eq!(operator_body(Err("denied"), Err::<u8,_>("invalid")), Err(OperatorBodyError::Authority("denied")));
+    assert_eq!(operator_body(Ok::<_,&str>(()), Err::<u8,_>("invalid")), Err(OperatorBodyError::Body("invalid")));
+    assert_eq!(operator_body(Ok::<_,&str>(()), Ok::<_,&str>(23u8)), Ok(23));
+    assert_eq!(operator_keyed(Err("denied"), Err::<u8,_>("key"), Err::<u16,_>("body"), None::<u32>), Err(OperatorKeyedError::Authority("denied")));
+    assert_eq!(operator_keyed(Ok::<_,&str>(()), Err::<u8,_>("key"), Err::<u16,_>("body"), None::<u32>), Err(OperatorKeyedError::Key("key")));
+    assert_eq!(operator_keyed(Ok::<_,&str>(()), Ok::<_,&str>(11u8), Err::<u16,_>("body"), None::<u32>), Err(OperatorKeyedError::Body("body")));
+    assert_eq!(operator_keyed(Ok::<_,&str>(()), Ok::<_,&str>(11u8), Ok::<_,&str>(15u16), None::<u32>), Err(OperatorKeyedError::Unavailable));
+    assert_eq!(operator_keyed(Ok::<_,&str>(()), Ok::<_,&str>(11u8), Ok::<_,&str>(15u16), Some(26u32)), Ok((11,15,26)));
+    assert_eq!(operator_admission_command(true, 23, "stop fixture"), OperatorAdmissionCommand::Stop { revision:23, reason:"stop fixture" });
+    assert_eq!(operator_admission_command(false, 24, "resume fixture"), OperatorAdmissionCommand::Resume { revision:24, reason:"resume fixture" });
+    assert_eq!(sandbox_event_page(None,None), Some((0,200)));
+    assert_eq!(sandbox_event_page(Some(56),Some(1)), Some((56,1)));
+    assert_eq!(sandbox_event_page(Some(u64::MAX),Some(200)), Some((u64::MAX,200)));
+    assert_eq!(sandbox_event_page(None,Some(0)), None);
+    assert_eq!(sandbox_event_page(None,Some(201)), None);
+    assert_eq!(profile_retirement("agent", "agp-x"), Some(ProfileRetirement::Agent("agp-x")));
+    assert_eq!(profile_retirement("workspace", "wsp-x"), Some(ProfileRetirement::Workspace("wsp-x")));
+    assert_eq!(profile_retirement("sandbox", "sbp-x"), Some(ProfileRetirement::Sandbox("sbp-x")));
+    assert_eq!(profile_retirement("AGENT", "agp-x"), None);
+    assert!(optional_operator_key(None));
+    assert!(optional_operator_key(Some(b"!~")));
+    assert!(optional_operator_key(Some(&[b'!';128])));
+    assert!(!optional_operator_key(Some(&[b'!';129])));
+    assert!(!optional_operator_key(Some(b"")));
+    assert!(!optional_operator_key(Some(b" ")));
+    assert_eq!(operator_write_status(true), 202);
+    assert_eq!(operator_write_status(false), 200);
+
+}
+
+#[tokio::test]
+async fn operator_route_refusals_preserve_authority_and_input_precedence() {
+    use axum::http::Method;
+    use layer2_core::Capability;
+    let (router, _) = admin_money::fixture(false);
+    for (method, path, body, capability, hidden, admitted) in [
+        (
+            Method::GET,
+            "/api/v1/admin/admission",
+            None,
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/admission/stop",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/admission/resume",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/admission/ceilings",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/admission/pending-homes/reconcile",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::GET,
+            "/api/v1/admin/warm-pools",
+            None,
+            Capability::ConfigurePlatform,
+            403,
+            503,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/warm-pools",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            400,
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/warm-pools/pool",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            400,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/warm-pools/pool/reconcile",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            400,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/settings/sandbox-quotas/lookup",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            422,
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/settings/sandbox-quotas",
+            Some(json!({})),
+            Capability::ConfigurePlatform,
+            403,
+            422,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/sandboxes/sb_fixture/retire?expected_revision=bad",
+            None,
+            Capability::ControlAnySandbox,
+            404,
+            400,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/sandboxes/sb_fixture/retire-reviewed",
+            Some(json!({})),
+            Capability::ControlAnySandbox,
+            404,
+            400,
+        ),
+        (
+            Method::GET,
+            "/api/v1/admin/sandboxes/sb_fixture/events?limit=201",
+            None,
+            Capability::ReadAllSandboxes,
+            404,
+            400,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/profiles/unknown/prof_fixture/retire",
+            None,
+            Capability::ControlAnySandbox,
+            404,
+            404,
+        ),
+    ] {
+        let (status, _) = admin_money::request_with_capabilities(&router, method.clone(), path, [], body.clone()).await;
+        assert_eq!(
+            status,
+            hidden,
+            "{method} {path} with no capability"
+        );
+        let (status, _) = admin_money::request_with_capabilities(&router, method.clone(), path, [capability], body).await;
+        assert_eq!(
+            status,
+            admitted,
+            "{method} {path} with capability"
+        );
     }
 }

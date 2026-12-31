@@ -1,0 +1,5 @@
+--- a/src/operator_rules_spec.rs
++++ b/src/operator_rules_spec.rs
+@@ -60,1 +60,1 @@
+-    &&& (accepted ==> result == 202)
++    &&& (accepted ==> result >= 200)

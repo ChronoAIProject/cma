@@ -19,13 +19,14 @@ use layer2_core::{Capability, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    operator_rules::{operator_body, sandbox_event_page, OperatorBodyError},
+    AuthenticatedCaller,
+};
 
 use super::super::instances_openapi_shapes::SandboxView;
 use super::super::sandbox_runtime_update::SandboxRuntimeUpdateView;
 use super::{AdminState, CollectionProblem, ProtectedKind, ProtectedProblem};
-
-const DEFAULT_EVENT_LIMIT: u16 = 200;
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -330,23 +331,19 @@ pub(crate) async fn read(
     params(("id" = String, Path), ("after" = Option<u64>, Query), ("limit" = Option<u16>, Query)),
     responses((status = 200, body = [Object]), (status = 404, body = crate::rest::ProblemDocument))
 )]
+// formal: core — Hide Sandbox events before query validation when authority is absent, then pass the checked bounds. | operator_rules::sandbox_event_page
 pub(crate) async fn events(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<SandboxEvent>>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ReadAllSandboxes) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let params = params.map_err(|_| ProtectedProblem::InvalidRequest)?.0;
-    let limit = params.limit.unwrap_or(DEFAULT_EVENT_LIMIT);
-    if !(1..=DEFAULT_EVENT_LIMIT).contains(&limit) {
-        return Err(ProtectedProblem::InvalidRequest);
-    }
+    let Query(params) = protected_input(&caller, Capability::ReadAllSandboxes, params)?;
+    let (after, limit) =
+        sandbox_event_page(params.after, params.limit).ok_or(ProtectedProblem::InvalidRequest)?;
     state
         .sandboxes
-        .sandbox_events(&caller, &SandboxId(id), params.after.unwrap_or(0), limit)
+        .sandbox_events(&caller, &SandboxId(id), after, limit)
         .await
         .map(Json)
         .map_err(ProtectedProblem::sandbox)
@@ -364,16 +361,14 @@ pub(crate) async fn events(
         (status = 409, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Hide the Sandbox before malformed query refusal unless the caller may retire it. | operator_rules::operator_body
 pub(crate) async fn retire(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     params: Result<Query<RetireParameters>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Sandbox>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let Query(params) = params.map_err(|_| ProtectedProblem::InvalidRequest)?;
+    let Query(params) = protected_input(&caller, Capability::ControlAnySandbox, params)?;
     state
         .sandboxes
         .retire_sandbox(&caller, &SandboxId(id), params.expected_revision)
@@ -382,16 +377,14 @@ pub(crate) async fn retire(
         .map_err(ProtectedProblem::sandbox)
 }
 
+// formal: core — Hide the Sandbox before malformed reviewed-command refusal unless the caller may retire it. | operator_rules::operator_body
 async fn retire_reviewed(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     body: Result<Json<ReviewedRetirementMember>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<ReviewedRetirementOutcome>, ProtectedProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox));
-    }
-    let Json(member) = body.map_err(|_| ProtectedProblem::InvalidRequest)?;
+    let Json(member) = protected_input(&caller, Capability::ControlAnySandbox, body)?;
     state
         .sandboxes
         .admit_reviewed_retirement(&caller, &SandboxId(id), &member)
@@ -411,6 +404,21 @@ async fn reviewed_retirement_receipt(
         .await
         .map(Json)
         .map_err(ProtectedProblem::sandbox)
+}
+
+// formal: core — Convert the capability outcome and decoded input to the protected route's typed refusals. | operator_rules::operator_body
+fn protected_input<T, E>(
+    caller: &layer2_core::Caller,
+    capability: Capability,
+    value: Result<T, E>,
+) -> Result<T, ProtectedProblem> {
+    match operator_body(caller.require(capability), value) {
+        Ok(value) => Ok(value),
+        Err(OperatorBodyError::Authority(_)) => {
+            Err(ProtectedProblem::Hidden(ProtectedKind::Sandbox))
+        }
+        Err(OperatorBodyError::Body(_)) => Err(ProtectedProblem::InvalidRequest),
+    }
 }
 
 #[cfg(test)]

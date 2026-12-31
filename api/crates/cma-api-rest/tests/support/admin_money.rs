@@ -155,6 +155,16 @@ pub(super) async fn request(
     } else {
         vec![]
     };
+    request_with_capabilities(router, method, path, capabilities, body).await
+}
+
+pub(super) async fn request_with_capabilities(
+    router: &Router,
+    method: Method,
+    path: &str,
+    capabilities: impl IntoIterator<Item = Capability>,
+    body: Option<Value>,
+) -> (u16, Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)

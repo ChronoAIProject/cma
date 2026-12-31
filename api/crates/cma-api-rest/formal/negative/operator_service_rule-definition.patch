@@ -1,0 +1,5 @@
+--- a/src/operator_rules_spec.rs
++++ b/src/operator_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& (authority is Err ==> result == Err(OperatorServiceError::Authority(authority->Err_0)))
++    &&& (authority is Err ==> result is Err)

@@ -13,7 +13,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{AdminState, CollectionProblem};
-use crate::AuthenticatedCaller;
+use crate::{
+    operator_rules::{
+        operator_keyed, operator_service, operator_write_status, optional_operator_key,
+        OperatorKeyedError, OperatorServiceError,
+    },
+    AuthenticatedCaller,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -139,11 +145,10 @@ pub enum AdminWriteStatus {
 }
 
 impl AdminWriteStatus {
+    // formal: core — Preserve the admitted-or-unsettled replay status and settled replay status. | operator_rules::operator_write_status
     pub fn status_code(self) -> StatusCode {
-        match self {
-            Self::Ok200 => StatusCode::OK,
-            Self::Accepted202 => StatusCode::ACCEPTED,
-        }
+        StatusCode::from_u16(operator_write_status(matches!(self, Self::Accepted202)))
+            .expect("reviewed operator write status")
     }
 }
 
@@ -275,16 +280,19 @@ pub trait WarmPoolAdministration: Send + Sync {
 }
 
 /// An optional `Idempotency-Key`; present but malformed is invalid.
+// formal: core — Apply the exact operator key grammar to the first header value. | operator_rules::optional_operator_key
 fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, CollectionProblem> {
-    let Some(value) = headers.get("Idempotency-Key") else {
-        return Ok(None);
-    };
+    let value = headers.get("Idempotency-Key");
+    if !optional_operator_key(value.map(|value| value.as_bytes())) {
+        return Err(CollectionProblem::InvalidRequest);
+    }
     value
-        .to_str()
-        .ok()
-        .filter(|v| crate::operator_key_valid(v.as_bytes()))
-        .map(Some)
-        .ok_or(CollectionProblem::InvalidRequest)
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| CollectionProblem::InvalidRequest)
+        })
+        .transpose()
 }
 
 pub(super) fn routes() -> Router<Arc<AdminState>> {
@@ -297,15 +305,19 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
 #[utoipa::path(get, path = "/api/v1/admin/warm-pools", tag = "administration",
     responses((status = 200, body = WarmPoolList), (status = 403, body = crate::rest::ProblemDocument),
         (status = 409, description = "warm_pool_ambiguous: historical pool selections require operator resolution", body = crate::rest::ProblemDocument)))]
+// formal: core — Require operator authentication before observing the optional warm-pool service. | operator_rules::operator_service
 pub(crate) async fn list(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<WarmPoolList>, CollectionProblem> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let service = state
-        .warm_pools
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?;
+    let service = match operator_service(
+        caller.require(Capability::ConfigurePlatform),
+        state.warm_pools.as_ref(),
+    ) {
+        Ok(service) => service,
+        Err(OperatorServiceError::Authority(error)) => return Err(error.into()),
+        Err(OperatorServiceError::Unavailable) => return Err(CollectionProblem::Unavailable),
+    };
     Ok(Json(service.list(&caller).await?))
 }
 
@@ -315,19 +327,27 @@ pub(crate) async fn list(
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 410, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply capability, original key and body, and service precedence before dispatching the warm-pool configure command. | operator_rules::operator_keyed
 pub(crate) async fn configure(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     headers: HeaderMap,
     body: Result<Json<ConfigureWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<ConfiguredWarmPool>), CollectionProblem> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?.ok_or(CollectionProblem::InvalidRequest)?;
-    let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
-    let service = state
-        .warm_pools
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?;
+    let (key, Json(body), service) = match operator_keyed(
+        caller.require(Capability::ConfigurePlatform),
+        idempotency_key(&headers).and_then(|key| {
+            crate::require_idempotency_key(key).map_err(|_| CollectionProblem::InvalidRequest)
+        }),
+        body,
+        state.warm_pools.as_ref(),
+    ) {
+        Ok(inputs) => inputs,
+        Err(OperatorKeyedError::Authority(error)) => return Err(error.into()),
+        Err(OperatorKeyedError::Key(error)) => return Err(error),
+        Err(OperatorKeyedError::Body(_)) => return Err(CollectionProblem::InvalidRequest),
+        Err(OperatorKeyedError::Unavailable) => return Err(CollectionProblem::Unavailable),
+    };
     let outcome = service.configure_outcome(&caller, key, body).await?;
     Ok((
         outcome.status.status_code(),
@@ -345,6 +365,7 @@ pub(crate) async fn configure(
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 410, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply capability, original key and body, and service precedence before dispatching the warm-pool resize command. | operator_rules::operator_keyed
 pub(crate) async fn resize(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -352,13 +373,18 @@ pub(crate) async fn resize(
     headers: HeaderMap,
     body: Result<Json<ResizeWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?;
-    let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
-    let service = state
-        .warm_pools
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?;
+    let (key, Json(body), service) = match operator_keyed(
+        caller.require(Capability::ConfigurePlatform),
+        idempotency_key(&headers),
+        body,
+        state.warm_pools.as_ref(),
+    ) {
+        Ok(inputs) => inputs,
+        Err(OperatorKeyedError::Authority(error)) => return Err(error.into()),
+        Err(OperatorKeyedError::Key(error)) => return Err(error),
+        Err(OperatorKeyedError::Body(_)) => return Err(CollectionProblem::InvalidRequest),
+        Err(OperatorKeyedError::Unavailable) => return Err(CollectionProblem::Unavailable),
+    };
     let outcome = service.resize_outcome(&caller, key, &id, body).await?;
     Ok((outcome.status.status_code(), Json(outcome.pool)))
 }
@@ -370,6 +396,7 @@ pub(crate) async fn resize(
         (status = 409, body = crate::rest::ProblemDocument),
         (status = 410, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply capability, original key and body, and service precedence before dispatching the warm-pool reconcile command. | operator_rules::operator_keyed
 pub(crate) async fn reconcile(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -377,13 +404,18 @@ pub(crate) async fn reconcile(
     headers: HeaderMap,
     body: Result<Json<ReconcileWarmPoolBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
-    caller.require(Capability::ConfigurePlatform)?;
-    let key = idempotency_key(&headers)?;
-    let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
-    let service = state
-        .warm_pools
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?;
+    let (key, Json(body), service) = match operator_keyed(
+        caller.require(Capability::ConfigurePlatform),
+        idempotency_key(&headers),
+        body,
+        state.warm_pools.as_ref(),
+    ) {
+        Ok(inputs) => inputs,
+        Err(OperatorKeyedError::Authority(error)) => return Err(error.into()),
+        Err(OperatorKeyedError::Key(error)) => return Err(error),
+        Err(OperatorKeyedError::Body(_)) => return Err(CollectionProblem::InvalidRequest),
+        Err(OperatorKeyedError::Unavailable) => return Err(CollectionProblem::Unavailable),
+    };
     let outcome = service.reconcile_outcome(&caller, key, &id, body).await?;
     Ok((outcome.status.status_code(), Json(outcome.pool)))
 }

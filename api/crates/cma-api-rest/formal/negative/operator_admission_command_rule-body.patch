@@ -1,0 +1,5 @@
+--- a/src/operator_rules.rs
++++ b/src/operator_rules.rs
+@@ -102,1 +102,1 @@
+-        OperatorAdmissionCommand::Stop { revision, reason }
++        OperatorAdmissionCommand::Resume { revision, reason }

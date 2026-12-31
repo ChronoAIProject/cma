@@ -15,7 +15,10 @@ use layer2_core::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileI
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    operator_rules::{profile_retirement, ProfileRetirement},
+    AuthenticatedCaller,
+};
 
 use super::{AdminState, CollectionProblem, ProtectedKind, ProtectedProblem};
 
@@ -128,12 +131,15 @@ pub(crate) async fn list(
     }))
 }
 
+// formal: core — Convert the checked Profile-kind selection without changing the path identity. | operator_rules::profile_retirement
 fn locator(kind: &str, id: String) -> Result<ProfileLocator, ProtectedProblem> {
-    match kind {
-        "agent" => Ok(ProfileLocator::Agent(AgentProfileId(id))),
-        "workspace" => Ok(ProfileLocator::Workspace(WorkspaceProfileId(id))),
-        "sandbox" => Ok(ProfileLocator::Sandbox(SandboxProfileId(id))),
-        _ => Err(ProtectedProblem::Hidden(ProtectedKind::Profile)),
+    match profile_retirement(kind, id) {
+        Some(ProfileRetirement::Agent(id)) => Ok(ProfileLocator::Agent(AgentProfileId(id))),
+        Some(ProfileRetirement::Workspace(id)) => {
+            Ok(ProfileLocator::Workspace(WorkspaceProfileId(id)))
+        }
+        Some(ProfileRetirement::Sandbox(id)) => Ok(ProfileLocator::Sandbox(SandboxProfileId(id))),
+        None => Err(ProtectedProblem::Hidden(ProtectedKind::Profile)),
     }
 }
 
@@ -148,6 +154,7 @@ fn locator(kind: &str, id: String) -> Result<ProfileLocator, ProtectedProblem> {
         (status = 409, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Submit only a recognized Profile kind with its exact original path ID. | operator_rules::profile_retirement
 pub(crate) async fn retire(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

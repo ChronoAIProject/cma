@@ -1,0 +1,7 @@
+--- a/src/operator_rules.rs
++++ b/src/operator_rules.rs
+@@ -22,1 +22,3 @@
+-        return Err(OperatorServiceError::Authority(error));
++        if service.is_none() {
++            return Err(OperatorServiceError::Authority(error));
++        }
