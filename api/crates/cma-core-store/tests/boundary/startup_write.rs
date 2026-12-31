@@ -128,15 +128,15 @@ async fn a_ready_agent_is_written_over_its_claimed_row() {
     assert_eq!(written, &filter);
     let fields = change.get_document("$set").unwrap();
     let ready = ready(&claim);
-    assert_eq!(fields.get_document(READY_RECEIPT), Ok(&ready.receipt));
+    assert_eq!(fields.get_document(READY_RECEIPT).unwrap(), &ready.receipt);
     assert_eq!(
-        fields.get_document("runtime_attachment"),
-        Ok(&ready.attachment)
+        fields.get_document("runtime_attachment").unwrap(),
+        &ready.attachment
     );
-    assert_eq!(fields.get_str("status"), Ok("ready"));
-    assert_eq!(fields.get_i64("last_seq"), Ok(3));
+    assert_eq!(fields.get_str("status").unwrap(), "ready");
+    assert_eq!(fields.get_i64("last_seq").unwrap(), 3);
     let proof = fields.get_document(INTEGRITY_FIELD).unwrap();
-    assert_eq!(proof.get_i64("head_seq"), Ok(3));
+    assert_eq!(proof.get_i64("head_seq").unwrap(), 3);
     for (command, entry) in sent[2..].iter().zip(&ready.logs) {
         let entry = Bson::Document(log_document(entry).unwrap());
         assert_eq!(command.get_array("documents").unwrap(), &vec![entry]);

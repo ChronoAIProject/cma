@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/restart_ready/rules_spec.rs
+@@ -97,3 +97,3 @@
+     if !same {
+-        !continues
++        true
+     } else if continues {

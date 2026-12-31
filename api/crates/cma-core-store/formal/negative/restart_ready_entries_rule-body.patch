@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -154,3 +154,3 @@
+     let ready = last.checked_add(2)?;
+-    Some((ready - 1, ready))
++    Some((ready, ready))
+ }

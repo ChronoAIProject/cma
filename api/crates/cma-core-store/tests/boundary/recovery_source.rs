@@ -134,6 +134,35 @@ async fn a_scope_captures_only_a_segmented_log() {
     assert!(conflict(&changed));
 }
 
+/// Every reader names an Agent that has no row, before it is compared.
+#[tokio::test]
+async fn a_missing_agent_is_not_found() {
+    fn missing<T>(answer: Result<T, TransactionLogError>) -> bool {
+        matches!(
+            answer,
+            Err(TransactionLogError::Domain(SandboxStoreError::NotFound))
+        )
+    }
+    let peer = Peer::start(|command: &Document| {
+        command.get_str("find").ok()?;
+        found(command, vec![])
+    })
+    .await;
+    let (store, agent) = (PeerLog::new(&peer), agent_at(4));
+    let mut session = peer.client.start_session().await.unwrap();
+    assert!(missing(
+        capture_segmented(&store, &agent, &mut session).await
+    ));
+    assert!(missing(fence_filter(&store, &agent, &mut session).await));
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    assert!(missing(
+        capture_segmented_scoped(&store, &agent, &mut scope).await
+    ));
+    assert!(missing(
+        fence_filter_scoped(&store, &agent, &mut scope).await
+    ));
+}
+
 /// The creation row is the only captured row. It is no failure, and no other position has a row.
 #[tokio::test]
 async fn a_recovery_starts_only_from_one_captured_failure() {

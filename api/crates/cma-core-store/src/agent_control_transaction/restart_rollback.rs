@@ -4,7 +4,8 @@ use layer2_core::{
     sandbox::{
         lifecycle::ActiveOpLease,
         store::{
-            AgentControlStoreError, AgentControlTarget, AgentRestartAcceptance, SandboxStoreError,
+            AgentControlStoreError, AgentControlTarget, AgentRestartAcceptance, AgentRestartSource,
+            SandboxStoreError,
         },
         Agent, AgentStatus, AgentStopReason, SandboxEventKind,
     },
@@ -107,6 +108,22 @@ fn unavailable(error: Error) -> SandboxStoreError {
 // formal: blocked — Store one number as BSON keeps it. | BSON integer conversion | A number beyond the signed range is corruption that names the field. | restart_rollback::a_number_beyond_the_signed_range_is_named
 fn number(value: u64, field: &str) -> Result<i64, SandboxStoreError> {
     signed(value, field).map_err(SandboxStoreError::Corrupt)
+}
+
+/// Borrow the source of a Restart for the rules.
+#[doc(hidden)]
+// formal: blocked — Borrow the source of a Restart for the rules. | Layer 2 Restart source | Each text is borrowed and both numbers are copied unchanged. | restart_rollback::the_source_of_a_restart_keeps_every_value
+pub fn restarted_from<'a>(operation: &'a str, source: &'a AgentRestartSource) -> RestartedFrom<'a> {
+    let runtime = source.runtime();
+    RestartedFrom {
+        operation,
+        sandbox: runtime.sandbox_id.as_str(),
+        generation: runtime.generation,
+        boot: &runtime.boot_id,
+        home: &runtime.home_identity,
+        worktree_revision: source.worktree_revision,
+        conversation: &source.conversation_id,
+    }
 }
 
 impl<'a, R> StoppedRestart<'a, R> {
@@ -213,15 +230,7 @@ impl<R: Serialize + Sync> AdmittedRollback<'_, R> {
             authority: reservation.get_i64("authority_fence").ok(),
         };
         let runtime = source.runtime();
-        let from = RestartedFrom {
-            operation: &active.operation_id,
-            sandbox: runtime.sandbox_id.as_str(),
-            generation: runtime.generation,
-            boot: &runtime.boot_id,
-            home: &runtime.home_identity,
-            worktree_revision: source.worktree_revision,
-            conversation: &source.conversation_id,
-        };
+        let from = restarted_from(&active.operation_id, &source);
         let retained = || matches_retained_runtime(&current.sandbox, runtime);
         let worktree = current.worktree.revision;
         if !rollback_stopped(&rollback, &reserved, &from, &reply, worktree, retained) {

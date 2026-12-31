@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -147,3 +147,4 @@
+ ) -> bool {
+-    renewed && held <= fence && times_ordered(updated, published)
++    let _ = (held, fence);
++    renewed && times_ordered(updated, published)
+ }

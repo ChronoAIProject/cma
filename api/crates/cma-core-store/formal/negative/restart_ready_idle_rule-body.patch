@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/restart_ready/rules.rs
++++ b/src/agent_worker_transaction/restart_ready/rules.rs
+@@ -106,3 +106,2 @@
+         && agent.stop.is_none()
+-        && agent.active_turn.is_none()
+         && parents.worktree_revision == worktree_revision

@@ -14,6 +14,7 @@ pub enum StepError<D, E> {
 
 /// An error of one admission transaction.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
 pub enum AdmissionError<D, E> {
     Domain(D),
     Driver(E),

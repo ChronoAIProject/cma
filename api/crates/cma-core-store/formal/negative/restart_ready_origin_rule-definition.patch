@@ -1,0 +1,21 @@
+--- a/src/agent_worker_transaction/restart_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/restart_ready/rules_spec.rs
+@@ -17,10 +17,10 @@
+ pub open spec fn restart_ready_origin_rule(left: &EffectOrigin<'_>, right: &EffectOrigin<'_>, same: bool) -> bool {
+-    same <==> {
+-        &&& left.fence == right.fence
+-        &&& left.sandbox@ == right.sandbox@
+-        &&& left.generation == right.generation
+-        &&& left.home@ == right.home@
+-        &&& left.boot@ == right.boot@
+-        &&& restart_ready_same_text(left.workspace, right.workspace)
+-    }
++    right.workspace is Some ==> (same <==> {
++        &&& left.fence == right.fence
++        &&& left.sandbox@ == right.sandbox@
++        &&& left.generation == right.generation
++        &&& left.home@ == right.home@
++        &&& left.boot@ == right.boot@
++        &&& restart_ready_same_text(left.workspace, right.workspace)
++    })
+ }

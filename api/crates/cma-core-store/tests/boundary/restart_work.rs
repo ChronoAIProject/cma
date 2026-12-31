@@ -235,7 +235,11 @@ pub(super) fn restart_row(lease: &ActiveOpLease, accepted: &AgentRestartAcceptan
     row
 }
 
-fn next_open(agent: &Agent, incarnation: u64, conversation: Option<&str>) -> AgentOpenRequest {
+pub(super) fn next_open(
+    agent: &Agent,
+    incarnation: u64,
+    conversation: Option<&str>,
+) -> AgentOpenRequest {
     AgentOpenRequest::new(
         AgentProcessAction::Open.operation_id(agent.id.as_str(), incarnation),
         RuntimeOptions {

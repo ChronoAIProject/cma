@@ -11,13 +11,13 @@ use crate::{
     },
 };
 use cma_core_store::{
-    agent_worker_transaction::owner_stop::{self, AcknowledgedStop, StopSteps},
+    agent_worker_transaction::owner_stop::{self, AcknowledgedStop, SettlementSteps},
     guarded::TransitionOutcome,
 };
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use mongodb::{bson::Document, ClientSession};
 
-const STOP_STEPS: StopSteps<MongoSandboxStore> = StopSteps {
+pub(super) const SETTLEMENT_STEPS: SettlementSteps<MongoSandboxStore> = SettlementSteps {
     readers: READERS,
     settle_budget: settle_stop_budget,
     append_event: APPEND_EVENT,
@@ -71,7 +71,7 @@ impl MongoSandboxStore {
                 Stage::OwnerStop,
                 (self, &stop),
                 |&(store, stop), scope| {
-                    Box::pin(stop.settle((store, store.core()), &STOP_STEPS, scope))
+                    Box::pin(stop.settle((store, store.core()), &SETTLEMENT_STEPS, scope))
                 },
             )
             .await?;

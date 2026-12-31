@@ -270,8 +270,10 @@ async fn a_proved_absence_holds_the_sandbox_that_was_read() {
         assert_eq!(update.get_document("q").unwrap(), &filter);
         let raised = doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}};
         assert_eq!(update.get_document("u").unwrap(), &raised);
-        assert_eq!(read.get_document("lsid"), write.get_document("lsid"));
-        assert!(read.get_document("lsid").is_ok());
+        assert_eq!(
+            read.get_document("lsid").unwrap(),
+            write.get_document("lsid").unwrap()
+        );
 
         // The fixture turns this revision into one above Int64.
         let above = attempt(&work, false, Some(vec![row(status, -1)]), None).await;

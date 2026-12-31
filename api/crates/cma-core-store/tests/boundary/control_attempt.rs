@@ -286,3 +286,23 @@ fn each_step_error_keeps_its_category() {
         }
     }
 }
+
+#[test]
+fn a_refused_control_keeps_its_category() {
+    use cma_core_store::{
+        agent_control_attempt::BodyError, agent_control_errors::history_error,
+        agent_control_transaction::ApplyError,
+    };
+    for error in super::control_parents::every_control_error() {
+        let expected = history_error(error.clone());
+        match BodyError::from(ApplyError::Domain(error)) {
+            BodyError::Domain(answer) => assert_eq!(answer, expected),
+            _ => panic!("{expected:?}: the refusal is lost"),
+        }
+    }
+    let driver = ApplyError::Driver(mongodb::error::Error::custom("driver payload"));
+    match BodyError::from(driver) {
+        BodyError::Driver(error) => assert!(error.to_string().contains("driver payload")),
+        _ => panic!("the driver error is lost"),
+    }
+}

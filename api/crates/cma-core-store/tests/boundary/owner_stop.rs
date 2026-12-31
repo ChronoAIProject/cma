@@ -55,7 +55,6 @@ use mongodb::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const AT: &str = "2026-12-31T00:01:00Z";
-const PARENTS: [&str; 3] = ["worktrees", "workspaces", "sandboxes"];
 /// Every write of a Stop whose reply stays and whose Worktree was still being created.
 const WRITES: [&str; 8] = [
     "update agents",
@@ -228,7 +227,7 @@ pub(super) fn fence_effect<'a>(
     Box::pin(async { written.await.map_err(BodyError::Fence) })
 }
 
-const STEPS: StopSteps<HistoryLog> = StopSteps {
+pub(super) const STEPS: SettlementSteps<HistoryLog> = SettlementSteps {
     readers: LINEAGE,
     settle_budget,
     append_event,
@@ -443,8 +442,8 @@ async fn a_stop_ends_its_agent_its_log_and_its_worktree_together() {
         let mut fields = change.get_document("$set").unwrap().clone();
         let proof = fields.remove(INTEGRITY_FIELD).unwrap();
         let proof = proof.as_document().unwrap();
-        assert_eq!(proof.get_i64("head_seq"), Ok(3));
-        assert_eq!(proof.get_i64("bound_agent_revision"), Ok(6));
+        assert_eq!(proof.get_i64("head_seq").unwrap(), 3);
+        assert_eq!(proof.get_i64("bound_agent_revision").unwrap(), 6);
         let mut own = agent_replacement_fields(&agent).unwrap();
         own.insert("last_seq", 3_i64);
         own.insert("agent_settled_operation", &operation);
@@ -473,7 +472,7 @@ async fn a_stop_ends_its_agent_its_log_and_its_worktree_together() {
             },
         };
         assert_eq!(inserted(&sent[1]), &log_document(&entry).unwrap());
-        assert_eq!(inserted(&sent[2]).get_str("_id"), Ok("agt_fixture"));
+        assert_eq!(inserted(&sent[2]).get_str("_id").unwrap(), "agt_fixture");
         if !keeps {
             // An older reply must not outlive the Stop that replaces it.
             let (filter, change) = update(&sent[6]);
@@ -484,7 +483,7 @@ async fn a_stop_ends_its_agent_its_log_and_its_worktree_together() {
         }
         let (_, change) = update(&sent[sent.len() - 2]);
         let fields = change.get_document("$set").unwrap();
-        assert_eq!(fields.get_str("status"), Ok("failed"));
+        assert_eq!(fields.get_str("status").unwrap(), "failed");
         let event = inserted(&sent[sent.len() - 1]);
         let expected = SandboxEvent {
             sandbox_id: agent.sandbox_id.clone(),
@@ -756,9 +755,9 @@ async fn an_unknown_commit_is_applied_only_with_its_stopped_agent() {
                 "workspace_id": "wks_fixture", "worktree_id": "wkt_fixture",
                 "agent_settled_operation": &operation, "agent_stop_finality": &finality,
             };
-            assert_eq!(command.get_document("filter"), Ok(&filter));
+            assert_eq!(command.get_document("filter").unwrap(), &filter);
             let concern = command.get_document("readConcern").unwrap();
-            assert_eq!(concern.get_str("level"), Ok("majority"));
+            assert_eq!(concern.get_str("level").unwrap(), "majority");
             let after = concern.get_timestamp("afterClusterTime").unwrap();
             assert!(after.time == 9 && after.increment == 1);
         }

@@ -628,7 +628,7 @@ async fn every_answer_of_the_park_has_its_fields() {
     }
 
     let parking = StartupClaimSteps {
-        park: Some(|application, _, _, _, lease, _| {
+        park: Some(|application: &Application, _, _, _, lease, _| {
             // The park is asked with the lease that this claim will store.
             assert_eq!(lease.owner_member, "member");
             application.called("park");

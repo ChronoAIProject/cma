@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/restart_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/restart_ready/rules_spec.rs
+@@ -117,3 +117,3 @@
+     };
+-    publishable <==> renewed && held <= fence && ordered
++    publishable ==> renewed && held <= fence && ordered
+ }

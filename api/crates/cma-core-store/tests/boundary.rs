@@ -1649,6 +1649,8 @@ mod recovery_observations;
 mod restart_dispatch;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
+#[path = "boundary/restart_ready.rs"]
+mod restart_ready;
 #[path = "boundary/restart_receipt.rs"]
 mod restart_receipt;
 #[path = "boundary/restart_rollback.rs"]

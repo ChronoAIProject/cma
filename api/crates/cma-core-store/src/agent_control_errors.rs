@@ -20,3 +20,21 @@ pub fn unavailable(error: mongodb::error::Error) -> AgentControlStoreError {
 pub fn unknown_control(error: impl Display) -> AgentControlStoreError {
     AgentControlStoreError::Unavailable(format!("agent control commit remained unknown: {error}"))
 }
+
+/// Report the history of a control to a caller that waits for a store answer.
+// formal: blocked — Keep a missing Agent, a corrupt record and an unanswered read, and report every other refusal as a conflict. | Layer 2 control and store errors | The verifier does not see either error; the test names every one. | agent_control_errors::every_control_error_has_its_store_error
+pub fn history_error(error: AgentControlStoreError) -> SandboxStoreError {
+    match error {
+        AgentControlStoreError::NotFound => SandboxStoreError::NotFound,
+        AgentControlStoreError::Corrupt(detail) => SandboxStoreError::Corrupt(detail),
+        AgentControlStoreError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
+        AgentControlStoreError::StatusConflict { .. }
+        | AgentControlStoreError::WorkConflict { .. }
+        | AgentControlStoreError::StopReasonConflict
+        | AgentControlStoreError::Conflict
+        | AgentControlStoreError::RestartEvidenceRequired
+        | AgentControlStoreError::RestartTurnUnsettled
+        | AgentControlStoreError::WorktreeRecoveryConflict
+        | AgentControlStoreError::LimitReached { .. } => SandboxStoreError::Conflict,
+    }
+}

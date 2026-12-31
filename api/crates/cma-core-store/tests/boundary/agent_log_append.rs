@@ -9,7 +9,7 @@ use cma_core_store::{
     agent_log_storage::{
         append::{append, append_in_transaction, rules::*, unsent, Appended},
         append_readback::CompleteLogReader,
-        complete_scan::CompleteLogAudit,
+        complete_scan::{CompleteLogAudit, IntegrityFailurePolicy},
         legacy_proof::{LegacyProofStore, LogVisit},
         parse_integrity,
         scan::CompleteScan,
@@ -222,6 +222,18 @@ impl CompleteLogReader for StartedStore {
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
         unreachable!("an absent Agent has no log")
     }
+
+    fn scan_in_transaction<'a>(
+        &'a self,
+        _: bool,
+        _: &'a AgentId,
+        _: u64,
+        _: &'a mut ClientSession,
+        _: IntegrityFailurePolicy,
+        _: &'a mut LogVisit<'a>,
+    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
+        unreachable!("an absent Agent has no log")
+    }
 }
 
 /// Note the Agent and the entry that ask for suggestions.
@@ -415,8 +427,8 @@ async fn an_append_writes_above_exactly_the_head_it_read() {
         assert_eq!(update.get_document("q").unwrap(), &head);
         let change = update.get_document("u").unwrap();
         let fields = change.get_document("$set").unwrap();
-        assert_eq!(fields.get_i64("last_seq"), Ok(2));
-        assert_eq!(fields.get_i64("record.conversation.last_seq"), Ok(2));
+        assert_eq!(fields.get_i64("last_seq").unwrap(), 2);
+        assert_eq!(fields.get_i64("record.conversation.last_seq").unwrap(), 2);
         assert_eq!(fields.len(), 3, "a reply carries no message checkpoint");
         let proof = parse_integrity(fields).unwrap().unwrap();
         assert_eq!((proof.head_seq, proof.semantic.through_seq), (2, 2));

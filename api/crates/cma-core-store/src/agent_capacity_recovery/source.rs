@@ -163,7 +163,7 @@ pub async fn capture_segmented_scoped<S: CaptureStore<Identity = TransactionIden
         .map(Some)
 }
 
-// formal: core — Read the Agent row on the caller's session and hand it to the comparison. | MongoDB driver | An absent Agent is not found. The comparison names its own rule. | agent_stop_evidence::rules::required_value
+// formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's session and hand it to the comparison. | agent_stop_evidence::rules::required_value
 async fn current_row<S: SegmentLogStore>(
     store: &S,
     agent: &Agent,
@@ -179,7 +179,7 @@ async fn current_row<S: SegmentLogStore>(
     validate_row::<S::Reads>(agent, row)
 }
 
-// formal: core — Read the Agent row on the caller's transaction and hand it to the comparison. | MongoDB driver | An absent Agent is not found. The comparison names its own rule. | agent_stop_evidence::rules::required_value
+// formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's transaction and hand it to the comparison. | agent_stop_evidence::rules::required_value
 async fn current_row_scoped<S: SegmentLogStore>(
     store: &S,
     agent: &Agent,
