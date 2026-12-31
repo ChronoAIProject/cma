@@ -174,7 +174,8 @@ pub struct ActiveRequest<'a> {
 
 /// Rule — An update starts only from the unchanged Active Sandbox without an operation or an open credential. The request must be complete and name an immutable image.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires same.requires((observed.sandbox, expected)), immutable.requires((request.target_image,)),
+    requires same.requires((observed.sandbox, expected)), one_comparison(same, observed.sandbox, expected),
+        immutable.requires((request.target_image,)), one_judgement(immutable, request.target_image),
     ensures active_update_rule(observed, expected, request, same, immutable, admitted)
 ))]
 pub fn active_update_admitted<S, L, C>(
@@ -228,7 +229,7 @@ pub struct OriginalRuntime<'a> {
 
 /// Rule — The replaced runtime is named, booted and numbered. It runs an immutable image that is not the target.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires runtime matches Some(runtime) ==> immutable.requires((runtime.image,)),
+    requires runtime matches Some(runtime) ==> immutable.requires((runtime.image,)) && one_judgement(immutable, runtime.image),
     ensures original_runtime_rule(runtime, target_image, immutable, admitted)
 ))]
 pub fn original_runtime_admitted(
@@ -280,7 +281,7 @@ pub struct ContinuedRequest<'a> {
 
 /// Rule — A stored request continues only as itself, after its own Revive has published the original image. The first fence of the Revive is compared last.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
-    requires origin_fence.requires(()),
+    requires origin_fence.requires(()), one_fence(origin_fence),
     ensures followup_continues_rule(intent, first_leg_fence, revive, request, origin_fence, admitted)
 ))]
 pub fn followup_continues<E>(

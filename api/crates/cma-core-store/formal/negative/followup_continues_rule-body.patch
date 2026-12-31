@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_request_rules.rs
 +++ b/src/sandbox_transactions/image_update_request_rules.rs
-@@ -306,5 +306,4 @@
+@@ -307,5 +307,4 @@
          && revive.operation_id == intent.first_leg_id
          && executed
 -        && own_result

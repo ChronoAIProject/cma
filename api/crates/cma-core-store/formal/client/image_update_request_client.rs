@@ -2,7 +2,7 @@ use cma_core_store::sandbox_transactions::image_update_admission::rules::Admissi
 use cma_core_store::sandbox_transactions::image_update_followup_rules::StoredOwnerEpoch;
 use cma_core_store::sandbox_transactions::image_update_request_rules::{
     active_update_admitted, admission_fence, carries_home_recovery, evidence_write, followup_continues, home_is_kept,
-    intent_write, judged, kept_request_step, open_followup, original_runtime_admitted, owner_epoch_is_current,
+    intent_write, judged, one_comparison, one_fence, one_judgement, kept_request_step, open_followup, original_runtime_admitted, owner_epoch_is_current,
     paused_update_admitted, row_epoch, single_judgement, stored_intent_admitted, target_generation, update_names_complete,
     ActiveRequest, ContinuedRequest, EvidenceWrite, IntentWrite, KeptHome, KeptRequest, KeptRequestStep, ObservedSandbox,
     OriginalRuntime, PausedRequest, PublishedRevive, UpdateNames,
@@ -94,22 +94,26 @@ verus! {
         assert(own == Ok::<Option<&str>, ()>(Some(target)) && settled == Ok::<Option<&str>, ()>(None) && reviving == Ok::<Option<&str>, ()>(None) && paused is Err && unnumbered is Err); // checks open_followup_rule with image_update_request_client::a_target_continues_only_after_a_revive in image_update_request::a_recorded_target_continues_after_its_revive
     }
 
-    pub fn only_the_unchanged_active_sandbox_is_updated(name: &str, empty: &str, image: &str, row: u64, other: u64)
-        requires name@.len() > 0, empty@.len() == 0, row != other,
+    pub fn only_the_unchanged_active_sandbox_is_updated<S, E: Copy + FnOnce(&S, &S) -> bool, F: Copy + FnOnce(&str) -> bool>(
+        name: &str, empty: &str, image: &str, mutable: &str, row: &S, other: &S, same: E, immutable: F,
+    )
+        requires
+            name@.len() > 0, empty@.len() == 0,
+            same.requires((row, row)), one_comparison(same, row, row), same.ensures((row, row), true),
+            same.requires((row, other)), one_comparison(same, row, other), same.ensures((row, other), false),
+            immutable.requires((image,)), one_judgement(immutable, image), immutable.ensures((image,), true),
+            immutable.requires((mutable,)), one_judgement(immutable, mutable), immutable.ensures((mutable,), false),
     {
-        let same = |a: &u64, b: &u64| -> (same: bool) ensures same == (*a == *b) { *a == *b };
-        let yes = |image: &str| -> (yes: bool) ensures yes { true };
-        let no = |image: &str| -> (yes: bool) ensures !yes { false };
         let asked = ActiveRequest { request_id: name, operation_id: name, target_image: image, owner_member: name, owner_epoch: 3, admitted_at_ms: 1 };
-        let idle = ObservedSandbox { sandbox: &row, status: SandboxStatus::Active, operation: None::<&u8>, pending_credential: None::<&u8> };
-        let own = active_update_admitted(&idle, &row, asked, same, yes);
-        let changed = active_update_admitted(&idle, &other, asked, same, yes);
-        let moving = active_update_admitted(&idle, &row, asked, same, no);
-        let unowned = active_update_admitted(&idle, &row, ActiveRequest { owner_epoch: 0, ..asked }, same, yes);
-        let unnamed = active_update_admitted(&idle, &row, ActiveRequest { owner_member: empty, ..asked }, same, yes);
-        let busy = active_update_admitted(&ObservedSandbox { sandbox: &row, status: SandboxStatus::Active, operation: Some(&1u8), pending_credential: None::<&u8> }, &row, asked, same, yes);
-        let rotating = active_update_admitted(&ObservedSandbox { sandbox: &row, status: SandboxStatus::Active, operation: None::<&u8>, pending_credential: Some(&1u8) }, &row, asked, same, yes);
-        let paused = active_update_admitted(&ObservedSandbox { sandbox: &row, status: SandboxStatus::Paused, operation: None::<&u8>, pending_credential: None::<&u8> }, &row, asked, same, yes);
+        let idle = ObservedSandbox { sandbox: row, status: SandboxStatus::Active, operation: None::<&u8>, pending_credential: None::<&u8> };
+        let own = active_update_admitted(&idle, row, asked, same, immutable);
+        let changed = active_update_admitted(&idle, other, asked, same, immutable);
+        let moving = active_update_admitted(&idle, row, ActiveRequest { target_image: mutable, ..asked }, same, immutable);
+        let unowned = active_update_admitted(&idle, row, ActiveRequest { owner_epoch: 0, ..asked }, same, immutable);
+        let unnamed = active_update_admitted(&idle, row, ActiveRequest { owner_member: empty, ..asked }, same, immutable);
+        let busy = active_update_admitted(&ObservedSandbox { sandbox: row, status: SandboxStatus::Active, operation: Some(&1u8), pending_credential: None::<&u8> }, row, asked, same, immutable);
+        let rotating = active_update_admitted(&ObservedSandbox { sandbox: row, status: SandboxStatus::Active, operation: None::<&u8>, pending_credential: Some(&1u8) }, row, asked, same, immutable);
+        let paused = active_update_admitted(&ObservedSandbox { sandbox: row, status: SandboxStatus::Paused, operation: None::<&u8>, pending_credential: None::<&u8> }, row, asked, same, immutable);
         assert(own && !changed && !moving && !unowned && !unnamed && !busy && !rotating && !paused); // checks active_update_rule with image_update_request_client::only_the_unchanged_active_sandbox_is_updated in image_update_request::only_an_unchanged_active_sandbox_is_updated
     }
 
@@ -125,28 +129,34 @@ verus! {
         assert(own && !next && first && !missing && !damaged && !unsigned); // checks owner_epoch_rule with image_update_request_client::a_row_without_an_epoch_has_the_first in image_update_request::the_row_keeps_the_owner_epoch
     }
 
-    pub fn the_replaced_runtime_is_booted(runtime_id: &str, boot: &str, empty: &str, image: &str, target: &str)
-        requires runtime_id@.len() > 0, boot@.len() > 0, empty@.len() == 0, image@ != target@,
+    pub fn the_replaced_runtime_is_booted<F: Copy + FnOnce(&str) -> bool>(
+        runtime_id: &str, boot: &str, empty: &str, image: &str, mutable: &str, target: &str, immutable: F,
+    )
+        requires
+            runtime_id@.len() > 0, boot@.len() > 0, empty@.len() == 0, image@ != target@, mutable@ != target@,
+            immutable.requires((image,)), one_judgement(immutable, image), immutable.ensures((image,), true),
+            immutable.requires((mutable,)), one_judgement(immutable, mutable), immutable.ensures((mutable,), false),
     {
-        let yes = |image: &str| -> (yes: bool) ensures yes { true };
-        let no = |image: &str| -> (yes: bool) ensures !yes { false };
         let row = OriginalRuntime { runtime_id, boot_id: Some(boot), generation: Some(4), image };
-        let own = original_runtime_admitted(Some(row), target, yes);
-        let moving = original_runtime_admitted(Some(row), target, no);
-        let same = original_runtime_admitted(Some(row), image, yes);
-        let unbooted = original_runtime_admitted(Some(OriginalRuntime { boot_id: None, ..row }), target, yes);
-        let empty_boot = original_runtime_admitted(Some(OriginalRuntime { boot_id: Some(empty), ..row }), target, yes);
-        let unnumbered = original_runtime_admitted(Some(OriginalRuntime { generation: Some(0), ..row }), target, yes);
-        let missing = original_runtime_admitted(None, target, yes);
+        let own = original_runtime_admitted(Some(row), target, immutable);
+        let moving = original_runtime_admitted(Some(OriginalRuntime { image: mutable, ..row }), target, immutable);
+        let same = original_runtime_admitted(Some(row), image, immutable);
+        let unbooted = original_runtime_admitted(Some(OriginalRuntime { boot_id: None, ..row }), target, immutable);
+        let empty_boot = original_runtime_admitted(Some(OriginalRuntime { boot_id: Some(empty), ..row }), target, immutable);
+        let unnumbered = original_runtime_admitted(Some(OriginalRuntime { generation: Some(0), ..row }), target, immutable);
+        let missing = original_runtime_admitted(None, target, immutable);
         assert(own && !moving && !same && !unbooted && !empty_boot && !unnumbered && !missing); // checks original_runtime_rule with image_update_request_client::the_replaced_runtime_is_booted in image_update_request::the_replaced_runtime_is_booted_and_numbered
     }
 
-    pub fn a_request_continues_only_as_itself(request: &str, leg: &str, operation: &str, original: &str, target: &str, other: &str)
-        requires other@ != request@, other@ != leg@, other@ != operation@, other@ != original@, other@ != target@,
+    pub fn a_request_continues_only_as_itself<E, A: FnOnce() -> Result<i64, E>, B: FnOnce() -> Result<i64, E>, C: Copy + FnOnce() -> Result<i64, E>>(
+        request: &str, leg: &str, operation: &str, original: &str, target: &str, other: &str, first: A, later: B, unread: C, Ghost(error): Ghost<E>,
+    )
+        requires
+            other@ != request@, other@ != leg@, other@ != operation@, other@ != original@, other@ != target@,
+            first.requires(()), one_fence(first), first.ensures((), Ok(4)),
+            later.requires(()), one_fence(later), later.ensures((), Ok(5)),
+            unread.requires(()), one_fence(unread), unread.ensures((), Err(error)),
     {
-        let first = || -> (fence: Result<i64, u8>) ensures fence == Ok::<i64, u8>(4) { Ok(4) };
-        let later = || -> (fence: Result<i64, u8>) ensures fence == Ok::<i64, u8>(5) { Ok(5) };
-        let unread = || -> (fence: Result<i64, u8>) ensures fence == Err::<i64, u8>(7) { Err(7) };
         let intent = names(request, leg, original, target);
         let revive = PublishedRevive { kind: MajorOpKind::ReviveSandbox, operation_id: leg, fence: 6, committed_phase: Some("executing"), result_fence: Some(6) };
         let asked = ContinuedRequest { recorded_target: target, request_id: request, operation_id: operation, target_image: target, derived_operation_id: operation, running_image: original };
@@ -160,8 +170,8 @@ verus! {
         let open = followup_continues(intent, 4, PublishedRevive { committed_phase: None, ..revive }, asked, unread);
         let stale = followup_continues(intent, 4, PublishedRevive { result_fence: Some(5), ..revive }, asked, unread);
         let pause = followup_continues(intent, 4, PublishedRevive { kind: MajorOpKind::PauseSandbox, ..revive }, asked, unread);
-        let no = Ok::<bool, u8>(false);
-        assert(own == Ok::<bool, u8>(true) && refenced == no && failed == Err::<bool, u8>(7) && foreign == no && underived == no && moved == no && replaced == no && open == no && stale == no && pause == no); // checks followup_continues_rule with image_update_request_client::a_request_continues_only_as_itself in image_update_request::a_request_continues_only_as_itself
+        let ghost no = Ok::<bool, E>(false);
+        assert(own == Ok::<bool, E>(true) && refenced == no && failed == Err::<bool, E>(error) && foreign == no && underived == no && moved == no && replaced == no && open == no && stale == no && pause == no); // checks followup_continues_rule with image_update_request_client::a_request_continues_only_as_itself in image_update_request::a_request_continues_only_as_itself
     }
 
     pub fn an_update_keeps_a_bound_home(uid: &str, version: &str, empty: &str)

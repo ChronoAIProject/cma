@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_request_rules.rs
 +++ b/src/sandbox_transactions/image_update_request_rules.rs
-@@ -333,5 +333,5 @@
+@@ -334,5 +334,5 @@
      match home {
          Some(KeptHome {
 -            released: false,

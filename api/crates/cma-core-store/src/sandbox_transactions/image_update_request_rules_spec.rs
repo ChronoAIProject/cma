@@ -12,18 +12,34 @@ pub open spec fn single_judgement<F: Fn(&str) -> bool>(immutable: F) -> bool {
     forall|image: Seq<char>| !(#[trigger] judged(immutable, image, true) && #[trigger] judged(immutable, image, false))
 }
 
-pub open spec fn names_differ(names: UpdateNames<'_>) -> bool {
-    &&& names.request_id@.len() > 0 && names.first_leg_id@.len() > 0
-    &&& names.request_id@ != names.first_leg_id@
-    &&& names.original_image@ != names.target_image@
+/// The check of this one image has at most one answer.
+#[verifier::prophetic]
+pub open spec fn one_judgement<F: FnOnce(&str) -> bool>(immutable: F, image: &str) -> bool {
+    !(immutable.ensures((image,), true) && immutable.ensures((image,), false))
+}
+
+/// The comparison of these two Sandboxes has at most one answer.
+#[verifier::prophetic]
+pub open spec fn one_comparison<S, E: FnOnce(&S, &S) -> bool>(same: E, stored: &S, expected: &S) -> bool {
+    !(same.ensures((stored, expected), true) && same.ensures((stored, expected), false))
+}
+
+/// The late read of the first fence has at most one result, with its value or its error.
+#[verifier::prophetic]
+pub open spec fn one_fence<E, O: FnOnce() -> Result<i64, E>>(origin_fence: O) -> bool {
+    forall|one: Result<i64, E>, other: Result<i64, E>|
+        #[trigger] origin_fence.ensures((), one) && #[trigger] origin_fence.ensures((), other) ==> one == other
 }
 
 #[verifier::prophetic]
 pub open spec fn update_names_rule<F: Fn(&str) -> bool>(names: UpdateNames<'_>, immutable: F, complete: bool) -> bool {
+    let differ = names.request_id@.len() > 0 && names.first_leg_id@.len() > 0
+        && names.request_id@ != names.first_leg_id@
+        && names.original_image@ != names.target_image@;
     if complete {
-        names_differ(names) && judged(immutable, names.original_image@, true) && judged(immutable, names.target_image@, true)
+        differ && judged(immutable, names.original_image@, true) && judged(immutable, names.target_image@, true)
     } else {
-        !names_differ(names) || judged(immutable, names.original_image@, false) || judged(immutable, names.target_image@, false)
+        !differ || judged(immutable, names.original_image@, false) || judged(immutable, names.target_image@, false)
     }
 }
 
@@ -80,21 +96,18 @@ pub open spec fn open_followup_rule(
     }
 }
 
-pub open spec fn active_request_complete<S, L, C>(observed: &ObservedSandbox<'_, S, L, C>, request: ActiveRequest<'_>) -> bool {
-    &&& observed.status is Active && observed.operation is None && observed.pending_credential is None
-    &&& request.request_id@.len() > 0 && request.operation_id@.len() > 0 && request.owner_member@.len() > 0
-    &&& request.admitted_at_ms > 0 && request.owner_epoch > 0
-}
-
 #[verifier::prophetic]
 pub open spec fn active_update_rule<S, L, C, E: FnOnce(&S, &S) -> bool, F: FnOnce(&str) -> bool>(
     observed: &ObservedSandbox<'_, S, L, C>, expected: &S, request: ActiveRequest<'_>, same: E, immutable: F, admitted: bool,
 ) -> bool {
+    let complete = observed.status is Active && observed.operation is None && observed.pending_credential is None
+        && request.request_id@.len() > 0 && request.operation_id@.len() > 0 && request.owner_member@.len() > 0
+        && request.admitted_at_ms > 0 && request.owner_epoch > 0;
     if admitted {
-        active_request_complete(observed, request)
+        complete
             && same.ensures((observed.sandbox, expected), true) && immutable.ensures((request.target_image,), true)
     } else {
-        !active_request_complete(observed, request)
+        !complete
             || same.ensures((observed.sandbox, expected), false) || immutable.ensures((request.target_image,), false)
     }
 }
@@ -107,37 +120,20 @@ pub open spec fn owner_epoch_rule(stored: StoredOwnerEpoch, requested: u64, curr
     }
 }
 
-pub open spec fn numbered_boot(runtime: OriginalRuntime<'_>, target_image: &str) -> bool {
-    &&& runtime.runtime_id@.len() > 0
-    &&& runtime.boot_id is Some && runtime.boot_id->0@.len() > 0
-    &&& runtime.generation is Some && runtime.generation->0 > 0
-    &&& runtime.image@ != target_image@
-}
-
 #[verifier::prophetic]
 pub open spec fn original_runtime_rule<F: FnOnce(&str) -> bool>(
     runtime: Option<OriginalRuntime<'_>>, target_image: &str, immutable: F, admitted: bool,
 ) -> bool {
     match runtime {
         None => !admitted,
-        Some(runtime) => if admitted {
-            numbered_boot(runtime, target_image) && immutable.ensures((runtime.image,), true)
-        } else {
-            !numbered_boot(runtime, target_image) || immutable.ensures((runtime.image,), false)
+        Some(runtime) => {
+            let numbered = runtime.runtime_id@.len() > 0
+                && runtime.boot_id is Some && runtime.boot_id->0@.len() > 0
+                && runtime.generation is Some && runtime.generation->0 > 0
+                && runtime.image@ != target_image@;
+            if admitted { numbered && immutable.ensures((runtime.image,), true) } else { !numbered || immutable.ensures((runtime.image,), false) }
         },
     }
-}
-
-pub open spec fn own_revive_published(
-    intent: UpdateNames<'_>, revive: PublishedRevive<'_>, request: ContinuedRequest<'_>,
-) -> bool {
-    &&& request.recorded_target@ == request.target_image@ && intent.target_image@ == request.target_image@
-    &&& intent.original_image@ == request.running_image@
-    &&& intent.request_id@ == request.request_id@
-    &&& revive.kind is ReviveSandbox && revive.operation_id@ == intent.first_leg_id@
-    &&& revive.committed_phase is Some && revive.committed_phase->0@ == "executing"@
-    &&& revive.result_fence == Some(revive.fence)
-    &&& request.operation_id@ == request.derived_operation_id@
 }
 
 #[verifier::prophetic]
@@ -145,7 +141,14 @@ pub open spec fn followup_continues_rule<E, O: FnOnce() -> Result<i64, E>>(
     intent: UpdateNames<'_>, first_leg_fence: i64, revive: PublishedRevive<'_>, request: ContinuedRequest<'_>,
     origin_fence: O, admitted: Result<bool, E>,
 ) -> bool {
-    if own_revive_published(intent, revive, request) {
+    let own_revive_published = request.recorded_target@ == request.target_image@ && intent.target_image@ == request.target_image@
+        && intent.original_image@ == request.running_image@
+        && intent.request_id@ == request.request_id@
+        && revive.kind is ReviveSandbox && revive.operation_id@ == intent.first_leg_id@
+        && revive.committed_phase is Some && revive.committed_phase->0@ == "executing"@
+        && revive.result_fence == Some(revive.fence)
+        && request.operation_id@ == request.derived_operation_id@;
+    if own_revive_published {
         match admitted {
             Err(error) => origin_fence.ensures((), Err(error)),
             Ok(admitted) => exists|fence: i64| #[trigger] origin_fence.ensures((), Ok(fence)) && admitted == (fence == first_leg_fence),
