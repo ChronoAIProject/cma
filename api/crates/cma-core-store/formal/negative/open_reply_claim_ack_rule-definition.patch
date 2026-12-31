@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/open_reply_loss/rules_spec.rs
++++ b/src/sandbox_storage/open_reply_loss/rules_spec.rs
+@@ -17,3 +17,2 @@
+ pub open spec fn open_reply_claim_ack_rule(modified: Option<u64>, result: ClaimAcknowledgement) -> bool {
+-    &&& (result is Claimed) <==> modified == Some(1)
+     &&& (result is Unconfirmed) <==> modified is None
