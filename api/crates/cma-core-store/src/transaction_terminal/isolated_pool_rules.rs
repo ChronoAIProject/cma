@@ -32,6 +32,12 @@ pub fn retired_queue_plan(queued: usize, worker_running: bool) -> RetiredQueuePl
     }
 }
 
+/// A borrowed client has no retirement observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(send => ensures retired_client_handoff_rule(owned_retired, has_reaper, send)))]
+pub fn handoff_retired_client(owned_retired: Option<bool>, has_reaper: bool) -> bool {
+    matches!(owned_retired, Some(true)) && has_reaper
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures epoch_ownership_rule(owned, action)))]
 pub fn retirement_access(owned: bool) -> RetirementAccess {
     if owned {

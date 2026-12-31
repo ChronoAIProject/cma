@@ -901,3 +901,13 @@ fn retired_queue_uses_exact_capacity_and_worker_custody() {
     assert!(idle_above_capacity.evict_oldest);
     assert!(idle_above_capacity.start_worker);
 }
+
+#[test]
+fn retired_client_handoff_requires_all_three_conditions() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::handoff_retired_client;
+
+    assert!(handoff_retired_client(Some(true), true));
+    assert!(!handoff_retired_client(None, true));
+    assert!(!handoff_retired_client(Some(false), true));
+    assert!(!handoff_retired_client(Some(true), false));
+}
