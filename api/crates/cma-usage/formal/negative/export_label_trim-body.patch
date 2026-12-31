@@ -1,0 +1,5 @@
+--- a/src/owner_labels/trim.rs
++++ b/src/owner_labels/trim.rs
+@@ -33,1 +33,1 @@
+-                return selected;
++                return None;

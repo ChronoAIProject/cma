@@ -25,6 +25,8 @@ mod option_reader;
 pub mod options;
 pub mod owner_allocation;
 mod owners;
+mod owner_names;
+pub use owner_names::hydrate_report_owner_names;
 mod projection_codec;
 mod projection_manifest;
 pub use projection_manifest::ProjectionManifest;

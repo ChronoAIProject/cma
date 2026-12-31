@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules_spec.rs
++++ b/src/owner_labels/rules_spec.rs
+@@ -92,1 +92,1 @@
+-    result <==> has_identifier_token(text)
++    has_identifier_token(text) ==> result

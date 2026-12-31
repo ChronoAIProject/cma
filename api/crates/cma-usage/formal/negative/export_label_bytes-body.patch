@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules.rs
++++ b/src/owner_labels/rules.rs
+@@ -157,1 +157,1 @@
+-        && !has_substring(text, subject)
++        && has_substring(text, subject)

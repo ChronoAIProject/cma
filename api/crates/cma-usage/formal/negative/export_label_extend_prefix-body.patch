@@ -1,0 +1,5 @@
+--- a/src/owner_labels/literal.rs
++++ b/src/owner_labels/literal.rs
+@@ -33,1 +33,1 @@
+-            return matched + 1;
++            return matched;

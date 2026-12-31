@@ -37,3 +37,7 @@ pub use crate::diagnostic_keys::{diagnostic_key, physical_binding_key};
 
 pub use crate::receipt_query_plan::{receipt_history_position, receipt_window_query, ReceiptWindowQuery};
 pub use crate::receipt_window::{window_decision, IndexedWindow, ReceiptPoint, WindowDecision};
+
+pub mod owner_label_verification {
+    pub use crate::owner_labels::{literal::*, rules::*, selection::*, trim::*};
+}

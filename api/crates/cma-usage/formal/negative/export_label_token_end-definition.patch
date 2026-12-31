@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules_spec.rs
++++ b/src/owner_labels/rules_spec.rs
+@@ -37,1 +37,1 @@
+-    &&& hyphens as int == text.subrange(start as int, end as int).filter(|byte: u8| byte == b'-').len()
++    &&& hyphens <= end - start

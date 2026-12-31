@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules_spec.rs
++++ b/src/owner_labels/rules_spec.rs
+@@ -65,1 +65,1 @@
+-    accepted <==> public_label_rule(text, subject)
++    public_label_rule(text, subject) ==> accepted

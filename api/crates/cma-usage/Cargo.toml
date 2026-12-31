@@ -48,6 +48,11 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Hydrate authorized owner rows with current public names from the directory."
+items = ["hydrate_report_owner_names"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Discover the original measured receipt window and read its history under the caller snapshot."
 items = [
     "measured_receipt_at", "MeasuredReceiptHistory", "MeasuredReceiptHistory::Error",

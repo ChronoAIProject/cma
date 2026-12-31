@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod allocated_evidence;
+mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
 mod completeness_uuid;
@@ -152,3 +153,6 @@ pub use store::measured_receipt::{measured_receipt_at, MeasuredReceiptHistory};
 
 #[cfg(feature = "reporting")]
 pub use store::daily_budget_read::read_owner_daily_budget;
+
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::hydrate_report_owner_names;

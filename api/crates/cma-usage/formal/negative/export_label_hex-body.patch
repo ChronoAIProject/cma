@@ -1,0 +1,5 @@
+--- a/src/owner_labels/rules.rs
++++ b/src/owner_labels/rules.rs
+@@ -10,1 +10,1 @@
+-    matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F')
++    matches!(byte, b'0'..=b'9' | b'a'..=b'g' | b'A'..=b'F')

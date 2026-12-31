@@ -1,0 +1,5 @@
+--- a/src/owner_labels/selection_spec.rs
++++ b/src/owner_labels/selection_spec.rs
+@@ -58,1 +58,1 @@
+-    needed <==> count > 0
++    count > 0 ==> needed

@@ -216,3 +216,20 @@ impl MetricsStore for ReportingStore {
         .await
     }
 }
+
+impl ReportingStore {
+    // formal: core — Pass the original reporting-pool timer and MongoDB directory lookup. | owner_labels::selection::public_name
+    async fn hydrate_owner_names(
+        &self,
+        owners: Vec<&mut layer2_core::sandbox_metrics::Owner>,
+    ) -> Result<()> {
+        cma_usage::hydrate_report_owner_names(
+            owners,
+            || self.time_read("report_owner_names"),
+            |subjects| async move {
+                super::super::directory::public_display_names(&self.client, self.db.name(), &subjects).await
+            },
+        )
+        .await
+    }
+}
