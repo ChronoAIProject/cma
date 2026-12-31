@@ -320,3 +320,14 @@ fn capability_result_keeps_exact_refusal() {
         );
     }
 }
+
+#[test]
+fn approval_id_refusal_keeps_original_text() {
+    for valid in ["approval-17", " 승인 ", &"é".repeat(256)] {
+        assert_eq!(approval_id_operation_result(valid), Ok(()));
+    }
+    let expected = AgentOperationError::InvalidRequest("invalid agent.operation.intent".into());
+    for invalid in ["", " ", "a\u{9f}", &"é".repeat(257)] {
+        assert_eq!(approval_id_operation_result(invalid), Err(expected.clone()));
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -464,3 +464,3 @@
+         ::vstd::prelude::proof! { reveal_strlit("invalid agent.operation.intent"); }
+-        Err(AgentOperationError::InvalidRequest("invalid agent.operation.intent".to_owned()))
++        Err(AgentOperationError::InvalidRequest("invalid approval".to_owned()))
+     }

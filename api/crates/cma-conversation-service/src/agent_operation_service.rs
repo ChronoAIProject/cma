@@ -8,7 +8,8 @@ use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent;
 
 use crate::execution_policy::interrupt_queue_expired;
 use crate::operation_admission::rules::{
-    active_turn, capability_operation_result, first_message_reservation, message_dispatch,
+    active_turn, approval_id_operation_result, capability_operation_result, first_message_reservation,
+    message_dispatch,
     message_status, operation_agent_read, operation_available, ActiveTurn, DispatchGate,
     FirstMessageBoundary, MessageDispatch,
 };
@@ -412,7 +413,7 @@ impl AgentOperationService {
         decision: AgentApprovalDecision,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
-        self.validate_approval_id(&approval_id)?;
+        approval_id_operation_result(&approval_id)?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;

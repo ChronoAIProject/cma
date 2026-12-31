@@ -324,4 +324,17 @@ pub fn check_capability_operation_result(capability: RuntimeCapability) {
     }));
 }
 
+pub fn approval_id_result_preserves_the_literal_refusal() {
+    proof {
+        reveal_strlit(" ");
+        reveal_strlit("a");
+        reveal_strlit("invalid agent.operation.intent");
+        vstd::string::is_ascii_spec_bytes("a");
+    }
+    let refused = approval_id_operation_result(" ");
+    assert(match refused { Err(AgentOperationError::InvalidRequest(detail)) => detail@ == "invalid agent.operation.intent"@, _ => false }); // checks approval_id_operation_result_rule with operation_admission_client::approval_id_result_preserves_the_literal_refusal in operation_admission::approval_id_refusal_keeps_original_text
+    let accepted = approval_id_operation_result("a");
+    assert(accepted is Ok);
+}
+
 }

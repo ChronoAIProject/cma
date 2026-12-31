@@ -1,6 +1,7 @@
 //! Preserve active-turn admission and the order of withheld dispatches.
 
 use cma_conversation_types::sandbox::{agent_io::AgentInputOrder, AgentApprovalDecision};
+use cma_sandbox_domain::agent_operation::admission::valid_operation_approval_id;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::{agent_operation_error::AgentOperationError, capabilities::RuntimeCapability};
 pub use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, status::AgentStatus};
@@ -450,5 +451,17 @@ pub fn capability_operation_result(
     match observed {
         Ok(()) => Ok(()),
         Err(capability) => Err(AgentOperationError::CapabilityUnsupported { capability }),
+    }
+}
+
+// Rule — Reject an invalid approval identifier with its existing public error text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_id_operation_result_rule(approval_id, &result)))]
+pub fn approval_id_operation_result(approval_id: &str) -> Result<(), AgentOperationError> {
+    if valid_operation_approval_id(approval_id) {
+        Ok(())
+    } else {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_strlit("invalid agent.operation.intent"); }
+        Err(AgentOperationError::InvalidRequest("invalid agent.operation.intent".to_owned()))
     }
 }

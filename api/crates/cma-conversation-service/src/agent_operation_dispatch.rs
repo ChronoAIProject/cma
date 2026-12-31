@@ -64,18 +64,6 @@ impl AgentOperationService {
         Ok(())
     }
 
-    pub(super) fn validate_approval_id(
-        &self,
-        approval_id: &str,
-    ) -> Result<(), AgentOperationError> {
-        cma_sandbox_domain::agent_operation::admission::admit_operation_approval(
-            approval_id.to_owned(),
-            super::AgentApprovalDecision::Deny,
-        )
-        .map(|_| ())
-        .map_err(|error| AgentOperationError::InvalidRequest(error.to_string()))
-    }
-
     // formal: core — Refuse an admitted claim before checking queue room, then retain the exact new sequence. | operation_admission::rules::queue_admission
     pub(super) async fn queue_message(
         &self,

@@ -1,3 +1,4 @@
+use cma_sandbox_domain::agent_operation::admission::operation_approval_id_spelling;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -227,6 +228,20 @@ pub open spec fn capability_operation_result_rule(
     match observed {
         Ok(()) => result == Ok(()),
         Err(capability) => result == Err(AgentOperationError::CapabilityUnsupported { capability }),
+    }
+}
+
+pub open spec fn approval_id_operation_result_rule(
+    approval_id: &str,
+    result: &Result<(), AgentOperationError>,
+) -> bool {
+    let valid = operation_approval_id_spelling(approval_id@);
+    match result {
+        Ok(()) => valid,
+        Err(AgentOperationError::InvalidRequest(detail)) => {
+            !valid && detail@ == "invalid agent.operation.intent"@
+        },
+        _ => false,
     }
 }
 
