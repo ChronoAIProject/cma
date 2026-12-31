@@ -47,6 +47,17 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Serve the fixed provider-tool relay with authority supplied by Agent Manager."
+items = [
+    "provider_tool_relay",
+    "provider_tool_relay::AuthoritySource",
+    "provider_tool_relay::AuthoritySource::Credential",
+    "provider_tool_relay::AuthoritySource::current",
+    "provider_tool_relay::router",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select the provider-tool relay request target and the exact setup or invocation mode."
 items = [
     "provider_tool_policy",
@@ -57,9 +68,11 @@ items = [
     "provider_tool_policy::provider_tool_body",
     "provider_tool_policy::provider_tool_capability",
     "provider_tool_policy::provider_tool_credential_bytes",
+    "provider_tool_policy::provider_tool_decoded_credential",
     "provider_tool_policy::provider_tool_json_media",
     "provider_tool_policy::provider_tool_response_chunk",
     "provider_tool_policy::provider_tool_response_head",
+    "provider_tool_policy::provider_tool_response_json",
     "provider_tool_policy::provider_tool_setup",
     "provider_tool_policy::provider_tool_single_header",
     "provider_tool_policy::provider_tool_target",
@@ -1660,7 +1673,7 @@ items = [
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep HTTP projection, runtime integration, MongoDB transactions, and worker registration outside this service."
+text = "Keep public Agent API projection, runtime integration, MongoDB transactions, and worker registration outside this service."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -1678,5 +1691,5 @@ instead = ["layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use the public interface crate for protocol-specific command request and response handling."
+text = "Use the public interface crate for public Agent command protocol handling."
 instead = ["layer1-public"]

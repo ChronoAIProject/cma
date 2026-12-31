@@ -1,5 +1,13 @@
 //! Fixed canonical MCP transport with server-held issuer custody.
-use crate::{auth::persistence::SecretValue, store::MongoProviderToolSource};
+use crate::handoff_recovery::recovery_response;
+#[cfg(test)]
+use crate::provider_tool_policy::RESPONSE_BYTES;
+use crate::provider_tool_policy::{
+    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
+    provider_tool_decoded_credential, provider_tool_json_media, provider_tool_response_chunk,
+    provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
+    provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
+};
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},
@@ -8,51 +16,31 @@ use axum::{
     routing::post,
     Router,
 };
-#[cfg(test)]
-use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
-use cma_conversation_service::provider_tool_policy::{
-    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
-    provider_tool_json_media, provider_tool_response_chunk, provider_tool_response_head,
-    provider_tool_setup, provider_tool_single_header, provider_tool_target,
-    ProviderToolBodyRefusal,
-};
 use std::{sync::Arc, time::Duration};
 
 const REQUEST_BYTES: usize = 128 * 1024;
 const DEADLINE: Duration = Duration::from_secs(70);
 
+/// Supplies the configured upstream and the current owned issuer credential.
 #[async_trait::async_trait]
-trait Authenticate: Send + Sync {
+pub trait AuthoritySource: Send + Sync {
+    type Credential: AsRef<str> + Send;
+
     async fn current(
         &self,
         capability: &str,
         setup: bool,
-    ) -> layer3_adapter::Result<(url::Url, SecretValue)>;
+    ) -> Result<(url::Url, Self::Credential), Response>;
 }
 
-#[async_trait::async_trait]
-impl Authenticate for MongoProviderToolSource {
-    async fn current(
-        &self,
-        capability: &str,
-        setup: bool,
-    ) -> layer3_adapter::Result<(url::Url, SecretValue)> {
-        let authority = self.authenticate_relay(capability, setup).await?;
-        Ok((authority.upstream, authority.credential))
-    }
-}
-
-#[derive(Clone)]
-struct RelayState {
-    source: Arc<dyn Authenticate>,
+struct RelayState<S> {
+    source: S,
     client: reqwest::Client,
 }
 
-pub(crate) fn router(source: Arc<MongoProviderToolSource>) -> Router {
-    routes(source)
-}
-
-fn routes(source: Arc<dyn Authenticate>) -> Router {
+/// Serve provider-tool requests using the application's current authority.
+// formal: no decision — Configure the fixed HTTP client and mount the relay handler.
+pub fn router<S: AuthoritySource + 'static>(source: S) -> Router {
     let client = cma_kit_http::outgoing::no_redirect_client()
         .connect_timeout(Duration::from_secs(2))
         .timeout(DEADLINE)
@@ -64,14 +52,19 @@ fn routes(source: Arc<dyn Authenticate>) -> Router {
         .build()
         .expect("relay client builds");
     Router::new()
-        .route("/api/v1/provider-tools", post(invoke))
-        .with_state(RelayState { source, client })
+        .route("/api/v1/provider-tools", post(invoke::<S>))
+        .with_state(Arc::new(RelayState { source, client }))
 }
 
-async fn invoke(State(state): State<RelayState>, request: Request) -> Response {
-    let mut response = match tokio::time::timeout(DEADLINE, accept(state, request)).await {
-        Ok(response) => response,
-        Err(_) => refused(),
+// formal: core — Return the exact completed reply or the timeout refusal, including the cache guard. | handoff_recovery::recovery_response
+async fn invoke<S: AuthoritySource>(
+    State(state): State<Arc<RelayState<S>>>,
+    request: Request,
+) -> Response {
+    let completed = tokio::time::timeout(DEADLINE, accept(state, request)).await;
+    let mut response = match recovery_response(completed) {
+        Some(response) => response,
+        None => refused(),
     };
     response
         .headers_mut()
@@ -79,7 +72,8 @@ async fn invoke(State(state): State<RelayState>, request: Request) -> Response {
     response
 }
 
-async fn accept(state: RelayState, request: Request) -> Response {
+// formal: core — Apply the target, header, bounded body and setup results before requesting current authority. | provider_tool_policy::provider_tool_body
+async fn accept<S: AuthoritySource>(state: Arc<RelayState<S>>, request: Request) -> Response {
     if !provider_tool_target(
         request.uri().query().is_some(),
         request.uri().scheme().is_some(),
@@ -129,28 +123,19 @@ async fn accept(state: RelayState, request: Request) -> Response {
     };
     let (upstream, credential) = match state.source.current(&capability, setup).await {
         Ok(authority) => authority,
-        Err(layer3_adapter::AdapterError::AccessRevoked) => {
-            return layer1_public::rest::account_deletion_problem(
-                layer2_core::account_deletion::AccountDeletionError::InProgress,
-            )
-        }
-        Err(
-            layer3_adapter::AdapterError::Unavailable(_)
-            | layer3_adapter::AdapterError::RuntimeStartupHold(_)
-            | layer3_adapter::AdapterError::TransactionCleanupCapacityExhausted,
-        ) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        Err(_) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(response) => return response,
     };
     forward(
         &state.client,
         upstream,
-        credential,
+        credential.as_ref(),
         &parts.headers,
         body.to_vec(),
     )
     .await
 }
 
+// formal: core — Decode the RPC envelope and apply the exact revision and method rule. | provider_tool_policy::provider_tool_setup
 fn setup_request(body: &[u8]) -> Option<bool> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -162,15 +147,16 @@ fn setup_request(body: &[u8]) -> Option<bool> {
         #[serde(default)]
         params: serde_json::Value,
     }
-    let rpc: Rpc = serde_json::from_slice(body).ok()?;
+    let rpc: Rpc = recovery_response(serde_json::from_slice(body))?;
     let _ = (rpc.id, rpc.params);
     provider_tool_setup(&rpc.jsonrpc, &rpc.method)
 }
 
+// formal: core — Send once and apply the checked header, bounded chunk and credential rules before returning bytes. | provider_tool_policy::provider_tool_credential_bytes
 async fn forward(
     client: &reqwest::Client,
     upstream: url::Url,
-    credential: SecretValue,
+    credential: &str,
     headers: &HeaderMap,
     body: Vec<u8>,
 ) -> Response {
@@ -186,7 +172,9 @@ async fn forward(
                 .insert(axum::http::HeaderName::from_static(name), value.clone());
         }
     }
-    let Ok(mut bearer) = HeaderValue::from_str(&format!("Bearer {}", credential.expose())) else {
+    let Some(mut bearer) =
+        recovery_response(HeaderValue::from_str(&format!("Bearer {credential}")))
+    else {
         return refused();
     };
     bearer.set_sensitive(true);
@@ -197,7 +185,7 @@ async fn forward(
     );
     *outbound.body_mut() = Some(body.into());
     // No retry: tools may have effects even when the remote response is lost.
-    let Ok(mut remote) = client.execute(outbound).await else {
+    let Some(mut remote) = recovery_response(client.execute(outbound).await) else {
         return refused();
     };
     if !provider_tool_response_head(
@@ -207,29 +195,30 @@ async fn forward(
             .get(header::CONTENT_ENCODING)
             .map(HeaderValue::as_bytes),
     ) || remote.headers().iter().any(|(name, value)| {
-        provider_tool_credential_bytes(name.as_str().as_bytes(), credential.expose().as_bytes())
-            || provider_tool_credential_bytes(value.as_bytes(), credential.expose().as_bytes())
+        provider_tool_credential_bytes(name.as_str().as_bytes(), credential.as_bytes())
+            || provider_tool_credential_bytes(value.as_bytes(), credential.as_bytes())
     }) {
         return refused();
     }
     let mut bytes = Vec::new();
     loop {
-        match remote.chunk().await {
-            Ok(Some(chunk)) if provider_tool_response_chunk(bytes.len(), chunk.len()) => {
+        match recovery_response(remote.chunk().await) {
+            Some(Some(chunk)) if provider_tool_response_chunk(bytes.len(), chunk.len()) => {
                 bytes.extend_from_slice(&chunk)
             }
-            Ok(None) => break,
+            Some(None) => break,
             _ => return refused(),
         }
     }
-    if provider_tool_credential_bytes(&bytes, credential.expose().as_bytes()) {
+    if provider_tool_credential_bytes(&bytes, credential.as_bytes()) {
         return refused();
     }
-    if !bytes.is_empty() {
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+    if let Some(body) = provider_tool_response_json(&bytes) {
+        let Some(json) = recovery_response(serde_json::from_slice::<serde_json::Value>(body))
+        else {
             return refused();
         };
-        if reflects(&json, credential.expose()) {
+        if reflects(&json, credential.as_bytes()) {
             return refused();
         }
     }
@@ -245,16 +234,22 @@ async fn forward(
     response
 }
 
-fn reflects(value: &serde_json::Value, secret: &str) -> bool {
+// formal: core — Walk the foreign JSON value and apply the exact credential rule to each decoded string and object key. | provider_tool_policy::provider_tool_decoded_credential
+fn reflects(value: &serde_json::Value, credential: &[u8]) -> bool {
     match value {
-        serde_json::Value::String(value) => value.contains(secret),
-        serde_json::Value::Array(values) => values.iter().any(|value| reflects(value, secret)),
-        serde_json::Value::Object(values) => values
-            .iter()
-            .any(|(key, value)| key.contains(secret) || reflects(value, secret)),
+        serde_json::Value::String(value) => {
+            provider_tool_decoded_credential(value.as_bytes(), credential)
+        }
+        serde_json::Value::Array(values) => values.iter().any(|value| reflects(value, credential)),
+        serde_json::Value::Object(values) => values.iter().any(|(key, value)| {
+            provider_tool_decoded_credential(key.as_bytes(), credential)
+                || reflects(value, credential)
+        }),
         _ => false,
     }
 }
+
+// formal: no decision — Build the fixed unconfirmed-response status and body.
 fn refused() -> Response {
     (StatusCode::BAD_GATEWAY, "tool response is unconfirmed").into_response()
 }

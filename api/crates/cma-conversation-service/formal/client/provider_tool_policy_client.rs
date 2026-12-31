@@ -1,6 +1,7 @@
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
-    provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
+    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
+    provider_tool_decoded_credential, provider_tool_json_media,
+    provider_tool_response_chunk, provider_tool_response_head, provider_tool_response_json, provider_tool_setup,
     provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
 };
 use vstd::prelude::*;
@@ -117,6 +118,41 @@ pub fn check_provider_tool_body(body: u32) {
     assert(timed_out == Err(ProviderToolBodyRefusal::TimedOut));
     let rejected = provider_tool_body::<u32, u16, u8>(Ok(Err(13)));
     assert(rejected == Err(ProviderToolBodyRefusal::TooLarge));
+}
+
+pub fn check_provider_tool_decoded_credential(text: &[u8], credential: &[u8]) {
+    let empty = [];
+    let empty_matches = provider_tool_decoded_credential(text, &empty);
+    assert(empty_matches); // checks provider_tool_decoded_credential_rule with check_provider_tool_decoded_credential in provider_tool_decoded_text_keeps_empty_and_exact_substrings
+    let found = provider_tool_decoded_credential(text, credential);
+    assert(found ==> credential@.len() <= text@.len());
+    let decoded = [b'a', b'b', b'c'];
+    let suffix = [b'b', b'c'];
+    let wrong = [b'x'];
+    let suffix_matches = provider_tool_decoded_credential(&decoded, &suffix);
+    proof {
+        assert(suffix@.len() == 2);
+        assert(decoded@.len() == 3);
+        assert(exists |i: int| 0 <= i && i + suffix@.len() <= decoded@.len()
+            && #[trigger] decoded@.subrange(i, i + suffix@.len() as int) == suffix@) by {
+            assert(decoded@.subrange(1, 1 + suffix@.len() as int) =~= suffix@);
+        }
+    }
+    assert(suffix_matches);
+    let wrong_matches = provider_tool_decoded_credential(&decoded, &wrong);
+    assert(!wrong_matches);
+}
+
+pub fn check_provider_tool_response_json(bytes: &[u8]) {
+    let received = provider_tool_response_json(bytes);
+    assert(received matches Some(body) ==> body@ == bytes@); // checks provider_tool_response_json_rule with check_provider_tool_response_json in provider_tool_response_decodes_every_nonempty_body
+    assert(received is None <==> bytes@.len() == 0);
+    let empty = [];
+    let invalid_json = [b'!'];
+    let no_body = provider_tool_response_json(&empty);
+    let to_decode = provider_tool_response_json(&invalid_json);
+    assert(no_body is None);
+    assert(to_decode matches Some(body) && body@ == seq![b'!']);
 }
 
 }

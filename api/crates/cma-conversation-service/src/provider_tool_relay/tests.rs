@@ -11,18 +11,18 @@ struct Source {
     confirmed: bool,
 }
 #[async_trait::async_trait]
-impl Authenticate for Source {
+impl AuthoritySource for Source {
+    type Credential = &'static str;
+
     async fn current(
         &self,
         value: &str,
         setup: bool,
-    ) -> layer3_adapter::Result<(url::Url, SecretValue)> {
+    ) -> Result<(url::Url, Self::Credential), Response> {
         if value != capability() || !setup && !self.confirmed {
-            return Err(layer3_adapter::AdapterError::Rejected(
-                "test refusal".into(),
-            ));
+            return Err(StatusCode::UNAUTHORIZED.into_response());
         }
-        Ok((self.upstream.clone(), SecretValue::new(SECRET.into())))
+        Ok((self.upstream.clone(), SECRET))
     }
 }
 
@@ -64,6 +64,9 @@ async fn remote(mode: u8) -> (url::Url, Arc<AtomicUsize>, tokio::task::JoinHandl
                             .into_response(),
                         3 => Response::new(Body::from(vec![b'x'; RESPONSE_BYTES + 1])),
                         4 => ([(header::CONTENT_ENCODING, "gzip")], "{}").into_response(),
+                        5 => r#"{"result":[{"\u0069ssuer-secret":null}]}"#.into_response(),
+                        6 => "unfinished-json".into_response(),
+                        7 => StatusCode::NO_CONTENT.into_response(),
                         _ => (
                             [(header::CONTENT_TYPE, "application/json")],
                             r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#,
@@ -110,10 +113,10 @@ fn request(body: impl Into<Body>) -> Request {
 #[tokio::test]
 async fn relay_uses_only_fixed_custody_and_pending_setup_has_no_tool_effect() {
     let (upstream, calls, task) = remote(0).await;
-    let app = routes(Arc::new(Source {
+    let app = router(Source {
         upstream,
         confirmed: false,
-    }));
+    });
     let response = app
         .clone()
         .oneshot(request(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
@@ -139,12 +142,12 @@ async fn relay_uses_only_fixed_custody_and_pending_setup_has_no_tool_effect() {
 
 #[tokio::test]
 async fn relay_refuses_redirect_encoded_or_oversized_responses_and_escaped_credentials() {
-    for mode in [1, 2, 3, 4] {
+    for mode in [1, 2, 3, 4, 5, 6] {
         let (upstream, calls, task) = remote(mode).await;
-        let app = routes(Arc::new(Source {
+        let app = router(Source {
             upstream,
             confirmed: true,
-        }));
+        });
         let response = app
             .oneshot(request(
                 r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"one-effect"}}"#,
@@ -168,10 +171,10 @@ async fn relay_refuses_redirect_encoded_or_oversized_responses_and_escaped_crede
 #[tokio::test]
 async fn relay_rejects_bad_protocol_batches_destination_overrides_and_large_requests() {
     let (upstream, calls, task) = remote(0).await;
-    let app = routes(Arc::new(Source {
+    let app = router(Source {
         upstream,
         confirmed: true,
-    }));
+    });
     for body in [
         r#"[{"jsonrpc":"2.0","method":"tools/list"}]"#,
         r#"{"jsonrpc":"2.0","method":"initialize","method":"tools/call"}"#,
@@ -206,10 +209,10 @@ async fn relay_rejects_bad_protocol_batches_destination_overrides_and_large_requ
 #[tokio::test]
 async fn relay_refuses_repeated_headers_before_transport() {
     let (upstream, calls, task) = remote(0).await;
-    let app = routes(Arc::new(Source {
+    let app = router(Source {
         upstream,
         confirmed: true,
-    }));
+    });
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 
     for (header, status) in [
@@ -235,10 +238,10 @@ async fn relay_refuses_repeated_headers_before_transport() {
 #[tokio::test(start_paused = true)]
 async fn relay_returns_request_timeout_for_an_unfinished_body() {
     let (upstream, calls, task) = remote(0).await;
-    let app = routes(Arc::new(Source {
+    let app = router(Source {
         upstream,
         confirmed: true,
-    }));
+    });
     let body = Body::from_stream(futures_util::stream::pending::<
         Result<axum::body::Bytes, std::io::Error>,
     >());
@@ -248,30 +251,69 @@ async fn relay_returns_request_timeout_for_an_unfinished_body() {
     task.abort();
 }
 
+#[test]
+fn decoded_reflection_keeps_empty_credential_behavior() {
+    for (json, expected) in [
+        ("null", false),
+        ("123", false),
+        ("false", false),
+        ("[]", false),
+        ("{}", false),
+        (r#"[""]"#, true),
+        (r#"{"":null}"#, true),
+    ] {
+        let value = serde_json::from_str(json).unwrap();
+        assert_eq!(reflects(&value, b""), expected, "{json}");
+    }
+}
+
 #[tokio::test]
-async fn relay_account_deletion_is_a_typed_forbidden_problem() {
-    struct Erasing;
+async fn relay_preserves_an_empty_upstream_body() {
+    let (upstream, calls, task) = remote(7).await;
+    let response = router(Source {
+        upstream,
+        confirmed: true,
+    })
+    .oneshot(request(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_returns_unconfirmed_when_current_authority_stalls() {
+    struct Pending;
     #[async_trait::async_trait]
-    impl Authenticate for Erasing {
+    impl AuthoritySource for Pending {
+        type Credential = &'static str;
+
         async fn current(
             &self,
             _: &str,
             _: bool,
-        ) -> layer3_adapter::Result<(url::Url, SecretValue)> {
-            Err(layer3_adapter::AdapterError::AccessRevoked.context("current relay authority"))
+        ) -> Result<(url::Url, Self::Credential), Response> {
+            std::future::pending().await
         }
     }
-    let response = routes(Arc::new(Erasing))
+
+    let started = tokio::time::Instant::now();
+    let response = router(Pending)
         .oneshot(request(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        response.headers()[header::CONTENT_TYPE],
-        "application/problem+json"
-    );
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(started.elapsed(), Duration::from_secs(70));
     assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-    let value: serde_json::Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
-    assert_eq!(value["code"], "account_deletion_in_progress");
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap(),
+        "tool response is unconfirmed"
+    );
 }

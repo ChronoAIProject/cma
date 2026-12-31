@@ -3140,3 +3140,34 @@ fn provider_tool_body_preserves_success_and_exact_refusal() {
         Err(ProviderToolBodyRefusal::TimedOut)
     );
 }
+
+#[test]
+fn provider_tool_decoded_text_keeps_empty_and_exact_substrings() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_decoded_credential;
+
+    for (text, credential, expected) in [
+        ("", "", true),
+        ("nonempty", "", true),
+        ("", "nonempty", false),
+        ("prefix-credential", "credential", true),
+        ("prefix-credential", "Credential", false),
+        ("é東京🙂", "東京", true),
+        ("é東京🙂", "東京🙂x", false),
+    ] {
+        assert_eq!(
+            provider_tool_decoded_credential(text.as_bytes(), credential.as_bytes()),
+            expected
+        );
+        assert_eq!(text.contains(credential), expected);
+    }
+}
+
+#[test]
+fn provider_tool_response_decodes_every_nonempty_body() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_response_json;
+
+    assert_eq!(provider_tool_response_json(b""), None);
+    assert_eq!(provider_tool_response_json(b"{}"), Some(b"{}".as_slice()));
+    assert_eq!(provider_tool_response_json(b"!"), Some(b"!".as_slice()));
+    assert_eq!(provider_tool_response_json(b" "), Some(b" ".as_slice()));
+}

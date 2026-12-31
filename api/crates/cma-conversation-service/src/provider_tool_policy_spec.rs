@@ -102,4 +102,20 @@ pub open spec fn provider_tool_body_rule<T, ReadError, TimeoutError>(
     }
 }
 
+pub open spec fn provider_tool_decoded_credential_rule(
+    text: Seq<u8>,
+    credential: Seq<u8>,
+    found: bool,
+) -> bool {
+    found == (credential.len() == 0 || exists |i: int| 0 <= i && i + credential.len() <= text.len()
+        && #[trigger] text.subrange(i, i + credential.len() as int) == credential)
+}
+
+pub open spec fn provider_tool_response_json_rule(bytes: &[u8], result: Option<&[u8]>) -> bool {
+    match result {
+        None => bytes@.len() == 0,
+        Some(body) => bytes@.len() > 0 && body@ == bytes@,
+    }
+}
+
 }

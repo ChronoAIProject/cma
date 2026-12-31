@@ -74,6 +74,8 @@ mod production;
 #[doc(hidden)]
 pub mod provider_tool_policy;
 #[doc(hidden)]
+pub mod provider_tool_relay;
+#[doc(hidden)]
 pub mod public_streams;
 #[doc(hidden)]
 pub mod queued_cancellation;

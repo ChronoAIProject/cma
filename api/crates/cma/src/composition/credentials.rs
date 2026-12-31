@@ -1,8 +1,15 @@
 //! Credential composition for current Sandboxes and retained legacy cleanup.
 use crate::{
-    auth::{keys::KeyIssuer, AuthMode},
+    auth::{keys::KeyIssuer, persistence::SecretValue, AuthMode},
     config::Config,
+    store::MongoProviderToolSource,
 };
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use cma_conversation_service::provider_tool_relay;
+use layer3_adapter::AdapterError;
 use std::sync::Arc;
 
 pub(super) fn connection_broker(
@@ -71,8 +78,54 @@ pub(super) fn provider_tools(
         &config.auth_encryption_key,
     )?
     .with_account_standing(standing);
-    let routes = crate::provider_tool_relay::router(source.clone());
+    let routes = provider_tool_relay::router(ProviderToolAuthority(source.clone()));
     Ok((source, routes))
+}
+
+struct ProviderToolAuthority(Arc<MongoProviderToolSource>);
+
+struct ProviderToolCredential(SecretValue);
+
+impl AsRef<str> for ProviderToolCredential {
+    // formal: no decision — Borrow the existing zeroizing credential's text.
+    fn as_ref(&self) -> &str {
+        self.0.expose()
+    }
+}
+
+#[async_trait::async_trait]
+impl provider_tool_relay::AuthoritySource for ProviderToolAuthority {
+    type Credential = ProviderToolCredential;
+
+    async fn current(
+        &self,
+        capability: &str,
+        setup: bool,
+    ) -> Result<(url::Url, Self::Credential), Response> {
+        let authority = self
+            .0
+            .authenticate_relay(capability, setup)
+            .await
+            .map_err(provider_tool_refusal)?;
+        Ok((
+            authority.upstream,
+            ProviderToolCredential(authority.credential),
+        ))
+    }
+}
+
+fn provider_tool_refusal(error: AdapterError) -> Response {
+    match error {
+        AdapterError::AccessRevoked => layer1_public::rest::account_deletion_problem(
+            layer2_core::account_deletion::AccountDeletionError::InProgress,
+        ),
+        AdapterError::Unavailable(_)
+        | AdapterError::RuntimeStartupHold(_)
+        | AdapterError::TransactionCleanupCapacityExhausted => {
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
 }
 
 pub(super) fn agent_access_tools(

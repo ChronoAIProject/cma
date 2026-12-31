@@ -52,7 +52,6 @@ mod producer_token;
 mod profile_authoring;
 mod profile_policy;
 mod projections;
-mod provider_tool_relay;
 #[cfg(test)]
 mod public_streams {
     mod tests;

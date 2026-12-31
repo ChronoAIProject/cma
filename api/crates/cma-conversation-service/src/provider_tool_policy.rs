@@ -131,6 +131,22 @@ pub fn provider_tool_credential_bytes(bytes: &[u8], credential: &[u8]) -> bool {
     if credential.is_empty() || credential.len() > bytes.len() {
         return false;
     }
+    // The byte slice search can skip the window scan when its last byte is absent.
+    let tail = credential[credential.len() - 1];
+    if !bytes.contains(&tail) {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |i: int| 0 <= i && i + credential@.len() <= bytes@.len()
+                implies #[trigger] bytes@.subrange(i, i + credential@.len() as int) != credential@ by {
+                if bytes@.subrange(i, i + credential@.len() as int) == credential@ {
+                    let end = i + credential@.len() - 1;
+                    assert(bytes@[end] == tail);
+                    assert(bytes@.contains(tail));
+                }
+            }
+        }
+        return false;
+    }
     let last = bytes.len() - credential.len();
     let mut offset = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -222,5 +238,21 @@ pub fn provider_tool_body<T, ReadError, TimeoutError>(
         Ok(Ok(body)) => Ok(body),
         Ok(Err(_)) => Err(ProviderToolBodyRefusal::TooLarge),
         Err(_) => Err(ProviderToolBodyRefusal::TimedOut),
+    }
+}
+
+// Rule — A decoded JSON string or key reflects the credential whenever it contains the exact text, including empty text.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures provider_tool_decoded_credential_rule(text@, credential@, found)))]
+pub fn provider_tool_decoded_credential(text: &[u8], credential: &[u8]) -> bool {
+    credential.is_empty() || provider_tool_credential_bytes(text, credential)
+}
+
+// Rule — Decode every nonempty upstream body as JSON and preserve the exact received bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_tool_response_json_rule(bytes, result)))]
+pub fn provider_tool_response_json(bytes: &[u8]) -> Option<&[u8]> {
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes)
     }
 }
