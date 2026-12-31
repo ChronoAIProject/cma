@@ -2,6 +2,21 @@ use vstd::arithmetic::power::pow;
 use vstd::prelude::proof;
 
 verus! {
+    pub open spec fn stored_admission_metadata_rule<T>(
+        origin: ReplayOrigin, name: StoredAdmissionName<T>, fingerprint: StoredAdmissionFingerprint,
+        readback: AdmissionMetadata<T, &str>,
+    ) -> bool {
+        &&& ((readback is Manual) <==> (origin is Manual && name is Null && fingerprint is Null))
+        &&& ((readback is Durable) <==> (!(origin is Manual) && !(name is Missing) && fingerprint is Text))
+        &&& (readback matches AdmissionMetadata::Durable { name: selected, fingerprint: retained } ==> {
+            &&& match name {
+                StoredAdmissionName::Null(value) | StoredAdmissionName::Value(value) => selected == value,
+                StoredAdmissionName::Missing => false,
+            }
+            &&& (fingerprint matches StoredAdmissionFingerprint::Text(text) && retained@ == text@)
+        })
+    }
+
     pub open spec fn sandbox_admission_attempt_rule(failures: usize, available: bool) -> bool {
         available <==> failures < 32
     }

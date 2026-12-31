@@ -88,3 +88,69 @@ fn replay_discovery_reports_the_exact_error_for_duplicate_candidates() {
         other => panic!("expected duplicate origin corruption, got {other:?}"),
     }
 }
+
+#[test]
+fn admission_metadata_refuses_wrong_fingerprints_before_decoding_names() {
+    use crate::store::sandbox_admission_mongo_integration_tests::sandbox;
+    use crate::store::sandboxes::{admitted_sandbox_document, read_sandbox};
+    use layer2_core::sandbox::{
+        store::SandboxAdmission, store::SandboxAdmissionName, SandboxOrigin,
+    };
+    use mongodb::bson::Bson;
+
+    let aggregate = sandbox("sbx_metadata", "launch-metadata");
+    let admission = SandboxAdmission::new(
+        aggregate.clone(),
+        SandboxAdmissionName::Exact(aggregate.name.clone()),
+        1,
+        aggregate.created_at.clone(),
+    )
+    .unwrap();
+    let valid = admitted_sandbox_document(
+        &aggregate,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .unwrap();
+    assert_eq!(read_sandbox(&valid).unwrap(), aggregate);
+
+    let mut malformed = valid.clone();
+    malformed.insert("admission_name", Bson::Null);
+    assert!(
+        matches!(read_sandbox(&malformed), Err(SandboxStoreError::Corrupt(ref message))
+        if message.starts_with("sandbox admission name is invalid: "))
+    );
+    for fingerprint in [None, Some(Bson::Null), Some(Bson::Int32(17))] {
+        match fingerprint {
+            Some(fingerprint) => {
+                malformed.insert("admission_fingerprint", fingerprint);
+            }
+            None => {
+                malformed.remove("admission_fingerprint");
+            }
+        }
+        assert_eq!(
+            read_sandbox(&malformed).unwrap_err(),
+            SandboxStoreError::Corrupt(
+                "sandbox admission metadata disagrees with its origin".into()
+            )
+        );
+    }
+
+    let mut manual = aggregate;
+    manual.origin = SandboxOrigin::Manual;
+    let mut row = admitted_sandbox_document(
+        &manual,
+        1,
+        &admission.name,
+        &admission.admission_fingerprint,
+    )
+    .unwrap();
+    assert_eq!(read_sandbox(&row).unwrap(), manual);
+    row.remove("admission_name");
+    assert_eq!(
+        read_sandbox(&row).unwrap_err(),
+        SandboxStoreError::Corrupt("sandbox admission metadata disagrees with its origin".into())
+    );
+}

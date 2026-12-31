@@ -336,26 +336,37 @@ fn read_admission_replay_metadata(
     document: &Document,
     sandbox: &Sandbox,
 ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    match (
-        &sandbox.origin,
-        document.get("admission_name"),
-        document.get("admission_fingerprint"),
-    ) {
-        (SandboxOrigin::Manual, Some(Bson::Null), Some(Bson::Null)) => Ok(None),
-        (
-            SandboxOrigin::Trigger { .. } | SandboxOrigin::Lifecycle { .. },
-            Some(name),
-            Some(Bson::String(fingerprint)),
-        ) => {
-            let decoded =
-                mongodb::bson::deserialize_from_bson::<SandboxAdmissionName>(name.clone());
-            let name = decoded.map_err(|error| {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        stored_admission_metadata, AdmissionMetadata, ReplayOrigin, StoredAdmissionFingerprint,
+        StoredAdmissionName,
+    };
+
+    let origin = match &sandbox.origin {
+        SandboxOrigin::Manual => ReplayOrigin::Manual,
+        SandboxOrigin::Trigger { launch_id } => ReplayOrigin::Trigger(launch_id),
+        SandboxOrigin::Lifecycle { operation_id } => ReplayOrigin::Lifecycle(operation_id),
+    };
+    let name = match document.get("admission_name") {
+        Some(name @ Bson::Null) => StoredAdmissionName::Null(name),
+        Some(name) => StoredAdmissionName::Value(name),
+        None => StoredAdmissionName::Missing,
+    };
+    let fingerprint = match document.get("admission_fingerprint") {
+        Some(Bson::Null) => StoredAdmissionFingerprint::Null,
+        Some(Bson::String(fingerprint)) => StoredAdmissionFingerprint::Text(fingerprint),
+        _ => StoredAdmissionFingerprint::Other,
+    };
+    match stored_admission_metadata(origin, name, fingerprint) {
+        AdmissionMetadata::Manual => Ok(None),
+        AdmissionMetadata::Durable { name, fingerprint } => {
+            let name = mongodb::bson::deserialize_from_bson::<SandboxAdmissionName>(name.clone())
+                .map_err(|error| {
                 SandboxStoreError::Corrupt(format!("sandbox admission name is invalid: {error}"))
             })?;
-            SandboxAdmissionReplay::from_retained(sandbox.clone(), name, fingerprint.clone())
+            SandboxAdmissionReplay::from_retained(sandbox.clone(), name, fingerprint.to_owned())
                 .map(Some)
         }
-        _ => Err(SandboxStoreError::Corrupt(
+        AdmissionMetadata::Disagreement => Err(SandboxStoreError::Corrupt(
             "sandbox admission metadata disagrees with its origin".into(),
         )),
     }

@@ -6,9 +6,31 @@ use cma_core_store::sandbox_storage::admission_replay::rules::{
     replay_fingerprint, replay_lookup_plan, required_replay_filter, unique_candidate,
     AdmissionSettingsFailure, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
+use cma_core_store::sandbox_storage::admission_replay::rules::{
+    stored_admission_metadata, AdmissionMetadata, StoredAdmissionFingerprint, StoredAdmissionName,
+};
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_stored_admission_metadata(selected_name: u32, retained_fingerprint: &str) {
+        let durable = stored_admission_metadata(ReplayOrigin::Trigger("launch"),
+            StoredAdmissionName::Value(selected_name), StoredAdmissionFingerprint::Text(retained_fingerprint));
+        let explicit_null = stored_admission_metadata(ReplayOrigin::Manual,
+            StoredAdmissionName::Null(51u32), StoredAdmissionFingerprint::Null);
+        let missing = stored_admission_metadata::<u32>(ReplayOrigin::Lifecycle("operation"),
+            StoredAdmissionName::Missing, StoredAdmissionFingerprint::Text("original"));
+        let durable_null = stored_admission_metadata(ReplayOrigin::Lifecycle("operation"),
+            StoredAdmissionName::Null(52u32), StoredAdmissionFingerprint::Text("original"));
+        let wrong_fingerprint = stored_admission_metadata(ReplayOrigin::Trigger("launch"),
+            StoredAdmissionName::Value(53u32), StoredAdmissionFingerprint::Other);
+        let ghost exact = (&durable matches AdmissionMetadata::Durable { name, fingerprint }
+                && *name == selected_name && fingerprint@ == retained_fingerprint@)
+            && explicit_null is Manual && missing is Disagreement && wrong_fingerprint is Disagreement
+            && (&durable_null matches AdmissionMetadata::Durable { name, fingerprint }
+                && *name == 52 && fingerprint@ == "original"@);
+        assert(exact); // checks stored_admission_metadata_rule with admission_replay_client::linked_stored_admission_metadata in admission_replay::stored_admission_metadata_keeps_missing_null_and_value_distinct
+    }
+
     pub fn linked_sandbox_admission_attempt_available(failures: usize) {
         let available = sandbox_admission_attempt_available(failures);
         let last = sandbox_admission_attempt_available(31);

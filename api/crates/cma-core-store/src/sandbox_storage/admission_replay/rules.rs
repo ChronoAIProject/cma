@@ -284,3 +284,45 @@ pub fn sandbox_admission_retry_ms(attempt: usize, seed: u64) -> u64 {
     }
     base + jitter
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoredAdmissionName<T> {
+    Missing,
+    Null(T),
+    Value(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoredAdmissionFingerprint<'a> {
+    Null,
+    Text(&'a str),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AdmissionMetadata<T, F> {
+    Manual,
+    Durable { name: T, fingerprint: F },
+    Disagreement,
+}
+
+/// The durable name reaches the decoder only when the fingerprint has string type.
+#[cfg_attr(verus_keep_ghost, verus_spec(readback => ensures stored_admission_metadata_rule(origin, name, fingerprint, readback)))]
+pub fn stored_admission_metadata<'a, T>(
+    origin: ReplayOrigin<'_>,
+    name: StoredAdmissionName<T>,
+    fingerprint: StoredAdmissionFingerprint<'a>,
+) -> AdmissionMetadata<T, &'a str> {
+    match (origin, name, fingerprint) {
+        (ReplayOrigin::Manual, StoredAdmissionName::Null(_), StoredAdmissionFingerprint::Null) => {
+            AdmissionMetadata::Manual
+        }
+        (
+            ReplayOrigin::Trigger(_) | ReplayOrigin::Lifecycle(_),
+            StoredAdmissionName::Null(name) | StoredAdmissionName::Value(name),
+            StoredAdmissionFingerprint::Text(fingerprint),
+        ) => AdmissionMetadata::Durable { name, fingerprint },
+        _ => AdmissionMetadata::Disagreement,
+    }
+}

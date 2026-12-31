@@ -7,6 +7,74 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn stored_admission_metadata_keeps_missing_null_and_value_distinct() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        stored_admission_metadata, AdmissionMetadata, ReplayOrigin, StoredAdmissionFingerprint,
+        StoredAdmissionName,
+    };
+
+    for field in [
+        StoredAdmissionName::Missing,
+        StoredAdmissionName::Value("name"),
+    ] {
+        assert_eq!(
+            stored_admission_metadata(
+                ReplayOrigin::Manual,
+                field,
+                StoredAdmissionFingerprint::Null
+            ),
+            AdmissionMetadata::Disagreement
+        );
+    }
+    assert_eq!(
+        stored_admission_metadata(
+            ReplayOrigin::Manual,
+            StoredAdmissionName::Null("null"),
+            StoredAdmissionFingerprint::Null
+        ),
+        AdmissionMetadata::Manual
+    );
+    assert_eq!(
+        stored_admission_metadata(
+            ReplayOrigin::Trigger("launch"),
+            StoredAdmissionName::Value("name"),
+            StoredAdmissionFingerprint::Text("original")
+        ),
+        AdmissionMetadata::Durable {
+            name: "name",
+            fingerprint: "original"
+        }
+    );
+    assert_eq!(
+        stored_admission_metadata(
+            ReplayOrigin::Lifecycle("operation"),
+            StoredAdmissionName::Null("null"),
+            StoredAdmissionFingerprint::Text("fingerprint")
+        ),
+        AdmissionMetadata::Durable {
+            name: "null",
+            fingerprint: "fingerprint"
+        }
+    );
+    assert_eq!(
+        stored_admission_metadata::<&str>(
+            ReplayOrigin::Trigger("launch"),
+            StoredAdmissionName::Missing,
+            StoredAdmissionFingerprint::Text("original")
+        ),
+        AdmissionMetadata::Disagreement
+    );
+    assert_eq!(
+        stored_admission_metadata(
+            ReplayOrigin::Trigger("launch"),
+            StoredAdmissionName::Null("null"),
+            StoredAdmissionFingerprint::Other
+        ),
+        AdmissionMetadata::Disagreement
+    );
+}
+
+#[test]
 fn sandbox_admission_retry_stops_before_a_thirty_third_attempt() {
     use cma_core_store::sandbox_storage::admission_replay::rules::sandbox_admission_attempt_available;
 
