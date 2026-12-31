@@ -1,0 +1,7 @@
+--- a/src/wire/mod.rs
++++ b/src/wire/mod.rs
+@@ -102,3 +102,3 @@
+             Self::Browser(_) => WireOperation::Browser,
+-            Self::BrowserControl(_) => WireOperation::BrowserControl,
++            Self::BrowserControl(_) => WireOperation::Browser,
+             Self::UploadAgentAttachment(_) => WireOperation::UploadAgentAttachment,

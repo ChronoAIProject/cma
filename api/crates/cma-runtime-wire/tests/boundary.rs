@@ -177,3 +177,8 @@ mod stale_turn_match;
 
 #[path = "boundary/recovery_proof.rs"]
 mod recovery_proof;
+#[path = "boundary/wire_operation.rs"]
+mod wire_operation;
+
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;

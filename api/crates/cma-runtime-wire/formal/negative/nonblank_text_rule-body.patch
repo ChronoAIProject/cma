@@ -1,0 +1,8 @@
+--- a/src/bounded_text.rs
++++ b/src/bounded_text.rs
+@@ -47,2 +47,5 @@
+ pub fn has_non_whitespace(value: &str) -> bool {
++    if value.is_empty() {
++        return true;
++    }
+     let mut scalars = value.chars();

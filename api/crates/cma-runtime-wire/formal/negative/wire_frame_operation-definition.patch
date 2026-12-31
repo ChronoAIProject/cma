@@ -1,0 +1,7 @@
+--- a/src/wire/operation_spec.rs
++++ b/src/wire/operation_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        WireOperation::BrowserControl => frame is BrowserControl,
++        WireOperation::BrowserControl => frame is Browser,
+         WireOperation::Browser => frame is Browser,

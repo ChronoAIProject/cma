@@ -1978,3 +1978,8 @@ items = [
     "runtime_failure::capacity::RuntimeCapacityFailure::reason",
     "runtime_failure::capacity::RuntimeCapacityFailure::code",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recognize nonblank Unicode text in runtime wire inputs."
+items = ["has_non_whitespace"]

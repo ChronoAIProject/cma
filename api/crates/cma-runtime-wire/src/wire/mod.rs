@@ -1,6 +1,11 @@
 use crate::AgentSlot;
 pub mod v4;
 use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("operation_spec.rs");
 pub use v4::{AgentStartupAccessTool, StartupAccessToolRefusal};
 /// Opt in to the additive Agent resource capability in RuntimeStatus responses.
 /// Old runtimes ignore Accept and retain their original request/response shape.
@@ -27,8 +32,10 @@ pub struct AgentRef {
     pub agent_id: AgentSlot,
 }
 /// Operation named by a typed runtime failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum WireOperation {
     BrowserControl,
     Browser,
@@ -46,8 +53,10 @@ pub enum WireOperation {
 }
 
 /// A bounded, non-secret runtime refusal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WireFailure {
     pub operation: WireOperation,
     pub code: String,
@@ -65,6 +74,7 @@ pub type FencedReceipt<T> = crate::fenced::FencedReceipt<T, crate::RuntimeStatus
 use crate::runtime_status::ResourceReading;
 
 /// Resource observations and control commands accepted by the runtime.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(tag = "t", rename_all = "snake_case"))]
@@ -85,6 +95,8 @@ pub enum RequestFrame {
 }
 
 impl RequestFrame {
+    // Rule — Preserve the exact wire operation named by each request frame, including both Browser routes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wire_frame_operation(self, result)))]
     pub const fn operation(&self) -> WireOperation {
         match self {
             Self::Browser(_) => WireOperation::Browser,

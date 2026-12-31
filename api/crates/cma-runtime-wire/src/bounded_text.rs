@@ -41,3 +41,22 @@ pub fn valid(value: &str, maximum: usize, trimmed: bool) -> bool {
         first = false;
     }
 }
+
+/// Return whether the value contains a non-whitespace Unicode scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nonblank_text_rule(value@, result)))]
+pub fn has_non_whitespace(value: &str) -> bool {
+    let mut scalars = value.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            whitespace_prefix(value@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars)),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len()
+    ))]
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return false;
+        };
+        if !scalar.is_whitespace() {
+            return true;
+        }
+    }
+}
