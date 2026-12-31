@@ -718,3 +718,6 @@ mod local_key_name;
 
 #[path = "boundary/relay.rs"]
 mod relay;
+
+#[path = "boundary/worker_boundary.rs"]
+mod worker_boundary;

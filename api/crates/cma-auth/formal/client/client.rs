@@ -617,3 +617,5 @@ mod bot_key_owner_client;
 mod local_key_name_client;
 
 mod relay_client;
+
+mod worker_boundary_client;

@@ -390,3 +390,19 @@ pub fn relay_credential_text_matches(retained: Option<&str>, presented: Option<&
         _ => false,
     }
 }
+
+// Rule — Worker authentication owns exactly the configured classifier, audit and runtime reader paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_route_rule(path, classifier, audit, runtime, matches)))]
+pub fn worker_route_matches(path: &str, classifier: &str, audit: &str, runtime: &str) -> bool {
+    path == classifier || path == audit || path == runtime
+}
+
+// Rule — Select the authentication-required code for the runtime reader or Gateway worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(code => ensures worker_auth_required_rule(runtime_reader, code)))]
+pub fn worker_auth_required_code(runtime_reader: bool) -> &'static str {
+    if runtime_reader {
+        "runtime_switch_auth_required"
+    } else {
+        "worker_classifier_auth_required"
+    }
+}

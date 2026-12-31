@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -130,3 +130,3 @@
+ ) -> bool {
+-    matches == (path@ =~= classifier@ || path@ =~= audit@ || path@ =~= runtime@)
++    (path@ =~= classifier@ || path@ =~= audit@ || path@ =~= runtime@) ==> matches
+ }

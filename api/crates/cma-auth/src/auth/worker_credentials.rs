@@ -19,12 +19,15 @@ use std::time::Duration;
 
 pub(super) mod audit_writer;
 
-// formal: open — Match the exact three service-authenticated paths supplied by composition. | worker_route_membership
+// formal: core — Supply the classifier, audit and runtime reader paths to the exact route matcher. | rules::worker_route_matches
 pub fn matches_path(http: &dyn HttpProjection, path: &str) -> bool {
     let routes = http.routes();
-    path == routes.worker_classifier
-        || path == cma_service_auth::request_audit::PATH
-        || path == routes.runtime_projection
+    crate::rules::worker_route_matches(
+        path,
+        routes.worker_classifier,
+        cma_service_auth::request_audit::PATH,
+        routes.runtime_projection,
+    )
 }
 
 #[derive(Clone)]
@@ -130,15 +133,11 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
     }
 }
 
-// formal: open — Select the existing route-specific authentication-required response. | worker_auth_required
+// formal: core — Project the proved route-specific code through the existing HTTP refusal. | rules::worker_auth_required_code
 fn rejected(http: &dyn HttpProjection, projection: bool) -> Response {
     http.refusal(Refusal::Worker(
         StatusCode::UNAUTHORIZED,
-        if projection {
-            "runtime_switch_auth_required"
-        } else {
-            "worker_classifier_auth_required"
-        },
+        crate::rules::worker_auth_required_code(projection),
         "Gateway machine service authentication is required.",
     ))
 }

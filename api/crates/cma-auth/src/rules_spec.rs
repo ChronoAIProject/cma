@@ -248,4 +248,19 @@ pub open spec fn relay_credential_text_rule(
     accepted <==> both_absent || same_value
 }
 
+pub open spec fn worker_route_rule(
+    path: &str,
+    classifier: &str,
+    audit: &str,
+    runtime: &str,
+    matches: bool,
+) -> bool {
+    matches == (path@ =~= classifier@ || path@ =~= audit@ || path@ =~= runtime@)
+}
+
+pub open spec fn worker_auth_required_rule(runtime_reader: bool, code: &str) -> bool {
+    &&& (code@ == "runtime_switch_auth_required"@) == runtime_reader
+    &&& (code@ == "worker_classifier_auth_required"@) == !runtime_reader
+}
+
 }

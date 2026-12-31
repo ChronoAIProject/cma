@@ -1762,6 +1762,8 @@ items = [
     "rules::RelayVerificationKey::expires",
     "rules::valid_provider_key_id",
     "rules::worker_permissions_allow",
+    "rules::worker_route_matches",
+    "rules::worker_auth_required_code",
     "shutdown",
     "shutdown::signalled",
     "standing_rules::OpeningStandingCheck",

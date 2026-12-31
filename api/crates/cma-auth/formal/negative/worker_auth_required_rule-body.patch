@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -49,3 +49,3 @@
+     if runtime_reader {
+-        "runtime_switch_auth_required"
++        "worker_classifier_auth_required"
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -42,3 +42,3 @@
+ pub fn worker_route_matches(path: &str, classifier: &str, audit: &str, runtime: &str) -> bool {
+-    path == classifier || path == audit || path == runtime
++    path == classifier || path == audit
+ }
