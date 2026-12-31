@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -15,3 +15,3 @@
+     status == 200
+-        && proof_headers == 1
++        && proof_headers <= 1
+         && match advertised {

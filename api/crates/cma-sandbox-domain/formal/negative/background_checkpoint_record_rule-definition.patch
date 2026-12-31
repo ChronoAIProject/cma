@@ -1,0 +1,8 @@
+--- a/src/background_checkpoint_records/checkpoint_spec.rs
++++ b/src/background_checkpoint_records/checkpoint_spec.rs
+@@ -12,4 +12,3 @@
+     equal == ((current is Some) == (next is Some)
+-        && (current is Some ==> current->0.started_at@ == next->0.started_at@
+-            && background_checkpoint_plan_equality_rule(&current->0.plan, &next->0.plan, true)
++        && (current is Some ==> background_checkpoint_plan_equality_rule(&current->0.plan, &next->0.plan, true)
+             && background_checkpoint_progress_equality_rule(&current->0.progress, &next->0.progress, true)

@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -154,1 +154,1 @@
+-            || (snapshot.is_some() && snapshot.unwrap().0 == current.0 && snapshot.unwrap().1 == current.1)
++            || (snapshot.is_some() && snapshot.unwrap().0 == current.0)

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -262,3 +262,3 @@
+                 && identity.recovery_generation == 0
+-                && identity.dispatch_generation == 0
++
+                 && identity.fence_sequence == 0

@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -124,3 +124,3 @@
+         &&& claim.revision as int == revision as int + 1
+-        &&& claim.sequence as int == sequence as int + 1
++        &&& (sequence == 3 || claim.sequence as int == sequence as int + 1)
+     })

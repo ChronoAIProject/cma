@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn observation_progress(original: (u64, u64), current: (u64, u64)) -> bool {
+-    current.0 >= original.0 && current.1 >= original.1
++    current.0 >= original.0
+ }

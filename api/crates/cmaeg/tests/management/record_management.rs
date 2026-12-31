@@ -148,10 +148,12 @@ async fn pending_operation_is_bounded_and_version_is_the_storage_version() {
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn mongo_legacy_read_is_owned_and_read_only() {
-    use super::binary_support::{assert_no_secrets, EphemeralGateway, MountedSecrets};
+    use super::binary_support::{assert_no_secrets, free_address, spawn_ready, MountedSecrets};
     use mongodb::bson::{doc, spec::BinarySubtype, Binary, Document};
-    let mut fixture = Fixture::new().await;
+    let fixture = Fixture::new().await;
     let files = MountedSecrets::new();
+    let address = free_address();
+    let base = format!("http://{address}");
     let log = files.dir.join("trace.log");
     let database =
         database::DatabaseFixture::replicas(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg")))
@@ -164,17 +166,11 @@ async fn mongo_legacy_read_is_owned_and_read_only() {
         .database(&database.name)
         .collection::<Document>("eg_channel_records");
     collection.insert_one(row.clone()).await.unwrap();
-    let mut command = files.command(
-        "127.0.0.1:0",
-        &fixture.cma,
-        &fixture.nyxid,
-        &fixture.provider,
-    );
+    let mut command = files.command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
     database.configure_gateway(&mut command);
-    let gateway = EphemeralGateway::start(command, &log).await;
-    let base = gateway.base.clone();
+    let mut child = spawn_ready(command, &address, &log).await;
     // A successful read must use the independent Gateway store.
-    fixture.cma.stop_and_refuse().await;
+    fixture.cma.close().await;
     for _ in 0..2 {
         let response = Client::new()
             .get(url(&base, &record.record_id))
@@ -217,7 +213,8 @@ async fn mongo_legacy_read_is_owned_and_read_only() {
     );
     assert_eq!(collection.count_documents(doc! {}).await.unwrap(), 1);
     assert!(fixture.provider.requests().is_empty());
-    gateway.shutdown().await;
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
     assert_no_secrets(&std::fs::read_to_string(log).unwrap());
     database
         .admin
@@ -226,7 +223,6 @@ async fn mongo_legacy_read_is_owned_and_read_only() {
         .await
         .unwrap();
     fixture.provider.close().await;
-    fixture.cma.close().await;
     fixture.nyxid.close().await;
 }
 

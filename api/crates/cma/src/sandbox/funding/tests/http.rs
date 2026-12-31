@@ -9,7 +9,7 @@ use axum::{
     Router,
 };
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Mutex};
 pub(super) struct Reply {
     status: u16,
     body: String,

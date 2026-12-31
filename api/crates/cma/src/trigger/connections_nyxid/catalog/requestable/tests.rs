@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
-use axum::{extract::RawQuery, http::StatusCode, routing::get, Json, Router};
+use axum::{
+    extract::RawQuery, http::StatusCode, response::IntoResponse, routing::get, Json, Router,
+};
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::agent_access_catalog::CatalogLookup;
+use layer2_core::ServiceId;
 use serde_json::{json, Value};
+use tracing::instrument::WithSubscriber;
 
 use crate::runtime_request_audit::tests::LogCapture;
 
@@ -98,11 +102,7 @@ async fn no_auth_service_is_listed_and_requestable() {
     ] {
         let mut changed = service_rows(&catalog_id);
         changed["services"][0][field] = value;
-        let changed = join_catalog(
-            serde_json::from_value(catalog_rows()).unwrap(),
-            serde_json::from_value(changed).unwrap(),
-        )
-        .unwrap();
+        let changed = join(catalog_rows(), changed).await.unwrap();
         assert!(matches!(
             changed.verify_bindings(&bindings),
             Err(layer2_core::sandbox::agent_access::AgentAccessError::CatalogChanged)
@@ -240,40 +240,68 @@ async fn catalog_collision_refuses_a_previously_admitted_binding() {
 
 mod recovery;
 
-fn join(entries: Value, metadata: Value) -> Result<RequestableCatalog, ServiceConnectionError> {
-    join_catalog(
-        serde_json::from_value(entries).unwrap(),
-        serde_json::from_value(metadata).unwrap(),
+async fn read_fixture_catalog(
+    app: Router,
+    metadata: Value,
+) -> Result<RequestableCatalog, ServiceConnectionError> {
+    let app = app
+        .route(
+            "/api/v1/services",
+            get(move || async move { Json(metadata) }),
+        )
+        .route("/api/v1/user-services", get(|| async { Json(json!([])) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let broker = NyxidServiceConnectionBroker::new(
+        reqwest::Client::new(),
+        format!("http://{}", listener.local_addr().unwrap()),
+        "https://identity.example.test",
+        Arc::new(FixtureCredential),
     )
+    .unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let result = broker
+        .read_requestable_catalog(&SubjectId::new("fixture-owner"), None)
+        .await;
+    server.abort();
+    result
 }
 
-#[test]
-fn requestable_catalog_requires_matching_authoritative_metadata() {
+async fn join(
+    entries: Value,
+    metadata: Value,
+) -> Result<RequestableCatalog, ServiceConnectionError> {
+    let app = Router::new().route("/api/v1/catalog", get(move || async move { Json(entries) }));
+    read_fixture_catalog(app, metadata).await
+}
+
+#[tokio::test]
+async fn requestable_catalog_requires_matching_authoritative_metadata() {
     let catalog_id = uuid::Uuid::new_v4().to_string();
-    assert!(join(catalog_rows(), json!({"services": []})).is_err());
+    assert!(join(catalog_rows(), json!({"services": []})).await.is_err());
     let mut metadata = service_rows(&catalog_id);
     metadata["services"][0]["base_url"] = json!("https://other.example.test/");
-    assert!(join(catalog_rows(), metadata).is_err());
+    assert!(join(catalog_rows(), metadata).await.is_err());
 
     let mut metadata = service_rows(&catalog_id);
     metadata["services"][0]["service_type"] = json!("inference");
-    assert!(join(catalog_rows(), metadata).is_err());
+    assert!(join(catalog_rows(), metadata).await.is_err());
 
     let mut metadata = service_rows(&catalog_id);
     metadata["services"][0]["id"] = metadata["services"][1]["id"].clone();
-    assert!(join(catalog_rows(), metadata).is_err());
+    assert!(join(catalog_rows(), metadata).await.is_err());
 }
 
-#[test]
-fn documented_provider_methods_keep_both_rows_requestable() {
+#[tokio::test]
+async fn documented_provider_methods_keep_both_rows_requestable() {
     let mut metadata = service_rows("fixture-formalization");
     metadata["services"][1]["auth_method"] = json!("none");
     let requested = [ServiceId::new("lean4human"), ServiceId::new("notes")];
-    let joined = ["bearer", "header", "query", "path"].map(|method| {
+    let mut joined = Vec::new();
+    for method in ["bearer", "header", "query", "path"] {
         let mut entries = catalog_rows();
         entries["entries"][1]["auth_method"] = json!(method);
-        (method, join(entries, metadata.clone()))
-    });
+        joined.push((method, join(entries, metadata.clone()).await));
+    }
     let rejected: Vec<_> = joined
         .iter()
         .filter_map(|(method, result)| result.is_err().then_some(*method))
@@ -295,8 +323,8 @@ fn documented_provider_methods_keep_both_rows_requestable() {
     }
 }
 
-#[test]
-fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
+#[tokio::test]
+async fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
     let mut entries = catalog_rows();
     entries["entries"][2]["auth_method"] = json!("unrecognized");
     let mut metadata = service_rows("fixture-formalization");
@@ -322,7 +350,9 @@ fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
         .without_time()
         .with_writer(logs.clone())
         .finish();
-    let catalog = tracing::subscriber::with_default(subscriber, || join(entries, metadata))
+    let catalog = join(entries, metadata)
+        .with_subscriber(subscriber)
+        .await
         .expect("an unexplained method only excludes its own row");
     assert_eq!(catalog.entries().len(), 1);
     for slug in ["lean4human", "private", "calendar"] {
@@ -350,8 +380,8 @@ fn unexplained_method_conflicts_omit_only_their_rows_and_log_one_count() {
     assert!(events.next().is_none());
 }
 
-#[test]
-fn equal_unknown_or_empty_methods_omit_only_their_rows() {
+#[tokio::test]
+async fn equal_unknown_or_empty_methods_omit_only_their_rows() {
     let mut entries = catalog_rows();
     let mut metadata = service_rows("fixture-formalization");
     for (index, method) in [(0, "unrecognized"), (2, "")] {
@@ -360,7 +390,7 @@ fn equal_unknown_or_empty_methods_omit_only_their_rows() {
         metadata["services"][index]["visibility"] = json!("public");
     }
 
-    let catalog = join(entries, metadata).unwrap();
+    let catalog = join(entries, metadata).await.unwrap();
     let notes = catalog
         .bind_missing(&[ServiceId::new("notes")], &[])
         .unwrap();
@@ -381,8 +411,8 @@ fn equal_unknown_or_empty_methods_omit_only_their_rows() {
     }
 }
 
-#[test]
-fn equal_canonical_methods_preserve_the_legacy_fingerprint() {
+#[tokio::test]
+async fn equal_canonical_methods_preserve_the_legacy_fingerprint() {
     for method in [
         "bearer",
         "bot_bearer",
@@ -401,7 +431,7 @@ fn equal_canonical_methods_preserve_the_legacy_fingerprint() {
         let mut metadata = service_rows("fixture-formalization");
         entries["entries"][1]["auth_method"] = json!(method);
         metadata["services"][1]["auth_method"] = json!(method);
-        let catalog = join(entries, metadata).unwrap();
+        let catalog = join(entries, metadata).await.unwrap();
         let expected = layer2_core::profiles::content_digest(&(
             "https://notes.example.test/",
             "http",
@@ -417,24 +447,28 @@ fn equal_canonical_methods_preserve_the_legacy_fingerprint() {
     }
 }
 
-#[test]
-fn effective_or_stored_method_drift_invalidates_the_pending_binding() {
+#[tokio::test]
+async fn effective_or_stored_method_drift_invalidates_the_pending_binding() {
     let mut entries = catalog_rows();
     let mut metadata = service_rows("fixture-formalization");
     metadata["services"][1]["auth_method"] = json!("none");
-    let original = join(entries.clone(), metadata.clone()).expect("the initial override is valid");
+    let original = join(entries.clone(), metadata.clone())
+        .await
+        .expect("the initial override is valid");
     let binding = original
         .bind_missing(&[ServiceId::new("notes")], &[])
         .unwrap();
 
     entries["entries"][1]["auth_method"] = json!("header");
-    let changed_effective = join(entries, metadata).unwrap();
+    let changed_effective = join(entries, metadata).await.unwrap();
     assert_eq!(
         changed_effective.verify_bindings(&binding),
         Err(AgentAccessError::CatalogChanged)
     );
 
-    let changed_stored = join(catalog_rows(), service_rows("fixture-formalization")).unwrap();
+    let changed_stored = join(catalog_rows(), service_rows("fixture-formalization"))
+        .await
+        .unwrap();
     assert_eq!(
         changed_stored.verify_bindings(&binding),
         Err(AgentAccessError::CatalogChanged)
@@ -445,28 +479,26 @@ fn effective_or_stored_method_drift_invalidates_the_pending_binding() {
 async fn incomplete_feeds_are_rejected() {
     use axum::http::header::{CONTENT_RANGE, LINK};
 
-    let app = Router::new()
-        .route(
-            "/partial",
-            get(|| async { (StatusCode::PARTIAL_CONTENT, Json(catalog_rows())) }),
-        )
-        .route(
-            "/content-range",
-            get(|| async { ([(CONTENT_RANGE, "items 0-2/8")], Json(catalog_rows())) }),
-        )
-        .route(
-            "/link",
-            get(|| async { ([(LINK, "</next>; rel=\"next\"")], Json(catalog_rows())) }),
+    for case in ["partial", "content-range", "link"] {
+        let app = Router::new().route(
+            "/api/v1/catalog",
+            get(move || async move {
+                let body = Json(catalog_rows());
+                match case {
+                    "partial" => (StatusCode::PARTIAL_CONTENT, body).into_response(),
+                    "content-range" => ([(CONTENT_RANGE, "items 0-2/8")], body).into_response(),
+                    _ => ([(LINK, "</next>; rel=\"next\"")], body).into_response(),
+                }
+            }),
         );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = reqwest::Client::new();
-    for path in ["partial", "content-range", "link"] {
-        let response = client.get(format!("{base}/{path}")).send().await.unwrap();
-        assert!(decode_complete::<OwnerCatalog>(response).await.is_err());
+        assert_eq!(
+            read_fixture_catalog(app, service_rows("fixture-official"))
+                .await
+                .unwrap_err(),
+            ServiceConnectionError::Malformed("NyxID response was not usable".into()),
+            "{case}",
+        );
     }
-    server.abort();
 }
 
 #[test]

@@ -5,14 +5,12 @@
 mod audit;
 mod binding;
 pub mod execution;
-mod guild_launch;
 mod identity {
     pub use cma_types::resource_access::{ResourceActor, ResourceOwner};
 }
 mod inventory;
 pub(crate) use cma_access::inventory_memberships::InventoryMemberships;
 mod agent_projection;
-mod lineage;
 mod personal;
 mod personal_inventory;
 pub mod revocations;
@@ -43,7 +41,9 @@ pub use cma_types::resource_access::{
     OrganizationRole, ResourceCapability, ResourceScope, MAX_MEMBERSHIP_AGE,
 };
 pub use identity::{ResourceActor, ResourceOwner};
-pub use lineage::ResourceLineage;
+pub type ResourceLineage = cma_sandbox_domain::resource_access::lineage::ResourceLineage<
+    layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+>;
 pub use service::{AuthorizedResource, ResourceAccessError, ResourceAccessService};
 pub use share::{ResourceSelector, ResourceShare, ShareMode, SharingIsolation};
 pub use share_command::{

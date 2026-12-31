@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -76,1 +76,1 @@
+-    label@ == if labels.dom().contains(kind@) { labels[kind@] } else { "other"@ }
++    labels.dom().contains(kind@) ==> label@ == labels[kind@]

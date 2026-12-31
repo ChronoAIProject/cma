@@ -1,9 +1,6 @@
 //! Durable migration claims and immutable receipts in a service-local collection.
 use super::*;
-use crate::claim_order::{
-    check_claim_observation, check_completion_for_claim, claim_readback, plan_claim,
-    ClaimObservation, ClaimStep,
-};
+use crate::claim_order::{check_completion_for_claim, plan_claim, ClaimStep};
 
 #[derive(Clone)]
 pub(super) struct Lease {
@@ -144,7 +141,7 @@ impl Runner {
             .await
     }
 
-    // formal: blocked — MongoDB reads and sessions are outside Verus. plan_claim orders checks and writes; check_claim_observation and claim_readback qualify their inputs. | migration_followup_requires_a_completion_receipt
+    // formal: blocked — Claim the next permitted migration and advance its lease and fence atomically. | migration_followup_requires_a_completion_receipt
     async fn claim_inner(
         &self,
         manifest: Manifest,
@@ -155,8 +152,9 @@ impl Runner {
     ) -> Result<Lease> {
         let plan = plan_claim(manifest.prerequisites, legacy, followup);
         for prerequisite in plan.prerequisites {
-            let completed = self.completed(self.manifest(prerequisite)?).await?;
-            check_claim_observation(ClaimObservation::PrerequisiteCompleted(completed))?;
+            if !self.completed(self.manifest(prerequisite)?).await? {
+                return Err("migration prerequisite is incomplete");
+            }
         }
         let mut session = transaction::start(&self.db).await?;
         let result = async {
@@ -166,7 +164,9 @@ impl Runner {
                     ClaimStep::CheckHistory => {
                         let unknown = self.rows.find_one(self.unknown_history())
                             .session(&mut session).await.map_err(database_error)?;
-                        check_claim_observation(ClaimObservation::UnknownHistoryPresent(unknown.is_some()))?;
+                        if unknown.is_some() {
+                            return Err("unknown migration history or checksum; older migrator refused");
+                        }
                     }
                     ClaimStep::CheckCompletion(followup) => {
                         let completed = self.rows.find_one(doc!{"_id":format!("completed:{}",manifest.id)})
@@ -178,10 +178,9 @@ impl Runner {
                         let lock = self.rows.find_one_and_update(filter,
                             vec![doc!{"$set":{"active":manifest.id,"checksum":manifest.checksum(),"holder":attempt,"fence":{"$add":["$fence",1_i64]},"claimed_at":"$$NOW","expires_at":{"$add":["$$NOW",LEASE_MS]}}}])
                             .return_document(ReturnDocument::After).session(&mut session).await.map_err(database_error)?.ok_or("migration lease held or an interrupted effect requires reconciliation")?;
-                        acquired = Some(claim_readback(
-                            lock.get_i64("fence").ok(),
-                            lock.get_datetime("claimed_at").ok().copied(),
-                        )?);
+                        let fence = lock.get_i64("fence").map_err(|_|"invalid migration fence")?;
+                        let started = *lock.get_datetime("claimed_at").map_err(|_|"invalid migration clock")?;
+                        acquired = Some((fence, started));
                     }
                     ClaimStep::InterruptOlderAttempts => {
                         let (fence, _) = acquired.expect("claim plan acquires lease before writes");

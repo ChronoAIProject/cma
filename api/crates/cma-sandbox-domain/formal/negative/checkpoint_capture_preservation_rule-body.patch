@@ -1,0 +1,8 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -144,5 +144,4 @@
+                 && current.phase as u8 == next.phase as u8
+                 && current_work.ready_at.as_str() == next_work.ready_at.as_str()
+-                && current_work.next_fence == next_work.next_fence
+                 && current_work.attempts == next_work.attempts
+                 && same_lease

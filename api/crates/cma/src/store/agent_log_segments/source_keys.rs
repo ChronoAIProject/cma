@@ -8,15 +8,10 @@ use crate::store::{
     sandbox_mongo::MongoSandboxStore,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
+use cma_core_store::agent_log_storage::{malformed_source_key, outside_source_range};
 use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::{
-    bson::{doc, Document},
-    error::ErrorKind,
-    options::{Collation, Hint, ReadConcern},
-    ClientSession, Database,
-};
+use mongodb::{bson::Document, error::ErrorKind, ClientSession, Database};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 pub(in crate::store) async fn require_index(
     database: &Database,
@@ -117,22 +112,12 @@ async fn prove_inner(
     };
     // Both source queries join the caller's original data snapshot.
     let source = majority_collection::<Document>(database, "agent_log");
-    // Under simple binary collation, [id, id + NUL) contains exactly id,
-    // including arbitrary UTF-8 and embedded NUL. A hint alone can scan every
-    // foreign malformed key when Mongo cannot infer the partial predicate.
-    let malformed = source
-        .find_one(doc! {"agent_id":&head.agent_id})
-        .hint(Hint::Name(agent_log_source_keys::INDEX.into()))
-        .min(doc! {"agent_id":&head.agent_id})
-        .max(doc! {"agent_id":format!("{}\0", head.agent_id)})
-        .collation(Collation::builder().locale("simple").build())
-        .projection(doc! {"_id":0,"found":{"$literal":true}})
-        .max_time(Duration::from_secs(5));
-    let malformed = if snapshot {
-        malformed.read_concern(ReadConcern::snapshot())
-    } else {
-        malformed
-    };
+    let malformed = malformed_source_key(
+        &source,
+        &head.agent_id,
+        agent_log_source_keys::INDEX,
+        snapshot,
+    );
     let malformed = match measure_evidence_read(
         EvidenceRead::SegmentedPoint,
         malformed.session(&mut *session),
@@ -167,19 +152,7 @@ async fn prove_inner(
         }
         return Ok(());
     }
-    let outside = source
-        .find_one(doc! {"agent_id":&head.agent_id,"$or":[
-            {"seq":{"$lt":1_i64}},{"seq":{"$gt":head.last_seq}},
-        ]})
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .collation(Collation::builder().locale("simple").build())
-        .projection(doc! {"_id":0,"found":{"$literal":true}})
-        .max_time(Duration::from_secs(5));
-    let outside = if snapshot {
-        outside.read_concern(ReadConcern::snapshot())
-    } else {
-        outside
-    };
+    let outside = outside_source_range(&source, &head.agent_id, head.last_seq, snapshot);
     let outside = measure_evidence_read(EvidenceRead::SegmentedPoint, outside.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;

@@ -1,0 +1,6 @@
+--- a/src/store/memory/sandbox_rules_spec.rs
++++ b/src/store/memory/sandbox_rules_spec.rs
+@@ -11,3 +11,2 @@
+             ||| (custom_runtime || migration)
+-                && message@ == "custom runtime authority requires retained migration admission"@
+             ||| !(custom_runtime || migration) && (service_grants || service_scope)

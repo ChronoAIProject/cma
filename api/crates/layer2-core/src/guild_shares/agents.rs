@@ -1,10 +1,7 @@
 //! The Agent facts a share depends on, read through the existing Agent store.
 use super::GuildShareError;
 use crate::{
-    sandbox::{
-        store::{AgentStore, SandboxStore},
-        Agent, AgentStatus,
-    },
+    sandbox::{store::AgentStore, Agent, AgentStatus},
     AgentId, SubjectId,
 };
 use std::sync::Arc;
@@ -63,43 +60,12 @@ pub trait GuildShareAgents: Send + Sync {
     /// `Ok(None)` is proof that no Agent record exists. A read that fails is
     /// an error and never stands in for absence.
     async fn facts(&self, id: &AgentId) -> Result<Option<AgentFacts>, GuildShareError>;
-
-    /// Agents in the same Sandbox share one credential boundary.
-    async fn approval_key_allowed(
-        &self,
-        _owner: &SubjectId,
-        _id: &AgentId,
-        _key: &str,
-        _hash: &str,
-    ) -> Result<bool, GuildShareError> {
-        Ok(false)
-    }
 }
 
 pub struct StoredAgents<S: ?Sized>(pub Arc<S>);
 
 #[async_trait::async_trait]
-impl<S: AgentStore + SandboxStore + ?Sized> GuildShareAgents for StoredAgents<S> {
-    async fn approval_key_allowed(
-        &self,
-        owner: &SubjectId,
-        id: &AgentId,
-        key: &str,
-        hash: &str,
-    ) -> Result<bool, GuildShareError> {
-        let agent = self
-            .0
-            .get_agent(id)
-            .await
-            .map_err(|_| GuildShareError::Unavailable)?
-            .filter(|agent| &agent.owner == owner && agent.id == *id)
-            .ok_or(GuildShareError::NotFound)?;
-        self.0
-            .approval_key_allowed(&agent.sandbox_id, key, Some(hash))
-            .await
-            .map_err(|_| GuildShareError::Unavailable)
-    }
-
+impl<S: AgentStore + ?Sized> GuildShareAgents for StoredAgents<S> {
     async fn facts(&self, id: &AgentId) -> Result<Option<AgentFacts>, GuildShareError> {
         self.0
             .get_agent(id)

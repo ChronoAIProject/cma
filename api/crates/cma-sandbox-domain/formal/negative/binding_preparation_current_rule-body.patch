@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules.rs
++++ b/src/binding/authority_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn binding_preparation_is_current(start: i64, end: i64, now: i64) -> bool {
+-    start <= now && now < end
++    start <= now && now <= end
+ }

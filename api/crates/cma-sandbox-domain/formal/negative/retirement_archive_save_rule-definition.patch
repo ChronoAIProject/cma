@@ -1,0 +1,8 @@
+--- a/src/retirement_archive_record_spec.rs
++++ b/src/retirement_archive_record_spec.rs
+@@ -71,4 +71,3 @@
+     allowed == (retirement_archive_preservation_rule(current, next, true)
+-        && (next is Some ==> retirement_archive_requirement_rule(next->0, true)
+-            && (status is Retiring || status is Retired)))
++        && (next is Some ==> retirement_archive_requirement_rule(next->0, true)))
+ }

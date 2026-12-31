@@ -1,5 +1,0 @@
---- a/src/sandbox_metrics/query.rs
-+++ b/src/sandbox_metrics/query.rs
-@@ -110,1 +110,1 @@
--            from: range.from,
-+            from: range.to,

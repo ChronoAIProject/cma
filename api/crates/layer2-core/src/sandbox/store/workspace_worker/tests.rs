@@ -1,3 +1,4 @@
+use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::super::{InMemorySandboxStore, SandboxStore, WorkspaceAdmissionStore, WorkspaceStore};
 use super::*;
 use crate::profiles::{

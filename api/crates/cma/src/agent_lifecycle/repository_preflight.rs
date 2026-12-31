@@ -260,7 +260,13 @@ impl InlineAgentLifecycle {
                 .await;
         };
         let check = broker
-            .verify_github_repository(&caller.subject, repository, selected, retained_commit)
+            .verify_github_repository(
+                &caller.subject,
+                repository,
+                requirement,
+                selected,
+                retained_commit,
+            )
             .await;
         let (reason, repair) = match check {
             GitHubRepositoryCheck::Verified(proved) => {

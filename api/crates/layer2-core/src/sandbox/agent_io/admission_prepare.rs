@@ -74,7 +74,7 @@ pub(super) fn validate_submission(
     let command = submission.command.canonical()?;
     // Current runtime content support must not silently discard attachments.
     if let AgentCommand::Message { input, .. } | AgentCommand::Steer { input } = &command {
-        input.clone().into_text()?;
+        super::input::into_text(input.clone())?;
     }
     let key_sha256 = command_key_digest(&submission.idempotency_key)?;
     if submission.expected_agent_revision == Some(0) {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2781,3 +2781,3 @@
+                 }
+-                return None;
++                return found;
+             }

@@ -26,33 +26,20 @@ impl BotService {
         let fingerprint = crate::profiles::content_digest(&request)
             .map_err(|_| BotError::Invalid("invalid bot request".into()))?;
         if let Some(current) = self.store.creation(owner, &key_hash).await? {
-            return self.replay_creation(current, &fingerprint, authority).await;
+            return replay_owned(current, &fingerprint, authority);
         }
         let profiles = if request.inline_agent.is_some() {
             self.inline_profiles
                 .as_ref()
                 .ok_or(BotError::Unavailable)?
-                .resolve_inline(
-                    owner,
-                    &request,
-                    delegated_credential,
-                    key,
-                    &self.creation_scope,
-                )
+                .resolve_inline(owner, &request, delegated_credential, key)
+                .await?
+        } else if let Some(authority) = authority {
+            self.profiles
+                .resolve_for_owner(authority.owner(), &request)
                 .await?
         } else {
-            let profiles = match authority {
-                Some(authority) => {
-                    self.profiles
-                        .resolve_for_owner(authority.owner(), &request)
-                        .await?
-                }
-                None => self.profiles.resolve(owner, &request).await?,
-            };
-            self.creation_scope
-                .authorize(owner, delegated_credential, &profiles.sandbox.content)
-                .await?;
-            profiles
+            self.profiles.resolve(owner, &request).await?
         };
         if request.inline_agent.is_some() {
             request.profile = AgentProfileRef {
@@ -99,31 +86,15 @@ impl BotService {
         };
         match result {
             Ok(()) => Ok(bot),
-            Err(BotError::Conflict) => {
-                self.replay_creation(
-                    self.store
-                        .creation(owner, &key_hash)
-                        .await?
-                        .ok_or(BotError::Conflict)?,
-                    &fingerprint,
-                    authority,
-                )
-                .await
-            }
+            Err(BotError::Conflict) => replay_owned(
+                self.store
+                    .creation(owner, &key_hash)
+                    .await?
+                    .ok_or(BotError::Conflict)?,
+                &fingerprint,
+                authority,
+            ),
             Err(error) => Err(error),
         }
-    }
-
-    async fn replay_creation(
-        &self,
-        bot: Bot,
-        fingerprint: &str,
-        authority: Option<&BotOwnerAuthority>,
-    ) -> Result<Bot, BotError> {
-        let bot = replay_owned(bot, fingerprint, authority)?;
-        if bot.resources.channel.is_some() {
-            self.check_grant_origin(&bot).await?;
-        }
-        Ok(bot)
     }
 }

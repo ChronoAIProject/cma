@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -33,1 +33,1 @@
+-            (ReopenOperation::Update, false, deadline_at_ms)
++            (ReopenOperation::Update, false, operation_deadline_ms)

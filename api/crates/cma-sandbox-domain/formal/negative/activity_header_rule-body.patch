@@ -1,0 +1,6 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -80,3 +80,2 @@
+         && valid_activity_identity(storage)
+-        && producer == desktop
+         && valid_activity_identity(tracking)

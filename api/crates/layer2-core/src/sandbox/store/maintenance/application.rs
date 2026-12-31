@@ -8,11 +8,9 @@ use crate::{seconds_from_rfc3339, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECON
 
 use super::super::SandboxStoreError;
 use super::{
-    InactivityPauseCause, SandboxImageRotationRequest, SandboxInactivityPauseRequest,
-    SandboxMaintenanceOutcome,
+    validate_image_rotation_request, InactivityPauseCause, SandboxImageRotationRequest,
+    SandboxInactivityPauseRequest, SandboxMaintenanceOutcome,
 };
-
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
 
 /// A fully decided mutation which an adapter can persist transactionally.
 #[doc(hidden)]
@@ -178,19 +176,6 @@ pub fn validate_inactivity_pause_request(
         InactivityPauseCause::PlatformSpendStop => request.pause_after_seconds == 0,
     };
     if invalid_common_request(&request.sandbox_id, &request.requested_at) || !threshold {
-        return Err(invalid_request());
-    }
-    Ok(())
-}
-
-#[doc(hidden)]
-pub fn validate_image_rotation_request(
-    request: &SandboxImageRotationRequest,
-) -> Result<(), SandboxStoreError> {
-    if invalid_common_request(&request.sandbox_id, &request.requested_at)
-        || request.expected_runtime_version.trim().is_empty()
-        || request.expected_runtime_version.len() > MAX_RUNTIME_VERSION_BYTES
-    {
         return Err(invalid_request());
     }
     Ok(())

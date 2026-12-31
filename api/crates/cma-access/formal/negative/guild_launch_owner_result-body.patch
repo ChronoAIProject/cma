@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -321,3 +321,3 @@
+ ) -> Result<(), AccessError> {
+-    if matches_personal_owner(subject, actual) {
++    if matches_personal_owner(subject, actual) || matches!(actual, ResourceOwner::Organization { .. }) {
+         Ok(())

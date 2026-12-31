@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -30,3 +30,3 @@
+         && !last.is_whitespace()
+-        && value.as_bytes().len() <= maximum_bytes
++        && value.as_bytes().len() < maximum_bytes
+         && !value.chars().any(

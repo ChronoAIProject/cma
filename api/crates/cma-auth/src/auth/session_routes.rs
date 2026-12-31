@@ -23,7 +23,6 @@ pub(super) async fn read(
     profile: Option<Extension<Profile>>,
     resource: Option<ResourceCaller>,
     authority: Option<Extension<OwnerSessionAuthority>>,
-    reader: Option<Extension<layer2_core::account_deletion::AccountReadAuthority>>,
     headers: HeaderMap,
 ) -> Response {
     // Middleware already verified this request. A second resolution repeats
@@ -75,18 +74,12 @@ pub(super) async fn read(
                 "capabilities": auth.session_entitlements(&caller, authority.as_ref().map(|Extension(authority)| authority)),
                 "visitor": is_visitor(&caller.authorization),
             });
-            // The billing page and the export have the same readers.
-            let account_reader = |enabled| {
-                crate::account_access_rules::privacy_export_visible(
-                    &caller.subject,
-                    authority.as_ref().map(|Extension(value)| value.subject()),
-                    reader.as_ref().map(|Extension(value)| value.subject()),
-                    erasing,
-                    enabled,
-                    caller.authorization.allows(Capability::UseOwnSandboxes),
-                )
-            };
-            if account_reader(true) {
+            if !erasing
+                && caller.authorization.allows(Capability::UseOwnSandboxes)
+                && authority
+                    .as_ref()
+                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+            {
                 if let Some(url) = auth.model_credits_management_url() {
                     body["model_credits_management_url"] = url.as_str().into();
                 }
@@ -100,7 +93,13 @@ pub(super) async fn read(
             {
                 body["binding_diagnostics"] = true.into();
             }
-            if account_reader(auth.privacy_export_enabled) {
+            if !erasing
+                && auth.privacy_export_enabled
+                && caller.authorization.allows(Capability::UseOwnSandboxes)
+                && authority
+                    .as_ref()
+                    .is_some_and(|Extension(value)| value.subject() == &caller.subject)
+            {
                 body["privacy_export"] = true.into();
             }
             if let Some(terms) = auth.legal_terms_body().filter(|_| !erasing) {
@@ -398,7 +397,6 @@ mod tests {
                 let response = read(
                     State(auth),
                     Some(SessionCaller(caller)),
-                    None,
                     None,
                     None,
                     None,

@@ -1,0 +1,6 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -106,2 +106,3 @@
+ pub fn append_completed_step<P>(history: &mut Vec<P>, progress: P) {
++    history.clear();
+     history.push(progress);

@@ -257,7 +257,8 @@ impl MetricsWorkers {
                 };
                 for (id, value) in allocation {
                     if let Some(a) = accum.get_mut(&id) {
-                        a.add_allocation(value);
+                        a.allocation.merge(&value.period);
+                        a.expectations.extend(value.expectations);
                     }
                 }
                 if self.enabled {

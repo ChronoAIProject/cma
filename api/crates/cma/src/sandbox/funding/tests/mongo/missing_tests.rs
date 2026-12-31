@@ -19,7 +19,7 @@ impl Fixture {
         let name = format!("cma_funding_missing_{}", uuid::Uuid::new_v4().simple());
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let source = Arc::new(MongoFundingStateStore(store.clone()));
-        let h = super::super::missing_tests::pending().await;
+        let h = pending().await;
         let mut retired = h.sandbox.clone();
         let start = layer2_core::seconds_from_rfc3339(&retired.created_at).unwrap();
         retired.revision = 1;

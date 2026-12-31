@@ -4,7 +4,6 @@ use super::{
     fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome},
     SandboxWorker,
 };
-use crate::sandbox::lifecycle_diagnostics::Operation;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -66,13 +65,6 @@ impl SandboxWorker {
             let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
             server_now.saturating_add(elapsed)
         };
-        let diagnostics = Operation::numbered(
-            &claimed.sandbox_id,
-            &claimed.lease,
-            status.as_str(),
-            claimed.attempt,
-        );
-        diagnostics.claimed();
         let attempt = crate::sandbox::lifecycle_failure::LifecycleAttempt::admitted(
             &claimed.keys(),
             claimed.attempt,
@@ -105,7 +97,6 @@ impl SandboxWorker {
                 }
             }
         };
-        diagnostics.dispatch_finished(&result);
         tracing::debug!(
             attempt_id = %attempt.id(),
             operation = ?claimed.lease.op_kind,

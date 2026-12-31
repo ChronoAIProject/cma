@@ -1,0 +1,224 @@
+use crate::profiles::{AgentProfileContent, SandboxProfileContent, WorkspaceProfileContent};
+use cma_types::{ServiceId, SubjectId};
+use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("profile_equality_spec.rs");
+use crate::profiles::{
+    agent::same_agent_profile,
+    sandbox::same_sandbox_profile,
+    workspace::{same_location_text, same_workspace_profile},
+};
+
+pub use super::profile_rules::{
+    effective_binding_queue_lifetime, retained_configuration_digest, valid_queue_lifetime,
+    SessionAffinity,
+};
+
+pub const VERIFIED_SENDER_CONTEXT: &str = "environment.verified_sender_context";
+
+impl BindingProfilePlan {
+    /// The existing negotiation list is also the retained opt-in policy. No new
+    /// persisted field is needed, so previous readers can recover admitted work.
+    // formal: open — Prove membership of the exact retained negotiation field.
+    pub fn verified_sender_context_enabled(&self) -> bool {
+        self.honoured
+            .iter()
+            .any(|field| field == VERIFIED_SENDER_CONTEXT)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct BindingFieldRefusal {
+    pub field: String,
+    pub reason: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct BindingEnvironmentPlan {
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub always_keep_alive: bool,
+    pub sandbox: SandboxProfileContent,
+    pub workspace: WorkspaceProfileContent,
+}
+
+impl BindingEnvironmentPlan {
+    // formal: open — Prove model-route precedence and the exact sorted service set.
+    pub fn include_baseline_services(&mut self, baseline: Vec<ServiceId>) {
+        let routes = self.sandbox.agent_provider.connection_services();
+        let services = &mut self.sandbox.service_scopes;
+        // The profile's selected model route takes precedence over platform defaults.
+        services.extend(
+            baseline
+                .into_iter()
+                .filter(|service| !routes.contains(service.as_str())),
+        );
+        services.sort();
+        services.dedup();
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
+pub struct BindingProfilePlan {
+    /// Caller configuration digest excluding independent input policies.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub configuration_digest: Option<String>,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub queue_lifetime_seconds: Option<u32>,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "SessionAffinity::is_default")
+    )]
+    pub session_affinity: SessionAffinity,
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
+    pub organization_owned: bool,
+    pub owner: SubjectId,
+    pub name: String,
+    pub profile_digest: String,
+    pub environment: Option<BindingEnvironmentPlan>,
+    pub agent: AgentProfileContent,
+    pub honoured: Vec<String>,
+    pub refused: Vec<BindingFieldRefusal>,
+}
+
+impl BindingProfilePlan {
+    // formal: core — Forward the exact optional and legacy digest text.
+    pub fn configuration_digest(&self) -> &str {
+        retained_configuration_digest(self.configuration_digest.as_deref(), &self.profile_digest)
+    }
+    /// Waiting policy for newly admitted messages; retained commands keep their deadline.
+    // formal: core — Forward the exact retained optional lifetime.
+    pub fn effective_queue_lifetime_seconds(&self) -> u32 {
+        effective_binding_queue_lifetime(self.queue_lifetime_seconds)
+    }
+
+    // formal: open — Prove the refusal appends its exact field and reason.
+    pub fn refuse(&mut self, field: &str, reason: impl Into<String>) {
+        self.refused.push(BindingFieldRefusal {
+            field: field.into(),
+            reason: reason.into(),
+        });
+    }
+}
+
+impl PartialEq for BindingEnvironmentPlan {
+    // formal: core — Compare both retained environment profiles and the exact keepalive flag. | same_binding_environment
+    fn eq(&self, other: &Self) -> bool {
+        same_binding_environment(self, other)
+    }
+}
+
+impl PartialEq for BindingProfilePlan {
+    // formal: core — Compare the retained profile and ordered negotiation without projection. | same_binding_profile
+    fn eq(&self, other: &Self) -> bool {
+        same_binding_profile(self, other)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_environment_equality_rule(left, right, equal)))]
+pub fn same_binding_environment(
+    left: &BindingEnvironmentPlan,
+    right: &BindingEnvironmentPlan,
+) -> bool {
+    left.always_keep_alive == right.always_keep_alive
+        && same_sandbox_profile(&left.sandbox, &right.sandbox)
+        && same_workspace_profile(&left.workspace, &right.workspace)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_negotiation_equality_rule(left_honoured, right_honoured, left_refused, right_refused, equal)))]
+pub fn same_binding_negotiation(
+    left_honoured: &[String],
+    right_honoured: &[String],
+    left_refused: &[BindingFieldRefusal],
+    right_refused: &[BindingFieldRefusal],
+) -> bool {
+    if left_honoured.len() != right_honoured.len() || left_refused.len() != right_refused.len() {
+        return false;
+    }
+    let mut honour = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant honour <= left_honoured.len(),
+            left_honoured.len() == right_honoured.len(),
+            left_refused.len() == right_refused.len(),
+            forall|i: int| 0 <= i < honour ==> #[trigger] left_honoured@[i]@ == right_honoured@[i]@,
+        decreases left_honoured.len() - honour,
+    ))]
+    while honour < left_honoured.len() {
+        if left_honoured[honour].as_str() != right_honoured[honour].as_str() {
+            return false;
+        }
+        honour += 1;
+    }
+
+    let mut refusal = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant refusal <= left_refused.len(),
+            left_refused.len() == right_refused.len(),
+            honoured_fields_match(left_honoured@, right_honoured@),
+            forall|i: int| 0 <= i < refusal ==> #[trigger] refusal_identity(&left_refused@[i]) == refusal_identity(&right_refused@[i]),
+        decreases left_refused.len() - refusal,
+    ))]
+    while refusal < left_refused.len() {
+        let before = &left_refused[refusal];
+        let after = &right_refused[refusal];
+        if before.field.as_str() != after.field.as_str()
+            || before.reason.as_str() != after.reason.as_str()
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(refusal_identity(&left_refused@[refusal as int])
+                    != refusal_identity(&right_refused@[refusal as int]));
+            }
+            return false;
+        }
+        refusal += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures binding_profile_equality_rule(left, right, equal)))]
+pub fn same_binding_profile(left: &BindingProfilePlan, right: &BindingProfilePlan) -> bool {
+    let same_environment = match (&left.environment, &right.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_binding_environment(left, right),
+        _ => false,
+    };
+    same_environment
+        && left.organization_owned == right.organization_owned
+        && left.owner.as_str() == right.owner.as_str()
+        && left.name.as_str() == right.name.as_str()
+        && left.profile_digest.as_str() == right.profile_digest.as_str()
+        && same_location_text(&left.configuration_digest, &right.configuration_digest)
+        && left.queue_lifetime_seconds == right.queue_lifetime_seconds
+        && left.session_affinity as u8 == right.session_affinity as u8
+        && same_agent_profile(&left.agent, &right.agent)
+        && same_binding_negotiation(
+            &left.honoured,
+            &right.honoured,
+            &left.refused,
+            &right.refused,
+        )
+}

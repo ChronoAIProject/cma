@@ -6,6 +6,10 @@
 //! Receiver unavailability is always contained. The receiver stays fenced and
 //! is retried on later housekeeping ticks while healthy owners keep serving.
 //! The receiver-only rollout policy also contains unavailable lease releases.
+use cma_operation_runner::receiver::{
+    receiver_custody_retry, receiver_retry_batch, require_retryable, HandoffFailure,
+    RETRIES_PER_PASS,
+};
 use layer2_core::agent_ownership::{
     Authority, BackgroundHandoffError, OwnershipCoordinator, OwnershipError, OwnershipToken,
 };
@@ -18,9 +22,6 @@ use std::{
         Arc, Mutex,
     },
 };
-
-/// Bounded like the other receiver work in one housekeeping pass.
-const RETRIES_PER_PASS: usize = 4;
 
 #[derive(Default)]
 pub(super) struct ContainedHandoffs {
@@ -54,21 +55,22 @@ impl ContainedHandoffs {
         Ok(())
     }
 
+    // formal: blocked — Convert the legacy handoff enum and sample the atomic rollout flag; the runner decides the refusal. | receiver_retry_preserves_the_reason_and_distinguishes_release_failures
     fn require_retryable(
         &self,
         error: BackgroundHandoffError,
     ) -> Result<OwnershipError, OwnershipError> {
-        match error {
+        let (failure, policy_enabled) = match error {
             BackgroundHandoffError::ReceiverUnavailable(detail) => {
-                Ok(OwnershipError::Unavailable(detail))
+                (HandoffFailure::ReceiverUnavailable(detail), false)
             }
-            BackgroundHandoffError::Ownership(error @ OwnershipError::Unavailable(_))
-                if self.contain_release_failures.load(Ordering::Acquire) =>
-            {
-                Ok(error)
+            BackgroundHandoffError::Ownership(error) => {
+                let policy_enabled = matches!(error, OwnershipError::Unavailable(_))
+                    && self.contain_release_failures.load(Ordering::Acquire);
+                (HandoffFailure::Ownership(error), policy_enabled)
             }
-            BackgroundHandoffError::Ownership(error) => Err(error),
-        }
+        };
+        require_retryable(failure, policy_enabled)
     }
 
     pub(super) fn contains(&self, authority: &Arc<Authority>) -> bool {
@@ -93,6 +95,7 @@ impl ContainedHandoffs {
     /// a restart would allow. A deferred handoff or a retryable failure retains
     /// the entry. Other handoff failures propagate. Returned tokens identify
     /// the exact housekeeping timers that can be cleared.
+    // formal: blocked — The map lock and coordinator observations supply the proved retry decisions. | unavailable_custody_read_still_retries_without_dropping_the_entry
     pub(super) async fn retry<F, Fut>(
         &self,
         coordinator: &OwnershipCoordinator,
@@ -108,12 +111,13 @@ impl ContainedHandoffs {
                 return Ok(Vec::new());
             }
             // Rotate so a few persistently failing receivers cannot starve others.
-            let start = self.cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed) % pending.len();
+            let cursor = self.cursor.fetch_add(RETRIES_PER_PASS, Ordering::Relaxed);
+            let plan = receiver_retry_batch(cursor, pending.len()).expect("pending is nonempty");
             pending
                 .values()
                 .cycle()
-                .skip(start)
-                .take(RETRIES_PER_PASS.min(pending.len()))
+                .skip(plan.start)
+                .take(plan.count)
                 .cloned()
                 .collect()
         };
@@ -126,18 +130,17 @@ impl ContainedHandoffs {
                 true
             } else {
                 // Lease custody first: it is checked on every pass, unpaced.
-                match coordinator.forget_unconfirmed_retirement(&authority).await {
-                    Ok(true) => true,
-                    Ok(false) | Err(OwnershipError::Unavailable(_)) => {
-                        match handoff(authority.clone()).await {
-                            Ok(done) => done,
-                            Err(error) => {
-                                self.require_retryable(error)?;
-                                false
-                            }
+                let observed = coordinator.forget_unconfirmed_retirement(&authority).await;
+                if receiver_custody_retry(observed)? {
+                    match handoff(authority.clone()).await {
+                        Ok(done) => done,
+                        Err(error) => {
+                            self.require_retryable(error)?;
+                            false
                         }
                     }
-                    Err(error) => return Err(error),
+                } else {
+                    true
                 }
             };
             if done {

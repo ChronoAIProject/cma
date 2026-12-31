@@ -9,28 +9,9 @@ use sha2::{Digest, Sha256};
 
 use super::{corrupt, digest, Head, MAX_SEQUENCE};
 
-/// Allocate before retry; retain with the durable command/work attempt. Mutable
-/// lease or head state must not enter the original request fingerprint.
-#[derive(Debug, Clone)]
-pub(in crate::store) struct PublicationIdentity {
-    pub key: String,
-    pub fingerprint: Binary,
-    pub appended_at: String,
-}
-
-impl PublicationIdentity {
-    pub fn validate(&self) -> Result<(), SandboxStoreError> {
-        if self.key.is_empty()
-            || self.key.len() > 512
-            || !digest::valid_digest(&self.fingerprint)
-            || self.appended_at.len() > 64
-            || seconds_from_rfc3339(&self.appended_at).is_none()
-        {
-            return Err(corrupt());
-        }
-        Ok(())
-    }
-}
+pub(in crate::store) use cma_core_store::agent_log_storage::publication_admission::{
+    publication_identity as identity, PublicationIdentity,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,10 +37,6 @@ pub(in crate::store) struct Publication {
     /// Format 2 binds the full Agent independently of the caller's domain result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_digest: Option<Binary>,
-}
-
-pub(in crate::store) fn identity(agent: &str, incarnation: &str, key: &str) -> String {
-    format!("{}:{agent}:{incarnation}:{}:{key}", agent.len(), key.len())
 }
 
 fn canonical_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<Binary, SandboxStoreError> {

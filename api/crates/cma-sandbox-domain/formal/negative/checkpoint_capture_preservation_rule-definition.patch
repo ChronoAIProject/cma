@@ -1,0 +1,13 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -24,8 +24,8 @@
+     equal: bool,
+ ) -> bool {
+-    equal <==> (current is None && next is None)
++    ((current is None && next is None)
+         || (current is Some && next is Some
+             && checkpoint_capture_fields(current->0) == checkpoint_capture_fields(next->0)
+             && exact_runtime_binding_fields(&current->0.runtime) == exact_runtime_binding_fields(&next->0.runtime)
+-            && checkpoint_work_fields(&current->0.work) == checkpoint_work_fields(&next->0.work))
++            && checkpoint_work_fields(&current->0.work) == checkpoint_work_fields(&next->0.work))) ==> equal
+ }

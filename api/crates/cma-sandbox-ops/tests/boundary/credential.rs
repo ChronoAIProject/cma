@@ -1,0 +1,156 @@
+use cma_sandbox_ops::worker::credential_rotation::{
+    active_rotation_request, credential_delivery_projection, retained_pending_requires_replacement,
+};
+use cma_sandbox_ops::worker::credential_rules::*;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
+use layer3_adapter::RuntimeCredential;
+
+#[test]
+fn pending_replacement_rule() {
+    assert!(pending_replacement(false, true, 7, 7, Some("old"), "new"));
+    assert!(!pending_replacement(
+        false,
+        true,
+        7,
+        7,
+        Some("same"),
+        "same"
+    ));
+    assert!(!pending_replacement(true, true, 7, 7, Some("old"), "new"));
+    assert!(!pending_replacement(false, false, 7, 7, Some("old"), "new"));
+    assert!(!pending_replacement(false, true, 8, 7, Some("old"), "new"));
+}
+
+#[test]
+fn credential_delivery_rule() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let previous = sandbox.credential.current.clone().unwrap();
+    let mut pending = previous.clone();
+    pending.generation = 2;
+    pending.provider_key_id = "provider-key-next".into();
+    pending.grant_fingerprint =
+        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches()).unwrap();
+    sandbox.credential.key_generation = 2;
+    sandbox.credential.pending = Some(pending.clone());
+    assert!(!retained_pending_requires_replacement(&sandbox).unwrap());
+    assert!(
+        credential_delivery_projection(&sandbox, &previous, sandbox.updated_at.clone())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        credential_delivery_projection(&sandbox, &pending, "2026-09-04T00:00:00Z".into())
+            .unwrap()
+            .is_none()
+    );
+
+    let projected =
+        credential_delivery_projection(&sandbox, &pending, "2026-09-05T00:00:01Z".into())
+            .unwrap()
+            .unwrap();
+    assert_eq!(projected.credential.current, Some(pending));
+    assert!(projected.credential.pending.is_none());
+    assert!(projected.credential.delivered);
+    assert_eq!(
+        projected.credential.revoke_debt[0].provider_key_id,
+        "provider-key"
+    );
+    assert_eq!(
+        projected.credential.revoke_debt[0].queued_at,
+        "2026-09-05T00:00:01Z"
+    );
+    assert_eq!(projected.updated_at, "2026-09-05T00:00:01Z");
+    assert_eq!(projected.revision, 8);
+    assert_eq!(projected.runtime, sandbox.runtime);
+    assert_eq!(projected.lifecycle.home, sandbox.lifecycle.home);
+
+    let stale = sandbox.credential.pending.as_mut().unwrap();
+    stale.grant_fingerprint = "0".repeat(64);
+    assert!(retained_pending_requires_replacement(&sandbox).unwrap());
+    assert!(credential_delivery_projection(
+        &sandbox,
+        sandbox.credential.pending.as_ref().unwrap(),
+        sandbox.updated_at.clone(),
+    )
+    .unwrap()
+    .is_none());
+}
+
+#[test]
+fn credential_scope_rule() {
+    assert!(credential_scope("current", "current"));
+    assert!(!credential_scope("old", "current"));
+}
+
+#[test]
+fn rotation_generation_rule() {
+    let runtime = RuntimeIdentity {
+        sandbox_id: "sandbox".into(),
+        generation: 2,
+        home_identity: "home".into(),
+        boot_id: "a".repeat(32),
+    };
+    let plan = CredentialPlan {
+        value: RuntimeCredential::new("fixture-credential"),
+        custody_generation: Some(7),
+        github_route: None,
+    };
+    assert!(matches!(
+        active_rotation_request("sandbox", 0, runtime.clone(), plan.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let request = active_rotation_request("sandbox", 7, runtime.clone(), plan.clone()).unwrap();
+    assert_eq!(request.authority_fence, 7);
+    assert_eq!(request.request.credential, plan);
+    let origin = request.provenance.as_ref().unwrap();
+    assert_eq!(origin.originating_fence, 7);
+    assert_eq!(origin.runtime, runtime);
+    assert_eq!(origin.workspace_id, None);
+}
+
+#[test]
+fn credential_revision_rule() {
+    assert_eq!(credential_revision(7), Some(8));
+    assert_eq!(credential_revision(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(credential_revision(u64::MAX), None);
+}
+
+#[test]
+fn managed_delivery_valid_rule() {
+    use cma_sandbox_ops::worker::credential_policy::credential_valid_for_delivery;
+    use std::time::{Duration, SystemTime};
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut pending = sandbox.credential.current.clone().unwrap();
+    pending.expires_at = "2026-09-05T00:05:00Z".into();
+    sandbox.credential.pending = Some(pending);
+    let now = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap());
+    assert!(!credential_valid_for_delivery(&sandbox, now));
+    assert!(credential_valid_for_delivery(
+        &sandbox,
+        now - Duration::from_secs(1)
+    ));
+    assert!(!managed_delivery_valid(u64::MAX, Some(u64::MAX), 300));
+    assert!(!managed_delivery_valid(0, None, 300));
+}
+
+#[test]
+fn credential_rotation_due_rule() {
+    use cma_sandbox_ops::worker::credential_policy::credential_rotation_at;
+    use std::time::{Duration, SystemTime};
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let issued = SystemTime::UNIX_EPOCH
+        + Duration::from_secs(layer2_core::seconds_from_rfc3339("2026-09-05T00:00:00Z").unwrap());
+    assert_eq!(
+        credential_rotation_at(&sandbox),
+        Some(issued + Duration::from_secs(43_200))
+    );
+    sandbox.credential.current.as_mut().unwrap().expires_at = "2026-09-05T00:06:00Z".into();
+    assert_eq!(
+        credential_rotation_at(&sandbox),
+        Some(issued + Duration::from_secs(60))
+    );
+    assert_eq!(credential_rotation_due(u64::MAX, 10, 1, 0), None);
+    assert_eq!(credential_rotation_due(0, 299, 10, 300), None);
+}

@@ -61,10 +61,12 @@ fn execute(
         })
         .transpose()?;
     let agent = state
+        .domain
         .agents
         .get(&request.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;
@@ -153,6 +155,7 @@ fn pending(
     agent: &Agent,
 ) -> Result<Vec<crate::sandbox::AgentLogEntry>, CommandLedgerError> {
     let entries = state
+        .domain
         .agent_logs
         .get(&agent.id)
         .map(Vec::as_slice)

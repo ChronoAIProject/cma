@@ -23,6 +23,7 @@ pub(super) fn settle_offline_child(
         owner: workspace.owner.as_str(),
     };
     let tree = state
+        .domain
         .worktrees
         .get(&before.worktree_id)
         .filter(|tree| {
@@ -68,7 +69,7 @@ pub(super) fn settle_offline_child(
             .transition(AgentStatus::Paused, at.to_owned(), None)
             .map_err(|_| SandboxStoreError::Conflict)?;
         let target = AgentControlTarget::from(&paused);
-        state.agents.insert(paused.id.clone(), paused);
+        state.domain.agents.insert(paused.id.clone(), paused);
         target
     } else {
         AgentControlTarget::from(&before)
@@ -105,6 +106,7 @@ pub(super) fn settle_offline_child(
         state, &agent, &lease, at,
     )?;
     let tree = state
+        .domain
         .worktrees
         .get_mut(&agent.worktree_id)
         .ok_or(SandboxStoreError::Conflict)?;
@@ -150,7 +152,7 @@ pub(super) fn settle_offline_child(
             .insert(agent_id.clone(), checkpoint);
     }
     record_agent_delete_witness(state, &lease, &agent)?;
-    state.agents.insert(agent_id.clone(), agent);
+    state.domain.agents.insert(agent_id.clone(), agent);
     append_sandbox_event(
         state,
         &workspace.sandbox_id,
@@ -205,7 +207,7 @@ fn append_delete_history(
     events: impl IntoIterator<Item = AgentLogKind>,
     at: &str,
 ) -> Result<(), SandboxStoreError> {
-    let logs = state.agent_logs.entry(agent.id.clone()).or_default();
+    let logs = state.domain.agent_logs.entry(agent.id.clone()).or_default();
     if logs.last().map_or(0, |entry| entry.seq) != agent.conversation.last_seq {
         return Err(SandboxStoreError::SequenceConflict);
     }

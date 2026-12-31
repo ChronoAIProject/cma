@@ -1,0 +1,116 @@
+verus! {
+use crate::rules::is_prefix;
+
+pub open spec fn native_format_result(extension: &str, result: Option<NativeFormat>) -> bool {
+    &&& (result == Some(NativeFormat::Word)) == (extension@ == "docx"@)
+    &&& (result == Some(NativeFormat::Spreadsheet)) == (extension@ == "xlsx"@)
+    &&& (result == Some(NativeFormat::Csv)) == (extension@ == "csv"@)
+    &&& (result == Some(NativeFormat::Zip)) == (extension@ == "zip"@)
+    &&& (result == Some(NativeFormat::Json)) == (extension@ == "json"@)
+    &&& (result is None) == (extension@ != "docx"@ && extension@ != "xlsx"@
+        && extension@ != "csv"@ && extension@ != "zip"@ && extension@ != "json"@)
+}
+
+pub open spec fn native_mime(format: NativeFormat) -> Seq<char> {
+    match format {
+        NativeFormat::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document"@,
+        NativeFormat::Spreadsheet => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"@,
+        NativeFormat::Csv => "text/csv"@,
+        NativeFormat::Zip => "application/zip"@,
+        NativeFormat::Json => "application/json"@,
+    }
+}
+
+pub open spec fn media_type_result(format: NativeFormat, result: &str) -> bool {
+    result@ == native_mime(format)
+}
+
+pub open spec fn inspect_media_result(format: NativeFormat, result: MediaInspection) -> bool {
+    &&& match (format, result) {
+        (NativeFormat::Word, MediaInspection::Office(value)) => value@ == "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"@,
+        (NativeFormat::Spreadsheet, MediaInspection::Office(value)) => value@ == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"@,
+        (NativeFormat::Word | NativeFormat::Spreadsheet, _) => false,
+        _ => true,
+    }
+    &&& (result is Csv) == (format is Csv)
+    &&& (result is Zip) == (format is Zip)
+    &&& (result is Json) == (format is Json)
+}
+
+pub open spec fn allowed_media_result(format: Option<NativeFormat>, supplied: &str, result: bool) -> bool {
+    result == (supplied@ == "application/octet-stream"@ || (format is Some && supplied@ == native_mime(format->Some_0)))
+}
+
+pub open spec fn verified_media_result(format: Option<NativeFormat>, verified: bool, result: &str) -> bool {
+    result@ == if verified && format is Some { native_mime(format->Some_0) } else { "application/octet-stream"@ }
+}
+
+pub open spec fn archive_magic_result(bytes: Seq<u8>, result: bool) -> bool {
+    result == (is_prefix(bytes, b"PK\x03\x04"@) || is_prefix(bytes, b"PK\x05\x06"@))
+}
+
+pub open spec fn exact_bytes(bytes: Seq<u8>, expected: Seq<u8>) -> bool {
+    bytes.len() == expected.len() && is_prefix(bytes, expected)
+}
+
+pub open spec fn declared_office_part_result(already_declared: bool, content_type: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
+    result == (!already_declared && exact_bytes(content_type, expected))
+}
+
+pub open spec fn office_xml_size_result(bytes: u64, result: bool) -> bool {
+    result == (bytes <= 65_536)
+}
+
+pub open spec fn office_relation_result(selected: bool, kind: &[u8], mode: Option<&[u8]>, result: RelationshipAction) -> bool {
+    let main = exact_bytes(kind@, b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"@)
+        || exact_bytes(kind@, b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"@);
+    let internal = mode is None || exact_bytes(mode->Some_0@, b"Internal"@);
+    &&& (result is Ignore) == !main
+    &&& (result is ReadTarget) == (main && !selected && internal)
+}
+
+pub open spec fn uri_byte(value: u8) -> bool {
+    value == b':' || value == b'?' || value == b'#' || value == b'%' || value == b'&'
+}
+
+pub open spec fn office_target_result(path: Seq<u8>, filesystem_valid: bool, result: bool) -> bool {
+    result == (path.len() > 0 && filesystem_valid
+        && forall|i: int| 0 <= i < path.len() ==> !uri_byte(#[trigger] path[i]))
+}
+
+pub open spec fn forbidden_csv_scalar(symbol: char) -> bool {
+    let control = '\0' <= symbol <= '\u{1f}' || '\u{7f}' <= symbol <= '\u{9f}';
+    control && symbol != '\n' && symbol != '\r' && symbol != '\t'
+}
+
+pub open spec fn csv_scalars(text: Seq<char>, remaining: Seq<char>, accepted: bool) -> bool {
+    let consumed = text.len() - remaining.len();
+    &&& 0 <= consumed <= text.len()
+    &&& remaining =~= text.skip(consumed)
+    &&& accepted == (forall|i: int| 0 <= i < consumed ==> !forbidden_csv_scalar(#[trigger] text[i]))
+}
+
+pub open spec fn csv_text_result(first_visible: Option<char>, parsed_json: bool, text: &str, result: bool) -> bool {
+    result == (first_visible != Some('<')
+        && (!parsed_json || (first_visible != Some('{') && first_visible != Some('[')))
+        && forall|i: int| 0 <= i < text@.len() ==> !forbidden_csv_scalar(#[trigger] text@[i]))
+}
+
+pub open spec fn csv_records_result(first_parsed: bool, remaining_parsed: bool, result: bool) -> bool {
+    result == (first_parsed && remaining_parsed)
+}
+
+pub open spec fn package_event_result(depth: usize, closed: bool, event: PackageEvent, result: PackageAction) -> bool {
+    let start = event is Start;
+    let (package_namespace, root_name) = match event {
+        PackageEvent::Start { package_namespace, root_name } => (package_namespace, root_name),
+        _ => (false, false),
+    };
+    &&& (result is Open) == (depth == 0 && !closed && package_namespace && root_name)
+    &&& (result is Child) == (depth == 1 && package_namespace)
+    &&& (result is Descend) == (start && (depth > 1 || (depth == 1 && !package_namespace)))
+    &&& (result is Ascend) == (event is End && depth > 0)
+    &&& (result is Ignore) == (event is CommentOrInstruction || (event is Declaration && depth == 0 && !closed))
+    &&& (result is Finish) == (event is Eof && closed)
+}
+}

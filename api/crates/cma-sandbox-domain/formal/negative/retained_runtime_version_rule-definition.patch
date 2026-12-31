@@ -1,0 +1,7 @@
+--- a/src/runtime_update_records_spec.rs
++++ b/src/runtime_update_records_spec.rs
+@@ -7,3 +7,3 @@
+     valid <==> (value.spec_bytes().len() <= 512
+-        && has_non_whitespace(value@) && !has_control(value@))
++        && has_non_whitespace(value@))
+ }

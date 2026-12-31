@@ -1,0 +1,5 @@
+--- a/src/agent_worker/retained_connection_rules.rs
++++ b/src/agent_worker/retained_connection_rules.rs
+@@ -75,1 +75,1 @@
+-    !(attached && pending)
++    !attached

@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -44,3 +44,3 @@
+     matches!((access, sign_in),
+-        (ModelAccess::ChronoaiManaged, SandboxSignInState::NotRequired)
++        (ModelAccess::ChronoaiManaged, SandboxSignInState::NotRequired | SandboxSignInState::Required)
+         | (ModelAccess::OwnCredentials, SandboxSignInState::Required | SandboxSignInState::Complete)

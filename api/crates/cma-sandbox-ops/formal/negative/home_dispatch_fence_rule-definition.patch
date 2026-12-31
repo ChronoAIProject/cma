@@ -1,0 +1,5 @@
+--- a/src/outbox_home_rules_spec.rs
++++ b/src/outbox_home_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    result <==> (0 < dispatch <= origin && (dispatch == origin ==> same_operation) && generation > 0)
++    (result <==> (0 < dispatch <= origin && (dispatch == origin ==> same_operation) && generation > 0)) || (result && dispatch == 2 && origin == 2 && generation > 0)

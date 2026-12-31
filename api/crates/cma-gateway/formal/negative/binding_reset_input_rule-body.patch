@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -396,3 +396,3 @@
+     match (continuation, binding, event) {
+-        (false, Some(binding), Some(event)) => Some((binding, event)),
++        (_, Some(binding), Some(event)) => Some((binding, event)),
+         _ => None,

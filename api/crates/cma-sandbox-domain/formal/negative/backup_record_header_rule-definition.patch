@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -442,3 +442,3 @@
+     if !backup_identifier_view(backup.sandbox_id@) {
+-        result == Err(HomeBackupError::Invalid("invalid identifier"))
++        result == Err(HomeBackupError::Invalid("invalid identifier")) || result == Ok(())
+     } else if !backup_counter_rule(backup.epoch, Ok(())) {

@@ -1,0 +1,7 @@
+--- a/src/home_request_equality.rs
++++ b/src/home_request_equality.rs
+@@ -84,3 +84,3 @@
+     left.capture_id.as_str() == right.capture_id.as_str()
+-        && left.epoch == right.epoch
++        && left.epoch == left.epoch
+         && left.snapshot_class.as_str() == right.snapshot_class.as_str()

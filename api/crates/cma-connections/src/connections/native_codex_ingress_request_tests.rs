@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 
 thread_local! {
     pub(super) static SERIALIZER_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

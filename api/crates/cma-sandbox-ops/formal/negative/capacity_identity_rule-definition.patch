@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules_spec.rs
++++ b/src/agent_worker/capacity_rules_spec.rs
+@@ -15,1 +15,1 @@
+-    )
++    ) || (result && current.active_turn != retained.active_turn)

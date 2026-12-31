@@ -1,0 +1,7 @@
+--- a/src/store/memory/names_spec.rs
++++ b/src/store/memory/names_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn store_parent_rule(stored: &str, requested: &str, result: bool) -> bool {
+-    result == (stored@ == requested@)
++    result ==> (stored@ == requested@)
+ }

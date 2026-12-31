@@ -3,6 +3,9 @@ use crate::agent_ownership::{
     lease_operation::{LeaseWrite, WriteOutcome},
     OwnershipError, OwnershipLease, STORE_DEADLINE_MS,
 };
+use cma_operation_runner::ownership::{
+    renewal_admission, renewal_receipt, RenewalAdmission, RenewalReceipt,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -48,16 +51,22 @@ impl Authority {
         waiter.deliver(result, window, &self.token).await
     }
 
+    // formal: blocked — The mutex and retained Tokio task provide the observation and execute the renewal plan. | challenged_renewal_replaces_a_valid_write_and_refuses_revoked_authority
     fn admit_renewal(
         &self,
         start: impl FnOnce() -> Arc<LeaseWrite>,
     ) -> Result<Arc<LeaseWrite>, OwnershipError> {
         let mut retained = self.renewal.lock().unwrap();
-        if !self.is_current() {
-            return Err(OwnershipError::Stale);
-        }
-        if retained.as_ref().is_some_and(|operation| matches!(operation.completed(), Some(WriteOutcome::Renewed(ref lease)) if self.validate_renewal(lease).is_ok())) {
-            retained.take();
+        let current = self.is_current();
+        let observation = retained.as_ref().filter(|_| current).map(|operation| {
+            matches!(operation.completed(), Some(WriteOutcome::Renewed(ref lease)) if self.validate_renewal(lease).is_ok())
+        });
+        match renewal_admission(current, observation) {
+            RenewalAdmission::Refuse => return Err(OwnershipError::Stale),
+            RenewalAdmission::Replace => {
+                retained.take();
+            }
+            RenewalAdmission::Start | RenewalAdmission::Reuse => (),
         }
         Ok(retained.get_or_insert_with(start).clone())
     }
@@ -155,17 +164,20 @@ impl Authority {
         Ok(())
     }
 
+    // formal: blocked — Project the legacy token and allocate the existing error text. | challenged_renewal_preserves_the_error_and_retains_the_rejected_write
     fn validate_renewal(&self, lease: &OwnershipLease) -> Result<(), OwnershipError> {
-        if lease.token != self.token {
-            return Err(OwnershipError::Invalid(
+        match renewal_receipt(
+            self.token.identity(),
+            lease.token.identity(),
+            lease.expires_at_ms,
+        ) {
+            RenewalReceipt::WrongOwner => Err(OwnershipError::Invalid(
                 "renewal returned a different ownership token".into(),
-            ));
-        }
-        if lease.expires_at_ms <= 0 {
-            return Err(OwnershipError::Invalid(
+            )),
+            RenewalReceipt::InvalidDeadline => Err(OwnershipError::Invalid(
                 "renewal returned an invalid deadline".into(),
-            ));
+            )),
+            RenewalReceipt::Accepted => Ok(()),
         }
-        Ok(())
     }
 }

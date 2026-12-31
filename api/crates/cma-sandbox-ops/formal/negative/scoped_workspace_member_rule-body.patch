@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -20,1 +20,1 @@
+-    claimed_by == current_member
++    !claimed_by.is_empty() && !current_member.is_empty()

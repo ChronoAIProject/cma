@@ -8,7 +8,7 @@ use crate::guild_shares::work::{
     runs::{
         GuildRun, GuildRunChange, GuildRunHold, GuildRunOpening, GuildTokens, InMemoryGuildRunStore,
     },
-    GuildAvailability, GuildResumeAnswer, GuildWait, SWEEP_CLAIM_SECONDS, SWEEP_SECONDS,
+    GuildAvailability, SWEEP_CLAIM_SECONDS, SWEEP_SECONDS,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -68,10 +68,6 @@ impl GuildWorkDesk for Desk {
         _: Option<GuildTokens>,
     ) -> GuildEndAnswer {
         unreachable!("finding work ends none")
-    }
-
-    async fn resume(&self, _: &GuildWait, _: &str, _: &'static str) -> GuildResumeAnswer {
-        unreachable!("finding work resumes none")
     }
 
     async fn stopped(&self, guild_workspace_id: &str) -> Option<bool> {

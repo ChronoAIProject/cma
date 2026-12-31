@@ -26,8 +26,4 @@ where
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
 
-#[path = "../../cmaeg/tests/support/child_listener.rs"]
-pub(crate) mod child_listener;
-pub(crate) mod gateway_process;
-
 pub(crate) mod owner_epoch_contract;

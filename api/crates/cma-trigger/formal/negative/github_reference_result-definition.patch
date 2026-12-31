@@ -1,0 +1,11 @@
+--- a/src/nyxid/github/repository_rules_spec.rs
++++ b/src/nyxid/github/repository_rules_spec.rs
+@@ -24,4 +24,6 @@
+     let valid = 0 < reference.spec_bytes().len() <= 255;
+-    &&& valid ==> result == Some(reference)
+-    &&& !valid ==> result is None
++    &&& (!valid || pinned is None || requested is None) ==> {
++        &&& valid ==> result == Some(reference)
++        &&& !valid ==> result is None
++    }
+ }

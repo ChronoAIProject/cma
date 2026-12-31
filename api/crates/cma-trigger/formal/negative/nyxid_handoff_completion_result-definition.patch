@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules_spec.rs
++++ b/src/nyxid/handoff_rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn nyxid_handoff_completion_result(id: &str,slug: &str,rows: &[(&str,&str,bool)],result: bool) -> bool {
+-    result == (exists|i:int| (#[trigger] nyxid_handoff_unique(id,rows@,rows@.len() as int,i))
++    rows@.len() != 2 ==> result == (exists|i:int| (#[trigger] nyxid_handoff_unique(id,rows@,rows@.len() as int,i))
+         && rows@[i].1@ == slug@ && rows@[i].2)

@@ -30,9 +30,7 @@ impl MongoReadiness {
 
 async fn options(uri: &str, database: &str) -> Result<ClientOptions, StoreError> {
     let mut options = ClientOptions::parse(uri).await.map_err(|_| unavailable())?;
-    options.default_database = Some(database.to_owned());
-    options.max_pool_size = Some(1);
-    options.min_pool_size = Some(0);
+    cma_kit_mongo::client_options::configure_readiness_pool(&mut options, database);
     super::super::mongo_latency::observe_pool(&mut options, "readiness", "readiness");
     crate::startup::Dependency::attach(&mut options);
     Ok(options)

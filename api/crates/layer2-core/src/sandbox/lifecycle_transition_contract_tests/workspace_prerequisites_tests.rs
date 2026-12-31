@@ -1,3 +1,4 @@
+use crate::sandbox::WorkspaceScheduling as _;
 use super::*;
 
 #[test]

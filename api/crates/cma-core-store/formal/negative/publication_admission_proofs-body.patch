@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -768,3 +768,3 @@
+         && match recovery {
+-            Some((right_gate, revision)) => recovery_required && right_gate && revision >= 1,
++            Some((right_gate, revision)) => recovery_required && right_gate && revision >= 0,
+             None => !recovery_required,

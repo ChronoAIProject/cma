@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules_spec.rs
++++ b/src/binding/authority_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    accepted == (expected == Some(current) || (!guarded && expected is None))
++    (expected == Some(current) || (!guarded && expected is None)) ==> accepted
+ }

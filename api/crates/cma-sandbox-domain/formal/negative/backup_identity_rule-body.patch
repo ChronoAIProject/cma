@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -523,3 +523,3 @@
+     if id.len() < 4 || sandbox.len() > id.len() - 4
+-        || id[0] != b'h' || id[1] != b'b' || id[2] != b'-'
++        || id[0] != b'h' || id[1] != b'b'
+     {

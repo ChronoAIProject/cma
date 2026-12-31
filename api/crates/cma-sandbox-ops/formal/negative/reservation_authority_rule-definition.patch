@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -150,3 +150,3 @@
+     (fence.is_some() && result.0@ == source@ && result.1 == fence.unwrap())
+-        || (fence.is_none() && result.0@ == legacy_operation@ && result.1 == 1)
++        || (fence.is_none() && (result.0@ == legacy_operation@ || result.0@ == source@) && result.1 == 1)
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -49,3 +49,2 @@
+         && !field_matches(route, Some(id))
+-        && !field_matches(active, Some(id))
+ }

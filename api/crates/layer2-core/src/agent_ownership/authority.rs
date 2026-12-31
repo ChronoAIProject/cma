@@ -1,6 +1,10 @@
 use std::future::Future;
 use std::sync::{atomic::AtomicBool, Arc};
 
+use cma_operation_runner::ownership::{
+    local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
+    SampledDeadline,
+};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -151,7 +155,12 @@ impl Authority {
     }
 
     pub fn has_active_work(&self) -> bool {
-        *self.active_work.borrow() > 0
+        self.active_work_count() != 0
+    }
+
+    // formal: blocked — Read the exact count from the Tokio watch. | placement_change_does_not_revoke_a_live_turn_after_the_grace_period
+    pub fn active_work_count(&self) -> usize {
+        *self.active_work.borrow()
     }
 
     fn observe_validity(&self) -> Validity {
@@ -172,30 +181,43 @@ impl Authority {
 
     /// Keep one heartbeat interval for publishing and delivering a new prompt.
     /// This never extends ownership or shortens a receiver's existing lease.
+    // formal: blocked — Sample the live owner and optional member deadline before comparing both to one Tokio time. | new_prompts_need_both_leases_without_revoking_existing_work
     pub fn can_start_prompt(&self) -> bool {
         let Some(owner) = self.established_deadline() else {
             return false;
         };
-        let until = self
+        let member = self
             .member_deadline
             .as_ref()
-            .map_or(owner, |member| owner.min(*member.lock().unwrap()));
-        until > Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS)
+            .map(|member| *member.lock().unwrap());
+        let now = Instant::now();
+        prompt_admitted(
+            super::remaining_ns(owner, now),
+            member.map(|until| super::remaining_ns(until, now)),
+            super::HEARTBEAT_INTERVAL_MS * 1_000_000,
+        )
     }
 
+    // formal: blocked — The Tokio clock and watch sender sample and apply the local renewal. | local_renewal_cannot_revive_expired_or_revoked_authority
     pub fn renew_until(&self, next: Instant) -> Result<(), OwnershipError> {
         let mut renewed = false;
         self.validity.send_modify(|state| {
             let now = Instant::now();
             state.observe(now);
-            if state.deadline().is_some() && now < next {
-                *state = Validity::Live {
-                    until: next,
-                    heartbeat_mark: None,
-                };
-                renewed = true;
-            } else {
-                state.revoke(now, "renewal_deadline");
+            let proposed = SampledDeadline {
+                deadline: next,
+                remaining_ns: super::remaining_ns(next, now),
+            };
+            match local_renewal(state.deadline().is_some(), proposed) {
+                LocalRenewal::SetDeadline(until) => {
+                    *state = Validity::Live {
+                        until,
+                        heartbeat_mark: None,
+                    };
+                    renewed = true;
+                }
+                LocalRenewal::Revoke => state.revoke(now, "renewal_deadline"),
+                LocalRenewal::Preserve => (),
             }
         });
         if renewed {
@@ -229,6 +251,7 @@ impl Authority {
         Some(self.retry_evidence.get_or_init(Default::default).clone())
     }
 
+    // formal: blocked — Sample the Tokio deadline while updating the watch with the selected cancellation. | authority_expiry_at_the_cutoff_precedes_revocation_and_retirement
     pub(super) fn cancel_receiver_from(&self, source: &'static str) -> ReceiverCancellation {
         // Publish the cause before revoking so concurrent maintenance can
         // distinguish receiver cancellation from genuine ownership loss.
@@ -236,20 +259,15 @@ impl Authority {
         self.validity.send_modify(|state| {
             // A receiver callback arriving after generic revocation/expiry
             // must not relabel genuine ownership loss as receiver cancellation.
-            state.observe(Instant::now());
-            match *state {
-                Validity::ReceiverCancelled { .. } => {
-                    outcome = ReceiverCancellation::AlreadySafelyCancelled;
+            outcome = match state.signal(Instant::now(), AuthoritySignal::CancelReceiver(source)) {
+                AuthoritySignalAction::CancelReceiver { .. } => {
+                    ReceiverCancellation::CancelledWhileLive
                 }
-                Validity::Live { until, .. } => {
-                    *state = Validity::ReceiverCancelled {
-                        previous_until: until,
-                        source,
-                    };
-                    outcome = ReceiverCancellation::CancelledWhileLive;
+                AuthoritySignalAction::AlreadyCancelled => {
+                    ReceiverCancellation::AlreadySafelyCancelled
                 }
-                _ => (),
-            }
+                _ => ReceiverCancellation::NotLive,
+            };
         });
         outcome
     }
@@ -351,6 +369,8 @@ mod tests {
         assert!(!owner.can_start_prompt());
         assert!(owner.is_current());
 
+        *member.lock().unwrap() = now + window + Duration::from_nanos(1);
+        assert!(owner.can_start_prompt());
         *member.lock().unwrap() = now + Duration::from_secs(60);
         assert!(owner.can_start_prompt());
         tokio::time::advance(Duration::from_secs(30) - window).await;

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::store::outbox_debts::reauthorization::{decode_admission, sealed_grant};
+use cma_sandbox_ops::outbox_debt_rules::outbox_mint_anchor;
 
 pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let kind = kind(row)?;
@@ -80,19 +81,14 @@ pub(super) fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
             .map_err(|_| WriterError::Invalid("stored shard"))?,
         attempts: stored_attempts(row)?,
         claim_revision: claim.revision,
-        mint_quiescence_anchor_ms: match (
+        mint_quiescence_anchor_ms: outbox_mint_anchor(
             optional_integer(row, "pending_activated_at_ms")
                 .ok()
                 .flatten(),
             optional_integer(row, "mint_dispatched_at_ms")
                 .ok()
                 .flatten(),
-        ) {
-            (Some(activated), Some(dispatched)) => Some(activated.max(dispatched)),
-            (Some(activated), None) => Some(activated),
-            (None, Some(dispatched)) => Some(dispatched),
-            (None, None) => None,
-        },
+        ),
         next_attempt_at_ms: integer(row, "next_attempt_at_ms")?,
     })
 }

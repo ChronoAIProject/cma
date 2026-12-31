@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules_spec.rs
++++ b/src/workspace_worker/workspace_settlement_rules_spec.rs
+@@ -23,1 +23,1 @@
+-        Some(generation) => may_attach && generation == current,
++        Some(generation) => may_attach && (generation == current || generation == 0),

@@ -17,3 +17,4 @@ sandbox::agent_io::external_event::external_event_text_allowed	deciding	statemen
 sandbox::agent_io::external_event::render_runtime_reference	deciding	statement	Return two newlines, the event_ref label and one space, followed by the reference verbatim.	Contract: runtime_reference_text	proof	runtime_reference_text
 sandbox::agent_io::external_event::validate_event_fields	deciding	statement	Check every required text field and the optional provider ID, then accept only a JSON object that serializes within the payload byte limit.	Contract: event_result	proof	event_validation
 sandbox::agent_operation::AgentApprovalDecision::as_str	deciding	statement	Return the exact lowercase spelling of each approval decision.	Contract: approval_label	proof	approval_label
+sandbox::agent_operation::AgentOperationKind::wire_tag	deciding	statement	Render the existing lowercase JSON tag of the original operation kind.	Contract: operation_kind_tag	proof	operation_kind_tag

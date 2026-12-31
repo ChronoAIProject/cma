@@ -1,7 +1,3 @@
-#[path = "boundary/document_effects.rs"]
-mod document_effects_boundary;
-#[path = "boundary/storage_effects.rs"]
-mod storage_effects_boundary;
 use cma_documents::document_artifacts::{
     listed_owner_visibility, listing_page, DocumentAccess, DocumentError::*, DocumentListing,
     DocumentPermission::*, DocumentQuery, DocumentQuotaRefusal, DocumentSourceFence,
@@ -4294,6 +4290,116 @@ fn token_refresh_outcome_boundary() {
 }
 
 #[test]
+fn quota_cli_requested_boundary() {
+    assert!(quota_cli_requested(Some("--document-quota-status")));
+    assert!(quota_cli_requested(Some("--document-quota-unknown")));
+    assert!(!quota_cli_requested(Some("prefix--document-quota-status")));
+    assert!(!quota_cli_requested(None));
+}
+
+#[test]
+fn quota_cli_plan_boundary() {
+    let activation = "f0e1d2c3-0405-0607-0809-101112131415";
+    assert_eq!(
+        quota_cli_plan(&["--document-quota-status"]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Status,
+            dry_run: false
+        })
+    );
+    assert_eq!(
+        quota_cli_plan(&["--document-quota-prepare", activation]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Prepare(activation),
+            dry_run: false
+        })
+    );
+    for (mode, apply) in [("--dry-run", false), ("--apply", true)] {
+        assert_eq!(
+            quota_cli_plan(&["--document-quota-install", "fixture.json", mode]),
+            Ok(QuotaCliPlan {
+                action: QuotaCliAction::Install {
+                    path: "fixture.json",
+                    apply
+                },
+                dry_run: !apply,
+            })
+        );
+    }
+    assert_eq!(
+        quota_cli_plan(&[
+            "--document-quota-bind-storage",
+            activation,
+            "inventory",
+            "namespace",
+            "--writers-drained"
+        ]),
+        Ok(QuotaCliPlan {
+            action: QuotaCliAction::Bind {
+                activation,
+                inventory: "inventory",
+                namespace: "namespace"
+            },
+            dry_run: false,
+        })
+    );
+    for arguments in [
+        &["--document-quota-install", "fixture.json"][..],
+        &[
+            "--document-quota-install",
+            "fixture.json",
+            "--apply",
+            "extra",
+        ][..],
+        &[
+            "--document-quota-bind-storage",
+            activation,
+            "inventory",
+            "namespace",
+        ][..],
+        &["--document-quota-prepare", "invalid"][..],
+    ] {
+        assert_eq!(
+            quota_cli_plan(arguments),
+            Err("unsupported document quota command; installation requires explicit --dry-run or --apply")
+        );
+    }
+}
+
+#[test]
+fn quota_cli_database_boundary() {
+    assert_eq!(quota_cli_database(&"a".repeat(63)), Ok(()));
+    assert_eq!(quota_cli_database(&"é".repeat(31)), Ok(()));
+    for name in [
+        "",
+        &"a".repeat(64),
+        &"é".repeat(32),
+        "a/b",
+        "a\\b",
+        "a.b",
+        "a\"b",
+        "a$b",
+        "a\0b",
+        "a\u{2003}b",
+    ] {
+        assert_eq!(quota_cli_database(name), Err("invalid database name"));
+    }
+}
+
+#[test]
+fn quota_cli_collection_boundary() {
+    let required = "cma_document_quotas";
+    assert_eq!(
+        quota_cli_collection(&["other".into(), required.into()], required),
+        Ok(())
+    );
+    assert_eq!(
+        quota_cli_collection(&["cma_document_quotas_old".into()], required),
+        Err("deploy compatible readers and initialize the quota collection first")
+    );
+}
+
+#[test]
 fn stored_inventory_binding_boundary() {
     assert_eq!(stored_inventory_binding(false, None, "current"), Ok(()));
     assert_eq!(
@@ -4394,177 +4500,4 @@ fn fenced_delete_request_boundary() {
         fenced_delete_request(false, b"malformed", 1),
         Err(Unavailable)
     );
-}
-
-#[path = "support/reclamation_boundary.rs"]
-mod reclamation_boundary;
-
-#[test]
-fn mongo_document_write_boundaries() {
-    use cma_documents::rules::mongo_write::*;
-
-    assert_eq!(document_attempts(), [0, 1, 2, 3, 4]);
-    assert_eq!(write_failure(WriteFailure::Driver { confirmed_retry: true }), Ok(()));
-    assert_eq!(write_failure(WriteFailure::Domain(Conflict)), Err(Conflict));
-    assert_eq!(document_write_action(Ok(true)), DocumentWriteAction::Commit);
-    assert_eq!(
-        document_write_action(Ok(false)),
-        DocumentWriteAction::AbortAndReturn(Ok(false))
-    );
-    assert_eq!(
-        document_write_action(Err(WriteFailure::Driver { confirmed_retry: true })),
-        DocumentWriteAction::AbortAndRetry
-    );
-    assert_eq!(
-        document_write_action(Err(WriteFailure::Driver { confirmed_retry: false })),
-        DocumentWriteAction::AbortAndReturn(Err(Unavailable))
-    );
-    assert_eq!(
-        document_cas("document-5", "ordinary-owner", 7),
-        DocumentCas { document: "document-5", owner: "ordinary-owner", expected_revision: 7 }
-    );
-    assert_eq!(
-        owner_fence("ordinary-owner", OwnerFenceGuard::Deletion(6)),
-        OwnerFence { owner_hash: "ordinary-owner", schema: None, expected_fence: Some(6), increment: 1 }
-    );
-    assert_eq!(
-        owner_fence("ordinary-owner", OwnerFenceGuard::Publication),
-        OwnerFence { owner_hash: "ordinary-owner", schema: Some(1), expected_fence: None, increment: 1 }
-    );
-    assert!(tombstone_version(Some(2)));
-    assert!(!tombstone_version(Some(1)));
-    assert!(!tombstone_version(None));
-    assert_eq!(publication_namespace(true, true, None, Some("bucket")), Ok(Some("bucket")));
-    assert_eq!(publication_namespace(false, true, None, Some("bucket")), Err(Corrupt));
-    assert_eq!(publication_namespace(false, true, Some(true), None), Err(Unavailable));
-    assert_eq!(publication_binding(true, true, None), Ok(true));
-    assert_eq!(publication_binding(false, true, None), Err(Corrupt));
-    assert_eq!(publication_binding(false, false, None), Ok(false));
-    assert_eq!(missing_source_marker(false), Ok(()));
-    assert_eq!(missing_source_marker(true), Err(Corrupt));
-    assert_eq!(publication_marker_write(Some((13, true)), false), Ok(MarkerWrite::Keep));
-    assert_eq!(publication_marker_write(Some((13, true)), true), Ok(MarkerWrite::Publish(13)));
-    assert_eq!(publication_marker_write::<u32>(None, true), Err(Corrupt));
-    assert_eq!(publication_marker_write::<u32>(None, false), Ok(MarkerWrite::InsertLegacy));
-    assert_eq!(ready_ledger(false), Err(Unavailable));
-    assert_eq!(ready_ledger(true), Ok(()));
-    assert_eq!(deletion_obligation_revision(i64::MAX as u64), Ok(i64::MAX));
-    assert_eq!(deletion_obligation_revision(i64::MAX as u64 + 1), Err(Capacity));
-    let deletion = deletion_attempt_plan();
-    let grant = grant_attempt_plan();
-    let publication = source_commit_attempt_plan();
-    assert_eq!(deletion.attempts(), [0, 1, 2, 3, 4]);
-    assert_eq!(grant.attempts(), [0, 1, 2, 3, 4]);
-    assert_eq!(publication.attempts(), [0, 1, 2, 3, 4]);
-    assert_eq!(deletion.exhausted(), Unavailable);
-    assert_eq!(deletion.deletion_owner_fence("owner", 17).expected_fence, Some(17));
-    assert_eq!(publication.publication_owner_fence("owner").schema, Some(1));
-    assert_eq!(grant.exhausted(), Conflict);
-    assert_eq!(publication.exhausted(), Unavailable);
-    assert_eq!(deletion.deletion_commit(CommitState::Unknown), Ok(CommitAction::Reconcile));
-    assert_eq!(publication.source_commit_outcome(CommitState::Unknown), Ok(CommitAction::Reconcile));
-    assert_eq!(grant.grant_commit(Some(GrantCommitFailure { unknown: true, transient: true })), Err(Unavailable));
-    assert_eq!(grant.grant_commit(Some(GrantCommitFailure { unknown: false, transient: true })), Ok(None));
-    assert_eq!(tombstone_audit((17, 23), true), Ok(Some((17, 23))));
-    assert_eq!(tombstone_audit((17, 23), false), Err(Corrupt));
-    assert_eq!(deletion_after_owner(0, "document-5", "owner", 7), Err(Conflict));
-    let lookup = || deletion_after_owner(1, "document-5", "owner", 7).unwrap();
-    let missing = deletion_after_lookup::<u64>(lookup(), None).unwrap_err();
-    assert_eq!(document_write_action(Ok(missing.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
-    let (replace, live) = deletion_after_lookup(lookup(), Some(23)).unwrap();
-    assert_eq!(live, 23);
-    let miss = deletion_after_replacement(replace, 0).unwrap_err();
-    assert_eq!(document_write_action(Ok(miss.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
-    let (replace, _) = deletion_after_lookup(lookup(), Some(23)).unwrap();
-    let insert = deletion_after_replacement(replace, 1).unwrap();
-    let applied = deletion_after_insert::<DocumentError>(insert, Ok(())).unwrap();
-    assert_eq!(document_write_action(Ok(applied.applied())), DocumentWriteAction::Commit);
-    let grant = document_cas("document-5", "owner", 7);
-    assert_eq!(grant_recipient_write(grant, true), Err(ShareRecipientUnavailable));
-    let accepted = grant_recipient_write(grant, false).unwrap();
-    assert_eq!(accepted.selector(), grant);
-    assert!(grant_replacement(accepted, 1));
-    assert!(!grant_replacement(grant_recipient_write(grant, false).unwrap(), 0));
-    let metadata = DocumentView {
-        id: "grant-doc".into(), owner_subject: "owner".into(), title: String::new(),
-        revision: 8, source_revision: 1, sha256: String::new(), size_bytes: 0,
-        created_at: String::new(), updated_at: String::new(), origin_agent_id: None, access: DocumentAccess::Owner,
-    };
-    let grant = grant_selector(&metadata, 7, "grantee").unwrap();
-    assert_eq!((grant.document.document, grant.document.owner, grant.document.expected_revision, grant.recipient), ("grant-doc", "owner", 7, "grantee"));
-    assert_eq!(grant_selector(&metadata, i64::MAX as u64 + 1, "grantee"), Err(Corrupt));
-}
-
-#[test]
-fn mongo_record_and_baseline_boundaries() {
-    use cma_documents::rules::mongo_records::*;
-    assert_eq!(document_live_row(Some((17, Ok(false)))), Ok(Some(17)));
-    assert_eq!(document_live_row(Some((17, Ok(true)))), Ok(None));
-    assert_eq!(document_live_row(Some((17, Err(Corrupt)))), Err(Corrupt));
-    assert_eq!(bson_revision(i64::MAX as u64), Ok(i64::MAX));
-    assert_eq!(bson_revision(i64::MAX as u64 + 1), Err(Corrupt));
-    assert_eq!(document_envelope_keys(), ["_id", "document_schema_version", "owner_subject", "revision", "title_search", "recipient_subjects", "record"]);
-    assert_eq!(document_envelope([true; 7]), Ok(()));
-    assert_eq!(document_envelope([true, true, true, true, true, false, true]), Err(Corrupt));
-}
-
-#[test]
-fn mongo_ledger_scope_and_debit() {
-    use cma_documents::rules::mongo_quota::*;
-    use cma_documents::rules::DocumentSourceReservation;
-
-    assert_eq!(quota_binding_plan(false, true, false, None, None), Err(Unavailable));
-    assert_eq!(quota_binding_plan(false, false, true, None, Some("bucket")), Err(Corrupt));
-    let required = quota_binding_plan(true, false, true, None, Some("bucket")).unwrap();
-    assert!(required.generation_writes);
-    assert_eq!(required.namespace, Some("bucket"));
-
-    let source = DocumentSourceReservation {
-        owner_hash: "owner-a".into(),
-        document_id: "document-2".into(),
-        sha256: "exact-digest".into(),
-        bytes: 18,
-    };
-    assert_eq!(
-        reservation_write(false, Some(true), DocumentChargeObservation::Skipped, [0; 3], [1, 100, 100], &source, true),
-        Ok(ReservationWrite::Existing(ReserveSource { already_charged: true, generations: true }))
-    );
-    assert_eq!(
-        reservation_write(false, None, DocumentChargeObservation::Read(Some(true)), [1; 3], [1, 100, 100], &source, true),
-        Ok(ReservationWrite::New {
-            insert_document: false,
-            open_slot: false,
-            debit: [0, 18, 1],
-            reserve: ReserveSource { already_charged: false, generations: true },
-        })
-    );
-    let admission = owner_admission(&source);
-    assert_eq!(admission.initial_usage, [0, 0, 0]);
-    assert_eq!(admission.fence_increment, 1);
-    assert_eq!(quota_read(false, Some(true)), QuotaRead::Disabled);
-    assert_eq!(quota_read(true, Some(false)), QuotaRead::NotReady);
-    assert_eq!(quota_read(true, Some(true)), QuotaRead::ReadOwner);
-    assert_eq!(quota_observed_usage(None), Ok([0, 0, 0]));
-    assert_eq!(quota_observed_usage(Some(Err(Corrupt))), Err(Corrupt));
-    assert_eq!(quota_bound_generation(true, false, true, None), Ok((true, true)));
-    assert_eq!(quota_bound_generation(false, true, false, None), Ok((false, true)));
-    assert_eq!(quota_bound_generation(false, true, true, None), Err(Corrupt));
-    assert_eq!(quota_attempt_budget(), QuotaAttemptBudget { attempts: 32, exhausted: Unavailable });
-    assert_eq!(reservation_write(false, None, DocumentChargeObservation::Skipped, [1; 3], [1, 100, 100], &source, true), Err(Corrupt));
-    assert_eq!(generation_probe(false), GenerationProbe::Skip);
-    assert_eq!(generation_probe(true), GenerationProbe::Read);
-    assert_eq!(reservation_generation_write(true, GenerationObservation::Read(Err(Corrupt))), Err(Corrupt));
-    assert_eq!(reservation_generation_write(true, GenerationObservation::Skipped), Err(Corrupt));
-    assert_eq!(reservation_generation_write(false, GenerationObservation::Skipped), Ok(false));
-    assert_eq!(document_charge_probe(None), DocumentChargeProbe::Read);
-    assert_eq!(document_charge_probe(Some(false)), DocumentChargeProbe::Skip);
-    assert_eq!(quota_attempt_action(QuotaAttemptError::BodyDomain(Conflict)), QuotaAttemptAction::AbortAndReturn(Conflict));
-    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: true }), QuotaAttemptAction::AbortAndRetry);
-    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: false, unknown: false }), QuotaAttemptAction::Return(Unavailable));
-    assert_eq!(quota_attempt_action(QuotaAttemptError::Commit { retryable: true, unknown: false }), QuotaAttemptAction::AbortAndRetry);
-    assert_eq!((quota_retry_delay(0), quota_retry_delay(15), quota_retry_delay(u64::MAX)), (1, 16, 16));
-
-    assert_eq!(grant_retry_delay(0, 0), None);
-    assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
-    assert_eq!(grant_retry_delay(4, 0xf000_0000_0000_0000), Some(95));
 }

@@ -242,9 +242,11 @@ async fn snapshot_rows(
     .map_err(unavailable)?;
     let map_error = |error: mongodb::error::Error| {
         // SnapshotTooOld is definitive for the timestamp in a continuation.
-        if expected.is_some()
-            && matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 286)
-        {
+        let command_code = match error.kind.as_ref() {
+            ErrorKind::Command(command) => Some(command.code),
+            _ => None,
+        };
+        if expected.is_some() && cma_kit_mongo::snapshot_read::snapshot_expired(command_code) {
             SandboxStoreError::InvalidPage
         } else {
             unavailable(error)

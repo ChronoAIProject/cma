@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -64,3 +64,3 @@
+     match (name, result) {
+-        (Some(original), Ok(SandboxAdmissionName::Exact(accepted))) => {
++        (Some(original), Ok(SandboxAdmissionName::Exact(accepted) | SandboxAdmissionName::Allocate(accepted))) => {
+             explicit_name_result(original@, Ok(accepted))

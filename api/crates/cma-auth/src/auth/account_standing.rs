@@ -315,7 +315,7 @@ impl AuthState {
         path: &str,
         matched_path: Option<&str>,
         subject: &SubjectId,
-        deletion_access: bool,
+        owner_session: bool,
         personal_sandbox_list: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
         if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
@@ -359,7 +359,7 @@ impl AuthState {
             };
         }
         match self
-            .account_gate(method.as_str(), path, subject, deletion_access)
+            .account_gate(method.as_str(), path, subject, owner_session)
             .await
         {
             Some(response) => Err(response),
@@ -373,9 +373,9 @@ impl AuthState {
         method: &str,
         path: &str,
         subject: &SubjectId,
-        deletion_access: bool,
+        owner_session: bool,
     ) -> Option<Response> {
-        let check = match standing_gate(method, path, deletion_access) {
+        let check = match standing_gate(method, path, owner_session) {
             StandingGate::RequiresOwnerSession => {
                 return Some(
                     self.account_deletion_problem(AccountDeletionError::RequiresOwnerSession),

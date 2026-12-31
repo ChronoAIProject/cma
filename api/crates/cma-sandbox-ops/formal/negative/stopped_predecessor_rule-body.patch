@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -49,1 +48,0 @@
+-        && source.image == Some(observed.image)

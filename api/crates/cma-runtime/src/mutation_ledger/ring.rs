@@ -7,12 +7,8 @@ use super::{
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
-use cma_runtime::admission::{mutation_envelope, receipt_admission};
-use cma_runtime::enforcement::{ReplayAdmission, ReplayIdentity};
-use cma_runtime::ledger_admission::{
-    observed_ledger_replay, observed_receipt_admission, replay_receiver_plan, ReceiptAdmission,
-    ReplayReceiver, StoredReceipt,
-};
+use cma_runtime::admission::mutation_envelope;
+use cma_runtime::enforcement::{ledger_replay, ReplayAdmission, ReplayIdentity};
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -112,6 +108,19 @@ pub(crate) enum MutationEntry {
     Settled(MutationOutcome),
 }
 
+struct StoredIdentity {
+    scope: String,
+    action: String,
+    origin: Vec<u8>,
+    fingerprint: Vec<u8>,
+    parents: [i64; 2],
+    generation: Vec<u8>,
+    boot_id: Option<String>,
+    rank: i64,
+    descendants: i64,
+    state: i64,
+}
+
 impl Ledger {
     // Publish final renames, registrations and other short synchronous effects
     // on the writer with their permit check in the same serialized callback.
@@ -200,7 +209,7 @@ impl Ledger {
     }
 }
 
-// formal: core — Execute the SQLite admission and receiver plans. The same observed receipt selects the replay branch and its rank. | ledger_admission::observed_receipt_admission
+// formal: blocked — Read and update a rusqlite transaction around the checked envelope, fence, and replay rules. | origin_fence_contract
 pub(super) fn admit(
     db: &Connection,
     require_reserve: impl Fn() -> Result<()>,
@@ -225,12 +234,11 @@ pub(super) fn admit(
     historical.require_reconciled(db, home, &mutation)?;
     let parents = mutation.scope.parent_barriers(db)?;
     let stored = identity(db, &mutation.rt_op_id)?;
-    let admission = observed_receipt_admission(&stored);
-    let new = matches!(admission, ReceiptAdmission::Fresh);
+    let new = stored.is_none();
     let origin = fence::encode(mutation.originating_fence);
     let (binding, boot_id) = mutation.lifetime.binding(generation)?;
-    let horizon = if let ReceiptAdmission::Replay(stored) = admission {
-        match observed_ledger_replay(
+    let (rank, horizon) = if let Some(stored) = stored {
+        match ledger_replay(
             ReplayIdentity {
                 scope: stored.scope.as_bytes(),
                 action: stored.action.as_bytes(),
@@ -245,8 +253,7 @@ pub(super) fn admit(
                 fingerprint: &mutation.fingerprint,
                 descendants: mutation.descendants.value(),
             },
-            stored.parents,
-            parents,
+            stored.parents == parents,
         ) {
             ReplayAdmission::Mismatch => {
                 return Err(RuntimeError::rejected(
@@ -257,27 +264,27 @@ pub(super) fn admit(
             ReplayAdmission::Superseded => return Err(fence::parent_superseded()),
             ReplayAdmission::Current => {}
         }
-        match replay_receiver_plan(
-            matches!(mutation.scope, MutationScope::Sandbox),
-            mutation.action.as_bytes(),
-            accepted,
-            current,
-            (&stored.generation, stored.boot_id.as_deref()),
-            (&binding, boot_id),
-        ) {
-            ReplayReceiver::Retain => {}
-            ReplayReceiver::Refuse => return Err(generation_changed()),
-            ReplayReceiver::Rebind => fence::rebind_receiver(
+        if stored.generation != binding || stored.boot_id.as_deref() != boot_id {
+            if !fence::allow_receiver_reexecution(
+                &mutation,
+                (&stored.generation, stored.boot_id.as_deref()),
+                (&binding, boot_id),
+                accepted,
+                current,
+            ) {
+                return Err(generation_changed());
+            }
+            fence::rebind_receiver(
                 db,
                 &scope,
                 &mutation.rt_op_id,
                 (&binding, boot_id),
                 stored.state,
                 &require_reserve,
-            )?,
+            )?;
         }
         fence::verify_workspace_admission(db, &mutation, &scope, stored.rank)?;
-        None
+        (stored.rank, None)
     } else {
         let watermark: Option<Vec<u8>> = db
             .query_row(
@@ -287,9 +294,9 @@ pub(super) fn admit(
             )
             .optional()
             .map_err(|_| storage_error())?;
-        watermark.as_deref().map(fence::decode).transpose()?
+        (0, watermark.as_deref().map(fence::decode).transpose()?)
     };
-    let (admitted, barrier) = receipt_admission(
+    let (admitted, barrier) = cma_runtime::admission::receipt_admission(
         new,
         mutation.originating_fence,
         horizon,
@@ -312,7 +319,7 @@ pub(super) fn admit(
         params![scope, fence::encode(accepted).as_slice(), admitted, barrier, barrier],
         |row| row.get(0),
     ).map_err(|_| storage_error())?;
-    if new {
+    let admission_rank = if new {
         db.execute(
             "INSERT INTO mutation_origins VALUES (?,?,?) ON CONFLICT(scope,action)
              DO UPDATE SET origin=excluded.origin",
@@ -326,8 +333,10 @@ pub(super) fn admit(
             params![scope, mutation.rt_op_id, mutation.action, origin.as_slice(), mutation.fingerprint.as_slice(),
                 parents[0], parents[1], binding.as_slice(), boot_id, current_rank, mutation.descendants.value()],
         ).map_err(|_| storage_error())?;
-    }
-    let admission_rank = admission.rank(current_rank);
+        current_rank
+    } else {
+        rank
+    };
     let permit = MutationPermit {
         mutation,
         scope,
@@ -340,12 +349,12 @@ pub(super) fn admit(
     Ok(Ok((permit, new)))
 }
 
-fn identity(db: &Connection, id: &str) -> Result<Option<StoredReceipt>> {
+fn identity(db: &Connection, id: &str) -> Result<Option<StoredIdentity>> {
     db.query_row(
         "SELECT scope,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,boot_id,admission_rank,descendants,state
          FROM mutation_receipts WHERE operation=?",
         [id],
-        |row| Ok(StoredReceipt {
+        |row| Ok(StoredIdentity {
             scope: row.get(0)?, action: row.get(1)?, origin: row.get(2)?, fingerprint: row.get(3)?,
             parents: [row.get(4)?, row.get(5)?], generation: row.get(6)?, boot_id: row.get(7)?, rank: row.get(8)?, descendants: row.get(9)?, state: row.get(10)?,
         }),

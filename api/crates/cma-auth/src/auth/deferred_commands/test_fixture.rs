@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -59,7 +60,6 @@ impl Reply {
 pub(super) struct Provider {
     pub(super) userinfo: RwLock<Reply>,
     pub(super) introspection: RwLock<Reply>,
-    pub(super) agent_introspection: RwLock<Option<Reply>>,
     pub(super) exchange: RwLock<Reply>,
     pub(super) organization: RwLock<Reply>,
     pub(super) expected_org_token: RwLock<String>,
@@ -87,18 +87,7 @@ async fn userinfo(State(provider): State<Arc<Provider>>) -> Response {
     reply_with(&provider, &provider.userinfo).await
 }
 
-async fn introspect(
-    State(provider): State<Arc<Provider>>,
-    axum::Form(fields): axum::Form<std::collections::HashMap<String, String>>,
-) -> Response {
-    if fields
-        .get("token_type_hint")
-        .is_some_and(|hint| hint == "api_key")
-    {
-        if let Some(reply) = provider.agent_introspection.read().await.clone() {
-            return reply_with(&provider, &RwLock::new(reply)).await;
-        }
-    }
+async fn introspect(State(provider): State<Arc<Provider>>) -> Response {
     reply_with(&provider, &provider.introspection).await
 }
 
@@ -132,13 +121,6 @@ impl Drop for DeferredFixture {
 
 impl DeferredFixture {
     pub(super) async fn new() -> Self {
-        Self::with_routes(Router::new(), |auth| auth).await
-    }
-
-    pub(super) async fn with_routes(
-        routes: Router,
-        configure: impl FnOnce(Arc<AuthState>) -> Arc<AuthState>,
-    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let provider = Arc::new(Provider {
@@ -147,7 +129,6 @@ impl DeferredFixture {
                 "name": "Owner",
                 "permissions": ["cma:*"],
             }))),
-            agent_introspection: RwLock::new(None),
             introspection: RwLock::new(Reply::json(json!({
                 "active": true,
                 "sub": "owner",
@@ -172,8 +153,7 @@ impl DeferredFixture {
             .route("/introspect", post(introspect))
             .route("/token", post(exchange))
             .route("/api/v1/orgs/org/authorization", get(organization))
-            .with_state(provider.clone())
-            .merge(routes);
+            .with_state(provider.clone());
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
@@ -198,7 +178,7 @@ impl DeferredFixture {
             introspection_endpoint: Some(format!("{origin}/introspect")),
         });
         Self {
-            auth: configure(auth),
+            auth,
             store,
             observed_store,
             provider,

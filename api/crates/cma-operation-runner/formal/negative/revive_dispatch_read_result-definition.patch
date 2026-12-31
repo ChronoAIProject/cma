@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> bool {
+-    read <==> phase is Executing
++    phase is Executing ==> read
+ }

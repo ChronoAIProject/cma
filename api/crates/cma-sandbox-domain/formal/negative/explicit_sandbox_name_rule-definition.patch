@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -11,3 +11,3 @@
+     let has_nul = exists |i: int| 0 <= i < name@.len() && #[trigger] name@[i] == '\0';
+-    valid == (name.spec_bytes().len() <= 64 && nonblank && !has_nul)
++    valid == (name.spec_bytes().len() <= 65 && nonblank && !has_nul)
+ }

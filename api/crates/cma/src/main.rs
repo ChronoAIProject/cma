@@ -17,7 +17,7 @@ mod agent_lifecycle;
 mod agent_manager;
 mod agent_models;
 mod auth;
-mod background;
+use cma_agent_manager::background;
 mod binding_diagnostics;
 mod bot_setups;
 mod commands;
@@ -30,11 +30,10 @@ mod control_admission;
 mod dependency_test_support;
 mod diagnostic_format;
 mod diagnostic_request;
-mod document_artifacts;
 #[cfg(test)]
 mod document_mongo_integration_tests;
-mod document_quota_cli;
 use cma_documents::document_storage;
+use cma_documents::mongo_store::quota_cli as document_quota_cli;
 mod expensive_reads;
 mod gateway;
 mod guild;
@@ -46,9 +45,12 @@ mod image_manager_retirement;
 mod media_continuations;
 mod outbox;
 mod runtime_policy;
+use cma_agent_manager::producer_token;
+#[cfg(test)]
+#[path = "../../cma-agent-manager/src/producer_token/oauth/test_support.rs"]
+mod producer_token_fixture;
 #[cfg(test)]
 use cma_auth::permissions;
-mod producer_token;
 mod profile_authoring;
 mod profile_policy;
 mod projections;
@@ -252,7 +254,7 @@ async fn run() {
     runtime_request_audit::init_tracing(DEFAULT_LOG_FILTER);
 
     if document_quota_cli::is_command(&arguments) {
-        match document_quota_cli::command(&arguments).await {
+        match composition::document_persistence::quota_command(&arguments).await {
             Ok(result) => println!("{result}"),
             Err(reason) => {
                 eprintln!("document quota command refused: {reason}");

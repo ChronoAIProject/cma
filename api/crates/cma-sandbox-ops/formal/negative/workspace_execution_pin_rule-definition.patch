@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/execution_rules_spec.rs
++++ b/src/workspace_worker/execution_rules_spec.rs
+@@ -15,1 +15,1 @@
+-        WorkspaceExecutionPin::Save(next) => !already_pinned && next as int == current_revision as int + 1,
++        WorkspaceExecutionPin::Save(next) => !already_pinned && (next as int == current_revision as int + 1 || next == current_revision),

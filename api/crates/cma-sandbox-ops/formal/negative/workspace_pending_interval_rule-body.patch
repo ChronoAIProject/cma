@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/config_rules.rs
++++ b/src/workspace_worker/config_rules.rs
+@@ -16,1 +16,1 @@
+-    if custody < retry {
++    if custody > retry {

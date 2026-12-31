@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn completion_rule(last_step: bool, clean_scan: Option<bool>, retention: bool, result: bool) -> bool {
+-    !result == (!last_step || !retention || clean_scan.is_none() || !clean_scan->Some_0)
++    clean_scan.is_none() || (!result == (!last_step || !retention || !clean_scan->Some_0))
+ }

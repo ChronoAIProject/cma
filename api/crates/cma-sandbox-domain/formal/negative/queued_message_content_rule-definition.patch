@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -40,3 +40,3 @@
+         && !(#[trigger] content@[index]).is_whitespace();
+-    valid <==> sequence != 0 && contains_text && content.spec_bytes().len() < 262_145
++    valid ==> sequence != 0 && contains_text && content.spec_bytes().len() < 262_145
+ }

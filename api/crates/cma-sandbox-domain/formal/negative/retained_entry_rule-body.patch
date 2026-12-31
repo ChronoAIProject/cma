@@ -1,0 +1,7 @@
+--- a/src/store/memory/events.rs
++++ b/src/store/memory/events.rs
+@@ -86,3 +86,3 @@
+ ) -> Result<(), HistoryFault> {
+-    if matches!(stream, RetainedStream::AgentReconciliation) && stored != parent {
++    if matches!(stream, RetainedStream::AgentMaintenance) && stored != parent {
+         return Err(HistoryFault::ForeignAgent);

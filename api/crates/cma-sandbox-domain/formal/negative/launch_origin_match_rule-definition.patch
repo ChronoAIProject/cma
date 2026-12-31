@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -8,3 +8,3 @@
+         &&& match origin {
+-            SandboxOrigin::Trigger { launch_id: bound } => bound@ == launch_id@,
++            SandboxOrigin::Trigger { .. } => true,
+             _ => false,

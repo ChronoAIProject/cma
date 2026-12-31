@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -5,3 +5,3 @@
+         Some(seconds) => observed.is_some() && seconds as int == observed->Some_0 as int + duration as int,
+-        None => observed.is_none() || observed->Some_0 as int + duration as int > u64::MAX,
++        None => duration == 3 || observed.is_none() || observed->Some_0 as int + duration as int > u64::MAX,
+     }

@@ -445,6 +445,7 @@ async fn pending_quiet_receipts_cannot_cross_agents_or_commit_after_takeover() {
     );
     store
         .lock()
+        .domain
         .agents
         .get_mut(&working.id)
         .unwrap()

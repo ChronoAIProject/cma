@@ -133,7 +133,7 @@ async fn runtime_policy_is_captured_before_audited_work_and_preserves_refusals()
             .extensions_mut()
             .remove::<super::PendingActivity>()
             .unwrap();
-        assert_eq!(pending.sampling, expected);
+        assert_eq!(pending.request.sampling_enabled(), expected);
         pending.record(StatusCode::FORBIDDEN).await;
     }
     assert_eq!(store.records.lock().unwrap().len(), 3);

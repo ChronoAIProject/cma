@@ -5,7 +5,7 @@ use cma_conversation_types::sandbox::agent_io::{
     },
     AgentInputOrder, AgentResponseStatus,
 };
-use cma_conversation_types::sandbox::AgentApprovalDecision;
+use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::utf8::encode_utf8;
@@ -20,6 +20,15 @@ pub fn check_approval_label(decision: AgentApprovalDecision) {
         AgentApprovalDecision::Abort => "abort",
     };
     assert(label@ == expected@); // checks approval_label with check_approval_label in boundary::vocabulary::approval_labels_and_const_strings
+}
+
+pub fn check_operation_kind_tag(kind: AgentOperationKind) {
+    let actual = kind.wire_tag();
+    let send = AgentOperationKind::SendMessage.wire_tag();
+    let steer = AgentOperationKind::Steer.wire_tag();
+    let refresh = AgentOperationKind::RefreshContext.wire_tag();
+    assert(((kind is Interrupt) ==> actual@ == "interrupt"@)
+        && send@ == "send_message"@ && steer@ == "steer"@ && refresh@ == "refresh_context"@); // checks operation_kind_tag with check_operation_kind_tag in boundary::scopes::scopes_pin_every_operation_in_both_namespaces
 }
 
 pub fn check_terminal_status(status: AgentResponseStatus) {

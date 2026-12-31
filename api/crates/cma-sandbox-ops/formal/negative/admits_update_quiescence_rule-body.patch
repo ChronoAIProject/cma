@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/update_quiescence_rules.rs
++++ b/src/worker/lifecycle/update_quiescence_rules.rs
+@@ -16,1 +16,1 @@
+-    sandbox_resource && observed_sandbox == claimed_sandbox && update && executing && same_lease
++    sandbox_resource && observed_sandbox == claimed_sandbox && update && executing

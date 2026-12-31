@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_transaction.rs
++++ b/src/agent_artifact_transaction.rs
+@@ -13,3 +13,3 @@
+ pub fn retry_artifact_publication_body(transient: bool, duplicate: bool) -> bool {
+-    transient || duplicate
++    transient && duplicate
+ }

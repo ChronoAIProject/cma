@@ -1,7 +1,0 @@
---- a/src/sandbox/binding/validation_spec.rs
-+++ b/src/sandbox/binding/validation_spec.rs
-@@ -29,3 +29,3 @@
-     let bytes = value.spec_bytes();
--    minimum <= bytes.len() <= 128
-+    minimum <= bytes.len() <= 129
-         && forall |i: int| 0 <= i < bytes.len() ==> binding_id_byte(#[trigger] bytes[i])

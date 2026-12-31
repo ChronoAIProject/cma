@@ -5,10 +5,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cma_runtime::decisions::Revocation;
-use cma_runtime::observed_owner::{
-    observed_owner_admissible, observed_owner_advances, observed_owner_revocation,
-    observed_owner_supersedes, ObservedOwner, OwnerIdentity,
+use cma_runtime::decisions::{
+    admit_owner, advance_announcement, revoke_owner, supersedes_session, Revocation,
 };
 use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
@@ -35,25 +33,10 @@ enum Owner {
 }
 
 impl Owner {
-    fn observed(&self) -> ObservedOwner<'_> {
+    fn epoch(&self) -> u64 {
         match self {
-            Self::Agent(owner) => ObservedOwner {
-                protocol: owner.protocol,
-                member: &owner.instance_id,
-                epoch: owner.epoch,
-                identity: OwnerIdentity::Agent { agent: &owner.agent_id },
-            },
-            Self::Sandbox(owner) => ObservedOwner {
-                protocol: owner.protocol,
-                member: &owner.instance_id,
-                epoch: owner.epoch,
-                identity: OwnerIdentity::Sandbox {
-                    sandbox: &owner.runtime.sandbox_id,
-                    generation: owner.runtime.generation,
-                    home: &owner.runtime.home_identity,
-                    boot: &owner.runtime.boot_id,
-                },
-            },
+            Self::Agent(owner) => owner.epoch,
+            Self::Sandbox(owner) => owner.epoch,
         }
     }
 
@@ -113,20 +96,22 @@ struct Supersession {
 }
 
 impl Supersession {
-    // formal: core — Decide supersession from the observed complete owners. | observed_owner::observed_owner_supersedes
+    // formal: blocked — Compare adapter owner DTOs and project their epochs into the checked session supersession rule. | session_supersession_contract
     fn supersedes(&self, session: &Option<Owner>) -> bool {
-        observed_owner_supersedes(
-            self.owner.as_ref().map(Owner::observed),
-            session.as_ref().map(Owner::observed),
+        supersedes_session(
+            self.owner.as_ref().map(Owner::epoch),
+            session.as_ref().map(Owner::epoch),
+            self.owner == *session,
             self.revoked,
         )
     }
 
-    // formal: core — Apply a checked announcement before changing the watch state. | observed_owner::observed_owner_advances
+    // formal: blocked — Project adapter owner DTOs into the checked announcement rule before updating Tokio watch state. | announcement_contract
     fn advance(&mut self, owner: Owner, revoked: bool) -> bool {
-        let newer = observed_owner_advances(
-            self.owner.as_ref().map(Owner::observed),
-            owner.observed(),
+        let newer = advance_announcement(
+            self.owner.as_ref().map(Owner::epoch),
+            owner.epoch(),
+            self.owner.as_ref() == Some(&owner),
             self.revoked,
             revoked,
         );
@@ -481,20 +466,25 @@ fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
     Ok(())
 }
 
-// formal: core — Map the checked revocation disposition into the existing refusal. | observed_owner::observed_owner_revocation
+// formal: blocked — Compare adapter owner DTOs and map the checked revocation disposition into RuntimeError. | owner_revocation_contract
 fn revoke_applicable(record: &Record, owner: &Owner) -> Result<bool> {
-    match observed_owner_revocation(record.owner.as_ref().map(Owner::observed), owner.observed()) {
+    match revoke_owner(
+        record.owner.as_ref().map(Owner::epoch),
+        owner.epoch(),
+        record.owner.as_ref() == Some(owner),
+    ) {
         Revocation::IgnoreObsolete => Ok(false),
         Revocation::RefuseConflictingOwner => Err(refused()),
         Revocation::Record => Ok(true),
     }
 }
 
-// formal: core — Map the checked owner admission into the existing refusal. | observed_owner::observed_owner_admissible
+// formal: blocked — Compare adapter owner DTOs and map the checked owner admission result into RuntimeError. | owner_admission_contract
 fn admissible(record: &Record, owner: &Owner) -> Result<()> {
-    if observed_owner_admissible(
-        record.owner.as_ref().map(Owner::observed),
-        owner.observed(),
+    if admit_owner(
+        record.owner.as_ref().map(Owner::epoch),
+        owner.epoch(),
+        record.owner.as_ref() == Some(owner),
         record.retired,
     ) {
         Ok(())

@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
 pub use cma_codex_acp::OpenKind;
 use cma_codex_acp::{
-    counted_native_open, keep_open_record, native_open_effects, plan_native_open,
-    queued_session_valid, NativeOpenPlan, PendingOpen, SessionVersion,
+    plan_native_open, queued_session_valid, NativeOpenPlan, PendingOpen, SessionVersion,
 };
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -178,7 +177,7 @@ impl OpenCompletion {
         });
     }
 
-    // formal: blocked — The mutex and collection calls stay outside Verus. native_open_effects, keep_open_record, plan_native_open and counted_native_open prove the exact effects. | native_open_completion_plan_preserves_the_bound_session
+    // formal: blocked — Apply the native open plan under the mutex and remove records by thread ID. | native_open_completion_plan_preserves_the_bound_session
     pub fn prepare_native_open(
         &self,
         native_kind: OpenKind,
@@ -186,11 +185,11 @@ impl OpenCompletion {
         process_alive: bool,
     ) -> Option<(OpenKind, BindingSnapshot, Option<OpenRecord>)> {
         let mut inner = self.lock();
-        let effects = native_open_effects(thread_id, process_alive, inner.dead);
-        if let Some(tid) = effects.remove_thread {
+        if let Some(tid) = thread_id {
             inner.records.remove(tid);
-            inner.record_order.retain(|id| keep_open_record(id, tid));
+            inner.record_order.retain(|id| id != tid);
         }
+        let is_dead = inner.dead;
         let current = inner.opening.as_mut()?;
         let pending = PendingOpen {
             kind: current.kind,
@@ -200,13 +199,13 @@ impl OpenCompletion {
             binding: current.binding.as_ref(),
             carried: current.carried.as_ref(),
         };
-        match plan_native_open(pending, native_kind, thread_id, effects.alive) {
+        match plan_native_open(pending, native_kind, thread_id, process_alive && !is_dead) {
             NativeOpenPlan::Invalidate => {
                 current.invalid = true;
                 None
             }
             NativeOpenPlan::Count(evidence) => {
-                current.native_calls = counted_native_open(current.native_calls);
+                current.native_calls += 1;
                 evidence.map(|(kind, binding, carried)| (kind, binding.clone(), carried.cloned()))
             }
         }

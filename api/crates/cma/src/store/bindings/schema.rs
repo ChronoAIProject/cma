@@ -6,39 +6,7 @@ use super::CONVERSATIONS;
 pub(in crate::store) mod indexes_v1;
 pub(in crate::store) use indexes_v1::{indexes, COLLECTIONS, LEGACY_AGENT_INDEX};
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(in crate::store) struct BindingSafety {
-    pub(super) keys: bool,
-    pub(super) associations: bool,
-    pub(super) preparations: bool,
-}
-
-impl BindingSafety {
-    pub(in crate::store) fn require_keys(
-        self,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-        Self::require(self.keys)
-    }
-    pub(in crate::store) fn require_associations(
-        self,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-        Self::require(self.associations)
-    }
-    pub(in crate::store) fn require_preparations(
-        self,
-    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-        Self::require(self.preparations)
-    }
-    fn require(verified: bool) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-        if verified {
-            Ok(())
-        } else {
-            Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
-                "binding uniqueness is unverified; prepare schema and restart".into(),
-            ))
-        }
-    }
-}
+pub(in crate::store) use cma_gateway::binding_store::BindingSafety;
 
 pub(super) async fn inspect(
     database: &mongodb::Database,
@@ -68,12 +36,9 @@ pub(super) async fn inspect(
         for desired in indexes(collection) {
             let unique = desired.get_bool("unique").unwrap_or(false);
             match crate::store::schema::index_contract_v1::missing(&existing, &desired) {
-                Ok(pending) if pending.is_empty() => match desired.get_str("name").ok() {
-                    Some("record.key_sha256_1") => assessment.capability.keys = true,
-                    Some("binding_generation_agent") => assessment.capability.associations = true,
-                    Some("binding_id_1_generation_1") => assessment.capability.preparations = true,
-                    _ => {}
-                },
+                Ok(pending) if pending.is_empty() => {
+                    assessment.capability.observe(desired.get_str("name").ok());
+                }
                 Ok(_) => {
                     assessment.findings.insert(if unique {
                         Finding::MissingUniqueIndex

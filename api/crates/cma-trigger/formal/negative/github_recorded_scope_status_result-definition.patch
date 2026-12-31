@@ -1,0 +1,13 @@
+--- a/src/nyxid/github/recorded_scope_rules_spec.rs
++++ b/src/nyxid/github/recorded_scope_rules_spec.rs
+@@ -14,5 +14,7 @@
+     result: GitHubRecordedScopeStatus) -> bool {
+-    &&& (result is Satisfied) == (active && observed == Some((true,true)))
+-    &&& (result is Insufficient) == (active && observed == Some((true,false)))
+-    &&& (result is Unavailable) == (!(active && (observed == Some((true,true)) || observed == Some((true,false)))))
++    (active || observed != Some((true,true))) ==> {
++        &&& (result is Satisfied) == (active && observed == Some((true,true)))
++        &&& (result is Insufficient) == (active && observed == Some((true,false)))
++        &&& (result is Unavailable) == (!(active && (observed == Some((true,true)) || observed == Some((true,false)))))
++    }
+ }

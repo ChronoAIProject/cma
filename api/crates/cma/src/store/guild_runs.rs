@@ -28,13 +28,11 @@ use std::time::Duration;
 use super::{durability::majority_collection, MongoSandboxStore};
 
 pub(crate) const COLLECTION: &str = "guild_runs";
-/// Marks a document of `guild_waits`, which is no work a share holds.
-pub(super) const WAITING: &str = "waiting";
 const SCHEMA_VERSION: i64 = 1;
 const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
 /// How far ahead of this process's clock a document is looked for. Whether
 /// it is due is then decided on the server's clock.
-pub(super) const CLOCK_SLACK_MILLIS: i64 = 2_000;
+const CLOCK_SLACK_MILLIS: i64 = 2_000;
 /// How long a document this process cannot read is left alone.
 const UNREADABLE_SECONDS: u64 = 600;
 /// Documents this process cannot read that one claim passes over.
@@ -53,8 +51,6 @@ struct Ending {
     counts: Option<bool>,
     #[serde(default)]
     again: Option<bool>,
-    #[serde(default)]
-    requests: Option<Vec<String>>,
     #[serde(default)]
     input_tokens: Option<i64>,
     #[serde(default)]
@@ -90,11 +86,6 @@ struct Record {
     /// Set when the workspace was stopped while the work was held.
     #[serde(default)]
     halted: Option<bool>,
-    /// Set before the Agent is told that the work can wait for access. A
-    /// process from before that passes over the record, and so never ends
-    /// the work of such a turn.
-    #[serde(default)]
-    can_wait: Option<bool>,
     claim: i64,
     #[serde(rename = "due_at")]
     _due_at: DateTime,
@@ -103,24 +94,24 @@ struct Record {
     _expire_at: DateTime,
 }
 
-pub(super) fn millis(seconds: u64) -> i64 {
+fn millis(seconds: u64) -> i64 {
     i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX)
 }
 
-pub(super) fn seconds(at: DateTime) -> Option<u64> {
+fn seconds(at: DateTime) -> Option<u64> {
     u64::try_from(at.timestamp_millis() / 1000).ok()
 }
 
-pub(super) fn at(seconds: u64) -> DateTime {
+fn at(seconds: u64) -> DateTime {
     DateTime::from_millis(millis(seconds))
 }
 
 /// The server's time, `seconds` from now.
-pub(super) fn server_in(seconds: u64) -> Document {
+fn server_in(seconds: u64) -> Document {
     doc! {"$add":["$$NOW", millis(seconds)]}
 }
 
-pub(super) fn unavailable(_: mongodb::error::Error) -> GuildShareError {
+fn unavailable(_: mongodb::error::Error) -> GuildShareError {
     GuildShareError::Unavailable
 }
 
@@ -142,9 +133,6 @@ impl Ending {
             "waiting" => GuildRunEnd::Waiting,
             "waiting_for_answer" => GuildRunEnd::WaitingForAnswer { ask_id: word()? },
             "waiting_for_work" => GuildRunEnd::WaitingForWork,
-            "waiting_for_access" => GuildRunEnd::WaitingForAccess {
-                requests: self.requests?,
-            },
             _ => return None,
         };
         let tokens = match (self.input_tokens, self.output_tokens) {
@@ -163,7 +151,7 @@ impl Ending {
     }
 }
 
-pub(super) fn ending(ending: &GuildRunEnding) -> Document {
+fn ending(ending: &GuildRunEnding) -> Document {
     let mut stored = doc! {"key":&ending.key};
     match &ending.end {
         GuildRunEnd::Done { withheld } => {
@@ -183,9 +171,6 @@ pub(super) fn ending(ending: &GuildRunEnding) -> Document {
         }
         GuildRunEnd::WaitingForWork => {
             stored.insert("call", "waiting_for_work");
-        }
-        GuildRunEnd::WaitingForAccess { requests } => {
-            stored.extend(doc! {"call":"waiting_for_access","requests":requests});
         }
     }
     if let Some(tokens) = ending.tokens {
@@ -248,7 +233,6 @@ impl Record {
             keep_due: self.keep_due.and_then(seconds),
             attempts: u32::try_from(self.attempts).ok()?,
             halted: self.halted == Some(true),
-            can_wait: self.can_wait == Some(true),
             claim: u64::try_from(self.claim).ok()?,
         })
     }
@@ -371,7 +355,7 @@ impl GuildRunStore for MongoGuildRunStore {
             // server's clock decides.
             let soon =
                 DateTime::from_millis(DateTime::now().timestamp_millis() + CLOCK_SLACK_MILLIS);
-            let due = doc! {"phase":{"$ne":WAITING},"due_at":{"$lte":soon},"$expr":{"$and":[
+            let due = doc! {"due_at":{"$lte":soon},"$expr":{"$and":[
             {"$lte":["$due_at","$$NOW"]},{"$lte":["$lease_until","$$NOW"]}]}};
             // The first claim is when the work is first asked for: what
             // the workspace waits from is counted from then.
@@ -424,9 +408,6 @@ impl GuildRunStore for MongoGuildRunStore {
             let fence = i64::try_from(hold.fence).map_err(|_| GuildShareError::Unavailable)?;
             set.extend(doc! {"run_id":&hold.run_id,"fence":fence});
         }
-        if next.can_wait {
-            set.insert("can_wait", true);
-        }
         if let Some(decided) = &next.ending {
             set.insert("ending", ending(decided));
         }
@@ -439,7 +420,12 @@ impl GuildRunStore for MongoGuildRunStore {
         } else if claimed.question.is_some() && next.question.is_none() {
             unset.insert("question", "");
         }
-        if next.question.is_some() || next.ending.as_ref().is_some_and(|e| e.end.waits()) {
+        if next.question.is_some()
+            || matches!(
+                next.ending.as_ref().map(|e| &e.end),
+                Some(GuildRunEnd::WaitingForAnswer { .. })
+            )
+        {
             set.insert("expire_at", at(claimed.now + 2 * HOLD_SECONDS));
         } else if claimed.keeps(change) {
             // The workspace confirmed work that is still to be done, and

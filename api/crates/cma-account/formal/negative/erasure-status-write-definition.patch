@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -87,3 +87,3 @@
+         ErasureStatusWrite::Block(reason) => status == AccountDeletionStatus::Blocked && block == Some(reason),
+-        ErasureStatusWrite::Rearm => status == AccountDeletionStatus::Running && block.is_none(),
++        ErasureStatusWrite::Rearm => status == AccountDeletionStatus::Running,
+     }

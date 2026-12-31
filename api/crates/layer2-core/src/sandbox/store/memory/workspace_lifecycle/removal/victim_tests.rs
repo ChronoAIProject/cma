@@ -32,8 +32,8 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
         revision: 1,
     };
     let mut state = State::default();
-    state.agents.insert(child.id.clone(), child.clone());
-    state.worktrees.insert(tree.id.clone(), tree.clone());
+    state.domain.agents.insert(child.id.clone(), child.clone());
+    state.domain.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
         admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     (effect.agents, effect.worktrees) = workspace_victims(&state, &workspace);
@@ -42,31 +42,36 @@ fn workspace_removal_keeps_exact_agent_and_worktree_victims() {
     let mut substitute = child.clone();
     substitute.id = AgentId("agt_replacement".into());
     state
+        .domain
         .agents
         .insert(substitute.id.clone(), substitute.clone());
     assert!(!victims_match(&state, &workspace, &effect));
-    state.agents.remove(&child.id).unwrap();
+    state.domain.agents.remove(&child.id).unwrap();
     assert!(!victims_match(&state, &workspace, &effect));
-    state.agents.remove(&substitute.id).unwrap();
+    state.domain.agents.remove(&substitute.id).unwrap();
     assert!(!victims_match(&state, &workspace, &effect));
-    state.agents.insert(child.id.clone(), child);
+    state.domain.agents.insert(child.id.clone(), child);
 
     let mut substitute = tree.clone();
     substitute.id = WorktreeId("wkt_same_path".into());
     state
+        .domain
         .worktrees
         .insert(substitute.id.clone(), substitute.clone());
     assert!(!victims_match(&state, &workspace, &effect));
-    state.worktrees.remove(&tree.id).unwrap();
+    state.domain.worktrees.remove(&tree.id).unwrap();
     assert!(!victims_match(&state, &workspace, &effect));
-    state.worktrees.remove(&substitute.id).unwrap();
+    state.domain.worktrees.remove(&substitute.id).unwrap();
     assert!(!victims_match(&state, &workspace, &effect));
 
     let mut wrongly_linked = tree.clone();
     wrongly_linked.agent_id = None;
-    state.worktrees.insert(tree.id.clone(), wrongly_linked);
+    state
+        .domain
+        .worktrees
+        .insert(tree.id.clone(), wrongly_linked);
     assert!(!victims_match(&state, &workspace, &effect));
-    state.worktrees.insert(tree.id.clone(), tree);
+    state.domain.worktrees.insert(tree.id.clone(), tree);
     assert!(victims_match(&state, &workspace, &effect));
 }
 
@@ -90,9 +95,9 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
         revision: 1,
     };
     let mut state = State::default();
-    state.worktrees.insert(tree.id.clone(), tree.clone());
+    state.domain.worktrees.insert(tree.id.clone(), tree.clone());
     assert!(!qualified_child_delete(&state, &child));
-    state.agent_logs.insert(
+    state.domain.agent_logs.insert(
         child.id.clone(),
         vec![AgentLogEntry {
             agent_id: child.id.clone(),
@@ -114,7 +119,7 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
     let mut executing = child.clone();
     executing.status = AgentStatus::Deleting;
     executing.hydrate_operation_lease(Some(lease.clone()));
-    state.agents.insert(executing.id.clone(), executing.clone());
+    state.domain.agents.insert(executing.id.clone(), executing.clone());
     assert!(!qualified_child_delete(&state, &executing));
 
     child.hydrate_operation_fence(lease.op_fence);
@@ -131,11 +136,11 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
             record_agent_delete_witness(&mut state, &wrong_lease, &child),
             Err(SandboxStoreError::Conflict)
         );
-        assert!(!state.agent_delete_witnesses.contains_key(&child.id));
-        assert_eq!(state.agents.get(&child.id), Some(&executing));
+        assert!(!state.domain.agent_delete_witnesses.contains_key(&child.id));
+        assert_eq!(state.domain.agents.get(&child.id), Some(&executing));
     }
     record_agent_delete_witness(&mut state, &lease, &child).unwrap();
-    state.agents.insert(child.id.clone(), child.clone());
+    state.domain.agents.insert(child.id.clone(), child.clone());
     assert!(qualified_child_delete(&state, &child));
 
     let mut other = child.clone();
@@ -146,11 +151,11 @@ fn workspace_removal_requires_the_guarded_memory_delete_publication() {
     assert!(!qualified_child_delete(&state, &other));
     let mut other = tree.clone();
     other.revision += 1;
-    state.worktrees.insert(tree.id.clone(), other);
+    state.domain.worktrees.insert(tree.id.clone(), other);
     assert!(!qualified_child_delete(&state, &child));
-    state.worktrees.remove(&tree.id);
+    state.domain.worktrees.remove(&tree.id);
     assert!(!qualified_child_delete(&state, &child));
-    state.worktrees.insert(tree.id.clone(), tree);
+    state.domain.worktrees.insert(tree.id.clone(), tree);
     assert!(qualified_child_delete(&state, &child));
 }
 
@@ -183,11 +188,11 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         revision: 1,
     };
     let mut state = State::default();
-    state.sandboxes.insert(parent.id.clone(), parent.clone());
+    state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
     state
-        .workspaces
+        .domain.workspaces
         .insert(workspace.id.clone(), workspace.clone());
-    state.worktrees.insert(tree.id.clone(), tree.clone());
+    state.domain.worktrees.insert(tree.id.clone(), tree.clone());
     let mut effect =
         admit_workspace_effect(None, &workspace, MajorOpKind::RemoveWorkspace, 0).unwrap();
     effect.worktrees.push(tree.id.clone());
@@ -197,25 +202,28 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         settle_offline_memory(&mut state, &workspace, NOW),
         Err(SandboxStoreError::SandboxNotReady)
     );
-    assert_eq!(state.workspaces.get(&workspace.id), Some(&workspace));
-    assert_eq!(state.worktrees.get(&tree.id), Some(&tree));
-    assert!(!state.sandbox_events.contains_key(&parent.id));
+    assert_eq!(state.domain.workspaces.get(&workspace.id), Some(&workspace));
+    assert_eq!(state.domain.worktrees.get(&tree.id), Some(&tree));
+    assert!(!state.domain.sandbox_events.contains_key(&parent.id));
 
     let mut settled = tree;
     settled.revision += 1;
     settled.status = WorktreeStatus::Removed;
-    state.worktrees.insert(settled.id.clone(), settled.clone());
+    state
+        .domain
+        .worktrees
+        .insert(settled.id.clone(), settled.clone());
     assert_eq!(
         settle_offline_memory(&mut state, &workspace, NOW)
             .unwrap()
             .status,
         WorkspaceStatus::Removed
     );
-    assert_eq!(state.worktrees.get(&settled.id), Some(&settled));
+    assert_eq!(state.domain.worktrees.get(&settled.id), Some(&settled));
     assert!(state.workspace_effects[&workspace.id]
         .directory_removal
         .is_none());
-    assert_eq!(state.sandbox_events[&parent.id].len(), 1);
+    assert_eq!(state.domain.sandbox_events[&parent.id].len(), 1);
 }
 
 #[tokio::test]
@@ -251,13 +259,13 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
     };
     {
         let mut state = store.lock();
-        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
         state
-            .workspaces
+            .domain.workspaces
             .insert(workspace.id.clone(), workspace.clone());
-        state.agents.insert(child.id.clone(), child.clone());
-        state.worktrees.insert(tree.id.clone(), tree.clone());
-        state.agent_logs.insert(
+        state.domain.agents.insert(child.id.clone(), child.clone());
+        state.domain.worktrees.insert(tree.id.clone(), tree.clone());
+        state.domain.agent_logs.insert(
             child.id.clone(),
             vec![AgentLogEntry {
                 agent_id: child.id.clone(),
@@ -271,13 +279,13 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
     assert_eq!(remove().await, Err(SandboxStoreError::Conflict));
     {
         let mut state = store.lock();
-        assert_eq!(state.workspaces.get(&workspace.id), Some(&workspace));
+        assert_eq!(state.domain.workspaces.get(&workspace.id), Some(&workspace));
         assert!(!state.workspace_effects.contains_key(&workspace.id));
-        assert!(!state.sandbox_events.contains_key(&parent.id));
-        assert_eq!(state.agents.get(&child.id), Some(&child));
-        assert_eq!(state.worktrees.get(&tree.id), Some(&tree));
+        assert!(!state.domain.sandbox_events.contains_key(&parent.id));
+        assert_eq!(state.domain.agents.get(&child.id), Some(&child));
+        assert_eq!(state.domain.worktrees.get(&tree.id), Some(&tree));
         tree.agent_id = Some(child.id);
-        state.worktrees.insert(tree.id.clone(), tree);
+        state.domain.worktrees.insert(tree.id.clone(), tree);
     }
     assert_eq!(remove().await.unwrap().status, WorkspaceStatus::Removing);
 }
@@ -305,7 +313,7 @@ async fn workspace_retired_replay_requires_its_own_removal_operation() {
         parent.retired_at = Some(NOW.into());
         let original = {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
             let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
             let original = effect.lease.clone();
             effect.lease.op_id = format!("workspace:wks_foreign:remove:{}", removing.revision);
@@ -441,12 +449,12 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         let lease = effect.lease.clone();
         {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent.clone());
-            state.workspaces.insert(claimed.id.clone(), claimed.clone());
+            state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.domain.workspaces.insert(claimed.id.clone(), claimed.clone());
             state.workspace_effects.insert(claimed.id.clone(), effect);
             if !terminal {
-                state.agents.insert(child.id.clone(), child.clone());
-                state.worktrees.insert(tree.id.clone(), tree);
+                state.domain.agents.insert(child.id.clone(), child.clone());
+                state.domain.worktrees.insert(tree.id.clone(), tree);
             }
         }
 
@@ -469,7 +477,7 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         }
         if !terminal {
             let state = store.lock();
-            let stored = &state.agents[&child.id];
+            let stored = &state.domain.agents[&child.id];
             if rollback || corrupt {
                 assert_eq!(stored, &child);
             } else {
@@ -528,9 +536,9 @@ async fn memory_removal_writer_restarts_only_canonical_unpinned_custody_at_deadl
         let target = effect.target.clone();
         {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent);
+            state.domain.sandboxes.insert(parent.id.clone(), parent);
             state
-                .workspaces
+                .domain.workspaces
                 .insert(removing.id.clone(), removing.clone());
             state.workspace_effects.insert(removing.id.clone(), effect);
         }

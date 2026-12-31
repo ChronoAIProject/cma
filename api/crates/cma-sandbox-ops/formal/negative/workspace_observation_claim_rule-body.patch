@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/observation_rules.rs
++++ b/src/workspace_worker/observation_rules.rs
+@@ -28,1 +28,1 @@
+-    claimed == Some(workspace)
++    claimed.is_some()

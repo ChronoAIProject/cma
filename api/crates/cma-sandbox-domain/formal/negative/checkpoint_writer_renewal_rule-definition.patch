@@ -1,0 +1,12 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -120,3 +120,3 @@
+     let expiry = encode_utf8(lease.expires_at@);
+-    allowed == (status is Active && phase is Capture
++    allowed == (status is Paused || (status is Active && phase is Capture
+         && !strict_byte_order(at.spec_bytes(), updated_at.spec_bytes())
+@@ -124,3 +124,3 @@
+         && strict_byte_order(expiry, replacement.spec_bytes())
+-        && exists |parsed: u64| #[trigger] utc_text_result(replacement, Some(parsed)))
++        && exists |parsed: u64| #[trigger] utc_text_result(replacement, Some(parsed))))
+ }

@@ -1,0 +1,5 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -45,1 +45,1 @@
+-    result == (count <= 32)
++    result == (count <= 32) || (result && count == 33)

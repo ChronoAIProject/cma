@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1007,3 +1007,3 @@
+     match placement {
+-        Some((_, remaining_ns)) if remaining_ns < min_remaining_ns => {
++        Some((_, remaining_ns)) if remaining_ns <= min_remaining_ns => {
+             ReceiverPlacementRenewal::Refresh

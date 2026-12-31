@@ -1,3 +1,4 @@
+include!("retained_checkpoint_equality.rs");
 use cma_sandbox_contract::error::{startup_failure_label, RuntimeStartupFailureClass};
 use cma_sandbox_contract::receiver_settlement::{
     failure_label, transient_failure, ReceiverSettlementFailure as Failure,
@@ -8,7 +9,10 @@ use cma_sandbox_contract::sandbox_metrics::{
 };
 use vstd::prelude::*;
 
+include!("native_pool_client.rs");
+include!("native_authority_client.rs");
 include!("contract_access_client.rs");
+include!("provider_selection_client.rs");
 
 verus! {
 

@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -85,1 +85,1 @@
+-                    if stage.cloned && !stage.setup_running {
++                    if stage.cloned {

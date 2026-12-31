@@ -5,16 +5,11 @@ use std::{sync::Arc, time::SystemTime};
 
 use axum::{
     extract::Request,
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     middleware::Next,
     response::Response,
 };
 use layer2_core::{Authorization, Capability, SubjectId};
-
-use crate::account_access_rules::{
-    creation_ceiling_allows, creation_key_readback, creation_recheck, matches_lookup_subject,
-    observed_expiry_live, CreationRecheck,
-};
 
 use super::{
     cookie_authorization,
@@ -27,8 +22,7 @@ use super::{
 struct Authority {
     owner: SubjectAuthState,
     ceiling: Option<Authorization>,
-    expires_at: Option<SystemTime>,
-    key_id: Option<String>,
+    expires_at: SystemTime,
     session: Option<super::persistence::SecretDigest>,
 }
 
@@ -66,41 +60,18 @@ impl AuthState {
                 .subject(&subject)
                 .await
                 .map_err(|_| UNAVAILABLE)?
-                .filter(|owner| matches_lookup_subject(&subject, &owner.subject))
+                .filter(|owner| owner.subject == subject)
                 .ok_or(StatusCode::FORBIDDEN)?;
             let asserted = crate::permissions::capabilities_from_permissions(identity.permissions);
             return Ok(Authority {
                 owner,
                 ceiling: Some(asserted),
-                expires_at: Some(identity.expires_at),
-                key_id: None,
+                expires_at: identity.expires_at,
                 session: None,
             });
         }
-        if let Some(token) = super::bearer::bearer_token(headers) {
-            if !super::agent_keys::is_agent_key(&token) {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            let verified = self
-                .resolve_request(headers)
-                .await
-                .map_err(|_| UNAVAILABLE)?
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            let (key_id, expires_at) = verified.account_key().ok_or(StatusCode::FORBIDDEN)?;
-            let owner = self
-                .store
-                .subject(&verified.subject)
-                .await
-                .map_err(|_| UNAVAILABLE)?
-                .filter(|owner| matches_lookup_subject(&verified.subject, &owner.subject))
-                .ok_or(StatusCode::FORBIDDEN)?;
-            return Ok(Authority {
-                owner,
-                key_id: Some(key_id.to_owned()),
-                ceiling: Some(verified.authorization),
-                expires_at,
-                session: None,
-            });
+        if super::bearer::bearer_token(headers).is_some() {
+            return Err(StatusCode::FORBIDDEN);
         }
         if matches!(self.mode, AuthMode::Trusted { .. }) {
             return Err(StatusCode::UNAUTHORIZED);
@@ -121,14 +92,13 @@ impl AuthState {
             .await
             .map_err(|_| UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
-        if !matches_lookup_subject(&login.subject, &owner.subject) {
+        if owner.subject != login.subject {
             return Err(UNAVAILABLE);
         }
         Ok(Authority {
             owner,
             ceiling: None,
-            expires_at: Some(login.expires_at),
-            key_id: None,
+            expires_at: login.expires_at,
             session: Some(id),
         })
     }
@@ -149,13 +119,12 @@ impl AuthState {
     async fn verify_creation_standing(&self, authority: &Authority) -> Result<(), StatusCode> {
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         let owner = &authority.owner;
-        if !creation_ceiling_allows(
-            observed_expiry_live(authority.expires_at),
-            authority
+        if authority.expires_at <= SystemTime::now()
+            || authority
                 .ceiling
                 .as_ref()
-                .map(|ceiling| ceiling.allows(Capability::UseOwnSandboxes)),
-        ) {
+                .is_some_and(|ceiling| !ceiling.allows(Capability::UseOwnSandboxes))
+        {
             return Err(StatusCode::FORBIDDEN);
         }
         let Some(tokens) = owner.usable_tokens(SystemTime::now()) else {
@@ -203,7 +172,7 @@ impl AuthState {
                 .await
                 .map_err(unavailable)?;
         }
-        if !observed_expiry_live(authority.expires_at) {
+        if authority.expires_at <= SystemTime::now() {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(())
@@ -220,27 +189,11 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
             return Err(StatusCode::FORBIDDEN);
         }
         let authority = auth.creation_reader(request.headers()).await?;
-        let key_headers = authority.key_id.as_ref().map(|_| {
-            let mut headers = HeaderMap::new();
-            headers.insert(AUTHORIZATION, request.headers()[AUTHORIZATION].clone());
-            headers
-        });
-        let (channel, credential) = if key_headers.is_some() {
-            (
-                layer2_core::ActivityChannel::Api,
-                crate::request_audit::Credential::AgentKey,
-            )
-        } else {
-            (
-                layer2_core::ActivityChannel::Web,
-                crate::request_audit::Credential::WebSession,
-            )
-        };
         auth.check_creation_standing(&authority).await?;
         crate::request_audit::bind(crate::request_audit::VerifiedActor {
             subject: authority.owner.subject.clone(),
-            channel,
-            credential,
+            channel: layer2_core::ActivityChannel::Web,
+            credential: crate::request_audit::Credential::WebSession,
             scope: "personal",
         })
         .await
@@ -254,27 +207,8 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
             IdentityMarker::CreationLookup(authority.owner.subject.clone()),
         );
         let response = next.run(request).await;
-        let key_readback = key_headers.zip(authority.key_id.as_deref());
-        let recheck = creation_recheck(response.status().as_u16(), key_readback.is_some());
-        if recheck != CreationRecheck::None {
+        if response.status().is_success() || response.status() == StatusCode::CONFLICT {
             auth.check_creation_standing(&authority).await?;
-            if let (CreationRecheck::StandingAndKey, Some((headers, id))) = (recheck, key_readback) {
-                let current = auth
-                    .resolve_request(&headers)
-                    .await
-                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                    .ok_or(StatusCode::UNAUTHORIZED)?;
-                if !creation_key_readback(
-                    &authority.owner.subject,
-                    &current.subject,
-                    id,
-                    current.account_key().map(|(id, _)| id),
-                    current.authorization.allows(Capability::UseOwnSandboxes),
-                ) {
-                    return Err(StatusCode::FORBIDDEN);
-                }
-                tracing::info!(actor = "agent_key", key_id_sha256 = %super::identity::key_digest(id), "Authorize creation outcome lookup");
-            }
         }
         Ok(response)
     })

@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -150,3 +150,3 @@
+         Some(next) if next != target => GenerationAdvance::NonConsecutive,
+-        Some(_) if live_coverage || retained => GenerationAdvance::Retained,
++        Some(_) if live_coverage => GenerationAdvance::Retained,
+         Some(_) => GenerationAdvance::Advance,

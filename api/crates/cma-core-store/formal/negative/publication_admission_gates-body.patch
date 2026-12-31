@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -839,3 +839,3 @@
+         allow_existing: !pending_worker,
+-        fence_recovery: recovery || pending_worker,
++        fence_recovery: recovery && pending_worker,
+         store_recovery: recovery && !pending_worker,

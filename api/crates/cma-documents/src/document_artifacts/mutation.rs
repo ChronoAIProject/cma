@@ -250,7 +250,7 @@ impl DocumentService {
         }
         Err(DocumentError::Conflict)
     }
-    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. store_link, store_comment and record_revision fix the append frame. revoke_links and erase_comments prove ordered retention and the refusal frame. str::to_lowercase supplies the search title, and update_title applies both title fields. prior_source_key and edit_source bind the exact retained or uploaded source; mutation_payload selects the returned link or comment from the command.
+    // formal: blocked — DocumentService::upload awaits the quota and object ports, and UUID v5 produces the link and comment IDs. store_grant and revoke_grants prove exact grant edits. store_link, store_comment and record_revision fix the append frame. revoke_links and erase_comments prove ordered retention and the refusal frame. str::to_lowercase supplies the search title, and update_title applies both title fields from the update.
     async fn apply(
         &self,
         caller: &Caller,
@@ -258,32 +258,27 @@ impl DocumentService {
         command: &Command,
         record: &mut StoredDocument,
     ) -> Result<(DocumentMutation, Option<DocumentSourceWrite>), DocumentError> {
+        let mut comment = None;
+        let mut link = None;
         let mut source = None;
         match command {
             Command::Update(body) => {
                 crate::rules::append_revision(record.revisions.len())?;
-                let previous = crate::rules::prior_source_key(&record.revisions)?.to_owned();
+                let last = record.revisions.last().ok_or(DocumentError::Corrupt)?;
+                let mut object = last.object_key.clone();
                 if let Some(markdown) = &body.markdown {
-                    source = Some(
-                        self.upload(
+                    let uploaded = self
+                        .upload(
                             &record.metadata.owner_subject,
                             &record.metadata.id,
                             markdown.as_bytes(),
                         )
-                        .await?,
-                    );
+                        .await?;
+                    object = uploaded.source.object_key();
+                    record.metadata.sha256 = uploaded.source.sha256.clone();
+                    record.metadata.size_bytes = uploaded.source.bytes;
+                    source = Some(uploaded);
                 }
-                let object = crate::rules::edit_source(
-                    &mut record.metadata,
-                    previous,
-                    source.as_ref().map(|write| {
-                        (
-                            write.source.object_key(),
-                            write.source.sha256.clone(),
-                            write.source.bytes,
-                        )
-                    }),
-                );
                 let lowercase = body
                     .title
                     .as_deref()
@@ -315,7 +310,8 @@ impl DocumentService {
                     permission: body.permission,
                     created_at: record.metadata.updated_at.clone(),
                 };
-                crate::rules::store_link(&mut record.links, token_sha256, metadata)?;
+                crate::rules::store_link(&mut record.links, token_sha256, metadata.clone())?;
+                link = Some(metadata);
             }
             Command::RevokeLink(id, _) => {
                 crate::rules::revoke_links(&mut record.links, id)?;
@@ -338,6 +334,7 @@ impl DocumentService {
                     record.metadata.source_revision,
                     value,
                 )?;
+                comment = record.comments.last().cloned();
             }
             Command::RemoveComment(id, _) => {
                 crate::rules::erase_comments(
@@ -349,12 +346,11 @@ impl DocumentService {
             }
         }
         Ok((
-            crate::rules::mutation_payload(
-                command,
-                record.metadata.clone(),
-                &record.comments,
-                &record.links,
-            ),
+            DocumentMutation {
+                document: record.metadata.clone(),
+                comment,
+                link,
+            },
             source,
         ))
     }

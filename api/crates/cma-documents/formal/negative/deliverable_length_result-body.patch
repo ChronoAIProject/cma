@@ -1,0 +1,7 @@
+--- a/src/deliverable_integrity.rs
++++ b/src/deliverable_integrity.rs
+@@ -34,3 +34,3 @@
+ pub fn deliverable_length_agrees(expected_size: u64, observed_size: u64) -> bool {
+-    expected_size == observed_size
++    expected_size >= observed_size
+ }

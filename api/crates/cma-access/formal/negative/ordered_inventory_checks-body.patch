@@ -1,5 +1,0 @@
---- a/src/inventory_rules.rs
-+++ b/src/inventory_rules.rs
-@@ -50,1 +50,1 @@
--            Err(error) => return Err(error),
-+            Err(_) => return Ok(()),

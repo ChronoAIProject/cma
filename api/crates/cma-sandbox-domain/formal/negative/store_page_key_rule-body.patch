@@ -1,0 +1,9 @@
+--- a/src/store/memory/names.rs
++++ b/src/store/memory/names.rs
+@@ -15,5 +15,5 @@
+ pub fn store_page_key<'a>(stored: &str, requested: &str, id: &'a str) -> Option<&'a str> {
+     if store_parent_matches(stored, requested) {
+-        Some(id)
++        Some("")
+     } else {
+         None

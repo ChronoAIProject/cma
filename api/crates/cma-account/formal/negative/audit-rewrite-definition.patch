@@ -1,0 +1,7 @@
+--- a/src/audit_policy_spec.rs
++++ b/src/audit_policy_spec.rs
+@@ -15,3 +15,3 @@
+         ErasureBlock::SandboxRetirementFailed { sandbox_id } => original is SandboxRetirementFailed && sandbox_id == digest,
+-        ErasureBlock::HomeNotFinal { sandbox_id } => original is HomeNotFinal && sandbox_id == digest,
++        ErasureBlock::HomeNotFinal { .. } => original is HomeNotFinal,
+         _ => stored == original,

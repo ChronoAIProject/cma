@@ -1,3 +1,18 @@
+#[path = "boundary/home_request_equality.rs"]
+mod home_request_equality;
+
+#[path = "boundary/retained_checkpoint_equality.rs"]
+mod retained_checkpoint_equality;
+
+#[path = "boundary/typed_snapshot_export.rs"]
+mod typed_snapshot_export;
+
+#[path = "boundary/retained_home.rs"]
+mod retained_home;
+
+#[path = "boundary/native_claim.rs"]
+mod native_claim;
+
 #[path = "boundary/labels.rs"]
 mod labels;
 
@@ -160,17 +175,5 @@ fn removal_payload_preserves_concrete_empty_slots_and_wire_shape() {
     );
 }
 
-#[path = "boundary/stale_turn_evidence.rs"]
-mod stale_turn_evidence;
-
-#[path = "boundary/startup_policy.rs"]
-mod startup_policy;
-
-#[path = "boundary/startup_access.rs"]
-mod startup_access;
-
-#[path = "boundary/stale_turn_match.rs"]
-mod stale_turn_match;
-
-#[path = "boundary/recovery_proof.rs"]
-mod recovery_proof;
+#[path = "boundary/sandbox_owner.rs"]
+mod sandbox_owner;

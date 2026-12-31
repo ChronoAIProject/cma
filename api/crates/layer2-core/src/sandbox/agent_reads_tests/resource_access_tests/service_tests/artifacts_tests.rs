@@ -17,6 +17,153 @@ fn page() -> ArtifactPageRequest {
 }
 
 #[tokio::test]
+async fn stored_artifact_views_bind_each_audit_field_and_the_download_bytes() {
+    let (store, _, access, selector) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service = AgentArtifactService::new(store.clone(), Arc::new(access));
+    let owner = context("owner");
+    let id = AgentId("agent".into());
+    let metadata = service
+        .publish(&owner.caller, None, None, &id, "stored", body("report.txt"))
+        .await
+        .unwrap();
+    let snapshot = store
+        .resource_access_snapshot(&selector.target())
+        .await
+        .unwrap();
+    let binding = ArtifactBinding::from_snapshot(&snapshot).unwrap();
+    let stored = store
+        .agent_artifact(&binding, &metadata.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.metadata_record().validate(), Ok(()));
+    assert_eq!(stored.content().unwrap(), b"approved report\n");
+
+    let changes: [fn(&mut StoredAgentArtifact); 6] = [
+        |row| {
+            row.authorization.target = ResourceTarget::Agent {
+                agent_id: AgentId("other".into()),
+            }
+        },
+        |row| {
+            row.authorization.owner = ResourceOwner::Person {
+                subject: SubjectId::new("other"),
+            }
+        },
+        |row| row.authorization.sandbox_id = crate::SandboxId("other".into()),
+        |row| row.authorization.sandbox_created_at = "2030-01-01T00:00:00Z".into(),
+        |row| {
+            row.authorization.capability = ResourceCapability::ViewArtifacts;
+            row.authorization.observations[0].capabilities =
+                vec![ResourceCapability::ViewArtifacts];
+        },
+        |row| row.authorization.captured_at = "2030-01-01T00:00:00Z".into(),
+    ];
+    for change in changes {
+        let mut row = stored.clone();
+        change(&mut row);
+        assert_eq!(row.authorization.validate(), Ok(()));
+        assert_eq!(
+            row.metadata_record().validate(),
+            Err(ResourceAccessStoreError::Corrupt)
+        );
+        assert_eq!(row.content(), Err(ResourceAccessStoreError::Corrupt));
+    }
+
+    let mut tampered = stored;
+    tampered.content_base64 = STANDARD.encode(b"tampered report\n");
+    assert_eq!(tampered.metadata_record().validate(), Ok(()));
+    assert_eq!(tampered.content(), Err(ResourceAccessStoreError::Corrupt));
+}
+
+#[tokio::test]
+async fn malformed_artifact_requests_keep_the_resource_store_error() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service = AgentArtifactService::new(store, Arc::new(access));
+    let owner = context("owner");
+    let id = AgentId("agent".into());
+
+    assert!(matches!(
+        service
+            .publish(
+                &owner.caller,
+                Some(&owner),
+                None,
+                &id,
+                "valid-key",
+                body("dir/file.txt"),
+            )
+            .await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Invalid
+        ))
+    ));
+
+    let invalid_page = ArtifactPageRequest {
+        limit: 1,
+        cursor: Some("art_".into()),
+    };
+    assert!(matches!(
+        service
+            .list(&owner.caller, Some(&owner), None, &id, &invalid_page)
+            .await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Invalid
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn artifact_page_refuses_a_repeated_lookahead() {
+    let (store, _, access, _) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+    let service =
+        AgentArtifactService::new(Arc::new(RepeatedArtifactLookahead(store)), Arc::new(access));
+    let owner = context("owner");
+    let id = AgentId("agent".into());
+    service
+        .publish(&owner.caller, None, None, &id, "stored", body("report.txt"))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        service.list(&owner.caller, None, None, &id, &page()).await,
+        Err(ResourceAccessError::Store(
+            ResourceAccessStoreError::Corrupt
+        ))
+    ));
+}
+
+struct RepeatedArtifactLookahead(Arc<InMemorySandboxStore>);
+
+#[async_trait::async_trait]
+impl AgentArtifactStore for RepeatedArtifactLookahead {
+    async fn publish_artifact(
+        &self,
+        request: &ArtifactPublication,
+    ) -> Result<StoredAgentArtifact, ResourceAccessError> {
+        self.0.publish_artifact(request).await
+    }
+
+    async fn agent_artifacts(
+        &self,
+        binding: &ArtifactBinding,
+        page: &ArtifactPageRequest,
+    ) -> Result<Vec<StoredAgentArtifactMetadata>, ResourceAccessStoreError> {
+        let mut rows = self.0.agent_artifacts(binding, page).await?;
+        rows.push(rows[0].clone());
+        Ok(rows)
+    }
+
+    async fn agent_artifact(
+        &self,
+        binding: &ArtifactBinding,
+        id: &str,
+    ) -> Result<Option<StoredAgentArtifact>, ResourceAccessStoreError> {
+        self.0.agent_artifact(binding, id).await
+    }
+}
+
+#[tokio::test]
 async fn approved_artifacts_are_immutable_narrow_and_preserve_retained_resources() {
     let (store, authority, access, selector) = setup(Reply::Role(OrganizationRole::Viewer)).await;
     let access = Arc::new(access);

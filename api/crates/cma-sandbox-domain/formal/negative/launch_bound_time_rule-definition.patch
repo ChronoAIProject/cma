@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -137,3 +137,3 @@
+         && #[trigger] cma_types::clock::utc_text_result(updated, Some(update_seconds))
+-        && bound_seconds <= update_seconds
++        && bound_seconds < update_seconds
+ }

@@ -1,0 +1,187 @@
+use cma_sandbox_domain::agent_log_records::{
+    AgentLogEntry, AgentLogKind, AgentLogTerminalKind, ConversationLogEvent,
+};
+use cma_sandbox_domain::typed_failure::TypedFailure;
+use cma_types::{AgentId, WorkspaceId, WorktreeId};
+
+#[test]
+fn projection_uses_full_messages_and_the_original_turn_sequence() {
+    let log: AgentLogKind = AgentLogKind::TurnStarted {
+        turn_sequence: 7,
+        model: Some("model".into()),
+        origin_key: Some("command:test".into()),
+    };
+    assert_eq!(log.conversation_log_event(), ConversationLogEvent::Start(7));
+    let log: AgentLogKind = AgentLogKind::OwnerMessage {
+        content: " owner ".into(),
+    };
+    assert_eq!(
+        log.conversation_log_event(),
+        ConversationLogEvent::Owner(" owner ")
+    );
+    let log: AgentLogKind = AgentLogKind::AgentMessage {
+        content: " assistant ".into(),
+    };
+    assert_eq!(
+        log.conversation_log_event(),
+        ConversationLogEvent::Assistant(" assistant ")
+    );
+    let log: AgentLogKind = AgentLogKind::AgentMessageDelta {
+        offset: 3,
+        content: "partial".into(),
+    };
+    assert_eq!(log.conversation_log_event(), ConversationLogEvent::Other);
+    let log: AgentLogKind = AgentLogKind::TurnCompleted { turn_sequence: 8 };
+    assert_eq!(
+        log.conversation_log_event(),
+        ConversationLogEvent::Complete(8)
+    );
+    let log: AgentLogKind = AgentLogKind::TurnInterrupted { turn_sequence: 7 };
+    assert_eq!(
+        log.conversation_log_event(),
+        ConversationLogEvent::Interrupted(7)
+    );
+    let failed: AgentLogKind = AgentLogKind::TurnFailed {
+        turn_sequence: 7,
+        failure: TypedFailure {
+            class: "example".into(),
+            detail: "synthetic".into(),
+        },
+    };
+    assert_eq!(
+        failed.conversation_log_event(),
+        ConversationLogEvent::Failed(7)
+    );
+    let boundary: AgentLogKind = AgentLogKind::Created {
+        workspace_id: WorkspaceId("wks_test".into()),
+        worktree_id: WorktreeId("wkt_test".into()),
+    };
+    assert_eq!(
+        boundary.conversation_log_event(),
+        ConversationLogEvent::Created
+    );
+    let boundary: AgentLogKind = AgentLogKind::ConversationOpened {
+        conversation_id: "test".into(),
+        runtime_generation: 4,
+    };
+    assert_eq!(
+        boundary.conversation_log_event(),
+        ConversationLogEvent::ConversationOpened
+    );
+    let boundary: AgentLogKind = AgentLogKind::RuntimeGenerationRetired {
+        previous_generation: 3,
+        runtime_generation: 4,
+    };
+    assert_eq!(
+        boundary.conversation_log_event(),
+        ConversationLogEvent::RuntimeGenerationRetired
+    );
+    let boundary: AgentLogKind = AgentLogKind::ConversationGap { frames: 2 };
+    assert_eq!(
+        boundary.conversation_log_event(),
+        ConversationLogEvent::ConversationGap
+    );
+    assert_eq!(
+        AgentLogKind::<serde_json::Value>::Deleted.conversation_log_event(),
+        ConversationLogEvent::Other
+    );
+}
+
+#[test]
+fn row_coordinates_and_terminal_events_keep_original_values() {
+    let row = AgentLogEntry {
+        agent_id: AgentId("agt_test".into()),
+        seq: 17,
+        appended_at: "2026-01-01T00:00:00Z".into(),
+        kind: AgentLogKind::<serde_json::Value>::TurnInterrupted { turn_sequence: 5 },
+    };
+    let source = row.row_source();
+    assert_eq!(source.agent_id, &row.agent_id);
+    assert_eq!(source.sequence, 17);
+    assert_eq!(source.appended_at, row.appended_at);
+    let terminal = row.kind.terminal_turn().unwrap();
+    assert_eq!(terminal.sequence, 5);
+    assert_eq!(terminal.kind, AgentLogTerminalKind::Interrupted);
+    let nonterminal: AgentLogKind = AgentLogKind::Deleted;
+    assert_eq!(nonterminal.terminal_turn(), None);
+}
+
+#[test]
+fn answer_turn_boundaries_keep_original_classification() {
+    let boundaries: [AgentLogKind; 8] = [
+        AgentLogKind::Created {
+            workspace_id: WorkspaceId("wks_test".into()),
+            worktree_id: WorktreeId("wkt_test".into()),
+        },
+        AgentLogKind::ConversationOpened {
+            conversation_id: "test".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::RuntimeGenerationRetired {
+            previous_generation: 1,
+            runtime_generation: 2,
+        },
+        AgentLogKind::ConversationGap { frames: 2 },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::TurnFailed {
+            turn_sequence: 3,
+            failure: TypedFailure {
+                class: "example".into(),
+                detail: "synthetic".into(),
+            },
+        },
+        AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+    ];
+    for boundary in &boundaries {
+        assert!(boundary.breaks_answer_turn(), "{boundary:?}");
+    }
+    let within_turn: [AgentLogKind; 4] = [
+        AgentLogKind::OwnerMessage {
+            content: "owner".into(),
+        },
+        AgentLogKind::AgentMessageDelta {
+            offset: 0,
+            content: "partial".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: "complete".into(),
+        },
+        AgentLogKind::Deleted,
+    ];
+    for row in &within_turn {
+        assert!(!row.breaks_answer_turn(), "{row:?}");
+    }
+}
+
+#[test]
+fn retained_log_defaults_keep_existing_json_tags() {
+    let wire = serde_json::json!({
+        "agent_id": "agt_test",
+        "seq": 17,
+        "appended_at": "2026-01-01T00:00:00Z",
+        "kind": {"type": "turn_started", "turn_sequence": 5}
+    });
+    let row: AgentLogEntry = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        row.kind.conversation_log_event(),
+        ConversationLogEvent::Start(5)
+    );
+    assert_eq!(serde_json::to_value(row).unwrap(), wire);
+    let historical: AgentLogKind = AgentLogKind::Historical {
+        payload: serde_json::json!({"type": "work_step_failed", "step": "other"}),
+        preparation_failure: None,
+    };
+    assert_eq!(
+        historical.conversation_log_event(),
+        ConversationLogEvent::Other
+    );
+    assert_eq!(
+        serde_json::to_value(historical).unwrap(),
+        serde_json::json!({"type": "work_step_failed", "step": "other"})
+    );
+}

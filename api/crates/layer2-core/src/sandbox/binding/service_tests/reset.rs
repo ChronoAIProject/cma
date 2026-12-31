@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::{
     command_tests::{request, LocalAuthority},
     resource_access::{context, ready_conversation},

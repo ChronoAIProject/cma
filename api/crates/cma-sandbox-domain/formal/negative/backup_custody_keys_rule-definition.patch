@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -418,3 +418,3 @@
+     } else if !backup_custody_key_unique(keys) {
+-        result == Err(HomeBackupError::Invalid("duplicate custody key identity"))
++        result == Err(HomeBackupError::Invalid("duplicate custody key identity")) || result == Ok(())
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1022,3 +1022,3 @@
+ pub open spec fn nyxid_catalog_keys_result(keys: &[&str], result: bool) -> bool {
+-    result == (forall|left:int,right:int| 0 <= left < right < keys@.len()
++    keys@.len() != 2 ==> result == (forall|left:int,right:int| 0 <= left < right < keys@.len()
+         ==> #[trigger] keys@[left]@ != #[trigger] keys@[right]@)

@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -10,1 +10,1 @@
+-        && f.commit@ == f.expected_commit@ && f.worktree@ == f.expected_worktree@ && f.branch@ == f.expected_branch@
++        && f.commit@ == f.expected_commit@ && f.worktree@ == f.expected_worktree@ && (f.branch@ == f.expected_branch@ || result)

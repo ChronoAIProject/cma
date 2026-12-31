@@ -212,7 +212,7 @@ impl ResourceAccessService {
         let mut targets = Vec::with_capacity(snapshots.len());
         for snapshot in snapshots {
             let (agent, scope) = snapshot.organization_agent_scope(organization)?;
-            if !query.matches(agent)
+            if !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status)
                 || previous
                     .as_deref()
                     .is_some_and(|id| id >= agent.id.as_str())

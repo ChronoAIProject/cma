@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -54,3 +54,3 @@
+         RuntimeHold::Ledger => class@ == "agent_runtime_ledger_hold"@,
+-        RuntimeHold::Other => class@ != "agent_runtime_startup_hold"@ && class@ != "agent_runtime_ledger_hold"@,
++        RuntimeHold::Other => class@ != "agent_runtime_startup_hold"@,
+     }

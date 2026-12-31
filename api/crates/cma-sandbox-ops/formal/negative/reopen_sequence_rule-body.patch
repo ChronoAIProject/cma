@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_publication.rs
++++ b/src/worker/lifecycle/reopen_publication.rs
+@@ -114,1 +114,1 @@
+-    previous.checked_add(logs)
++    Some(previous.saturating_add(logs))

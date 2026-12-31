@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn check_association_index(state: BindingSafety) -> Result<(), &'static str> {
+-    unique_index(state.associations)
++    unique_index(state.preparations)
+ }

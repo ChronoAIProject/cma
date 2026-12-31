@@ -3,6 +3,10 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::RenewableSandboxReceiver;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
+use cma_sandbox_ops::workspace_worker::receiver_rules::{
+    workspace_receiver_handle_matches, workspace_receiver_lease_live,
+    workspace_receiver_parent_allowed,
+};
 
 /// Multi-replica custody of the Sandbox receiver used by Workspace mutations.
 pub(super) struct WorkspaceSandboxReceiver {
@@ -116,10 +120,7 @@ async fn confirm_sandbox_owner(
     // An Active Sandbox has an independent receiver grant; a profile Workspace
     // of a Provisioning Sandbox uses its Create operation's receiver. No other
     // parent is bootstrapped for Workspace mutations.
-    if !matches!(
-        parent.status,
-        SandboxStatus::Active | SandboxStatus::Provisioning
-    ) {
+    if !workspace_receiver_parent_allowed(parent.status.as_str()) {
         tracing::warn!(sandbox_id = %parent.id, status = ?parent.status, reason = "parent_status_not_bootstrapped", "Workspace Sandbox receiver custody unconfirmed");
         return None;
     }
@@ -150,8 +151,10 @@ async fn confirm_sandbox_owner(
             return None;
         }
     };
-    if confirmed.receiver.handle == *runtime
-        && tokio::time::Instant::now() < confirmed.receiver.valid_until
+    if workspace_receiver_handle_matches(runtime.as_str(), confirmed.receiver.handle.as_str())
+        && workspace_receiver_lease_live(
+            tokio::time::Instant::now().cmp(&confirmed.receiver.valid_until),
+        )
     {
         Some(confirmed)
     } else {

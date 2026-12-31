@@ -17,16 +17,6 @@ pub trait SandboxAdapter: Send + Sync {
         ))
     }
 
-    /// Reserve the two authenticated transport streams for an admitted Revive.
-    /// Backends without an Exec transport use their ordinary receiver path.
-    async fn prepare_revive_receiver(
-        &self,
-        _handle: &RuntimeHandle,
-        _receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
-        Ok(None)
-    }
-
     async fn challenge_sandbox_owner(
         &self,
         _handle: &RuntimeHandle,
@@ -474,7 +464,6 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel>;
@@ -486,20 +475,12 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         _recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
-        self.reconnect_agent(
-            handle,
-            authority_fence,
-            request,
-            retained_permission,
-            conversation_id,
-            updates,
-        )
-        .await
+        self.reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .await
     }
 
     /// Reattach only to replay one already admitted idle context operation.
@@ -510,21 +491,13 @@ pub trait SandboxAdapter: Send + Sync {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
         require_admitted_context(operation_sequence)?;
-        self.reconnect_agent(
-            handle,
-            authority_fence,
-            request,
-            retained_permission,
-            conversation_id,
-            updates,
-        )
-        .await
+        self.reconnect_agent(handle, authority_fence, request, conversation_id, updates)
+            .await
     }
 
     /// Export the agent-sandbox-owned session JSONL for one admitted Agent.

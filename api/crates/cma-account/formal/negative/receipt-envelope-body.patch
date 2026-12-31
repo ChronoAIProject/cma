@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -214,3 +214,3 @@
+         request_keys: keys,
+-        expiry,
++        expiry: None,
+     }

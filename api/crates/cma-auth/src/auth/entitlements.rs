@@ -18,7 +18,7 @@ pub fn reported(
         .collect::<Vec<_>>();
     if includes_delete_own_account(
         &caller.subject,
-        authority.map(|owner| owner.subject()),
+        authority.map(OwnerSessionAuthority::subject),
         enabled,
     ) {
         capabilities.push("delete_own_account");

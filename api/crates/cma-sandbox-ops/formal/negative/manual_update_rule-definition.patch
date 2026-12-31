@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -44,3 +44,3 @@
+         ManualUpdate::Schedule { target, followup: is_followup } => available && (
+-            (pending && is_followup && target@ == followup.unwrap()@)
++            (pending && target@ == followup.unwrap()@)
+             || (!pending && !is_followup && manual && target@ == queued.unwrap().target@)),

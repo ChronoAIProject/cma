@@ -1,4 +1,4 @@
-use super::binary_support::{EphemeralGateway, MountedSecrets};
+use super::binary_support::{free_address, spawn_ready, MountedSecrets};
 use super::*;
 
 #[tokio::test]
@@ -22,10 +22,11 @@ async fn organization_channel_crud_and_source_checks_require_current_owner_admin
     let (alice, _) = nyxid.oauth.issue_tokens("alice");
     let (bob, _) = nyxid.oauth.issue_tokens("bob");
     let files = MountedSecrets::new();
-    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+    let address = free_address();
+    let base = format!("http://{address}");
+    let mut command = files.command(&address, &cma, &nyxid, &provider);
     database.configure_gateway(&mut command);
-    let gateway = EphemeralGateway::start(command, &files.dir.join("organization.log")).await;
-    let base = gateway.base.clone();
+    let mut child = spawn_ready(command, &address, &files.dir.join("organization.log")).await;
     let client = Client::new();
     let mut body = create_body();
     let target = json!({"type":"existing_agent","agent_id":"agt_organization"});
@@ -279,7 +280,7 @@ async fn organization_channel_crud_and_source_checks_require_current_owner_admin
             .status(),
         404
     );
-    gateway.shutdown().await;
+    child.kill().await.unwrap();
     provider.close().await;
     cma.close().await;
     nyxid.close().await;

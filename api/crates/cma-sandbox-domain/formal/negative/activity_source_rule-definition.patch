@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    result == (processes == 1 && !replica && uncertainty <= 1_000
++    result ==> (processes == 1 && !replica && uncertainty <= 1_000
+         && (coverage is MonotonicWritersV1 || coverage is MemoryFixtureV1))

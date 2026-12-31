@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -61,4 +61,2 @@
+         && services[matched].0@ == service@
+-        && forall|i: int| 0 <= i < services.len() && i != matched
+-            ==> #[trigger] services[i].0@ != service@
+ }

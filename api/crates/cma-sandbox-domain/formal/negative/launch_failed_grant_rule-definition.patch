@@ -1,0 +1,6 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -83,3 +83,2 @@
+         &&& failure is Some
+-        &&& failure->Some_0.class@ == "service_not_granted"@
+         &&& 0 < vstd::utf8::encode_utf8(failure->Some_0.detail@).len() <= MAX_FAILURE_DETAIL_BYTES

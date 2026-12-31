@@ -1,0 +1,7 @@
+--- a/src/home_volume.rs
++++ b/src/home_volume.rs
+@@ -32,3 +32,3 @@
+     pub fn as_str(&self) -> &str {
+-        &self.0
++        ""
+     }

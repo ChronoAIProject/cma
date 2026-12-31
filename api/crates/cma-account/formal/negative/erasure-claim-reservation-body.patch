@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -289,3 +289,3 @@
+         revision: revision.checked_add(1)?,
+-        sequence: sequence.checked_add(1)?,
++        sequence: sequence.checked_add(0)?,
+     })

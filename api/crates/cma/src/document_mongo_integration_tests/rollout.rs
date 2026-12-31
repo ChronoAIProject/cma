@@ -55,7 +55,9 @@ async fn expanded_writes_reopen_through_flag_off_rollback_reader() {
         "cma_documents_rollout_{}",
         uuid::Uuid::new_v4().simple()
     ));
-    let store = Arc::new(crate::document_artifacts::document_store(database.clone()));
+    let store = Arc::new(crate::composition::document_persistence::document_store(
+        database.clone(),
+    ));
     store.ensure_indexes().await.unwrap();
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let writer = DocumentService::with_revocation_reserve(store.clone(), blobs.clone(), true)
@@ -159,7 +161,9 @@ async fn expanded_writes_reopen_through_flag_off_rollback_reader() {
             // This default-off image is the designated one-image rollback floor.
             // Reopening the real store exercises BSON decode and validation;
             // memory-only fixture reads would not prove reader compatibility.
-            let reopened = Arc::new(crate::document_artifacts::document_store(database.clone()));
+            let reopened = Arc::new(crate::composition::document_persistence::document_store(
+                database.clone(),
+            ));
             let rollback = DocumentService::new(reopened.clone(), blobs.clone());
             for allowed in [&owner, &remaining] {
                 assert_eq!(

@@ -1,20 +1,3 @@
-#[path = "boundary/upstream_policy.rs"]
-mod upstream_policy;
-#[path = "boundary/filesystem_rules.rs"]
-mod filesystem_rules;
-#[path = "boundary/observed_owner.rs"]
-mod observed_owner;
-
-#[path = "boundary/checkpoint_layout.rs"]
-mod checkpoint_layout;
-#[path = "boundary/checkpoint_selection.rs"]
-mod checkpoint_selection;
-#[path = "boundary/mutation_subject.rs"]
-mod mutation_subject;
-#[path = "boundary/workspace_name.rs"]
-mod workspace_name;
-#[path = "boundary/serving_recovery.rs"]
-mod serving_recovery;
 use cma_runtime::decisions::{
     admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
     restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,
@@ -1524,375 +1507,490 @@ fn setup_receipts_contract() {
 }
 
 #[test]
-fn home_binding_plan_contract() {
-    use cma_runtime::home_binding::{
-        plan_home_binding, HomeBindingObservation as Observation, HomeBindingStep as Step,
-    };
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Configuration { bound: false }),
-        Step::Unbound
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Configuration { bound: true }),
-        Step::ReadBinding
-    );
-    assert_eq!(
-        plan_home_binding(Observation::Binding(Some(17)),),
-        Step::Reuse(17)
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Binding(None)),
-        Step::InspectInstallation
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Installation { present: true }),
-        Step::Refuse
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Installation { present: false }),
-        Step::InspectDirectory
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Directory {
-            uninitialized: true
-        }),
-        Step::Create
-    );
-    assert_eq!(
-        plan_home_binding::<()>(Observation::Directory {
-            uninitialized: false
-        }),
-        Step::Refuse
-    );
+fn staging_key_contract() {
+    use cma_runtime::discard::staging_key;
+    let key: (&[u8], &[u8]) = (b"id", &[b'a'; 64]);
+    assert!(staging_key(key, key));
+    assert!(!staging_key(key, (b"ix", key.1)));
+    assert!(!staging_key(key, (key.0, &[b'b'; 64])));
 }
 
 #[test]
-fn initial_binding_identity_contract() {
-    use cma_runtime::home_binding::initial_binding_matches;
-    let expected = (2, "sandbox-a", "home-a", 1);
-    assert!(initial_binding_matches(Some((expected, false)), expected));
-    assert!(!initial_binding_matches(None, expected));
-    assert!(!initial_binding_matches(Some((expected, true)), expected));
-    for wrong in [
-        (1, "sandbox-a", "home-a", 1),
-        (2, "sandbox-b", "home-a", 1),
-        (2, "sandbox-a", "home-b", 1),
-        (2, "sandbox-a", "home-a", 2),
+fn legacy_isolation_contract() {
+    use cma_runtime::discard::{legacy_isolation, DiscardState::*};
+    let key: (&[u8], &[u8]) = (b"id", b"hash");
+    let state = Isolated((7, 9));
+    let check =
+        |s, size, expected, proof| legacy_isolation(s, (7, 9), size, key, key, expected, proof);
+    assert!(check(state, 32, key, None));
+    assert!(check(state, 32, key, Some((b"path", b"path"))));
+    assert!(!check(state, 32, key, Some((b"path", b"past"))));
+    assert!(!check(state, 31, key, None));
+    assert!(!check(state, 32, (b"id", b"else"), None));
+    for other in [
+        Unmarked,
+        Legacy,
+        Pending((7, 9)),
+        Absent,
+        Isolated((8, 9)),
+        Isolated((7, 8)),
     ] {
-        assert!(!initial_binding_matches(Some((wrong, false)), expected));
+        assert!(!check(other, 32, key, None));
     }
 }
 
 #[test]
-fn workspace_receipt_path_contract() {
-    use cma_runtime::workspace_receipt_path::workspace_receipt_path;
+fn discard_join_contract() {
+    use cma_runtime::discard::{discard_join, DiscardState::*, JoinDecision::*, StageObservation};
+    let stage = StageObservation {
+        identity: (7, 9),
+        cloned: true,
+        setup_running: false,
+    };
+    let check =
+        |state, observed, present| discard_join(state, observed, present, false, false, false);
+    assert_eq!(check(Unmarked, None, false), RequireJoin);
+    assert_eq!(check(Unmarked, Some(stage), true), VerifyCheckout((7, 9)));
+    assert_eq!(
+        check(
+            Unmarked,
+            Some(StageObservation {
+                setup_running: true,
+                ..stage
+            }),
+            true
+        ),
+        RequireJoin
+    );
+    assert_eq!(
+        check(
+            Unmarked,
+            Some(StageObservation {
+                cloned: false,
+                ..stage
+            }),
+            true
+        ),
+        RequireJoin
+    );
+    assert_eq!(
+        discard_join(Unmarked, Some(stage), true, true, true, true),
+        RequireJoin
+    );
+    assert_eq!(
+        discard_join(Unmarked, None, false, false, true, false),
+        NoWriter
+    );
+    assert_eq!(
+        discard_join(Unmarked, None, false, false, false, true),
+        NoWriter
+    );
+    assert_eq!(check(Legacy, None, false), RequireJoin);
+    assert_eq!(check(Legacy, Some(stage), true), RequireJoin);
+    assert_eq!(check(Legacy, Some(stage), false), VerifyLegacyTrash((7, 9)));
+    assert_eq!(
+        check(Pending((8, 9)), Some(stage), true),
+        VerifyCheckout((8, 9))
+    );
+    for state in [Isolated((7, 9)), Absent] {
+        assert_eq!(check(state, None, true), RequireJoin);
+        assert_eq!(check(state, None, false), NoWriter);
+    }
+}
 
-    let home: &[&[u8]] = &[b"/", b"home", b"cma"];
-    assert!(workspace_receipt_path(
-        home,
-        b"project",
-        &[b"/", b"home", b"cma", b"project"]
-    ));
-    for wrong in [
-        &[b"/".as_slice(), b"home", b"cma", b"other"][..],
-        &[b"/".as_slice(), b"home", b"else", b"project"][..],
-        &[b"home".as_slice(), b"cma", b"project"][..],
-        &[b"/".as_slice(), b"home", b"cma", b"project", b"nested"][..],
+#[test]
+fn discard_plan_contract() {
+    use cma_runtime::discard::{discard_plan, DiscardPlan::*, DiscardState::*};
+    let id = (1, 2);
+    assert_eq!(discard_plan(Unmarked, false, None), MarkAbsent);
+    assert_eq!(discard_plan(Unmarked, false, Some(id)), MissingEvidence);
+    assert_eq!(discard_plan(Unmarked, true, None), Start);
+    assert_eq!(discard_plan(Legacy, true, Some(id)), Start);
+    assert_eq!(discard_plan(Legacy, false, Some(id)), VerifyLegacy(id));
+    assert_eq!(discard_plan(Absent, false, None), Complete);
+    assert_eq!(discard_plan(Isolated(id), false, None), Release(id));
+    for present in [false, true] {
+        assert_eq!(discard_plan(Legacy, present, None), MissingIdentity);
+        assert_eq!(discard_plan(Pending(id), present, None), Resume(id));
+    }
+    for marker in [Isolated(id), Absent] {
+        assert_eq!(discard_plan(marker, true, Some(id)), Reappeared);
+    }
+}
+
+#[test]
+fn discard_preflight_contract() {
+    use cma_runtime::discard::{discard_preflight, DiscardState::*, Preparation::*};
+    let id = (4, 5);
+    let check =
+        |state, checkpoint, started| discard_preflight(state, checkpoint, started, true, false);
+    assert_eq!(check(Unmarked, None, None), ReadSetupMarker);
+    assert_eq!(check(Unmarked, None, Some(false)), ClearUnrecorded);
+    assert_eq!(check(Unmarked, None, Some(true)), Verify(None));
+    assert_eq!(
+        discard_preflight(Unmarked, None, Some(false), false, false),
+        Verify(None)
+    );
+    assert_eq!(
+        discard_preflight(Unmarked, None, Some(false), false, true),
+        ClearUnrecorded
+    );
+    for state in [Isolated(id), Pending(id)] {
+        assert_eq!(check(state, Some((4, 6)), None), IdentityConflict);
+        assert_eq!(check(state, Some((3, 5)), None), IdentityConflict);
+        assert_eq!(check(state, None, None), Verify(Some(id)));
+    }
+    for state in [Legacy, Absent, Unmarked] {
+        assert_eq!(check(state, Some(id), None), Verify(Some(id)));
+    }
+}
+
+#[test]
+fn discard_absence_contract() {
+    use cma_runtime::discard::{discard_absence, Absence::*, DiscardState::*};
+    assert_eq!(discard_absence(Absent, true, false, None), Conflict);
+    assert_eq!(
+        discard_absence(Unmarked, true, false, None),
+        ReadSetupMarker
+    );
+    for state in [Absent, Unmarked] {
+        assert_eq!(discard_absence(state, false, false, None), ReadSetupMarker);
+        assert_eq!(discard_absence(state, false, false, Some(true)), Conflict);
+        assert_eq!(
+            discard_absence(state, false, false, Some(false)),
+            Consistent
+        );
+        assert_eq!(discard_absence(state, true, true, Some(true)), Consistent);
+    }
+    for state in [Legacy, Pending((1, 2)), Isolated((1, 2))] {
+        assert_eq!(discard_absence(state, true, false, Some(true)), Consistent);
+    }
+}
+
+#[test]
+fn writer_file_contract() {
+    use cma_runtime::discard::{writer_file, WriterFile::*};
+    assert!(writer_file(Lock, true, 0));
+    assert!(!writer_file(Lock, true, 1));
+    assert!(!writer_file(Lock, false, 0));
+    assert!(writer_file(Record, true, 4096));
+    assert!(!writer_file(Record, true, 4097));
+    assert!(!writer_file(Record, false, 1));
+}
+
+#[test]
+fn writer_claim_contract() {
+    use cma_runtime::discard::{writer_claim, RemovalWriter};
+    let last = RemovalWriter {
+        sandbox: b"seat",
+        home: b"home",
+        generation: 9,
+        boot: b"a",
+    };
+    let check = |next| writer_claim(Some(last), next);
+    assert!(writer_claim(None, last));
+    assert!(check(RemovalWriter { boot: b"b", ..last }));
+    assert!(check(RemovalWriter {
+        generation: u64::MAX,
+        ..last
+    }));
+    assert!(!check(RemovalWriter {
+        generation: 8,
+        ..last
+    }));
+    assert!(!check(RemovalWriter {
+        sandbox: b"seAt",
+        ..last
+    }));
+    assert!(!check(RemovalWriter {
+        home: b"Home",
+        ..last
+    }));
+}
+
+#[test]
+fn writer_guard_contract() {
+    use cma_runtime::discard::{writer_guard, RemovalWriter};
+    let key = RemovalWriter {
+        sandbox: b"s",
+        home: b"h",
+        generation: 7,
+        boot: b"one",
+    };
+    assert!(writer_guard(Some(key), key));
+    assert!(!writer_guard(None, key));
+    for changed in [
+        RemovalWriter {
+            sandbox: b"x",
+            ..key
+        },
+        RemovalWriter { home: b"x", ..key },
+        RemovalWriter {
+            boot: b"two",
+            ..key
+        },
+        RemovalWriter {
+            generation: 6,
+            ..key
+        },
+        RemovalWriter {
+            generation: 8,
+            ..key
+        },
     ] {
-        assert!(!workspace_receipt_path(home, b"project", wrong));
+        assert!(!writer_guard(Some(key), changed));
     }
 }
 
 #[test]
-fn workspace_receipt_source_contract() {
-    use cma_runtime::admission::SourceCommit;
-    use cma_runtime::workspace_receipt_path::{
-        workspace_receipt_source, WorkspaceReceiptSource::*,
-    };
-    let public = workspace_receipt_source(PublicRepositorySnapshot(b"requested"));
-    assert!(matches!(public, SourceCommit::Public(commit) if commit == b"requested"));
-    assert!(matches!(
-        workspace_receipt_source(RepositorySnapshot),
-        SourceCommit::Snapshot
-    ));
-    assert!(matches!(
-        workspace_receipt_source(Init),
-        SourceCommit::Absent
-    ));
-    assert!(matches!(
-        workspace_receipt_source(Clone),
-        SourceCommit::Absent
-    ));
-}
-
-#[test]
-fn platform_route_path_contract() {
-    use cma_runtime::upstream_route::{platform_path, PlatformPath};
-    assert!(matches!(
-        platform_path("/api/v1/proxy/s/inventory/items/v3", Some("page=2")),
-        PlatformPath::Selected {
-            named: true,
-            selector: b"inventory",
-            suffix: b"items/v3",
-            query: Some("page=2")
-        }
-    ));
-    assert!(matches!(
-        platform_path("/proxy/catalog", None),
-        PlatformPath::Selected {
-            named: false,
-            selector: b"catalog",
-            suffix: b"",
-            query: None
-        }
-    ));
-    assert!(matches!(
-        platform_path("/models", None),
-        PlatformPath::Ordinary
-    ));
-    assert!(matches!(
-        platform_path("/%6dodels", None),
-        PlatformPath::Unproved
-    ));
-    assert!(matches!(
-        platform_path("/proxy/g/../hidden", None),
-        PlatformPath::Ordinary
-    ));
-}
-
-#[test]
-fn platform_route_selection_contract() {
-    use cma_runtime::upstream_route::{select_platform_service, PlatformService};
-
-    let github = ("gh-catalog", "gh-service");
-    let row = PlatformService {
-        slug: "inventory",
-        service_id: "inventory-service",
-        catalog: None,
-    };
-    let picked = select_platform_service(b"inventory", true, github, &[row]).unwrap();
+fn slot_binding_contract() {
+    use cma_runtime::discard::slot_binding;
     assert_eq!(
-        (picked.path_prefix, picked.identity, picked.service_id),
-        (
-            b"/api/v1/proxy/s/".as_slice(),
-            "inventory",
-            "inventory-service"
-        )
+        slot_binding((b"id", b"project"), (b"id", b"project")),
+        Some(true)
     );
-    assert!(select_platform_service(b"inventory", true, github, &[row, row]).is_none());
-    let with_catalog = PlatformService {
-        catalog: Some("inventory-catalog"),
-        ..row
-    };
-    let picked =
-        select_platform_service(b"inventory-service", false, github, &[with_catalog]).unwrap();
+    assert_eq!(slot_binding((b"id", b"project"), (b"id", b"Project")), None);
     assert_eq!(
-        (picked.path_prefix, picked.identity, picked.service_id),
-        (
-            b"/api/v1/proxy/".as_slice(),
-            "inventory-catalog",
-            "inventory-service"
-        )
-    );
-    let picked = select_platform_service(b"api-github", true, github, &[]).unwrap();
-    assert_eq!((picked.identity, picked.service_id), github);
-}
-
-#[test]
-fn managed_query_pair_contract() {
-    use cma_runtime::upstream_route::managed_query_pair;
-    assert_eq!(
-        managed_query_pair(&[], "bound-service"),
-        Some(("_nyxid_via", "bound-service"))
+        slot_binding((b"ix", b"project"), (b"id", b"project")),
+        Some(false)
     );
     assert_eq!(
-        managed_query_pair(&[b"q", b"_nyxid_via"], "bound-service"),
-        None
-    );
-    assert_eq!(
-        managed_query_pair(&[b"_nyxid_via", b"q"], "bound-service"),
-        None
-    );
-    assert_eq!(
-        managed_query_pair(&[b"_nyxid_via_more"], "bound-service"),
-        Some(("_nyxid_via", "bound-service"))
+        slot_binding((b"ix", b"other"), (b"id", b"project")),
+        Some(false)
     );
 }
 
 #[test]
-fn platform_endpoint_contract() {
-    use cma_runtime::upstream_route::{platform_endpoint, PlatformSelection};
-    let selected = PlatformSelection {
-        path_prefix: b"/api/v1/proxy/s/",
-        identity: "inventory",
-        service_id: "inventory-service",
-    };
-    let (base, endpoint) = platform_endpoint(b"/services", &selected, b"items/7", Some(b"q=a%20b"));
-    assert_eq!(base, b"/services/api/v1/proxy/s/inventory");
-    assert_eq!(endpoint, b"/items/7?q=a%20b");
-    assert_eq!(platform_endpoint(b"", &selected, b"", None).1, b"/");
+fn removal_scope_contract() {
+    use cma_runtime::discard::{removal_scope, RemovalScope::*};
+    assert_eq!(removal_scope(true, false), None);
+    assert_eq!(removal_scope(true, true), Some(ReplayPredecessor));
+    assert_eq!(removal_scope(false, false), Some(CheckLiveName));
+    assert_eq!(removal_scope(false, true), Some(CheckLiveName));
 }
 
-
 #[test]
-fn stored_fence_defaults_only_for_a_missing_row() {
-    use cma_runtime::enforcement::read_stored_fence;
-
-    assert_eq!(read_stored_fence(None), Some(0));
-    for malformed in [b"".as_slice(), &[1], &[0; 8], &[1; 9]] {
-        assert_eq!(read_stored_fence(Some(malformed)), None);
+fn visible_child_contract() {
+    use cma_runtime::discard::{visible_child, RemovalScope::*};
+    for scope in [CheckLiveName, ReplayPredecessor] {
+        assert!(visible_child(Some(true), true, true, scope));
+        assert!(!visible_child(Some(true), true, false, scope));
+        assert!(!visible_child(Some(true), false, true, scope));
+        assert!(!visible_child(None, true, false, scope));
+        assert!(visible_child(None, false, false, scope));
+        assert!(!visible_child(Some(false), false, true, scope));
     }
-    assert_eq!(read_stored_fence(Some(&7u64.to_be_bytes())), Some(7));
-}
-
-#[path = "boundary/ledger_admission.rs"]
-mod ledger_admission;
-
-#[test]
-fn retained_slot_plan_contract() {
-    use cma_runtime::retained_exclusions::retained_slot_plan;
-
-    assert_eq!(
-        retained_slot_plan(&[b"z", b"a", b"z"]),
-        Some(vec![
-            (
-                b".codex/tmp/arg0".as_slice(),
-                b"".as_slice(),
-                b"".as_slice()
-            ),
-            (
-                b".cma/agents/".as_slice(),
-                b"z".as_slice(),
-                b"/home/tmp/arg0".as_slice()
-            ),
-            (
-                b".cma/agents/".as_slice(),
-                b"a".as_slice(),
-                b"/home/tmp/arg0".as_slice()
-            ),
-            (
-                b".cma/agents/".as_slice(),
-                b"z".as_slice(),
-                b"/home/tmp/arg0".as_slice()
-            ),
-        ]),
-    );
-    assert!(retained_slot_plan(&[b"z", b"."]).is_none());
-    assert!(retained_slot_plan(&[b""]).is_none());
+    assert!(!visible_child(Some(false), true, false, CheckLiveName));
+    assert!(visible_child(Some(false), true, false, ReplayPredecessor));
 }
 
 #[test]
-fn retained_expansion_plan_contract() {
-    use cma_runtime::retained_exclusions::retained_expansion_plan;
-
-    let base = b".codex/tmp/arg0".as_slice();
-    let agent = b".cma/agents/slot/home/tmp/arg0".as_slice();
-    let unrelated = b"project/tmp/arg0".as_slice();
-    let none = b"".as_slice();
-    assert_eq!(
-        retained_expansion_plan(&[base, agent, unrelated]),
-        vec![
-            (base, none, none),
-            (base, b"-linux".as_slice(), none),
-            (agent, none, none),
-            (agent, b"-linux".as_slice(), none),
-            (unrelated, none, none),
-        ],
-    );
+fn inventory_complete_contract() {
+    use cma_runtime::discard::{inventory_complete, InventoryRow};
+    let own = InventoryRow {
+        binding: Some(true),
+        requested: true,
+        absent: false,
+    };
+    let missing = InventoryRow {
+        binding: None,
+        requested: true,
+        absent: false,
+    };
+    let foreign = InventoryRow {
+        binding: Some(false),
+        requested: false,
+        absent: false,
+    };
+    assert!(inventory_complete(&[]));
+    assert!(inventory_complete(&[
+        own,
+        foreign,
+        InventoryRow {
+            absent: true,
+            ..missing
+        }
+    ]));
+    assert!(!inventory_complete(&[own, foreign, missing]));
+    assert!(!inventory_complete(&[
+        foreign,
+        InventoryRow {
+            requested: false,
+            ..own
+        }
+    ]));
+    assert!(!inventory_complete(&[InventoryRow {
+        requested: true,
+        absent: true,
+        ..foreign
+    }]));
 }
 
 #[test]
-fn archive_exclusion_bytes_contract() {
-    use cma_runtime::retained_exclusions::archive_exclusion_bytes;
-    assert_eq!(
-        archive_exclusion_bytes((b".cma/agents/", b"agent", b"/home/tmp/arg0")),
-        b".cma/agents/agent/home/tmp/arg0",
-    );
-    assert_eq!(
-        archive_exclusion_bytes((b".codex/tmp/arg0", b"-linux", b"")),
-        b".codex/tmp/arg0-linux"
-    );
+fn removal_inventory_contract() {
+    use cma_runtime::discard::removal_inventory;
+    let pair: (&[u8], &[u8]) = (b"one", b"one");
+    assert!(removal_inventory(0, 0, &[]));
+    assert!(removal_inventory(1, 1, &[pair]));
+    assert!(!removal_inventory(1, 2, &[pair]));
+    assert!(!removal_inventory(2, 1, &[pair]));
+    assert!(!removal_inventory(2, 2, &[pair]));
+    assert!(!removal_inventory(2, 2, &[pair, (b"two", b"tWo")]));
 }
 
 #[test]
-fn archive_exclusion_sequence_contract() {
-    use cma_runtime::retained_exclusions::archive_exclusion_sequence;
-
-    let entries = [
-        (b"z".as_slice(), b"/".as_slice(), b"1".as_slice()),
-        (b"a", b"", b""),
-    ];
-    assert_eq!(
-        archive_exclusion_sequence(&entries),
-        [b"z/1".to_vec(), b"a".to_vec()],
-    );
-    assert!(archive_exclusion_sequence(&[]).is_empty());
+fn stop_evidence_contract() {
+    use cma_runtime::discard::stop_evidence;
+    let key: (&[u8], &[u8]) = (b"op", b"a");
+    assert!(stop_evidence(key, true, None));
+    assert!(!stop_evidence(key, false, None));
+    let call = |op, slot, live| stop_evidence(key, true, Some((op, slot, live)));
+    assert!(call(key.0, key.1, 0));
+    assert!(!call(key.0, key.1, 1));
+    assert!(!call(b"ox", key.1, 0));
+    assert!(!call(key.0, b"b", 0));
+    assert!(!stop_evidence(key, false, Some((key.0, key.1, 0))));
 }
 
 #[test]
-fn archive_path_order_contract() {
-    use cma_runtime::retained_exclusions::archive_path_precedes;
-
-    assert!(archive_path_precedes(b"agent", b"agent-linux"));
-    assert!(archive_path_precedes(b"agent-a", b"agent-z"));
-    assert!(!archive_path_precedes(b"agent", b"agent"));
-    assert!(!archive_path_precedes(b"agent-z", b"agent-a"));
-    assert!(!archive_path_precedes(b"agent-linux", b"agent"));
+fn children_joined_contract() {
+    use cma_runtime::discard::children_joined;
+    assert!(children_joined(0));
+    assert!(!children_joined(1));
+    assert!(!children_joined(usize::MAX));
 }
 
 #[test]
-fn archive_output_contract() {
-    use cma_runtime::retained_exclusions::checked_archive_output;
-
-    let input = [b"z".to_vec(), b"aa".to_vec(), b"a".to_vec(), b"a".to_vec()];
-    let output = vec![b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()];
-    assert_eq!(
-        checked_archive_output(&input, output.clone(), &[2, 1, 0, 0]),
-        Some(output.clone()),
-    );
-    assert_eq!(
-        checked_archive_output(&[], Vec::new(), &[]),
-        Some(Vec::new())
-    );
-    assert_eq!(
-        checked_archive_output(&input, output.clone(), &[2, 1, 0]),
-        None
-    );
-    assert_eq!(
-        checked_archive_output(&input, output.clone(), &[2, 1, 0, 1]),
-        None
-    );
-    assert_eq!(
-        checked_archive_output(&input, output[1..].to_vec(), &[1, 0, 2, 2]),
-        None
-    );
-    assert_eq!(
-        checked_archive_output(
-            &input,
-            vec![b"a".to_vec(), b"aa".to_vec(), b"x".to_vec(), b"z".to_vec()],
-            &[3, 1, 0, 0],
-        ),
-        None,
-    );
-    assert_eq!(
-        checked_archive_output(
-            &input,
-            vec![b"a".to_vec(), b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()],
-            &[3, 2, 0, 1],
-        ),
-        None,
-    );
-    assert_eq!(
-        checked_archive_output(
-            &input,
-            vec![b"z".to_vec(), b"a".to_vec(), b"aa".to_vec()],
-            &[0, 2, 1, 1],
-        ),
-        None,
-    );
+fn trash_identity_contract() {
+    use cma_runtime::discard::trash_identity;
+    let id = (5, 11);
+    assert!(trash_identity(id, true, id));
+    assert!(!trash_identity(id, false, id));
+    assert!(!trash_identity(id, true, (5, 12)));
+    assert!(!trash_identity(id, true, (6, 11)));
 }
 
-#[path = "boundary/journal_operation.rs"]
-mod journal_operation;
-#[path = "boundary/journal_receipt.rs"]
-mod journal_receipt;
+#[test]
+fn session_root_contract() {
+    use cma_runtime::discard::session_root;
+    assert!(session_root(4, 7, 7, 4, 4, 'T'));
+    assert!(!session_root(4, 7, 8, 4, 4, 'S'));
+    assert!(!session_root(4, 7, 7, 4, 3, 'S'));
+    assert!(!session_root(4, 7, 7, 3, 4, 'S'));
+    for state in ['X', 'Z'] {
+        assert!(!session_root(4, 7, 7, 4, 4, state));
+    }
+}
+
+#[test]
+fn session_member_contract() {
+    use cma_runtime::discard::session_member;
+    assert!(!session_member(7, None));
+    assert!(!session_member(7, Some(8)));
+    assert!(session_member(7, Some(7)));
+    assert!(session_member(u64::MAX, Some(7)));
+}
+
+#[test]
+fn writer_descendant_contract() {
+    use cma_runtime::discard::writer_descendant;
+    assert!(!writer_descendant(1, 5, Some(4), None));
+    assert!(writer_descendant(2, 5, Some(5), None));
+    assert!(!writer_descendant(3, 5, Some(6), Some(7)));
+    assert!(writer_descendant(9, 5, Some(6), Some(5)));
+}
+
+#[test]
+fn setup_exempt_contract() {
+    use cma_runtime::discard::setup_exempt;
+    let current = (42, 101);
+    for state in ['S', 'R', 'T', 't'] {
+        assert!(!setup_exempt(state, current, None, None, None));
+        assert!(!setup_exempt(
+            state,
+            current,
+            Some(41),
+            Some(43),
+            Some((42, 100))
+        ));
+        assert!(!setup_exempt(state, current, None, None, Some((43, 101))));
+        assert!(setup_exempt(state, current, Some(42), None, None));
+        assert!(setup_exempt(state, current, None, Some(42), None));
+        assert!(setup_exempt(state, current, None, None, Some(current)));
+    }
+    for state in ['Z', 'X'] {
+        assert!(setup_exempt(state, current, None, None, None));
+    }
+}
+
+#[test]
+fn checkout_site_contract() {
+    use cma_runtime::discard::checkout_site;
+    assert_eq!(checkout_site(0, b"old", b"new"), Some(false));
+    for index in [1, 2, usize::MAX] {
+        assert_eq!(checkout_site(index, b"old", b"new"), None);
+    }
+    for index in [0, 1, 2] {
+        assert_eq!(checkout_site(index, b"id", b"id"), Some(true));
+    }
+}
+
+#[test]
+fn isolation_source_contract() {
+    use cma_runtime::discard::isolation_source;
+    let permit = |historical, parts: Option<&[&[u8]]>| {
+        isolation_source(historical, parts, b"notes", b"original")
+    };
+    assert!(permit(false, None));
+    assert!(!permit(true, None));
+    for historical in [true, false] {
+        assert!(permit(historical, Some(&[b"notes"])));
+        assert!(!permit(historical, Some(&[])));
+        assert!(!permit(historical, Some(&[b"original"])));
+        for stage in [b"preparing".as_slice(), b"removing"] {
+            assert_eq!(
+                permit(historical, Some(&[b".cma", stage, b"original"])),
+                historical
+            );
+            assert!(!permit(historical, Some(&[b".cma", stage, b"notes"])));
+            assert!(!permit(
+                historical,
+                Some(&[b".cma", stage, b"original", b"extra"])
+            ));
+            assert!(!permit(historical, Some(&[b"other", stage, b"original"])));
+        }
+        assert!(!permit(historical, Some(&[b".cma", b"other", b"original"])));
+    }
+}
+
+#[test]
+fn isolation_key_contract() {
+    use cma_runtime::discard::isolation_key;
+    let row: (&[u8], &[u8], &[u8]) = (b"op", b"a", b"name");
+    assert!(isolation_key(row, row));
+    assert!(!isolation_key(row, (b"op2", b"a", b"name")));
+    assert!(!isolation_key(row, (b"op", b"b", b"name")));
+    assert!(!isolation_key(row, (b"op", b"a", b"NAME")));
+}
+
+#[test]
+fn marker_shape_contract() {
+    use cma_runtime::discard::marker_shape;
+    assert!(!marker_shape(false, 0));
+    assert!(marker_shape(true, 0));
+    assert!(marker_shape(true, 64));
+    assert!(!marker_shape(true, 65));
+    assert!(!marker_shape(true, u64::MAX));
+}
+
+#[test]
+fn trash_digest_contract() {
+    use cma_runtime::discard::trash_digest;
+    let digest = [b'a'; 64];
+    let mut foreign = digest;
+    foreign[63] = b'b';
+    assert!(trash_digest(&digest, &digest));
+    assert!(!trash_digest(&digest, &foreign));
+    assert!(!trash_digest(&digest[..63], &digest[..63]));
+    assert!(!trash_digest(&[b'a'; 65], &[b'a'; 65]));
+}

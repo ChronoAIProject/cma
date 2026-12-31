@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/capture_status_spec.rs
++++ b/src/store/runtime_activity/capture_status_spec.rs
+@@ -16,3 +16,3 @@
+         && turn is None;
+-    !result <==> common && (historical || idle)
++    !result ==> common && (historical || idle)
+ }

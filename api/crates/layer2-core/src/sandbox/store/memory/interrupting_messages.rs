@@ -59,10 +59,12 @@ pub(super) fn inspect(
         _ => return Err(CommandLedgerError::IdempotencyConflict),
     };
     let agent = state
+        .domain
         .agents
         .get(&request.control.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;

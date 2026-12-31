@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -64,9 +64,9 @@
+     offering_kind: &str,
+     canonical_kind: &str,
+     same_origin: bool,
+ ) -> bool {
+-    offering_kind == canonical_kind && same_origin
++    offering_kind == canonical_kind
+ }
+
+ // Rule — Require HTTPS and a host without embedded credentials, parameters or fragments.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_endpoint_result(scheme,host,username,password,query,fragment,result)))]

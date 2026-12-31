@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -270,3 +270,3 @@
+ pub fn launch_runtime_identity_matches(runtime: &RuntimeBinding, high_water: u64) -> bool {
+-    runtime.provision_generation == Some(high_water)
++    runtime.provision_generation.is_some()
+         && high_water > 0

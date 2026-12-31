@@ -48,7 +48,7 @@ fn snapshot(
         capture_started_at_ms: at_ms,
         capture_completed_at_ms: at_ms,
         watermark: RuntimeActivityWatermark {
-            seconds: u32::try_from(at_ms / 1000).map_err(|_| invalid())?,
+            seconds: capture_watermark_seconds(at_ms).ok_or_else(invalid)?,
             increment: 0,
         },
         storage_incarnation: "memory-fixture".into(),

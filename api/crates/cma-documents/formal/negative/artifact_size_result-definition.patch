@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn artifact_size_result(size: u64, result: bool) -> bool {
+-    result == (1 <= size <= 1048576)
++    result ==> (1 <= size <= 1048576)
+ }

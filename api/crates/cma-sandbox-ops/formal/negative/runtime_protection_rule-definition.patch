@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -105,3 +105,3 @@
+ pub open spec fn runtime_protection_rule(sandbox: bool, handle: bool, result: bool) -> bool {
+-    !result == (!sandbox && !handle)
++    (!result == (!sandbox && !handle)) || (!sandbox && handle && !result)
+ }

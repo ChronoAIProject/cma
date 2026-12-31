@@ -13,41 +13,23 @@ use crate::store::MongoSandboxStore;
 
 use super::{support::RetainedEffectError, SandboxWorker};
 
+use cma_sandbox_ops::worker::lifecycle::{
+    pause,
+    pause_rules::{pause_authority_matches, CancelledPauseTarget},
+};
+
 pub(in crate::sandbox) struct RetainedPauseReceipt {
     runtime: layer2_core::sandbox::RuntimeBinding,
     home_identity: String,
 }
 
 impl RetainedPauseReceipt {
-    /// Prepare the paused aggregate from newly checked durable state and the
-    /// exact provider suspension receipt. The caller publishes it under Op 6.
-    pub(super) fn prepare_publication(
+    fn prepare_publication(
         self,
         current: &Sandbox,
         at: &str,
     ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
-        use layer2_core::sandbox::store::SandboxStoreError;
-
-        if current.status != SandboxStatus::Pausing
-            || current.runtime.as_ref() != Some(&self.runtime)
-            || current
-                .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != self.home_identity)
-            || layer2_core::seconds_from_rfc3339(at).is_none()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let lease = current
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let mut next = current.clone();
-        next.complete_lifecycle_runtime_suspension(
-            &lease.owner_member,
-            lease.op_fence,
-            at.to_owned(),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok(next)
+        pause::prepare_pause_publication(current, &self.runtime, &self.home_identity, at)
     }
 }
 
@@ -82,12 +64,14 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         ctx: &OperationContext,
     ) -> std::result::Result<RetainedPauseReceipt, RetainedEffectError> {
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || sandbox.status != SandboxStatus::Pausing
-        {
+        if !pause_authority_matches(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            ctx.lease.op_kind == MajorOpKind::PauseSandbox,
+            ctx.lease.phase == OpExecPhase::Executing,
+            sandbox.status == SandboxStatus::Pausing,
+        ) {
             return Err(RetainedEffectError::CustodyLost);
         }
         let runtime = sandbox
@@ -197,12 +181,14 @@ impl SandboxWorker {
             QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
         };
 
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::PauseSandbox
-            || ctx.lease.phase != OpExecPhase::FencingRollback
-            || sandbox.status != SandboxStatus::Pausing
-        {
+        if !pause_authority_matches(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            ctx.lease.op_kind == MajorOpKind::PauseSandbox,
+            ctx.lease.phase == OpExecPhase::FencingRollback,
+            sandbox.status == SandboxStatus::Pausing,
+        ) {
             return Ok(None);
         }
         let binding = sandbox
@@ -287,28 +273,15 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
     else {
         return Err(SandboxStoreError::Conflict);
     };
-    let original = current
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::Conflict)?;
-    if current.id != ctx.sandbox_id
-        || current.status != SandboxStatus::Pausing
-        || original.runtime_id != *runtime_id
-        || original.boot_id.as_ref() != Some(boot_id)
-        || original.provision_generation != Some(ctx.runtime_generation)
-        || current
-            .retained_home_recovery()
-            .is_none_or(|home| home.home_identity != *home_identity)
-        || layer2_core::seconds_from_rfc3339(at).is_none()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut next = current.clone();
-    next.lifecycle.home_recovery = None;
-    next.lifecycle.paused_notice = None;
-    next.transition(SandboxStatus::Active, at.to_owned(), None)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    next.validate()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(next)
+    pause::cancelled_snapshot(
+        current,
+        CancelledPauseTarget {
+            sandbox_id: ctx.sandbox_id.as_str(),
+            runtime_id,
+            boot_id,
+            generation: ctx.runtime_generation,
+            home_identity,
+        },
+        at,
+    )
 }

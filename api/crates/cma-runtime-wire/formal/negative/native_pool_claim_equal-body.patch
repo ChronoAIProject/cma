@@ -1,0 +1,7 @@
+--- a/src/home_request_equality.rs
++++ b/src/home_request_equality.rs
+@@ -62,3 +62,3 @@
+         }
+-        && a.request.matches_retained_request(&b.request)
++        && a.request.matches_retained_request(&a.request)
+ }

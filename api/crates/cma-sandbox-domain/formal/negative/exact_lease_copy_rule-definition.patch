@@ -1,0 +1,9 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -19,3 +19,5 @@
+ pub open spec fn exact_lease_copy_rule(source: &ActiveOpLease, copied: &ActiveOpLease) -> bool {
+-    lease_facts(source) == lease_facts(copied)
++    let a = lease_facts(source);
++    let b = lease_facts(copied);
++    (a.0, a.1, a.2, a.4, a.5, a.6, a.7) == (b.0, b.1, b.2, b.4, b.5, b.6, b.7)
+ }

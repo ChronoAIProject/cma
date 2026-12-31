@@ -1,3 +1,5 @@
+mod home_request_equality;
+mod retained_checkpoint_equality;
 use cma_runtime_wire::agent_sandbox::model::{dns_label, dns_label_rule};
 use cma_runtime_wire::runtime_bootstrap::{pod_uid_rule, valid_pod_uid};
 use cma_runtime_wire::runtime_status::home_identity_rule;
@@ -124,12 +126,4 @@ include!("remaining_identity_client.rs");
 
 include!("fenced_client.rs");
 
-include!("stale_turn_evidence_client.rs");
-
-include!("startup_access_client.rs");
-
-include!("stale_turn_match_client.rs");
-
-include!("relay_arguments_client.rs");
-
-include!("recovery_commitment_client.rs");
+include!("sandbox_owner_client.rs");

@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -170,3 +170,3 @@
+             *status = AccountDeletionStatus::Running;
+-            *block = None;
++
+         }

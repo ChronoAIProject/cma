@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules_spec.rs
++++ b/src/store/memory/agent_rules_spec.rs
+@@ -25,3 +25,3 @@
+     &&& (result is Err <==> belongs && !consistent)
+-    &&& result is Err ==> result->Err_0@ == "stored Agent key disagrees with its identity"@
++    &&& result is Err ==> result->Err_0@ == "stored Agent key disagrees with its identity"@ || result->Err_0@ == "invalid key"@
+ }

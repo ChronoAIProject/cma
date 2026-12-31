@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -205,3 +205,3 @@
+ pub fn next_launch_repair_revision(revision: u64) -> Option<u64> {
+-    revision.checked_add(1)
++    Some(revision.saturating_add(1))
+ }

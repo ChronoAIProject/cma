@@ -1,0 +1,9 @@
+--- a/src/runtime_generation_validation.rs
++++ b/src/runtime_generation_validation.rs
+@@ -58,5 +58,5 @@
+         && (runtime.boot_id.is_none()
+             || match home {
+-                Some(home) => !home.released && home.has_receipt,
++                Some(home) => home.has_receipt,
+                 None => false,
+             })

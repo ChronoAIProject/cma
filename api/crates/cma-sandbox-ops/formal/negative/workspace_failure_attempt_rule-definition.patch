@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules_spec.rs
++++ b/src/workspace_worker/workspace_settlement_rules_spec.rs
+@@ -31,1 +31,1 @@
+-        WorkspaceFailureAttempt::RecordFailure => preparing && recovery && recorded == Some((false, false)),
++        WorkspaceFailureAttempt::RecordFailure => preparing && recovery,

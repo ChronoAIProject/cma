@@ -1,0 +1,6 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -105,3 +105,2 @@
+     dns_label(member.name.as_str())
+-        && dns_label(member.uid.as_str())
+         && match &member.pvc_uid {

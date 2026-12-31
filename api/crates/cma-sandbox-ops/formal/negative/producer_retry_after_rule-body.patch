@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -20,1 +20,1 @@
+-        Some(value) => value.max(1),
++        Some(value) => value,

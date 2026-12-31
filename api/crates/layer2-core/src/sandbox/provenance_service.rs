@@ -1,3 +1,4 @@
+use crate::sandbox::AgentCreationProvenanceExt;
 use std::{sync::Arc, time::Duration};
 
 use crate::resource_access::{

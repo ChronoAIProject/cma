@@ -1,5 +1,9 @@
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
 use super::*;
+use cma_sandbox_ops::agent_worker::ownership_pacing_rules::{
+    allows_background_ownership_delay, ownership_finish_plan, OwnershipFinishPlan,
+    OwnershipObservation,
+};
 use layer2_core::sandbox::AgentStatus;
 
 impl AgentWorker {
@@ -16,31 +20,30 @@ impl AgentWorker {
             .get_agent(id)
             .await
             .map_err(|error| attempt.store(Origin::PostWorkRead, error))?;
-        // A transitional lifecycle status retains custody until its durable
-        // settlement. The settled Failed status needs background finality.
-        if agent.as_ref().is_some_and(|agent| {
-            !matches!(
-                agent.status,
-                AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed
-            )
-        }) {
+        let observation = match agent.as_ref().map(|agent| agent.status) {
+            None => OwnershipObservation::Missing,
+            Some(AgentStatus::Stopped) => OwnershipObservation::Stopped,
+            Some(AgentStatus::Deleted) => OwnershipObservation::Deleted,
+            Some(AgentStatus::Failed) => OwnershipObservation::Failed,
+            Some(_) => OwnershipObservation::InProgress,
+        };
+        let Some(plan) = ownership_finish_plan(observation) else {
             return Ok(());
-        }
+        };
         self.dependencies.registry.detach_owner(&authority.token);
-        if agent
-            .as_ref()
-            .is_none_or(|agent| matches!(agent.status, AgentStatus::Stopped | AgentStatus::Deleted))
-        {
-            coordinator
-                .handoff(
-                    authority,
-                    authority.revoke_transports_with_pauses(coordinator.pause_lookup()),
-                )
-                .await
-        } else {
-            // A deferred handoff keeps custody after terminal background work;
-            // it never changes the work result or fabricates a release.
-            coordinator.handoff_background(authority).await.map(|_| ())
+        match plan {
+            OwnershipFinishPlan::DetachThenHandoff => {
+                coordinator
+                    .handoff(
+                        authority,
+                        authority.revoke_transports_with_pauses(coordinator.pause_lookup()),
+                    )
+                    .await
+            }
+            OwnershipFinishPlan::DetachThenBackgroundHandoff => {
+                // A deferred handoff keeps custody while background work establishes finality.
+                coordinator.handoff_background(authority).await.map(|_| ())
+            }
         }
         .map_err(|error| attempt.ownership(Origin::Handoff, error))
     }
@@ -69,15 +72,17 @@ impl AgentWorker {
             }
         };
         agent.is_some_and(|agent| {
-            agent.requested_stop_reason.is_none()
-                && agent.deleted_at.is_none()
-                && matches!(
+            allows_background_ownership_delay(
+                matches!(
                     agent.status,
                     AgentStatus::Starting
                         | AgentStatus::Ready
                         | AgentStatus::Working
                         | AgentStatus::WaitingApproval
-                )
+                ),
+                agent.requested_stop_reason.is_some(),
+                agent.deleted_at.is_some(),
+            )
         })
     }
 }

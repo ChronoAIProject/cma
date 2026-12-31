@@ -152,8 +152,8 @@ fn stock_json_counterexample_requires_the_diagnostic_formatter() {
         for private in [
             "must-not-leak-error",
             "must-not-leak-body",
-            &EXPECTED_REVISION.to_string(),
-            &ACTUAL_REVISION.to_string(),
+            "123456",
+            "654321",
         ] {
             assert!(!filtered.contains(private));
         }

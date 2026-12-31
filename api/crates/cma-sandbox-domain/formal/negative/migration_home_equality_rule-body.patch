@@ -1,0 +1,7 @@
+--- a/src/retained_runtime_migration/home_equality.rs
++++ b/src/retained_runtime_migration/home_equality.rs
+@@ -16,4 +16,3 @@
+ ) -> bool {
+     same_volume_request(&left.request, &right.request)
+-        && same_volume_receipt(&left.receipt, &right.receipt)
+ }

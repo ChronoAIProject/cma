@@ -1,0 +1,8 @@
+--- a/src/credential/service_access_successor.rs
++++ b/src/credential/service_access_successor.rs
+@@ -111,5 +111,4 @@
+                 && left.credential_generation_floor == right.credential_generation_floor
+                 && left.revision == right.revision
+-                && same_runtime_binding(&left.runtime, &right.runtime)
+                 && same_service_ids(&left.services, &right.services)
+                 && same_service_ids(&left.runtime_services, &right.runtime_services)

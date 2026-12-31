@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -102,3 +102,3 @@
+     match result {
+-        ReceiptWriteEvidence::NoCheckpoint => !completed && checkpoint.is_none(),
++        ReceiptWriteEvidence::NoCheckpoint => checkpoint.is_none(),
+         ReceiptWriteEvidence::SaveProgress(payload) => !completed && checkpoint == Some(payload),

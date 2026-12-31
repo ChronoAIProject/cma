@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -332,3 +332,3 @@
+ pub fn claim_protection(sandbox: bool, volume: bool, claim: bool) -> bool {
+-    sandbox || volume || claim
++    sandbox || claim
+ }

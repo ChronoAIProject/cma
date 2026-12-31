@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -5,1 +5,1 @@
+-        Some(_) => nonblank && selected == value,
++        Some(_) => nonblank,

@@ -1,73 +1,18 @@
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use cma_documents::agent_artifact_records::{
+    decode_stored_artifact, validate_artifact_metadata, ArtifactAuditBinding,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::{AgentArtifactMetadata, ArtifactPageRequest};
 use crate::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceAuthorizationAudit,
     ResourceCapability, ResourceOwner, ResourceTarget,
 };
 use crate::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
-pub const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
-pub const MAX_AGENT_ARTIFACTS: usize = 256;
-pub const MAX_ARTIFACT_PAGE: u16 = 50;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PublishAgentArtifact {
-    pub name: String,
-    pub media_type: String,
-    pub content_base64: String,
-}
-impl PublishAgentArtifact {
-    pub fn content(&self) -> Result<Vec<u8>, ResourceAccessStoreError> {
-        if self.name.is_empty()
-            || self.name.len() > 160
-            || self.name.trim() != self.name
-            || matches!(self.name.as_str(), "." | "..")
-            || self
-                .name
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
-            || !matches!(
-                self.media_type.as_str(),
-                "text/plain"
-                    | "text/markdown"
-                    | "application/json"
-                    | "application/pdf"
-                    | "application/octet-stream"
-                    | "image/png"
-                    | "image/jpeg"
-                    | "image/webp"
-            )
-            || self.content_base64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4
-        {
-            return Err(ResourceAccessStoreError::Invalid);
-        }
-        let bytes = STANDARD
-            .decode(&self.content_base64)
-            .map_err(|_| ResourceAccessStoreError::Invalid)?;
-        if bytes.is_empty()
-            || bytes.len() > MAX_ARTIFACT_BYTES
-            || STANDARD.encode(&bytes) != self.content_base64
-        {
-            return Err(ResourceAccessStoreError::Invalid);
-        }
-        Ok(bytes)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentArtifactMetadata {
-    pub id: String,
-    pub agent_id: AgentId,
-    pub name: String,
-    pub media_type: String,
-    pub size_bytes: u64,
-    pub sha256: String,
-    pub created_at: String,
-}
+pub use cma_documents::agent_artifact_admission::MAX_AGENT_ARTIFACTS;
+pub use cma_documents::deliverable_reference::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
 /// Immutable retained ancestry. A recycled Agent or changed root identity must
 /// never inherit the previous resource's published objects.
@@ -145,42 +90,6 @@ pub struct StoredAgentArtifactMetadata {
     pub authorization: ResourceAuthorizationAudit,
 }
 
-impl StoredAgentArtifactMetadata {
-    pub fn validate(&self) -> Result<(), ResourceAccessStoreError> {
-        self.authorization.validate()?;
-        PublishAgentArtifact {
-            name: self.metadata.name.clone(),
-            media_type: self.metadata.media_type.clone(),
-            content_base64: "eA==".into(),
-        }
-        .content()
-        .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-        if !valid_artifact_id(&self.metadata.id)
-            || self.metadata.agent_id != self.binding.agent_id
-            || !(1..=MAX_ARTIFACT_BYTES as u64).contains(&self.metadata.size_bytes)
-            || self.metadata.sha256.len() != 64
-            || !self
-                .metadata
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || crate::seconds_from_rfc3339(&self.metadata.created_at).is_none()
-            || self.authorization.target
-                != (ResourceTarget::Agent {
-                    agent_id: self.binding.agent_id.clone(),
-                })
-            || self.authorization.owner != self.binding.owner
-            || self.authorization.sandbox_id != self.binding.sandbox_id
-            || self.authorization.sandbox_created_at != self.binding.sandbox_created_at
-            || self.authorization.capability != ResourceCapability::ManageSharing
-            || self.authorization.captured_at != self.metadata.created_at
-        {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        Ok(())
-    }
-}
-
 impl StoredAgentArtifact {
     pub fn metadata_record(&self) -> StoredAgentArtifactMetadata {
         StoredAgentArtifactMetadata {
@@ -190,64 +99,48 @@ impl StoredAgentArtifact {
         }
     }
 
+    // formal: blocked — The Layer 2 audit validator supplies structured publication evidence. Documents decodes and checks the bytes against the retained record.
     pub fn content(&self) -> Result<Vec<u8>, ResourceAccessStoreError> {
         self.authorization.validate()?;
-        let bytes = PublishAgentArtifact {
-            name: self.metadata.name.clone(),
-            media_type: self.metadata.media_type.clone(),
-            content_base64: self.content_base64.clone(),
-        }
-        .content()
-        .map_err(|_| ResourceAccessStoreError::Corrupt)?;
-        if !valid_artifact_id(&self.metadata.id)
-            || self.metadata.agent_id != self.binding.agent_id
-            || self.metadata.size_bytes != bytes.len() as u64
-            || self.metadata.sha256 != digest(&bytes)
-            || crate::seconds_from_rfc3339(&self.metadata.created_at).is_none()
-            || self.authorization.target
-                != (ResourceTarget::Agent {
-                    agent_id: self.binding.agent_id.clone(),
-                })
-            || self.authorization.owner != self.binding.owner
-            || self.authorization.sandbox_id != self.binding.sandbox_id
-            || self.authorization.sandbox_created_at != self.binding.sandbox_created_at
-            || self.authorization.capability != ResourceCapability::ManageSharing
-            || self.authorization.captured_at != self.metadata.created_at
-        {
-            return Err(ResourceAccessStoreError::Corrupt);
-        }
-        Ok(bytes)
+        decode_stored_artifact(
+            &self.metadata,
+            &self.binding.agent_id,
+            &self.content_base64,
+            audit_binding(&self.metadata, &self.binding, &self.authorization),
+        )
+        .map_err(|_| ResourceAccessStoreError::Corrupt)
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct ArtifactPageRequest {
-    pub limit: u16,
-    pub cursor: Option<String>,
-}
-impl ArtifactPageRequest {
+impl StoredAgentArtifactMetadata {
+    // formal: blocked — The Layer 2 audit validator supplies structured publication evidence. Documents checks the resulting binding and metadata.
     pub fn validate(&self) -> Result<(), ResourceAccessStoreError> {
-        if self.limit == 0
-            || self.limit > MAX_ARTIFACT_PAGE
-            || self
-                .cursor
-                .as_ref()
-                .is_some_and(|cursor| !valid_artifact_id(cursor))
-        {
-            return Err(ResourceAccessStoreError::Invalid);
-        }
-        Ok(())
+        self.authorization.validate()?;
+        validate_artifact_metadata(
+            &self.metadata,
+            &self.binding.agent_id,
+            audit_binding(&self.metadata, &self.binding, &self.authorization),
+        )
+        .map_err(|_| ResourceAccessStoreError::Corrupt)
     }
 }
 
-pub fn valid_artifact_id(id: &str) -> bool {
-    id.strip_prefix("art_").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+// formal: blocked — The Layer 2 authorization audit supplies target, owner, Sandbox and capture observations. Documents requires every observed comparison to hold.
+fn audit_binding(
+    metadata: &AgentArtifactMetadata,
+    binding: &ArtifactBinding,
+    authorization: &ResourceAuthorizationAudit,
+) -> ArtifactAuditBinding {
+    ArtifactAuditBinding {
+        agent_matches: matches!(&authorization.target, ResourceTarget::Agent { agent_id } if agent_id == &binding.agent_id),
+        owner_matches: authorization.owner == binding.owner,
+        sandbox_matches: authorization.sandbox_id == binding.sandbox_id,
+        sandbox_created_at_matches: authorization.sandbox_created_at == binding.sandbox_created_at,
+        manages_sharing: authorization.capability == ResourceCapability::ManageSharing,
+        captured_at_matches: authorization.captured_at == metadata.created_at,
+    }
 }
+
 pub(super) fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

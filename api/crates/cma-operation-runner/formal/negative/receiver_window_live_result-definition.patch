@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -272,3 +272,3 @@
+ pub open spec fn receiver_window_live_result(remaining: u128, admitted: bool) -> bool {
+-    (admitted ==> remaining >= 1) && (!admitted ==> remaining == 0)
++    !admitted ==> remaining == 0
+ }

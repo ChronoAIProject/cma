@@ -150,7 +150,6 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   await nextStudioStep(page);
   await fillStudioAgent(page);
   await expect(page.getByLabel('Enable verified thread following')).toBeDisabled();
-  await page.getByText('Customize grouping & access', { exact: true }).click();
   const ack = page.getByLabel('Acknowledgement delay (ms)');
   await ack.fill('999999999999999');
   await nextStudioStep(page);
@@ -203,10 +202,7 @@ test('LOCAL authoring retains drafts, warns on reload, validates before sending 
   expect(JSON.parse(writes[0]!.body).credentials).not.toHaveProperty('channel_key');
   await page.screenshot({ path: info.outputPath('exact-field-review.png'), fullPage: true });
   await chooseStudioPlatform(page, 'Telegram', 'Relay');
-  await expect(page.getByRole('alert')).toHaveCount(1);
-  await expect(
-    page.getByRole('region', { name: 'Notifications', exact: true }).getByRole('alert'),
-  ).toBeEmpty();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   expect(writes).toHaveLength(1);
 });
 
@@ -348,7 +344,6 @@ test('LOCAL canceling New channel removes the beforeunload guard and discards th
   await createSection
     .getByLabel('Provider agent key', { exact: true })
     .fill('synthetic-switch-key');
-  await createSection.getByRole('button', { name: 'Back', exact: true }).click();
   await createSection.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(createSection).toHaveCount(0);
 

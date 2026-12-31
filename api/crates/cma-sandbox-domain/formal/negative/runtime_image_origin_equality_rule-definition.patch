@@ -1,0 +1,7 @@
+--- a/src/retained_runtime_migration/image_origin_spec.rs
++++ b/src/retained_runtime_migration/image_origin_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    equal == (current == next)
++    (current == next) ==> equal
+ }

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -438,3 +438,3 @@
+     pub fn validate_backup_header(&self) -> Result<(), HomeBackupError> {
+-        nonempty(self.sandbox_id.as_str())?;
++        let _ = nonempty(self.sandbox_id.as_str());
+         counter(self.epoch)?;

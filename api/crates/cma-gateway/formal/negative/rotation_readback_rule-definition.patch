@@ -1,0 +1,8 @@
+--- a/src/rules/provider_readback_spec.rs
++++ b/src/rules/provider_readback_spec.rs
+@@ -46,4 +46,3 @@
+     );
+-    ((result is FinishReplacement) == replacement_matches)
+-        && ((result is Foreign) == (!replacement_matches && !retained_matches))
++    (result is Foreign) == (!replacement_matches && !retained_matches)
+ }

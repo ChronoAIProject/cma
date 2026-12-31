@@ -1,0 +1,7 @@
+--- a/src/runtime_generation_policy.rs
++++ b/src/runtime_generation_policy.rs
+@@ -25,3 +25,3 @@
+     if let Some(generation) = existing {
+-        return Replay(generation);
++        return Reserve(generation);
+     }

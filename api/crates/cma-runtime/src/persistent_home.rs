@@ -2,10 +2,6 @@
 
 use cma_runtime::admission::home_binding_valid;
 use cma_runtime::enforcement::{self, GenerationReclaim, InstallationEvidence};
-use cma_runtime::home_binding::{
-    initial_binding_matches, plan_home_binding, HomeBindingIdentity, HomeBindingObservation,
-    HomeBindingStep,
-};
 use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
@@ -34,16 +30,6 @@ struct RestoreMarker {
 }
 
 impl Binding {
-    // formal: decision-free — Borrow the four exact identity fields into the comparison record.
-    fn identity(&self) -> HomeBindingIdentity<'_> {
-        (
-            self.version,
-            &self.sandbox_id,
-            &self.home_identity,
-            self.runtime_generation,
-        )
-    }
-
     pub(crate) fn validate_inventory(bytes: &[u8], config: &RuntimeConfig) -> Result<()> {
         Self::decode_inventory(bytes, config).map(|_| ())
     }
@@ -125,39 +111,24 @@ impl Binding {
     }
 }
 
-// formal: blocked — std::fs and serde_json read and persist the binding in the order chosen by home_binding::plan_home_binding and generation_reclaim. | home_binding_plan_contract
+// formal: blocked — Read and publish the home binding through filesystem and Serde I/O around the checked generation rule. | generation_reclaim_contract
 pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
-    let mut step = plan_home_binding(HomeBindingObservation::Configuration {
-        bound: config.home_identity.is_some(),
-    });
-    let mut binding = loop {
-        step = match step {
-            HomeBindingStep::Unbound => return Ok(None),
-            HomeBindingStep::ReadBinding => {
-                plan_home_binding(HomeBindingObservation::Binding(io::read(config)?))
-            }
-            HomeBindingStep::Reuse(binding) => break binding,
-            HomeBindingStep::InspectInstallation => {
-                plan_home_binding(HomeBindingObservation::Installation {
-                    present: crate::install_state::inspect(config)?.is_some(),
-                })
-            }
-            HomeBindingStep::InspectDirectory => {
-                plan_home_binding(HomeBindingObservation::Directory {
-                    uninitialized: io::uninitialized(config)?,
-                })
-            }
-            HomeBindingStep::Create => {
-                let binding = Binding::new(config)?;
-                io::publish(config, &binding, true)?;
-                break binding;
-            }
-            HomeBindingStep::Refuse => {
+    if config.home_identity.is_none() {
+        return Ok(None);
+    }
+    let existing = io::read(config)?;
+    let mut binding = match existing {
+        Some(binding) => binding,
+        None => {
+            if crate::install_state::inspect(config)?.is_some() || !io::uninitialized(config)? {
                 return Err(invalid(
                     "an existing runtime home has no durable ownership binding",
                 ));
             }
-        };
+            let binding = Binding::new(config)?;
+            io::publish(config, &binding, true)?;
+            binding
+        }
     };
     binding.validate(config)?;
     match enforcement::generation_reclaim(config.generation, binding.runtime_generation) {
@@ -195,19 +166,11 @@ pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
 }
 
 /// Initial publication recovery must never reuse restored or advanced authority.
-// formal: blocked — std::fs and serde_json read the binding before home_binding::initial_binding_matches and initial_home_generation. | initial_binding_identity_contract
+// formal: blocked — Read the Serde home binding from disk and compare it after the checked initial generation gate. | initial_generation_contract
 pub(crate) fn verify_initial(config: &RuntimeConfig) -> Result<()> {
-    if !enforcement::initial_home_generation(config.generation) {
-        return Err(invalid("home is not an initial un-restored binding"));
-    }
-    let observed = verify(config)?;
-    let expected = Binding::new(config)?;
-    if !initial_binding_matches(
-        observed
-            .as_ref()
-            .map(|binding| (binding.identity(), binding.restore.is_some())),
-        expected.identity(),
-    ) {
+    if !enforcement::initial_home_generation(config.generation)
+        || verify(config)?.as_ref() != Some(&Binding::new(config)?)
+    {
         return Err(invalid("home is not an initial un-restored binding"));
     }
     Ok(())

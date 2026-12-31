@@ -1,0 +1,5 @@
+--- a/src/agent_worker/inspection_park_rules_spec.rs
++++ b/src/agent_worker/inspection_park_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    result == (returned == authorized && bound_runtime.is_some() && bound_runtime.unwrap()@ == observed_runtime@)
++    result == (returned == authorized && bound_runtime.is_some() && bound_runtime.unwrap()@ == observed_runtime@) || (result && refused.epoch != admitted.epoch)

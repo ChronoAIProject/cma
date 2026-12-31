@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -53,3 +53,3 @@
+     let total = bytes as int + row as int;
+-    &&& (out is Some <==> total <= 67_108_864)
++    &&& (out is Some <==> total < 67_108_864)
+     &&& (out is Some ==> out->Some_0 as int == total)

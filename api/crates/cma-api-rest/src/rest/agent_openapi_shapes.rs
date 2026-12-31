@@ -1,5 +1,6 @@
 //! Public request and response shapes for CMA Agents.
 
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 pub(crate) use super::agent_list_shapes::{AgentListItemView, AgentPageView};
 use super::agent_observation_shapes::{AgentRuntimeMetadataView, AgentTurnUsageView};
 use layer2_core::profiles::{PermissionLevel, SkillSource, ThinkingEffort};

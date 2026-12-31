@@ -1,8 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -1098,4 +1098,5 @@
-         assert(contributions@.take(index as int) =~= contributions@);
-     }
-+    let _ = revisions.pop();
-     (grants, revisions)
- }

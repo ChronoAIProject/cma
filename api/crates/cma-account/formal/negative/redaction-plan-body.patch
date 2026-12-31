@@ -1,0 +1,9 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -219,5 +219,5 @@
+     match identity {
+         Redaction::Conflict | Redaction::Waiting => RedactionPlan::ReturnIdentityOutcome,
+-        Redaction::Updated => RedactionPlan::ReloadUpdatedRow,
++        Redaction::Updated => RedactionPlan::UseOriginalRow,
+         Redaction::Unchanged | Redaction::Deleted | Redaction::DrainRequired => {
+             RedactionPlan::UseOriginalRow

@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -55,1 +55,1 @@
+-    if enabled && attempt < 5 && eligible {
++    if enabled && attempt <= 5 && eligible {

@@ -1,7 +1,7 @@
 use super::{ActiveOpLease, Agent, AgentId, AgentStatus, MajorOpKind, SandboxStoreError, State};
 
 pub(in crate::sandbox::store::memory) fn get_agent(state: &State, id: &AgentId) -> Option<Agent> {
-    let stored = state.agents.get(id)?;
+    let stored = state.domain.agents.get(id)?;
     let mut agent = stored.clone();
     if let Some(lease) = observed_lease(state, stored) {
         agent.hydrate_operation_lease(Some(lease.clone()));

@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros.rs
++++ b/src/store/memory/macros.rs
+@@ -10,3 +10,3 @@
+ pub fn check_record_creation(revision: u64, occupied: bool) -> Result<(), SandboxStoreError> {
+-    if revision != 1 {
++    if revision == 0 {
+         return Err(SandboxStoreError::Conflict);

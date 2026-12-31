@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -12,2 +12,4 @@
+     result == backup_timestamp_value(value@)
++        || (result == Err(HomeBackupError::Exhausted)
++            && backup_timestamp_value(value@) == Err(HomeBackupError::Invalid("noncanonical timestamp")))
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_admission_spec.rs
++++ b/src/sandbox/service_admission_spec.rs
+@@ -50,3 +50,3 @@
+     match result {
+-        Ok(accepted) => admissible_name_text(name) && accepted@ == name,
++        Ok(accepted) => admissible_name_text(name),
+         Err(_) => !admissible_name_text(name),

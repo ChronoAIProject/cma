@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -81,3 +81,3 @@
+         AdmissionDecision::Unbilled => facts.subject_matches && excluded,
+-        AdmissionDecision::Stopped => facts.subject_matches && !excluded && stopped,
++        AdmissionDecision::Stopped => facts.subject_matches && stopped,
+         AdmissionDecision::RetryScheduled => facts.subject_matches && !excluded && !stopped && retry,

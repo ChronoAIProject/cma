@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::*;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_telemetry::ScanCaller;

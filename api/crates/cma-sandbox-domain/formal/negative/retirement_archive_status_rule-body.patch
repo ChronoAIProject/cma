@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record.rs
++++ b/src/retirement_archive_record.rs
+@@ -108,3 +108,3 @@
+     match (status, verified) {
+-        (_, None) | (SandboxStatus::Retiring, Some(_)) | (SandboxStatus::Retired, Some(true)) => {
++        (_, None) | (SandboxStatus::Retiring, Some(_)) | (SandboxStatus::Retired, Some(_)) => {
+             true

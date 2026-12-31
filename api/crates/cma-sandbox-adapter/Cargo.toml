@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
 
 [lints.rust]
@@ -29,13 +30,57 @@ items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Classify the evidence from a native provider Create POST and decide its journal action."
-items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
+text = "Decide native cleanup authority, direct Pod absence evidence, and bounded Claim inventory from observed inputs."
+items = [
+    "cleanup_member_action",
+    "cleanup_member_owned",
+    "CleanupMemberAction",
+    "CleanupMemberAction::Replaced",
+    "CleanupMemberAction::AlreadyTerminating",
+    "CleanupMemberAction::Delete",
+    "NativeOwnerReference",
+    "NativeOwnerReference::controller",
+    "NativeOwnerReference::api_version",
+    "NativeOwnerReference::kind",
+    "NativeOwnerReference::name",
+    "NativeOwnerReference::uid",
+    "ObservedCleanupMember",
+    "ObservedCleanupMember::namespace",
+    "ObservedCleanupMember::resource",
+    "ObservedCleanupMember::name",
+    "ObservedCleanupMember::uid",
+    "ObservedCleanupMember::resource_version",
+    "ObservedCleanupMember::owners",
+    "direct_pod_absence_version",
+    "direct_pod_disposition",
+    "DirectPodDisposition",
+    "DirectPodDisposition::OutsideNamespace",
+    "DirectPodDisposition::Captured",
+    "DirectPodDisposition::MemberOwned",
+    "DirectPodDisposition::Unrelated",
+    "DIRECT_POD_ABSENCE_FALLBACK",
+    "inventory_claim_record",
+    "InventoryClaimRecord",
+    "InventoryClaimRecord::Foreign",
+    "InventoryClaimRecord::Missing",
+    "InventoryClaimRecord::Decode",
+    "InventoryClaimRecord::Decode::0",
+    "inventory_identity_count_allowed",
+    "inventory_page_progress",
+    "inventory_page_token",
+    "inventory_page_version",
+    "InventoryPageRefusal",
+    "InventoryPageRefusal::MissingVersion",
+    "InventoryPageRefusal::ChangedVersion",
+    "InventoryPageRefusal::DidNotAdvance",
+    "InventoryPageRefusal::PageBound",
+    "InventoryPageRefusal::message",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Match the exact acknowledged receiver, one-use nonce and qualified Pod incarnation for a same-owner renewal. Order the completed proofs and send of a prepared Revive receiver, and decide its live send authority."
-items = ["receiver_renewal", "receiver_renewal::RenewalReceiver", "receiver_renewal::RenewalPod", "receiver_renewal::RenewalPodIp", "receiver_renewal::matches_renewal_exchange", "receiver_renewal::matches_renewal_pod", "receiver_renewal::ReviveReceiverStage", "receiver_renewal::advances_revive_receiver", "receiver_renewal::authorizes_prepared_revive_send", "receiver_renewal::matches_prepared_revive_streams", "receiver_renewal::prepared_revive_poll_allowed", "receiver_renewal::reusable_native_binding"]
+text = "Classify the evidence from a native provider Create POST and decide its journal action."
+items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
 
 [[package.metadata.cma.does_not]]
 check = "person"
@@ -48,7 +93,7 @@ crates = ["layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use for native Pod placement diagnostics, single-dispatch selection, and native Create outcome classification."
+text = "Use for native cleanup, bounded Claim inventory, Pod placement diagnostics, native pool writes, single dispatch, and native Create outcome classification."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

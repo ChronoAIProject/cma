@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -53,3 +53,3 @@
+                 && (match previous { Some(prior) => previous_key@ == prior@, None => false })
+-                && next_key@ == next@,
++                && next_key@.len() == next@.len(),
+         (Some(expected), BindingSavePlan::Conflict) =>

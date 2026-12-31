@@ -94,7 +94,6 @@ async fn completed_open_survives_ambiguous_confirmation_without_reinitialization
                 &handle,
                 completed.authority_fence,
                 &request,
-                request.options.permission,
                 conversation,
                 updates,
             )

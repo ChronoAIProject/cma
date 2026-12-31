@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -86,3 +86,3 @@
+     &&& (result is Provisioning) <==> (status is Provisioning && provision && lease->Some_0.phase is Executing)
+-    &&& (result is Settled) <==> (status is Active && provision && attempts == 0)
++    &&& (result is Settled) <==> (status is Active && provision && attempts <= 1)
+ }

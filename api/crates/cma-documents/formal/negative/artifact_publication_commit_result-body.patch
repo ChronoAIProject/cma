@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_transaction.rs
++++ b/src/agent_artifact_transaction.rs
+@@ -24,3 +24,3 @@
+         CommitAction::Return(record) => Ok(Some(record)),
+-        CommitAction::Retry => Ok(None),
++        CommitAction::Retry => Err(DocumentError::Unavailable),
+         CommitAction::Reconcile => Err(DocumentError::Unavailable),

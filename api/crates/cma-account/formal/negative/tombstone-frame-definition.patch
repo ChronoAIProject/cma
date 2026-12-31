@@ -1,0 +1,6 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -260,3 +260,2 @@
+ ) -> bool {
+-    &&& status == AccountDeletionStatus::Completed
+     &&& scrub_inventory_rule(old_inventory, inventory)

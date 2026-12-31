@@ -1,0 +1,7 @@
+--- a/src/lifecycle/mod.rs
++++ b/src/lifecycle/mod.rs
+@@ -55,3 +55,3 @@
+     pub fn as_str(&self) -> &str {
+-        &self.0
++        "registry.example/runtime:latest"
+     }

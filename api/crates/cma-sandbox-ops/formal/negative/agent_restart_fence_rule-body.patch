@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -9,1 +9,1 @@
+-    restart && executing && origin != 0 && origin <= current
++    restart && executing && origin != 0

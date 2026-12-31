@@ -1,0 +1,6 @@
+--- a/src/runtime_generation_validation_spec.rs
++++ b/src/runtime_generation_validation_spec.rs
+@@ -37,3 +37,2 @@
+         RuntimeAdoptionPlan::Update { generation_high_water, next_revision } => valid && can_write
+-            && next_revision as int == revision as int + 1
+             && generation_high_water >= high_water && generation_high_water >= generation

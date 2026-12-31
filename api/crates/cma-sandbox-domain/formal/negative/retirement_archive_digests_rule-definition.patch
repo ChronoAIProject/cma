@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record_spec.rs
++++ b/src/retirement_archive_record_spec.rs
+@@ -11,3 +11,3 @@
+     valid <==> (binding_digest_shape(plan, true)
+-        && binding_digest_shape(source, true) && binding_digest_shape(exclusions, true))
++        && binding_digest_shape(source, true))
+ }

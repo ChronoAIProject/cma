@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -325,3 +325,3 @@
+     }
+-    if !advance_erasure_counters(revision, sequence, false) {
++    if !advance_erasure_counters(revision, sequence, true) {
+         return false;

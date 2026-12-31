@@ -106,6 +106,7 @@ pub(in crate::store) async fn schedule_late_mint_revocation(
         &sandbox,
         issuance,
         provider_key_id,
+        sandbox.credential.source.is_managed(),
         None,
         sealed_connection.as_deref().or(connection_ref),
     )?

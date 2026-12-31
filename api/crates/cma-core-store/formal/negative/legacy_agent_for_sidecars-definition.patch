@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -61,3 +61,3 @@
+ pub open spec fn legacy_agent_for_sidecars(legacy: bool, marked: bool, agent_id: Option<&str>, result: Option<&str>) -> bool {
+-    &&& (result is Some) == (legacy && !marked && agent_id is Some)
++    &&& (result is Some) ==> (legacy && !marked && agent_id is Some)
+     &&& (result is Some) ==> result == agent_id

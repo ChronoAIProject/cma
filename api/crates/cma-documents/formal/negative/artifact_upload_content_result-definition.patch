@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn artifact_upload_content_result(size: u64, canonical: bool, result: bool) -> bool {
+-    result == (1 <= size <= 1048576 && canonical)
++    result <== (1 <= size <= 1048576 && canonical)
+ }

@@ -1,0 +1,8 @@
+--- a/src/audit_policy_spec.rs
++++ b/src/audit_policy_spec.rs
+@@ -6,3 +6,4 @@
+         | ErasureBlock::SandboxRetirementFailed { sandbox_id }
+-        | ErasureBlock::HomeNotFinal { sandbox_id } => result.is_some() && result->Some_0@ == sandbox_id@,
++        => result.is_some() && result->Some_0@ == sandbox_id@,
++        ErasureBlock::HomeNotFinal { .. } => true,
+         _ => result.is_none(),

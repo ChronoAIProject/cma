@@ -1,0 +1,5 @@
+--- a/src/explain_plan/rules.rs
++++ b/src/explain_plan/rules.rs
+@@ -33,1 +33,1 @@
+-    matches && !has_children
++    matches || !has_children

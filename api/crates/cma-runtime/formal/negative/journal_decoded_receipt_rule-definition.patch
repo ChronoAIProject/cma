@@ -1,7 +1,0 @@
---- a/src/journal_receipt_spec.rs
-+++ b/src/journal_receipt_spec.rs
-@@ -85,3 +85,3 @@
-     };
--    allowed <==> found
-+    found ==> allowed
- }

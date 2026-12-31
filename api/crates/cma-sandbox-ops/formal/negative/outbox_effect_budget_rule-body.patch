@@ -1,0 +1,5 @@
+--- a/src/outbox_rules.rs
++++ b/src/outbox_rules.rs
+@@ -42,1 +42,1 @@
+-        20_000
++        19_999

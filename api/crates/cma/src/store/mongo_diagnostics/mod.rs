@@ -339,30 +339,7 @@ fn context_command(context: DiagnosticContext) -> Command {
     }
 }
 fn metadata(name: &str, collection: &str, session: bool, sampled: bool) -> Command {
-    let command = match name {
-        "find" => "find",
-        "getMore" => "getMore",
-        "aggregate" => "aggregate",
-        "insert" => "insert",
-        "update" => "update",
-        "delete" => "delete",
-        "findAndModify" => "findAndModify",
-        "commitTransaction" => "commitTransaction",
-        "abortTransaction" => "abortTransaction",
-        "killCursors" => "killCursors",
-        "count" => "count",
-        "distinct" => "distinct",
-        "ping" => "ping",
-        "hello" => "hello",
-        "listCollections" => "listCollections",
-        "listIndexes" => "listIndexes",
-        "createIndexes" => "createIndexes",
-        "collMod" => "collMod",
-        "create" => "create",
-        "drop" => "drop",
-        "dropDatabase" => "dropDatabase",
-        _ => "other",
-    };
+    let command = cma_kit_mongo::diagnostics::command_label(name);
     let collection = super::isolation::COLLECTIONS
         .iter()
         .copied()

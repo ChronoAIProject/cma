@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -447,1 +447,1 @@
+-                _ => 60,
++                _ => 61,

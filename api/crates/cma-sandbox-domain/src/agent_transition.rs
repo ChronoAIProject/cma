@@ -1,0 +1,68 @@
+use crate::status::AgentStatus;
+use crate::store::AgentStopReason;
+use crate::SandboxModelError;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_transition_spec.rs");
+
+/// Fields read before applying the existing Agent lifecycle transition.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentTransitionState<'a> {
+    pub status: AgentStatus,
+    pub requested_stop_reason: Option<&'a AgentStopReason>,
+    pub conversation_id: Option<&'a str>,
+    pub runtime_generation: Option<u64>,
+    pub ready_at: Option<&'a str>,
+    pub revision: u64,
+}
+
+/// Select the optional stamp written alongside the status and revision.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTransitionStamp {
+    Keep,
+    FirstReady,
+    Stopped,
+    Deleted,
+}
+
+/// Validate stop intent, status edge, Ready context and revision in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_transition_plan_rule(state, next, reason, result)))]
+pub fn plan_agent_transition(
+    state: AgentTransitionState<'_>,
+    next: AgentStatus,
+    reason: Option<&AgentStopReason>,
+) -> Result<(AgentStatus, u64, AgentTransitionStamp), SandboxModelError> {
+    let stopping = matches!(next, AgentStatus::Stopped);
+    if stopping != reason.is_some()
+        || (stopping
+            && matches!((state.requested_stop_reason, reason), (Some(requested), Some(actual))
+                if requested.as_str() != actual.as_str()))
+    {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.stop_reason",
+        });
+    }
+    let status = state.status.transition(next)?;
+    if matches!(next, AgentStatus::Ready)
+        && (state.conversation_id.is_none() || state.runtime_generation.is_none())
+    {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.conversation_id",
+        });
+    }
+    let Some(revision) = state.revision.checked_add(1) else {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.revision",
+        });
+    };
+    let stamp = match next {
+        AgentStatus::Ready if state.ready_at.is_none() => AgentTransitionStamp::FirstReady,
+        AgentStatus::Stopped => AgentTransitionStamp::Stopped,
+        AgentStatus::Deleted => AgentTransitionStamp::Deleted,
+        _ => AgentTransitionStamp::Keep,
+    };
+    Ok((status, revision, stamp))
+}

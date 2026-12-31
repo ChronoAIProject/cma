@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -35,3 +35,3 @@
+             valid_safe_text(lease.holder.as_str(), MAX_WORKER_HOLDER_BYTES)
+-                && lease.fence > 0 && lease.fence < next_fence
++                && lease.fence > 0 && lease.fence <= next_fence
+                 && seconds_from_rfc3339(lease.expires_at.as_str()).is_some()

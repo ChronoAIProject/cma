@@ -1,7 +1,7 @@
 use super::SubscriptionError;
 use crate::connections::subscription_store::SubscriptionOperation;
 use crate::rules::{admitted_error, owned_payload};
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     AdmissionRefusal, AdmittedError, IngressOwnershipPolicy, OwnedWork, SharedOwned,
 };
 use std::borrow::Borrow;

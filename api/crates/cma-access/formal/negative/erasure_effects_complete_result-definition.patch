@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -111,3 +111,3 @@
+ pub open spec fn erasure_effects_complete_result(after: u32, effect_count: u32, out: bool) -> bool {
+-    out <==> after == effect_count
++    after == effect_count ==> out
+ }

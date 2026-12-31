@@ -1,0 +1,7 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -123,3 +123,3 @@
+     while index < members.len() {
+-        if !fresh_member_name(members, index) {
++        if !fresh_member_name(members, index) && index != 1 {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros.rs
++++ b/src/store/memory/macros.rs
+@@ -28,3 +28,3 @@
+     let next_revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+-    if current != expected || submitted != next_revision {
++    if submitted != next_revision {
+         return Err(SandboxStoreError::Conflict);

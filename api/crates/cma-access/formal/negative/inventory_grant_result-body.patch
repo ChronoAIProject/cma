@@ -1,5 +1,0 @@
---- a/src/inventory_rules.rs
-+++ b/src/inventory_rules.rs
-@@ -134,1 +134,1 @@
--            return false;
-+            return index == 0;

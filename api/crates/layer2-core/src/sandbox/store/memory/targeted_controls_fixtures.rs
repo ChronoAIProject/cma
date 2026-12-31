@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::agent_admission_tests::{admission, created, ready_store};
 use super::*;
 use crate::ids::{AgentCommandId, AgentResponseId};
@@ -22,9 +23,10 @@ pub(in crate::sandbox::store::memory) async fn fixture() -> (
         RuntimeCapability::Interrupt,
         RuntimeCapability::Steer,
     ]);
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     let parent = store
         .lock()
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .unwrap()

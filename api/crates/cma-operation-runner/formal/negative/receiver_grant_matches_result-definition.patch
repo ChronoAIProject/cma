@@ -1,0 +1,15 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -20,4 +20,10 @@
+     };
+-    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+-        && grant.boot@.len() > 0 && grant.home@.len() > 0
++    let identity = grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
++        && grant.boot@.len() > 0 && grant.home@.len() > 0;
++    let matches_without_fence = match custody {
++        ReceiverGrantCustody::Operation { member, epoch, .. } =>
++            (grant.member@, grant.epoch) == (member@, epoch),
++        ReceiverGrantCustody::Active { .. } => pinned,
++    };
++    (pinned && identity ==> result) && (result ==> matches_without_fence && identity)
+ }

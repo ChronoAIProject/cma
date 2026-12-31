@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn peer_request_allowed_rule(ready: bool, method: &str, query: bool, proof_headers: usize, result: bool) -> bool {
+-    !result == (!ready || method@ != "GET"@ || query || proof_headers != 1)
++    result ==> (ready && method@ == "GET"@ && !query && proof_headers == 1)
+ }

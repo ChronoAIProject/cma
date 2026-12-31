@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3199,3 +3199,3 @@
+         NyxidServiceSelection::NoMatch => NyxidRequirement::Missing,
+-        NyxidServiceSelection::AmbiguousExactId => NyxidRequirement::Unknown,
++        NyxidServiceSelection::AmbiguousExactId => NyxidRequirement::Missing,
+         NyxidServiceSelection::Selected(_) => selected.unwrap_or(NyxidRequirement::Unknown),

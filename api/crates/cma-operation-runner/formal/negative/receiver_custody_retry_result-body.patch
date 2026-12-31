@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -156,3 +156,3 @@
+         Ok(forgotten) => Ok(!forgotten),
+-        Err(OwnershipError::Unavailable(_)) => Ok(true),
++        Err(OwnershipError::Unavailable(_)) => Ok(false),
+         Err(error) => Err(error),

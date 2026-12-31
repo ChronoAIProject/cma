@@ -1,5 +1,0 @@
---- a/src/reconciliation_telemetry_rules.rs
-+++ b/src/reconciliation_telemetry_rules.rs
-@@ -35,1 +35,1 @@
--        1 => Phase::Authority,
-+        1 => Phase::Candidates,

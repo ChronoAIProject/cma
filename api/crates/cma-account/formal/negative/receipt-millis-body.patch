@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -186,3 +186,3 @@
+ pub fn receipt_millis(seconds: u64) -> Option<i64> {
+-    if seconds > (i64::MAX as u64) / 1000 {
++    if seconds >= (i64::MAX as u64) / 1000 {
+         None

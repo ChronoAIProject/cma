@@ -8,9 +8,7 @@ use layer2_core::sandbox::{Agent, AgentOrigin, Sandbox};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::startup_timing::StartupPhaseDurations;
-use crate::review_rules::{
-    classify_agent_create_origin, create_origin, same_lifecycle_operation, AgentCreateOrigin,
-};
+use crate::review_rules::{create_origin, same_lifecycle_operation, CreateOrigin};
 use crate::rules::{classify_runtime_facts, completion_timing as timing_values, lifecycle_class};
 
 pub struct CompletionTiming {
@@ -22,7 +20,7 @@ pub struct CompletionTiming {
     pub startup_phases: Option<StartupPhaseDurations>,
 }
 
-// formal: blocked — Project each external AgentOrigin tag one-to-one and emit tracing fields; classify_agent_create_origin, create_origin and lifecycle_class prove the mapping | skill_cases::agent_create_origin_rule
+// formal: blocked — Legacy AgentOrigin enum projection and tracing effects; the persisted class test delegates to lifecycle_class | warm_path_rule
 pub fn emit(
     agent: &Agent,
     ready_path: &'static str,
@@ -30,13 +28,14 @@ pub fn emit(
     timing: CompletionTiming,
 ) {
     let origin = match &agent.origin {
-        AgentOrigin::Lifecycle { .. } => AgentCreateOrigin::Lifecycle,
-        AgentOrigin::Manual => AgentCreateOrigin::Manual,
-        AgentOrigin::Trigger { .. } => AgentCreateOrigin::Trigger,
-        AgentOrigin::WorkspaceProfile { .. } => AgentCreateOrigin::WorkspaceProfile,
+        AgentOrigin::Lifecycle { .. } => CreateOrigin::Lifecycle,
+        AgentOrigin::Manual => CreateOrigin::ExistingWorkspace,
+        AgentOrigin::Trigger { .. } | AgentOrigin::WorkspaceProfile { .. } => {
+            CreateOrigin::Background
+        }
     };
     let (create_path, create_class) = create_origin(
-        classify_agent_create_origin(origin),
+        origin,
         lifecycle_class(timing.admitted_desktop, timing.admitted_machine_included),
     );
 

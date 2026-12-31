@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -443,1 +443,1 @@
+-        Some(born) => start >= born,
++        Some(born) => start <= born,

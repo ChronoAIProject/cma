@@ -15,6 +15,7 @@ real-model-suggestion-samples = []
 [dependencies]
 cma-platform.workspace = true
 cma-trigger.workspace = true
+cma-agent-manager = { path = "../cma-agent-manager" }
 cma-connections = { path = "../cma-connections" }
 cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
@@ -95,6 +96,9 @@ layer1-public = { workspace = true, features = ["test-support"] }
 cma-kit-http = { path = "../cma-kit-http", features = ["test-support"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 tokio-tungstenite = { workspace = true }
+
+[dependencies.cma-account]
+workspace = true
 
 [dependencies.cma-core-store]
 path = "../cma-core-store"

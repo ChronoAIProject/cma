@@ -1,0 +1,16 @@
+--- a/src/original_open_receipt_spec.rs
++++ b/src/original_open_receipt_spec.rs
+@@ -19,6 +19,9 @@
+ ) -> bool {
+-    stored_startup_evidence(receipt) == match observed {
+-        Some((operation, fence, conversation)) => Some((operation@, fence, conversation@)),
+-        None => None,
+-    }
++    (stored_startup_evidence(receipt) is None) == (observed is None)
++        && match observed {
++            Some((operation, _, conversation)) =>
++                operation@ == stored_startup_evidence(receipt)->Some_0.0
++                && conversation@ == stored_startup_evidence(receipt)->Some_0.2,
++            None => true,
++        }
+ }

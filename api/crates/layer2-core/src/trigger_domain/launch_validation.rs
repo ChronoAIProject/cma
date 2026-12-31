@@ -1,3 +1,4 @@
+use crate::trigger_domain::LaunchInputProtocolPolicy as _;
 use crate::sandbox::FirstMessageDelivery;
 use crate::seconds_from_rfc3339;
 

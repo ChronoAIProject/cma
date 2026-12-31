@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -122,3 +122,3 @@
+         };
+-        self.attempts = attempts;
++        self.attempts = 0;
+         self.ready_at = ready_at;

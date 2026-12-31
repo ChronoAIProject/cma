@@ -2,53 +2,6 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
-pub fn check_lease_entry_at() {
-    let due = lease_entry_at::<u64>(None, Some(0));
-    let later = lease_entry_at::<u64>(None, None);
-    let existing = lease_entry_at(Some(&21u64), Some(0));
-    assert(due is Cleanup && later is Vacant // checks lease_entry_at_rule with check_lease_entry_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
-        && match existing { LeaseEntry::Existing(value) => *value == 21, _ => false });
-}
-
-pub fn check_lease_idle_for_lock() {
-    let retained = lease_idle_for_lock(2);
-    let idle = lease_idle_for_lock(1);
-    let absent = lease_idle_for_lock(0);
-    assert(!retained && idle && !absent); // checks lease_idle_for_lock_rule with check_lease_idle_for_lock in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
-}
-
-pub fn check_lease_evictable_at() {
-    let live = lease_evictable_at(1, None);
-    let exact = lease_evictable_at(1, Some(0));
-    let held = lease_evictable_at(2, Some(0));
-    assert(!live && exact && !held); // checks lease_evictable_at_rule with check_lease_evictable_at in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
-}
-
-pub fn check_lease_authorize_route() {
-    let direct = lease_authorize_route::<u64>(None, "original-key", 617);
-    let cached = lease_authorize_route(Some(21u64), "original-key", 617);
-    assert(direct == LeaseAuthorize::Direct { key: "original-key", limit: 617, tokens: 1 } // checks lease_authorize_route_rule with check_lease_authorize_route in full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
-        && cached == LeaseAuthorize::Cached(21u64));
-}
-
-pub fn check_lease_in_flight(owners: usize) {
-    let zero = lease_in_flight(0);
-    let table_owner = lease_in_flight(1);
-    let contenders = lease_in_flight(9);
-    let count = lease_in_flight(owners);
-    assert(zero == 0 && table_owner == 0 && contenders == 8 // checks lease_in_flight_rule with check_lease_in_flight in concurrent_callers_share_one_prepaid_charge
-        && (owners as int > u32::MAX as int ==> count == u32::MAX));
-}
-
-pub fn check_jittered_age_parts() {
-    let exact = jittered_age_parts(300, 0, 10);
-    let half_even = jittered_age_parts(0, 5, 10);
-    let half_odd = jittered_age_parts(0, 15, 10);
-    let maximum = jittered_age_parts(u64::MAX, 999_999_999, 10);
-    assert(exact == (330, 0) && half_even == (0, 5) && half_odd == (0, 17) // checks jittered_age_parts_rule with check_jittered_age_parts in retirement_jitter_stays_within_ten_percent
-        && maximum == (u64::MAX, 999_999_999));
-}
-
 pub fn check_lease_entry_rule() {
     let actual = lease_entry(Some(&17u64), true);
     assert(match actual { LeaseEntry::Existing(entry) => *entry == 17, _ => false }); // checks lease_entry_rule with check_lease_entry_rule in lease::tests::full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries
@@ -146,8 +99,11 @@ pub fn check_mapped_address_rule() {
 }
 
 pub fn check_public_v4_address_rule() {
-    let actual = public_v4_address(0xac1fffff);
-    assert(!actual); // checks public_v4_address_rule with check_public_v4_address_rule in address_ranges_and_mapped_family
+    let relay = public_v4_address(0xc0586302);
+    assert(!relay); // checks public_v4_address_rule with check_public_v4_address_rule in iana_registry_prefix_edges
+    let beside = public_v4_address(0xc0586303);
+    let private = public_v4_address(0xac1fffff);
+    assert(beside && !private);
 }
 
 pub fn check_public_address_rule() {
@@ -292,14 +248,27 @@ pub fn check_lease_batch_rule() {
     assert(actual == 2); // checks lease_batch_rule with check_lease_batch_rule in lease_batch_charges_literal_token_counts
 }
 
-pub fn check_v4_rule() {
-    let actual = public_v4(172, 31, 255);
-    assert(!actual); // checks v4_rule with check_v4_rule in address_ranges_and_mapped_family
+pub fn check_v4_rule(third: u8, fourth: u8) {
+    let beside = public_v4(192, 0, 1, 0);
+    assert(beside); // checks v4_rule with check_v4_rule in iana_registry_prefix_edges
+    let assigned = public_v4(192, 0, 0, 0);
+    let documentation = public_v4(192, 0, 2, 0);
+    let relay = public_v4(192, 88, 99, 2);
+    let address = public_v4(192, 0, third, fourth);
+    let relay_range = public_v4(192, 88, 99, fourth);
+    let private = public_v4(172, 31, 255, 255);
+    assert(!assigned && !documentation && !relay && !private);
+    assert(address <==> (third != 0 && third != 2));
+    assert(relay_range <==> (fourth != 2));
 }
 
-pub fn check_native_v6_rule() {
-    let actual = public_native_v6(0x3fff, 0);
-    assert(!actual); // checks native_v6_rule with check_native_v6_rule in address_ranges_and_mapped_family
+pub fn check_native_v6_rule(second: u16) {
+    let beside = public_native_v6(0x3fff, 0x1000);
+    assert(beside); // checks native_v6_rule with check_native_v6_rule in iana_registry_prefix_edges
+    let documentation = public_native_v6(0x3fff, 0x0fff);
+    let address = public_native_v6(0x3fff, second);
+    assert(!documentation);
+    assert(address <==> (0x1000 <= second));
 }
 
 pub fn check_mapped_rule() {
@@ -707,9 +676,9 @@ pub fn lease_batches_never_request_zero_tokens(limit: u32, history: u32, in_flig
 }
 
 pub fn private_ipv4_prefixes_are_refused(second: u8, third: u8) {
-    let private = public_v4(10, second, third);
+    let private = public_v4(10, second, third, 0);
     assert(!private);
-    let public = public_v4(8, 8, 8);
+    let public = public_v4(8, 8, 8, 8);
     assert(public);
 }
 

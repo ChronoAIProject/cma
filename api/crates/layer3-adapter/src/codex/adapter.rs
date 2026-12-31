@@ -29,14 +29,6 @@ impl SandboxAdapter for CodexAdapter {
             .await
     }
 
-    async fn prepare_revive_receiver(
-        &self,
-        handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
-        self.hosted.prepare_revive_receiver(handle, receiver).await
-    }
-
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
@@ -448,19 +440,11 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> Result<ConversationChannel> {
         self.hosted
-            .reconnect_agent(
-                handle,
-                authority_fence,
-                request,
-                retained_permission,
-                conversation_id,
-                updates,
-            )
+            .reconnect_agent(handle, authority_fence, request, conversation_id, updates)
             .await
     }
 
@@ -481,7 +465,6 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         recovered_prompt: Option<crate::PromptIdentity>,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -491,7 +474,6 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
-                retained_permission,
                 conversation_id,
                 recovered_prompt,
                 updates,
@@ -504,7 +486,6 @@ impl SandboxAdapter for CodexAdapter {
         handle: &RuntimeHandle,
         authority_fence: u64,
         request: &AgentOpenRequest,
-        retained_permission: crate::PermissionLevel,
         conversation_id: &str,
         operation_sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -514,7 +495,6 @@ impl SandboxAdapter for CodexAdapter {
                 handle,
                 authority_fence,
                 request,
-                retained_permission,
                 conversation_id,
                 operation_sequence,
                 updates,

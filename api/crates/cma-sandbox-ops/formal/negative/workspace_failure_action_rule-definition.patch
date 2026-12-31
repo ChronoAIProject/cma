@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules_spec.rs
++++ b/src/workspace_worker/workspace_settlement_rules_spec.rs
+@@ -7,1 +7,1 @@
+-        WorkspaceFailureAction::WaitForCustody => retryable && custody_deferred,
++        WorkspaceFailureAction::WaitForCustody => custody_deferred,

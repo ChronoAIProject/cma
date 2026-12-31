@@ -3,30 +3,16 @@ use crate::connections::{
     subscription_store::{PendingLogin, SubscriptionRecord, SubscriptionStore},
     SubscriptionError,
 };
+use cma_types::{Authorization, SubjectId};
 use layer2_core::trigger_domain::{
     BrokerHandoff, ServiceConnectionError, ServiceConnectionMetadata, ServiceRequirement,
 };
-use layer2_core::{Authorization, SubjectId};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
 
-#[cfg(test)]
-#[path = "subscription_caller_tests.rs"]
-mod subscription_callers;
-
 struct Targets;
-
-#[async_trait::async_trait]
-impl SubscriptionKeyStore for Targets {
-    async fn outside_sandboxes(&self, owner: &SubjectId, id: &str, hash: &str) -> bool {
-        assert_eq!(owner.as_str(), "owner");
-        assert_eq!(hash.len(), 64);
-        id == "external"
-    }
-}
-
 #[async_trait::async_trait]
 impl ConnectionTargets for Targets {
     async fn services(
@@ -134,7 +120,7 @@ impl ServiceConnectionBroker for Broker {
         Ok(BrokerHandoff {
             external_id: intent.into(),
             hosted_url: "https://nyx.example/connect/test".into(),
-            expires_at: layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
+            expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
         })
     }
     async fn handoff_state(
@@ -160,15 +146,10 @@ impl SubscriptionStore for Store {
     }
     async fn replace(
         &self,
-        old: &SubscriptionRecord,
-        next: SubscriptionRecord,
+        _: &SubscriptionRecord,
+        _: SubscriptionRecord,
     ) -> Result<bool, SubscriptionError> {
-        let mut current = self.0.lock().unwrap();
-        if old.revision != current.revision {
-            return Ok(false);
-        }
-        *current = next;
-        Ok(true)
+        Err(SubscriptionError::Unavailable)
     }
 }
 fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
@@ -198,7 +179,6 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
     (
         BrowserConnections {
             targets: Arc::new(Targets),
-            sign_in: SubscriptionSignIn::new(CODEX_SUBSCRIPTION_CONNECTION, Arc::new(Targets)),
             broker: broker.clone(),
             subscriptions: CodexSubscriptions::new(store.clone()),
             repository_access: None,
@@ -212,7 +192,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
 }
 fn target() -> ConnectionTarget {
     ConnectionTarget::Agent {
-        id: layer2_core::AgentId("agent".into()),
+        id: cma_types::AgentId("agent".into()),
     }
 }
 
@@ -229,16 +209,7 @@ pub fn repository_target() -> ConnectionTarget {
 
 #[cfg(feature = "test-support")]
 pub fn authorization_fixture() -> Arc<BrowserConnections> {
-    changing_authorization_fixture(usize::MAX)
-}
-
-/// The Agent stops needing GitHub after `stable_reads` reads of its services.
-#[cfg(feature = "test-support")]
-pub fn changing_authorization_fixture(stable_reads: usize) -> Arc<BrowserConnections> {
-    struct OwnerTargets {
-        reads: AtomicUsize,
-        stable_reads: usize,
-    }
+    struct OwnerTargets;
 
     #[async_trait::async_trait]
     impl ConnectionTargets for OwnerTargets {
@@ -250,20 +221,14 @@ pub fn changing_authorization_fixture(stable_reads: usize) -> Arc<BrowserConnect
             if caller.subject.as_str() != "owner" || *selected != target() {
                 return Err(ConnectionError::NotFound);
             }
-            let changed = self.reads.fetch_add(1, Ordering::SeqCst) >= self.stable_reads;
             Ok(["api-drive", "api-github", CODEX_SUBSCRIPTION_CONNECTION]
-                .into_iter()
-                .filter(|service| !changed || *service != "api-github")
                 .map(ServiceId::new)
-                .collect())
+                .to_vec())
         }
     }
 
     let (mut connections, _, _, _) = fixture();
-    connections.targets = Arc::new(OwnerTargets {
-        reads: AtomicUsize::new(0),
-        stable_reads,
-    });
+    connections.targets = Arc::new(OwnerTargets);
     Arc::new(connections)
 }
 #[cfg(test)]
@@ -300,20 +265,10 @@ async fn cancel_requires_a_selected_service_before_cancelling_subscription() {
     let mut other = active();
     other.service_id = ServiceId::new("api-github");
     assert!(call(Some(other)).await.is_ok());
-
-    // Only a verified caller may end the owner's subscription sign-in.
     assert!(matches!(
         call(Some(active())).await,
-        Err(ConnectionError::SubscriptionCaller)
-    ));
-    use layer2_core::sandbox::agent_io::ApprovalOrigin::Person;
-    let mut earlier = active();
-    earlier.intent_id = "earlier-login".into();
-    assert!(matches!(
-        Person.scope(call(Some(earlier))).await,
         Err(ConnectionError::Changed)
     ));
-    assert!(Person.scope(call(Some(active()))).await.is_ok());
 }
 
 #[tokio::test]
@@ -463,13 +418,7 @@ async fn connection_start_requires_owned_target_and_exact_required_service() {
         Err(ConnectionError::Invalid)
     ));
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
-    let started = layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey {
-        id: None,
-        sha256: None,
-    }
-    .scope(service.start(&caller, request("api-github")))
-    .await
-    .unwrap();
+    let started = service.start(&caller, request("api-github")).await.unwrap();
     assert_eq!(started.owner, "owner");
     assert_eq!(started.service_id.as_str(), "api-github");
     assert_eq!(broker.starts.load(Ordering::SeqCst), 1);
@@ -505,7 +454,7 @@ async fn full_connection_check_overlaps_both_reads_only_after_target_authorizati
         &caller,
         CheckRequest {
             target: ConnectionTarget::Sandbox {
-                id: layer2_core::SandboxId("sandbox".into()),
+                id: cma_types::SandboxId("sandbox".into()),
             },
             active: None,
         },

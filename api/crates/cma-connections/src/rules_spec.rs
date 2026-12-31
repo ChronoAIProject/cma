@@ -1,12 +1,31 @@
 verus! {
 
+pub open spec fn provenance_read_rule<T>(
+    observed: Result<T, ProvenanceReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(ProvenanceReadError::Missing))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(ProvenanceReadError::Unavailable))
+}
+
+pub open spec fn access_request_read_rule<T>(
+    observed: Result<T, AccessRequestReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(AccessRequestReadError::NotFound))
+    &&& (result == Err(ConnectionError::Changed)) <==> (observed == Err(AccessRequestReadError::Conflict))
+    &&& (result == Err(ConnectionError::Forbidden)) <==> (observed == Err(AccessRequestReadError::Forbidden))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(AccessRequestReadError::Unavailable))
+}
+
 pub open spec fn wire(result: (u16, &'static str, &'static str), status: u16, code: &'static str, detail: &'static str) -> bool {
     result.0 == status && result.1@ == code@ && result.2@ == detail@
 }
 
 pub open spec fn problem_rule(error: ConnectionError, result: (u16, &'static str, &'static str)) -> bool {
     &&& (error is Forbidden) ==> wire(result, 403, "forbidden", "This account cannot connect services for this operation.")
-    &&& (error is SubscriptionCaller) ==> wire(result, 403, "subscription_sign_in_requires_external_caller", "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.")
     &&& (error is NotFound) ==> wire(result, 404, "connection_target_not_found", "The selected sandbox, profile or session is no longer available.")
     &&& (error is Invalid) ==> wire(result, 422, "invalid_connection_request", "This service is not required by the selected sandbox.")
     &&& (error is Unavailable) ==> wire(result, 503, "connection_unavailable", "The connection could not be verified. Please try again.")
@@ -35,51 +54,6 @@ pub open spec fn handoff_plan_rule<T>(mode: HandoffMode<T>, service: &str, resul
 
 pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
     !result <==> (!https || has_user || has_password)
-}
-
-pub open spec fn browser_service_rule(service: &str, resolved: Seq<&str>, force: bool, accepted: bool) -> bool {
-    accepted <==> (service_selected(service, resolved) && (!force || service@ == "cma:codex-subscription"@))
-}
-
-pub open spec fn browser_handoff_url_rule(scheme: &str, username: &str, password: Option<&str>, accepted: bool) -> bool {
-    accepted <==> (scheme@ == "https"@ && username@.len() == 0 && password is None)
-}
-
-pub open spec fn browser_consent_grant_rule(
-    session: Option<&str>, subject: &str, catalog: bool, agent: bool,
-    agent_access: bool, grant: Option<ConsentGrant>,
-) -> bool {
-    let owns_session = session is Some && session->Some_0@ == subject@;
-    let selected_scope = owns_session && !catalog;
-    let catalog_scope = owns_session && catalog && agent && agent_access;
-    &&& (grant is Some) <==> (selected_scope || catalog_scope)
-    &&& selected_scope ==> match grant {
-        Some(ConsentGrant::ResolvedExcept(excluded)) => excluded@ == "cma:codex-subscription"@,
-        _ => false,
-    }
-    &&& catalog_scope ==> match grant {
-        Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@,
-        _ => false,
-    }
-}
-
-pub open spec fn consent_service_prefix<'a>(resolved: Seq<&'a str>, excluded: &str, length: nat) -> Seq<&'a str>
-    decreases length
-{
-    if length == 0 {
-        Seq::empty()
-    } else {
-        let previous = consent_service_prefix(resolved, excluded, (length - 1) as nat);
-        let service = resolved[length - 1];
-        if service@ == excluded@ { previous } else { previous.push(service) }
-    }
-}
-
-pub open spec fn browser_consent_services_rule<'a>(grant: ConsentGrant, resolved: Seq<&'a str>, selected: Seq<&'a str>) -> bool {
-    match grant {
-        ConsentGrant::Only(service) => selected == seq![service],
-        ConsentGrant::ResolvedExcept(excluded) => selected == consent_service_prefix(resolved, excluded, resolved.len()),
-    }
 }
 
 pub open spec fn requirement_path_rule(agent: bool, has_active: bool, result: bool) -> bool {
@@ -153,13 +127,18 @@ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option
     result <==> (observed is Some && observed->Some_0@ == expected@)
 }
 
-pub open spec fn subscription_record_selection_rule<T, E>(
-    observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
+#[verifier::prophetic]
+pub open spec fn subscription_record_selection_rule<'a, O, I, C, P, L, E, F: FnOnce(&'a O) -> &'a str>(
+    observed: Result<Option<&'a SubscriptionRecord<O, I, C, P, L>>, E>, expected: &str, owner_text: F,
+    result: Result<&'a SubscriptionRecord<O, I, C, P, L>, SubscriptionReadRefusal<E>>,
 ) -> bool {
-    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
-    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
-    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
-    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
+    match observed {
+        Err(error) => result == Err(SubscriptionReadRefusal::Store(error)),
+        Ok(None) => result == Err(SubscriptionReadRefusal::SignInRequired),
+        Ok(Some(record)) => exists|owner: &'a str| #[trigger] owner_text.ensures((&record.owner,), owner)
+            && (owner@ == expected@ ==> result == Ok(record))
+            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired)),
+    }
 }
 
 pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
@@ -897,69 +876,6 @@ pub open spec fn native_frame_chunk_rule(
     &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
 }
 
-pub open spec fn native_frame_start_rule<T>(usable: bool, admitted: T, result: Option<T>) -> bool {
-    &&& (result is Some) <==> usable
-    &&& result is Some ==> result == Some(admitted)
-}
-
-pub open spec fn native_frame_remaining_rule(buffer: Seq<u8>, used: usize, result: Option<usize>) -> bool {
-    &&& (result is Some) <==> (used < buffer.len())
-    &&& result is Some ==> result->Some_0 as int == buffer.len() - used as int
-}
-
-pub open spec fn native_frame_append_rule(
-    before: Seq<u8>, after: Seq<u8>, prior: usize, used: usize, available: Seq<u8>,
-    result: NativeFrameAdvance,
-) -> bool {
-    let (copied, stopped) = match result {
-        NativeFrameAdvance::End => (0usize, false),
-        NativeFrameAdvance::Consume { count, after } => (count, after is Complete),
-    };
-    &&& (result is Consume) <==> (copied > 0)
-    &&& used as int == prior as int + copied as int
-    &&& used <= before.len()
-    &&& copied <= available.len()
-    &&& native_frame_chunk_rule(available, (before.len() - prior) as usize, (copied, stopped))
-    &&& after == before.take(prior as int) + available.take(copied as int) + before.skip(used as int)
-}
-
-pub open spec fn written_frame_rule(buffer: Seq<u8>, used: usize, limit: usize, accepted: bool) -> bool {
-    accepted <==> (0 < used <= buffer.len() && used <= limit && buffer[used as int - 1] == 10u8)
-}
-
-pub open spec fn pending_login_tag_rule(state: u8, pending: bool) -> bool {
-    pending <==> (state == 0)
-}
-
-pub open spec fn login_clock_nanos_rule(before_epoch: bool, seconds: u64, nanos: u32, at: i128) -> bool {
-    let magnitude = seconds as int * 1_000_000_000 + nanos as int;
-    at as int == (if before_epoch { -magnitude } else { magnitude })
-}
-
-pub open spec fn timed_login_rule(
-    state: u8, now: i128, deadline: i128, heartbeat_nanos: Option<u128>, result: PendingState,
-) -> bool {
-    login_heartbeat_rule(state == 0, deadline <= now, heartbeat_nanos, result)
-}
-
-pub open spec fn native_device_login_rule<T, E>(
-    url: NativeDeviceEndpoint, code: Seq<u8>, parsed_id: Result<T, E>, accepted: bool,
-) -> bool {
-    accepted <==> (
-        parsed_id is Ok && device_code_rule(code, true)
-        && device_url_rule(url.scheme, url.host, url.path, url.username, url.password, url.query, url.fragment, true)
-    )
-}
-
-pub open spec fn subscription_result_bytes_rule(
-    shared_owner: usize, access_token: usize, account_capacity: usize, plan_capacity: Option<usize>,
-    result: Option<usize>,
-) -> bool {
-    let inline = shared_owner as int + access_token as int;
-    let owned_strings = account_capacity as int + (if plan_capacity is Some { plan_capacity->Some_0 as int } else { 0int });
-    allocation_bytes_rule(inline + owned_strings, result)
-}
-
 pub open spec fn projected_requirement_state_rule<T>(
     reported: T, missing: T, service: &str, active: Option<&str>, satisfied: Option<bool>, result: T,
 ) -> bool {
@@ -1009,6 +925,36 @@ pub open spec fn row_labels_rule(
     &&& (mode is Hosted) ==> result.connection_mode@ == "hosted"@
     &&& (mode is Manual) ==> result.connection_mode@ == "manual"@
     &&& (mode is Unknown) ==> result.connection_mode@ == "unknown"@
+}
+
+pub open spec fn observed_repository_binding_rule(
+    observed: &RepositoryBindingObservations,
+    agent_generation: Option<u64>,
+    sandbox_active: bool,
+    selection: Option<BindingCandidate<'_>>,
+    service: &str,
+    result: BindingProgress<'_>,
+) -> bool {
+    let eligible = agent_generation is Some
+        && observed.runtime_generation == agent_generation
+        && observed.scope_runtime_matches != Some(false)
+        && !observed.operation_in_flight && observed.sandbox_valid
+        && observed.managed && observed.credential_valid;
+    let has_selection = selection is Some && selection->Some_0.service@ == service@;
+    &&& !eligible ==> result is Unknown
+    &&& (result is Unselected) <==> (eligible && !has_selection)
+    &&& (eligible && has_selection) ==> {
+        let chosen = selection->Some_0;
+        let generation = observed.current_generation;
+        let delivered = sandbox_active && observed.delivered && !observed.pending
+            && generation == Some(observed.key_generation)
+            && observed.generation_floor < observed.key_generation;
+        let scheduled = sandbox_active && (observed.pending || observed.rotation_needed);
+        binding_progress_rule(
+            chosen.in_scope, chosen.connection,
+            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+        )
+    }
 }
 
 }

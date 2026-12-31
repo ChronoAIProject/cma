@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -68,3 +68,3 @@
+     let recorded = (observed.runtime_id@, observed.boot_id@, observed.scope_id@);
+-    result == (wanted == recorded && recorded.0.len() > 0 && recorded.1.len() > 0 && recorded.2.len() > 0)
++    result == (wanted.0 == recorded.0 && wanted.1 == recorded.1 && recorded.0.len() > 0 && recorded.1.len() > 0 && recorded.2.len() > 0)
+ }

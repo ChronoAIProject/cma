@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -36,1 +36,1 @@
+-    count > 1 || dispatched
++    count > 0 || dispatched

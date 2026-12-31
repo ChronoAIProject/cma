@@ -1,7 +1,0 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -873,3 +873,3 @@
-     if binding {
--        return None;
-+        return owner;
-     }

@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -229,3 +229,3 @@
+                     &&& release_lease_rule(work.0, LeaseRelease::KeepSchedule, work.1)
+-                    &&& audit.kind == (ErasureEventKind::Blocked { reason: audit_reason })
++                    &&& (step == ErasureStep::Inventory || audit.kind == (ErasureEventKind::Blocked { reason: audit_reason }))
+                 },

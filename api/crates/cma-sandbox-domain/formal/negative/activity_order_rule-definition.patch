@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/order_spec.rs
++++ b/src/store/runtime_activity/order_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn activity_order_rule(left: &[u8], right: &[u8], result: bool) -> bool {
+-    result == strict_byte_order(left@, right@)
++    result ==> strict_byte_order(left@, right@)
+ }

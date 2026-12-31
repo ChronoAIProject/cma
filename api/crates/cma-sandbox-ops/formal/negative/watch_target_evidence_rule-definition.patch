@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules_spec.rs
++++ b/src/outbox_finality_rules_spec.rs
+@@ -21,1 +21,1 @@
+-        WatchTargetEvidence::Closed => observed == 0 && (((status is Revoked) && revoked > 0) || ((status is Exhausted) && revoked == 0)),
++        WatchTargetEvidence::Closed => observed == 0 && ((status is Revoked) || ((status is Exhausted) && revoked == 0)),

@@ -1,0 +1,81 @@
+use cma_sandbox_domain::credential::{
+    service_access_successor_allowed, InitialServiceConnection, RepositoryCredentialRequirement,
+    SandboxCredentialSource, SandboxCredentialState, SandboxServiceGrant,
+    SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
+};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+use cma_types::{ServiceId, SubjectId};
+
+#[test]
+fn ordinary_save_preserves_ordered_service_authority() {
+    let repo = ServiceId::new("repository");
+    let owner = SubjectId("owner".into());
+    let connection = ServiceConnectionSelection {
+        service: repo.clone(),
+        connection_id: "connection".into(),
+    };
+    let original = SandboxCredentialState {
+        source: SandboxCredentialSource::ManagedConnection {
+            initial: InitialServiceConnection {
+                selection: connection.clone(),
+                requirement: RepositoryCredentialRequirement::PrivateRepositoryRead,
+                repository: "owner/repository".into(),
+            },
+        },
+        reaches: vec![repo.clone(), ServiceId::new("other")],
+        service_grants: vec![SandboxServiceGrant {
+            services: vec![ServiceId::new("one"), ServiceId::new("two")],
+            authorized_by: owner.clone(),
+            authorized_at: "recorded".into(),
+            credential_generation_floor: 5,
+        }],
+        service_scope: Some(SandboxServiceScopeRevision {
+            revision: 6,
+            services: vec![repo.clone()],
+            connection: Some(connection),
+            authorized_by: owner,
+            authorized_at: "recorded".into(),
+            credential_generation_floor: 7,
+            runtime: RuntimeBinding {
+                runtime_id: "runtime".into(),
+                runtime_version: "image".into(),
+                boot_id: Some("boot".into()),
+                provision_generation: Some(1),
+                bound_at: "original binding".into(),
+            },
+            runtime_services: vec![repo],
+        }),
+        key_generation: 8,
+        delivered: false,
+        current: None,
+        pending: None,
+        revoke_debt: Vec::new(),
+        sign_in: SandboxSignInState::NotRequired,
+    };
+    let mut next = original.clone();
+    next.key_generation = 9;
+    next.delivered = true;
+    assert!(service_access_successor_allowed(&original, &next));
+    let edits: [fn(&mut SandboxCredentialState); 8] = [
+        |next| next.key_generation -= 1,
+        |next| next.source = SandboxCredentialSource::Managed,
+        |next| next.reaches.reverse(),
+        |next| next.service_grants[0].services.reverse(),
+        |next| next.service_grants[0].credential_generation_floor += 1,
+        |next| next.service_scope = None,
+        |next| next.service_scope.as_mut().unwrap().connection = None,
+        |next| {
+            next.service_scope
+                .as_mut()
+                .unwrap()
+                .runtime
+                .bound_at
+                .push('x')
+        },
+    ];
+    for edit in edits {
+        let mut next = original.clone();
+        edit(&mut next);
+        assert!(!service_access_successor_allowed(&original, &next));
+    }
+}

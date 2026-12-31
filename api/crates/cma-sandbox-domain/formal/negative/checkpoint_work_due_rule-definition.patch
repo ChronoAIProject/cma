@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records_spec.rs
++++ b/src/checkpoint_capture_records_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn checkpoint_work_due_rule(work: &CheckpointCaptureWork, now: &str, due: bool) -> bool {
+-    due == (!strict_byte_order(now.spec_bytes(), encode_utf8(work.ready_at@))
++    due ==> (!strict_byte_order(now.spec_bytes(), encode_utf8(work.ready_at@))
+         && (work.lease is Some ==> !strict_byte_order(now.spec_bytes(), encode_utf8(work.lease->0.expires_at@))))

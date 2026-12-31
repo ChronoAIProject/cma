@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -507,3 +507,3 @@
+ pub fn erasure_effects_complete(after: u32, effect_count: u32) -> bool {
+-    after == effect_count
++    after <= effect_count
+ }

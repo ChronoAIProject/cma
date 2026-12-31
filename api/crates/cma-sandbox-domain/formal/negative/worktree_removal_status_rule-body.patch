@@ -1,0 +1,7 @@
+--- a/src/worktree.rs
++++ b/src/worktree.rs
+@@ -119,3 +119,3 @@
+ ) -> Result<WorktreeStatus, SandboxModelError> {
+-    if matches!(status, WorktreeStatus::Creating) && has_agent {
++    if matches!(status, WorktreeStatus::Creating) || has_agent {
+         Ok(WorktreeStatus::Removing)

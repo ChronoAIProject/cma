@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -93,3 +93,3 @@
+     &&& position < ERASURE_ORDER@.len()
+-    &&& ERASURE_ORDER@[position as int] == step
++    &&& (step != ErasureStep::ReleaseHomes ==> ERASURE_ORDER@[position as int] == step)
+ }

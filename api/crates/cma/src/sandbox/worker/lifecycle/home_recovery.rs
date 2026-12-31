@@ -1,8 +1,11 @@
+pub(super) use cma_sandbox_ops::worker::lifecycle::revive::retained_revive_successor;
+use cma_sandbox_ops::worker::lifecycle::revive::{
+    admits_successor, revive_authority_matches, select_recorded_image, stopped_predecessor_matches,
+    RetainedSource, StoppedPredecessor,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
-use layer3_adapter::{
-    AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus,
-};
+use layer3_adapter::{AdapterError, RuntimeHandle, RuntimeProvisionRequest, RuntimeStatus};
 
 use super::super::fenced_timeout::{OperationContext, PhaseBError};
 use super::super::SandboxWorker;
@@ -20,12 +23,26 @@ pub(super) fn revive_receiver_identity(
         home_identity: observed.home_identity.clone(),
         boot_id: observed.boot_id.clone(),
     };
-    if batch
+    use cma_sandbox_ops::worker::authority_rules::{receiver_matches, ReceiverCoordinates};
+    let recorded = batch
         .request()
         .provenance
         .as_ref()
-        .is_none_or(|provenance| provenance.runtime != identity)
-    {
+        .map(|provenance| ReceiverCoordinates {
+            sandbox: &provenance.runtime.sandbox_id,
+            generation: provenance.runtime.generation,
+            home: &provenance.runtime.home_identity,
+            boot: &provenance.runtime.boot_id,
+        });
+    if !receiver_matches(
+        recorded,
+        ReceiverCoordinates {
+            sandbox: &identity.sandbox_id,
+            generation: identity.generation,
+            home: &identity.home_identity,
+            boot: &identity.boot_id,
+        },
+    ) {
         return Err(AdapterError::Rejected(
             "Revive payload receiver differs from verified boot".into(),
         )
@@ -48,40 +65,13 @@ impl SandboxWorker {
         batch: super::reopen_owned::RetainedReopenBatch,
         dispatch: &super::conversations::RetainedReopenDispatch,
     ) -> Result<super::conversations::DispatchedRetainedReopen, RetainedEffectError> {
-        batch.require_dispatch(runtime, dispatch)?;
-        let adapter = self.dependencies.adapter.as_ref();
-        let prepared = adapter
-            .prepare_revive_receiver(runtime, receiver)
-            .await
-            .map_err(|error| match error {
-                AdapterError::AccessRevoked | AdapterError::Rejected(_) => {
-                    RetainedEffectError::CustodyLost
-                }
-                AdapterError::RuntimeCapacity(_) => {
-                    AdapterError::Unavailable(error.to_string()).into()
-                }
-                other => other.into(),
-            })?;
-        let send = crate::sandbox::worker::with_confirmed_sandbox_receiver(
+        crate::sandbox::worker::with_confirmed_sandbox_receiver(
             ctx,
             runtime,
             receiver,
-            layer3_adapter::hosted::PreparedReviveReceiver::send(
-                batch.send(adapter, runtime, dispatch),
-            ),
-        );
-        match prepared {
-            Some(receiver) => {
-                let mut result = None;
-                receiver
-                    .run(std::pin::pin!(async {
-                        result = Some(send.await);
-                    }))
-                    .await;
-                result.ok_or(RetainedEffectError::CustodyLost)?
-            }
-            None => send.await,
-        }
+            batch.send(self.dependencies.adapter.as_ref(), runtime, dispatch),
+        )
+        .await
         .map_err(|error| match error {
             SandboxStoreError::Conflict | SandboxStoreError::NotFound => {
                 RetainedEffectError::CustodyLost
@@ -104,19 +94,25 @@ impl SandboxWorker {
         generation: u64,
         funded_until: Option<u64>,
     ) -> std::result::Result<(RuntimeHandle, RuntimeStatus), RetainedEffectError> {
-        if sandbox.status != SandboxStatus::Reviving
-            || ctx.sandbox_id != sandbox.id
-            || ctx.runtime_generation != generation
-            || sandbox.runtime.is_some()
-            || generation != sandbox.lifecycle.runtime_generation_high_water
-        {
+        if !revive_authority_matches(
+            sandbox.status == SandboxStatus::Reviving,
+            ctx.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            ctx.runtime_generation,
+            generation,
+            sandbox.lifecycle.runtime_generation_high_water,
+            sandbox.runtime.is_some(),
+        ) {
             return Err(RetainedEffectError::CustodyLost);
         }
         let binding = sandbox
             .lifecycle
             .suspended_runtime
             .as_deref()
-            .filter(|binding| binding.runtime_version == admitted_image)
+            .filter(|binding| {
+                select_recorded_image(Some(binding.runtime_version.as_str()), admitted_image)
+                    .is_some()
+            })
             .ok_or_else(|| AdapterError::Rejected("Op 7 retained image changed".into()))?;
         let home = sandbox
             .retained_home_recovery()
@@ -127,7 +123,7 @@ impl SandboxWorker {
         sandbox
             .verify_revive_home(home, lease)
             .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if admitted_image.is_empty() || generation <= home.source_generation {
+        if !admits_successor(admitted_image, home.source_generation, generation) {
             return Err(AdapterError::Rejected("Op 7 admission changed".into()).into());
         }
 
@@ -367,22 +363,6 @@ fn rollback_scope_result(result: Result<bool, PhaseBError>) -> layer3_adapter::R
             SandboxStoreError::RetainedRuntimeUnverified.to_string(),
         )),
     }
-}
-
-pub(super) fn retained_revive_successor(
-    sandbox: &Sandbox,
-    source: &RuntimeAdoptionRequest,
-    generation: u64,
-) -> RuntimeAdoptionRequest {
-    let mut successor = source.clone();
-    successor.generation = generation;
-    successor.spec.reaches = sandbox
-        .credential
-        .effective_reaches()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    successor
 }
 
 impl SandboxWorker {

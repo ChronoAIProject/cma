@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -78,3 +78,3 @@
+         None => None,
+-        Some(runtime) => Some((super::audit::field_text(runtime.boot_id), runtime.id@,
++        Some(runtime) => Some((None, runtime.id@,
+             runtime.version@, runtime.provision_generation, runtime.bound_at@)),

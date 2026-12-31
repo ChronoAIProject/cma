@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -320,3 +320,3 @@
+ pub fn runtime_protection(sandbox: bool, handle: bool) -> bool {
+-    sandbox || handle
++    sandbox
+ }

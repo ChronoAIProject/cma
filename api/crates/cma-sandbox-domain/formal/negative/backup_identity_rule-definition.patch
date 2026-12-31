@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -397,3 +397,3 @@
+         id.len() > sandbox.len() + 4
+-            && id[0] == b'h' && id[1] == b'b' && id[2] == b'-'
++            && id[0] == b'h' && id[1] == b'b'
+             && id[separator] == b'-'

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cma_sandbox_ops::outbox_channel::deliver_channel;
 use layer2_core::DerivedOpKey;
 
 use super::worker::{digest, Failure};
@@ -51,12 +52,12 @@ pub(super) async fn deliver_channels(
         .effect_key("unbind", &digest(targets)?)
         .ok_or(Failure::Retry(AttemptError::ProofUnavailable))?;
     let channels = channels.ok_or(Failure::Retry(AttemptError::Unavailable))?;
-    let evidence_id = match unbind(channels, row, targets, &key, current, false).await {
-        Err(UnbindFailure::VersionConflict) => {
-            unbind(channels, row, targets, &key, current, true).await
-        }
-        other => other,
-    }
+    let key = &key;
+    let evidence_id = deliver_channel(
+        |after_conflict| unbind(channels, row, targets, key, current, after_conflict),
+        |error| matches!(error, UnbindFailure::VersionConflict),
+    )
+    .await
     .map_err(unbind_failure)?;
     Ok(AttemptResult::Settled { evidence_id })
 }

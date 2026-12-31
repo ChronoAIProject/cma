@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -37,1 +37,1 @@
+-        let terminal = state is Isolated || state == DiscardState::Absent;
++        let terminal = state == DiscardState::Absent;

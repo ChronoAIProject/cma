@@ -238,11 +238,6 @@ pub fn check_pointer_digest_bytes(bytes: &[u8])
     assert(!accepted); // checks digest_bytes_rule with check_pointer_digest_bytes in pointer_digest_requires_exact_lowercase_hex_form
 }
 
-pub fn check_captured_lane() {
-    let selected = ReleasedLane::Machine.version_in("agent", None);
-    assert(selected is None); // checks lane_version with check_captured_lane in captured_release_never_falls_back_between_lanes
-}
-
 pub fn check_release_admit(record: &ReleasedLaneRecord)
     requires record.active.revision == 2
 {

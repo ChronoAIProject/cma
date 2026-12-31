@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -175,3 +175,3 @@
+     result <==> {
+-        &&& runtime.provision_generation == Some(high_water)
++        &&& runtime.provision_generation is Some
+         &&& high_water != 0

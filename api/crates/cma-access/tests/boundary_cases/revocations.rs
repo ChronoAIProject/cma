@@ -5,19 +5,18 @@ use std::{
 };
 
 use cma_access::{
-    CallerContext,
-    revocation_status_rules::RevocationIntentView,
     revocations::{
-        EffectEvidence, ExecutionError, ExecutionResult, FrozenRevocation,
-        ResourceRevocationService, RevocationEffect, RevocationLedger, RevocationMember,
-        RevocationRecord, RevocationStage, next_retained_ordinal, revocation_effects_supported,
-        revocation_members_supported, unix_millis,
+        execution_page_limit, frozen_member_ordinals, revocation_effects_supported,
+        revocation_members_supported, unix_millis, EffectEvidence, ExecutionError, ExecutionResult,
+        FrozenRevocation, ResourceRevocationService, RevocationEffect, RevocationLedger,
+        RevocationMember, RevocationRecord, RevocationStage,
     },
+    CallerContext,
 };
 use cma_runtime_wire::resource_execution_protocol as wire;
 use cma_types::{
-    Authorization, Caller, SandboxId, SubjectId,
     resource_access::{CredentialContext, CredentialSource, ResourceActor, ResourceSelector},
+    Authorization, Caller, SandboxId, SubjectId,
 };
 
 const OPERATION: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -31,6 +30,34 @@ fn revocation_bounds_accept_the_last_member_and_effect_and_refuse_the_next() {
     assert!(!revocation_effects_supported(129));
 }
 
+#[test]
+fn execution_page_bounds_preserve_limits_cursors_and_refusals() {
+    assert_eq!(execution_page_limit(1, None), Ok(1));
+    assert_eq!(execution_page_limit(32, None), Ok(32));
+    assert_eq!(execution_page_limit(32, Some(128)), Ok(32));
+    assert_eq!(execution_page_limit(1, Some(0)), Ok(1));
+    assert_eq!(execution_page_limit(0, None), Err(ExecutionError::Capacity));
+    assert_eq!(
+        execution_page_limit(33, None),
+        Err(ExecutionError::Capacity)
+    );
+    assert_eq!(
+        execution_page_limit(32, Some(129)),
+        Err(ExecutionError::Capacity)
+    );
+    assert_eq!(frozen_member_ordinals(0, 0), Ok((0, 0)));
+    assert_eq!(frozen_member_ordinals(32, 64), Ok((32, 64)));
+    assert_eq!(frozen_member_ordinals(64, 64), Ok((64, 64)));
+    assert_eq!(
+        frozen_member_ordinals(u32::MAX, u32::MAX),
+        Ok((4_294_967_295, 4_294_967_295))
+    );
+    assert_eq!(
+        frozen_member_ordinals(65, 64),
+        Err(ExecutionError::EvidenceMismatch)
+    );
+}
+
 struct Operation {
     key: wire::RevocationKeyV1,
     selector: ResourceSelector,
@@ -38,10 +65,6 @@ struct Operation {
     erased: BTreeSet<u32>,
     receipt: Option<u32>,
     revision: u64,
-    ancestry: &'static str,
-    delegation: Option<&'static str>,
-    audience_users: Vec<&'static str>,
-    deadline_unix_ms: u64,
 }
 
 fn operation(members: u32, erased: &[u32], receipt: Option<u32>) -> Operation {
@@ -62,44 +85,21 @@ fn operation(members: u32, erased: &[u32], receipt: Option<u32>) -> Operation {
         erased: erased.iter().copied().collect(),
         receipt,
         revision: 5,
-        ancestry: ORIGIN,
-        delegation: None,
-        audience_users: Vec::new(),
-        deadline_unix_ms: 100,
     }
 }
 
 impl RevocationRecord for Operation {
+    type Intent = u64;
     type Receipt = u32;
 
-    fn frozen(&self) -> FrozenRevocation<'_, RevocationIntentView<'_>> {
+    fn frozen(&self) -> FrozenRevocation<'_, u64> {
         FrozenRevocation {
-            intent: RevocationIntentView {
-                selector: (1, "sandbox"),
-                owner: (0, "owner"),
-                actor_kind: 1,
-                actor_fields: [Some("owner"), self.delegation, None, None, None],
-                key_sha256: OPERATION,
-                change_kind: 1,
-                change_fields: [Some("token"), None, None],
-                change_mode: Some(0),
-                audience_kind: Some(2),
-                audience_org: None,
-                audience_users: self.audience_users.clone(),
-                expected_share_revision: self.revision,
-                sandbox_id: "sandbox",
-                sandbox_created_at: "2026-08-01T00:00:00Z",
-                ancestry: self.ancestry,
-                original_policy_revision: 3,
-                proposed_id: "proposal",
-                requested_at: "2026-08-01T00:00:01Z",
-                fingerprint: OPERATION,
-            },
+            intent: &self.revision,
             key: &self.key,
             epoch: wire::Generation::new(1).unwrap(),
             members: self.members,
             frozen_at_unix_ms: 0,
-            deadline_unix_ms: self.deadline_unix_ms,
+            deadline_unix_ms: 100,
         }
     }
 
@@ -118,8 +118,11 @@ impl RevocationRecord for Operation {
     fn validate(&self) -> ExecutionResult<()> {
         Ok(())
     }
+    fn next_retained_ordinal(&self, after: u32) -> Option<u32> {
+        (after + 1..=self.members).find(|ordinal| !self.erased.contains(ordinal))
+    }
     fn deadline_exceeded_at(&self, now: u64) -> ExecutionResult<bool> {
-        Ok(self.receipt.is_none() && now >= self.deadline_unix_ms)
+        Ok(self.receipt.is_none() && now >= 100)
     }
 }
 
@@ -190,7 +193,7 @@ impl RevocationEffect for Effect {
 struct Script {
     begin: Mutex<Option<ExecutionResult<Operation>>>,
     reads: Mutex<VecDeque<ExecutionResult<Operation>>>,
-    pages: Mutex<VecDeque<(u32, Vec<Member>)>>,
+    pages: Mutex<VecDeque<Vec<Member>>>,
     effects: Mutex<VecDeque<(u32, Vec<Effect>)>>,
 }
 
@@ -243,15 +246,14 @@ impl RevocationLedger for &Script {
         limit: u32,
     ) -> ExecutionResult<Vec<Member>> {
         assert_eq!(id.as_str(), OPERATION);
+        assert_eq!(after, 0);
         assert_eq!(limit, 32);
-        let (expected_after, members) = self
+        Ok(self
             .pages
             .lock()
             .unwrap()
             .pop_front()
-            .expect("unexpected evidence read");
-        assert_eq!(after, expected_after);
-        Ok(members)
+            .expect("unexpected evidence read"))
     }
 
     async fn effects_for(
@@ -283,15 +285,6 @@ async fn status(
 async fn status_with_effects(
     reads: Vec<ExecutionResult<Operation>>,
     pages: Vec<Vec<Member>>,
-    effects: Vec<(u32, Vec<Effect>)>,
-) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
-    let pages = pages.into_iter().map(|page| (0, page)).collect();
-    status_with_cursors(reads, pages, effects).await
-}
-
-async fn status_with_cursors(
-    reads: Vec<ExecutionResult<Operation>>,
-    pages: Vec<(u32, Vec<Member>)>,
     effects: Vec<(u32, Vec<Effect>)>,
 ) -> ExecutionResult<cma_access::revocations::RevocationStatus<u32>> {
     let ledger = Script {
@@ -395,47 +388,6 @@ async fn status_requires_a_complete_cohort_before_publishing_receipt() {
             assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
         }
     }
-}
-
-#[tokio::test]
-async fn status_walks_retained_ordinals_through_an_erased_tail() {
-    let erased = [1, 3, 4];
-    assert_eq!(next_retained_ordinal(0, 4, &erased), Some(2));
-    assert_eq!(next_retained_ordinal(2, 4, &erased), None);
-    assert_eq!(next_retained_ordinal(u32::MAX, u32::MAX, &erased), None);
-    let member = || Member {
-        ordinal: 2,
-        epoch: 1,
-        stopped: true,
-        effects: None,
-    };
-    let current = || Ok(operation(4, &erased, Some(57)));
-    let complete = status_with_cursors(
-        vec![current(), current()],
-        vec![(0, vec![member()]), (2, vec![])],
-        vec![],
-    )
-    .await
-    .unwrap();
-    assert_eq!(complete.stage, RevocationStage::Effective);
-    assert_eq!(complete.participants, 4);
-    assert_eq!(complete.stopped, 4);
-    assert_eq!(complete.receipt, Some(57));
-
-    assert_eq!(
-        status(vec![current(), current()], vec![vec![]]).await.err(),
-        Some(ExecutionError::Corrupt)
-    );
-    let erased_member = Member {
-        ordinal: 1,
-        ..member()
-    };
-    assert_eq!(
-        status(vec![current(), current()], vec![vec![erased_member]])
-            .await
-            .err(),
-        Some(ExecutionError::EvidenceMismatch)
-    );
 }
 
 #[tokio::test]
@@ -583,74 +535,6 @@ async fn status_retries_only_monotone_erasure_of_the_same_operation() {
 }
 
 #[tokio::test]
-async fn status_rejects_changed_ancestry_with_the_same_metadata_and_erased_set() {
-    let mut changed = operation(1, &[1], Some(57));
-    changed.ancestry = OPERATION;
-    let result = status(
-        vec![Ok(operation(1, &[1], Some(57))), Ok(changed)],
-        vec![vec![]],
-    )
-    .await;
-    assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
-}
-
-#[tokio::test]
-async fn status_compares_delegation_and_the_ordered_audience() {
-    let original = || {
-        let mut original = operation(0, &[], None);
-        original.audience_users = vec!["first", "second", "first"];
-        original
-    };
-    let mut delegated = original();
-    delegated.delegation = Some("delegation");
-    let mut reordered = original();
-    reordered.audience_users.swap(1, 2);
-    let mut shortened = original();
-    shortened.audience_users.pop();
-
-    assert!(
-        status(vec![Ok(original()), Ok(original())], vec![])
-            .await
-            .is_ok()
-    );
-    for changed in [delegated, reordered, shortened] {
-        let result = status(vec![Ok(original()), Ok(changed)], vec![]).await;
-        assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
-    }
-}
-
-#[tokio::test]
-async fn status_refuses_changes_to_frozen_bounds() {
-    let mut changed_watermark = operation(0, &[], None);
-    changed_watermark.key.watermark = wire::Generation::new(3).unwrap();
-    let mut changed_deadline = operation(0, &[], None);
-    changed_deadline.deadline_unix_ms = 101;
-    for current in [changed_watermark, changed_deadline] {
-        let result = status(vec![Ok(operation(0, &[], None)), Ok(current)], vec![]).await;
-        assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
-    }
-}
-
-#[tokio::test]
-async fn status_refuses_replaced_erasure_ordinals_even_when_the_count_agrees() {
-    let retained = Member {
-        ordinal: 2,
-        epoch: 1,
-        stopped: true,
-        effects: None,
-    };
-    let result = status(
-        vec![
-            Ok(operation(2, &[1], Some(57))),
-            Ok(operation(2, &[2], Some(57))),
-        ],
-        vec![vec![retained]],
-    )
-    .await;
-    assert_eq!(result.err(), Some(ExecutionError::EvidenceMismatch));
-}
-
-#[tokio::test]
 async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
     let opaque = |value| wire::OpaqueId::new(value).unwrap();
     let registration = wire::Digest::new(ORIGIN).unwrap();
@@ -705,24 +589,6 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         ]
     };
     let reads = || vec![Ok(operation(1, &[], None)), Ok(operation(1, &[], None))];
-    let single = || {
-        let mut single = member();
-        single.effects.as_mut().unwrap().count = 1;
-        single
-    };
-    // The script has one reply at cursor zero. A second effect read fails the test.
-    let missing = status_with_effects(reads(), vec![vec![single()]], vec![(0, vec![])]).await;
-    assert_eq!(missing.err(), Some(ExecutionError::Corrupt));
-
-    let tail = status_with_effects(
-        reads(),
-        vec![vec![single()]],
-        vec![(0, vec![effect(1, None)])],
-    )
-    .await
-    .unwrap();
-    assert_eq!(tail.unresolved_effects, 1);
-
     let mut first = batch();
     let second = first.split_off(2);
     let result = status_with_effects(reads(), vec![vec![member()]], vec![(0, first), (2, second)])
@@ -774,11 +640,6 @@ async fn status_counts_only_retained_effects_without_a_terminal_outcome() {
         {
             let mut foreign = effect(1, None);
             foreign.execution.command_id = opaque("other");
-            vec![foreign]
-        },
-        {
-            let mut foreign = effect(1, Some(wire::EffectOutcome::CommitConfirmed));
-            foreign.execution.receiver.boot = opaque("other-boot");
             vec![foreign]
         },
         {

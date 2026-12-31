@@ -1,0 +1,6 @@
+--- a/src/native_ownership/inventory_gate_spec.rs
++++ b/src/native_ownership/inventory_gate_spec.rs
+@@ -16,1 +16,2 @@
+-        InventoryClaimRecord::Decode(record) => owned && bounded && annotation == Some(record),
++        InventoryClaimRecord::Decode(record) => owned && annotation == Some(record)
++            && record.spec_bytes().len() <= 131_073,

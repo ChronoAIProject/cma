@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -565,1 +565,1 @@
+-    ended_at.checked_sub(started_at)
++    Some(ended_at.saturating_sub(started_at))

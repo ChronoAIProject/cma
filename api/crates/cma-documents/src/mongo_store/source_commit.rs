@@ -18,14 +18,9 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use crate::rules::CommitAction;
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
-use crate::rules::mongo_write::{
-    document_cas, source_commit_attempt_plan, document_write_action, publication_marker_write,
-    publication_namespace, write_failure, DocumentAttemptPlan, DocumentWriteAction,
-    MarkerWrite, SourceCommitAttempts, WriteFailure,
-};
-use super::write_plan::{document_filter, owner_update};
+const ATTEMPTS: usize = 5;
 
 struct Publication<'a> {
     record: &'a StoredDocument,
@@ -53,7 +48,7 @@ pub(super) async fn publish(
         })?
 }
 
-// formal: core — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. publication_input and edit_metadata check the exact source, revision, immutable reference and receipt frame, and bson_revision checks the BSON revision width. | rules::mongo_records::bson_revision
+// formal: blocked — BTreeMap::get supplies the keyed edit receipt, SHA-256 supplies owner identity and BSON encode prepares storage. publication_input and edit_metadata check the exact source, revision, immutable reference and receipt frame.
 fn prepare<'a>(
     record: &'a StoredDocument,
     source: &'a DocumentSourceReservation,
@@ -74,7 +69,7 @@ fn prepare<'a>(
         Some((expected, key)) => {
             let receipt = record.receipts.get(key).ok_or(DocumentError::Corrupt)?;
             crate::rules::edit_metadata(&receipt.outcome.document, &record.metadata)?;
-            Some((crate::rules::mongo_records::bson_revision(expected)?, key, receipt.fingerprint.as_str()))
+            Some((expected as i64, key, receipt.fingerprint.as_str()))
         }
         None => None,
     };
@@ -113,7 +108,7 @@ pub(super) async fn reconcile_after_majority_read(
 // formal: no decision — Build the publication marker from the source identity.
 pub(super) fn source_marker(source: &DocumentSourceReservation) -> Document {
     doc! {
-        "_id": super::object_authority::key(source),
+        "_id": format!("source_commit:{}:{}:{}", source.owner_hash, source.document_id, source.sha256),
         "document_schema_version": 1_i64,
         "kind": "source_commit",
         "owner_hash": &source.owner_hash,
@@ -147,11 +142,10 @@ impl From<mongodb::error::Error> for WriteError {
 }
 
 impl Publication<'_> {
-    // formal: core — MongoDocumentHooks::commit_transaction supplies the driver outcome. source_commit_attempt_plan binds the attempt cap and exhaustion, and write_failure and document_write_action bind the attempt and abort choices. source_commit_outcome requires reconciliation for Unknown. ClientSession::operation_time supplies the snapshot time. | rules::mongo_write::document_write_action
+    // formal: blocked — MongoDocumentHooks::commit_transaction supplies the driver outcome. commit_action requires reconciliation for Unknown. ClientSession::operation_time supplies the snapshot time.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
-        let attempts = source_commit_attempt_plan();
-        for _ in attempts.attempts() {
+        for _ in 0..ATTEMPTS {
             let mut session = store
                 .rows
                 .client()
@@ -160,29 +154,28 @@ impl Publication<'_> {
                 .map_err(super::quota::unavailable)?;
             match store.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
-                Err(error) => {
-                    write_failure(WriteFailure::Driver { confirmed_retry: is_confirmed_body_retry(&error) })?;
-                    continue;
+                Err(error) if is_confirmed_body_retry(&error) => continue,
+                Err(_) => return Err(DocumentError::Unavailable),
+            }
+            let result = self.write(store, &ledger, &mut session).await;
+            match result {
+                Ok(true) => {}
+                result => {
+                    if store.hooks.abort_guarded(&mut session).await.is_err() {
+                        tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication abort was not acknowledged");
+                    }
+                    match result {
+                        Ok(applied) => return Ok(applied),
+                        Err(WriteError::Driver(error)) if is_confirmed_body_retry(&error) => {
+                            continue;
+                        }
+                        Err(WriteError::Driver(_)) => return Err(DocumentError::Unavailable),
+                        Err(WriteError::Domain(error)) => return Err(error),
+                    }
                 }
             }
-            let staged = self.write(store, &ledger, &attempts, &mut session).await;
-            let observation = staged.map_err(|error| match error {
-                WriteError::Driver(error) => WriteFailure::Driver {
-                    confirmed_retry: is_confirmed_body_retry(&error),
-                },
-                WriteError::Domain(error) => WriteFailure::Domain(error),
-            });
-            let action = document_write_action(observation);
-            if !matches!(action, DocumentWriteAction::Commit) && store.hooks.abort_guarded(&mut session).await.is_err() {
-                tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication abort was not acknowledged");
-            }
-            match action {
-                DocumentWriteAction::Commit => {}
-                DocumentWriteAction::AbortAndReturn(result) => return result,
-                DocumentWriteAction::AbortAndRetry => continue,
-            }
             let state = commit_state(store.hooks.commit_transaction(&mut session).await);
-            match attempts.source_commit_outcome(state)? {
+            match commit_action(state, UncertainCommit::Reconcile, true)? {
                 CommitAction::Return(applied) => return Ok(applied),
                 CommitAction::Retry => continue,
                 CommitAction::Reconcile => {
@@ -193,15 +186,14 @@ impl Publication<'_> {
             }
         }
         tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication exhausted transaction retries");
-        Err(attempts.exhausted())
+        Err(DocumentError::Unavailable)
     }
 
-    // formal: core — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. transaction_insert_miss preserves the original uncertain duplicate. publication_cas checks the live match. publication_namespace, publication_owner_fence, document_cas and publication_marker_write bind the preceding admission and selectors. Slot writes still depend on the session. | rules::mongo_write::publication_marker_write
+    // formal: blocked — MongoDB find_one, update_one, replace_one and insert_one operate under one ClientSession. BSON equality binds reservations and legacy markers. owner_fenced and source_identity check the matched owner and exact source. transaction_insert_miss preserves the original uncertain duplicate. publication_cas checks the live match. Slot writes still depend on the session. | transaction_insert_miss_boundary
     async fn write(
         &self,
         store: &MongoDocumentStore,
         ledger: &Collection<Document>,
-        attempts: &DocumentAttemptPlan<SourceCommitAttempts>,
         session: &mut ClientSession,
     ) -> Result<bool, WriteError> {
         let rows = &store.rows;
@@ -218,30 +210,35 @@ impl Publication<'_> {
             .session(&mut *session)
             .await?
             .ok_or(WriteError::Domain(DocumentError::Unavailable))?;
-        if let Some(namespace) = publication_namespace(
-            state.contains_key("storage_namespace_sha256"),
-            state.contains_key("source_generations"),
-            state.get_bool("source_generations").ok(),
-            store.configured_namespace(),
-        ).map_err(WriteError::Domain)? {
-            super::reclamation_binding::Binding::read(&state, namespace)
-                .map_err(WriteError::Domain)?;
+        if state.contains_key("storage_namespace_sha256")
+            || super::quota::generation_enabled(&state).map_err(WriteError::Domain)?
+        {
+            super::reclamation_binding::Binding::read(
+                &state,
+                store
+                    .configured_namespace()
+                    .ok_or(WriteError::Domain(DocumentError::Unavailable))?,
+            )
+            .map_err(WriteError::Domain)?;
         }
         // The legacy marker branch must compete with a reclamation claim too.
-        let (selector, increment) = owner_update(attempts.publication_owner_fence(&self.source.owner_hash));
+        let owner = super::quota::owner_id(&self.source.owner_hash);
         let update = ledger
-            .update_one(selector, increment)
+            .update_one(
+                doc! {"_id":owner,"document_schema_version":1_i64,"kind":"owner"},
+                doc! {"$inc":{"fence":1_i64}},
+            )
             .session(&mut *session)
             .await?;
         crate::rules::owner_fenced(update.matched_count).map_err(WriteError::Domain)?;
         if let Some((expected, _, _)) = self.edit {
             let result = rows
                 .replace_one(
-                    document_filter(document_cas(
-                        &self.record.metadata.id,
-                        &self.record.metadata.owner_subject,
-                        expected,
-                    )),
+                    doc! {
+                        "_id": &self.record.metadata.id,
+                        "owner_subject": &self.record.metadata.owner_subject,
+                        "revision": expected,
+                    },
                     self.metadata.clone(),
                 )
                 .session(&mut *session)
@@ -263,17 +260,13 @@ impl Publication<'_> {
             return Err(error.into());
         }
 
-        let marker = ledger
+        match ledger
             .find_one(doc! { "_id": &self.marker["_id"] })
             .session(&mut *session)
             .await?
-            .map(|row| {
-                let exact = row == self.marker;
-                (row, exact)
-            });
-        match publication_marker_write(marker, self.fence.is_some()).map_err(WriteError::Domain)? {
-            MarkerWrite::Keep => {}
-            MarkerWrite::Publish(row) => {
+        {
+            Some(row) if crate::rules::legacy_marker(row == self.marker, self.fence.is_some()) => {}
+            Some(row) => {
                 let mut authority = Authority::decode(&row).map_err(WriteError::Domain)?;
                 let fence = self
                     .fence
@@ -298,13 +291,14 @@ impl Publication<'_> {
                         super::quota::QuotaError::Domain(error) => WriteError::Domain(error),
                     })?;
             }
-            MarkerWrite::InsertLegacy => {
+            None if self.fence.is_none() => {
                 // A future claim for an unpublished object must use this same identity.
                 ledger
                     .insert_one(self.marker.clone())
                     .session(&mut *session)
                     .await?;
             }
+            None => return Err(WriteError::Domain(DocumentError::Corrupt)),
         }
         Ok(true)
     }

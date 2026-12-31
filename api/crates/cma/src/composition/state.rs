@@ -54,7 +54,7 @@ impl StartupComposition {
 pub(crate) struct ControlPlaneComposition {
     pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
-    pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
+    pub document_reclaimer: Option<crate::composition::document_persistence::ReclamationWorker>,
     pub account_erasure: Option<super::account_erasure::AccountErasure>,
     pub guild_launch_ending: Option<super::guild_shares::GuildLaunchEndingWorker>,
     pub account_notices: Option<super::account_notices::AccountNoticeWorker>,
@@ -160,7 +160,6 @@ pub(super) mod tests {
             _: &layer3_adapter::RuntimeHandle,
             _: u64,
             _: &layer3_adapter::AgentOpenRequest,
-            _retained_permission: layer3_adapter::PermissionLevel,
             _: &str,
             _: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
         ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {

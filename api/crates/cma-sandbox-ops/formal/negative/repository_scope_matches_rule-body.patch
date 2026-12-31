@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -28,1 +28,1 @@
+-            admitted.repository == route.repository && admitted.public == route.public
++            admitted.repository == route.repository

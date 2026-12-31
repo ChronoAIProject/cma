@@ -1,6 +1,10 @@
 use std::collections::BTreeSet;
 
+use super::super::remaining_ns;
 use super::*;
+use cma_operation_runner::ownership::{
+    lease_span_is_live, preferred_reconciliation_defer, reconciliation_owner_lifetime,
+};
 
 const OWNER_READ_BUDGET: Duration = Duration::from_millis(200);
 
@@ -14,6 +18,7 @@ pub struct ForeignReconciliationOwners {
 impl OwnershipCoordinator {
     /// An unowned Agent only needs its preferred member to check the
     /// queued prompt. This scheduling hint never authorizes a claim.
+    // formal: blocked — Retain the placement read, owned-slot guard, and observed clock. | foreign_prompt_preference_obeys_capacity_and_exact_view_expiry
     pub(crate) fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
         let Some(placement) = self.store.parent_placement() else {
             return false;
@@ -26,17 +31,17 @@ impl OwnershipCoordinator {
             return false;
         };
         let now = Instant::now();
-        if now >= view.valid_until {
+        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
             return false;
         }
         let elapsed = now
             .saturating_duration_since(view.sample_started_at)
             .as_millis() as i64;
-        matches!(
+        preferred_reconciliation_defer(
             placement.preferred_member(parent, &view.membership),
-            Ok(Some(preferred))
-                if preferred.instance_id != self.instance_id
-                    && preferred.can_claim(view.membership.now_ms.saturating_add(elapsed))
+            &self.instance_id,
+            view.membership.now_ms,
+            elapsed,
         )
     }
 
@@ -47,6 +52,7 @@ impl OwnershipCoordinator {
         self.observe_page_owners(candidates, None).await
     }
 
+    // formal: blocked — Keep the bounded store read, first-row set removal, and Tokio deadline projection around the runner decision. | reconciliation_owner_page_consumes_the_first_row_even_if_refused
     pub(crate) async fn observe_page_owners<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
@@ -84,17 +90,18 @@ impl OwnershipCoordinator {
         let mut observations = BTreeMap::new();
         for owner in owners {
             let token = owner.token;
-            if !eligible.remove(&token.agent_id)
-                || token.protocol != super::super::PROTOCOL_VERSION
-                || token.epoch == 0
-                || token.instance_id.is_empty()
-                || token.instance_id == self.instance_id
-            {
+            let removed_candidate = eligible.remove(&token.agent_id);
+            let Some(remaining_ms) = reconciliation_owner_lifetime(
+                removed_candidate,
+                token.identity(),
+                &self.instance_id,
+                owner.remaining_ms,
+            ) else {
                 continue;
-            }
+            };
             // Start at the local instant before the query, so checkout,
             // execution and cursor waits can only shorten the observation.
-            if let Some(deadline) = started.checked_add(Duration::from_millis(owner.remaining_ms)) {
+            if let Some(deadline) = started.checked_add(Duration::from_millis(remaining_ms)) {
                 observations.insert(token.agent_id, deadline);
             }
         }

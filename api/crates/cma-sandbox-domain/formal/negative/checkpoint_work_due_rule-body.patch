@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -68,3 +68,3 @@
+         let now = now.as_bytes();
+-        !activity_ids_ordered(now, self.ready_at.as_str().as_bytes())
++        activity_ids_ordered(self.ready_at.as_str().as_bytes(), now)
+             && match &self.lease {

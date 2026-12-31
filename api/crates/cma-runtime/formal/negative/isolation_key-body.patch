@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -479,1 +479,1 @@
+-    let same_workspace = exact_bytes(saved.1, requested.1);
++    let same_workspace = exact_bytes(saved.0, requested.0);

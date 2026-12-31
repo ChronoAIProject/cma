@@ -1,0 +1,7 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -106,3 +106,3 @@
+                                     || failure.code == "session_capacity_unavailable")
+-                                    && matches!(record.failed_at, Some(at) if at == failure.occurred_at))))
++                                    && record.failed_at.is_some())))
+                 }

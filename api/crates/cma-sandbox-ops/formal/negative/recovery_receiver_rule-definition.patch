@@ -1,0 +1,8 @@
+--- a/src/agent_worker/retained_connection_rules_spec.rs
++++ b/src/agent_worker/retained_connection_rules_spec.rs
+@@ -26,2 +26,3 @@
+-    result == (placement_identity == Some((expected.agent@, sandbox@))
+-        && receiver_identity == (expected.agent@, expected.member@, expected.protocol))
++    let exact_placement = placement_identity == Some((expected.agent@, sandbox@));
++    ((exact_placement && receiver_identity == (expected.agent@, expected.member@, expected.protocol)) ==> result)
++        && (result ==> exact_placement && token.agent@ == expected.agent@ && token.protocol == expected.protocol)

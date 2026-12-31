@@ -33,18 +33,20 @@ fn load(
     require_unpublished: bool,
 ) -> Result<SandboxUnpublishedRecoverySnapshot, SandboxStoreError> {
     let sandbox = state
+        .domain
         .sandboxes
         .get(id)
         .cloned()
         .ok_or(SandboxStoreError::NotFound)?;
     let mut agents = state
+        .domain
         .agents
         .values()
         .filter(|agent| agent.sandbox_id == *id)
         .cloned()
         .collect::<Vec<_>>();
     let mut workspaces = state
-        .workspaces
+        .domain.workspaces
         .values()
         .filter(|workspace| workspace.sandbox_id == *id)
         .cloned()
@@ -59,6 +61,7 @@ fn load(
     }
     for agent in &agents {
         let logs = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);
@@ -106,6 +109,7 @@ pub(super) fn admit(
     let mut candidate = state.clone();
     let sandbox = mutation.sandbox;
     candidate
+        .domain
         .sandboxes
         .insert(sandbox.id.clone(), sandbox.clone());
     append_sandbox_event(

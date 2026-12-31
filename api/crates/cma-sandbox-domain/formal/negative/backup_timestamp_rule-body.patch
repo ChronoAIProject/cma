@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -647,3 +647,3 @@
+     }
+-    decoded.ok_or(HomeBackupError::Invalid("noncanonical timestamp"))
++    decoded.ok_or(HomeBackupError::Exhausted)
+ }

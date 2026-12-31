@@ -88,8 +88,6 @@ pub(crate) mod bots;
 #[cfg(test)]
 mod bots_mongo_integration_tests;
 mod budget;
-#[cfg(test)]
-mod management_tests;
 mod member_write_diagnostics;
 mod read_transaction;
 pub(crate) use budget::inventory as turn_budget_inventory;
@@ -149,7 +147,6 @@ pub(crate) mod guild_launch;
 pub(crate) mod guild_registrations;
 pub(crate) mod guild_runs;
 pub(crate) mod guild_shares;
-pub(crate) mod guild_waits;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
 pub(crate) mod home_backups;

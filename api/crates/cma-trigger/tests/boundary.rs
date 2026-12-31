@@ -4,6 +4,20 @@ use cma_trigger::rules::*;
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]
 mod launch_service_cases;
+#[path = "nyxid_github.rs"]
+mod nyxid_github_cases;
+#[path = "nyxid_github_recorded_scope.rs"]
+mod nyxid_github_recorded_scope_cases;
+#[path = "nyxid_github_verification.rs"]
+mod nyxid_github_verification_cases;
+#[path = "nyxid_handoff.rs"]
+mod nyxid_handoff_cases;
+#[path = "nyxid_protocol.rs"]
+mod nyxid_protocol_cases;
+#[path = "nyxid_requestable.rs"]
+mod nyxid_requestable_cases;
+#[path = "nyxid_requirements.rs"]
+mod nyxid_requirements_cases;
 #[path = "policy_tests.rs"]
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]
@@ -203,39 +217,6 @@ fn launch_policy_fields() {
 }
 
 #[test]
-fn only_an_unchanged_sandbox_wait_is_deferred() {
-    use SandboxWaitAction::{Defer, RecordBlock, Resume};
-
-    let decide =
-        |blocked, observation| sandbox_wait_action(blocked, "sandbox", "owner", observation);
-    for status in ["paused", "reviving"] {
-        let unchanged = Some(("sandbox", "owner", status));
-        assert_eq!(decide(LaunchBlock::Reviving, unchanged), Defer);
-        assert_eq!(decide(LaunchBlock::Paused, unchanged), RecordBlock);
-    }
-    assert_eq!(
-        decide(LaunchBlock::None, Some(("sandbox", "owner", "active"))),
-        RecordBlock
-    );
-    for status in ["active", "failed", "retiring", "retired"] {
-        assert_eq!(
-            decide(LaunchBlock::Reviving, Some(("sandbox", "owner", status))),
-            Resume
-        );
-    }
-    for observation in [
-        None,
-        Some(("other", "owner", "reviving")),
-        Some(("sandbox", "other", "reviving")),
-        Some(("sandbox", "owner", "provisioning")),
-        Some(("sandbox", "owner", "pausing")),
-        Some(("sandbox", "owner", "rotating")),
-    ] {
-        assert_eq!(decide(LaunchBlock::Reviving, observation), RecordBlock);
-    }
-}
-
-#[test]
 fn orchestration_pause_precedence() {
     use BoundaryAction::*;
     for (block, expected) in [
@@ -326,36 +307,6 @@ fn referrer_origin_bounds() {
     assert!(!valid_origin_observation(
         20, true, true, false, false, false, false
     ));
-}
-
-#[test]
-fn parsed_referrer_origin_uses_actual_url_fields() {
-    let origin = ParsedReferrerOrigin {
-        scheme: "https",
-        host: Some("example.com"),
-        username: "",
-        password: None,
-        query: None,
-        fragment: None,
-        path: "/",
-    };
-    assert!(valid_parsed_referrer_origin(512, origin));
-    assert!(valid_parsed_referrer_origin(
-        20,
-        ParsedReferrerOrigin { scheme: "http", path: "", ..origin },
-    ));
-    assert!(!valid_parsed_referrer_origin(513, origin));
-    for invalid in [
-        ParsedReferrerOrigin { scheme: "ftp", ..origin },
-        ParsedReferrerOrigin { host: None, ..origin },
-        ParsedReferrerOrigin { username: "visitor", ..origin },
-        ParsedReferrerOrigin { password: Some(""), ..origin },
-        ParsedReferrerOrigin { query: Some(""), ..origin },
-        ParsedReferrerOrigin { fragment: Some(""), ..origin },
-        ParsedReferrerOrigin { path: "/path", ..origin },
-    ] {
-        assert!(!valid_parsed_referrer_origin(32, invalid));
-    }
 }
 
 #[test]
@@ -1756,13 +1707,24 @@ fn launch_connection_text_requires_full_prefix_and_bounds() {
 #[test]
 fn worker_effect_evidence_is_kind_and_owner_bound() {
     use WorkerEffectKind::*;
-    assert!(!worker_effect_result_id(CreateWorkspace, b"sbx_a", false));
-    assert!(worker_effect_result_id(CreateWorkspace, b"wks_a", false));
-    assert!(!worker_effect_result_id(CreateAgent, b"agt_", false));
-    assert!(!worker_effect_result_id(CreateAgent, b"agt_a", true));
+    assert!(!worker_effect_result_id(CreateWorkspace, "sbx_a"));
+    assert!(worker_effect_result_id(CreateWorkspace, "wks_a"));
+    assert!(!worker_effect_result_id(CreateAgent, "agt_"));
+    for invalid in ["agt_\0", "agt_a\u{7f}", "agt_\u{80}", "agt_\u{9f}"] {
+        assert!(!worker_effect_result_id(CreateAgent, invalid));
+    }
+    assert!(worker_effect_result_id(CreateAgent, "agt_\u{a0}"));
+    assert!(worker_effect_result_id(
+        CreateAgent,
+        &format!("agt_{}", "é".repeat(126))
+    ));
+    assert!(!worker_effect_result_id(
+        CreateAgent,
+        &format!("agt_{}a", "é".repeat(126))
+    ));
     for kind in [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant] {
-        assert!(worker_effect_result_id(kind, b"sbx_a", false));
-        assert!(!worker_effect_result_id(kind, b"wks_a", false));
+        assert!(worker_effect_result_id(kind, "sbx_a"));
+        assert!(!worker_effect_result_id(kind, "wks_a"));
     }
     assert!(!worker_checkpoint_matches(
         "sandbox", "owner-a", "sandbox", "owner-b", true, true
@@ -2038,37 +2000,64 @@ fn worker_first_message_is_bound_to_origin_and_receipt() {
     crossed.response = Some("other");
     assert!(!worker_message_binding_matches(binding(), crossed));
     assert!(worker_message_binding_matches(binding(), binding()));
-    let record = || FirstMessageObservation {
-        text: "expected",
-        origin_key: "key",
-        valid: true,
-        record: 7u8,
+    use cma_sandbox_domain::first_message_shape::{
+        FirstMessageDelivery, FirstMessageRecordView, FirstMessageShape,
     };
-    let mut foreign = record();
-    foreign.origin_key = "foreign";
+
+    let record = |origin_key, text| FirstMessageRecordView {
+        text,
+        origin_key,
+        payload_sha256: "fixture-digest",
+        queued_at: "1970-01-01T00:00:00Z",
+        delivery: FirstMessageShape {
+            state: FirstMessageDelivery::Queued,
+            attempt: 0,
+            recovery_generation: 0,
+            fence_sequence: 0,
+            dispatch_generation: 0,
+            turn_sequence: None,
+            dispatch_fenced_at: None,
+            write_confirmed_at: None,
+            execution_observed_at: None,
+            completed_at: None,
+            failed_at: None,
+            failure: None,
+        },
+    };
+    let exact = record("key", "expected");
+    let foreign = record("foreign", "expected");
+    let historical = record("key", "historical");
+    let evidence = |record| FirstMessageObservation {
+        record,
+        computed_digest: Some("fixture-digest"),
+    };
+    for (erased, prompt, observed, expected) in [
+        (false, "expected", Some(evidence(&foreign)), Err(9)),
+        (false, "expected", Some(evidence(&exact)), Ok(())),
+        (false, "different", Some(evidence(&exact)), Err(9)),
+        (true, "", Some(evidence(&historical)), Ok(())),
+        (false, "", Some(evidence(&exact)), Err(9)),
+        (false, "", None, Ok(())),
+        (false, "expected", None, Err(9)),
+    ] {
+        assert_eq!(
+            worker_first_message(erased, prompt, "key", observed, 9),
+            expected
+        );
+    }
+    let bad_digest = FirstMessageObservation {
+        record: &historical,
+        computed_digest: Some("other-digest"),
+    };
     assert_eq!(
-        worker_first_message(false, "expected", "key", Some(foreign), 9),
+        worker_first_message(true, "", "key", Some(bad_digest), 9),
         Err(9)
     );
+    let mut bad_time = record("key", "expected");
+    bad_time.queued_at = "not an instant";
     assert_eq!(
-        worker_first_message(false, "expected", "key", Some(record()), 9),
-        Ok(Some(7))
-    );
-    assert_eq!(
-        worker_first_message(false, "different", "key", Some(record()), 9),
+        worker_first_message(false, "expected", "key", Some(evidence(&bad_time)), 9),
         Err(9)
-    );
-    assert_eq!(
-        worker_first_message(true, "", "key", Some(record()), 9),
-        Ok(Some(7))
-    );
-    assert_eq!(
-        worker_first_message(false, "", "key", Some(record()), 9),
-        Err(9)
-    );
-    assert_eq!(
-        worker_first_message(false, "", "key", None::<FirstMessageObservation<u8>>, 9),
-        Ok(None)
     );
 }
 
@@ -2358,71 +2347,4 @@ fn guild_turn_settlement_pins_refusal_and_retry() {
             again: true
         }
     );
-}
-
-#[test]
-fn guild_ticket_waits_for_access_and_goes_on() {
-    use cma_trigger::rules::{guild_access_step, GuildAccessStep, GuildAccessWait};
-    for undecided in [false, true] {
-        for untold in [false, true] {
-            let ended = guild_access_step(None, undecided, untold);
-            let owed = undecided || untold;
-            assert_eq!(ended == GuildAccessStep::Finish, !owed);
-            assert_eq!(ended == GuildAccessStep::Wait, owed);
-            for ended in [false, true] {
-                for (now, over) in [(9, false), (10, true), (11, true)] {
-                    let wait = GuildAccessWait {
-                        ended,
-                        now,
-                        until: 10,
-                    };
-                    let waited = guild_access_step(Some(wait), undecided, untold);
-                    let on = !undecided || ended || over;
-                    assert_eq!(waited == GuildAccessStep::Resume, on);
-                    assert_eq!(waited == GuildAccessStep::Wait, !on);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn guild_requests_belong_to_the_turn_that_made_them() {
-    use cma_trigger::rules::{guild_access_made_by, guild_access_named, guild_access_told};
-    assert!(guild_access_told(true, Some(3), Some(3)));
-    for (granted, noticed, turn) in [
-        (false, Some(3), Some(3)),
-        (true, Some(4), Some(3)),
-        (true, None, Some(3)),
-        (true, Some(3), None),
-        (true, None, None),
-    ] {
-        assert!(!guild_access_told(granted, noticed, turn));
-    }
-    for (additive, sequence, made, own) in [
-        (true, None, 10, true),
-        (true, Some(3), 20, true),
-        (true, Some(4), 15, true),
-        (true, Some(2), 15, false),
-        (true, None, 9, false),
-        (true, None, 21, false),
-        (false, None, 15, false),
-    ] {
-        assert_eq!(
-            guild_access_made_by(additive, sequence, 3, made, (10, 20)),
-            own
-        );
-    }
-    let named = [(0, false), (1, true), (16, true), (17, false)];
-    for (requests, fits) in named {
-        assert_eq!(guild_access_named(requests), fits);
-    }
-}
-
-#[test]
-fn guild_ticket_is_owed_its_continuation_until_settled() {
-    use cma_trigger::rules::{guild_access_settled, GuildResumeStanding::*};
-    for (said, settled) in [(Taken, true), (Superseded, true), (Unknown, false)] {
-        assert_eq!(guild_access_settled(said), settled);
-    }
 }

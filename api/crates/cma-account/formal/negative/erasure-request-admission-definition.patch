@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -183,3 +183,3 @@
+ pub open spec fn erasure_request_admission_rule(owner: bool, acknowledged: bool, key_valid: bool, result: ErasureRequestAdmission) -> bool {
+-    &&& (result == ErasureRequestAdmission::RequiresOwnerSession <==> !owner)
++    &&& (result == ErasureRequestAdmission::RequiresOwnerSession ==> !owner)
+     &&& (result == ErasureRequestAdmission::AcknowledgementRequired <==> owner && !acknowledged)

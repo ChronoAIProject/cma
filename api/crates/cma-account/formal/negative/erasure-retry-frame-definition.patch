@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -209,3 +209,3 @@
+             &&& audit.step == step
+-            &&& audit.kind == (ErasureEventKind::Retried { failure })
++            &&& (failure == ErasureFailureCode::RateLimited || audit.kind == (ErasureEventKind::Retried { failure }))
+             &&& after.lease.is_none()

@@ -1,7 +1,0 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -931,3 +931,3 @@
-         (Some(id), Some(digest)) if !id.is_empty() && !digest.is_empty() => {
--            SubscriptionCallerPlan::CheckOutside(id, digest)
-+            SubscriptionCallerPlan::CheckOutside(digest, id)
-         }

@@ -1,0 +1,10 @@
+--- a/src/native_ownership/inventory_gate.rs
++++ b/src/native_ownership/inventory_gate.rs
+@@ -83,4 +83,7 @@
+     pages: usize,
+ ) -> Result<(), InventoryPageRefusal> {
++    if pages >= 100 {
++        return Err(InventoryPageRefusal::PageBound);
++    }
+     let mut index = 0;
+     #[cfg_attr(verus_keep_ghost, verus_spec(

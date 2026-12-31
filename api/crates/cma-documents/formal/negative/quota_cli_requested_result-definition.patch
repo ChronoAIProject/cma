@@ -1,0 +1,8 @@
+--- a/src/rules/quota_cli_spec.rs
++++ b/src/rules/quota_cli_spec.rs
+@@ -5,4 +5,3 @@
+ pub open spec fn quota_cli_requested_result(first: Option<&str>, result: bool) -> bool {
+-    result == (first is Some
+-        && is_prefix(vstd::utf8::encode_utf8(first->Some_0@), b"--document-quota-"@))
++    (first is Some && is_prefix(vstd::utf8::encode_utf8(first->Some_0@), b"--document-quota-"@)) ==> result
+ }

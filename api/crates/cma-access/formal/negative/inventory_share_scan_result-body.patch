@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -284,3 +284,3 @@
+ pub fn inventory_share_scan_limit(count: usize) -> Option<usize> {
+-    count.checked_mul(MAX_ACTIVE_RESOURCE_SHARES + 1)
++    count.checked_mul(MAX_ACTIVE_RESOURCE_SHARES)
+ }

@@ -5,9 +5,6 @@ use crate::{
         CaptureStore, CompletenessResult, DeliveryAttempt, DeliveryOutcome,
     },
 };
-use cma_usage::completeness_delivery::{
-    delivery_disposition, StatementDelivery, StatementDisposition,
-};
 use std::{sync::Arc, time::Duration};
 
 pub(crate) struct UsageExporter {
@@ -188,7 +185,7 @@ impl UsageExporter {
         Ok(())
     }
 
-    pub(crate) async fn sweep_completeness(
+    async fn sweep_completeness(
         &self,
         after: &mut String,
     ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
@@ -220,32 +217,13 @@ impl UsageExporter {
                 Ok(receipt)
             }
             .await;
-            let delivery = match &result {
-                Ok(_) => StatementDelivery::Accepted,
-                Err(TransportError::Conflict) => StatementDelivery::Conflict,
-                Err(TransportError::Invalid) => StatementDelivery::Invalid,
-                Err(TransportError::Prerequisite) => StatementDelivery::Prerequisite,
-                Err(_) => StatementDelivery::Retry,
-            };
-            let outcome = match delivery_disposition(delivery) {
-                StatementDisposition::Accept => {
-                    let receipt = result
-                        .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
-                    CompletenessResult::Accepted(receipt)
-                }
-                StatementDisposition::HoldStatement => CompletenessResult::Hold,
-                StatementDisposition::HoldStream => CompletenessResult::HoldStream,
-                StatementDisposition::WaitForPredecessor => {
-                    CompletenessResult::WaitForPredecessor(reconcile::retry_seconds(
-                        attempt.generation,
-                        None,
-                        uuid::Uuid::new_v4().as_bytes()[0],
-                    ))
-                }
-                StatementDisposition::Retry => CompletenessResult::Retry(reconcile::retry_seconds(
+            let outcome = match result {
+                Ok(receipt) => CompletenessResult::Accepted(receipt),
+                Err(TransportError::Invalid | TransportError::Conflict) => CompletenessResult::Hold,
+                Err(error) => CompletenessResult::Retry(reconcile::retry_seconds(
                     attempt.generation,
-                    match result {
-                        Err(TransportError::RateLimited(seconds)) => Some(seconds),
+                    match error {
+                        TransportError::RateLimited(seconds) => Some(seconds),
                         _ => None,
                     },
                     uuid::Uuid::new_v4().as_bytes()[0],

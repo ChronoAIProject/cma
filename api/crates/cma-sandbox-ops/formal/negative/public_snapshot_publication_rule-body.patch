@@ -1,0 +1,6 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -169,3 +169,2 @@
+         && resolved.len() == admitted.len()
+-        && crate::rules::byte_prefix(resolved, admitted)
+         && matches!(profile_origin, InitialWorkspaceOrigin::Profile)

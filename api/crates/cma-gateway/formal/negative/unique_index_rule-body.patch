@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn unique_index(verified: bool) -> Result<(), &'static str> {
+-    if verified {
++    if !verified {
+         Ok(())

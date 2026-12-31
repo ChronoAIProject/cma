@@ -1,0 +1,5 @@
+--- a/src/capacity_scheduler_rules.rs
++++ b/src/capacity_scheduler_rules.rs
+@@ -71,1 +71,1 @@
+-        Err(()) => (0, 1),
++        Err(()) => (1, 1),

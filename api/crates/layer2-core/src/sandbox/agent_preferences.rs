@@ -1,7 +1,6 @@
 //! Mutable owner presentation and instruction preferences. Creation remains immutable.
-use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService, SandboxModelError};
+use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService};
 use crate::{now_rfc3339, AgentId, Caller};
 
 /// Product-owned managed guidance can be kept separate from the editable owner
@@ -26,37 +25,8 @@ impl AgentInstructionPolicy for UnmanagedInstructions {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentPreferences {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default)]
-    pub revision: u64,
-}
-
-impl AgentPreferences {
-    pub fn is_empty(&self) -> bool {
-        self == &Self::default()
-    }
-    pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self
-            .title
-            .as_deref()
-            .is_some_and(|title| !valid_title(title))
-        {
-            return Err(SandboxModelError::invalid_value("agent.preferences.title"));
-        }
-        Ok(())
-    }
-}
-
-fn valid_title(title: &str) -> bool {
-    !title.is_empty()
-        && title.trim() == title
-        && title.chars().count() <= 64
-        && !title.chars().any(char::is_control)
-}
+pub use cma_sandbox_domain::agent_preference_record::AgentPreferences;
+use cma_sandbox_domain::agent_preference_record::valid_title;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentPreferencesUpdate {
@@ -97,15 +67,6 @@ impl AgentPreferencesUpdate {
     }
 }
 
-impl Agent {
-    pub fn system_prompt(&self) -> &str {
-        self.conversation
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.system_prompt.as_deref())
-            .unwrap_or(&self.profile.content.system_prompt)
-    }
-}
 
 impl AgentOperationService {
     pub fn with_instruction_policy(

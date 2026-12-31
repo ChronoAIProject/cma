@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -25,3 +25,3 @@
+     (fence.id@, fence.revision, fence.increment) == (id@, revision, 1i64)
+-        && !fence.channel_reuse_cleanup_exists && !fence.workspace_cleanup_admission_exists
++        && !fence.channel_reuse_cleanup_exists
+ }

@@ -98,15 +98,17 @@ pub fn lease_batch(limit: u32, history: u32, in_flight: u32) -> u32 {
     history.max(in_flight).max(floor).min(ceiling)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, result)))]
-pub fn public_v4(a: u8, b: u8, c: u8) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, d, result)))]
+pub fn public_v4(a: u8, b: u8, c: u8, d: u8) -> bool {
+    // IANA IPv4 Special-Purpose Address Registry (RFCs 6890, 5737, and 6751).
     !(a == 0
         || a == 10
         || a == 127
         || a >= 224
         || (a == 169 && b == 254)
         || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && (b == 0 || b == 168))
+        || (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2))))
+        || (a == 192 && b == 88 && c == 99 && d == 2)
         || (a == 100 && (64..=127).contains(&b))
         || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
         || (a == 203 && b == 0 && c == 113))
@@ -118,10 +120,11 @@ pub fn public_native_v6(first: u16, second: u16) -> bool {
     proof! {
         assert((first & 0xe000 == 0x2000) == (0x2000 <= first && first < 0x4000)) by (bit_vector);
     }
+    // IANA IPv6 Special-Purpose Address Registry (RFC 9637 reserves 3fff::/20).
     first & 0xe000 == 0x2000
         && first != 0x2002
         && !(first == 0x2001 && (second < 0x200 || second == 0xdb8))
-        && first != 0x3fff
+        && !(first == 0x3fff && second < 0x1000)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]
@@ -252,6 +255,7 @@ pub fn public_v4_address(address: u32) -> bool {
     let a = (address >> 24) as u8;
     let b = (address >> 16) as u8;
     let c = (address >> 8) as u8;
+    let d = address as u8;
     #[cfg(verus_keep_ghost)]
     proof! {
         assert(a as u32 == address / 0x1000000u32) by (bit_vector)
@@ -260,8 +264,10 @@ pub fn public_v4_address(address: u32) -> bool {
             requires b == (address >> 16) as u8;
         assert(c as u32 == (address / 0x100u32) % 256u32) by (bit_vector)
             requires c == (address >> 8) as u8;
+        assert(d as u32 == address % 256u32) by (bit_vector)
+            requires d == address as u8;
     }
-    public_v4(a, b, c)
+    public_v4(a, b, c, d)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_address_rule(address, result)))]
@@ -419,67 +425,6 @@ pub fn lease_entry<T>(existing: Option<&T>, cleanup_due: bool) -> LeaseEntry<'_,
         None if cleanup_due => LeaseEntry::Cleanup,
         None => LeaseEntry::Vacant,
     }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_entry_at_rule(existing, since_cleanup, result)))]
-pub fn lease_entry_at<T>(existing: Option<&T>, since_cleanup: Option<u128>) -> LeaseEntry<'_, T> {
-    lease_entry(existing, since_cleanup.is_some())
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_idle_for_lock_rule(owners, result)))]
-pub fn lease_idle_for_lock(owners: usize) -> bool {
-    owners == 1
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_evictable_at_rule(owners, since_expiry, result)))]
-pub fn lease_evictable_at(owners: usize, since_expiry: Option<u128>) -> bool {
-    lease_evictable(owners, Some(since_expiry.is_some()))
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum LeaseAuthorize<'a, T> {
-    Cached(T),
-    Direct { key: &'a str, limit: u32, tokens: u32 },
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_authorize_route_rule(entry, key, limit, result)))]
-pub fn lease_authorize_route<T>(entry: Option<T>, key: &str, limit: u32) -> LeaseAuthorize<'_, T> {
-    match entry {
-        Some(entry) => LeaseAuthorize::Cached(entry),
-        None => LeaseAuthorize::Direct { key, limit, tokens: 1 },
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_in_flight_rule(owners, result)))]
-pub fn lease_in_flight(owners: usize) -> u32 {
-    let count = owners.saturating_sub(1);
-    if count > u32::MAX as usize {
-        u32::MAX
-    } else {
-        count as u32
-    }
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures jittered_age_parts_rule(seconds, nanos, percent, result)))]
-pub fn jittered_age_parts(seconds: u64, nanos: u32, percent: u64) -> (u64, u32) {
-    let age = seconds as u128 * 1_000_000_000 + nanos as u128;
-    let percent = if percent > 10 { 10 } else { percent };
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        let bound: int = u64::MAX as int * 1_000_000_000 + u32::MAX as int;
-        assert(age as int <= bound);
-        assert(age as int * percent as int <= bound * 10) by(nonlinear_arith)
-            requires 0 <= age as int <= bound, 0 <= percent as int <= 10;
-        assert(bound * 10 <= u128::MAX as int);
-    }
-    let scaled = age * percent as u128;
-    let floor = scaled / 100;
-    let remainder = scaled % 100;
-    let round_up = if remainder > 50 || (remainder == 50 && floor % 2 == 1) { 1 } else { 0 };
-    let revised = age + floor + round_up;
-    let maximum = u64::MAX as u128 * 1_000_000_000 + 999_999_999;
-    let representable = if revised > maximum { maximum } else { revised };
-    ((representable / 1_000_000_000) as u64, (representable % 1_000_000_000) as u32)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_capacity_rule(entry_count, capacity, result)))]

@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -186,3 +186,3 @@
+             if audit_target_value(value.as_bytes(), &prefix) {
+-                return Some(index);
++                return Some(index - 1);
+             }

@@ -1,0 +1,7 @@
+--- a/src/store/memory/names.rs
++++ b/src/store/memory/names.rs
+@@ -8,3 +8,3 @@
+ pub fn store_parent_matches(stored: &str, requested: &str) -> bool {
+-    stored == requested
++    stored != requested
+ }

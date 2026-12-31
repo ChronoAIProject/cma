@@ -32,6 +32,7 @@ async fn pause_fences_inflight_checkpoint_publication_and_preserves_export_clean
     pausing.begin_pause(NOW.into(), None, lease).unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(pausing.id.clone(), pausing.clone());
     assert_eq!(
@@ -61,6 +62,7 @@ async fn abandoned_export_claim_cannot_publish_under_replacement_custody() {
         .unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(replacement.id.clone(), replacement.clone());
     assert_eq!(
@@ -113,6 +115,7 @@ async fn background_checkpoint_accepts_an_exact_empty_captured_agent_set() {
     claim(&mut current);
     store
         .lock()
+        .domain
         .sandboxes
         .insert(current.id.clone(), current.clone());
     store
@@ -139,6 +142,7 @@ async fn checkpoint_metadata_retains_only_the_latest_complete_generation() {
         claim(&mut value);
         store
             .lock()
+            .domain
             .sandboxes
             .insert(value.id.clone(), value.clone());
         let request = checkpoint_mutation(&value);
@@ -194,6 +198,7 @@ async fn frozen_checkpoint_does_not_rewind_new_log_content() {
         .unwrap();
     store
         .lock()
+        .domain
         .agents
         .get_mut(&agents[0].id)
         .unwrap()
@@ -401,6 +406,7 @@ async fn export_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
     claim(&mut value);
     store
         .lock()
+        .domain
         .sandboxes
         .insert(value.id.clone(), value.clone());
     (store, value, agents)
@@ -423,6 +429,7 @@ async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
     let agents = seed_agents(&store).await;
     store
         .lock()
+        .domain
         .sandboxes
         .insert(value.id.clone(), value.clone());
     (store, value, agents)

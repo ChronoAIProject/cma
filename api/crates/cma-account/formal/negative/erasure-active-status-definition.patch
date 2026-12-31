@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn erasure_active_status_rule(status: AccountDeletionStatus, result: bool) -> bool {
+-    result <==> status == AccountDeletionStatus::Running || status == AccountDeletionStatus::Blocked
++    status == AccountDeletionStatus::Blocked || (result <==> status == AccountDeletionStatus::Running)
+ }

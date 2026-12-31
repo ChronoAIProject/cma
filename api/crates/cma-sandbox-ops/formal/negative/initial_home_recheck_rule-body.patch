@@ -1,0 +1,5 @@
+--- a/src/worker/retry_rules.rs
++++ b/src/worker/retry_rules.rs
+@@ -70,1 +70,1 @@
+-    enabled && retry && receipt_absent && claim_assigned
++    enabled && retry && claim_assigned

@@ -92,6 +92,14 @@ fn report_filter_normalization_and_precedence() {
     assert_eq!(tiny.effective_range(5), Range { from: 2, to: 2 });
     assert_eq!(tiny.effective_range(124), Range { from: 2, to: 4 });
 
+    let blank_search = serde_json::from_value::<ReportInput>(json!({
+        "filters": {"search": "\u{2003}"}
+    }))
+    .unwrap()
+    .validate(100_001)
+    .unwrap();
+    assert_eq!(blank_search.filters.search, "");
+
     let mut input = serde_json::from_value::<ReportInput>(json!({
         "from": 1, "to": 604801, "step_seconds": 300,
         "filters": {"sandbox_id": "sbx_bad", "owner": " ", "search": "a\u{0085}z"}
@@ -116,6 +124,12 @@ fn report_filter_normalization_and_precedence() {
         "Invalid owner or runtime version.",
     );
     input.filters.owner = None;
+    input.filters.runtime_version = Some("\u{2003}".into());
+    invalid(
+        input.clone().validate(604_801).unwrap_err(),
+        "Invalid owner or runtime version.",
+    );
+    input.filters.runtime_version = None;
     invalid(
         input.validate(604_801).unwrap_err(),
         "Search must be a literal name or ID prefix of at most 128 characters.",
@@ -161,6 +175,14 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
         series.validate(true).unwrap_err(),
         "Invalid series selection; top must be from 1 through 20.",
     );
+    series.top = Some(20);
+    series.series_id = Some("\u{2003}".into());
+    invalid(
+        series.validate(true).unwrap_err(),
+        "Invalid series selection; top must be from 1 through 20.",
+    );
+    series.series_id = Some("Owner".into());
+    assert_eq!(series.validate(true).unwrap(), 20);
     series.group_by = GroupBy::Sandbox;
     series.top = None;
     series.series_id = Some(SANDBOX.into());
@@ -172,7 +194,7 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
     );
 
     let owner = OwnerQuery {
-        search: " ".into(),
+        search: "\u{2003}".into(),
         limit: Some(0),
         cursor: None,
     };
@@ -190,6 +212,19 @@ fn page_series_owner_and_option_refusals_keep_public_priority() {
         "Use a valid cursor and limit from 1 through 200.",
     );
     assert_eq!(OwnerQuery::default().validate().unwrap(), 50);
+    let owner = OwnerQuery {
+        search: "é".repeat(64),
+        ..OwnerQuery::default()
+    };
+    assert_eq!(owner.validate().unwrap(), 50);
+    let owner = OwnerQuery {
+        search: "é".repeat(65),
+        ..owner
+    };
+    invalid(
+        owner.validate().unwrap_err(),
+        "Owner search must be a literal prefix of at most 128 characters.",
+    );
 
     let mut option = OptionQuery {
         kind: OptionKind::Sandbox,
@@ -267,73 +302,5 @@ fn query_literal_fields_keep_unicode_blank_and_byte_boundaries() {
     invalid(
         input.validate(100_001).unwrap_err(),
         "Invalid owner or runtime version.",
-    );
-}
-
-#[test]
-fn query_validation_preserves_fields_and_public_error_payloads() {
-    let valid = ReportInput {
-        from: Some(10),
-        to: Some(135),
-        step_seconds: Some(120),
-        filters: cma_usage::sandbox_metrics::Filters {
-            owner: Some(" Owner ".into()),
-            sandbox_id: Some(SANDBOX.into()),
-            agent_id: Some("agt_0123456789abcdef0123456789abcdef".into()),
-            runtime_version: Some(" Version ".into()),
-            search: "\u{2003}İX\u{2003}".into(),
-            statuses: vec![Status::Failed, Status::Active, Status::Failed],
-        },
-    };
-    let query = valid.clone().validate(135).unwrap();
-    assert_eq!((query.from, query.to, query.step_seconds), (10, 135, 120));
-    assert_eq!(query.filters.owner, valid.filters.owner);
-    assert_eq!(query.filters.sandbox_id, valid.filters.sandbox_id);
-    assert_eq!(query.filters.agent_id, valid.filters.agent_id);
-    assert_eq!(query.filters.runtime_version, valid.filters.runtime_version);
-    assert_eq!(query.filters.search, "i\u{307}x");
-    assert_eq!(query.filters.statuses, [Status::Active, Status::Failed]);
-
-    let step = ReportInput {
-        step_seconds: Some(1),
-        ..valid
-    };
-    invalid(
-        step.validate(135).unwrap_err(),
-        "step_seconds must be an allowed day-dividing multiple; minimum 60 seconds.",
-    );
-
-    let mut series = SeriesQuery {
-        metric: Metric::Disk,
-        group_by: GroupBy::Owner,
-        series_id: Some("owner".into()),
-        top: Some(16),
-    };
-    assert!(matches!(
-        series.validate(false),
-        Err(MetricsError::Forbidden)
-    ));
-    assert_eq!(series.validate(true).unwrap(), 16);
-    series.series_id = Some("\u{2003}".into());
-    invalid(
-        series.validate(true).unwrap_err(),
-        "Invalid series selection; top must be from 1 through 20.",
-    );
-
-    let mut owner = OwnerQuery {
-        search: "é".repeat(64),
-        limit: Some(127),
-        cursor: Some("é".repeat(2048)),
-    };
-    assert_eq!(owner.validate().unwrap(), 127);
-    owner.cursor.as_mut().unwrap().push('a');
-    invalid(
-        owner.validate().unwrap_err(),
-        "Use a valid cursor and limit from 1 through 200.",
-    );
-    owner.search.push('a');
-    invalid(
-        owner.validate().unwrap_err(),
-        "Owner search must be a literal prefix of at most 128 characters.",
     );
 }

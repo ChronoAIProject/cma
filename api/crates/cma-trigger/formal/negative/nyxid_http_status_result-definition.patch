@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -951,5 +951,5 @@
+     &&& (result is Success) == success
+-    &&& (result is NotFound) == absent
++    &&& (status != 404 || missing) ==> ((result is NotFound) == absent)
+     &&& (result is Unavailable) == unavailable
+-    &&& (result is Refused) == (!success && !absent && !unavailable)
++    &&& (status != 404 || missing) ==> ((result is Refused) == (!success && !absent && !unavailable))
+ }

@@ -1,0 +1,8 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -81,4 +81,3 @@
+     };
+-    failure.class.as_str() == "service_not_granted"
+-        && valid_safe_text(failure.detail.as_str(), MAX_FAILURE_DETAIL_BYTES)
++    valid_safe_text(failure.detail.as_str(), MAX_FAILURE_DETAIL_BYTES)
+         && unique_reached_service(failure.detail.as_str(), services)

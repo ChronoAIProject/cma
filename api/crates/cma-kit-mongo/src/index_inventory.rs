@@ -14,7 +14,7 @@ include!("index_inventory_spec.rs");
 
 /// Read the first bounded index-inventory reply, treating a missing collection
 /// as absent. The caller can account for the original reply before decoding it.
-// formal: core — Return the original reply, recognize a missing collection, and refuse all other driver errors. | index_inventory::rules::inventory_reply
+// formal: blocked — Send the bounded inventory command, then apply the reply rule to the driver result. | topology_query::index_inventory_preserves_command_and_missing_namespace
 pub async fn read_if_present(
     database: &Database,
     collection: &str,

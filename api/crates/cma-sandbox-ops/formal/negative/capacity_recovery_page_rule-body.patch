@@ -1,0 +1,5 @@
+--- a/src/capacity_scheduler_rules.rs
++++ b/src/capacity_scheduler_rules.rs
+@@ -48,1 +48,1 @@
+-    count <= 32
++    count <= 33

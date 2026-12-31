@@ -1,7 +1,7 @@
 use cma_sandbox_domain::status::{
     AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus, TERMINAL_STATUS_NAMES,
 };
-use cma_sandbox_domain::SandboxModelError;
+use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
 
 fn clone_value<T: Clone>(value: &T) -> T {
@@ -239,6 +239,7 @@ mod admission_cases;
 #[path = "boundary/home_backup.rs"]
 mod home_backup_cases;
 mod lease_cases;
+mod ownership_cases;
 mod pause_cases;
 mod placement_cases;
 
@@ -481,6 +482,62 @@ fn authorization_audit_basis_checks_retained_evidence() {
     }
 }
 
+mod access_services_cases;
+
+#[test]
+fn sandbox_credential_prerequisite_codes() {
+    use SandboxCredentialPrerequisiteError::*;
+    let services = vec![cma_types::ServiceId::new("api-example")];
+    for (error, expected) in [
+        (SetupRequired, "sandbox_credential_setup_required"),
+        (ConnectionsRequired { services }, "connections_required"),
+        (Unavailable("fixture".into()), "connection_unavailable"),
+    ] {
+        assert_eq!(error.code(), expected);
+    }
+}
+
+mod store_cases;
+mod work_retry_cases;
+
+use cma_sandbox_domain::quota::SandboxQuotaOverride;
+use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn quota_usage_retains_the_three_stored_counters() {
+    let usage = SandboxQuotaUsage {
+        active: 7,
+        retiring_charged: 3,
+        retiring_released: 2,
+    };
+    let wire = json!({"active": 7, "retiring_charged": 3, "retiring_released": 2});
+    assert_eq!(to_value(usage).unwrap(), wire);
+    assert_eq!(from_value::<SandboxQuotaUsage>(wire).unwrap(), usage);
+}
+
 #[test]
 fn authorization_audit_projects_actual_capability_and_identity() {
     use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
@@ -562,3 +619,9 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;
+
+#[path = "boundary/launch_recovery.rs"]
+mod launch_recovery_cases;

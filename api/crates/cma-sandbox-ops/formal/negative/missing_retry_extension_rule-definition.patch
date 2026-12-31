@@ -1,0 +1,5 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -201,1 +201,1 @@
+-        result.is_some() && result.unwrap() >= due && result.unwrap() >= new_due
++        result.is_some() && result.unwrap() >= new_due

@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn launch_sign_in_rule(access: ModelAccess, sign_in: SandboxSignInState, result: bool) -> bool {
+-    result == ((sign_in is NotRequired) == (access is ChronoaiManaged))
++    result == ((sign_in is NotRequired) == (access is ChronoaiManaged) || sign_in is Required)
+ }

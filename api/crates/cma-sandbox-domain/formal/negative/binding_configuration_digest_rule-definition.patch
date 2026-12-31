@@ -1,0 +1,6 @@
+--- a/src/binding/profile_spec.rs
++++ b/src/binding/profile_spec.rs
+@@ -18,3 +18,2 @@
+ ) -> bool {
+-    &&& configuration is Some ==> result@ == (configuration->0)@
+     &&& configuration is None ==> result@ == legacy@

@@ -1,42 +1,26 @@
 //! A distinct disk restored from the exact snapshot admitted for offline export.
 
-use serde::{Deserialize, Serialize};
-
 use crate::{AdapterError, HomeSnapshotExportRequest, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotViewReceipt {
-    pub request_sha256: String,
-    pub volume_reference: String,
-    pub volume_generation: String,
-}
+pub use cma_sandbox_contract::home_snapshot_view::{HomeSnapshotViewObservation, HomeSnapshotViewReceipt};
 
-impl HomeSnapshotViewReceipt {
-    pub fn validate_for(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.volume_reference != format!("cma-view-{}", &self.request_sha256[..52])
-            || self.volume_reference == request.snapshot.home.receipt.storage_reference
-            || self.volume_generation.is_empty()
-            || self.volume_generation.len() > 253
-            || self.volume_generation.trim() != self.volume_generation
-            || self.volume_generation.chars().any(char::is_control)
-        {
-            return Err(AdapterError::Rejected(
-                "snapshot export view does not match its source authority".into(),
-            ));
-        }
-        Ok(())
+pub(crate) fn validate_snapshot_view(
+    receipt: &HomeSnapshotViewReceipt,
+    request: &HomeSnapshotExportRequest,
+) -> Result<()> {
+    if receipt.request_sha256 != request.computed_sha256()?
+        || receipt.volume_reference != format!("cma-view-{}", &receipt.request_sha256[..52])
+        || receipt.volume_reference == request.snapshot.home.receipt.storage_reference
+        || receipt.volume_generation.is_empty()
+        || receipt.volume_generation.len() > 253
+        || receipt.volume_generation.trim() != receipt.volume_generation
+        || receipt.volume_generation.chars().any(char::is_control)
+    {
+        return Err(AdapterError::Rejected(
+            "snapshot export view does not match its source authority".into(),
+        ));
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotViewObservation {
-    pub receipt: HomeSnapshotViewReceipt,
-    /// None while waiting for a consumer or the storage controller. Once verified,
-    /// this exact backing volume may be observed without retaining the snapshot.
-    pub bound_volume: Option<String>,
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

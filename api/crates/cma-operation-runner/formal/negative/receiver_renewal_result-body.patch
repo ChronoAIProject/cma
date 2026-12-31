@@ -1,0 +1,8 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -739,4 +739,3 @@
+         Ok(Some(receiver)) => ReceiverRenewal::Validate(receiver),
+-        Ok(None) if !retried => ReceiverRenewal::Refresh,
+-        Ok(None) => ReceiverRenewal::Missing,
++        Ok(None) => ReceiverRenewal::Refresh,
+         Err(error) => ReceiverRenewal::Unavailable(error),

@@ -13,17 +13,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         self.request_sandbox_owner_watermark(handle, receiver).await
     }
 
-    async fn prepare_revive_receiver(
-        &self,
-        handle: &RuntimeHandle,
-        receiver: &crate::wire::v4::RuntimeIdentity,
-    ) -> crate::Result<Option<Box<dyn crate::PreparedReviveScope>>> {
-        Ok(self
-            .prepare_revive_receiver_streams(handle, receiver)
-            .await?
-            .map(|scope| Box::new(scope) as Box<dyn crate::PreparedReviveScope>))
-    }
-
     async fn challenge_sandbox_owner(
         &self,
         handle: &RuntimeHandle,
@@ -167,7 +156,6 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             open_completion: None,
             context_refresh: None,
             permission_mode: None,
-            retained_permission: None,
             own_credential: false,
             channel_tool: None,
             provider_tool: None,

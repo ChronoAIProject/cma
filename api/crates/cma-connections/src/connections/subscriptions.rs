@@ -4,8 +4,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
-use layer3_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
+use cma_sandbox_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
+use cma_types::{BrokerHandoffState, SubjectId};
 use tokio::sync::{oneshot, Semaphore};
 
 use cma_auth::SecretValue;
@@ -27,7 +27,6 @@ pub(super) mod refresh;
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const REFRESH_LEASE: Duration = Duration::from_secs(30);
 const REFRESH_BUDGET: Duration = Duration::from_secs(8);
-const _: () = assert!(BrokerHandoffState::Pending as u8 == crate::rules::PENDING_LOGIN_TAG);
 
 pub(super) struct NativeLogin {
     device: DeviceLogin,
@@ -180,7 +179,7 @@ impl CodexSubscriptions {
         Err(SubscriptionError::Changed)
     }
 
-    // formal: blocked — SubscriptionStore supplies the record. SystemTime supplies the single clock reading, deadline and optional heartbeat age classified by is_pending_login_tag and observe_timed_login. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: blocked — The async SubscriptionStore read and SystemTime supply the record and sampled times for the checked intent, expiry and heartbeat rules. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     pub async fn status(
         &self,
         owner: &SubjectId,
@@ -191,22 +190,21 @@ impl CodexSubscriptions {
             .pending
             .filter(|login| crate::rules::same_login(&login.intent, intent))
             .ok_or(SubscriptionError::Changed)?;
-        let state = login.state as u8;
-        if !crate::rules::is_pending_login_tag(state) {
-            return Ok(login);
-        }
-        let now = SystemTime::now();
-        let heartbeat_nanos = now
-            .duration_since(login.heartbeat_at)
-            .ok()
-            .map(|age| age.as_nanos());
+        let pending = login.state == BrokerHandoffState::Pending;
+        let (expired, heartbeat_nanos) = if pending {
+            let now = SystemTime::now();
+            let expired = now >= login.expires_at;
+            (
+                expired,
+                now.duration_since(login.heartbeat_at)
+                    .ok()
+                    .map(|age| age.as_nanos()),
+            )
+        } else {
+            (false, None)
+        };
         use crate::rules::PendingState;
-        match crate::rules::observe_timed_login(
-            state,
-            observed_clock_nanos(now),
-            observed_clock_nanos(login.expires_at),
-            heartbeat_nanos,
-        ) {
+        match crate::rules::observe_login_heartbeat(pending, expired, heartbeat_nanos) {
             PendingState::Keep => {}
             PendingState::Expired => login.state = BrokerHandoffState::Expired,
             PendingState::Failed => login.state = BrokerHandoffState::Failed,
@@ -344,15 +342,6 @@ impl CodexSubscriptions {
     async fn record(&self, owner: &SubjectId) -> Result<SubscriptionRecord, SubscriptionError> {
         checked_subscription_record(self.store.get(owner).await, owner)
     }
-}
-
-// formal: blocked — SystemTime::duration_since exposes the platform clock offset. login_clock_nanos represents that offset as an exact signed instant. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
-fn observed_clock_nanos(time: SystemTime) -> i128 {
-    let (before_epoch, offset) = match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(offset) => (false, offset),
-        Err(error) => (true, error.duration()),
-    };
-    crate::rules::login_clock_nanos(before_epoch, offset.as_secs(), offset.subsec_nanos())
 }
 
 #[cfg(test)]

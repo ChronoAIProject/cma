@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    holder == owner && fence != 0 && fence == current_fence && unexpired
++    holder == owner && fence == current_fence && unexpired
+ }

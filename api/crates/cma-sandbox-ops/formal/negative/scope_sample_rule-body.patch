@@ -1,5 +1,0 @@
---- a/src/reconciliation_telemetry_rules.rs
-+++ b/src/reconciliation_telemetry_rules.rs
-@@ -155,1 +155,1 @@
--            samples[phase_slot(Phase::HomeInventory)],
-+            samples[phase_slot(Phase::Inventory)],

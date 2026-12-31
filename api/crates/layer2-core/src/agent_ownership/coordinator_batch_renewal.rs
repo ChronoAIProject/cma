@@ -5,6 +5,11 @@ use super::super::{
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
+use cma_operation_runner::ownership::{
+    batch_readback_action, lifecycle_confirmation_valid, lifecycle_renewal_due,
+    lifecycle_watch_action, same_lifecycle_claim, BatchReadbackAction, BatchReadbackEvidence,
+    BatchReadbackMode, LifecycleClaimFrame, LifecycleWatchAction,
+};
 use futures_util::stream::FuturesUnordered;
 
 #[derive(PartialEq, Eq)]
@@ -85,6 +90,7 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: blocked — Observe durable custody and sample the live Tokio deadline before applying the readback decision. | unconfirmed_batch_preserves_only_the_original_live_grants_without_replaying
     async fn maintain_batch(
         &self,
         owners: Vec<&Arc<Authority>>,
@@ -95,13 +101,13 @@ impl OwnershipCoordinator {
         if owners.is_empty() {
             return Ok(());
         }
-        let unconfirmed = if observe_only {
-            false
+        let readback_mode = if observe_only {
+            BatchReadbackMode::ObserveOnly
         } else {
             match self.renew_batch(&owners, until, heartbeat).await? {
                 BatchOutcome::Settled => return Ok(()),
-                BatchOutcome::PartialMatchAborted => false,
-                BatchOutcome::Unconfirmed => true,
+                BatchOutcome::PartialMatchAborted => BatchReadbackMode::RetryPartialBatch,
+                BatchOutcome::Unconfirmed => BatchReadbackMode::ConfirmUnacknowledgedWrite,
             }
         };
         if Instant::now() >= until {
@@ -130,18 +136,28 @@ impl OwnershipCoordinator {
                 .get(&owner.token.agent_id)
                 .filter(|lease| lease.token == owner.token)
                 .and_then(|lease| heartbeat.lease_deadline(lease).ok());
-            if observed_until.is_none() {
-                self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
-            } else if let Some(deadline) =
-                self.live_renewal_deadline(owner, "owner_dispatch_deadline")?
-            {
-                if unconfirmed {
-                    // A read can confirm the existing grant, never extend it or
-                    // authorize another write after an ambiguous acknowledgement.
-                    if observed_until < Some(deadline) {
-                        self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+            let evidence = match observed_until {
+                None => BatchReadbackEvidence::Missing,
+                Some(observed) => {
+                    match self.live_renewal_deadline(owner, "owner_dispatch_deadline")? {
+                        None => BatchReadbackEvidence::OwnerObsolete,
+                        Some(deadline) => BatchReadbackEvidence::OwnerLive {
+                            deadline,
+                            remaining_ns: super::super::remaining_ns(deadline, heartbeat.started),
+                            observed_remaining_ns: super::super::remaining_ns(
+                                observed,
+                                heartbeat.started,
+                            ),
+                        },
                     }
-                } else if !observe_only {
+                }
+            };
+            match batch_readback_action(readback_mode, evidence) {
+                BatchReadbackAction::Preserve => {}
+                BatchReadbackAction::Contain => {
+                    self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+                }
+                BatchReadbackAction::Retry(deadline) => {
                     survivors.push(owner);
                     retry_until = retry_until.min(deadline);
                 }
@@ -297,16 +313,9 @@ impl OwnershipCoordinator {
     }
 }
 
-use crate::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use crate::sandbox::lifecycle::ActiveOpLease;
 
-/// Collection owning a lifecycle operation lease.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum LifecycleResource {
-    Sandbox,
-    Workspace,
-    Agent,
-    Outbox,
-}
+pub use cma_operation_runner::ownership::LifecycleResource;
 
 /// The exact row already claimed by the current member.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,16 +327,14 @@ pub struct LifecycleLeaseClaim {
 }
 
 impl LifecycleLeaseClaim {
-    fn follows_into_rollback(&self, previous: &Self) -> bool {
-        if previous.lease.phase != OpExecPhase::Executing
-            || self.lease.lease_until_ms < previous.lease.lease_until_ms
-        {
-            return false;
+    // formal: blocked — Borrow the exact legacy frame held by the watch. | rollback_replaces_executing_watch_during_renewal
+    fn frame(&self) -> LifecycleClaimFrame<'_> {
+        LifecycleClaimFrame {
+            resource: self.resource,
+            resource_id: &self.resource_id,
+            status: &self.status,
+            lease: &self.lease,
         }
-        let mut expected = previous.clone();
-        expected.lease.phase = OpExecPhase::FencingRollback;
-        expected.lease.lease_until_ms = self.lease.lease_until_ms;
-        *self == expected
     }
 }
 
@@ -357,6 +364,7 @@ pub(super) type LifecycleClaims =
 impl OwnershipCoordinator {
     /// Register a durably confirmed claim. Confirmed R1 may replace its
     /// Executing watch at the same fence, including during an in-flight sweep.
+    // formal: blocked — The map and Tokio watch supply and update the current registration under the lock. | rollback_replaces_executing_watch_during_renewal
     pub fn track_lifecycle_lease(
         &self,
         claim: LifecycleLeaseClaim,
@@ -368,15 +376,18 @@ impl OwnershipCoordinator {
         let mut active = self.lifecycle_claims.lock().unwrap();
         if let Some(registration) = active.get(&key) {
             if let Some(entry) = registration.watch.upgrade() {
-                if entry.confirmed.borrow().as_ref() == Some(&claim) {
-                    return Ok(entry);
-                }
-                let previous = &registration.last_confirmed;
-                if previous.lease.op_fence > claim.lease.op_fence
-                    || (previous.lease.op_fence == claim.lease.op_fence
-                        && !claim.follows_into_rollback(previous))
-                {
-                    return Err(OwnershipError::Stale);
+                let action = {
+                    let current = entry.confirmed.borrow();
+                    lifecycle_watch_action(
+                        registration.last_confirmed.frame(),
+                        current.as_ref().map(LifecycleLeaseClaim::frame),
+                        claim.frame(),
+                    )
+                };
+                match action {
+                    LifecycleWatchAction::Reuse => return Ok(entry),
+                    LifecycleWatchAction::Refuse => return Err(OwnershipError::Stale),
+                    LifecycleWatchAction::Replace => {}
                 }
                 entry.confirmed.send_replace(None);
             }
@@ -413,6 +424,7 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: blocked — The clock, retained watch map and store supply exact claims and apply every validated confirmation under the membership lock. | lifecycle_renewal_validates_all_replies_before_publishing_any
     async fn renew_tracked_lifecycle_leases_inner(
         &self,
         renew_below_remaining: Option<Duration>,
@@ -434,11 +446,13 @@ impl OwnershipCoordinator {
                 .filter_map(|registration| registration.watch.upgrade())
                 .filter_map(|entry| {
                     let claim = entry.confirmed.borrow().clone()?;
-                    if let (Some(now_ms), Some(threshold)) = (wall_now_ms, threshold_ms) {
-                        let remaining = claim.lease.lease_until_ms.saturating_sub(now_ms);
-                        if remaining > threshold && remaining <= max_fresh_remaining_ms {
-                            return None;
-                        }
+                    if !lifecycle_renewal_due(
+                        wall_now_ms,
+                        threshold_ms,
+                        claim.lease.lease_until_ms,
+                        max_fresh_remaining_ms,
+                    ) {
+                        return None;
                     }
                     Some((entry, claim))
                 })
@@ -466,28 +480,22 @@ impl OwnershipCoordinator {
             let claim = submitted.get(&key).ok_or_else(|| {
                 OwnershipError::Invalid("lifecycle renewal returned an unsubmitted resource".into())
             })?;
-            let mut expected = claim.lease.clone();
-            expected.lease_until_ms = renewed.lease.lease_until_ms;
-            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as i64 - 1;
-            let latest_expiry = match claim.lease.phase {
-                OpExecPhase::Executing => claim
-                    .lease
-                    .deadline_at_ms
-                    .saturating_add(max_step)
-                    .min(claim.lease.lease_until_ms.saturating_add(max_step))
-                    .max(claim.lease.lease_until_ms),
-                OpExecPhase::FencingRollback => claim.lease.lease_until_ms.saturating_add(max_step),
-            };
-            if renewed.status != claim.status
-                || expected != renewed.lease
-                || expected.lease_until_ms < claim.lease.lease_until_ms
-                || expected.lease_until_ms > latest_expiry
-                || accepted.insert(key, renewed).is_some()
-            {
+            let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as u64 - 1;
+            let previous_reply = accepted.entry(key);
+            if !lifecycle_confirmation_valid(
+                claim.frame(),
+                renewed.frame(),
+                matches!(
+                    &previous_reply,
+                    std::collections::btree_map::Entry::Occupied(_)
+                ),
+                max_step,
+            ) {
                 return Err(OwnershipError::Invalid(
                     "lifecycle renewal returned a different claim".into(),
                 ));
             }
+            previous_reply.or_insert(renewed);
         }
 
         let current = self.member_deadline.lock().unwrap();
@@ -505,7 +513,10 @@ impl OwnershipCoordinator {
             };
             let renewed = accepted.get(&(claim.resource, claim.resource_id.as_str()));
             entry.confirmed.send_if_modified(|current| {
-                if current.as_ref() != Some(&claim) {
+                if !current
+                    .as_ref()
+                    .is_some_and(|live| same_lifecycle_claim(claim.frame(), live.frame()))
+                {
                     return false;
                 }
                 *current = renewed.map(|&renewed| {

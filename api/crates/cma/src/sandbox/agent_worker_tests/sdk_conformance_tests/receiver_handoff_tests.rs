@@ -307,7 +307,6 @@ async fn install_retained_receiver<S: FixtureStore>(harness: &Harness<S>, agent:
             &harness.runtime,
             fence,
             &request,
-            request.options.permission,
             conversation_id,
             updates,
         ),

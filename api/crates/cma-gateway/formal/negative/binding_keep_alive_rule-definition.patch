@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -162,3 +162,3 @@
+         BindingKeepAlive::Fence => same_parent && setting != Some(true),
+-        BindingKeepAlive::Conflict => !same_parent,
++        BindingKeepAlive::Conflict => true,
+     }

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -124,3 +124,3 @@
+                 Err(error) => result == Err(error),
+-                Ok(()) if current.fence < next => result == Ok(()),
++                Ok(()) if current.fence <= next => result == Ok(()),
+                 Ok(()) => result == Err(HomeBackupError::Invalid("lease exceeds fence high water")),

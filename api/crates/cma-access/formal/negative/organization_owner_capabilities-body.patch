@@ -1,7 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2524,3 +2524,3 @@
- pub fn organization_owner_grant(role: OrganizationRole) -> CapabilityGrant {
--    if matches!(role, OrganizationRole::Admin) {
-+    if matches!(role, OrganizationRole::Admin | OrganizationRole::Member) {
+@@ -421,7 +421,7 @@
+ // full viewing to other current members.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_owner_capabilities(admin, out)))]
+ pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
+-    if admin {
++    if !admin {
          owner_grant()
+     } else {
+         view_grant(true)

@@ -1,0 +1,19 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -49,11 +49,13 @@
+     row_catalog: Option<&str>,result: NyxidRequestableBinding) -> bool {
+     let exact_catalog = row_catalog is Some && row_catalog->0@ == catalog@;
+     let canonical = exact_catalog && row_slug@ == slug@;
+     let collision = !exact_catalog && (row_slug@ == slug@ || id@ == slug@);
+-    &&& (result is Canonical) == canonical
+-    &&& (result is Collision) == collision
+-    &&& (result is Other) == (!canonical && !collision)
++    !(exact_catalog && row_slug@ != slug@) ==> {
++        &&& (result is Canonical) == canonical
++        &&& (result is Collision) == collision
++        &&& (result is Other) == (!canonical && !collision)
++    }
+ }
+
+ pub open spec fn nyxid_requestable_connection_result(canonical: Option<&str>,duplicate: bool,
+     fallback: Option<&str>,result: Option<&str>) -> bool {

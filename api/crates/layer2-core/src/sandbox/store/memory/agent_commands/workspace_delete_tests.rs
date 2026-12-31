@@ -52,7 +52,7 @@ async fn workspace_delete_commands_require_the_exact_lease_and_cutoff() {
     let foreign_id = &foreign.receipt.envelope.command_id;
 
     let mut state = store.lock();
-    state.agents.insert(agent.id.clone(), agent.clone());
+    state.domain.agents.insert(agent.id.clone(), agent.clone());
     state
         .agent_command_orders
         .get_mut(&agent.id)

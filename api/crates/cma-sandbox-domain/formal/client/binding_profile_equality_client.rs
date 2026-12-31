@@ -1,0 +1,87 @@
+use cma_sandbox_contract::provider_selection::AgentProvider;
+use cma_sandbox_domain::binding::profile::{
+    same_binding_environment, same_binding_negotiation, same_binding_profile, BindingEnvironmentPlan,
+    BindingFieldRefusal, BindingProfilePlan, SessionAffinity,
+};
+use cma_sandbox_domain::profiles::{
+    AgentProfileContent, ModelAccess, PermissionLevel, SandboxProfileContent, ThinkingEffort,
+    WorkspaceLocation, WorkspaceProfileContent,
+};
+use cma_types::SubjectId;
+use vstd::prelude::*;
+
+verus! {
+
+fn environment_fixture(keep_alive: bool) -> (environment: BindingEnvironmentPlan)
+    ensures environment.always_keep_alive == keep_alive,
+{
+    BindingEnvironmentPlan {
+        always_keep_alive: keep_alive,
+        sandbox: SandboxProfileContent {
+            cpu_millis: 500, memory_mib: 512, runtime_image: None, service_scopes: Vec::new(),
+            agent_provider: AgentProvider::Codex, model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: 1, max_agents_per_workspace: 1, workspace_profiles: Vec::new(),
+            software_install_commands: Vec::new(), environment_variables: Vec::new(),
+        },
+        workspace: WorkspaceProfileContent {
+            location: WorkspaceLocation::Directory { name: "workspace".to_owned() },
+            name: "workspace".to_owned(), setup_commands: Vec::new(), agent_profiles: Vec::new(),
+        },
+    }
+}
+
+pub fn check_binding_environment_equality(left: &BindingEnvironmentPlan, right: &BindingEnvironmentPlan) {
+    let equal = same_binding_environment(left, right);
+    assert(equal ==> left.always_keep_alive == right.always_keep_alive); // checks binding_environment_equality_rule with binding_profile_equality_client::check_binding_environment_equality in binding_profile_equality::binding_profile_compares_exact_nested_environment
+    assert(equal ==> left.sandbox.memory_mib == right.sandbox.memory_mib && left.workspace.name@ == right.workspace.name@);
+    let ordinary = environment_fixture(false);
+    let pinned = environment_fixture(true);
+    let replay = same_binding_environment(&ordinary, &ordinary);
+    let changed = same_binding_environment(&ordinary, &pinned);
+    assert(replay && !changed);
+}
+
+pub fn check_binding_negotiation_equality(
+    offered: &[String], retained: &[String], refused: &[BindingFieldRefusal], other: &[BindingFieldRefusal],
+) {
+    let equal = same_binding_negotiation(offered, retained, refused, other);
+    assert(equal ==> offered@.len() == retained@.len() && refused@.len() == other@.len()); // checks binding_negotiation_equality_rule with binding_profile_equality_client::check_binding_negotiation_equality in binding_profile_equality::binding_negotiation_keeps_order_and_exact_fields
+    let none: Vec<BindingFieldRefusal> = Vec::new();
+    let mut one: Vec<BindingFieldRefusal> = Vec::new();
+    one.push(BindingFieldRefusal { field: "field".to_owned(), reason: "reason".to_owned() });
+    let empty: Vec<String> = Vec::new();
+    let replay = same_binding_negotiation(empty.as_slice(), empty.as_slice(), none.as_slice(), none.as_slice());
+    let distinct = same_binding_negotiation(empty.as_slice(), empty.as_slice(), none.as_slice(), one.as_slice());
+    assert(replay && !distinct);
+}
+
+fn profile_fixture(organization_owned: bool) -> (profile: BindingProfilePlan)
+    ensures profile.organization_owned == organization_owned,
+{
+    BindingProfilePlan {
+        configuration_digest: None, queue_lifetime_seconds: None, session_affinity: SessionAffinity::SourceUser,
+        organization_owned, owner: SubjectId("owner".to_owned()), name: "profile".to_owned(),
+        profile_digest: "digest".to_owned(), environment: None,
+        agent: AgentProfileContent {
+            isolated_agent: false, model: None, thinking_effort: ThinkingEffort::High,
+            permission_level: PermissionLevel::Guarded, skills: Vec::new(), system_prompt: "recorded".to_owned(),
+        },
+        honoured: Vec::new(), refused: Vec::new(),
+    }
+}
+
+pub fn check_binding_profile_equality(left: &BindingProfilePlan, right: &BindingProfilePlan) {
+    let equal = same_binding_profile(left, right);
+    assert(equal ==> left.organization_owned == right.organization_owned); // checks binding_profile_equality_rule with binding_profile_equality_client::check_binding_profile_equality in binding_profile_equality::binding_profile_compares_exact_nested_environment
+    assert(equal ==> left.owner.0@ == right.owner.0@ && left.profile_digest@ == right.profile_digest@
+        && left.queue_lifetime_seconds == right.queue_lifetime_seconds
+        && (left.configuration_digest is None) == (right.configuration_digest is None)
+        && (left.environment is None) == (right.environment is None));
+    let personal = profile_fixture(false);
+    let organization = profile_fixture(true);
+    let replay = same_binding_profile(&personal, &personal);
+    let different = same_binding_profile(&personal, &organization);
+    assert(replay && !different);
+}
+
+}

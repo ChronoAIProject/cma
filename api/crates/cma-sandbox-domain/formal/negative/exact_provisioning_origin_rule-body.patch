@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison.rs
++++ b/src/provenance_records/comparison.rs
+@@ -92,3 +92,3 @@
+         (Lifecycle { operation_id: a }, Lifecycle { operation_id: b }) => a.as_str() == b.as_str(),
+-        (WorkspaceProfile { index: a }, WorkspaceProfile { index: b }) => a == b,
++        (WorkspaceProfile { index: a }, WorkspaceProfile { index: b }) => a == a,
+         (Trigger { trigger_id: a, launch_id: b }, Trigger { trigger_id: x, launch_id: y }) => {

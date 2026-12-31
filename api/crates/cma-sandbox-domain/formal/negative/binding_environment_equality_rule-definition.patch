@@ -1,0 +1,10 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -11,5 +11,5 @@
+ ) -> bool {
+-    equal == (left.always_keep_alive == right.always_keep_alive
++    (left.always_keep_alive == right.always_keep_alive
+         && sandbox_profile_equality_rule(&left.sandbox, &right.sandbox, true)
+-        && workspace_profile_equality_rule(&left.workspace, &right.workspace, true))
++        && workspace_profile_equality_rule(&left.workspace, &right.workspace, true)) ==> equal
+ }

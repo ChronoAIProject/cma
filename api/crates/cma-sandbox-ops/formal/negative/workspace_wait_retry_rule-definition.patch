@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -34,1 +34,1 @@
+-    (prior.is_none() && result == Some(candidate)) || (prior.is_some() && result.is_none())
++    (prior.is_none() && result == Some(candidate)) || (prior.is_some() && (result.is_none() || result == Some(candidate)))

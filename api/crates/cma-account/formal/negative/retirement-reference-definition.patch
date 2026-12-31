@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -26,3 +26,3 @@
+         RetirementReferenceAction::Cleared => (adopted && settled == Some(true))
+-            || (reference is Supplemental && (keys.is_none() || settled == Some(true))),
++            || (reference is Supplemental && (keys.is_none() || settled.is_some())),
+         RetirementReferenceAction::Blocked => (reference is Adopted && !adopted)

@@ -47,47 +47,27 @@ impl DocumentRecipientDirectory for UserDirectory {
     }
 }
 
-impl DocumentRuntimeIdentity for AgentAccessRequester {
+#[derive(PartialEq, Eq)]
+pub struct DocumentAgentIdentity(AgentAccessRequester);
+
+impl DocumentRuntimeIdentity for DocumentAgentIdentity {
     fn owner(&self) -> &SubjectId {
-        &self.owner
+        &self.0.owner
     }
 
     fn agent(&self) -> &AgentId {
-        &self.agent_id
-    }
-
-    // formal: blocked — Serde JSON encodes all retained creation provenance. The runtime fields are direct projections consumed by runtime_request_authority.
-    fn requester_evidence(&self) -> cma_documents::rules::DocumentRequesterEvidence<'_> {
-        let crate::sandbox::RuntimeBinding {
-            boot_id,
-            runtime_id,
-            runtime_version,
-            provision_generation,
-            bound_at,
-        } = &self.runtime;
-        cma_documents::rules::DocumentRequesterEvidence {
-            sandbox: self.sandbox_id.as_str(),
-            conversation: &self.conversation,
-            runtime: (
-                runtime_id,
-                runtime_version,
-                bound_at,
-                boot_id.as_deref(),
-                *provision_generation,
-            ),
-            creation: serde_json::to_vec(&self.creation)
-                .expect("retained creation evidence serializes"),
-        }
+        &self.0.agent_id
     }
 }
 
 #[async_trait::async_trait]
 impl DocumentRuntimeAuthentication for dyn AgentAccessToolAuthenticator + '_ {
-    type Identity = AgentAccessRequester;
+    type Identity = DocumentAgentIdentity;
 
     async fn authenticate(&self, capability: &str) -> Result<Self::Identity, DocumentError> {
         AgentAccessToolAuthenticator::authenticate(self, capability)
             .await
+            .map(DocumentAgentIdentity)
             .map_err(authority_error)
     }
 }

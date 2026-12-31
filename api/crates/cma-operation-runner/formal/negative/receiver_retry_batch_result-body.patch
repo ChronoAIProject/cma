@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -146,3 +146,3 @@
+     } else {
+-        RETRIES_PER_PASS
++        RETRIES_PER_PASS - 1
+     };

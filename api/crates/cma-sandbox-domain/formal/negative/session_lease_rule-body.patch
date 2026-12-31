@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -113,3 +113,3 @@
+ pub fn check_session_lease(expiry: Option<u64>) -> Result<(), SandboxStoreError> {
+-    if expiry.is_none() {
++    if expiry.is_some() {
+         return Err(SandboxStoreError::InvalidTransaction(INVALID_SESSION_REQUEST));

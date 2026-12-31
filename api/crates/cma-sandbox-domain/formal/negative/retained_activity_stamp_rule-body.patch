@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/window.rs
++++ b/src/store/runtime_activity/window.rs
+@@ -19,5 +19,4 @@
+         self.capture_started_at_ms == other.capture_started_at_ms
+             && self.capture_completed_at_ms == other.capture_completed_at_ms
+             && self.watermark_seconds == other.watermark_seconds
+-            && self.watermark_increment == other.watermark_increment
+             && self.storage_incarnation == other.storage_incarnation

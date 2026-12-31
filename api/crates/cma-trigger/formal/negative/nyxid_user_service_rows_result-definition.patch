@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -532,3 +532,3 @@
+ pub open spec fn nyxid_user_service_rows_result(rows: usize, result: bool) -> bool {
+-    !result == (rows > 1000)
++    rows != 1000 ==> !result == (rows > 1000)
+ }

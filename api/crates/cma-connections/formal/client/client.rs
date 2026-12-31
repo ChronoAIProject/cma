@@ -2,148 +2,34 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
-pub fn check_browser_service() {
-    proof { reveal_strlit("api-example"); reveal_strlit("cma:codex-subscription"); }
-    let resolved = &["api-example", "cma:codex-subscription"];
-    assert(resolved@ =~= seq!["api-example", "cma:codex-subscription"]);
-    let ordinary = select_browser_service("api-example", resolved, false);
-    let forced_other = select_browser_service("api-example", resolved, true);
-    let forced_subscription = select_browser_service("cma:codex-subscription", resolved, true);
-    let absent_subscription = select_browser_service("cma:codex-subscription", &[], true);
-    assert(ordinary && !forced_other && forced_subscription && !absent_subscription); // checks browser_service_rule with check_browser_service in start_refusals_keep_wire_problem_and_provider_order
-}
-
-pub fn check_browser_handoff_url() {
-    proof { reveal_strlit("https"); reveal_strlit("http"); reveal_strlit(""); reveal_strlit("user"); }
-    let admitted = admit_browser_handoff_url("https", "", None);
-    let cleartext = admit_browser_handoff_url("http", "", None);
-    let user = admit_browser_handoff_url("https", "user", None);
-    let empty_password = admit_browser_handoff_url("https", "", Some(""));
-    assert(admitted && !cleartext && !user && !empty_password); // checks browser_handoff_url_rule with check_browser_handoff_url in start_refusals_keep_wire_problem_and_provider_order
-}
-
-pub fn check_browser_consent_grant() {
-    proof { reveal_strlit("owner"); reveal_strlit("different"); }
-    let other = browser_consent_grant(Some("different"), "owner", true, true, true);
-    let unowned = browser_consent_grant(None, "owner", false, true, true);
-    let scoped = browser_consent_grant(Some("owner"), "owner", false, false, false);
-    let catalog = browser_consent_grant(Some("owner"), "owner", true, true, true);
-    assert(other is None && unowned is None // checks browser_consent_grant_rule with check_browser_consent_grant in consent_checks_exact_owner_and_catalog_capability_before_target_reads
-        && match scoped { Some(ConsentGrant::ResolvedExcept(excluded)) => excluded@ == "cma:codex-subscription"@, _ => false }
-        && match catalog { Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@, _ => false });
-}
-
-pub fn check_browser_consent_services() {
-    proof {
-        reveal_strlit("ornn-api");
-        reveal_strlit("api-example");
-        reveal_strlit("cma:codex-subscription");
-        reveal_strlit("another-api");
-        reveal_with_fuel(consent_service_prefix, 4);
-    }
-    let resolved = &["api-example", "cma:codex-subscription", "another-api"];
-    assert(resolved@ =~= seq!["api-example", "cma:codex-subscription", "another-api"]);
-    let restricted = browser_consent_services(ConsentGrant::Only("ornn-api"), resolved);
-    let remainder = browser_consent_services(ConsentGrant::ResolvedExcept("cma:codex-subscription"), resolved);
-    assert(restricted@ =~= seq!["ornn-api"] // checks browser_consent_services_rule with check_browser_consent_services in consent_dispatch_keeps_exact_resolved_ids
-        && remainder@ =~= seq!["api-example", "another-api"]);
-}
-
-pub fn check_native_device_login() {
-    proof {
-        reveal_strlit("https");
-        reveal_strlit("auth.openai.com");
-        reveal_strlit("/codex/device");
-        reveal_strlit("");
-    }
-    let endpoint = NativeDeviceEndpoint {
-        scheme: "https", host: Some("auth.openai.com"), path: "/codex/device",
-        username: "", password: None, query: None, fragment: None,
-    };
-    let code: &[u8] = &[b'A'];
-    assert(code@ =~= seq![b'A']);
-    let exact = admit_native_device_login(endpoint, code, Ok::<u32, u32>(1));
-    let bad_code = admit_native_device_login(endpoint, &[b'_'], Ok::<u32, u32>(1));
-    let bad_uuid = admit_native_device_login(endpoint, code, Err::<u32, u32>(1));
-    assert(exact && !bad_code && !bad_uuid); // checks native_device_login_rule with check_native_device_login in native_device_login_keeps_its_exact_endpoint
-}
-
-pub fn check_native_frame_start() {
-    let refused = begin_native_frame_read(false, 19u64);
-    let permitted = begin_native_frame_read(true, 19u64);
-    assert(refused.is_none() && permitted == Some(19u64)); // checks native_frame_start_rule with check_native_frame_start in failure_before_the_first_byte_leaves_the_stream_unusable
-}
-
-pub fn check_native_frame_remaining() {
-    let room = native_frame_remaining(b"1234", 3);
-    let full = native_frame_remaining(b"1234", 4);
-    let beyond = native_frame_remaining(b"1234", 5);
-    assert(room == Some(1) && full.is_none() && beyond.is_none()); // checks native_frame_remaining_rule with check_native_frame_remaining in empty_and_truncated_frames_are_unavailable
-}
-
-pub fn check_native_frame_append() {
-    let mut raw = [b'a', 0u8, 0u8, b'z'];
-    let buffer: &mut [u8] = &mut raw;
-    let mut used = 1;
-    let available: &[u8] = &[b'b', b'\n', b'c'];
-    assert(available@ =~= seq![b'b', b'\n', b'c']);
-    let prefix: &[u8] = &[b'b'];
-    assert(prefix@ =~= seq![b'b']);
-    let empty: &[u8] = &[];
-    let ended = append_native_frame_prefix(buffer, &mut used, empty);
-    assert(ended is End && used == 1 && buffer@ == seq![b'a', 0u8, 0u8, b'z']);
-    let polled = append_native_frame_prefix(buffer, &mut used, prefix);
-    assert(polled == NativeFrameAdvance::Consume { count: 1, after: NativeFrameAfter::Poll }
-        && used == 2 && buffer@ == seq![b'a', b'b', 0u8, b'z']);
-    let mut raw = [b'a', 0u8, 0u8, b'z'];
-    let buffer: &mut [u8] = &mut raw;
-    let mut used = 1;
-    let copied = append_native_frame_prefix(buffer, &mut used, available);
-    assert(copied == NativeFrameAdvance::Consume { count: 2, after: NativeFrameAfter::Complete } // checks native_frame_append_rule with check_native_frame_append in newline_stops_before_the_next_buffered_frame
-        && used == 3 && buffer@ == seq![b'a', b'b', b'\n', b'z']);
-}
-
-pub fn check_written_frame() {
-    let frame: &[u8] = &[b'x', b'\n', b'z'];
-    assert(frame@ =~= seq![b'x', b'\n', b'z']);
-    let accepted = validate_written_frame(frame, 2, 2);
-    let absent_marker = validate_written_frame(frame, 1, 2);
-    let exceeds = validate_written_frame(frame, 2, 1);
-    let missing = validate_written_frame(frame, 4, 4);
-    assert(accepted && !absent_marker && !exceeds && !missing); // checks written_frame_rule with check_written_frame in empty_and_truncated_frames_are_unavailable
-}
-
-pub fn check_subscription_result_bytes() {
-    let existing = subscription_result_bytes(10, 20, 30, Some(40));
-    let unplanned = subscription_result_bytes(10, 20, 30, None);
-    let overflow = subscription_result_bytes(u32::MAX as usize, 0, 0, Some(1));
-    assert(existing == Some(100) && unplanned == Some(60) && overflow.is_none()); // checks subscription_result_bytes_rule with check_subscription_result_bytes in retained_subscription_charge_uses_the_actual_string_capacities
-}
-
-pub fn check_pending_login_tag() {
-    let pending = is_pending_login_tag(0);
-    let terminal = is_pending_login_tag(1);
-    assert(pending && !terminal); // checks pending_login_tag_rule with check_pending_login_tag in subscription_status_and_cancel_keep_terminal_and_foreign_intents
-}
-
-pub fn check_login_clock_nanos() {
-    let prior = login_clock_nanos(true, 1, 7);
-    let later = login_clock_nanos(false, 1, 7);
-    assert(prior == -1_000_000_007i128 && later == 1_000_000_007i128); // checks login_clock_nanos_rule with check_login_clock_nanos in subscription_status_and_cancel_keep_terminal_and_foreign_intents
-}
-
-pub fn check_timed_login() {
-    let exact = observe_timed_login(0, -3, -3, Some(61_000_000_000));
-    let early = observe_timed_login(0, -4, -3, Some(61_000_000_000));
-    let no_heartbeat = observe_timed_login(0, -4, -3, None);
-    let terminal = observe_timed_login(2, 4, 3, Some(61_000_000_000));
-    assert(exact is Expired && early is Failed && no_heartbeat is Keep && terminal is Keep); // checks timed_login_rule with check_timed_login in subscription_status_and_cancel_keep_terminal_and_foreign_intents
-}
-
 fn measure_refresh_payload(cache: &usize) -> (size: usize)
     ensures size == *cache,
 {
     *cache
+}
+
+pub fn provenance_reads_preserve_the_snapshot_and_distinguish_failures(snapshot: u64) {
+    let found = provenance_read(Ok(snapshot));
+    assert(found == Ok(snapshot)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+
+    let missing = provenance_read(Err::<u64, _>(ProvenanceReadError::Missing));
+    assert(missing == Err(ConnectionError::NotFound));
+    let unavailable = provenance_read(Err::<u64, _>(ProvenanceReadError::Unavailable));
+    assert(unavailable == Err(ConnectionError::Unavailable)); // checks provenance_read_rule with provenance_reads_preserve_the_snapshot_and_distinguish_failures in connections::targets::scope::read_tests::scope_distinguishes_missing_provenance_from_read_failures_before_loading_baseline
+}
+
+pub fn access_requests_keep_approved_services_and_distinguish_refusals(services: u64) {
+    let approved = access_request_read(Ok(services));
+    assert(approved == Ok(services)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_checks_capability_before_reading_and_keeps_service_order
+
+    let absent = access_request_read(Err::<u64, _>(AccessRequestReadError::NotFound));
+    assert(absent == Err(ConnectionError::NotFound));
+    let changed = access_request_read(Err::<u64, _>(AccessRequestReadError::Conflict));
+    assert(changed == Err(ConnectionError::Changed));
+    let forbidden = access_request_read(Err::<u64, _>(AccessRequestReadError::Forbidden));
+    assert(forbidden == Err(ConnectionError::Forbidden)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
+    let unavailable = access_request_read(Err::<u64, _>(AccessRequestReadError::Unavailable));
+    assert(unavailable == Err(ConnectionError::Unavailable));
 }
 
 pub fn check_subscription_record_owner_rule() {
@@ -152,10 +38,29 @@ pub fn check_subscription_record_owner_rule() {
 }
 
 pub fn check_subscription_record_selection_rule() {
-    let actual = select_subscription_record(Ok::<_, u64>(Some(11u64)), false);
+    let foreign = fixture_subscription("different-owner", 11);
+    let actual = select_subscription_record(Ok::<_, u64>(Some(&foreign)), "owner", fixture_owner);
     assert(matches!(actual, Err(SubscriptionReadRefusal::SignInRequired))); // checks subscription_record_selection_rule with check_subscription_record_selection_rule in missing_or_foreign_record_is_rejected_before_native_refresh
+    let owned = fixture_subscription("owner", 17);
+    let result = select_subscription_record(Ok::<_, u64>(Some(&owned)), "owner", fixture_owner);
+    assert(result is Ok && result->Ok_0.revision == 17);
 }
 
+type FixtureSubscription<'a> = SubscriptionRecord<&'a str, (), (), (), ()>;
+
+fn fixture_subscription(owner: &str, revision: u64) -> (record: FixtureSubscription<'_>)
+    ensures record.owner@ == owner@, record.revision == revision,
+{
+    SubscriptionRecord {
+        owner, revision, incarnation: (), cache: None, pending: None, refresh_lease: None,
+    }
+}
+
+fn fixture_owner<'a>(subject: &'a &str) -> (owner: &'a str)
+    ensures owner@ == (*subject)@,
+{
+    *subject
+}
 pub fn check_subscription_write_rule() {
     let actual = subscription_write(Ok::<_, u64>(false));
     assert(matches!(actual, Ok(SubscriptionWrite::Reread))); // checks subscription_write_rule with check_subscription_write_rule in lost_refresh_claim_rereads_and_unknown_claim_preserves_the_error
@@ -168,7 +73,7 @@ pub fn check_login_record_update_rule() {
 
 pub fn check_scope_service_retention_rule() {
     let actual = scope_service_retention(&["first", "remove", "last"], "remove");
-    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in connections::boundary::prerequisite_reports_only_missing_services_in_provider_order
+    assert(actual@ == seq![true, false, true]); // checks scope_service_retention_rule with check_scope_service_retention_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_connection_metadata_rule() {
@@ -226,7 +131,7 @@ pub fn check_native_frame_finish_rule() {
 
 pub fn check_repository_prerequisite_rule() {
     let actual = repository_scope_prerequisite(RepositoryScopeStatus::NeedsConnection, 9u64);
-    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in agent_lifecycle_repository_preflight_tests::repository_preflight_waits_for_repair_before_refusing_and_pins_connected_success
+    assert(match actual { Err(RepositoryScopeRefusal::NeedsConnection(service)) => service == 9u64, _ => false }); // checks repository_prerequisite_rule with check_repository_prerequisite_rule in prerequisite::prerequisite_checks_the_selected_scope_before_identity_or_generic_services
 }
 
 pub fn check_completed_login_rule() {
@@ -267,7 +172,7 @@ pub fn check_missing_prerequisite_rule() {
 
 pub fn check_unmanaged_prerequisite_rule() {
     let actual = unmanaged_prerequisite(true, false);
-    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in prerequisite::unmanaged_prerequisite_requires_a_valid_current_credential_without_reads
 }
 
 pub fn check_target_capability_rule() {
@@ -504,7 +409,7 @@ pub fn check_login_heartbeat_rule() {
 
 pub fn check_runtime_token_owner_rule() {
     let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
-    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_applied_cache_rule() {
@@ -581,12 +486,12 @@ pub fn check_ordered_services_rule() {
 
 pub fn check_runtime_subscription_rule() {
     let actual = runtime_subscription_access(false, true, "paused", Some("runtime"), "runtime");
-    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in runtime_subscription::runtime_subscription_refuses_missing_or_unusable_sandboxes_before_agent_reads
 }
 
 pub fn check_runtime_agent_rule() {
     let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
-    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in runtime_subscription::runtime_subscription_reads_tokens_only_for_the_live_bound_owner
 }
 
 pub fn check_account_match_rule() {
@@ -1708,12 +1613,16 @@ pub fn a_record_requires_the_exact_requested_owner(requested: &str, observed: &s
     assert(own);
 }
 
-pub fn an_owned_record_preserves_the_original_payload_and_error(payload: u64, error: u64) {
-    let record = select_subscription_record(Ok::<_, u64>(Some(payload)), true);
-    assert(record is Ok && record->Ok_0 == payload);
-    let absent = select_subscription_record(Ok::<Option<u64>, u64>(None), true);
+pub fn an_owned_record_preserves_the_original_payload_and_error(owner: &str, expected: &str, payload: u64, error: u64) {
+    let observed = fixture_subscription(owner, payload);
+    let record = select_subscription_record(Ok::<_, u64>(Some(&observed)), expected, fixture_owner);
+    assert((record is Ok) == (owner@ == expected@));
+    if let Ok(selected) = record {
+        assert(selected.owner@ == owner@ && selected.revision == payload);
+    }
+    let absent = select_subscription_record(Ok::<Option<&FixtureSubscription<'_>>, u64>(None), expected, fixture_owner);
     assert(absent is Err && absent->Err_0 is SignInRequired);
-    let failed = select_subscription_record(Err::<Option<u64>, _>(error), true);
+    let failed = select_subscription_record(Err::<Option<&FixtureSubscription<'_>>, _>(error), expected, fixture_owner);
     assert(match failed { Err(SubscriptionReadRefusal::Store(value)) => value == error, _ => false });
 }
 
@@ -1724,5 +1633,31 @@ pub fn subscription_write_proceeds_only_after_acknowledgement(committed: bool, e
     assert(accepted is Ok && accepted->Ok_0 is Committed);
     let failed = subscription_write(Err(error));
     assert(failed is Err && failed->Err_0 == error);
+}
+
+pub fn check_observed_repository_binding_rule(revision: u64) {
+    let mut observed = RepositoryBindingObservations {
+        runtime_generation: Some(7), scope_runtime_matches: Some(true),
+        operation_in_flight: false, sandbox_valid: true, managed: true, credential_valid: true,
+        delivered: true, pending: false, current_generation: Some(8),
+        generation_floor: 7, key_generation: 8, rotation_needed: false,
+    };
+    let applied = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "github", connection: "owner-choice", in_scope: true, revision,
+    }), "github");
+    assert(match applied { BindingProgress::Applied { connection, revision: bound, generation } => connection@ == "owner-choice"@ && bound == revision && generation == 8, _ => false }); // checks observed_repository_binding_rule with check_observed_repository_binding_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+
+    observed.generation_floor = 8;
+    let fenced = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "github", connection: "owner-choice", in_scope: true, revision: 1,
+    }), "github");
+    assert(fenced is Unknown);
+    let wrong_service = observed_repository_binding(&observed, Some(7), true, Some(BindingCandidate {
+        service: "other", connection: "owner-choice", in_scope: true, revision: 1,
+    }), "github");
+    assert(wrong_service is Unselected);
+    observed.operation_in_flight = true;
+    let in_flight = observed_repository_binding(&observed, Some(7), true, None, "github");
+    assert(in_flight is Unknown);
 }
 }

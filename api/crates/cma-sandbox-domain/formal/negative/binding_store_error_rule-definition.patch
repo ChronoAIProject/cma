@@ -1,0 +1,9 @@
+--- a/src/binding/error_spec.rs
++++ b/src/binding/error_spec.rs
+@@ -9,4 +9,4 @@
+         SandboxStoreError::NotFound => output is Ok && output->Ok_0 is NotFound,
+-        SandboxStoreError::Conflict | SandboxStoreError::Duplicate =>
+-            output is Ok && output->Ok_0 is Conflict,
++        SandboxStoreError::Conflict => output is Ok && output->Ok_0 is Conflict,
++        SandboxStoreError::Duplicate => output is Ok,
+         SandboxStoreError::Corrupt(detail) => match output {

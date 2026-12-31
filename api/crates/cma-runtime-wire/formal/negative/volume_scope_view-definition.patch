@@ -1,0 +1,7 @@
+--- a/src/home_volume_spec.rs
++++ b/src/home_volume_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn volume_scope_view(scope: &HomeVolumeScope, result: &str) -> bool {
+-    result@ == volume_scope_text(scope)
++    result@.len() == volume_scope_text(scope).len()
+ }

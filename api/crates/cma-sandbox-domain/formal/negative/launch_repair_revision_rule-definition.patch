@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -143,3 +143,3 @@
+         Some(next) => next as int == revision as int + 1,
+-        None => revision == u64::MAX,
++        None => true,
+     }

@@ -1,7 +1,0 @@
---- a/src/runtime_authority_rules.rs
-+++ b/src/runtime_authority_rules.rs
-@@ -47,3 +47,3 @@
-         if !equal {
--            return false;
-+            return true;
-         }

@@ -1,5 +1,0 @@
---- a/src/retained_exclusions.rs
-+++ b/src/retained_exclusions.rs
-@@ -79,1 +79,1 @@
--    rows
-+    { rows.push((b"extra", b"", b"")); rows }

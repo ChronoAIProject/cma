@@ -1,0 +1,7 @@
+--- a/src/nyxid/requirements_rules_spec.rs
++++ b/src/nyxid/requirements_rules_spec.rs
+@@ -19,3 +19,3 @@
+         &&& observed.slug@ == row.slug@
+-        &&& observed.github == (requested@ == "api-github"@ || row.slug@ == "api-github"@
++        &&& row.catalog_slug is None ==> observed.github == (requested@ == "api-github"@ || row.slug@ == "api-github"@
+             || row.catalog_slug is Some && row.catalog_slug->0@ == "api-github"@)

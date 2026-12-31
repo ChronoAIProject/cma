@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -230,3 +230,3 @@
+     &&& (result ==> revision as int == old_revision as int + 1
+-        && event as int == old_event as int + if audit { 1int } else { 0int })
++        && (!audit && old_event == u64::MAX || event as int == old_event as int + if audit { 1int } else { 0int }))
+     &&& (!result ==> (revision, event) == (old_revision, old_event))

@@ -1,0 +1,5 @@
+--- a/src/capacity_scheduler_rules_spec.rs
++++ b/src/capacity_scheduler_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    result == (recorded == Some(true))
++    result == (recorded == Some(true) || (result && recorded.is_none()))

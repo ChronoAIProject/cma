@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::binding::BindingResourcePolicy;
 
 struct UnavailableContextCommands {
     inner: Arc<dyn AgentCommandStore>,

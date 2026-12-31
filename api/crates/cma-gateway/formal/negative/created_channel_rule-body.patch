@@ -1,0 +1,7 @@
+--- a/src/rules/bot_worker_rules.rs
++++ b/src/rules/bot_worker_rules.rs
+@@ -83,3 +83,3 @@
+ pub fn created_channel_matches(expected: &str, received: &str, same_keys: bool) -> bool {
+-    same_keys && expected == received
++    same_keys
+ }

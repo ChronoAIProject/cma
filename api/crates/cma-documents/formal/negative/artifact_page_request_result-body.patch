@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -115,3 +115,3 @@
+ ) -> Result<(), InvalidAgentArtifactRequest> {
+-    if limit == 0 || limit > MAX_ARTIFACT_PAGE {
++    if limit == 0 || limit >= MAX_ARTIFACT_PAGE {
+         return Err(InvalidAgentArtifactRequest);

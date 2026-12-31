@@ -1,0 +1,10 @@
+--- a/src/binding/retained_authority_spec.rs
++++ b/src/binding/retained_authority_spec.rs
+@@ -17,4 +17,5 @@
+     let operation = vstd::utf8::encode_utf8(guard.operation_id@);
+-    accepted == (guard.generation == current && binding_preparation_header(operation)
+-        && forall|i: int| 6 <= i < operation.len() ==> binding_preparation_digit(#[trigger] operation[i]))
++    let valid_key = (binding_preparation_header(operation)
++        && forall|i: int| 6 <= i < operation.len() ==> binding_preparation_digit(#[trigger] operation[i]));
++    (valid_key && guard.generation == current ==> accepted) && (accepted ==> valid_key)
+ }

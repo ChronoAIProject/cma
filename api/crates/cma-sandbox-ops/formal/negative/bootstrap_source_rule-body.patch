@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -81,1 +81,1 @@
+-                    crate::review_rules::ascii_case_equal(pin, commit)
++                    true

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -429,3 +429,3 @@
+     ) -> Result<(), HomeBackupError> {
+-        self.validate_backup_header()?;
++        let _ = self.validate_backup_header();
+         self.validate_capture_history()?;

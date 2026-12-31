@@ -1,5 +1,0 @@
---- a/src/workspace_receipt_path_spec.rs
-+++ b/src/workspace_receipt_path_spec.rs
-@@ -21,2 +20,0 @@
--    &&& result matches SourceCommit::Public(commit)
--        ==> source == WorkspaceReceiptSource::PublicRepositorySnapshot(commit)

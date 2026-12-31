@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn receipt_lease_rule(expected_token: Option<&str>, current_fence: Option<u64>, proposed: Option<ReceiptLeaseIdentity<'_>>, result: bool) -> bool {
+-    result <==> proposed.is_none()
++    result ==> proposed.is_none()
+         || (proposed.is_some() && expected_token.is_some()

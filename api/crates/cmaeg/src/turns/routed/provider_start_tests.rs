@@ -11,28 +11,18 @@ mod retry_expiry;
 mod transport_retry;
 
 fn request() -> crate::ingress::launch::LaunchRequest {
-    request_for(fixture::custom(None))
-}
-
-fn request_for(activity: cmaeg_core::activity::Activity) -> crate::ingress::launch::LaunchRequest {
     fixture::request(
         |v| {
             v["routing"]["default_targets"] = json!(["default"]);
             v["reply"]["sinks"] = json!([]);
             v["reply"]["auto_final"] = false.into();
         },
-        activity,
+        fixture::custom(None),
     )
 }
 
 async fn setup(measurement: Option<Measurement>) -> Setup {
-    setup_for(request(), measurement).await
-}
-
-async fn setup_for(
-    request: crate::ingress::launch::LaunchRequest,
-    measurement: Option<Measurement>,
-) -> Setup {
+    let request = request();
     let server = crate::ingress::routing_store::test_server::Server::start().await;
     let mut plans = server.store();
     if let Some(m) = measurement {

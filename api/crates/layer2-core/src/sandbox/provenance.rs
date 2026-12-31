@@ -1,75 +1,51 @@
 //! Creation facts live beside the retained aggregate so old releases can read
 //! the same Agent during rollback. Facts never establish ownership or access.
 
-use serde::{Deserialize, Serialize};
-
 use crate::resource_access::{ResourceActor, ResourceOwner};
-use crate::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 
 use super::{Agent, AgentLogEntry, AgentLogKind, AgentOrigin, Sandbox, SandboxStoreError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentCreationOrigin {
-    Manual,
-    Trigger {
-        trigger_id: String,
-        launch_id: String,
-        launching_actor: Option<ResourceActor>,
-    },
-    ChannelBridge {
-        bridge_id: String,
-        partition_id: String,
-        generation: u64,
-        source_reference: String,
-    },
-    LegacyUnknown,
-}
+pub use cma_sandbox_domain::provenance_records::{
+    AgentCreationCategory, AgentCreationOrigin, AgentCreationProvenance,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentCreationCategory {
-    Manual,
-    Trigger,
-    ChannelBridge,
-    LegacyUnknown,
-}
-
-impl AgentCreationOrigin {
-    pub fn category(&self) -> AgentCreationCategory {
-        match self {
-            Self::Manual => AgentCreationCategory::Manual,
-            Self::Trigger { .. } => AgentCreationCategory::Trigger,
-            Self::ChannelBridge { .. } => AgentCreationCategory::ChannelBridge,
-            Self::LegacyUnknown => AgentCreationCategory::LegacyUnknown,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentCreationProvenance {
-    pub schema_version: u16,
-    pub agent_id: AgentId,
-    pub agent_created_at: String,
-    pub sandbox_id: SandboxId,
-    pub sandbox_created_at: String,
-    pub workspace_id: WorkspaceId,
-    pub worktree_id: WorktreeId,
-    pub owner: ResourceOwner,
-    pub creation_origin: AgentCreationOrigin,
-    /// None means no creating principal was captured; never infer one from owner.
-    pub created_by: Option<ResourceActor>,
-    /// Retain the original provisioning category independently of later usage.
-    pub provisioning_origin: AgentOrigin,
-    pub creation_fingerprint: String,
-}
-
-impl AgentCreationProvenance {
+pub trait AgentCreationProvenanceExt: Sized {
     /// Trusted creation transaction only. Legacy aggregate formats are retained.
     /// Channel creation requires its separate bridge allocation authority and is
     /// deliberately unavailable through ordinary manual/Trigger admission.
-    pub fn for_admission(
+    fn for_admission(
+        agent: &Agent,
+        parent: &Sandbox,
+        owner: ResourceOwner,
+        created_by: Option<&ResourceActor>,
+    ) -> Result<Self, SandboxStoreError>;
+
+    /// Called only while creating the Agent, with exact admitted Launch evidence.
+    fn for_trigger_admission(
+        admission: &super::store::AgentAdmission,
+        initiation: &crate::trigger_domain::LaunchInitiation,
+        agent: &Agent,
+        parent: &Sandbox,
+        owner: ResourceOwner,
+    ) -> Result<Self, SandboxStoreError>;
+
+    /// Read-only online interpretation for retained records. No caller, current
+    /// owner, Trigger reuse binding or display label may invent a creating actor.
+    fn from_legacy(
+        agent: &Agent,
+        parent: &Sandbox,
+        owner: ResourceOwner,
+        first_log: Option<&AgentLogEntry>,
+    ) -> Result<Self, SandboxStoreError>;
+
+    fn validate_against(&self, agent: &Agent, parent: &Sandbox) -> Result<(), SandboxStoreError>;
+}
+
+impl AgentCreationProvenanceExt for AgentCreationProvenance {
+    /// Trusted creation transaction only. Legacy aggregate formats are retained.
+    /// Channel creation requires its separate bridge allocation authority and is
+    /// deliberately unavailable through ordinary manual/Trigger admission.
+    fn for_admission(
         agent: &Agent,
         parent: &Sandbox,
         owner: ResourceOwner,
@@ -95,13 +71,13 @@ impl AgentCreationProvenance {
             // a channel/Trigger origin. Preserve the slot while that is unknown.
             AgentOrigin::WorkspaceProfile { .. } => AgentCreationOrigin::LegacyUnknown,
         };
-        let record = Self::capture(agent, parent, owner, origin, created_by.cloned());
+        let record = capture(agent, parent, owner, origin, created_by.cloned());
         record.validate_against(agent, parent)?;
         Ok(record)
     }
 
     /// Called only while creating the Agent, with exact admitted Launch evidence.
-    pub fn for_trigger_admission(
+    fn for_trigger_admission(
         admission: &super::store::AgentAdmission,
         initiation: &crate::trigger_domain::LaunchInitiation,
         agent: &Agent,
@@ -129,7 +105,7 @@ impl AgentCreationProvenance {
 
     /// Read-only online interpretation for retained records. No caller, current
     /// owner, Trigger reuse binding or display label may invent a creating actor.
-    pub fn from_legacy(
+    fn from_legacy(
         agent: &Agent,
         parent: &Sandbox,
         owner: ResourceOwner,
@@ -168,39 +144,12 @@ impl AgentCreationProvenance {
                 _ => {}
             }
         }
-        let record = Self::capture(agent, parent, owner, origin, None);
+        let record = capture(agent, parent, owner, origin, None);
         record.validate_against(agent, parent)?;
         Ok(record)
     }
 
-    fn capture(
-        agent: &Agent,
-        parent: &Sandbox,
-        owner: ResourceOwner,
-        creation_origin: AgentCreationOrigin,
-        created_by: Option<ResourceActor>,
-    ) -> Self {
-        Self {
-            schema_version: 1,
-            agent_id: agent.id.clone(),
-            agent_created_at: agent.created_at.clone(),
-            sandbox_id: parent.id.clone(),
-            sandbox_created_at: parent.created_at.clone(),
-            workspace_id: agent.workspace_id.clone(),
-            worktree_id: agent.creation_worktree_id().clone(),
-            owner,
-            creation_origin,
-            created_by,
-            provisioning_origin: agent.origin.clone(),
-            creation_fingerprint: agent.creation_fingerprint.clone(),
-        }
-    }
-
-    pub fn validate_against(
-        &self,
-        agent: &Agent,
-        parent: &Sandbox,
-    ) -> Result<(), SandboxStoreError> {
+    fn validate_against(&self, agent: &Agent, parent: &Sandbox) -> Result<(), SandboxStoreError> {
         agent
             .validate_worktree_recoveries()
             .map_err(|_| corrupt())?;
@@ -271,6 +220,29 @@ impl AgentCreationProvenance {
             _ => return Err(corrupt()),
         }
         Ok(())
+    }
+}
+
+fn capture(
+    agent: &Agent,
+    parent: &Sandbox,
+    owner: ResourceOwner,
+    creation_origin: AgentCreationOrigin,
+    created_by: Option<ResourceActor>,
+) -> AgentCreationProvenance {
+    AgentCreationProvenance {
+        schema_version: 1,
+        agent_id: agent.id.clone(),
+        agent_created_at: agent.created_at.clone(),
+        sandbox_id: parent.id.clone(),
+        sandbox_created_at: parent.created_at.clone(),
+        workspace_id: agent.workspace_id.clone(),
+        worktree_id: agent.creation_worktree_id().clone(),
+        owner,
+        creation_origin,
+        created_by,
+        provisioning_origin: agent.origin.clone(),
+        creation_fingerprint: agent.creation_fingerprint.clone(),
     }
 }
 

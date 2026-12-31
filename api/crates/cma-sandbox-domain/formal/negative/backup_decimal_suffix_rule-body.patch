@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -576,3 +576,3 @@
+         if bytes[end - 1] != digit {
+-            return false;
++            return true;
+         }

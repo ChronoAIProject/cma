@@ -1,0 +1,63 @@
+use crate::profiles::{
+    agent::{agent_profile_equality_rule, retained_optional_text},
+    sandbox::sandbox_profile_equality_rule,
+    workspace::workspace_profile_equality_rule,
+};
+
+verus! {
+
+pub open spec fn binding_environment_equality_rule(
+    left: &BindingEnvironmentPlan, right: &BindingEnvironmentPlan, equal: bool,
+) -> bool {
+    equal == (left.always_keep_alive == right.always_keep_alive
+        && sandbox_profile_equality_rule(&left.sandbox, &right.sandbox, true)
+        && workspace_profile_equality_rule(&left.workspace, &right.workspace, true))
+}
+
+pub open spec fn honoured_fields_match(left: Seq<String>, right: Seq<String>) -> bool {
+    left.len() == right.len()
+        && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i]@ == right[i]@
+}
+
+pub open spec fn refusal_identity(row: &BindingFieldRefusal) -> (Seq<char>, Seq<char>) {
+    (row.field@, row.reason@)
+}
+
+pub open spec fn refused_fields_match(
+    left: Seq<BindingFieldRefusal>, right: Seq<BindingFieldRefusal>,
+) -> bool {
+    left.len() == right.len()
+        && forall|i: int| 0 <= i < left.len()
+            ==> #[trigger] refusal_identity(&left[i]) == refusal_identity(&right[i])
+}
+
+pub open spec fn binding_negotiation_equality_rule(
+    left_honoured: &[String], right_honoured: &[String],
+    left_refused: &[BindingFieldRefusal], right_refused: &[BindingFieldRefusal], equal: bool,
+) -> bool {
+    equal == (honoured_fields_match(left_honoured@, right_honoured@)
+        && refused_fields_match(left_refused@, right_refused@))
+}
+
+pub open spec fn retained_binding_profile_identity(value: &BindingProfilePlan)
+    -> (bool, Seq<char>, Seq<char>, Seq<char>, Option<Seq<char>>, Option<u32>, SessionAffinity)
+{
+    (value.organization_owned, value.owner.0@, value.name@, value.profile_digest@,
+        retained_optional_text(&value.configuration_digest), value.queue_lifetime_seconds, value.session_affinity)
+}
+
+pub open spec fn binding_profile_equality_rule(
+    left: &BindingProfilePlan, right: &BindingProfilePlan, equal: bool,
+) -> bool {
+    let environment_equal = match (&left.environment, &right.environment) {
+        (None, None) => true,
+        (Some(before), Some(after)) => binding_environment_equality_rule(before, after, true),
+        _ => false,
+    };
+    equal == (retained_binding_profile_identity(left) == retained_binding_profile_identity(right)
+        && environment_equal && agent_profile_equality_rule(&left.agent, &right.agent, true)
+        && honoured_fields_match(left.honoured@, right.honoured@)
+        && refused_fields_match(left.refused@, right.refused@))
+}
+
+}

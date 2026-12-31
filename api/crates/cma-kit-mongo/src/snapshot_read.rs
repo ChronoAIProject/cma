@@ -1,0 +1,134 @@
+//! Bounded batch reads at a pinned MongoDB snapshot time.
+use mongodb::{
+    bson::{doc, Document, Timestamp},
+    error::ErrorKind,
+    Database,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("snapshot_read_spec.rs");
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SnapshotReadError {
+    Expired,
+    Unavailable,
+    InvalidReply,
+}
+
+pub struct Snapshot<'a> {
+    database: &'a Database,
+    time: Timestamp,
+}
+
+impl<'a> Snapshot<'a> {
+    // formal: no decision — Retain the supplied database and exact snapshot timestamp.
+    pub fn new(database: &'a Database, time: Timestamp) -> Self {
+        Self { database, time }
+    }
+
+    // formal: blocked — Read in ascending identity index order and skip the inclusive resume bound. | backfill::snapshot_page_pins_time_and_preserves_opaque_cursor
+    pub async fn page(
+        &self,
+        collection: &str,
+        filter: Document,
+        cursor: Option<&Document>,
+        limit: i64,
+    ) -> Result<Vec<Document>, SnapshotReadError> {
+        let mut options = doc! {"sort": {"_id": 1}, "hint": {"_id": 1}};
+        // MongoDB comparison predicates bracket by BSON type. The index bound
+        // visits all types, including malformed identities that must count.
+        // The previous row still matches the same filter at this snapshot.
+        if let Some(cursor) = cursor {
+            options.insert("min", cursor.clone());
+            options.insert("skip", 1_i64);
+        }
+        self.read(collection, filter, limit, options).await
+    }
+
+    // formal: blocked — Read at most one document at the pinned time and return absence for an empty batch. | backfill::snapshot_batch_checks_cursor_shape_bound_and_documents
+    pub async fn one(
+        &self,
+        collection: &str,
+        filter: Document,
+    ) -> Result<Option<Document>, SnapshotReadError> {
+        self.find(collection, filter, 1)
+            .await
+            .map(|mut rows| rows.pop())
+    }
+
+    // formal: blocked — Read a single bounded batch at the caller's pinned time. | backfill::snapshot_batch_checks_cursor_shape_bound_and_documents
+    pub async fn find(
+        &self,
+        collection: &str,
+        filter: Document,
+        limit: i64,
+    ) -> Result<Vec<Document>, SnapshotReadError> {
+        self.read(collection, filter, limit, doc! {}).await
+    }
+
+    // formal: blocked — Preserve the Mongo find command and require a closed, bounded batch of documents. | backfill::snapshot_batch_checks_cursor_shape_bound_and_documents
+    async fn read(
+        &self,
+        collection: &str,
+        filter: Document,
+        limit: i64,
+        options: Document,
+    ) -> Result<Vec<Document>, SnapshotReadError> {
+        let mut command = doc! {
+            "find": collection,
+            "filter": filter,
+            "limit": limit,
+            "batchSize": limit,
+            "singleBatch": true,
+            "maxTimeMS": 5000_i64,
+            "readConcern": {"level": "snapshot", "atClusterTime": self.time},
+        };
+        command.extend(options);
+        let reply = self.database.run_command(command).await.map_err(|error| {
+            let code = match error.kind.as_ref() {
+                ErrorKind::Command(reason) => Some(reason.code),
+                _ => None,
+            };
+            if snapshot_expired(code) {
+                SnapshotReadError::Expired
+            } else {
+                SnapshotReadError::Unavailable
+            }
+        })?;
+        let cursor = reply
+            .get_document("cursor")
+            .map_err(|_| SnapshotReadError::InvalidReply)?;
+        let rows = cursor
+            .get_array("firstBatch")
+            .map_err(|_| SnapshotReadError::InvalidReply)?;
+        if !snapshot_batch_valid(cursor.get_i64("id").ok(), rows.len(), limit) {
+            return Err(SnapshotReadError::InvalidReply);
+        }
+        rows.iter()
+            .map(|row| {
+                row.as_document()
+                    .cloned()
+                    .ok_or(SnapshotReadError::InvalidReply)
+            })
+            .collect()
+    }
+}
+
+/// Rule — A snapshot read accepts only an explicitly closed cursor and at most the requested row count.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures snapshot_batch_rule(cursor_id, rows, limit, valid)))]
+pub fn snapshot_batch_valid(cursor_id: Option<i64>, rows: usize, limit: i64) -> bool {
+    cursor_id == Some(0) && rows as i128 <= limit as i128
+}
+
+/// MongoDB 8.0.13 names this command code SnapshotTooOld.
+/// https://github.com/mongodb/mongo/blob/r8.0.13/src/mongo/base/error_codes.yml
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const SNAPSHOT_TOO_OLD_CODE: i32 = 239;
+
+/// Rule — A snapshot has expired exactly when the command reports SnapshotTooOld.
+#[cfg_attr(verus_keep_ghost, verus_spec(expired => ensures snapshot_expiry_rule(command_code, expired)))]
+pub fn snapshot_expired(command_code: Option<i32>) -> bool {
+    command_code == Some(SNAPSHOT_TOO_OLD_CODE)
+}

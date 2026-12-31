@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/inventory_rules.rs
++++ b/src/nyxid/github/inventory_rules.rs
+@@ -73,3 +73,2 @@
+         && expected.1 == actual.1
+-        && actual.2 == Some(expected.2)
+         && label_valid

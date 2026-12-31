@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -281,3 +281,3 @@
+     }
+-    true
++    false
+ }

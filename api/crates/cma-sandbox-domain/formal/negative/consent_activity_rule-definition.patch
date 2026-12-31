@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause_spec.rs
++++ b/src/store/consented_pause_spec.rs
+@@ -31,3 +31,3 @@
+         && activity.log->0.appended is Some && activity.log->0.appended->0 <= now;
+-    result == (settled && !busy && session && head)
++    result ==> (settled && !busy && session && head)
+ }

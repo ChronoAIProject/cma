@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules.rs
++++ b/src/nyxid/github/choices_rules.rs
+@@ -89,3 +89,3 @@
+     } else {
+-        GitHubChoiceSource::Unknown
++        GitHubChoiceSource::Organization
+     }

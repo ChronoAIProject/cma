@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -15,3 +15,3 @@
+     result <==> {
+-        &&& 0 < vstd::utf8::encode_utf8(value@).len() <= maximum_bytes
++        &&& 0 < vstd::utf8::encode_utf8(value@).len() <= maximum_bytes + 1
+         &&& launch_trimmed(value@)

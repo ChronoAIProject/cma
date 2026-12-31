@@ -20,7 +20,7 @@ async fn old_funding_recovery_keeps_committed_replacement_active_after_restart()
         .await
         .unwrap();
 
-    let mut replacement = super::super::runtime_controls::replacement(&fake.sandbox);
+    let mut replacement = replacement(&fake.sandbox);
     replacement.revision = 1;
     store.create_sandbox(replacement.clone()).await.unwrap();
     store
@@ -77,7 +77,7 @@ async fn stale_compute_stop_keeps_new_funding_row_and_due_visibility_after_resta
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let mut fake = Harness::new();
     let old = fake.sandbox.clone();
-    fake.sandbox = super::super::runtime_controls::replacement(&old);
+    fake.sandbox = replacement(&old);
     fake.fund(100).await.unwrap();
     let mut current = fake.saved().await;
     current.revision = 0;

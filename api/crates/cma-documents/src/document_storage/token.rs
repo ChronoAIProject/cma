@@ -9,6 +9,8 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+const REFRESH_AHEAD_FRACTION: f64 = 0.2;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TokenGeneration(u64);
 
@@ -69,7 +71,7 @@ impl StorageToken {
     }
 
     /// The enclosing object operation bounds each caller's lock and flight wait.
-    // formal: blocked — tokio::sync::Mutex and watch coordinate the cache and single flight. Instant supplies the clock observations. evict_token and storage_cache_decision cover generation rejection, the sixty-second margin, and refresh admission.
+    // formal: blocked — tokio::sync::Mutex and watch coordinate the cache and single flight. Instant::now and Duration::mul_f64 supply refresh timing. evict_token and cache_decision cover generation rejection, the sixty-second margin, and refresh admission.
     pub(crate) async fn current(&self, rejected: Option<TokenGeneration>) -> TokenResult {
         let mut state = self.state.lock().await;
         if crate::rules::evict_token(
@@ -83,15 +85,14 @@ impl StorageToken {
             .cached
             .as_ref()
             .map(|token| token.expires.saturating_duration_since(now).as_nanos());
-        let lifetime = state
-            .cached
-            .as_ref()
-            .map_or(0, |token| token.lifetime.as_secs());
-        let (usable, start) = crate::rules::storage_cache_decision(
+        let ahead = state.cached.as_ref().map_or(0, |token| {
+            token.lifetime.mul_f64(REFRESH_AHEAD_FRACTION).as_nanos()
+        });
+        let (usable, start) = crate::rules::cache_decision(
             remaining,
-            lifetime,
+            ahead,
             state.flight.is_some(),
-            now.cmp(&state.retry_at),
+            now >= state.retry_at,
         )?;
         let value = if usable {
             let token = state.cached.as_ref().ok_or(DocumentError::Unavailable)?;
@@ -163,7 +164,7 @@ impl StorageToken {
         });
     }
 
-    // formal: blocked — reqwest returns the status and bounded body, and serde_json::from_slice decodes token and expiry. storage_http_success and token_reply check the exact status, token byte length and lifetime bounds.
+    // formal: blocked — reqwest returns the status and bounded body, and serde_json::from_slice decodes token and expiry. token_reply checks exact token byte length and lifetime bounds.
     async fn exchange(&self) -> Result<(Zeroizing<String>, Duration), DocumentError> {
         let response = self
             .http
@@ -177,7 +178,7 @@ impl StorageToken {
             .send()
             .await
             .map_err(|_| DocumentError::Unavailable)?;
-        if !crate::rules::storage_http_success(response.status().as_u16()) {
+        if !response.status().is_success() {
             return Err(DocumentError::Unavailable);
         }
         let bytes = bounded(response, 16 * 1024).await?;
@@ -198,9 +199,9 @@ struct TokenReply {
 }
 
 // Match background work's equal jitter: [75%, 100%] of the bounded delay.
-// formal: blocked — Uuid::new_v4 supplies the random sample and Duration::as_millis supplies the delay. jitter_millis and retry_jitter prove narrowing and the resulting bounds and exact reduction.
+// formal: blocked — Uuid::new_v4 supplies the random sample and Duration::as_millis supplies the delay. retry_jitter proves the resulting bounds and exact reduction.
 fn jitter(delay: Duration) -> Duration {
-    let millis = crate::rules::jitter_millis(delay.as_millis());
+    let millis = delay.as_millis() as u64;
     let random = uuid::Uuid::new_v4().as_u128() as u64;
     Duration::from_millis(crate::rules::retry_jitter(millis, random))
 }

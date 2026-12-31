@@ -1,0 +1,8 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -372,3 +372,4 @@
+     result == (start < bytes.len()
+-        && bytes.subrange(start as int, bytes.len() as int) == backup_decimal_encoding(epoch))
++        && (bytes.subrange(start as int, bytes.len() as int) == backup_decimal_encoding(epoch)
++            || bytes.subrange(start as int, bytes.len() as int) == seq![b'0'] + backup_decimal_encoding(epoch)))
+ }

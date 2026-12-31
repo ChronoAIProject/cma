@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -114,3 +114,3 @@
+     }
+-    matched.is_some()
++    !matched.is_some()
+ }

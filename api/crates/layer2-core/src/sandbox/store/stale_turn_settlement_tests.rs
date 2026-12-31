@@ -1,3 +1,4 @@
+use crate::sandbox::AgentUpdateOutcomeExt;
 use super::*;
 use crate::{
     ids::{

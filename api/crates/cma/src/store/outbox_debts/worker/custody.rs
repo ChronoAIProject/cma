@@ -11,6 +11,7 @@ use crate::store::{
     sandbox_transactions::atomic_retire::Seal,
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_sandbox_ops::outbox_debt_rules::{credential_custody_action, CustodyAction};
 use mongodb::{ClientSession, Database};
 
 /// Sealed lineage that binds a credential debt to its retirement's custody.
@@ -151,26 +152,28 @@ async fn stage_credential(
         .find_one(parent_filter(debt))
         .session(&mut *session)
         .await?;
-    if lineage || sealed(parent.as_ref(), debt) {
-        if parent.is_none() {
-            return Err(WriterError::Superseded);
-        }
-        // A real parent write conflicts with any concurrent seal replay,
-        // supplemental admission or purge. A snapshot read alone permits skew.
-        let fenced = parents
-            .update_one(parent_filter(debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
-            .session(&mut *session)
+    let sealed = !lineage && sealed(parent.as_ref(), debt);
+    match credential_custody_action(lineage, sealed, parent.is_some()) {
+        CustodyAction::Ordinary => return Ok(()),
+        CustodyAction::Superseded => return Err(WriterError::Superseded),
+        CustodyAction::Fence => {
+            // A real parent write conflicts with any concurrent seal replay,
+            // supplemental admission or purge. A snapshot read alone permits skew.
+            let fenced = parents
+                .update_one(parent_filter(debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
+                .session(&mut *session)
+                .await?;
+            if fenced.matched_count != 1 {
+                return Err(WriterError::Superseded);
+            }
+            finalize_retired_credential_custody(
+                session,
+                database,
+                debt,
+                debt.credential_issuance_authority.as_ref(),
+            )
             .await?;
-        if fenced.matched_count != 1 {
-            return Err(WriterError::Superseded);
         }
-        finalize_retired_credential_custody(
-            session,
-            database,
-            debt,
-            debt.credential_issuance_authority.as_ref(),
-        )
-        .await?;
     }
     Ok(())
 }

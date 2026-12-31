@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli_spec.rs
++++ b/src/rules/quota_cli_spec.rs
+@@ -56,3 +56,3 @@
+     let valid = 0 < bytes.len() <= 63 && !quota_cli_name_has_prohibited(name@, name@.len() as int);
+-    result == if valid { Ok(()) } else { Err("invalid database name") }
++    valid ==> result == Ok(())
+ }

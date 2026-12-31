@@ -10,6 +10,7 @@ impl SandboxQuotaStore for InMemorySandboxStore {
     ) -> Result<(SandboxQuotaOverride, Option<u16>), StoreError> {
         Ok((
             self.lock()
+                .domain
                 .sandbox_quotas
                 .get(owner)
                 .copied()
@@ -25,7 +26,11 @@ impl SandboxQuotaStore for InMemorySandboxStore {
         limit: Option<u16>,
     ) -> Result<(SandboxQuotaOverride, Option<u16>), StoreError> {
         let mut state = self.lock();
-        let actual = state.sandbox_quotas.get(owner).map_or(0, |q| q.revision);
+        let actual = state
+            .domain
+            .sandbox_quotas
+            .get(owner)
+            .map_or(0, |q| q.revision);
         if actual != expected_revision {
             return Err(StoreError::RevisionConflict {
                 expected: expected_revision,
@@ -41,7 +46,7 @@ impl SandboxQuotaStore for InMemorySandboxStore {
             revision: actual + 1,
             limit,
         };
-        state.sandbox_quotas.insert(owner.clone(), quota);
+        state.domain.sandbox_quotas.insert(owner.clone(), quota);
         Ok((quota, None))
     }
 }
@@ -54,6 +59,7 @@ pub(super) fn read(
     let mut counts: Vec<(SandboxStatus, u64)> = Vec::new();
     let mut retiring_released = 0;
     for sandbox in state
+        .domain
         .sandboxes
         .values()
         .filter(|sandbox| &sandbox.owner == owner && sandbox.retired_at.is_none())
@@ -74,7 +80,12 @@ pub(super) fn read(
     Ok(crate::sandbox::SandboxCapacitySnapshot {
         counts,
         retiring_released,
-        quota: state.sandbox_quotas.get(owner).copied().unwrap_or_default(),
+        quota: state
+            .domain
+            .sandbox_quotas
+            .get(owner)
+            .copied()
+            .unwrap_or_default(),
         public_owner_limit: None,
         observed_at: crate::now_rfc3339(),
     })

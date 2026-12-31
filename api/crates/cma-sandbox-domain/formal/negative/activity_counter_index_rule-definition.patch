@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -6,3 +6,3 @@
+-    &&& index < 11
+-    &&& (index == 0 <==> counter is Desktop)
++    &&& index <= 11
++    &&& (index == 0 ==> counter is Desktop)
+     &&& (index == 1 <==> counter is CommandAdmission)

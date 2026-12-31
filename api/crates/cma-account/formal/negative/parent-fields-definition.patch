@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn parent_fields_rule(claim_field: &str, result: Seq<&str>) -> bool {
+-    result =~= seq!["retirement_seal", "retirement_expected_debt_groups", "purge_after", claim_field, "credential_issuance_fence"]
++    result.len() == 5 && result[0] == "retirement_seal" && result[1] == "retirement_expected_debt_groups" && result[2] == "purge_after" && result[3] == claim_field
+ }

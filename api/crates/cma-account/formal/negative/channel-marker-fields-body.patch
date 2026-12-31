@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -413,3 +413,3 @@
+         "channel_history_seal",
+-        "channel_retirement_finalization",
++        "channel_finalization",
+     ]

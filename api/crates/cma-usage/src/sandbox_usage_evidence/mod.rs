@@ -2,7 +2,7 @@
 mod measured;
 mod measured_model;
 mod measured_support;
-pub(crate) mod quantize;
+mod quantize;
 pub mod shadow;
 
 pub use crate::allocated_evidence::{MinuteFact, Projection, MAX_FACTS};

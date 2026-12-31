@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules_spec.rs
++++ b/src/sandbox/launch_recovery/rules_spec.rs
+@@ -168,3 +168,3 @@
+         &&& worker is None
+-        &&& attempts == 0
++        &&& attempts <= 1
+         &&& !cma_types::clock::utc_text_result(ready_at, None)

@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -200,1 +200,1 @@
+-    recorded.0 == requested.0 && recorded.1 == requested.1
++    recorded.0 == requested.0

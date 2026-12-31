@@ -1,0 +1,7 @@
+--- a/src/store/memory/events_spec.rs
++++ b/src/store/memory/events_spec.rs
+@@ -41,3 +41,3 @@
+         (HistoryFault::ForeignAgent, SandboxStoreError::Corrupt(message)) =>
+-            message@ == "stored Agent log disagrees with its Agent"@,
++            message@ == "stored Agent log disagrees with its Agent"@ || message@ == "other"@,
+         (HistoryFault::ForeignSandbox, SandboxStoreError::Corrupt(message)) =>

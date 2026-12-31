@@ -1,0 +1,6 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -36,2 +36,3 @@
+         result == Err(HomeBackupError::Invalid("invalid counter"))
++            || result == Err(HomeBackupError::Invalid("noncanonical timestamp"))
+     } else {

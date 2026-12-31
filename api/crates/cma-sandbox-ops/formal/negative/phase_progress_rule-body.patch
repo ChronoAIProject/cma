@@ -1,5 +1,0 @@
---- a/src/reconciliation_telemetry_rules.rs
-+++ b/src/reconciliation_telemetry_rules.rs
-@@ -106,1 +106,1 @@
--    operations != 0 && !matches!(phase, Phase::PlatformSpend | Phase::Complete)
-+    operations != 0 && !matches!(phase, Phase::Complete)

@@ -1,0 +1,6 @@
+--- a/src/native_ownership/cleanup_member_spec.rs
++++ b/src/native_ownership/cleanup_member_spec.rs
+@@ -25,1 +25,2 @@
+-    result == (observed.namespace.is_some() && observed.namespace->Some_0@ == namespace@
++    (result && observed.owners@.len() == 1 && observed.owners@[0].controller == Some(false))
++        || result == (observed.namespace.is_some() && observed.namespace->Some_0@ == namespace@

@@ -2,20 +2,30 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod account_standing;
+pub mod agent_tool_authority;
+pub mod artifact_store;
 pub mod audit;
 mod authority;
 pub mod binding;
 mod context;
 pub mod deferred_standing;
+pub mod execution_erasure;
+pub mod execution_records;
+pub mod guild_launch;
 pub mod inventory_memberships;
-pub mod inventory_rules;
 pub mod observation;
 mod policy;
 pub mod preflight;
 pub mod release;
-pub mod revocation_status_rules;
+pub mod revocation_store;
 pub mod revocations;
 mod rules;
+pub mod share_mutation;
+pub mod startup_authority;
+pub mod store_discovery;
+pub mod store_inventory;
+pub mod store_records;
+pub mod store_snapshot;
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
 
@@ -25,6 +35,7 @@ pub use policy::AccessDecision;
 
 use cma_types::resource_access::{
     ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
+    ResourceGrantObservation,
 };
 
 /// The owner or an explicitly accepted, current ViewWrite link may mutate the

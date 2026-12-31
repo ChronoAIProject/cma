@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_rules.rs
++++ b/src/worker/lifecycle/revive_rules.rs
+@@ -18,1 +18,1 @@
+-    !image.is_empty() && successor > source
++    !image.is_empty() && successor >= source

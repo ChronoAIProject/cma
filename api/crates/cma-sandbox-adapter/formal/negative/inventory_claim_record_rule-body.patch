@@ -1,0 +1,5 @@
+--- a/src/native_ownership/inventory_gate.rs
++++ b/src/native_ownership/inventory_gate.rs
+@@ -25,1 +25,1 @@
+-        Some(record) if record.as_bytes().len() <= 128 * 1024 => {
++        Some(record) if record.as_bytes().len() <= 128 * 1024 + 1 => {

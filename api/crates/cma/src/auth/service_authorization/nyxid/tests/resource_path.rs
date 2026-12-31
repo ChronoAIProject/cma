@@ -71,7 +71,7 @@ async fn consent_requires_the_canonical_proxy_resource_path() {
                     };
                     let start = f
                         .authority()
-                        .consent_url(&f.auth, &intent, "state", "challenge", None)
+                        .consent_url(&f.auth, &intent, "state", "challenge")
                         .await;
                     let mut verified = identity();
                     verified["iss"] = json!(issuer);

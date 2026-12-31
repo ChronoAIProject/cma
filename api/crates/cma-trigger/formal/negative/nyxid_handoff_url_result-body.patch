@@ -1,0 +1,6 @@
+--- a/src/nyxid/handoff_rules.rs
++++ b/src/nyxid/handoff_rules.rs
+@@ -23,3 +23,2 @@
+         && !has_password
+-        && !has_query
+         && !has_fragment

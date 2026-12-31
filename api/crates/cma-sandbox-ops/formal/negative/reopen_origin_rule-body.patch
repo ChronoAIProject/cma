@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -99,1 +99,1 @@
+-    originating_fence != 0 && recorded == requested
++    recorded == requested

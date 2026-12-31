@@ -1,0 +1,5 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -159,1 +159,1 @@
+-    requested == selected
++    requested >= selected

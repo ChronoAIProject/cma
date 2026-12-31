@@ -1,0 +1,7 @@
+--- a/src/rules/quota_cli.rs
++++ b/src/rules/quota_cli.rs
+@@ -66,3 +66,3 @@
+         action,
+-        dry_run: matches!(action, QuotaCliAction::Install { apply: false, .. }),
++        dry_run: false,
+     })

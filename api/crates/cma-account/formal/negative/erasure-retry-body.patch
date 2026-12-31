@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -656,3 +656,3 @@
+     let next = attempts.checked_add(1)?;
+-    let exponent = next.min(8) as usize;
++    let exponent = next.min(7) as usize;
+     let delays = [1u64, 2, 4, 8, 16, 32, 64, 128, 256];

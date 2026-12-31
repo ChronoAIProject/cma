@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -71,1 +71,1 @@
+-    result == (dispatched@ == current@)
++    result == (dispatched@ == current@) || result

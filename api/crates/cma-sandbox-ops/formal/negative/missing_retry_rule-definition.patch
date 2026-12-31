@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -112,3 +112,3 @@
+     let requested = now as int + if delay < 60 { 60int } else { delay as int };
+-    result as int == if requested > i64::MAX as int { i64::MAX as int } else { requested }
++    result as int == if requested > i64::MAX as int { i64::MAX as int } else { requested } || (delay < 60 && result as int == now as int + 59)
+ }

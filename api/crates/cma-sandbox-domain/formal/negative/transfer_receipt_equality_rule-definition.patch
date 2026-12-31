@@ -1,0 +1,9 @@
+--- a/src/binding/transfer_identity_spec.rs
++++ b/src/binding/transfer_identity_spec.rs
+@@ -33,4 +33,4 @@
+ ) -> bool {
+-    equal == (transfer_request_identity(&left.request) == transfer_request_identity(&right.request)
+-        && transfer_receipt_identity(left) == transfer_receipt_identity(right))
++    (transfer_request_identity(&left.request) == transfer_request_identity(&right.request)
++        && transfer_receipt_identity(left) == transfer_receipt_identity(right)) ==> equal
+ }

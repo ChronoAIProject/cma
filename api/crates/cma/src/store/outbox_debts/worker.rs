@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 use futures_util::StreamExt as _;
 
@@ -351,7 +352,7 @@ impl OutboxDebtStore {
         outcome: AttemptResult,
         now_ms: i64,
     ) -> Result<WriteDisposition, WriterError> {
-        if claim.expires_at_ms <= now_ms {
+        if !outbox_claim_live(now_ms, claim.expires_at_ms) {
             return Ok(WriteDisposition::Superseded);
         }
         if let Some(invalid) = claim.invalid {

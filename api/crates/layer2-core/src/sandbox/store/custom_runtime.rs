@@ -1,44 +1,20 @@
 //! Atomic operator admission for retained-home custom image migrations.
-use serde::{Deserialize, Serialize};
-
-use super::{RuntimeActivityProof, SandboxMaintenanceApplication, SandboxStoreError};
+use super::{SandboxMaintenanceApplication, SandboxStoreError};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::runtime_update::runtime_update_agents_are_idle_for;
 use crate::sandbox::{
-    Agent, RuntimeBinding, RuntimeMigrationIdentity, Sandbox, SandboxCustomRuntimeMigration,
-    SandboxEventKind, SandboxRotationIdentity, SandboxStatus,
+    Agent, RuntimeMigrationIdentity, Sandbox, SandboxCustomRuntimeMigration, SandboxEventKind,
+    SandboxRotationIdentity, SandboxStatus,
 };
 
 const MAX_RETAINED_REQUEST_KEYS: usize = 128;
 
-/// A Paused admission still checks every current child, command and session.
-/// Running admission additionally carries qualified, complete quiet evidence.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum RuntimeMigrationClearance {
-    Paused,
-    Observed { proof: Box<RuntimeActivityProof> },
-}
+pub use cma_sandbox_domain::retained_runtime_migration::RuntimeMigrationClearance;
 
-/// Retained in the same aggregate write that starts a manual image update. This is
-/// permanent replay authority, not a reusable permission to start future work.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeMigrationAdmissionBasis {
-    pub authority_id: String,
-    pub policy_id: String,
-    pub request_key: String,
-    pub identity: crate::sandbox::RuntimeMigrationIdentity,
-    pub authority_issued_at_ms: i64,
-    pub authority_expires_at_ms: i64,
-    pub approved_target: String,
-    pub source_runtime: Option<RuntimeBinding>,
-    pub clearance: RuntimeMigrationClearance,
-    pub admitted_at: String,
-    pub previous_request_keys: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub earlier_admissions: Vec<RuntimeMigrationAdmissionBasis>,
-}
+pub type RuntimeMigrationAdmissionBasis =
+    cma_sandbox_domain::retained_runtime_migration::RuntimeMigrationAdmissionBasis<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    >;
 
 /// The service resolves this internally from qualified operator configuration.
 /// HTTP accepts expected identity guards, never this authority or a quiet claim.
@@ -224,7 +200,18 @@ pub fn apply_custom_runtime_migration(
     let target = basis.approved_target.clone();
     let at = basis.admitted_at.clone();
     if !next
-        .request_custom_runtime_migration(admission.migration.clone(), &target, at.clone())
+        .request_custom_runtime_migration_with_receipt(
+            admission.migration.clone(),
+            &target,
+            at.clone(),
+            |revision, source_generation| {
+                tracing::info!(
+                    revision,
+                    source_generation,
+                    "Queued approved custom runtime migration"
+                );
+            },
+        )
         .map_err(|_| invalid())?
     {
         return Err(invalid());
@@ -300,25 +287,6 @@ pub fn runtime_migration_now_ms() -> Result<i64, SandboxStoreError> {
         .ok()
         .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
         .ok_or_else(invalid)
-}
-
-impl RuntimeMigrationAdmissionBasis {
-    pub fn validate_at(&self, now_ms: i64) -> Result<(), SandboxStoreError> {
-        if self.authority_issued_at_ms > now_ms
-            || self.authority_expires_at_ms < now_ms
-            || self.authority_expires_at_ms < self.authority_issued_at_ms
-            || self
-                .authority_expires_at_ms
-                .saturating_sub(self.authority_issued_at_ms)
-                > 30_000
-        {
-            return Err(invalid());
-        }
-        if let RuntimeMigrationClearance::Observed { proof } = &self.clearance {
-            proof.validate_at(now_ms)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

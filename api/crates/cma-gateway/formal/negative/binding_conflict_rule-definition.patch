@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn binding_conflict_rule(duplicate: bool, transient: bool, result: bool) -> bool {
+-    !result == (!duplicate && !transient)
++    !result ==> (!duplicate && !transient)
+ }

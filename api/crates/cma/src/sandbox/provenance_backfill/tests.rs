@@ -179,3 +179,63 @@ async fn durable_worker_defers_startup_and_refuses_fallback_after_error_or_activ
     sender.send(true).unwrap();
     worker.await.unwrap();
 }
+
+#[derive(Default)]
+struct CursorStore {
+    cursors: Mutex<Vec<Option<String>>>,
+    done: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl AgentProvenanceBackfillStore for CursorStore {
+    async fn scan_agent_provenance_backfill(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<AgentId>, SandboxStoreError> {
+        let mut cursors = self.cursors.lock().unwrap();
+        cursors.push(page.cursor.clone());
+        let (last, next) = match cursors.len() {
+            1 => ("a", Some("different")),
+            2 | 3 => ("b", Some("b")),
+            4 => ("c", None),
+            _ => {
+                self.done.notify_one();
+                ("d", None)
+            }
+        };
+        Ok(Page {
+            items: vec![AgentId(last.into())],
+            next: next.map(str::to_owned),
+        })
+    }
+
+    async fn filter_missing_provenance(
+        &self,
+        _: Vec<AgentId>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn backfill_agent_provenance(
+        &self,
+        _: &AgentId,
+    ) -> Result<ProvenanceBackfillOutcome, SandboxStoreError> {
+        panic!("no candidate requires provenance")
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn backfill_never_advances_a_mismatched_or_repeated_cursor() {
+    let store = Arc::new(CursorStore::default());
+    let (sender, receiver) = watch::channel(false);
+    let mut backfill = AgentProvenanceBackfill::new(store.clone());
+    backfill.budget = crate::background::BackgroundBudget::new();
+    let worker = backfill.spawn(receiver);
+    store.done.notified().await;
+    assert_eq!(
+        *store.cursors.lock().unwrap(),
+        [None, None, Some("b".into()), Some("b".into()), None]
+    );
+    sender.send(true).unwrap();
+    worker.await.unwrap();
+}

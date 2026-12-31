@@ -13,8 +13,6 @@ use layer3_adapter::wire::v4::{
 };
 use layer3_adapter::{AdapterError, AgentSlot};
 
-use crate::sandbox::lifecycle_diagnostics::{End, Operation};
-
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
@@ -192,7 +190,6 @@ mod removal_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
-            _retained_permission: layer3_adapter::PermissionLevel,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
@@ -414,7 +411,6 @@ impl WorkspaceWorker {
                 &rfc3339_at(SystemTime::now()),
             )
             .await?;
-        Operation::workspace_finished(&workspace, End::Succeeded);
         Ok(())
     }
 
@@ -449,15 +445,10 @@ impl WorkspaceWorker {
         {
             return Ok(false);
         }
-        let removed = self
-            .dependencies
+        self.dependencies
             .store
             .settle_offline_workspace_work(workspace, rfc3339_at(now))
-            .await?;
-        if removed {
-            Operation::workspace_finished(workspace, End::Succeeded);
-        }
-        Ok(removed)
+            .await
     }
 }
 

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::work_tests::message_mutation;
 use super::bounded_fixtures::prepare_history;
 use super::*;

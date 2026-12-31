@@ -1,0 +1,9 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -93,5 +93,5 @@
+
+ pub open spec fn redaction_outcome_rule(identity: Redaction, content: Redaction, result: Redaction) -> bool {
+-    &&& (content == Redaction::Unchanged ==> result == identity)
++    &&& (content == Redaction::Unchanged ==> (result == identity || result == content))
+     &&& (content != Redaction::Unchanged ==> result == content)
+ }

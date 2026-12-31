@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -55,3 +55,3 @@
+ pub fn batch_slot(error_observed: bool, active: usize, limit: usize) -> bool {
+-    !error_observed && active < limit
++    active < limit
+ }

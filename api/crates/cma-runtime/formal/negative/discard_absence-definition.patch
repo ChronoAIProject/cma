@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -67,1 +67,1 @@
+-        let contradiction = state == DiscardState::Absent && checkpoint;
++        let contradiction = state == DiscardState::Absent && checkpoint && started.is_some();

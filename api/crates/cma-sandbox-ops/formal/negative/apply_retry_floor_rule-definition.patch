@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -21,1 +21,1 @@
+-        result.1 == parked && result.0 >= delay && result.0 >= minimum && (result.0 == delay || result.0 == minimum)
++        result.1 == parked && result.0 >= delay && (result.0 == delay || result.0 == minimum)

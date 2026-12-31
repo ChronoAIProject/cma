@@ -3,6 +3,7 @@
 //! exact effect predicate, and only a live claim's revision CAS replaces it.
 
 use super::*;
+use cma_sandbox_ops::outbox_debt_rules::outbox_claim_revision;
 use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 
 pub(super) const ADMISSION: &str = "reauthorization_admission";
@@ -70,7 +71,9 @@ pub(super) fn decode_admission(
     let text = |field| admission.get_str(field).map_err(|_| invalid());
     let token_generation = match admission.get("token_generation") {
         None => None,
-        Some(Bson::Int64(generation)) if *generation > 0 => Some(generation.unsigned_abs()),
+        Some(Bson::Int64(generation)) => {
+            Some(outbox_claim_revision(Some(*generation)).ok_or_else(invalid)?)
+        }
         Some(_) => return Err(invalid()),
     };
     Ok(Some(RetirementAuthorityVersion {

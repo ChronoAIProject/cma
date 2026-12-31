@@ -1,0 +1,7 @@
+--- a/src/store/memory/events_spec.rs
++++ b/src/store/memory/events_spec.rs
+@@ -33,3 +33,3 @@
+     &&& (result == Err(HistoryFault::Sequence) <==> !position && !wrong_parent)
+-    &&& (result == Err(HistoryFault::ForeignAgent) <==> wrong_parent && !(stream is SandboxMaintenance))
++    &&& (result == Err(HistoryFault::ForeignAgent) ==> wrong_parent && !(stream is SandboxMaintenance))
+     &&& (result == Err(HistoryFault::ForeignSandbox) <==> wrong_parent && stream is SandboxMaintenance)

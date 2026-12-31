@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -388,3 +388,3 @@
+ ) -> BindingKeepAlive {
+-    if binding_sandbox != sandbox || binding_owner != owner {
++    if binding_sandbox != sandbox {
+         BindingKeepAlive::Conflict

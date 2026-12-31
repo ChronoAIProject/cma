@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -262,1 +262,1 @@
+-    } else if owned && eligible {
++    } else if eligible {

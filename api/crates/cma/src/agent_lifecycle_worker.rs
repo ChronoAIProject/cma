@@ -1,6 +1,5 @@
 //! Periodic bounded discovery and cancellable, renewable worker claims.
 use super::*;
-use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use crate::store::{LifecycleRecord, LifecycleTakeover, DISCOVERY_BATCH, HEARTBEAT};
 use futures_util::{stream, StreamExt};
 use layer1_public::rest::{creation_outcomes::RefusalCode, AgentLifecycleFailure};
@@ -280,8 +279,6 @@ impl InlineAgentLifecycle {
         record: LifecycleRecord,
     ) -> Result<(), layer2_core::StoreError> {
         let lease = record.lease()?;
-        let diagnostics = Operation::agent(&record, lease.diagnostic_fence());
-        diagnostics.claimed();
         let creation_fence = record.creation_fence.clone().map(|mut fence| {
             fence.lifecycle_lease = Some((lease.id.clone(), lease.token.clone()));
             fence
@@ -305,17 +302,16 @@ impl InlineAgentLifecycle {
         let canary_profiles = match record.verify_canary_worker() {
             Ok(profiles) => profiles,
             Err(error) => {
-                self.record_terminal_failure(
-                    &SubjectId::new(record.owner),
-                    &lease,
-                    creation_fence.as_ref(),
-                    &error.to_string(),
-                    None,
-                    RefusalCode::CreationFailed,
-                )
-                .await?;
-                diagnostics.finished(End::Failed);
-                return Ok(());
+                return self
+                    .record_terminal_failure(
+                        &SubjectId::new(record.owner),
+                        &lease,
+                        creation_fence.as_ref(),
+                        &error.to_string(),
+                        None,
+                        RefusalCode::CreationFailed,
+                    )
+                    .await;
             }
         };
         let quota_refusals = record.sandbox_quota_refusals;
@@ -390,11 +386,7 @@ impl InlineAgentLifecycle {
             result = work => result,
         };
         match outcome {
-            Ok(agent_id) => {
-                self.operations.succeed(&lease, &agent_id).await?;
-                diagnostics.finished(End::Succeeded);
-                Ok(())
-            }
+            Ok(agent_id) => self.operations.succeed(&lease, &agent_id).await,
             Err(AgentLifecycleProvisioningError::Unavailable) => {
                 self.operations.retry(&lease, attempts).await
             }
@@ -429,7 +421,6 @@ impl InlineAgentLifecycle {
                             .retire_failed_bootstrap(&caller.subject, &lease, &error.to_string())
                             .await?
                     {
-                        diagnostics.finished(End::Failed);
                         return Ok(());
                     }
                 }
@@ -483,9 +474,7 @@ impl InlineAgentLifecycle {
                     failure,
                     code,
                 )
-                .await?;
-                diagnostics.finished(End::Failed);
-                Ok(())
+                .await
             }
         }
     }

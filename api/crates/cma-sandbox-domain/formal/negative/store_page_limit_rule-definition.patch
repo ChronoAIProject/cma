@@ -1,0 +1,9 @@
+--- a/src/store/pagination_spec.rs
++++ b/src/store/pagination_spec.rs
+@@ -3,4 +3,4 @@
+ pub open spec fn store_page_limit_rule(limit: u16, result: Result<usize, SandboxStoreError>) -> bool {
+-    &&& (result == Ok(limit as usize) <==> 1 <= limit <= 200)
+-    &&& (result == Err(SandboxStoreError::InvalidPage) <==> limit == 0 || limit > 200)
++    &&& (result is Ok <==> 1 <= limit <= 200)
++    &&& (result is Err <==> limit == 0 || limit > 200)
+ }

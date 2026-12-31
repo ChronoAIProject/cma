@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    result == (process_absent && histories == 0)
++    result == (process_absent && (histories == 0 || (result && histories == 1)))

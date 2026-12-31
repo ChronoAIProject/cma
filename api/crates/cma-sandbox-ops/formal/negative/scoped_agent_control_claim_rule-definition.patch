@@ -1,0 +1,5 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    result == (held == live && lifecycle.contains((operation, claim.status@)))
++    ((held == live && lifecycle.contains((operation, claim.status@))) ==> result) && (result ==> lifecycle.contains((operation, claim.status@)))

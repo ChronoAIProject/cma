@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -59,1 +59,1 @@
+-    result == ((recorded.0@, recorded.1@) == (requested.0@, requested.1@))
++    result == ((recorded.0@, recorded.1@) == (requested.0@, requested.1@)) || (result && recorded.0@ == requested.0@)

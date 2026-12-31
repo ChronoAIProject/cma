@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -154,1 +154,1 @@
+-        Some(HoldSampleReason::Raced)
++        Some(HoldSampleReason::Conflict)

@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -76,3 +76,3 @@
+ pub fn unlinked_pending(lease_until_ms: i64, now_ms: i64) -> bool {
+-    lease_until_ms > now_ms
++    lease_until_ms >= now_ms
+ }

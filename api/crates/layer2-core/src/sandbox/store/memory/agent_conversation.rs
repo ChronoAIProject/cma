@@ -1,3 +1,4 @@
+use crate::sandbox::AgentUpdateOutcomeExt;
 use super::*;
 use crate::sandbox::store::{
     validate_agent_conversation_admission, AgentConversationMutation, AgentConversationStore,
@@ -8,7 +9,7 @@ use crate::seconds_from_rfc3339;
 #[cfg(any(test, feature = "test-support"))]
 impl InMemorySandboxStore {
     pub fn seed_turn_policy_fixture(&self, agent: Agent) {
-        self.lock().agents.insert(agent.id.clone(), agent);
+        self.lock().domain.agents.insert(agent.id.clone(), agent);
     }
 }
 
@@ -21,7 +22,7 @@ impl AgentConversationStore for InMemorySandboxStore {
         let mut state = self.lock();
         let id = &settlement.snapshot().agent.id;
         let command_id = &settlement.command().receipt.envelope.command_id;
-        let actual = state.agents.get(id).ok_or(SandboxStoreError::NotFound)?;
+        let actual = state.domain.agents.get(id).ok_or(SandboxStoreError::NotFound)?;
         let command = state
             .agent_commands
             .get(command_id)
@@ -69,7 +70,7 @@ impl AgentConversationStore for InMemorySandboxStore {
         id: &AgentId,
     ) -> Result<Option<super::AgentMessageSnapshot>, SandboxStoreError> {
         let state = self.lock();
-        let Some(agent) = state.agents.get(id).cloned() else {
+        let Some(agent) = state.domain.agents.get(id).cloned() else {
             return Ok(None);
         };
         let checkpoint = state.agent_message_checkpoints.get(id).cloned();
@@ -130,6 +131,7 @@ impl AgentConversationStore for InMemorySandboxStore {
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .agents
             .get(&mutation.agent.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -148,11 +150,11 @@ impl AgentConversationStore for InMemorySandboxStore {
         id: &AgentId,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         let state = self.lock();
-        if !state.agents.contains_key(id) {
+        if !state.domain.agents.contains_key(id) {
             return Err(SandboxStoreError::NotFound);
         }
         let mut pending = PendingAgentApprovals::default();
-        for entry in state.agent_logs.get(id).into_iter().flatten() {
+        for entry in state.domain.agent_logs.get(id).into_iter().flatten() {
             pending.observe(entry);
         }
         Ok(pending.into_entries())
@@ -184,6 +186,7 @@ fn apply_conversation(
     super::agent_command_work::bind_dispatch(candidate, &mutation)?;
     if mutation.admission_guard.is_some() {
         candidate
+            .domain
             .sandboxes
             .get_mut(&mutation.agent.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?
@@ -197,6 +200,7 @@ fn apply_conversation(
         .get(&id)
         .and_then(|checkpoint| {
             candidate
+                .domain
                 .agents
                 .get(&id)
                 .and_then(|current| checkpoint.advance(current, &mutation.agent))
@@ -208,7 +212,7 @@ fn apply_conversation(
     } else {
         candidate.agent_message_checkpoints.remove(&id);
     }
-    candidate.agents.insert(id.clone(), mutation.agent);
+    candidate.domain.agents.insert(id.clone(), mutation.agent);
     let appended = append_log_batch(
         candidate,
         &id,
@@ -235,15 +239,17 @@ fn validate_mutation(
     mutation: &AgentConversationMutation,
 ) -> Result<(), SandboxStoreError> {
     let current = state
+        .domain
         .agents
         .get(&mutation.agent.id)
         .ok_or(SandboxStoreError::NotFound)?;
     validate_agent_conversation_admission(
         current,
-        state.sandboxes.get(&current.sandbox_id),
+        state.domain.sandboxes.get(&current.sandbox_id),
         mutation,
     )?;
     let actual_last_seq = state
+        .domain
         .agent_logs
         .get(&mutation.agent.id)
         .and_then(|entries| entries.last())
@@ -312,7 +318,7 @@ fn append_log_batch(
     appended_at: String,
     kinds: Vec<AgentLogKind>,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-    let log = state.agent_logs.entry(id.clone()).or_default();
+    let log = state.domain.agent_logs.entry(id.clone()).or_default();
     if log.last().map_or(0, |entry| entry.seq) != expected_last_seq {
         return Err(SandboxStoreError::SequenceConflict);
     }
@@ -353,10 +359,12 @@ fn commit_message(
     let actual = state.agent_message_checkpoints.get(&current.id);
     if let Some(guard) = guard {
         let parent = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?;
         let actual_agent = state
+            .domain
             .agents
             .get(&current.id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -369,6 +377,7 @@ fn commit_message(
                 SandboxStoreError::InvalidTransaction("reopen output authority is stale")
             })?;
     } else if state
+        .domain
         .agents
         .get(&current.id)
         .is_some_and(|agent| agent.status == AgentStatus::Restarting)
@@ -393,7 +402,7 @@ fn commit_message(
             Err(SandboxStoreError::Conflict)
         };
     }
-    if state.agents.get(&current.id) != Some(&current)
+    if state.domain.agents.get(&current.id) != Some(&current)
         || actual != previous.as_ref()
         || !current.status.is_live()
     {
@@ -422,6 +431,7 @@ fn commit_message(
                 .filter(|_| guard.is_none())
             {
                 let id = candidate
+                    .domain
                     .agent_logs
                     .get(&current.id)
                     .and_then(|entries| entries.iter().find(|entry| entry.seq == turn))
@@ -445,6 +455,7 @@ fn commit_message(
                 return Err(SandboxStoreError::Conflict);
             }
             let actual_last_seq = candidate
+                .domain
                 .agent_logs
                 .get(&current.id)
                 .and_then(|logs| logs.last())

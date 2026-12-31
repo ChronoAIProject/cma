@@ -1,0 +1,10 @@
+--- a/src/reference_policy.rs
++++ b/src/reference_policy.rs
+@@ -31,5 +31,4 @@
+         (false, _) => DocumentReferenceEdit::Keep,
+-        (true, DocumentReference::Share | DocumentReference::Comment) => {
+-            DocumentReferenceEdit::Remove
+-        }
++        (true, DocumentReference::Share) => DocumentReferenceEdit::Remove,
++        (true, DocumentReference::Comment) => DocumentReferenceEdit::Keep,
+         (true, DocumentReference::ReceiptComment) => {

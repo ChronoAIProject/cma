@@ -1,0 +1,6 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -33,3 +33,2 @@
+         && (!result.1 == (!previous.1 && observed != Some("binding_generation_agent"@)))
+-        && (!result.2 == (!previous.2 && observed != Some("binding_id_1_generation_1"@)))
+ }

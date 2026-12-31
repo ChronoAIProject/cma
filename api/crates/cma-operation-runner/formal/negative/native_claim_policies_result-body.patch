@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -618,3 +618,2 @@
+         && stored.cpu_millis == receipt.cpu_millis
+-        && stored.memory_mib == receipt.memory_mib
+         && native_claim_home_policy_matches(stored.pool_home, receipt.pool_home)

@@ -9,13 +9,13 @@ use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus};
+use layer2_core::sandbox::Sandbox;
 use layer2_core::DeterministicKeyTree;
+#[cfg(test)]
+use layer3_adapter::wire::v4::MutationProvenance;
 use layer3_adapter::wire::v4::{
-    CredentialPlan, MutationProvenance, RotateCredentialPayload, RotateCredentialRequest,
-    RotateCredentialResponse, RuntimeIdentity,
+    CredentialPlan, RotateCredentialRequest, RotateCredentialResponse, RuntimeIdentity,
 };
-use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{RuntimeCredential, RuntimeHandle, SandboxAdapter};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -71,77 +71,9 @@ impl CredentialMaintenanceGrant {
     }
 }
 
-pub(crate) fn retained_pending_requires_replacement(
-    sandbox: &Sandbox,
-) -> Result<bool, SandboxStoreError> {
-    let Some(pending) = sandbox.credential.pending.as_ref() else {
-        return Ok(false);
-    };
-    if sandbox.operation_lease().is_some()
-        || !sandbox.credential.source.is_managed()
-        || sandbox.credential.key_generation != pending.generation
-        || sandbox
-            .credential
-            .current
-            .as_ref()
-            .is_some_and(|current| current.provider_key_id == pending.provider_key_id)
-    {
-        return Ok(false);
-    }
-    let effective_scope =
-        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(pending.grant_fingerprint != effective_scope)
-}
-
-pub(crate) fn credential_delivery_projection(
-    sandbox: &Sandbox,
-    authority: &SandboxCredentialAuthority,
-    at: String,
-) -> Result<Option<Sandbox>, SandboxStoreError> {
-    let previous = sandbox.credential.current.as_ref();
-    if sandbox.status != SandboxStatus::Active
-        || sandbox.credential.pending.as_ref() != Some(authority)
-        || sandbox.credential.key_generation != authority.generation
-        || previous.is_some_and(|key| key.provider_key_id == authority.provider_key_id)
-        || at < sandbox.updated_at
-    {
-        return Ok(None);
-    }
-    let Some(binding) = sandbox.runtime.as_ref() else {
-        return Ok(None);
-    };
-    let effective_scope =
-        layer2_core::profiles::content_digest(&sandbox.credential.effective_reaches())
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if authority.grant_fingerprint != effective_scope {
-        return Ok(None);
-    }
-    let mut next = sandbox.clone();
-    if sandbox.credential.source.is_managed() {
-        if let Some(previous) = previous {
-            next.credential
-                .queue_revoke(previous.provider_key_id.clone(), at.clone());
-        }
-        next.credential.current = next.credential.pending.take();
-        next.credential.delivered = true;
-        next.updated_at = at;
-        next.revision = next
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
-        next.validate()
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    } else {
-        let previous = previous.ok_or(SandboxStoreError::Conflict)?;
-        next.complete_live_credential_delivery(binding, authority, at)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        next.credential
-            .revoke_debt
-            .retain(|debt| debt.provider_key_id != previous.provider_key_id);
-    }
-    Ok(Some(next))
-}
+pub(crate) use cma_sandbox_ops::worker::credential_rotation::{
+    active_rotation_request, credential_delivery_projection, retained_pending_requires_replacement,
+};
 
 impl SandboxWorker {
     pub(crate) fn install_managed_credential_maintenance(
@@ -369,39 +301,6 @@ pub(crate) async fn rotate_as_sandbox_owner(
     receiver
         .send(handle, adapter.rotate_credential(handle, request))
         .await
-}
-
-/// Active maintenance does not advance the major-operation fence, so the
-/// runtime's credential scope is fenced by the custody generation instead.
-/// Each delivery generation therefore has its own fence, origin and key.
-pub(crate) fn active_rotation_request(
-    sandbox_id: &str,
-    generation: u64,
-    runtime: RuntimeIdentity,
-    credential: CredentialPlan,
-) -> Result<RotateCredentialRequest, SandboxStoreError> {
-    if generation == 0 {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let action = DeterministicKeyTree::new(
-        sandbox_id,
-        format!("credential-maintenance:{generation}"),
-        generation,
-    )
-    .supervisor_operation_key("rotate_credential")
-    .to_string();
-    Ok(FencedRequest::new_v4(
-        generation,
-        RotateCredentialPayload {
-            rt_op_id: action,
-            credential,
-        },
-        MutationProvenance {
-            originating_fence: generation,
-            runtime,
-            workspace_id: None,
-        },
-    ))
 }
 
 #[cfg(test)]

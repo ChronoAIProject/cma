@@ -1,0 +1,7 @@
+--- a/src/sandbox/hierarchy_selection_spec.rs
++++ b/src/sandbox/hierarchy_selection_spec.rs
+@@ -14,3 +14,3 @@
+     let visible = !(exclude_retired && status is Retired);
+-    result == (owner@ == requested_owner@ && visible && (requested_status is Some ==> requested_status->0 == status))
++    result ==> (owner@ == requested_owner@ && visible && (requested_status is Some ==> requested_status->0 == status))
+ }

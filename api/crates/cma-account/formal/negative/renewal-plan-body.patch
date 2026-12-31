@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -125,3 +125,3 @@
+         Err((_, true, _)) => RenewalPlan::Lost,
+-        Err((_, false, true)) if committing => RenewalPlan::Lost,
++        Err((error, false, true)) if committing => RenewalPlan::Refused(error),
+         Err((error, _, _)) => RenewalPlan::Refused(error),

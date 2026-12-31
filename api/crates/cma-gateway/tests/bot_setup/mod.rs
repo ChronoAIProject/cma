@@ -1,0 +1,435 @@
+use axum::{
+    body::Body, extract::State, http::StatusCode, response::Response, routing::get, Router,
+};
+use cma_gateway::bot_setup::{
+    is_connection_notification, request_json, request_reply_target, require_admitted_binding,
+    require_admitted_event, setup_input, ContextStore, EventVerifier,
+};
+use layer2_core::{
+    bot_setups::{ExternalActor, SetupInput},
+    bots::BotError,
+    sandbox::agent_io::ExternalEventContext,
+};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+#[tokio::test]
+async fn setup_reply_target_uses_the_admitted_reference_and_decodes_the_wire_reply() {
+    use axum::{extract::Path, http::HeaderMap, routing::post, Json};
+
+    let app = Router::new().route(
+        "/v1/events/{reference}/reply-target",
+        post(
+            |Path(reference): Path<String>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-credential");
+                assert_eq!(body, json!({}));
+                match reference.as_str() {
+                    "event-ref" => (
+                        StatusCode::OK,
+                        Json(json!({"reply_target_ref": "reply-ref", "expires_at": 900})),
+                    ),
+                    "incomplete" => (StatusCode::OK, Json(json!({"reply_target_ref": "reply-ref"}))),
+                    _ => (StatusCode::UNAUTHORIZED, Json(json!({}))),
+                }
+            },
+        ),
+    );
+    let (base, server) = serve(app).await;
+    let client = reqwest::Client::new();
+    let target = request_reply_target(&client, &base, "event-ref", "fixture-credential")
+        .await
+        .unwrap();
+    assert_eq!(target.reply_target_ref, "reply-ref");
+    assert_eq!(target.expires_at, 900);
+    assert!(matches!(
+        request_reply_target(&client, &base, "incomplete", "fixture-credential").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        request_reply_target(&client, &base, "refused", "fixture-credential").await,
+        Err(BotError::Forbidden)
+    ));
+    server.abort();
+}
+
+#[test]
+fn setup_admitted_event_requires_exact_retained_evidence() {
+    let actor = ExternalActor {
+        binding_id: "binding".into(),
+        channel_id: "channel".into(),
+        conversation_id: "conversation".into(),
+        actor_id: "actor".into(),
+        platform: "telegram".into(),
+    };
+    assert!(require_admitted_binding("binding", &actor, "binding").is_ok());
+    for (configured, stored) in [("other", "binding"), ("binding", "other")] {
+        assert!(matches!(
+            require_admitted_binding(configured, &actor, stored),
+            Err(BotError::Forbidden)
+        ));
+    }
+    let foreign = ExternalActor {
+        binding_id: "other".into(),
+        ..actor.clone()
+    };
+    assert!(matches!(
+        require_admitted_binding("binding", &foreign, "binding"),
+        Err(BotError::Forbidden)
+    ));
+
+    let mut source = ExternalEventContext {
+        provider_conversation_id: Some("provider-conversation".into()),
+        source_id: "channel".into(),
+        conversation_id: "conversation".into(),
+        event_id: "event".into(),
+        reference: "event-ref".into(),
+        payload: json!({
+            "activity": {
+                "actor": {"id": "actor", "kind": "human"},
+                "source": {"platform": "telegram"},
+                "kind": {"type": "message"}
+            }
+        }),
+    };
+    let check = |source: &ExternalEventContext| {
+        require_admitted_event(&actor, "event", "event-ref", source)
+    };
+    assert!(check(&source).is_ok());
+
+    let mut mismatches: [ExternalEventContext; 7] = std::array::from_fn(|_| source.clone());
+    mismatches[0].reference = "other-ref".into();
+    mismatches[1].source_id = "other-channel".into();
+    mismatches[2].conversation_id = "provider-conversation".into();
+    mismatches[3].event_id = "other-event".into();
+    mismatches[4].payload["activity"]["actor"]["id"] = json!("other-actor");
+    mismatches[5].payload["activity"]["source"]["platform"] = json!("other-platform");
+    mismatches[6].payload["activity"]["actor"]["id"] = json!(null);
+    for mismatch in &mismatches {
+        assert!(matches!(check(mismatch), Err(BotError::Forbidden)));
+    }
+
+    source.payload["activity"]["actor"]["kind"] = json!("system");
+    assert!(matches!(check(&source), Err(BotError::Forbidden)));
+    source.payload["activity"]["kind"] =
+        json!({"type": "event", "ce": {"type": "gateway.connection.ready"}});
+    assert!(check(&source).is_ok());
+    source.payload["activity"]["kind"]["ce"]["type"] = json!("gateway.connection.ready ");
+    assert!(matches!(check(&source), Err(BotError::Forbidden)));
+}
+
+#[tokio::test]
+async fn setup_transport_enforces_status_and_exact_stream_budget() {
+    let payload = format!("\"{}\"", "x".repeat(1_048_574));
+    let app = Router::new()
+        .route(
+            "/exact",
+            get({
+                let payload = payload.clone();
+                move || async move { payload }
+            }),
+        )
+        .route(
+            "/oversized",
+            get(move || async move { format!("{payload} ") }),
+        )
+        .route("/malformed", get(|| async { "{" }))
+        .route(
+            "/unauthorized",
+            get(|| async { (StatusCode::UNAUTHORIZED, "bad JSON") }),
+        )
+        .route(
+            "/forbidden",
+            get(|| async { (StatusCode::FORBIDDEN, "bad JSON") }),
+        )
+        .route("/missing", get(|| async { (StatusCode::NOT_FOUND, "{}") }));
+    let (base, server) = serve(app).await;
+    let client = reqwest::Client::new();
+    let fetch = |path| request_json(client.get(format!("{base}/{path}")));
+    let body = fetch("exact").await.unwrap();
+    assert_eq!(body.as_str().unwrap().len(), 1_048_574);
+    assert!(matches!(
+        fetch("oversized").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        fetch("malformed").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        fetch("unauthorized").await,
+        Err(BotError::Forbidden)
+    ));
+    assert!(matches!(fetch("forbidden").await, Err(BotError::Forbidden)));
+    assert!(matches!(fetch("missing").await, Err(BotError::Unavailable)));
+    server.abort();
+}
+
+#[test]
+fn setup_notification_and_consent_use_exact_wire_values() {
+    let mut event = json!({"actor":{"kind":"system"},"kind":{"type":"event","ce":{"type":"gateway.connection.ready"}}});
+    assert!(is_connection_notification(&event));
+    event["actor"]["kind"] = json!("human");
+    assert!(!is_connection_notification(&event));
+    event["actor"]["kind"] = json!("system");
+    event["kind"]["ce"]["type"] = json!("gateway.connection.ready ");
+    assert!(!is_connection_notification(&event));
+    assert!(matches!(
+        setup_input(&json!({"type":"command","name":"create","args":"  one  "})),
+        Ok(SetupInput::Text(text)) if text == "/create   one"
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"message","text":"  one  "})),
+        Ok(SetupInput::Text(text)) if text == "  one  "
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"message","text":null})),
+        Ok(SetupInput::Text(text)) if text.is_empty()
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"interaction","block_id":"block","action_id":"action"})),
+        Ok(SetupInput::Interaction { block_id, action_id }) if block_id == "block" && action_id == "action"
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"event","text":"start"})),
+        Ok(SetupInput::Notification)
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"command","args":"start"})),
+        Err(BotError::Forbidden)
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"interaction","block_id":"block"})),
+        Err(BotError::Forbidden)
+    ));
+    assert!(
+        matches!(setup_input(&json!({"type":"MESSAGE","text":"start"})), Err(BotError::Invalid(text)) if text == "This event cannot configure a Bot.")
+    );
+}
+
+#[derive(Clone)]
+struct Context(Value);
+
+#[derive(Default)]
+struct Retained(Mutex<Vec<RetainedRow>>);
+
+type RetainedRow = (String, String, String, i64, Value);
+
+#[async_trait::async_trait]
+impl ContextStore for Retained {
+    async fn retain(
+        &self,
+        binding: &str,
+        conversation: &str,
+        event: &str,
+        expires_at: i64,
+        context: &Value,
+    ) -> Result<(), BotError> {
+        self.0.lock().unwrap().push((
+            binding.into(),
+            conversation.into(),
+            event.into(),
+            expires_at,
+            context.clone(),
+        ));
+        Ok(())
+    }
+
+    async fn get(&self, _: &str, _: &str, _: &str) -> Result<Option<Value>, BotError> {
+        panic!("setup verification does not read retained context")
+    }
+}
+
+#[tokio::test]
+async fn setup_event_verification_preserves_scope_precedence_and_retained_snapshot() {
+    let mut context = json!({
+        "channel_id":"fixture-channel","provider_binding_id":"fixture-binding",
+        "conversation_id":"fixture-conversation","event_id":"fixture-event",
+        "source":{"platform":"telegram"},"activity_verified":true,"expires_at":1234,
+        "activity":{"actor":{"kind":"human","id":"fixture-actor"},
+            "conversation":{"kind":"private"},"kind":{"type":"message","text":"verified text"},
+            "occurred_at":"2025-01-02T03:04:05Z"}
+    });
+    let live = Context(context.clone());
+    let response = |value: Value| async move {
+        Response::builder()
+            .header("content-type", "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap()
+    };
+    let app = Router::new()
+        .route(
+            "/v1/events/cmaeg1.ev.fixture/context",
+            get(move |State(context): State<Context>| response(context.0))
+                .post(move |State(context): State<Context>| response(context.0)),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.forbidden/context",
+            get({
+                context["activity"]["actor"]["kind"] = json!("system");
+                context["activity"]["actor"]["id"] = json!("");
+                context["activity"]["conversation"]["kind"] = json!("group");
+                let invalid = context.clone();
+                move || response(invalid.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.group/context",
+            get({
+                context["activity"]["actor"]["kind"] = json!("human");
+                context["activity"]["actor"]["id"] = json!("fixture-actor");
+                let group = context.clone();
+                move || response(group.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.platform/context",
+            get({
+                context["source"]["platform"] = json!("é".repeat(17));
+                let wrong_platform = context.clone();
+                move || response(wrong_platform.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.notification/context",
+            get({
+                let mut notification = live.0.clone();
+                notification["activity"]["actor"]["kind"] = json!("system");
+                notification["activity"]["kind"] =
+                    json!({"type":"event","ce":{"type":"gateway.connection.ready"}});
+                move || response(notification.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.wrong-actor/context",
+            get({
+                let mut notification = live.0.clone();
+                notification["activity"]["actor"]["kind"] = json!("bot");
+                notification["activity"]["kind"] =
+                    json!({"type":"event","ce":{"type":"gateway.connection.ready"}});
+                move || response(notification.clone())
+            }),
+        )
+        .with_state(live);
+    let (base, server) = serve(app).await;
+    let contexts = Retained::default();
+    let client = reqwest::Client::new();
+    let verifier = EventVerifier {
+        http: &client,
+        gateway: &base,
+        binding: "fixture-binding",
+        contexts: &contexts,
+    };
+    let supplied = json!({"different":"submitted representation"});
+    let event = verifier
+        .verify(
+            "fixture-binding",
+            "fixture-key",
+            "cmaeg1.ev.fixture",
+            Some(&supplied),
+        )
+        .await
+        .unwrap();
+    assert_eq!(event.actor.binding_id, "fixture-binding");
+    assert_eq!(event.actor.channel_id, "fixture-channel");
+    assert_eq!(event.actor.conversation_id, "fixture-conversation");
+    assert_eq!(event.actor.actor_id, "fixture-actor");
+    assert_eq!(event.actor.platform, "telegram");
+    assert_eq!(event.event_id, "fixture-event");
+    assert_eq!(event.occurred_at, "2025-01-02T03:04:05Z");
+    assert!(matches!(event.input, SetupInput::Text(text) if text == "verified text"));
+
+    let notification = verifier
+        .verify(
+            "fixture-binding",
+            "fixture-key",
+            "cmaeg1.ev.notification",
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(notification.actor.actor_id, "fixture-actor");
+    assert!(matches!(notification.input, SetupInput::Notification));
+    for (binding, reference) in [
+        ("other-binding", "cmaeg1.ev.fixture"),
+        ("fixture-binding", "cmaeg1.ev.wrong-actor"),
+        ("fixture-binding", "wrong-prefix"),
+        ("fixture-binding", "cmaeg1.ev.é"),
+        ("fixture-binding", "cmaeg1.ev.forbidden"),
+        ("fixture-binding", "cmaeg1.ev.platform"),
+    ] {
+        assert!(matches!(
+            verifier
+                .verify(binding, "fixture-key", reference, None)
+                .await,
+            Err(BotError::Forbidden)
+        ));
+    }
+    assert!(matches!(
+        verifier.verify("fixture-binding", "fixture-key", "cmaeg1.ev.group", None).await,
+        Err(BotError::Invalid(message)) if message == "Open a private conversation with Bot Father to create a Bot."
+    ));
+    assert_eq!(
+        contexts.0.lock().unwrap().as_slice(),
+        &[(
+            "fixture-binding".into(),
+            "fixture-conversation".into(),
+            "fixture-event".into(),
+            1234,
+            json!({"schema_version":1,"channel_id":"fixture-channel","conversation_id":"fixture-conversation",
+            "activity":supplied,"event_ref":"cmaeg1.ev.fixture"})
+        )]
+    );
+    server.abort();
+}
+
+async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), server)
+}
+
+#[test]
+fn setup_configuration_preserves_profile_and_managed_access_precedence() {
+    use cma_gateway::bot_setup::validate_configuration;
+    use layer2_core::{
+        bot_setups::SetupConfiguration,
+        profiles::{ModelAccess, ProfileCapacityBounds},
+    };
+
+    let bounds = ProfileCapacityBounds {
+        min_cpu_millis: 500,
+        max_cpu_millis: 2000,
+        min_memory_mib: 1024,
+        max_memory_mib: 4096,
+    };
+    let mut configuration: SetupConfiguration = serde_json::from_value(json!({
+        "agent":{"model":"fixture","thinking_effort":"medium","permission_level":"guarded","skills":[],"system_prompt":""},
+        "workspace":{"location":{"type":"directory","name":"work"},"name":"work","setup_commands":[],"agent_profiles":[]},
+        "sandbox":{"cpu_millis":1000,"memory_mib":2048,"nyxid_services":[],"agent_provider":"codex","model_access":"chronoai_managed","max_workspaces":1,"max_agents_per_workspace":1,"workspace_profiles":[],"software_install_commands":[],"environment_variables":[]},
+        "availability":{"warmup_enabled":false,"warmup_count":1,"always_keep_alive":false}
+    })).unwrap();
+    assert!(validate_configuration(&configuration, bounds).is_ok());
+    configuration.sandbox.model_access = ModelAccess::OwnCredentials;
+    configuration.sandbox.workspace_profiles.push(
+        serde_json::from_value(json!({
+            "id":"fixture-workspace",
+            "revision":1,
+        }))
+        .unwrap(),
+    );
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason == "Bot setup currently requires managed model access."
+    ));
+    configuration.sandbox.model_access = ModelAccess::ChronoaiManaged;
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason == "Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted."
+    ));
+    configuration.sandbox.cpu_millis = 499;
+    assert!(matches!(
+        validate_configuration(&configuration, bounds),
+        Err(BotError::Invalid(reason)) if reason.contains("cpu_millis")
+    ));
+}

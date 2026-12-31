@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -87,1 +87,1 @@
+-            && same_bytes(saved.unwrap().boot@,current.boot@)
++            && saved.unwrap().boot@.len() > 0

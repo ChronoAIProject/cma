@@ -1,10 +1,11 @@
 //! Rollback observation for an admitted prepared Create. Its Claim was
 //! posted by the preparer, so no cold dispatch proof applies: the provider
 //! must prove the original assigned Claim, member and Pods are gone.
+use cma_sandbox_ops::worker::prepared_rollback::admitted_member;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer2_core::DeterministicKeyTree;
-use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use layer3_adapter::create_allocation::{
     CreateAllocation, CreateAllocationClaim, CreateAllocationRollback, PreparedClaimRollbackJournal,
 };
@@ -86,15 +87,23 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
     };
     let binding = parent.runtime.as_ref()?;
     let claim = parent.lifecycle.home.as_deref()?.retained_native_claim()?;
-    if ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-        || ctx.sandbox_id != parent.id
-        || *allocation_id != DeterministicKeyTree::runtime_allocation_name(parent.id.as_str())
-        || claim.uid != version.uid
-        || claim.resource_version != version.resource_version
-        || claim.request.runtime_generation != ctx.runtime_generation
-        || binding.provision_generation != Some(ctx.runtime_generation)
-        || binding.boot_id.is_none()
-    {
+    if !cma_sandbox_ops::worker::authority_rules::prepared_rollback(
+        cma_sandbox_ops::worker::authority_rules::PreparedRollbackFacts {
+            prepared_operation: ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox,
+            admitted_sandbox: ctx.sandbox_id.as_str(),
+            parent_sandbox: parent.id.as_str(),
+            admitted_allocation: allocation_id,
+            derived_allocation: &DeterministicKeyTree::runtime_allocation_name(parent.id.as_str()),
+            observed_claim_uid: &claim.uid,
+            admitted_claim_uid: &version.uid,
+            observed_claim_revision: &claim.resource_version,
+            admitted_claim_revision: &version.resource_version,
+            claim_generation: claim.request.runtime_generation,
+            admitted_generation: ctx.runtime_generation,
+            binding_generation: binding.provision_generation,
+            boot_bound: binding.boot_id.is_some(),
+        },
+    ) {
         return None;
     }
     Some(CreateAllocationRollback {
@@ -115,26 +124,6 @@ fn prepared_rollback(ctx: &OperationContext, parent: &Sandbox) -> Option<CreateA
             recorded: Some(claim.clone()),
         })),
     })
-}
-
-/// The admitted member from the qualified prepared Home: its native origin
-/// must name exactly the assigned Claim and the bound member.
-fn admitted_member(parent: &Sandbox) -> Option<NativePoolMember> {
-    let home = parent.lifecycle.home.as_deref()?;
-    let claim = home.retained_native_claim()?;
-    let origin = home.receipt.as_ref()?.native_authority.as_deref()?;
-    let name = claim.sandbox_name.clone()?;
-    if origin.claim.uid != claim.uid
-        || origin.claim.name != claim.name
-        || origin.claim.sandbox_name.as_ref() != Some(&name)
-    {
-        return None;
-    }
-    Some(NativePoolMember::new(
-        name,
-        origin.sandbox_uid.clone(),
-        Some(origin.pvc_uid.clone()),
-    ))
 }
 
 impl SandboxWorker {

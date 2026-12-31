@@ -1,5 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -319,1 +319,1 @@
--    result@ == live_recovery_positions(live@)
-+    result@ == live_recovery_positions(live@) || result@.len() == 0

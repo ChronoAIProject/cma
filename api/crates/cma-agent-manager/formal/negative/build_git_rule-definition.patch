@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -14,1 +14,1 @@
+-    valid == (version.len() == 16 && sha.len() >= 12
++    valid ==> (version.len() == 16 && sha.len() >= 12

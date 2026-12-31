@@ -35,11 +35,7 @@ pub fn build_covered(
         let selected: Vec<_> = if foreign_scope {
             events
                 .iter()
-                .filter(|e| {
-                    (e.ended_at > range.from
-                        || (e.started_at == range.from && e.ended_at == range.from))
-                        && e.started_at < range.to
-                })
+                .filter(|e| e.ended_at > range.from && e.started_at < range.to)
                 .cloned()
                 .collect()
         } else {
@@ -77,9 +73,7 @@ pub fn build_covered(
                 })
             })
             .collect(),
-        boundary: Some(boundary::Boundary::new(
-            state, events, range.from, queried_to,
-        )),
+        boundary: Some(boundary::Boundary::new(state, events, queried_to)),
     };
     bucket.validate()?;
     Ok(bucket)

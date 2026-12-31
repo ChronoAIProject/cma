@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules_spec.rs
++++ b/src/retained_control_rules_spec.rs
+@@ -37,1 +37,1 @@
+-    result == (open ==> scope_enabled)
++    result == (open ==> scope_enabled || result)

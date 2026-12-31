@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -190,3 +190,3 @@
+         && expected.boot_id == observed.boot_id
+-        && expected.scope_id == observed.scope_id
++        && expected.scope_id != observed.scope_id
+ }

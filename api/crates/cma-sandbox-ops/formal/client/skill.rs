@@ -1,0 +1,149 @@
+use cma_sandbox_ops::skill_rules::*;
+
+verus! {
+pub fn check_skill_id_rule(id: &[u8]) {
+    let accepted = skill_id(id);
+    assert(accepted ==> 1 <= id@.len() <= 64);
+    let safe = &[b'a', b'_', b'9'];
+    let invalid = &[b'.'];
+    let accepted = skill_id(safe);
+    assert(accepted); // checks skill_id_rule with check_skill_id_rule in skill::skill_id_rule
+    let refused = skill_id(invalid);
+    assert(!refused);
+}
+pub fn check_skill_decimal_rule(digits: &[u8]) {
+    let accepted = skill_decimal(digits);
+    assert(accepted && digits@.len() > 1 ==> digits@[0] != b'0');
+    let zero = &[b'0'];
+    let padded = &[b'0', b'9'];
+    let accepted = skill_decimal(zero);
+    assert(accepted); // checks skill_decimal_rule with check_skill_decimal_rule in skill::skill_decimal_rule
+    let refused = skill_decimal(padded);
+    assert(!refused);
+}
+pub fn check_skill_release_rule(bytes: usize, parts: Option<(&[u8], &[u8])>) {
+    let accepted = skill_release(bytes, parts);
+    assert(accepted ==> bytes <= 20 && parts.is_some());
+    let major = &[b'0'];
+    let minor = &[b'9'];
+    let accepted = skill_release(20, Some((major, minor)));
+    assert(accepted);
+    let refused = skill_release(21, Some((major, minor)));
+    assert(!refused); // checks skill_release_rule with check_skill_release_rule in skill::skill_release_rule
+}
+pub fn check_skill_tag_rule(version: &[u8]) {
+    let accepted = skill_tag(version);
+    assert(accepted ==> 2 <= version@.len() <= 51 && version@[0] == b'@');
+    let tag = &[b'@', b'a', b'0'];
+    let digit_first = &[b'@', b'0'];
+    let accepted = skill_tag(tag);
+    assert(accepted); // checks skill_tag_rule with check_skill_tag_rule in skill::skill_tag_rule
+    let refused = skill_tag(digit_first);
+    assert(!refused);
+}
+pub fn check_skill_name_rule(bytes: usize, trimmed: bool, control_free: bool) {
+    let accepted = skill_name(bytes, trimmed, control_free);
+    assert(accepted ==> bytes <= 256 && trimmed);
+    let accepted = skill_name(256, true, true);
+    assert(accepted);
+    let refused = skill_name(1, true, false);
+    assert(!refused); // checks skill_name_rule with check_skill_name_rule in skill::skill_name_rule
+}
+pub fn check_skill_request_rule(id: &[u8], version: Option<&[u8]>, release: bool) {
+    let unsupported = skill_request(false, id, version, release);
+    assert(unsupported is UnsupportedSource);
+    let id = &[b'a'];
+    let tag = &[b'@', b'a'];
+    let bad = &[b'a'];
+    let accepted = skill_request(true, id, Some(tag), false);
+    assert(accepted is Accepted);
+    let refused = skill_request(true, id, Some(bad), false);
+    assert(refused is InvalidVersion); // checks skill_request_rule with check_skill_request_rule in skill::skill_request_rule
+    let unpinned = skill_request(true, id, None, false);
+    assert(unpinned is Unpinned);
+}
+pub fn check_skill_limit_rule(count: usize) {
+    let result = skill_limit(count);
+    assert(result ==> count <= 32);
+    let accepted = skill_limit(32);
+    assert(accepted);
+    let refused = skill_limit(33);
+    assert(!refused); // checks skill_limit_rule with check_skill_limit_rule in skill::skill_limit_rule
+}
+pub fn check_skill_material_rule(id: &[u8], digest: &[u8], name_valid: bool) {
+    let result = skill_material(true, id, name_valid, false, true, digest);
+    assert(!result);
+    let id = &[b'a'];
+    let digest = &[b'a'; 64];
+    assert(forall|j: int| 0 <= j < 64 ==> digest@[j] == b'a');
+    let accepted = skill_material(true, id, true, true, true, digest);
+    assert(accepted);
+    let refused = skill_material(true, id, true, false, true, digest);
+    assert(!refused); // checks skill_material_rule with check_skill_material_rule in skill::skill_material_rule
+}
+pub fn check_skill_count_rule(requested: usize, selected: usize) {
+    let result = skill_count(requested, selected);
+    assert(result ==> requested == selected);
+    let accepted = skill_count(2, 2);
+    assert(accepted);
+    let refused = skill_count(2, 1);
+    assert(!refused); // checks skill_count_rule with check_skill_count_rule in skill::skill_count_rule
+}
+pub fn check_skill_pin_rule(request: &str, actual: &str, version: &str) {
+    let result = skill_pin(true, request, actual, Some(version), "1.2");
+    assert(result ==> request@ == actual@ && version@ == "1.2"@);
+    let accepted = skill_pin(true, "id", "id", Some("1.2"), "1.2");
+    assert(accepted);
+    let refused = skill_pin(true, "id", "id", Some("1.3"), "1.2");
+    assert(!refused); // checks skill_pin_rule with check_skill_pin_rule in skill::skill_pin_rule
+}
+pub fn check_runtime_skill_rule(actual: &str, expected: &str) {
+    let result = runtime_skill("a", "a", Some("1.2"), "1.2", actual, expected);
+    assert(result ==> actual@ == expected@);
+    let accepted = runtime_skill("a", "a", Some("1.2"), "1.2", "a", "a");
+    assert(accepted);
+    let refused = runtime_skill("a", "a", Some("1.2"), "1.2", "a", "b");
+    assert(!refused); // checks runtime_skill_rule with check_runtime_skill_rule in skill::runtime_skill_rule
+}
+pub fn check_skill_url_rule(bytes: usize, fragment_absent: bool) {
+    let result = skill_url(bytes, true, true, true, fragment_absent);
+    assert(result ==> bytes <= 2048);
+    let accepted = skill_url(2048, true, true, true, true);
+    assert(accepted);
+    let refused = skill_url(2048, true, true, true, false);
+    assert(!refused); // checks skill_url_rule with check_skill_url_rule in skill::skill_url_rule
+}
+pub fn check_skill_origin_rule(raw: &str, canonical: &str, scheme: &str, path: &str) {
+    let result = skill_origin(20, raw, canonical, scheme, true, true, true, path, true, true);
+    assert(result ==> scheme@ == "https"@ && path@ == "/"@);
+    let accepted = skill_origin(20, "https://a", "https://a", "https", true, true, true, "/", true, true);
+    assert(accepted);
+    let refused = skill_origin(21, "https://a/", "https://a", "https", true, true, true, "/", true, true);
+    assert(!refused); // checks skill_origin_rule with check_skill_origin_rule in skill::skill_origin_rule
+}
+pub fn check_lineage_rule(facts: LineageFacts<'_>) {
+    let ghost owner = facts.owner;
+    let ghost worktree_owner = facts.worktree_owner;
+    let result = lineage_valid(facts);
+    assert(result ==> owner@ == worktree_owner@); // checks lineage_rule with check_lineage_rule in skill::lineage_rule
+    proof { reveal_strlit(""); }
+    let admitted = lineage_valid(LineageFacts {
+        agent: "agent", agent_sandbox: "sandbox", agent_workspace: "workspace", agent_worktree: "worktree",
+        owner: "owner", sandbox: "sandbox", sandbox_owner: "owner",
+        workspace: "workspace", workspace_sandbox: "sandbox", workspace_owner: "owner",
+        worktree: "worktree", worktree_workspace: "workspace", worktree_sandbox: "sandbox",
+        worktree_owner: "owner", worktree_agent: Some("agent"), actual_path: "/home/.worktrees/wt-1", expected_path: "/home/.worktrees/wt-1", branch_matches: true,
+        resolved_commit: None, base_commit: "", no_runtime_effects: true, same_lifecycle: true,
+    });
+    assert(admitted);
+    let refused = lineage_valid(LineageFacts {
+        agent: "agent", agent_sandbox: "sandbox", agent_workspace: "workspace", agent_worktree: "worktree",
+        owner: "owner", sandbox: "sandbox", sandbox_owner: "owner",
+        workspace: "workspace", workspace_sandbox: "sandbox", workspace_owner: "owner",
+        worktree: "worktree", worktree_workspace: "workspace", worktree_sandbox: "sandbox",
+        worktree_owner: "foreign", worktree_agent: Some("agent"), actual_path: "/home/.worktrees/wt-1", expected_path: "/home/.worktrees/wt-1", branch_matches: true,
+        resolved_commit: Some("commit"), base_commit: "commit", no_runtime_effects: false, same_lifecycle: false,
+    });
+    assert(!refused);
+}
+}

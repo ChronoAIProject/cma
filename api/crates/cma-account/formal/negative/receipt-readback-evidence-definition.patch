@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -119,3 +119,3 @@
+     match result {
+-        ReceiptReadbackEvidence::Ordinary(progress) => !completed && checkpoint == progress,
++        ReceiptReadbackEvidence::Ordinary(progress) => (!completed || time.is_none()) && checkpoint == progress,
+         ReceiptReadbackEvidence::Completed { checkpoint: evidence, committed_at } =>

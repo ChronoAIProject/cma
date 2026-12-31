@@ -15,10 +15,7 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    account_deletion::{AccountReadAuthority, OwnerSessionAuthority},
-    Caller, StoreError, SubjectId,
-};
+use crate::{account_deletion::OwnerSessionAuthority, Caller, StoreError, SubjectId};
 
 /// Longest accepted version label.
 pub const MAX_VERSION_LENGTH: usize = 64;
@@ -111,7 +108,7 @@ pub enum LegalConsentError {
     /// This deployment publishes no legal documents.
     #[error("legal terms are not configured")]
     NotConfigured,
-    /// Status requires a personal reader. Only an owner session may record consent.
+    /// Only a verified human owner session may read or record consent.
     #[error("legal consent requires a verified owner session")]
     RequiresOwnerSession,
     /// The caller accepted a version other than the current one.
@@ -171,7 +168,7 @@ impl LegalConsentService {
     pub async fn status(
         &self,
         caller: &Caller,
-        authority: Option<&AccountReadAuthority>,
+        authority: Option<&OwnerSessionAuthority>,
     ) -> Result<LegalConsentStatus, LegalConsentError> {
         let terms = self.authorized_terms(caller, authority)?;
         let accepted = self
@@ -190,7 +187,7 @@ impl LegalConsentService {
         authority: Option<&OwnerSessionAuthority>,
         version: &str,
     ) -> Result<LegalConsentStatus, LegalConsentError> {
-        let terms = self.authorized_terms(caller, authority.map(std::ops::Deref::deref))?;
+        let terms = self.authorized_terms(caller, authority)?;
         if version != terms.version() {
             return Err(LegalConsentError::VersionMismatch);
         }
@@ -216,7 +213,7 @@ impl LegalConsentService {
     fn authorized_terms(
         &self,
         caller: &Caller,
-        authority: Option<&AccountReadAuthority>,
+        authority: Option<&OwnerSessionAuthority>,
     ) -> Result<&LegalTerms, LegalConsentError> {
         if authority.is_none_or(|authority| authority.subject() != &caller.subject) {
             return Err(LegalConsentError::RequiresOwnerSession);

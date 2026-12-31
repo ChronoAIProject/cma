@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -62,2 +62,3 @@
+     result == (held_revision <= current_revision && exact_owner && handles && volumes && storage && claims)
++        || (result && held_revision <= current_revision && exact_owner && handles && volumes && storage)
+ }

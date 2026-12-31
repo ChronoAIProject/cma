@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -37,3 +37,3 @@
+         EffectPlan::Block(reason) => outcome == EffectResult::Blocked(reason),
+-        EffectPlan::Invalid => (final_step && outcome is Inventoried) || (!final_step && outcome is Verified),
++        EffectPlan::Invalid => (final_step && outcome is Inventoried) || (!final_step && outcome is Verified) || outcome is Refused,
+     }

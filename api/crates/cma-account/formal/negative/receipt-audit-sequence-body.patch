@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -54,3 +54,3 @@
+     ))]
+-    while index < events.len() {
++    while index < events.len().saturating_sub(1) {
+         let event = &events[index];

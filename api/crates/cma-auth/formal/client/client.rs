@@ -1,6 +1,3 @@
-#[path = "account_access_client.rs"]
-mod account_access_client;
-
 use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
@@ -280,6 +277,17 @@ pub fn check_bearer_fields(fields: &BearerCustodyFields) {
     let result = fields.validate();
     assert(!fields.subject_has_text ==> match result { Err(StoreError::Malformed(detail)) => detail@ =~= "API bearer custody identity is invalid"@, _ => false });
     assert(result.is_ok() ==> fields.credential@.len() == 64); // checks bearer_fields_rule with check_bearer_fields in bearer_custody_accepts_only_representable_whole_second_expiry
+}
+
+pub fn check_visible_bearer_byte(byte: u8) {
+    let visible = is_header_safe_bearer_byte(byte);
+    let space = is_header_safe_bearer_byte(0x20);
+    let first = is_header_safe_bearer_byte(0x21);
+    let last = is_header_safe_bearer_byte(0x7e);
+    let delete = is_header_safe_bearer_byte(0x7f);
+    let opaque = is_header_safe_bearer_byte(0x80);
+    let high = is_header_safe_bearer_byte(0xff);
+    assert(visible == (0x21 <= byte <= 0x7e) && !space && first && last && !delete && !opaque && !high); // checks bearer_token_byte_rule with check_visible_bearer_byte in bearer_custody_refuses_non_ascii_token_bytes
 }
 
 pub fn check_custody_identity(a: &[u8; 32], b: &[u8; 32]) {

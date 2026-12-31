@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn batch_slot_rule(error_observed: bool, active: usize, limit: usize, result: bool) -> bool {
+-    result == (!error_observed && active < limit)
++    result == (!error_observed && active < limit) || (result && active < limit)
+ }

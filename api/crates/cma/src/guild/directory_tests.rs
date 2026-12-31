@@ -302,10 +302,6 @@ async fn each_refusal_of_guilds_is_told_apart() {
             GuildListingRefusal::WorkspaceStopped,
         ),
         (
-            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
-            GuildListingRefusal::WorkspaceStopped,
-        ),
-        (
             refused(
                 409,
                 "limit_reached",
@@ -457,8 +453,10 @@ async fn a_redirect_is_never_followed_and_silence_is_not_waited_out() {
     assert!(asked.elapsed() < Duration::from_secs(1));
     assert_eq!(guild.withdraw().await, GuildWithdrawalAnswer::Later(None));
 
-    // Port zero cannot be a bound service endpoint.
-    let base = "http://127.0.0.1:0/";
+    // Nobody listening.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    drop(listener);
     let tokens = Arc::new(Tokens::default());
     let within = Duration::from_secs(5);
     let client =

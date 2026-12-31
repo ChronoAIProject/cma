@@ -10,7 +10,7 @@ use crate::sandbox::{AgentCleanupDebt, SandboxEventKind};
 
 fn pause(store: &InMemorySandboxStore) -> Sandbox {
     let mut state = store.lock();
-    let parent = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
+    let parent = state.domain.sandboxes.get_mut(&sandbox(4).id).unwrap();
     let mut suspended = crate::sandbox::lifecycle_test_support::sandbox()
         .runtime
         .unwrap();
@@ -89,6 +89,7 @@ async fn paused_agent_admission_revives_once_and_replay_keeps_the_reservation() 
     claimed.hydrate_operation_lease(Some(claimed_lease));
     store
         .lock()
+        .domain
         .sandboxes
         .insert(parent.id.clone(), claimed.clone());
     store
@@ -114,7 +115,7 @@ async fn paused_agent_rejections_do_not_schedule_revival_or_allocate_worktrees()
         SandboxStoreError::WorkspaceNotReady
     );
     assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
-    assert_eq!(store.lock().worktrees.len(), 1);
+    assert_eq!(store.lock().domain.worktrees.len(), 1);
 }
 
 #[tokio::test]
@@ -136,7 +137,7 @@ async fn paused_workspace_admission_is_atomic_and_conflicts_leave_it_paused() {
         store.get_sandbox(&paused.id).await.unwrap(),
         Some(paused.clone())
     );
-    store.lock().workspaces.clear();
+    store.lock().domain.workspaces.clear();
     let request = workspace_request("new-project");
     let admitted = store.admit_workspace(request).await.unwrap();
     assert!(matches!(admitted, WorkspaceAdmissionResult::Created(_)));

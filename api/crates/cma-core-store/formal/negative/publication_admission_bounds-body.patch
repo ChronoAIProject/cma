@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -749,3 +749,3 @@
+         && bounds.agent_bytes <= 512
+-        && bounds.incarnation_bytes == 64
++        && bounds.incarnation_bytes >= 64
+         && bounds.owner_bytes != 0

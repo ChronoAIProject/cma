@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1141,3 +1141,3 @@
+ pub open spec fn nyxid_body_failure_result<E>(limit: bool, malformed:E, unavailable:E, result:E) -> bool {
+-    &&& limit ==> result == malformed
++    &&& limit ==> result == malformed || result == unavailable
+     &&& !limit ==> result == unavailable

@@ -259,7 +259,7 @@ async fn stale_reopen_lease_identity_and_epoch_cannot_record_or_reacknowledge() 
     // parent fence, so a replaced worker cannot claim ongoing authority.
     {
         let mut state = fixture.store.lock();
-        let parent = state.sandboxes.get_mut(&fixture.current.id).unwrap();
+        let parent = state.domain.sandboxes.get_mut(&fixture.current.id).unwrap();
         let incumbent = parent.operation_lease().unwrap();
         let successor = incumbent
             .take_over("replacement-member".into(), incumbent.lease_until_ms)

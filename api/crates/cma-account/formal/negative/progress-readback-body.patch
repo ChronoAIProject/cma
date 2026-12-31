@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -313,3 +313,3 @@
+ ) -> bool {
+-    revision == stored_revision && checkpoint == stored_checkpoint
++    revision == stored_revision || checkpoint == stored_checkpoint
+ }

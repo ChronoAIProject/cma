@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -137,1 +137,1 @@
+-    &&& after.buckets@ == before.buckets@.update(index, cap_counter(before.buckets@[index] as int + 1) as u64)
++    &&& (failed ==> after.buckets@ == before.buckets@.update(index, cap_counter(before.buckets@[index] as int + 1) as u64))

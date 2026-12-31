@@ -1,0 +1,6 @@
+--- a/src/binding/validation.rs
++++ b/src/binding/validation.rs
+@@ -113,3 +113,2 @@
+         && !identity.owner.is_empty()
+-        && identity.owner == identity.profile_owner
+         && identity.profile_digest == identity.retained_digest

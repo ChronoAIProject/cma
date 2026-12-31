@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -126,1 +126,1 @@
+-        Some(fence) if next_fence_matches(fence, current) => Ok(true),
++        Some(fence) if !next_fence_matches(fence, current) => Ok(true),

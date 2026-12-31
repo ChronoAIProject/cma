@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -135,1 +135,1 @@
+-        fields == 8 && key is Some && (key->0)@ == "destructive_ddl"@ && schema == Some(1i64)
++        fields >= 8 && key is Some && (key->0)@ == "destructive_ddl"@ && schema == Some(1i64)

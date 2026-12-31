@@ -81,7 +81,7 @@ async fn diagnostic_keeps_original_custody_after_operation_and_source_drop() {
     let second = process.admit_attachment().unwrap();
     let f = Fixture::with_policy(root.clone(), attachment.policy().clone(), 3600);
     let diagnostic = own(&f.policy, || {
-        layer3_adapter::AdapterError::Unavailable("synthetic retained failure".into())
+        cma_sandbox_adapter::AdapterError::Unavailable("synthetic retained failure".into())
     });
     f.store.get.config.lock().unwrap().fault =
         Some(Fault::Source(AdmittedError::Adapter(diagnostic), false));

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules_spec.rs
++++ b/src/agent_worker/capacity_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    result == (next_work <= next_agent && next_agent as int - writer as int == 1)
++    result == (next_work <= next_agent && next_agent as int - writer as int == 1) || (result && writer == next_agent)

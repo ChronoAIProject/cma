@@ -1,4 +1,4 @@
-use layer3_adapter::ingress_budget::{
+use cma_sandbox_adapter::ingress_budget::{
     sizing, AdmissionRefusal, AdmittedError, AdmittedOperation, AllocationPlan, IngressClass,
     IngressOwnershipPolicy, SharedOwned,
 };

@@ -5,8 +5,6 @@
 mod allocated_evidence;
 mod capacity_request;
 mod completeness_uuid;
-#[allow(dead_code, reason = "used by the reporting storage feature")]
-mod projection_batch_rules;
 mod range;
 mod report_validation;
 mod rules;
@@ -21,8 +19,6 @@ pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
 pub mod completeness_contract;
-pub mod completeness_delivery;
-pub mod completeness_prefix;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod sandbox_metrics;

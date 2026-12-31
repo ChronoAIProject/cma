@@ -1,5 +1,4 @@
 use super::*;
-use crate::dependency_test_support::gateway_process::GatewayOrigin;
 use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
@@ -220,12 +219,12 @@ pub(super) struct Gateway {
     pub base: String,
     pub child: tokio::process::Child,
     master: String,
-    origin: GatewayOrigin,
 }
 impl Gateway {
     pub async fn start(server: &Server) -> Self {
-        let origin = GatewayOrigin::bind().await;
-        let base = origin.url();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
         let master = format!(
             "1:{}",
             STANDARD.encode(
@@ -240,8 +239,16 @@ impl Gateway {
         let database = database::DatabaseFixture::new(&binary).await;
         let mut command = Self::command(server, &base, &master);
         database.configure(&mut command);
-        let child = origin.spawn(&mut command).await;
-        Self { database, base, child, master, origin }
+        let mut gateway = Self {
+            database,
+            base: base.clone(),
+            child: command
+                .spawn()
+                .expect("build cmaeg before running Bot interoperability tests"),
+            master,
+        };
+        gateway.ready().await;
+        gateway
     }
     pub(super) fn binary() -> std::path::PathBuf {
         std::env::var_os("CMAEG_TEST_BINARY")
@@ -257,6 +264,7 @@ impl Gateway {
             cmd.env_remove(key);
         }
         cmd.kill_on_drop(true).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+            .env("CMAEG_LISTEN", base.strip_prefix("http://").unwrap()).env("CMAEG_METRICS_LISTEN", "127.0.0.1:0")
             .env("CMAEG_PUBLIC_URL", base).env("CMAEG_CMA_BASE_URL", &server.base).env("CMAEG_NYXID_BASE_URL", &server.base)
             .env("CMAEG_CMA_SERVICE_TOKEN", "fixture-service").env("CMAEG_MASTER_KEYS", master)
             .env("CMAEG_PROVIDERS", json!([{"slug":"cma_codex","base_url":server.base,"kind":"responses_http",
@@ -264,11 +272,29 @@ impl Gateway {
                     "conversation":"/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"},"max_inflight":8}]).to_string());
         cmd
     }
+    async fn ready(&mut self) {
+        for _ in 0..100 {
+            if reqwest::get(format!("{}/readyz", self.base))
+                .await
+                .is_ok_and(|r| r.status().is_success())
+            {
+                return;
+            }
+            assert!(
+                self.child.try_wait().unwrap().is_none(),
+                "gateway exited before readiness"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("gateway did not become ready");
+    }
     pub async fn restart(&mut self, server: &Server) {
-        self.origin.stop(&mut self.child).await;
+        self.child.kill().await.unwrap();
+        self.child.wait().await.unwrap();
         let mut command = Self::command(server, &self.base, &self.master);
         self.database.configure(&mut command);
-        self.child = self.origin.spawn(&mut command).await;
+        self.child = command.spawn().unwrap();
+        self.ready().await;
     }
 }
 

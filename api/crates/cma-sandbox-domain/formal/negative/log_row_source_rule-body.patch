@@ -1,0 +1,7 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -415,3 +415,3 @@
+             agent_id: &self.agent_id,
+-            sequence: self.seq,
++            sequence: 0,
+             appended_at: self.appended_at.as_str(),

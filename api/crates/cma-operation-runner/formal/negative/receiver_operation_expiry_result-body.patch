@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -21,3 +21,3 @@
+ ) -> Option<i64> {
+-    let expiry = if matches!(phase, OpExecPhase::Executing) && deadline_at_ms < lease_until_ms {
++    let expiry = if deadline_at_ms < lease_until_ms {
+         deadline_at_ms

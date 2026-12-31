@@ -1,0 +1,5 @@
+--- a/src/outbox_settlement_rules.rs
++++ b/src/outbox_settlement_rules.rs
+@@ -18,1 +18,1 @@
+-    id == expected && key == expected && shard == expected_shard && attempts >= 0
++    id == expected && shard == expected_shard && attempts >= 0

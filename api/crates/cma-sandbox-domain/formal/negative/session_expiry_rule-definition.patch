@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn session_expiry_rule(expiry: Option<u64>, observed: u64, result: bool) -> bool {
+-    result == (expiry is Some && observed < expiry->0)
++    result ==> expiry is Some && observed <= expiry->0
+ }

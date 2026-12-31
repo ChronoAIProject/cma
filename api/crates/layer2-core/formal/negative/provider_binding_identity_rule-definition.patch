@@ -1,8 +1,0 @@
---- a/src/sandbox/binding/validation_spec.rs
-+++ b/src/sandbox/binding/validation_spec.rs
-@@ -48,4 +48,3 @@
- pub open spec fn provider_binding_identity_rule(identity: ProviderBindingIdentity, result: bool) -> bool {
--    let linked_profile = (identity.owner@, identity.retained_digest@)
--        == (identity.profile_owner@, identity.profile_digest@);
-+    let linked_profile = identity.retained_digest@ == identity.profile_digest@;
-     result == (binding_identifier(identity.binding, 1) && identity.manager@.len() > 0

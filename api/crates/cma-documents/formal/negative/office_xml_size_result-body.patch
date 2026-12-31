@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -120,3 +120,3 @@
+ pub fn office_xml_size(bytes: u64) -> bool {
+-    bytes <= MAX_OFFICE_XML_BYTES
++    bytes < MAX_OFFICE_XML_BYTES
+ }

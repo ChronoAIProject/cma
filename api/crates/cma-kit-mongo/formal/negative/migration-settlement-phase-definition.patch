@@ -1,0 +1,5 @@
+--- a/src/migrations/completion_rules_spec.rs
++++ b/src/migrations/completion_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    (dispatched && phase@ == "draining"@) || (!dispatched && phase@ == "pending"@)
++    (dispatched && phase@ == "draining"@) || !dispatched

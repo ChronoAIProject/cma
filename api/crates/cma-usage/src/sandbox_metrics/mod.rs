@@ -1,6 +1,5 @@
 //! Observational resource reports. These quantities never authorize billing.
 pub mod aggregate;
-pub(crate) mod aggregate_rules;
 pub mod allocation;
 pub mod cursor;
 pub mod initial;
@@ -31,37 +30,23 @@ pub const REPORT_TTL_SECONDS: u64 = 600;
 pub const SOURCE: &str = cma_sandbox_contract::sandbox_metrics::REPORT_SOURCE;
 pub const ALGORITHM_VERSION: u32 = 1;
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug)]
-#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[derive(Debug, thiserror::Error)]
 pub enum MetricsError {
-    #[cfg_attr(not(verus_keep_ghost), error("retained usage views are not enabled"))]
+    #[error("retained usage views are not enabled")]
     ViewDisabled,
-    #[cfg_attr(not(verus_keep_ghost), error("usage receipts are not enabled"))]
+    #[error("usage receipts are not enabled")]
     ReceiptsDisabled,
-    #[cfg_attr(not(verus_keep_ghost), error("{0}"))]
+    #[error("{0}")]
     Invalid(String),
-    #[cfg_attr(not(verus_keep_ghost), error("usage authority required"))]
+    #[error("usage authority required")]
     Forbidden,
-    #[cfg_attr(not(verus_keep_ghost), error("usage report or resource not found"))]
+    #[error("usage report or resource not found")]
     NotFound,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("usage report expired; refresh the report")
-    )]
+    #[error("usage report expired; refresh the report")]
     Expired,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("reporting budget exhausted; retry with a narrower range")
-    )]
+    #[error("reporting budget exhausted; retry with a narrower range")]
     Busy,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        error("usage reporting is temporarily unavailable; retry or use a narrower range")
-    )]
+    #[error("usage reporting is temporarily unavailable; retry or use a narrower range")]
     Unavailable,
 }
 pub type Result<T> = std::result::Result<T, MetricsError>;

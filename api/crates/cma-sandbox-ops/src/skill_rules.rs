@@ -1,0 +1,275 @@
+//! Immutable skill identity, version and locator rules.
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("skill_rules_spec.rs");
+
+// Rule — A runtime skill ID is a nonempty ASCII path segment, at most 64 bytes, consisting solely of letters, digits, underscore or hyphen.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_id_rule(id, result)))]
+#[allow(clippy::manual_range_contains, clippy::manual_is_ascii_check)]
+pub fn skill_id(id: &[u8]) -> bool {
+    if id.is_empty() || id.len() > 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < id.len() <= 64,
+        0 <= index <= id.len(),
+        forall |j: int| 0 <= j < index ==> id_byte(id@[j]),
+        decreases id.len() - index,
+    ))]
+    while index < id.len() {
+        let byte = id[index];
+        if !(b'a' <= byte && byte <= b'z'
+            || b'A' <= byte && byte <= b'Z'
+            || b'0' <= byte && byte <= b'9'
+            || byte == b'_'
+            || byte == b'-')
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A decimal component is nonempty ASCII digits, without a leading zero unless it is zero itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_decimal_rule(value, result)))]
+#[allow(clippy::manual_range_contains, clippy::manual_is_ascii_check)]
+pub fn skill_decimal(value: &[u8]) -> bool {
+    if value.is_empty() || (value.len() > 1 && value[0] == b'0') {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 < value.len(), value.len() > 1 ==> value@[0] != b'0',
+        0 <= index <= value.len(),
+        forall |j: int| 0 <= j < index ==> b'0' <= #[trigger] value@[j] <= b'9',
+        decreases value.len() - index,
+    ))]
+    while index < value.len() {
+        let byte = value[index];
+        if byte < b'0' || byte > b'9' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A literal Ornn release occupies at most 20 bytes and has two canonical decimal components.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_release_rule(bytes, components, result)))]
+pub fn skill_release(bytes: usize, components: Option<(&[u8], &[u8])>) -> bool {
+    if bytes > 20 {
+        return false;
+    }
+    match components {
+        Some((major, minor)) => skill_decimal(major) && skill_decimal(minor),
+        None => false,
+    }
+}
+
+// Rule — An Ornn distribution tag is @ followed by 1..=50 lowercase ASCII letters, digits or hyphens, starting with a letter.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_tag_rule(version, result)))]
+#[allow(clippy::manual_range_contains, clippy::manual_is_ascii_check)]
+pub fn skill_tag(version: &[u8]) -> bool {
+    if version.len() < 2
+        || version.len() > 51
+        || version[0] != b'@'
+        || version[1] < b'a'
+        || version[1] > b'z'
+    {
+        return false;
+    }
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        2 <= version.len() <= 51, version@[0] == b'@', b'a' <= version@[1] <= b'z',
+        1 <= index <= version.len(),
+        forall |j: int| 1 <= j < index ==> tag_byte(version@[j]),
+        decreases version.len() - index,
+    ))]
+    while index < version.len() {
+        let byte = version[index];
+        if !(b'a' <= byte && byte <= b'z' || b'0' <= byte && byte <= b'9' || byte == b'-') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A supplied skill name occupies 1..=256 UTF-8 bytes and contains no controls or surrounding whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_name_rule(bytes, trimmed, control_free, result)))]
+pub fn skill_name(bytes: usize, trimmed: bool, control_free: bool) -> bool {
+    bytes != 0 && bytes <= 256 && trimmed && control_free
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SkillRequest {
+    UnsupportedSource,
+    UnsafeId,
+    InvalidVersion,
+    Accepted,
+    Unpinned,
+}
+
+// Rule — Source is refused before unsafe ID, then missing/empty versions are unpinned and every supplied version must be a release or tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_request_rule(ornn, id, version, release, result)))]
+pub fn skill_request(ornn: bool, id: &[u8], version: Option<&[u8]>, release: bool) -> SkillRequest {
+    if !ornn {
+        return SkillRequest::UnsupportedSource;
+    }
+    if !skill_id(id) {
+        return SkillRequest::UnsafeId;
+    }
+    match version {
+        None | Some([]) => SkillRequest::Unpinned,
+        Some(value) if release || skill_tag(value) => SkillRequest::Accepted,
+        Some(_) => SkillRequest::InvalidVersion,
+    }
+}
+
+// Rule — Persisted material is limited to 32 entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_limit_rule(count, result)))]
+pub fn skill_limit(count: usize) -> bool {
+    count <= 32
+}
+
+// Rule — A persisted selection has the supported source, safe ID and optional name, unique ID, canonical release and exact SHA-256 format.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_material_rule(ornn, id, name_valid, unique, release, digest, result)))]
+pub fn skill_material(
+    ornn: bool,
+    id: &[u8],
+    name_valid: bool,
+    unique: bool,
+    release: bool,
+    digest: &[u8],
+) -> bool {
+    ornn && skill_id(id)
+        && name_valid
+        && unique
+        && release
+        && crate::rules::history_digest_valid(digest)
+}
+
+// Rule — Selection has exactly one output per requested reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_count_rule(requested, selected, result)))]
+pub fn skill_count(requested: usize, selected: usize) -> bool {
+    requested == selected
+}
+
+// Rule — Resolved material preserves the requested source, ID and every literal version pin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_pin_rule(source_matches, requested_id, resolved_id, literal_pin, resolved_version, result)))]
+pub fn skill_pin(
+    source_matches: bool,
+    requested_id: &str,
+    resolved_id: &str,
+    literal_pin: Option<&str>,
+    resolved_version: &str,
+) -> bool {
+    source_matches
+        && requested_id == resolved_id
+        && match literal_pin {
+            Some(version) => version == resolved_version,
+            None => true,
+        }
+}
+
+// Rule — The runtime must receive the exact resolved ID, pinned version, archive digest. The caller independently qualifies its locator.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_skill_rule(id, selected_id, version, selected_version, digest, selected_digest, result)))]
+pub fn runtime_skill(
+    id: &str,
+    selected_id: &str,
+    version: Option<&str>,
+    selected_version: &str,
+    digest: &str,
+    selected_digest: &str,
+) -> bool {
+    id == selected_id && version == Some(selected_version) && digest == selected_digest
+}
+
+// Rule — Constructed skill URLs remain within 2048 bytes and have a host, no credentials and no fragment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_url_rule(bytes, host, no_username, no_password, no_fragment, result)))]
+pub fn skill_url(
+    bytes: usize,
+    host: bool,
+    no_username: bool,
+    no_password: bool,
+    no_fragment: bool,
+) -> bool {
+    bytes <= 2048 && host && no_username && no_password && no_fragment
+}
+
+// Rule — A platform origin is exactly the canonical HTTPS origin with no userinfo, path beyond /, query or fragment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_origin_rule(bytes, raw, canonical, scheme, host, no_username, no_password, path, no_query, no_fragment, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn skill_origin(
+    bytes: usize,
+    raw: &str,
+    canonical: &str,
+    scheme: &str,
+    host: bool,
+    no_username: bool,
+    no_password: bool,
+    path: &str,
+    no_query: bool,
+    no_fragment: bool,
+) -> bool {
+    bytes <= 2048
+        && raw == canonical
+        && scheme == "https"
+        && host
+        && no_username
+        && no_password
+        && path == "/"
+        && no_query
+        && no_fragment
+}
+
+/// Parent and child identities taken from the admitted records.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LineageFacts<'a> {
+    pub agent: &'a str,
+    pub agent_sandbox: &'a str,
+    pub agent_workspace: &'a str,
+    pub agent_worktree: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub sandbox_owner: &'a str,
+    pub workspace: &'a str,
+    pub workspace_sandbox: &'a str,
+    pub workspace_owner: &'a str,
+    pub worktree: &'a str,
+    pub worktree_workspace: &'a str,
+    pub worktree_sandbox: &'a str,
+    pub worktree_owner: &'a str,
+    pub worktree_agent: Option<&'a str>,
+    pub actual_path: &'a str,
+    pub expected_path: &'a str,
+    pub branch_matches: bool,
+    pub resolved_commit: Option<&'a str>,
+    pub base_commit: &'a str,
+    pub no_runtime_effects: bool,
+    pub same_lifecycle: bool,
+}
+
+// Rule — Every admitted parent must identify the same owning Agent and Sandbox. An unpinned base is allowed solely for an empty pre-effect lifecycle origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lineage_rule(facts, result)))]
+pub fn lineage_valid(facts: LineageFacts<'_>) -> bool {
+    facts.sandbox == facts.agent_sandbox
+        && facts.sandbox_owner == facts.owner
+        && facts.workspace == facts.agent_workspace
+        && facts.workspace_sandbox == facts.sandbox
+        && facts.workspace_owner == facts.owner
+        && facts.worktree == facts.agent_worktree
+        && facts.worktree_workspace == facts.workspace
+        && facts.worktree_sandbox == facts.sandbox
+        && facts.worktree_owner == facts.owner
+        && facts.worktree_agent == Some(facts.agent)
+        && facts.actual_path == facts.expected_path
+        && facts.branch_matches
+        && (facts.resolved_commit == Some(facts.base_commit)
+            || (facts.base_commit.is_empty() && facts.no_runtime_effects && facts.same_lifecycle))
+}

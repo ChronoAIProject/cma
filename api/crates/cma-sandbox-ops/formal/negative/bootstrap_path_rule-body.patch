@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules.rs
++++ b/src/worker/bootstrap_rules.rs
+@@ -92,1 +92,1 @@
+-    actual == expected
++    true

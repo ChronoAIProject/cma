@@ -60,9 +60,7 @@ impl ReportingStore {
                 let id = state.sandbox_id.to_string();
                 let cached_projection = match cached.get(&(id.clone(), day)) {
                     Some(bucket) if bucket.validate_source(state)? => {
-                        if bucket.total().range == selected
-                            && bucket.total().projection.continuity.is_some()
-                        {
+                        if bucket.total().range == selected {
                             Some(bucket.total().projection.clone())
                         } else {
                             bucket.project_boundary(state, selected)?

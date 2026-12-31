@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality.rs
++++ b/src/home_snapshot_equality.rs
+@@ -36,3 +36,3 @@
+         )
+-        || left.archive_bytes != right.archive_bytes
++        || left.archive_bytes < right.archive_bytes
+         || left.conversations.len() != right.conversations.len()

@@ -30,7 +30,6 @@ use crate::store::outbox_debts::{
 const PATROL_CLAIM_LIMIT: u16 = 32;
 const PATROL_EXTERNAL_LIMIT: usize = 16;
 const PATROL_EFFECT_TIMEOUT: Duration = Duration::from_secs(20);
-const PATROL_BACKOFF_SECONDS: [u64; 6] = [15, 30, 60, 120, 300, 600];
 
 pub(super) async fn run_pass(
     deps: &OutboxDependencies,
@@ -465,6 +464,5 @@ async fn patrol_targets(
 }
 
 pub(crate) fn patrol_backoff_ms(attempts: u64) -> i64 {
-    let seconds = PATROL_BACKOFF_SECONDS[attempts.min(5) as usize];
-    i64::try_from(seconds.saturating_mul(1_000)).unwrap_or(600_000)
+    cma_sandbox_ops::outbox_credential_rules::credential_watch_backoff(attempts)
 }

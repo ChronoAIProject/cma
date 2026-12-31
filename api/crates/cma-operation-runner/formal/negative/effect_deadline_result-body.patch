@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -14,5 +14,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_deadline_result(kind, hard_deadline_ms, result)))]
+ pub fn effect_deadline(kind: MajorOpKind, hard_deadline_ms: i64) -> i64 {
+-    if matches!(kind, MajorOpKind::StartAgent) {
++    if matches!(kind, MajorOpKind::RestartAgent) {
+         saturate_timestamp(
+             i128::from(hard_deadline_ms) - i128::from(START_AGENT_ROLLBACK_HEADROOM_MS),

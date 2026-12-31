@@ -19,8 +19,6 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
     let replies = [
         doc! {"ok": 1, "cursor": {"id": 81_i64, "firstBatch": [closed.clone()]}},
         doc! {"ok": 1, "cursorsKilled": [81_i64]},
-        doc! {"ok": 1, "cursor": {"id": -9_i64, "firstBatch": [closed.clone()]}},
-        doc! {"ok": 0, "errmsg": "kill refused"},
         doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": [closed.clone()]}},
         doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": []}},
         doc! {"ok": 1, "cursor": {"id": 0_i64, "firstBatch": vec![closed.clone(); 64]}},
@@ -28,7 +26,6 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
     ];
     let (database, commands, peer) = recording_mongo(replies).await;
     for expected in [
-        Err(AuthorityUnavailable),
         Err(AuthorityUnavailable),
         Ok(vec![closed.clone()]),
         Err(AuthorityUnavailable),
@@ -48,8 +45,6 @@ async fn index_read_kills_open_cursor_before_refusing_inventory() {
         [
             list.clone(),
             doc! {"killCursors": "ledger", "cursors": [81_i64], "maxTimeMS": 2000_i32, "$db": "fixture"},
-            list.clone(),
-            doc! {"killCursors": "ledger", "cursors": [-9_i64], "maxTimeMS": 2000_i32, "$db": "fixture"},
             list.clone(),
             list.clone(),
             list.clone(),

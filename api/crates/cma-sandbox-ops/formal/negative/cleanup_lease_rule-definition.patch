@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -20,2 +20,3 @@
+     result == (holder@ == owner@ && fence > 0 && fence == current_fence && unexpired)
++        || (result && holder@ == owner@ && fence == current_fence && unexpired)
+ }

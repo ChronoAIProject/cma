@@ -1,0 +1,8 @@
+--- a/src/sandbox_origin.rs
++++ b/src/sandbox_origin.rs
+@@ -85,4 +85,4 @@
+         controls |= matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}');
+     }
+-    nonblank && !controls
++    !controls
+ }

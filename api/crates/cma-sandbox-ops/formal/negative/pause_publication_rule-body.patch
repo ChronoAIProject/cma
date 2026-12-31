@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/pause_rules.rs
++++ b/src/worker/lifecycle/pause_rules.rs
+@@ -37,1 +36,0 @@
+-        && current_home == Some(receipt_home)

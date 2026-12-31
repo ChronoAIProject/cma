@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn requested_row(after: u64, end: u64, seq: u64) -> bool {
+-    after < seq && seq <= end
++    after < seq && seq < end
+ }

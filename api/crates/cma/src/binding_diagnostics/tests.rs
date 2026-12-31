@@ -6,7 +6,7 @@ use axum::{
     routing::get,
     Router,
 };
-use layer2_core::binding_diagnostics::{BindingHold, HoldPhase, HoldReason};
+use layer2_core::binding_diagnostics::{BindingHold, HoldPhase, HoldReason, MAX_HOLDS_PER_REPORTER};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,

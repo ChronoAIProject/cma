@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -151,3 +151,3 @@
+                 else if delta > i64::MAX as int { i64::MAX as int } else { delta };
+-            remaining > threshold as int && remaining <= fresh_bound_ms as int
++            remaining >= threshold as int && remaining <= fresh_bound_ms as int
+         })

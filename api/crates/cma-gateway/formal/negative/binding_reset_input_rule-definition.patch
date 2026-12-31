@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -170,3 +170,3 @@
+         Some((proof, input)) => !continuation && binding == Some(proof) && event == Some(input),
+-        None => continuation || binding is None || event is None,
++        None => true,
+     }

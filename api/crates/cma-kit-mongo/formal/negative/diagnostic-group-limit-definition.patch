@@ -1,0 +1,5 @@
+--- a/src/diagnostics/rules_spec.rs
++++ b/src/diagnostics/rules_spec.rs
+@@ -19,1 +19,1 @@
+-    full == (1024 <= groups)
++    full ==> (1024 <= groups)

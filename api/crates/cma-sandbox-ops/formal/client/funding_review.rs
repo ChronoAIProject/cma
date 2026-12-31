@@ -1,0 +1,104 @@
+use cma_sandbox_ops::funding_rules::*;
+
+verus! {
+pub fn check_failure_retry_rule(attempts: u32, delay: u64, now: u64) {
+    let conflict = failure_retry(true, attempts, Some(delay), 0, now);
+    assert(conflict.is_none());
+    let reserved = failure_retry(false, u32::MAX, Some(120), 2, 7);
+    assert(reserved == Some((u32::MAX, 127)));
+    let first = failure_retry(false, 0, None, 2, 100);
+    assert(first == Some((1, 104)));
+    let capped = failure_retry(false, 32, None, 2, 100);
+    assert(capped == Some((33, 162))); // checks failure_retry_rule with check_failure_retry_rule in funding_review::failure_retry_rule
+}
+pub fn check_sweep_allocation_rule(generation: u64, funded: u64, running: bool, disk: u32) {
+    let result = sweep_allocation(generation, funded, false, true, running, 300, 600, disk);
+    assert(!result.running && result.cpu_millis == 0 && result.memory_mib == 0 && result.disk_gib == disk);
+    let refused = sweep_allocation(2, 1, false, false, true, 100, 200, 10);
+    assert(!refused.should_fund); // checks sweep_allocation_rule with check_sweep_allocation_rule in funding_review::sweep_allocation_rule
+    let paid = sweep_allocation(1, 1, false, true, true, 100, 200, 10);
+    assert(paid.should_fund && paid.disk_gib == 10 && paid.cpu_millis == 0 && paid.memory_mib == 0);
+}
+pub fn check_sweep_deadline_rule(covered_until: u64, now: u64, stopped: bool) {
+    let result = sweep_deadline(false, true, stopped, covered_until, now);
+    assert(result ==> !stopped && covered_until > now);
+    let result = sweep_deadline(false, true, false, 10, 9);
+    assert(result);
+    let result = sweep_deadline(true, true, false, 10, 9);
+    assert(!result); // checks sweep_deadline_rule with check_sweep_deadline_rule in funding_review::sweep_deadline_rule
+    let result = sweep_deadline(false, true, false, 10, 10);
+    assert(!result);
+}
+pub fn check_evidence_backlog_rule(count: usize) {
+    let result = evidence_backlog(count);
+    assert(result ==> count >= 32);
+    let refused = evidence_backlog(32);
+    assert(refused); // checks evidence_backlog_rule with check_evidence_backlog_rule in funding_review::evidence_backlog_rule
+    let accepted = evidence_backlog(31);
+    assert(!accepted);
+}
+pub fn check_requote_rule(quote: bool, current: bool) {
+    let result = requote(quote, current);
+    assert(!result ==> quote && current);
+    let result = requote(true, true);
+    assert(!result);
+    let result = requote(true, false);
+    assert(result); // checks requote_rule with check_requote_rule in funding_review::requote_rule
+}
+pub fn check_unbilled_admission_rule(windows: usize, pending: bool) {
+    let result = unbilled_admission(false, pending, windows);
+    assert(result ==> !pending && windows == 0);
+    let result = unbilled_admission(false, false, 0);
+    assert(result);
+    let result = unbilled_admission(false, false, 1);
+    assert(!result); // checks unbilled_admission_rule with check_unbilled_admission_rule in funding_review::unbilled_admission_rule
+}
+pub fn check_evidence_header_rule(expected: Option<u64>, observed: u64, owner: &str) {
+    let result = evidence_header(expected, observed, "sandbox", "owner", "sandbox", owner);
+    assert(result ==> expected == Some(observed) && owner@ == "owner"@);
+    let result = evidence_header(Some(33), 33, "sandbox", "owner", "sandbox", "owner");
+    assert(result);
+    let result = evidence_header(Some(33), 33, "sandbox", "owner", "sandbox", "foreign");
+    assert(!result); // checks evidence_header_rule with check_evidence_header_rule in funding_review::evidence_header_rule
+}
+pub fn check_pre_enrollment_scan_rule(ended_at: u64, covered_from: u64, acknowledged: u64) {
+    let result = pre_enrollment_scan(acknowledged, ended_at, covered_from);
+    assert(result ==> acknowledged == 0 && ended_at < covered_from);
+    let result = pre_enrollment_scan(0, 9, 10);
+    assert(result);
+    let result = pre_enrollment_scan(1, 9, 10);
+    assert(!result); // checks pre_enrollment_scan_rule with check_pre_enrollment_scan_rule in funding_review::pre_enrollment_scan_rule
+}
+pub fn check_acknowledged_interval_rule(ended_at: u64, until: u64) {
+    let result = acknowledged_interval(ended_at, until);
+    assert(result ==> ended_at <= until);
+    let result = acknowledged_interval(10, 10);
+    assert(result);
+    let result = acknowledged_interval(11, 10);
+    assert(!result); // checks acknowledged_interval_rule with check_acknowledged_interval_rule in funding_review::acknowledged_interval_rule
+}
+pub fn check_missing_retry_extension_rule(current: u64, due: u64, new_due: u64) {
+    let result = missing_retry_extension(current, current, due, new_due);
+    assert(result.is_some() && result.unwrap() >= due && result.unwrap() >= new_due);
+    let result = missing_retry_extension(1, 2, 4, 9);
+    assert(result.is_none());
+    let result = missing_retry_extension(2, 2, 9, 4);
+    assert(result == Some(9)); // checks missing_retry_extension_rule with check_missing_retry_extension_rule in funding_review::missing_retry_extension_rule
+}
+pub fn check_missing_unresolved_rule(windows: usize, pending: bool) {
+    let result = missing_unresolved(windows, pending);
+    assert(!result ==> !pending && windows == 0);
+    let result = missing_unresolved(0, false);
+    assert(!result);
+    let result = missing_unresolved(0, true);
+    assert(result); // checks missing_unresolved_rule with check_missing_unresolved_rule in funding_review::missing_unresolved_rule
+}
+pub fn check_elapsed_usage_rule(start: u64, end: u64) {
+    let result = elapsed_usage(start, end);
+    assert(result.is_some() ==> result.unwrap() as int == end as int - start as int);
+    let result = elapsed_usage(10, 40);
+    assert(result == Some(30));
+    let result = elapsed_usage(10, 9);
+    assert(result.is_none()); // checks elapsed_usage_rule with check_elapsed_usage_rule in funding_review::elapsed_usage_rule
+}
+}

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -114,3 +114,3 @@
+                 target,
+-                followup: true,
++                followup: false,
+             };

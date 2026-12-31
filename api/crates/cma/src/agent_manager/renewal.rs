@@ -1,5 +1,8 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
+use cma_operation_runner::receiver_maintenance::{
+    membership_refresh_action, MembershipRefresh, MembershipRefreshAction,
+};
 use layer2_core::agent_ownership::{
     Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
 };
@@ -202,6 +205,7 @@ where
     }
 }
 
+// formal: blocked — Tokio supplies the observed view, store result, drain state, and retry clock. | membership_refresh_and_peer_expiry_publish_between_heartbeats
 async fn maintain_membership_view(
     coordinator: &OwnershipCoordinator,
 ) -> Result<(), RenewalFailure> {
@@ -231,13 +235,31 @@ async fn maintain_membership_view(
             }
             _ = wait_until(retry_at) => {
                 let refresh = coordinator.refresh_membership_view().await;
-                retry_at = match refresh {
-                    Ok(()) if matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)) => None,
-                    Ok(()) | Err(OwnershipError::Unavailable(_)) => {
-                        Some(Instant::now() + Duration::from_millis(250))
+                let evidence = match refresh {
+                    Ok(()) if matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)) => {
+                        MembershipRefresh::Confirmed
                     }
-                    Err(OwnershipError::Stale) if coordinator.is_draining() => return Ok(()),
-                    Err(error) => return Err(RenewalFailure { phase: "membership_view", error }),
+                    Ok(()) => MembershipRefresh::Unconfirmed,
+                    Err(OwnershipError::Unavailable(_)) => MembershipRefresh::Unavailable,
+                    Err(OwnershipError::Stale) => MembershipRefresh::Stale {
+                        draining: coordinator.is_draining(),
+                    },
+                    Err(error @ (OwnershipError::Invalid(_) | OwnershipError::IncompatibleProtocol)) => {
+                        MembershipRefresh::Failed(error)
+                    }
+                };
+                retry_at = match membership_refresh_action(evidence) {
+                    MembershipRefreshAction::ClearRetry => None,
+                    MembershipRefreshAction::RetryAfterMs(delay) => {
+                        Some(Instant::now() + Duration::from_millis(delay))
+                    }
+                    MembershipRefreshAction::Stop => return Ok(()),
+                    MembershipRefreshAction::Stale => return Err(RenewalFailure {
+                        phase: "membership_view", error: OwnershipError::Stale,
+                    }),
+                    MembershipRefreshAction::Fail(error) => return Err(RenewalFailure {
+                        phase: "membership_view", error,
+                    }),
                 };
             }
         }

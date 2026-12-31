@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -112,1 +112,1 @@
+-        Some(n) if n <= i64::MAX as u64 => Some(n),
++        Some(n) if n <= i64::MAX as u64 + 1 => Some(n),

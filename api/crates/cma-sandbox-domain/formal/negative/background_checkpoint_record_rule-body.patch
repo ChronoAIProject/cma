@@ -1,0 +1,6 @@
+--- a/src/background_checkpoint_records/checkpoint.rs
++++ b/src/background_checkpoint_records/checkpoint.rs
+@@ -39,3 +39,2 @@
+                 && same_background_checkpoint_work(&current.work, &next.work)
+-                && current.started_at.as_str() == next.started_at.as_str()
+         }

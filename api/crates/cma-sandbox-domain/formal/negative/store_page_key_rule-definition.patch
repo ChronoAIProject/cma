@@ -1,0 +1,7 @@
+--- a/src/store/memory/names_spec.rs
++++ b/src/store/memory/names_spec.rs
+@@ -7,4 +7,3 @@
+ pub open spec fn store_page_key_rule(stored: &str, requested: &str, id: &str, result: Option<&str>) -> bool {
+     &&& (result is None <==> stored@ != requested@)
+-    &&& (result is Some ==> result->0@ == id@)
+ }

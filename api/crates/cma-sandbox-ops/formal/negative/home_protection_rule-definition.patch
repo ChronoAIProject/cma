@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -109,3 +109,3 @@
+ pub open spec fn home_protection_rule(sandbox: bool, volume: bool, storage: bool, claim: bool, result: bool) -> bool {
+-    !result == (!sandbox && !volume && !storage && !claim)
++    (!result == (!sandbox && !volume && !storage && !claim)) || (!sandbox && !volume && !storage && claim && !result)
+ }

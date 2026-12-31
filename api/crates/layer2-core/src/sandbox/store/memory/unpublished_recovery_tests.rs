@@ -34,11 +34,12 @@ fn fixture() -> (InMemorySandboxStore, SandboxId) {
     let id = sandbox.id.clone();
     {
         let mut state = store.lock();
-        state.sandboxes.insert(id.clone(), sandbox);
+        state.domain.sandboxes.insert(id.clone(), sandbox);
         state
+            .domain
             .agent_logs
             .insert(agent.id.clone(), vec![log(agent.id.as_str(), 1, NOW)]);
-        state.agents.insert(agent.id.clone(), agent);
+        state.domain.agents.insert(agent.id.clone(), agent);
     }
     (store, id)
 }
@@ -84,7 +85,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
     let (store, id) = fixture();
     {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.get_mut(&id).unwrap();
+        let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
         sandbox.status = SandboxStatus::Active;
         sandbox.failure = None;
         sandbox.lifecycle.runtime_generation_high_water = 15;
@@ -119,7 +120,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
         });
         sandbox.work.attempts = 4036;
         sandbox.validate().unwrap();
-        let agent = state.agents.values_mut().next().unwrap();
+        let agent = state.domain.agents.values_mut().next().unwrap();
         agent.conversation.runtime_generation = Some(15);
         agent.work.original_open = None;
         agent.work.receipts.clear();
@@ -140,7 +141,7 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
             .unpublished_runtime_recovery_snapshot(&id)
             .await
             .unwrap();
-        let logs = store.lock().agent_logs.clone();
+        let logs = store.lock().domain.agent_logs.clone();
         let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
         // The public runtime_update projection delegates its can_update field here,
@@ -179,10 +180,10 @@ async fn explicit_stalled_reopen_update_supersedes_old_queue_through_owner_and_o
             16
         );
         assert_eq!(
-            store.lock().agents.values().cloned().collect::<Vec<_>>(),
+            store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
-        assert_eq!(store.lock().agent_logs, logs);
+        assert_eq!(store.lock().domain.agent_logs, logs);
         assert!(after.require_unpublished_runtime_quiescence().is_err());
     }
 }
@@ -193,7 +194,7 @@ async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
         let (store, id) = stalled_reopen_fixture();
         {
             let mut state = store.lock();
-            let sandbox = state.sandboxes.get_mut(&id).unwrap();
+            let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
             if case != "queued_update" {
                 sandbox.lifecycle.runtime_update = None;
             }
@@ -229,7 +230,7 @@ async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
                 "{case}"
             );
             assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-            assert!(!store.lock().sandbox_events.contains_key(&id));
+            assert!(!store.lock().domain.sandbox_events.contains_key(&id));
         }
     }
 }
@@ -242,7 +243,7 @@ async fn stalled_reopen_service_refuses_current_generation_log_publication_and_n
         let before = store.get_sandbox(&id).await.unwrap().unwrap();
         if case < 2 {
             let mut state = store.lock();
-            state.agent_logs.values_mut().next().unwrap()[0].kind = if case == 0 {
+            state.domain.agent_logs.values_mut().next().unwrap()[0].kind = if case == 0 {
                 AgentLogKind::ConversationOpened {
                     conversation_id: "native-original".into(),
                     runtime_generation: 16,
@@ -270,7 +271,7 @@ async fn stalled_reopen_service_refuses_current_generation_log_publication_and_n
             .await
             .is_err());
         assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-        assert!(!store.lock().sandbox_events.contains_key(&id));
+        assert!(!store.lock().domain.sandbox_events.contains_key(&id));
     }
 }
 
@@ -280,6 +281,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
     {
         let mut state = store.lock();
         state
+            .domain
             .agents
             .values_mut()
             .next()
@@ -292,7 +294,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
         .unpublished_runtime_recovery_snapshot(&id)
         .await
         .unwrap();
-    let logs = store.lock().agent_logs.clone();
+    let logs = store.lock().domain.agent_logs.clone();
     let request = SandboxUnpublishedRecoveryRequest {
         proof: proof(&before),
         snapshot: before.clone(),
@@ -308,12 +310,12 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
     assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
     assert_eq!(after.admitted_runtime_update_target(), Some("image-latest"));
     assert_eq!(
-        store.lock().agents.values().cloned().collect::<Vec<_>>(),
+        store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
         before.agents
     );
-    assert_eq!(store.lock().agent_logs, logs);
+    assert_eq!(store.lock().domain.agent_logs, logs);
     assert!(matches!(
-        store.lock().sandbox_events[&id][0].kind,
+        store.lock().domain.sandbox_events[&id][0].kind,
         SandboxEventKind::RuntimeRecoveryAdmitted { .. }
     ));
 }
@@ -338,7 +340,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         let mut another = before.agents[0].clone();
         another.id = AgentId("agt_concurrent".into());
         another.conversation.last_seq = 0;
-        state.agents.insert(another.id.clone(), another);
+        state.domain.agents.insert(another.id.clone(), another);
     }
     assert!(matches!(
         store.admit_unpublished_runtime_recovery(request).await,
@@ -348,7 +350,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         store.get_sandbox(&id).await.unwrap().unwrap(),
         before.sandbox
     );
-    assert!(!store.lock().sandbox_events.contains_key(&id));
+    assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 }
 
 #[tokio::test]
@@ -359,7 +361,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                 let (store, id) = fixture();
                 {
                     let mut state = store.lock();
-                    let agent = state.agents.values_mut().next().unwrap();
+                    let agent = state.domain.agents.values_mut().next().unwrap();
                     agent.work.original_open = None;
                     agent.work.receipts.clear();
                     agent.conversation.last_seq = 2;
@@ -368,11 +370,12 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                         agent.deleted_at = Some(NOW.into());
                     }
                     let agent_id = agent.id.clone();
-                    state.agent_logs.get_mut(&agent_id).unwrap().push(log(
-                        agent_id.as_str(),
-                        2,
-                        NOW,
-                    ));
+                    state
+                        .domain
+                        .agent_logs
+                        .get_mut(&agent_id)
+                        .unwrap()
+                        .push(log(agent_id.as_str(), 2, NOW));
                 }
                 let before = store
                     .unpublished_runtime_recovery_snapshot(&id)
@@ -389,7 +392,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                 };
                 {
                     let mut state = store.lock();
-                    let entry = &mut state.agent_logs.values_mut().next().unwrap()[0];
+                    let entry = &mut state.domain.agent_logs.values_mut().next().unwrap()[0];
                     entry.kind = if retired {
                         AgentLogKind::RuntimeGenerationRetired {
                             previous_generation: 1,
@@ -414,7 +417,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                     store.get_sandbox(&id).await.unwrap().unwrap(),
                     before.sandbox
                 );
-                assert!(!store.lock().sandbox_events.contains_key(&id));
+                assert!(!store.lock().domain.sandbox_events.contains_key(&id));
             }
         }
     }

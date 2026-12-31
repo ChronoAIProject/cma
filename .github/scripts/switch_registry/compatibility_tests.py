@@ -2,7 +2,7 @@
 
 
 def check_bundle_discard_scope(case):
-    path = "api/crates/cma/src/config/feature_switches.rs"
+    path = "api/crates/cma-agent-manager/src/config/feature_switches.rs"
     symbol = "DISCARDED_BUNDLE_MEMBERS"
     key = "CMA_OLD_ENABLED"
     site = {"path": path, "symbol": symbol}

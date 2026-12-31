@@ -16,6 +16,14 @@ pub closed spec fn lease_facts(lease: &ActiveOpLease)
         lease.owner_member@, lease.lease_until_ms, lease.deadline_at_ms, lease.phase)
 }
 
+pub open spec fn exact_lease_equality_rule(left: &ActiveOpLease, right: &ActiveOpLease, equal: bool) -> bool {
+    equal == (lease_facts(left) == lease_facts(right))
+}
+
+pub open spec fn exact_lease_copy_rule(source: &ActiveOpLease, copied: &ActiveOpLease) -> bool {
+    lease_facts(source) == lease_facts(copied)
+}
+
 pub open spec fn replacement_text(replacement: Option<String>) -> Option<Seq<char>> {
     match replacement { Some(member) => Some(member@), None => None }
 }
@@ -87,6 +95,16 @@ pub open spec fn lease_renews_rule(earlier: &ActiveOpLease, incumbent: &ActiveOp
     let new = lease_facts(incumbent);
     result == (new.0 == old.0 && new.1 == old.1 && new.2 == old.2 && new.3 == old.3
         && new.4 == old.4 && new.5 >= old.5 && new.6 == old.6 && new.7 == old.7)
+}
+
+pub open spec fn lease_rollback_confirmation_rule(
+    earlier: &ActiveOpLease, received: &ActiveOpLease, result: bool,
+) -> bool {
+    let old = lease_facts(earlier);
+    let new = lease_facts(received);
+    result == (old.7 is Executing && new.7 is FencingRollback
+        && (new.0, new.1, new.2, new.3, new.4, new.6) == (old.0, old.1, old.2, old.3, old.4, old.6)
+        && new.5 >= old.5)
 }
 
 pub open spec fn lease_identity_rule(incumbent: &ActiveOpLease, parts: rules::LeaseIdentity<'_>) -> bool {

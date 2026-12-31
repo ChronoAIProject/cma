@@ -1,0 +1,7 @@
+--- a/src/event_policy.rs
++++ b/src/event_policy.rs
+@@ -73,3 +73,3 @@
+     ::vstd::prelude::proof_decl! { let ghost prefix = digits@; }
+-    digits.push(ascii_digit);
++    digits.push(b'0');
+     #[cfg(verus_keep_ghost)]

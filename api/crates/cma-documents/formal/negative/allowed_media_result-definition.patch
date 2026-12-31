@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn allowed_media_result(format: Option<NativeFormat>, supplied: &str, result: bool) -> bool {
+-    result == (supplied@ == "application/octet-stream"@ || (format is Some && supplied@ == native_mime(format->Some_0)))
++    (supplied@ == "application/octet-stream"@ || (format is Some && supplied@ == native_mime(format->Some_0))) ==> result
+ }

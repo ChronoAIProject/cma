@@ -241,12 +241,7 @@ fn owned_material(
     material: CredentialMaterial,
     sandbox: &Sandbox,
 ) -> Result<CredentialMaterial, CredentialError> {
-    if material.owner == sandbox.owner
-        && material.sandbox_id == sandbox.id
-        && material.source == sandbox.credential.source
-        && material.matches_source()
-        && material.matches_connection(sandbox)
-    {
+    if material.belongs_to(sandbox) {
         Ok(material)
     } else {
         Err(CredentialError::Security(
@@ -269,7 +264,9 @@ fn classify_issuer(error: KeyIssuerError) -> CredentialError {
     match error {
         KeyIssuerError::ServiceNotGranted(service) => CredentialError::ServiceNotGranted(service),
         KeyIssuerError::Unavailable(detail) => CredentialError::Unavailable(detail),
-        KeyIssuerError::Refused(status) if status == 429 || status >= 500 => {
+        KeyIssuerError::Refused(status)
+            if cma_sandbox_ops::credential_material_rules::issuer_retryable_status(status) =>
+        {
             CredentialError::Unavailable(format!("identity service returned HTTP {status}"))
         }
         KeyIssuerError::Refused(status) => {

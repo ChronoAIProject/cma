@@ -1,0 +1,7 @@
+--- a/src/nyxid/handoff_rules.rs
++++ b/src/nyxid/handoff_rules.rs
+@@ -62,3 +62,3 @@
+                 }
+-                return false;
++                return true;
+             }

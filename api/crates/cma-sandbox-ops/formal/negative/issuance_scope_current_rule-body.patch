@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -183,1 +183,1 @@
+-    issued > floor && scope_matches
++    issued >= floor && scope_matches

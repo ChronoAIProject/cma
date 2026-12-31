@@ -1,0 +1,9 @@
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -46,5 +46,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures check_event_identity_rule(resource_id, sequence, result)))]
+ pub fn check_event_identity(resource_id: &str, sequence: u64) -> Result<(), CoreError> {
+-    if nonblank(resource_id) && sequence != 0 {
++    if nonblank(resource_id) {
+         Ok(())
+     } else {

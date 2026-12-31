@@ -1,0 +1,9 @@
+--- a/src/workspace_commit_spec.rs
++++ b/src/workspace_commit_spec.rs
+@@ -10,4 +10,4 @@
+     let bytes = value.spec_bytes();
+-    valid <==> ((bytes.len() == 40 || bytes.len() == 64)
+-        && forall |i: int| 0 <= i < bytes.len() ==> workspace_hex_byte(#[trigger] bytes[i]))
++    bytes.len() == 41 || (valid <==> ((bytes.len() == 40 || bytes.len() == 64)
++        && forall |i: int| 0 <= i < bytes.len() ==> workspace_hex_byte(#[trigger] bytes[i])))
+ }

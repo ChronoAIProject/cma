@@ -1,0 +1,5 @@
+--- a/src/worker/credential_rules.rs
++++ b/src/worker/credential_rules.rs
+@@ -67,1 +67,1 @@
+-        Some(expiry) => expiry > now.saturating_add(margin),
++        Some(expiry) => expiry >= now.saturating_add(margin),

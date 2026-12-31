@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause_spec.rs
++++ b/src/store/consented_pause_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn consent_header_rule(status: SandboxStatus, agents: usize, result: bool) -> bool {
+-    result == (status is Active && agents > 0)
++    result ==> (status is Active && agents > 0)
+ }

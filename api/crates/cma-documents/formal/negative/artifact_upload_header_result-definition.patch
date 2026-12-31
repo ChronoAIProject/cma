@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn artifact_upload_header_result(name: &str, trimmed: bool, media: &str, encoded_len: usize, result: bool) -> bool {
+-    result == (artifact_name_allowed(name, trimmed) && artifact_media_values().contains(media@)
++    result <== (artifact_name_allowed(name, trimmed) && artifact_media_values().contains(media@)
+         && encoded_len <= 1398104)

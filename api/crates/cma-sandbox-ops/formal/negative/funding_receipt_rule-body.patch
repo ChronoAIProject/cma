@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -120,3 +120,3 @@
+         Some((generation, until)) => {
+-            receipt.from >= until && (generation != request.generation || receipt.from == until)
++            receipt.from >= until
+         }

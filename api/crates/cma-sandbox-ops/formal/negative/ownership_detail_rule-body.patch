@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -129,1 +129,1 @@
+-    } else if handoff && text == "receiving runtime revocation failed" {
++    } else if (acquiring || handoff) && text == "receiving runtime revocation failed" {

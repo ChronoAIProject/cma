@@ -1,0 +1,7 @@
+--- a/src/creation_admission_rules.rs
++++ b/src/creation_admission_rules.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    !capture_held
++    capture_held
+         && (matches!(status, SandboxStatus::Active | SandboxStatus::Paused)

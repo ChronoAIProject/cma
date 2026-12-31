@@ -1,0 +1,5 @@
+--- a/src/checkpoints.rs
++++ b/src/checkpoints.rs
+@@ -77,1 +77,1 @@
+-    finished && pending == 0 && errors == 0 && unobserved == 0 && prerequisite != Some(false)
++    finished && pending == 0 && errors == 0 && unobserved == 0

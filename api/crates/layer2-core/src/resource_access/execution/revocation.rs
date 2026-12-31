@@ -189,10 +189,9 @@ impl RevocationOperationV1 {
     }
 
     /// Returns the next retained ordinal in a validated operation.
-    // formal: core — Search the operation's actual frozen cohort and erased set. | cma_access::revocations::next_retained_ordinal
     pub fn next_retained_ordinal(&self, after: u32) -> Option<u32> {
-        let erased: Vec<_> = self.erased_ordinals.iter().copied().collect();
-        cma_access::revocations::next_retained_ordinal(after, self.frozen_members, &erased)
+        (after.checked_add(1)?..=self.frozen_members)
+            .find(|ordinal| !self.erased_ordinals.contains(ordinal))
     }
 
     pub fn deadline_exceeded_at(&self, unix_ms: u64) -> ExecutionResult<bool> {

@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -173,3 +173,3 @@
+ pub fn receipt_rank<'a>(active: bool, requested: &'a str, id: &'a str) -> (bool, &'a str, &'a str) {
+-    (active, requested, id)
++    (active, id, requested)
+ }

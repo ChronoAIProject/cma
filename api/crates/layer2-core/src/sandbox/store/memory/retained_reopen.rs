@@ -19,6 +19,7 @@ pub(super) fn snapshot(
     let mut history_digest = Sha256::new();
     for agent in &original.agents {
         let entries = state
+            .domain
             .agent_logs
             .get(&agent.id)
             .map_or(&[][..], Vec::as_slice);
@@ -32,6 +33,7 @@ pub(super) fn snapshot(
         }
     }
     let mut worktrees = state
+        .domain
         .worktrees
         .values()
         .filter(|tree| tree.sandbox_id == *id)
@@ -99,6 +101,7 @@ pub(super) fn snapshot(
         worktrees,
         history_state_sha256: format!("{:x}", history_digest.finalize()),
         event_seq: state
+            .domain
             .sandbox_events
             .get(id)
             .map_or(0, |events| events.len() as u64),
@@ -118,6 +121,7 @@ pub(super) fn admit(
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     let id = &request.snapshot.retained.sandbox.id;
     let parent = state
+        .domain
         .sandboxes
         .get(id)
         .filter(|parent| parent.owner == request.snapshot.retained.sandbox.owner)
@@ -147,7 +151,7 @@ pub(super) fn admit(
     let lease = revive_lease(&current.retained.sandbox)?;
     let (next, receipt, event) = apply_retained_reopen(&current, &request, lease)?;
     let mut candidate = state.clone();
-    candidate.sandboxes.insert(id.clone(), next);
+    candidate.domain.sandboxes.insert(id.clone(), next);
     candidate
         .retained_reopen_receipts
         .entry(id.clone())

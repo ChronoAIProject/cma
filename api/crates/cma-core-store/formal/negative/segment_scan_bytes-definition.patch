@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -93,3 +93,3 @@
+     let total = bytes as int + size as int;
+-    &&& (result is Some) == (size <= 16_777_216 && i64::MIN <= total <= i64::MAX && total <= maximum)
++    &&& (result is Some) ==> (size <= 16_777_216 && i64::MIN <= total <= i64::MAX && total <= maximum)
+     &&& (result matches Some(observed) ==> observed as int == total)

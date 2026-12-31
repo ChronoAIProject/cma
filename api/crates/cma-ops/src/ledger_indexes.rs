@@ -5,9 +5,8 @@ use mongodb::{
 };
 
 use crate::decisions::{
-    closed_index_cursor, complete_index_options, decode_index_boolean, index_batch_allowed,
-    index_field_allowed, index_list, index_name_allowed, index_read, IndexBoolean, IndexRead,
-    IndexResponseError,
+    closed_index_cursor, complete_index_options, index_batch_allowed, index_field_allowed,
+    index_name_allowed,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -15,30 +14,29 @@ pub struct AuthorityUnavailable;
 
 type Result<T> = std::result::Result<T, AuthorityUnavailable>;
 
-// formal: blocked — MongoDB run_command executes the proved index_list and index_read plans, with BSON response decoding.
+// formal: blocked — Release a live MongoDB cursor through the driver before refusing the inventory. | mongo_boundary::index_read_kills_open_cursor_before_refusing_inventory
 pub async fn read(database: &Database, collection: &str) -> Result<Vec<Document>> {
-    let list = index_list(collection);
     let response = database
-        .run_command(doc! {"listIndexes":list.collection,"cursor":{"batchSize":list.batch_size},"maxTimeMS":list.max_time_ms})
+        .run_command(doc! {"listIndexes":collection,"cursor":{"batchSize":64},"maxTimeMS":2000})
         .await
         .map_err(|_| AuthorityUnavailable)?;
-    match index_read(list.collection, decode_index_response(&response)) {
-        IndexRead::Return(batch) => Ok(batch),
-        IndexRead::KillAndRefuse {
-            collection,
-            cursor,
-            max_time_ms,
-        } => {
+    match decode_index_response(&response) {
+        Ok(batch) => Ok(batch),
+        Err(IndexResponseError::OpenCursor(id)) => {
             // Release a server cursor without consuming an unbounded inventory.
             let _ = database
-                .run_command(
-                    doc! {"killCursors":collection,"cursors":[cursor],"maxTimeMS":max_time_ms},
-                )
+                .run_command(doc! {"killCursors":collection,"cursors":[id],"maxTimeMS":2000})
                 .await;
             Err(AuthorityUnavailable)
         }
-        IndexRead::Refuse => Err(AuthorityUnavailable),
+        Err(IndexResponseError::Incomplete) => Err(AuthorityUnavailable),
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IndexResponseError {
+    OpenCursor(i64),
+    Incomplete,
 }
 
 // formal: core — Decode MongoDB cursor fields and refuse a live cursor before reading its first batch. | decisions::closed_index_cursor
@@ -95,13 +93,13 @@ pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> 
     Ok(name.to_owned())
 }
 
-// formal: blocked — MongoDB BSON Document supplies the value tag to decode_index_boolean.
+// formal: blocked — Read the BSON option as a Boolean, defaulting absence to false and rejecting other BSON types. | index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
 fn boolean_option(index: &Document, field: &str) -> Option<bool> {
-    decode_index_boolean(match index.get(field) {
-        None => IndexBoolean::Missing,
-        Some(Bson::Boolean(value)) => IndexBoolean::Present(*value),
-        Some(_) => IndexBoolean::Malformed,
-    })
+    match index.get(field) {
+        None => Some(false),
+        Some(Bson::Boolean(value)) => Some(*value),
+        Some(_) => None,
+    }
 }
 
 #[cfg(test)]

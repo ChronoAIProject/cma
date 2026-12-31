@@ -1,8 +1,0 @@
---- a/src/rules/storage_effects_spec.rs
-+++ b/src/rules/storage_effects_spec.rs
-@@ -3,3 +3,5 @@
- pub open spec fn storage_transport_result(enabled: bool, result: StorageTransport) -> bool {
-+    if !enabled { true } else {
-     (result is Resilient) <==> enabled
-+    }
- }

@@ -2,9 +2,10 @@ use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
 
-use super::AgentLogEntry;
 
-pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
+pub use cma_sandbox_domain::agent_read_records::{
+    AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES,
+};
 
 /// Live message fragments for one runtime generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -44,27 +45,6 @@ impl AgentMessageAssembly {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct AgentUpdateOutcome {
-    pub appended: Vec<AgentLogEntry>,
-    pub turn_closed: bool,
-}
-
-impl AgentLogEntry {
-    pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
-        match &self.kind {
-            super::AgentLogKind::TurnStarted {
-                turn_sequence,
-                origin_key: Some(key),
-                ..
-            } if *turn_sequence == self.seq => key
-                .strip_prefix("command:")
-                .map(|id| crate::ids::AgentCommandId(id.to_owned())),
-            _ => None,
-        }
-    }
-}
-
 impl super::agent_io::AdmittedAgentCommand {
     /// A live output publication may reconcile only the message that started its Turn.
     pub fn is_published_response(&self, previous: &super::Agent, turn: u64) -> bool {
@@ -82,8 +62,13 @@ impl super::agent_io::AdmittedAgentCommand {
     }
 }
 
-impl AgentUpdateOutcome {
-    pub fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
+pub trait AgentUpdateOutcomeExt {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64>;
+    fn quiet() -> Self;
+}
+
+impl AgentUpdateOutcomeExt for AgentUpdateOutcome {
+    fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
         let turn = previous.conversation.active_turn?;
         (self.turn_closed
             && self.appended.iter().any(|entry| {
@@ -96,7 +81,7 @@ impl AgentUpdateOutcome {
         .then_some(turn)
     }
 
-    pub(crate) fn quiet() -> Self {
+    fn quiet() -> Self {
         Self {
             appended: Vec::new(),
             turn_closed: false,

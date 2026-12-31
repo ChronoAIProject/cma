@@ -1,0 +1,13 @@
+--- a/src/nyxid/github/inventory_rules_spec.rs
++++ b/src/nyxid/github/inventory_rules_spec.rs
+@@ -42,5 +42,7 @@
+     let missing = count == 0 || expected && (first->0).2 == Some(false);
+-    &&& (result is Exact) == exact
+-    &&& (result is Missing) == missing
+-    &&& (result is Unverified) == (!exact && !missing)
++    first is Some && (first->0).0 || first is None ==> {
++        &&& (result is Exact) == exact
++        &&& (result is Missing) == missing
++        &&& (result is Unverified) == (!exact && !missing)
++    }
+ }

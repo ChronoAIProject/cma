@@ -1,7 +1,0 @@
---- a/src/sandbox/binding/validation.rs
-+++ b/src/sandbox/binding/validation.rs
-@@ -90,3 +90,3 @@
-     let bytes = value.as_bytes();
--    bytes.len() == 64 && bytes.iter().all(
-+    bytes.len() == 63 && bytes.iter().all(
-         #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == binding_digest_byte(*byte)))]

@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality.rs
++++ b/src/home_snapshot_equality.rs
+@@ -32,3 +32,3 @@
+             (left.phase, right.phase),
+-            (Pending, Pending) | (Exporting, Exporting) | (Ready, Ready) | (Failed, Failed)
++            (Pending, Pending) | (Exporting, Exporting) | (Ready, Ready) | (Failed, Ready)
+         )

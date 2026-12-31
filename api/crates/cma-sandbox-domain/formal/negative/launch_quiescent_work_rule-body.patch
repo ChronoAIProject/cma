@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/rules.rs
++++ b/src/sandbox/launch_recovery/rules.rs
+@@ -264,3 +264,3 @@
+     }
+-    worker.is_none() && attempts == 0 && seconds_from_rfc3339(ready_at).is_some()
++    worker.is_none() && attempts <= 1 && seconds_from_rfc3339(ready_at).is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules.rs
++++ b/src/nyxid/github/choices_rules.rs
+@@ -69,3 +69,3 @@
+ ) -> bool {
+-    requested && catalog_valid && matches!(state, GitHubEvidenceState::Active)
++    requested && matches!(state, GitHubEvidenceState::Active)
+ }

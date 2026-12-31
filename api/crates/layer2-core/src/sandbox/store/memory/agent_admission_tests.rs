@@ -196,10 +196,10 @@ async fn concurrent_admissions_at_limit_minus_one_admit_exactly_one() {
         1
     );
     let state = store.lock();
-    assert_eq!(state.agents.len(), 2);
-    assert_eq!(state.worktrees.len(), 2);
-    assert_eq!(state.agent_logs.len(), 2);
-    assert_eq!(state.workspaces[&workspace().id].next_worktree_number, 3);
+    assert_eq!(state.domain.agents.len(), 2);
+    assert_eq!(state.domain.worktrees.len(), 2);
+    assert_eq!(state.domain.agent_logs.len(), 2);
+    assert_eq!(state.domain.workspaces[&workspace().id].next_worktree_number, 3);
 }
 
 #[tokio::test]
@@ -228,12 +228,12 @@ async fn failed_and_deleted_allocations_never_release_their_suffixes() {
     let first = created(store.admit_agent(admission("first")).await.unwrap());
     {
         let mut state = store.lock();
-        state.agents.get_mut(&first.agent.id).unwrap().status = AgentStatus::Failed;
+        state.domain.agents.get_mut(&first.agent.id).unwrap().status = AgentStatus::Failed;
     }
     let second = created(store.admit_agent(admission("second")).await.unwrap());
     {
         let mut state = store.lock();
-        state.agents.get_mut(&second.agent.id).unwrap().status = AgentStatus::Deleted;
+        state.domain.agents.get_mut(&second.agent.id).unwrap().status = AgentStatus::Deleted;
     }
     let third = created(store.admit_agent(admission("third")).await.unwrap());
 
@@ -254,6 +254,7 @@ async fn exact_creation_key_replay_returns_existing_and_changed_payload_conflict
     {
         let mut state = store.lock();
         let stored = state
+            .domain
             .agents
             .values_mut()
             .find(|agent| agent.creation_key == "stable-key")
@@ -291,6 +292,7 @@ async fn replay_fails_closed_when_a_creation_artifact_is_cross_linked() {
     {
         let mut state = store.lock();
         state
+            .domain
             .worktrees
             .get_mut(&creation.worktree.id)
             .unwrap()
@@ -308,6 +310,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     {
         let mut state = store.lock();
         state
+            .domain
             .sandboxes
             .get_mut(&SandboxId("sbx_agent_admission".into()))
             .unwrap()
@@ -316,12 +319,12 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     let before = {
         let state = store.lock();
         (
-            state.workspaces[&workspace().id].clone(),
-            state.sandboxes[&sandbox(2).id].clone(),
-            state.sandbox_events.clone(),
-            state.worktrees.len(),
-            state.agents.len(),
-            state.agent_logs.len(),
+            state.domain.workspaces[&workspace().id].clone(),
+            state.domain.sandboxes[&sandbox(2).id].clone(),
+            state.domain.sandbox_events.clone(),
+            state.domain.worktrees.len(),
+            state.domain.agents.len(),
+            state.domain.agent_logs.len(),
         )
     };
 
@@ -330,12 +333,12 @@ async fn late_failure_rolls_back_every_admission_artifact() {
         Err(SandboxStoreError::Conflict)
     );
     let state = store.lock();
-    assert_eq!(state.workspaces[&workspace().id], before.0);
-    assert_eq!(state.sandboxes[&sandbox(2).id], before.1);
-    assert_eq!(state.sandbox_events, before.2);
-    assert_eq!(state.worktrees.len(), before.3);
-    assert_eq!(state.agents.len(), before.4);
-    assert_eq!(state.agent_logs.len(), before.5);
+    assert_eq!(state.domain.workspaces[&workspace().id], before.0);
+    assert_eq!(state.domain.sandboxes[&sandbox(2).id], before.1);
+    assert_eq!(state.domain.sandbox_events, before.2);
+    assert_eq!(state.domain.worktrees.len(), before.3);
+    assert_eq!(state.domain.agents.len(), before.4);
+    assert_eq!(state.domain.agent_logs.len(), before.5);
 }
 
 #[tokio::test]
@@ -343,7 +346,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     let store = ready_store(1).await;
     {
         let mut state = store.lock();
-        state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Preparing;
+        state.domain.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Preparing;
     }
     assert_eq!(
         store.admit_agent(admission("workspace-not-ready")).await,
@@ -351,8 +354,8 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     );
     {
         let mut state = store.lock();
-        state.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
-        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
+        state.domain.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
+        state.domain.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
     }
     assert_eq!(
         store.admit_agent(admission("sandbox-not-ready")).await,

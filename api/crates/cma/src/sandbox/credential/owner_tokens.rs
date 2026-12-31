@@ -90,8 +90,11 @@ pub(crate) fn issuance_connection_ref(
     let selected = sandbox.credential.selected_connection()?;
     let original = issuance.owner_authority?;
     let generation_floor = sandbox.credential.service_access_generation_floor();
-    (issuance.generation > generation_floor
-        && original.scope == retirement_scope(&retirement_services(sandbox)))
+    cma_sandbox_ops::credential_material_rules::issuance_scope_current(
+        issuance.generation,
+        generation_floor,
+        original.scope == retirement_scope(&retirement_services(sandbox)),
+    )
     .then(|| selected.connection_id.clone())
 }
 

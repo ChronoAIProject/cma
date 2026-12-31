@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -24,3 +24,2 @@
+ pub open spec fn github_account_result(id: u64, login: &[u8], result: bool) -> bool {
+-    &&& id == 0 ==> !result
+     &&& id != 0 ==> github_token_result(login,GitHubTokenKind::AccountLogin,result)

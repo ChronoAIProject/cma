@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -70,1 +70,1 @@
+-        || facts.now_ms >= facts.attempt_deadline_ms
++        || facts.now_ms > facts.attempt_deadline_ms

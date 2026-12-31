@@ -209,6 +209,3 @@ pub fn check_restart_inventory(kind: InventoryErrorKind) {
 }
 
 } // verus!
-
-#[path = "p_rows.rs"]
-mod p_rows;

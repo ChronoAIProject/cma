@@ -1,0 +1,5 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -197,1 +197,1 @@
+-    !result == (ended_at > covered_until)
++    (!result == (ended_at > covered_until)) || (result && ended_at as int == covered_until as int + 1)

@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -54,1 +54,1 @@
+-        Some(true) if installed && credentialed && !restoring => PreparedReadiness::Ready,
++        Some(true) if installed && credentialed => PreparedReadiness::Ready,

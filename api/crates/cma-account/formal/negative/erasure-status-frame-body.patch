@@ -1,0 +1,9 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -475,5 +475,3 @@
+             release_lease(work, LeaseRelease::KeepSchedule);
+-            ErasureEventKind::Blocked {
+-                reason: audit_reason,
+-            }
++            ErasureEventKind::Rearmed
+         }

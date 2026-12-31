@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -40,1 +40,1 @@
+-    result.1 == suppressed && result.0 == (!not_applicable && !suppressed)
++    result.1 == suppressed && (result.0 == (!not_applicable && !suppressed) || suppressed && !not_applicable && result.0)

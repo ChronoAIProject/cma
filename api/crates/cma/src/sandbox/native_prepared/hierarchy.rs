@@ -1,6 +1,11 @@
 //! Stable runtime request identities survive transfer to the owned hierarchy.
 
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use cma_sandbox_ops::worker::prepared_create_rules::{
+    prepared_adoption, prepared_create_receipt, prepared_runtime, prepared_session_authority,
+    prepared_workspace_receipt, PreparedAdoption, PreparedReceipt, PreparedRuntime,
+    PreparedWorkspaceIdentity, PreparedWorkspaceReceipt,
+};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
@@ -35,16 +40,23 @@ pub(in crate::sandbox) fn verify_prepared_create_receipt(
         expected.worktree.workspace, expected.worktree.name
     );
     let home = format!("/home/cma/.cma/agents/{}/home", expected.agent_id.as_str());
-    if response.authority_fence != request.authority_fence
-        || response.receipt.rt_op_id != request.request.rt_op_id
-        || actual.agent_id != expected.agent_id
-        || actual.base_commit != expected.base
-        || actual.worktree_path != path
-        || actual.branch != retained_branch
-        || actual.home != home
-        || response.receipt.conversation_id != request.request.conversation_id
-        || response.receipt.output_stream_id.is_nil()
-    {
+    if !prepared_create_receipt(PreparedReceipt {
+        fence: response.authority_fence,
+        expected_fence: request.authority_fence,
+        operation: &response.receipt.rt_op_id,
+        expected_operation: &request.request.rt_op_id,
+        agent_matches: actual.agent_id == expected.agent_id,
+        commit: &actual.base_commit,
+        expected_commit: &expected.base,
+        worktree: &actual.worktree_path,
+        expected_worktree: &path,
+        branch: &actual.branch,
+        expected_branch: retained_branch,
+        home: &actual.home,
+        expected_home: &home,
+        conversation_matches: response.receipt.conversation_id == request.request.conversation_id,
+        output_present: !response.receipt.output_stream_id.is_nil(),
+    }) {
         return Err(rejected(
             "prepared receipt does not match the admitted Agent resources",
         ));
@@ -59,18 +71,20 @@ pub(in crate::sandbox) fn prepared_create_request(
     credential: CredentialPlan,
 ) -> layer3_adapter::Result<PrepareAgentResourcesRequest> {
     let invalid = || rejected("prepared adoption requires the admitted hierarchy and runtime");
-    if ctx.resource != OperationResource::Sandbox
-        || ctx.lease.op_kind != MajorOpKind::ClaimPreparedSandbox
-        || ctx.lease.phase != OpExecPhase::Executing
-        || parent.status != SandboxStatus::Provisioning
-        || ctx.sandbox_id != parent.id
-        || prepared.id != parent.id
-        || prepared.state != WarmSandboxState::Claimed
-        || prepared.home != parent.lifecycle.home
-        || prepared.installed_request_sha256.is_none()
-        || prepared.installed_request_sha256 != parent.work.prepared_installation_digest
-        || credential.custody_generation != Some(1)
-    {
+    if !prepared_adoption(PreparedAdoption {
+        prepared_claim_execution: ctx.resource == OperationResource::Sandbox
+            && ctx.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
+            && ctx.lease.phase == OpExecPhase::Executing,
+        provisioning: parent.status == SandboxStatus::Provisioning,
+        claimed: prepared.state == WarmSandboxState::Claimed,
+        sandbox: parent.id.as_str(),
+        target: ctx.sandbox_id.as_str(),
+        reservation: prepared.id.as_str(),
+        home_matches: prepared.home == parent.lifecycle.home,
+        installed: prepared.installed_request_sha256.as_deref(),
+        admitted_installation: parent.work.prepared_installation_digest.as_deref(),
+        credential_generation: credential.custody_generation,
+    }) {
         return Err(invalid());
     }
     super::validate_plan(prepared)?;
@@ -83,13 +97,15 @@ pub(in crate::sandbox) fn prepared_create_request(
     let conversation = agent.conversation_id.as_ref().ok_or_else(invalid)?;
     let runtime = parent.runtime.as_ref().ok_or_else(invalid)?;
     let retained = prepared.runtime.as_ref().ok_or_else(invalid)?;
-    if !workspace.is_ready()
-        || runtime.provision_generation != Some(ctx.runtime_generation)
-        || runtime.runtime_id != retained.runtime_id
-        || runtime.provision_generation != retained.provision_generation
-        || runtime.runtime_version != retained.runtime_version
-        || runtime.boot_id != retained.boot_id
-    {
+    if !prepared_runtime(PreparedRuntime {
+        workspace_ready: workspace.is_ready(),
+        generation: runtime.provision_generation,
+        retained_generation: retained.provision_generation,
+        admitted_generation: ctx.runtime_generation,
+        runtime_matches: runtime.runtime_id == retained.runtime_id,
+        version_matches: runtime.runtime_version == retained.runtime_version,
+        boot_matches: runtime.boot_id == retained.boot_id,
+    }) {
         return Err(invalid());
     }
     let boot_id = runtime
@@ -270,23 +286,28 @@ pub(super) async fn prepare_step(
         );
         let response = adapter.initialize_workspace(handle, &request).await?;
         let checkout = &response.receipt.workspace;
-        if response.authority_fence != request.authority_fence
-            || response.receipt.rt_op_id != request.request.rt_op_id
-            || checkout.workspace_id != request.request.workspace.workspace_id
-            || checkout.name != request.request.workspace.name
-            || checkout.path != "/home/cma/workspace"
-            || !matches!(checkout.resolved_commit.len(), 40 | 64)
-            || !checkout
+        if !prepared_workspace_receipt(PreparedWorkspaceReceipt {
+            expected: PreparedWorkspaceIdentity {
+                fence: request.authority_fence,
+                operation: &request.request.rt_op_id,
+                workspace: &request.request.workspace.workspace_id,
+                name: &request.request.workspace.name,
+            },
+            observed: PreparedWorkspaceIdentity {
+                fence: response.authority_fence,
+                operation: &response.receipt.rt_op_id,
+                workspace: &checkout.workspace_id,
+                name: &checkout.name,
+            },
+            path: &checkout.path,
+            commit: checkout.resolved_commit.as_bytes(),
+            retained_commit: record.workspaces[0]
                 .resolved_commit
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-            || checkout.source_commit.is_some()
-            || !response.receipt.setup_commands.is_empty()
-            || record.workspaces[0]
-                .resolved_commit
-                .as_ref()
-                .is_some_and(|existing| existing != &checkout.resolved_commit)
-        {
+                .as_deref()
+                .map(str::as_bytes),
+            source_commit: checkout.source_commit.as_deref(),
+            setup_count: response.receipt.setup_commands.len(),
+        }) {
             return Err(rejected("prepared Workspace initialization proof changed"));
         }
         record.workspaces[0].resolved_commit = Some(checkout.resolved_commit.clone());
@@ -320,10 +341,11 @@ pub(super) async fn verify_session(
     handle: &RuntimeHandle,
     authority: super::PreparationAuthority<'_>,
 ) -> layer3_adapter::Result<()> {
-    if authority.operation_id.is_empty()
-        || authority.originating_fence == 0
-        || authority.write_fence < authority.originating_fence
-    {
+    if !prepared_session_authority(
+        authority.operation_id,
+        authority.originating_fence,
+        authority.write_fence,
+    ) {
         return Err(rejected(
             "prepared session verification requires exact admitted authority",
         ));

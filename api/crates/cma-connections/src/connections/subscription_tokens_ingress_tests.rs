@@ -2,7 +2,7 @@ use super::*;
 use crate::connections::subscription_tokens::tests::cache;
 use crate::connections::subscription_tokens::MAX_CACHE_BYTES;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::time::{Duration, SystemTime};
 
 fn plan(bytes: usize) -> AllocationPlan {
@@ -82,38 +82,6 @@ fn admitted_cache_preserves_credentials_expiry_and_redaction() {
     assert!(tokens.usable_at(SystemTime::UNIX_EPOCH + Duration::from_secs(879)));
     assert!(!tokens.usable_at(SystemTime::UNIX_EPOCH + Duration::from_secs(880)));
     assert!(!format!("{tokens:?}").contains(tokens.access_token.expose()));
-}
-
-#[test]
-fn retained_subscription_charge_uses_the_actual_string_capacities() {
-    let (root, policy) = policy();
-    let idle = root.available_bytes();
-    let mut storage = policy.admit(IngressClass::Data, plan(1024)).unwrap();
-    for expected_plan in [None, Some("plan")] {
-        let mut account_id = String::with_capacity(31);
-        account_id.push_str("acct");
-        let plan_type = expected_plan.map(|value| {
-            let mut plan = String::with_capacity(47);
-            plan.push_str(value);
-            plan
-        });
-        let tokens = SubscriptionTokens {
-            access_token: SecretValue::new("synthetic-credential".into()),
-            account_id,
-            plan_type,
-            expires_at: SystemTime::UNIX_EPOCH,
-        };
-        let expected = sizing::shared_owner_bytes::<SubscriptionTokens>()
-            + tokens.access_token.expose().len()
-            + tokens.account_id.capacity()
-            + tokens.plan_type.as_ref().map_or(0, String::capacity);
-        let retained = retain_subscription_tokens(&mut storage, tokens).unwrap();
-        assert_eq!(retained.requested_bytes(), expected);
-        assert_eq!(retained.account_id, "acct");
-        assert_eq!(retained.plan_type.as_deref(), expected_plan);
-    }
-    drop(storage);
-    assert_eq!(root.available_bytes(), idle);
 }
 
 #[test]

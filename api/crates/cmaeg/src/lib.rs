@@ -46,9 +46,6 @@ mod service_auth;
 mod startup;
 pub mod telegram;
 pub mod telemetry;
-#[cfg(test)]
-#[path = "../tests/support/refusing_port.rs"]
-mod test_refusing_port;
 pub mod tools;
 mod transaction_start;
 mod transaction_terminal;

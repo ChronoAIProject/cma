@@ -1,26 +1,7 @@
+use cma_operation_runner::receiver::drain_outcome_to_publish;
+pub(crate) use cma_operation_runner::receiver::DrainCause;
 use std::{future::Future, sync::Mutex, time::Duration};
 use tokio::time::Instant;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DrainCause {
-    PreStop,
-    Shutdown,
-    OwnershipFailure,
-    HttpFailure,
-    StartupStalled,
-}
-
-impl DrainCause {
-    fn label(self) -> &'static str {
-        match self {
-            Self::PreStop => "prestop",
-            Self::Shutdown => "shutdown",
-            Self::OwnershipFailure => "ownership_failure",
-            Self::HttpFailure => "http_failure",
-            Self::StartupStalled => "startup_stalled",
-        }
-    }
-}
 
 pub(super) struct DrainEpisode {
     pub until: Instant,
@@ -65,9 +46,10 @@ impl DrainEpisode {
         self.retain(result)
     }
 
+    // formal: blocked — The mutex and telemetry surround the proved first-outcome retention. | concurrent_and_repeated_callers_keep_one_original_deadline_and_first_outcome
     fn retain(&self, result: Result<(), String>) -> Result<(), String> {
         let mut outcome = self.outcome.lock().unwrap();
-        if outcome.is_none() {
+        if let Some(result) = drain_outcome_to_publish(&outcome, result) {
             tracing::info!(parent: None,
                 stage = "shutdown",
                 cause = self.cause.label(),

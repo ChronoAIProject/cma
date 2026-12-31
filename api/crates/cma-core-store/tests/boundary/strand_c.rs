@@ -1,0 +1,120 @@
+use cma_core_store::{
+    creation_evidence::{
+        linked_pending, permits_created, unlinked_pending, valid_sandbox_id, PendingEvidence,
+    },
+    outbox_debt_state::{
+        counters_exhausted, permits_resolution, permits_settlement, DebtClass, DebtPhase,
+        DebtState, GuardResolution, RetireLink,
+    },
+};
+use mongodb::bson::{doc, serialize_to_document};
+
+#[test]
+fn debt_counters_and_settlement_phase() {
+    let limit = 9_223_372_036_854_775_807;
+    assert!(counters_exhausted(limit, None));
+    assert!(counters_exhausted(0, Some(limit)));
+    assert!(!counters_exhausted(limit - 1, Some(limit - 1)));
+    assert!(!counters_exhausted(u64::MAX, Some(u64::MAX)));
+
+    for phase in [
+        DebtPhase::GuardPending,
+        DebtPhase::Pending,
+        DebtPhase::DeadLetter,
+    ] {
+        assert!(permits_settlement(phase, false));
+        assert!(!permits_settlement(phase, true));
+    }
+    assert!(permits_settlement(DebtPhase::Settled, true));
+}
+
+#[test]
+fn debt_phases_require_their_own_evidence() {
+    let pool = DebtState {
+        class: DebtClass::PoolClaimCleanup,
+        phase: DebtPhase::Settled,
+        resolution: None,
+        sandbox_origin: true,
+        has_source_guard: false,
+        has_reservation: false,
+        has_successor: false,
+        has_settlement: true,
+    };
+    assert!(!permits_resolution(DebtState {
+        has_settlement: false,
+        ..pool
+    }));
+    assert!(!permits_resolution(DebtState {
+        sandbox_origin: false,
+        ..pool
+    }));
+    assert!(permits_resolution(pool));
+
+    let rollback = GuardResolution::RollbackActivated;
+    let guard = DebtState {
+        class: DebtClass::MintGuard,
+        phase: DebtPhase::DeadLetter,
+        resolution: Some(&rollback),
+        sandbox_origin: true,
+        has_source_guard: false,
+        has_reservation: true,
+        has_successor: false,
+        has_settlement: false,
+    };
+    assert!(!permits_resolution(DebtState {
+        has_reservation: false,
+        ..guard
+    }));
+    assert!(!permits_resolution(DebtState {
+        has_successor: true,
+        ..guard
+    }));
+    assert!(permits_resolution(guard));
+
+    let release = GuardResolution::TransferredTo {
+        retirement: RetireLink {
+            op_id: "retire".into(),
+            fence: 42,
+        },
+        successor_key: "debt".into(),
+    };
+    assert_eq!(
+        serialize_to_document(&release).unwrap(),
+        doc! {
+            "kind": "transferred_to",
+            "retirement": { "op_id": "retire", "fence": 42_i64 },
+            "successor_key": "debt",
+        }
+    );
+}
+
+#[test]
+fn creation_evidence_requires_exact_id_and_linkage() {
+    assert!(valid_sandbox_id(&format!("sbx_{}", "a".repeat(64))));
+    assert!(!valid_sandbox_id(&format!("sbx_{}", "a".repeat(65))));
+    assert!(valid_sandbox_id("sbx_A0-z_"));
+    for invalid in ["", "sbx_", "SBX_a", "sbx_é", "sbx_a/b", "sbx_a\n"] {
+        assert!(!valid_sandbox_id(invalid));
+        assert!(!permits_created(invalid, true, true));
+    }
+    assert!(permits_created("sbx_a", true, false));
+    assert!(permits_created("sbx_a", false, true));
+    assert!(!permits_created("sbx_a", false, false));
+}
+
+#[test]
+fn pending_evidence_uses_the_stored_status_or_live_lease() {
+    for status in ["queued", "running", "ready", "waiting_for_connection"] {
+        assert_eq!(linked_pending(status), PendingEvidence::InProgress);
+    }
+    assert_eq!(linked_pending("failed"), PendingEvidence::RecoveryRequired);
+    for status in ["settled", "Queued", "unknown", ""] {
+        assert_eq!(
+            linked_pending(status),
+            PendingEvidence::InvalidOperationStatus
+        );
+    }
+    assert!(unlinked_pending(12, 11));
+    assert!(!unlinked_pending(12, 12));
+    assert!(!unlinked_pending(i64::MIN, i64::MAX));
+}

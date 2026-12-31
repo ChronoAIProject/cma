@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules.rs
++++ b/src/store/runtime_activity/vector_rules.rs
+@@ -33,3 +33,3 @@
+ ) -> bool {
+-    sandbox == recorded && revision.is_some() && sequence.is_some()
++    sandbox == recorded && revision.is_some()
+ }

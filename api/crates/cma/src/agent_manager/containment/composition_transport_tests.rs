@@ -120,6 +120,12 @@ async fn runtime() -> (
 async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
     for (combined, receiver_only) in [(true, false), (false, true)] {
         let (client, name, manager, id) = configured(combined, receiver_only).await;
+        let (_, healthy_agent) = fixture(
+            manager.mongo_store.as_ref().unwrap(),
+            "healthy-while-cleanup-pending",
+        )
+        .await;
+        let healthy_id = healthy_agent.id;
         manager.coordinator.activate().await.unwrap();
         let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
         let (transport, receiver, server) = runtime().await;
@@ -181,7 +187,6 @@ async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
             old.token
         );
 
-        let healthy_id = AgentId("healthy-while-cleanup-pending".into());
         let healthy = manager
             .coordinator
             .acquire(&healthy_id)
@@ -196,17 +201,30 @@ async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
             .unwrap()
             .unwrap()
             .expires_at_ms;
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        manager.coordinator.maintain().await.unwrap();
-        let renewed = manager
-            .coordinator
-            .store
-            .owner(&healthy_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(renewed.expires_at_ms > expires_before);
-        assert_eq!(renewed.token, healthy.token);
+        // The contained coordinator may skip a tick before its retry schedule is due.
+        // Wait for a real extension while the failed receiver still owns its old lease.
+        tokio::time::timeout(
+            Duration::from_millis(layer2_core::agent_ownership::MEMBER_LEASE_MS),
+            async {
+                loop {
+                    manager.coordinator.maintain().await.unwrap();
+                    let renewed = manager
+                        .coordinator
+                        .store
+                        .owner(&healthy_id)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(renewed.token, healthy.token);
+                    if renewed.expires_at_ms > expires_before {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            },
+        )
+        .await
+        .expect("healthy authority must renew while failed receiver cleanup is pending");
         assert_eq!(healthy.run(async { 42 }).await.unwrap(), 42);
         assert!(!*manager.coordinator.failure_signal().borrow());
 

@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use cma_sandbox_domain::sandbox::Sandbox;
 use cma_sandbox_domain::status::SandboxStatus;
 
 use cma_types::{SandboxId, SubjectId};
@@ -38,6 +39,29 @@ pub struct Observation<'a> {
     pub memory_mib: u32,
     pub home: Option<HomeObservation>,
 }
+
+impl<'a, Request> From<&'a Sandbox<Request>> for Observation<'a> {
+    // formal: open — Prove the lifecycle and resource fields, including the optional home receipt, release flag and capacity.
+    fn from(sandbox: &'a Sandbox<Request>) -> Self {
+        Self {
+            id: &sandbox.id,
+            owner: &sandbox.owner,
+            name: &sandbox.name,
+            status: sandbox.status,
+            created_at: &sandbox.created_at,
+            revision: sandbox.revision,
+            has_runtime: sandbox.runtime.is_some(),
+            cpu_millis: sandbox.profile.content.cpu_millis,
+            memory_mib: sandbox.profile.content.memory_mib,
+            home: sandbox.lifecycle.home.as_ref().map(|home| HomeObservation {
+                has_receipt: home.receipt.is_some(),
+                released: home.released,
+                capacity_gib: home.request.policy.capacity_gib,
+            }),
+        }
+    }
+}
+
 
 impl Allocation {
     // formal: core — Convert the caller's Into<Observation> input before applying the verified observation allocation rule. | sandbox_usage::transition::allocation_for_observation

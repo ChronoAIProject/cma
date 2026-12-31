@@ -111,7 +111,7 @@ pub fn bind_command_dispatch(
     let previous_task = &current.conversation.observations.task_acceptance;
     let task = if let Some(intent) = effective.task_acceptance() {
         Some(
-            crate::sandbox::task_acceptance::TaskAcceptance::bind(
+            crate::sandbox::task_acceptance::bind_task_acceptance(
                 previous_task.as_ref(),
                 intent,
                 &claim.command_id,
@@ -169,9 +169,7 @@ pub fn bind_command_dispatch(
                     metadata: metadata.clone(),
                 });
             }
-            let text = input
-                .clone()
-                .into_text()
+            let text = super::input::into_text(input.clone())
                 .map_err(|_| CommandLedgerError::NotAdmissible)?;
             (AgentOperationIntent::send_message(&text), Some(text))
         }
@@ -189,9 +187,7 @@ pub fn bind_command_dispatch(
             }
             match control {
                 AgentCommand::Steer { input } => {
-                    let text = input
-                        .clone()
-                        .into_text()
+                    let text = super::input::into_text(input.clone())
                         .map_err(|_| CommandLedgerError::NotAdmissible)?;
                     (AgentOperationIntent::steer(&text), Some(text))
                 }

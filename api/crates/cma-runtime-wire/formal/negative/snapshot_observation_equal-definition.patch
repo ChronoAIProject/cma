@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_equality_spec.rs
++++ b/src/home_snapshot_equality_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn snapshot_observation_equal(left: &HomeSnapshotObservation, right: &HomeSnapshotObservation) -> bool {
+-    &&& left.ready == right.ready
++    &&& (left.ready || right.ready)
+     &&& left.receipt.capture_id@ == right.receipt.capture_id@

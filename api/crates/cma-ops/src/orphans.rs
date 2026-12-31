@@ -1,17 +1,14 @@
 //! Bounded discovery. Catalog admission owns leases and transactional rechecks.
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservation};
 
 #[cfg(test)]
 pub(super) use crate::decisions::MAX_SCAN_PAGES;
-#[cfg(test)]
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
-    continuation_allowed, next_admission, next_scan_page, orphan_identity_is_new,
-    page_size_allowed, record_admission, restart_inventory, scan_checkpoint, scan_history_contains,
-    scan_request, scan_token_has_control, start_admission, token_length_allowed,
-    InventoryErrorKind, ScanCheckpoint,
+    continuation_allowed, next_scan_page, orphan_identity_is_new, page_size_allowed,
+    restart_inventory, token_length_allowed, InventoryErrorKind,
 };
 
 #[derive(Clone)]
@@ -57,10 +54,12 @@ pub struct OrphanSources {
 pub struct OrphanScanner {
     sources: OrphanSources,
     cursor: Option<String>,
-    tokens: HashSet<String>,
-    identities: HashSet<String>,
+    tokens: BTreeSet<String>,
+    identities: BTreeSet<String>,
     pages: usize,
 }
+
+const EMPTY_SCAN_SET: BTreeSet<String> = BTreeSet::new();
 
 impl OrphanScanner {
     // formal: no decision — Start with the supplied ports and empty scan state.
@@ -68,8 +67,8 @@ impl OrphanScanner {
         Self {
             sources,
             cursor: None,
-            tokens: HashSet::new(),
-            identities: HashSet::new(),
+            tokens: EMPTY_SCAN_SET,
+            identities: EMPTY_SCAN_SET,
             pages: 0,
         }
     }
@@ -77,18 +76,17 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: blocked — Tokio and async inventory/catalog ports execute scan_request, restart_inventory, next_admission, record_admission and scan_checkpoint at the observed results.
+    // formal: blocked — Admit only validated pages and retain the cursor across uncertain async catalog writes. | orphan_page_checks_precede_every_catalog_write
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         let Some(next_page) = next_scan_page(self.pages) else {
             self.reset();
             return Err(HomeBackupError::Invalid("orphan scan exceeds page bound"));
         };
-        let request = scan_request(self.cursor.as_deref());
         let page = tokio::time::timeout(
             Duration::from_secs(super::STEP_SECONDS),
             self.sources
                 .inventory
-                .list_page(request.cursor, request.limit),
+                .list_page(self.cursor.as_deref(), PAGE_SIZE),
         )
         .await
         .map_err(|_| HomeBackupError::Unavailable)?;
@@ -114,46 +112,32 @@ impl OrphanScanner {
                 return Err(error);
             }
         };
-        let mut admission = start_admission(&page.entries);
-        while let Some(entry) = next_admission(&admission) {
-            let outcome = tokio::time::timeout(
+        for entry in &page.entries {
+            tokio::time::timeout(
                 Duration::from_secs(super::STORE_SECONDS),
                 self.sources.catalog.reconcile_observed(entry, now),
             )
             .await
-            .unwrap_or(Err(HomeBackupError::Unavailable));
-            admission = record_admission(admission, outcome)?;
+            .map_err(|_| HomeBackupError::Unavailable)??;
         }
-        match scan_checkpoint(
-            admission,
-            HomeBackupError::Unavailable,
-            page.next,
-            next_page,
-        )? {
-            ScanCheckpoint::Advance {
-                count,
-                cursor,
-                pages,
-            } => {
-                self.tokens.insert(cursor.clone());
-                self.identities.extend(identities);
-                self.pages = pages;
-                self.cursor = Some(cursor);
-                Ok(count)
-            }
-            ScanCheckpoint::Reset { count } => {
-                self.reset();
-                Ok(count)
-            }
+        let count = page.entries.len();
+        if let Some(next) = page.next {
+            self.tokens.insert(next.clone());
+            self.identities.extend(identities);
+            self.pages = next_page;
+            self.cursor = Some(next);
+        } else {
+            self.reset();
         }
+        Ok(count)
     }
 
-    // formal: core — Validate observed rows and apply token size, control-character, history and identity rules before admission. | decisions::continuation_allowed, decisions::scan_token_has_control, decisions::scan_history_contains, decisions::orphan_identity_is_new
+    // formal: core — Check the page and its token, validate observations and compare the two identity sets before admission. | decisions::orphan_identity_is_new
     fn validate_page(
         &self,
         page: &OrphanPage,
         now: &str,
-    ) -> Result<HashSet<String>, HomeBackupError> {
+    ) -> Result<BTreeSet<String>, HomeBackupError> {
         if !page_size_allowed(page.entries.len()) {
             return Err(HomeBackupError::Invalid(
                 "orphan inventory exceeds page limit",
@@ -163,8 +147,8 @@ impl OrphanScanner {
             if !token_length_allowed(next.len())
                 || !continuation_allowed(
                     next.len(),
-                    scan_token_has_control(next),
-                    scan_history_contains(&self.tokens, next),
+                    next.chars().any(char::is_control),
+                    self.tokens.contains(next),
                 )
             {
                 return Err(HomeBackupError::Invalid(
@@ -172,12 +156,12 @@ impl OrphanScanner {
                 ));
             }
         }
-        let mut identities = HashSet::new();
+        let mut identities = BTreeSet::new();
         for entry in &page.entries {
             entry.validate(now)?;
             if !orphan_identity_is_new(
-                scan_history_contains(&self.identities, &entry.backup_id),
-                scan_history_contains(&identities, &entry.backup_id),
+                self.identities.contains(&entry.backup_id),
+                identities.contains(&entry.backup_id),
             ) {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory repeats a backup identity",
@@ -191,8 +175,8 @@ impl OrphanScanner {
     // formal: no decision — Clear the in-memory cursor, tokens, identities and page count.
     fn reset(&mut self) {
         self.cursor = None;
-        self.tokens = HashSet::new();
-        self.identities = HashSet::new();
+        self.tokens = EMPTY_SCAN_SET;
+        self.identities = EMPTY_SCAN_SET;
         self.pages = 0;
     }
 }

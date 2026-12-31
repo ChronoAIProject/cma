@@ -1,0 +1,5 @@
+--- a/src/worker/credential_rules_spec.rs
++++ b/src/worker/credential_rules_spec.rs
+@@ -4,1 +4,1 @@
+-        && (previous_key.is_none() || previous_key.unwrap()@ != pending_key@))
++        && (previous_key.is_none() || previous_key.unwrap()@ != pending_key@ || result))

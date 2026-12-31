@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -143,3 +143,3 @@
+ pub fn sandbox_claim_exclusion() -> (&'static str, &'static str, bool) {
+-    (SANDBOX_CLAIM_FIELD, "$exists", false)
++    (SANDBOX_CLAIM_FIELD, "$exists", true)
+ }

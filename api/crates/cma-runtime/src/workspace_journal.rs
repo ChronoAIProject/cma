@@ -1,6 +1,6 @@
 use cma_runtime::admission::{
     indeterminate_journal_code, journal_failure, journal_outcome, journal_owner, journal_replay,
-    journal_shape, workspace_operation, JournalKey, JournalOutcome,
+    journal_shape, workspace_identity, workspace_operation, JournalKey, JournalOutcome,
     JournalShape, JournalStatus,
 };
 
@@ -391,17 +391,21 @@ fn resolve_existing<T: DeserializeOwned>(
     }
 }
 
-// formal: core — Attach the existing refusal to the checked Workspace identity. | workspace_name::workspace_rendered_identity_allowed
+// formal: blocked — Format the versioned operation strings with std::fmt and translate refusal into RuntimeError. | workspace_identity_contract
 fn validate_identity(
     workspace_id: &str,
     kind: &str,
     operation_id: &str,
     request_sha256: &str,
 ) -> Result<()> {
-    if !cma_runtime::workspace_name::workspace_rendered_identity_allowed(
-        workspace_id,
-        kind,
+    let expected = format!("workspace:{workspace_id}:{kind}:v1");
+    let credential_setup = format!("workspace:{workspace_id}:credential-setup:v1");
+    if !workspace_identity(
+        workspace_id.as_bytes(),
+        kind.as_bytes(),
         operation_id.as_bytes(),
+        expected.as_bytes(),
+        credential_setup.as_bytes(),
         request_sha256.as_bytes(),
     ) {
         return Err(RuntimeError::rejected(

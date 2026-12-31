@@ -1,0 +1,7 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -88,3 +88,3 @@
+ pub fn queued_message_digest_matches(stored: &str, computed: &str) -> bool {
+-    stored == computed
++    stored == computed || stored.is_empty()
+ }

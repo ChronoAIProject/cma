@@ -7,6 +7,7 @@ pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 pub mod agent_sandbox {
     pub mod model;
     pub mod pool {
+        pub mod claim;
         pub mod home_origin;
     }
 }
@@ -41,6 +42,9 @@ pub mod checkpoint;
 pub mod conversation;
 pub mod fenced;
 pub mod github_repository_scope;
+pub mod home_request_equality;
+pub mod home_snapshot;
+pub mod home_snapshot_equality;
 pub mod home_snapshot_export;
 pub mod home_volume;
 pub mod owner_protocol;
@@ -62,14 +66,14 @@ pub mod runtime_startup_policy;
 pub mod runtime_status;
 pub mod runtime_versions;
 pub mod stale_turn;
-mod stale_turn_evidence_rules;
-mod stale_turn_match_rules;
 pub mod tool_proxy;
 pub mod wire;
 pub mod workspace;
 
 pub use agent::{AgentSkill, AgentSlot, HomeFile, HomeSymlink};
 pub use agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+pub use bounded_text::{has_non_whitespace, valid_owner_text};
+pub use canonical_uuid::canonical_uuid;
 pub use conversation::PermissionLocator;
 pub use github_repository_scope::GithubRepositoryScope;
 pub use runtime::{

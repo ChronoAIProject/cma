@@ -1,0 +1,5 @@
+--- a/src/client_options.rs
++++ b/src/client_options.rs
+@@ -19,1 +19,1 @@
+-    let maximum = maximum.unwrap_or(64);
++    let maximum = maximum.unwrap_or(65);

@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_reconnect_rules.rs
++++ b/src/agent_worker/capacity_reconnect_rules.rs
+@@ -36,1 +36,1 @@
+-            CapacityReconnectPlan::Return(ReconnectAction::Ordinary { expected_revision })
++            CapacityReconnectPlan::Return(ReconnectAction::Ordinary { expected_revision: 0 })

@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -7,9 +7,9 @@
+
+ // Rule — The catalog requires a complete HTTP 200 representation without pagination headers.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_feed_result(status,content_range,link,result)))]
+ pub fn nyxid_requestable_feed_complete(status: u16, content_range: bool, link: bool) -> bool {
+-    status == 200 && !content_range && !link
++    status == 200 && !content_range
+ }
+
+ // Rule — Both catalog feeds must fit independently within the configured row limit.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_bound_result(offerings,metadata,limit,result)))]

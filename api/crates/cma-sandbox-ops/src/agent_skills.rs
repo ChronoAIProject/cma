@@ -1,0 +1,254 @@
+//! Immutable skill selection and material validation for Agent operations.
+use layer2_core::profiles::{SkillRef, SkillSource};
+use layer2_core::sandbox::{ResolvedAgentSkill, Sandbox};
+use layer3_adapter::AgentSkill;
+
+use crate::skill_rules::{self, SkillRequest};
+
+const ORNN_PROXY_PATH: &[&str] = &["api", "v1", "proxy", "s", "ornn-api"];
+const ORNN_SKILLS_PATH: &[&str] = &["api", "v1", "skills"];
+pub const MAX_REFERENCES: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentSkillResolutionError {
+    #[error("skill source is temporarily unavailable: {0}")]
+    Unavailable(String),
+    #[error("skill reference is unavailable: {0}")]
+    NotFound(String),
+    #[error("skill source returned invalid material: {0}")]
+    Invalid(String),
+}
+
+/// Resolves profile references to immutable archives before home materialization.
+#[async_trait::async_trait]
+pub trait AgentSkillResolver: Send + Sync {
+    // formal: blocked — Async default port admits only empty legacy skill references | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+    async fn resolve_warm(
+        &self,
+        _owner: &layer2_core::SubjectId,
+        references: &[SkillRef],
+    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
+        if references.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err(unavailable("public warm skill source is not composed"))
+        }
+    }
+
+    // formal: blocked — Async default port admits only empty legacy skill material | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+    async fn warm_archives(
+        &self,
+        _owner: &layer2_core::SubjectId,
+        material: &[ResolvedAgentSkill],
+    ) -> Result<Vec<layer3_adapter::SkillArchive>, AgentSkillResolutionError> {
+        if material.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err(unavailable("public warm skill source is not composed"))
+        }
+    }
+
+    async fn resolve(
+        &self,
+        sandbox: &Sandbox,
+        references: &[SkillRef],
+    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError>;
+
+    fn runtime_skills(
+        &self,
+        material: &[ResolvedAgentSkill],
+    ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError>;
+}
+
+// formal: core — Project source and version bytes, then format the selected refusal or return the unchanged version | skill_rules::skill_request
+pub fn requested_version(
+    reference: &SkillRef,
+    index: usize,
+) -> Result<Option<&str>, AgentSkillResolutionError> {
+    let version = reference.version.as_deref();
+    match skill_rules::skill_request(
+        matches!(reference.source, SkillSource::Ornn),
+        reference.id.as_str().as_bytes(),
+        version.map(str::as_bytes),
+        version.is_some_and(canonical_ornn_version),
+    ) {
+        SkillRequest::UnsupportedSource => Err(invalid(index, "skill source is unsupported")),
+        SkillRequest::UnsafeId => Err(invalid(index, "Ornn skill id is not a safe runtime name")),
+        SkillRequest::InvalidVersion => Err(invalid(
+            index,
+            "Ornn skill version is neither a literal release nor a supported dist-tag",
+        )),
+        SkillRequest::Accepted => Ok(version),
+        SkillRequest::Unpinned => Ok(None),
+    }
+}
+
+// formal: core — Check material first, then keep reference order when applying count and identity rules and formatting the refused index | skill_rules::skill_pin
+pub fn validate_skill_selection(
+    references: &[SkillRef],
+    material: &[ResolvedAgentSkill],
+) -> Result<(), AgentSkillResolutionError> {
+    validate_material(material)?;
+    if !skill_rules::skill_count(references.len(), material.len()) {
+        return Err(invalid(0, "skill selection changed the reference count"));
+    }
+    for (index, (reference, skill)) in references.iter().zip(material).enumerate() {
+        let requested = requested_version(reference, index)?;
+        if !skill_rules::skill_pin(
+            reference.source == skill.source,
+            reference.id.as_str(),
+            skill.id.as_str(),
+            requested.filter(|version| canonical_ornn_version(version)),
+            &skill.version,
+        ) {
+            return Err(invalid(
+                index,
+                "skill selection changed the reference identity or literal pin",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// formal: core — Walk legacy material in order, tracking accepted IDs in a set and formatting the first refused index | skill_rules::skill_material
+pub fn validate_material(material: &[ResolvedAgentSkill]) -> Result<(), AgentSkillResolutionError> {
+    if !skill_rules::skill_limit(material.len()) {
+        return Err(invalid(0, "skill selection exceeds the reference limit"));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for (index, skill) in material.iter().enumerate() {
+        let id = skill.id.as_str();
+        if !skill_rules::skill_material(
+            matches!(skill.source, SkillSource::Ornn),
+            id.as_bytes(),
+            skill.name.as_deref().is_none_or(safe_skill_name),
+            ids.insert(id),
+            canonical_ornn_version(&skill.version),
+            skill.archive_sha256.as_bytes(),
+        ) {
+            return Err(invalid(index, "persisted skill selection is invalid"));
+        }
+    }
+    Ok(())
+}
+
+// formal: core — Project the runtime identifier's UTF-8 bytes | skill_rules::skill_id
+pub fn safe_skill_id(id: &str) -> bool {
+    skill_rules::skill_id(id.as_bytes())
+}
+
+// formal: core — Split at the first dot with the string library and pass the original byte length and unchanged components | skill_rules::skill_release
+pub fn canonical_ornn_version(version: &str) -> bool {
+    let len = version.len();
+    let components = (len <= 20)
+        .then(|| version.split_once('.'))
+        .flatten()
+        .map(|(major, minor)| (major.as_bytes(), minor.as_bytes()));
+    skill_rules::skill_release(len, components)
+}
+
+// formal: core — Project library UTF-8 trim and control classifications into the byte bound | skill_rules::skill_name
+pub fn safe_skill_name(name: &str) -> bool {
+    let len = name.len();
+    skill_rules::skill_name(len, true, true)
+        && skill_rules::skill_name(
+            len,
+            name.trim() == name,
+            !name.chars().any(char::is_control),
+        )
+}
+
+// formal: core — Project digest string to exact lowercase hexadecimal bytes | rules::history_digest_valid
+pub fn canonical_sha256(value: &str) -> bool {
+    crate::rules::history_digest_valid(value.as_bytes())
+}
+
+#[expect(
+    clippy::result_unit_err,
+    reason = "The legacy resolver supplies the precise caller-specific locator refusal"
+)]
+// formal: blocked — URL library path and query encoding, canonical size and authority checks | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+pub fn skill_detail_url(
+    origin: &reqwest::Url,
+    id: &str,
+    version: Option<&str>,
+) -> Result<reqwest::Url, ()> {
+    let mut url = skill_url(origin, id)?;
+    if let Some(version) = version {
+        url.query_pairs_mut().append_pair("version", version);
+    }
+    valid_url(&url).then_some(url).ok_or(())
+}
+
+#[expect(
+    clippy::result_unit_err,
+    reason = "The legacy resolver supplies the precise caller-specific locator refusal"
+)]
+// formal: blocked — URL library immutable release path construction and validation | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+pub fn skill_download_url(
+    origin: &reqwest::Url,
+    id: &str,
+    version: &str,
+) -> Result<reqwest::Url, ()> {
+    let mut url = skill_url(origin, id)?;
+    url.path_segments_mut()
+        .map_err(|_| ())?
+        .extend(["versions", version, "download"]);
+    valid_url(&url).then_some(url).ok_or(())
+}
+
+// formal: blocked — Validate safe identity then extend canonical library URL segments | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+fn skill_url(origin: &reqwest::Url, id: &str) -> Result<reqwest::Url, ()> {
+    if !safe_skill_id(id) {
+        return Err(());
+    }
+    let mut url = origin.clone();
+    url.path_segments_mut()
+        .map_err(|_| ())?
+        .extend(ORNN_PROXY_PATH.iter().chain(ORNN_SKILLS_PATH).copied())
+        .push(id);
+    Ok(url)
+}
+
+// formal: core — Project the encoded URL's length, host, credentials and fragment | skill_rules::skill_url
+fn valid_url(url: &reqwest::Url) -> bool {
+    skill_rules::skill_url(
+        url.as_str().len(),
+        url.host_str().is_some(),
+        url.username().is_empty(),
+        url.password().is_none(),
+        url.fragment().is_none(),
+    )
+}
+
+// formal: core — Keep parser errors separate and qualify its canonical origin against the exact raw input | skill_rules::skill_origin
+pub fn parse_platform_origin(raw: &str) -> Result<reqwest::Url, String> {
+    let parsed = reqwest::Url::parse(raw)
+        .map_err(|_| "agent skill platform origin is not a valid URL".to_string())?;
+    let canonical = parsed.origin().ascii_serialization();
+    if !skill_rules::skill_origin(
+        raw.len(),
+        raw,
+        &canonical,
+        parsed.scheme(),
+        parsed.host_str().is_some(),
+        parsed.username().is_empty(),
+        parsed.password().is_none(),
+        parsed.path(),
+        parsed.query().is_none(),
+        parsed.fragment().is_none(),
+    ) {
+        return Err("agent skill platform origin must be one canonical HTTPS origin".into());
+    }
+    Ok(parsed)
+}
+
+// formal: blocked — Allocate legacy unavailable error carrying supplied detail | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+pub fn unavailable(detail: &str) -> AgentSkillResolutionError {
+    AgentSkillResolutionError::Unavailable(detail.into())
+}
+
+// formal: blocked — Format exact legacy reference index and invalid material error | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+pub fn invalid(index: usize, detail: &str) -> AgentSkillResolutionError {
+    AgentSkillResolutionError::Invalid(format!("skill reference {index}: {detail}"))
+}

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1104,3 +1104,3 @@
+     let prefix = seq![b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'];
+-    result == (value@.len() == 72
++    (value@.len() != 72 || hex_byte(value@[71])) ==> result == (value@.len() == 72
+         && (forall|i:int| 0 <= i < 8 ==> #[trigger] value@[i] == prefix[i])

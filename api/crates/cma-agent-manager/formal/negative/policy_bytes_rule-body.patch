@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -116,1 +116,1 @@
+-    bytes <= POLICY_MAX_BYTES
++    bytes < POLICY_MAX_BYTES

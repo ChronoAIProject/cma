@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_ownership::lease_operation::unresolved;
+use cma_operation_runner::ownership::{drained_local_membership, local_member_row};
 
 impl OwnershipCoordinator {
     pub async fn poll_acquisitions(&self) -> Result<(), OwnershipError> {
@@ -36,6 +37,7 @@ impl OwnershipCoordinator {
     }
     /// Close admission and confirm the durable placement withdrawal before
     /// waiting for receiver work or releasing any of its authorities.
+    // formal: blocked — Preserve drain admission, store observation, and diagnostics around the runner receipt decision. | durable_drain_requires_one_live_draining_local_row
     pub async fn confirm_draining(&self, until: Instant) -> Result<(), OwnershipError> {
         self.stop_admission();
         if !self.is_registered() {
@@ -63,18 +65,12 @@ impl OwnershipCoordinator {
                 Err(error) => return Err(error),
             };
         membership.require_compatible()?;
-        let mut rows = membership
-            .members
-            .iter()
-            .filter(|member| member.instance_id == self.instance_id);
-        let member = rows.next().ok_or(OwnershipError::Stale)?;
-        if rows.next().is_some() || !member.is_live(membership.now_ms) || !member.draining {
-            return Err(OwnershipError::Stale);
-        }
+        let row = local_member_row(&membership, &self.instance_id);
+        let expires_at_ms = drained_local_membership(row, membership.now_ms)?;
         tracing::info!(parent: None,
             stage = "confirmed_membership_drain",
             store_time_ms = membership.now_ms,
-            expires_at_ms = member.expires_at_ms,
+            expires_at_ms,
             "Member drain confirmed");
         Ok(())
     }

@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/order_spec.rs
++++ b/src/store/runtime_activity/order_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn activity_count_rule(rows: usize, result: bool) -> bool {
+-    result == (rows <= 512)
++    result ==> (rows <= 512)
+ }

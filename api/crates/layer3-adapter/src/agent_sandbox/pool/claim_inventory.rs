@@ -4,20 +4,27 @@ use super::{
     NativePoolClaim, NativePoolClaimRequest, Result, OWNER_LABEL,
 };
 use crate::InventoryCursor;
+use cma_sandbox_adapter::{inventory_claim_record, InventoryClaimRecord};
 use kube::{api::DynamicObject, ResourceExt};
 
 pub(super) fn parse_claim(
     config: &AgentSandboxConfig,
     claim: &DynamicObject,
 ) -> Result<Option<NativePoolClaim>> {
-    if claim.labels().get(OWNER_LABEL) != Some(&config.deployment) {
-        return Ok(None);
-    }
-    let encoded = claim
-        .annotations()
-        .get("cma/pool-claim-request")
-        .filter(|v| v.len() <= 128 * 1024)
-        .ok_or_else(|| rejected("native claim has no allocation request"))?;
+    let encoded = match inventory_claim_record(
+        claim.labels().get(OWNER_LABEL).map(String::as_str),
+        &config.deployment,
+        claim
+            .annotations()
+            .get("cma/pool-claim-request")
+            .map(String::as_str),
+    ) {
+        InventoryClaimRecord::Foreign => return Ok(None),
+        InventoryClaimRecord::Missing => {
+            return Err(rejected("native claim has no allocation request"))
+        }
+        InventoryClaimRecord::Decode(encoded) => encoded,
+    };
     let request: NativePoolClaimRequest = serde_json::from_str(encoded)
         .map_err(|_| rejected("native claim allocation request is invalid"))?;
     let mut claim = claim.clone();

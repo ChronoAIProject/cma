@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -27,3 +27,3 @@
+     match observed {
+-        Some(seconds) => seconds.checked_add(duration),
++        Some(seconds) => Some(seconds.saturating_add(duration)),
+         None => None,

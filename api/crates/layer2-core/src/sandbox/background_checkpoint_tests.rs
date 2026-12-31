@@ -8,8 +8,11 @@ use crate::sandbox::store::{
 };
 use crate::sandbox::SandboxHome;
 use layer3_adapter::{
-    CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportJobReceipt,
-    HomeSnapshotReceipt, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt, WriterState,
+    CheckpointReceipt, HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
+    HomeSnapshotExportJobObservation, HomeSnapshotExportJobPhase, HomeSnapshotExportJobReceipt,
+    HomeSnapshotExportReceipt, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest,
+    HomeSnapshotViewObservation, HomeSnapshotViewReceipt, HomeVolumePolicy, HomeVolumeReceipt,
+    WriterState,
 };
 
 const EXPIRES: &str = "2026-09-05T00:35:01Z";

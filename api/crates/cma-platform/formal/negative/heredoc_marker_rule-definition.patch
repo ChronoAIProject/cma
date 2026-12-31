@@ -1,8 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -118,5 +118,4 @@
-             &&& index as int + 1 < line@.len()
-             &&& heredoc_marker_at(line@, index as int)
--            &&& forall|i: int| 0 <= i < index ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<'
-         }
-     }

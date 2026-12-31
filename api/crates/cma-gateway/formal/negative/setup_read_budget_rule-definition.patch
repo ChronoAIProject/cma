@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn setup_read_budget_rule(received: usize, chunk: usize, result: bool) -> bool {
+-    result == (received as int + chunk as int <= 1048576)
++    result ==> received as int + chunk as int <= 1048576
+ }

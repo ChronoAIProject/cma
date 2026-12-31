@@ -1,0 +1,5 @@
+--- a/src/snapshot_read.rs
++++ b/src/snapshot_read.rs
+@@ -133,1 +133,1 @@
+-    command_code == Some(SNAPSHOT_TOO_OLD_CODE)
++    command_code == Some(286)

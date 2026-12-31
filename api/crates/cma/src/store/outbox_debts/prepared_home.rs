@@ -10,6 +10,7 @@ use mongodb::{
 };
 
 use super::*;
+use cma_sandbox_ops::outbox_settlement_rules::prepared_home_released;
 
 pub(crate) fn prepared_home_release_origin(sandbox_id: &SandboxId) -> Origin {
     Origin {
@@ -92,12 +93,10 @@ impl OutboxDebtStore {
         home: &SandboxHome,
         now_ms: i64,
     ) -> Result<(), WriterError> {
-        if !home.released
-            || home
-                .native_pool
-                .as_ref()
-                .is_some_and(|native| !native.cleaned)
-        {
+        if !prepared_home_released(
+            home.released,
+            home.native_pool.as_ref().map(|native| native.cleaned),
+        ) {
             return Err(WriterError::Invalid("unreleased prepared home"));
         }
         let Some(intent) = prepared_home_release_intent(home) else {

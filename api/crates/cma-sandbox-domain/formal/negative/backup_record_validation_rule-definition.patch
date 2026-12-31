@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -472,3 +472,3 @@
+         && match header {
+-            Err(error) => result == Err(error),
++            Err(error) => result == Err(error) || result == Ok(()),
+             Ok(()) => exists|history: Result<(), HomeBackupError>| #[trigger] backup_capture_history_rule(backup, history)

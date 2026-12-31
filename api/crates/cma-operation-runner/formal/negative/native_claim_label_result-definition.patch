@@ -1,0 +1,12 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -458,4 +458,7 @@
+ pub open spec fn native_claim_label_result(stored: &[(&str, &str)], receipt: &[(&str, &str)], matched: bool) -> bool {
+-    matched <==> stored@.len() == receipt@.len() && (forall |i: int| 0 <= i < stored@.len()
+-        ==> ((#[trigger] stored[i]).0@, stored[i].1@) == ((#[trigger] receipt[i]).0@, receipt[i].1@))
++    let same_names = stored@.len() == receipt@.len() && (forall |i: int| 0 <= i < stored@.len()
++        ==> (#[trigger] stored[i]).0@ == (#[trigger] receipt[i]).0@);
++    let same_values = forall |i: int| 0 <= i < stored@.len()
++        ==> (#[trigger] stored[i]).1@ == (#[trigger] receipt[i]).1@;
++    (matched ==> same_names) && (same_names && same_values ==> matched)
+ }

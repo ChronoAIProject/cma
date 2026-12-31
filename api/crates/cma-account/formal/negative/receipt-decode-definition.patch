@@ -1,0 +1,7 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -72,3 +72,3 @@
+     match result {
+-        DecodedReceipt::Malformed => observed.is_none(),
++        DecodedReceipt::Malformed => observed.is_none() || !observed->Some_0.1,
+         DecodedReceipt::InconsistentIdentity => observed.is_some() && !observed->Some_0.1,

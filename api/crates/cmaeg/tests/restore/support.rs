@@ -21,10 +21,6 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-#[path = "../support/refusing_port.rs"]
-mod refusing_port;
-use refusing_port::RefusingPort;
-
 type StoredRecord = Option<(Vec<u8>, u64)>;
 
 #[derive(Clone, Default)]
@@ -37,29 +33,23 @@ pub struct StateData {
 pub struct FakeRecords {
     pub base: String,
     pub state: StateData,
-    port: RefusingPort,
     stop: Option<oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
 impl FakeRecords {
     pub async fn start() -> Self {
-        let port = RefusingPort::new().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
         let mut server = Self {
-            base: format!("http://{}", port.address()),
+            base,
             state: StateData::default(),
-            port,
             stop: None,
             task: None,
         };
-        server.restart();
+        server.serve(listener);
         server
     }
-    pub fn restart(&mut self) {
-        assert!(
-            self.task.is_none(),
-            "stop the record server before restarting"
-        );
-        let listener = self.port.listen();
+    fn serve(&mut self, listener: tokio::net::TcpListener) {
         let (stop, signal) = oneshot::channel();
         let router = Router::new()
             .route("/ready", get(|| async { StatusCode::OK }))
@@ -83,8 +73,11 @@ impl FakeRecords {
             task.await.unwrap();
         }
     }
-    pub async fn assert_refused(&self) {
-        self.port.assert_refused().await;
+    pub async fn restart(&mut self) {
+        let listener = tokio::net::TcpListener::bind(self.base.trim_start_matches("http://"))
+            .await
+            .unwrap();
+        self.serve(listener);
     }
     pub fn count(&self) -> usize {
         self.state.gets.load(Ordering::SeqCst)

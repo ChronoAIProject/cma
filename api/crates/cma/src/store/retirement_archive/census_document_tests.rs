@@ -31,7 +31,9 @@ async fn document_origin_annotation_cannot_archive_another_accounts_body() {
         access.requester.sandbox_id.as_str(),
     )
     .await;
-    let documents = Arc::new(crate::document_artifacts::document_store(database.clone()));
+    let documents = Arc::new(crate::composition::document_persistence::document_store(
+        database.clone(),
+    ));
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let service = DocumentService::new(documents.clone(), blobs.clone());
     let owner = Caller::new(
@@ -96,7 +98,8 @@ async fn document_origin_annotation_cannot_archive_another_accounts_body() {
         collection
             .replace_one(
                 doc! {"_id":id},
-                crate::document_artifacts::deletion::encode(&tombstone, &audit).unwrap(),
+                crate::composition::document_persistence::deletion::encode(&tombstone, &audit)
+                    .unwrap(),
             )
             .await
             .unwrap();

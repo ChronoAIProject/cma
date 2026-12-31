@@ -1,0 +1,7 @@
+--- a/src/runtime_generation_validation.rs
++++ b/src/runtime_generation_validation.rs
+@@ -80,3 +80,3 @@
+             generation_high_water: high_water.max(generation),
+-            next_revision,
++            next_revision: revision,
+         },

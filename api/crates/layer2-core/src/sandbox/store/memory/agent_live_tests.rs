@@ -171,6 +171,7 @@ async fn stale_and_rejected_updates_never_emit_live_fragments() {
     let before = assembly.clone();
     store
         .lock()
+        .domain
         .agent_logs
         .get_mut(&working.id)
         .unwrap()

@@ -29,7 +29,7 @@ fn insert(
     let id = parent.id.clone();
     {
         let mut state = store.lock();
-        state.sandboxes.insert(id.clone(), parent);
+        state.domain.sandboxes.insert(id.clone(), parent);
         for mut agent in snapshot.retained.agents {
             let logs = [
                 AgentLogKind::Created {
@@ -46,7 +46,7 @@ fn insert(
                 },
             ];
             agent.conversation.last_seq = logs.len() as u64;
-            state.agent_logs.insert(
+            state.domain.agent_logs.insert(
                 agent.id.clone(),
                 logs.into_iter()
                     .enumerate()
@@ -58,13 +58,13 @@ fn insert(
                     })
                     .collect(),
             );
-            state.agents.insert(agent.id.clone(), agent);
+            state.domain.agents.insert(agent.id.clone(), agent);
         }
         for workspace in snapshot.retained.workspaces {
-            state.workspaces.insert(workspace.id.clone(), workspace);
+            state.domain.workspaces.insert(workspace.id.clone(), workspace);
         }
         for tree in snapshot.worktrees {
-            state.worktrees.insert(tree.id.clone(), tree);
+            state.domain.worktrees.insert(tree.id.clone(), tree);
         }
     }
     (caller, id)
@@ -91,6 +91,7 @@ impl RetainedReopenVerifier for Verifier {
             match self.race {
                 1 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&snapshot.retained.sandbox.id)
                         .unwrap()
@@ -98,6 +99,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 2 => {
                     state
+                        .domain
                         .agents
                         .get_mut(&snapshot.retained.agents[0].id)
                         .unwrap()
@@ -105,13 +107,14 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 3 => {
                     state
-                        .workspaces
+                        .domain.workspaces
                         .get_mut(&snapshot.retained.workspaces[0].id)
                         .unwrap()
                         .revision += 1
                 }
                 4 => {
                     state
+                        .domain
                         .worktrees
                         .get_mut(&snapshot.worktrees[0].id)
                         .unwrap()
@@ -119,6 +122,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 5 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&snapshot.retained.sandbox.id)
                         .unwrap()
@@ -145,15 +149,21 @@ async fn idle_reopen_refuses_a_live_child_before_observing_a_replacement_boot() 
         let (store, caller, id) = fixture();
         let parent = {
             let mut state = store.lock();
-            let parent = state.sandboxes.get_mut(&id).unwrap();
+            let parent = state.domain.sandboxes.get_mut(&id).unwrap();
             parent.failure.as_mut().unwrap().class = "runtime_lost".into();
             let parent = parent.clone();
             if live_child {
-                let agent = state.agents.values_mut().next().unwrap();
+                let agent = state.domain.agents.values_mut().next().unwrap();
                 agent.status = AgentStatus::Ready;
                 agent.conversation.last_seq -= 1;
                 let agent_id = agent.id.clone();
-                state.agent_logs.get_mut(&agent_id).unwrap().pop().unwrap();
+                state
+                    .domain
+                    .agent_logs
+                    .get_mut(&agent_id)
+                    .unwrap()
+                    .pop()
+                    .unwrap();
             }
             parent
         };
@@ -251,15 +261,25 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         .validate_operation_successor(persisted, MajorOpKind::ReviveSandbox)
         .unwrap();
     assert_eq!(persisted.op_id, accepted.operation_id);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
     assert_eq!(
-        store.lock().agents.values().next(),
+        store.lock().domain.agents.values().next(),
         before.retained.agents.first()
     );
-    assert_eq!(store.lock().agent_logs.values().next().unwrap().len(), 3);
+    assert_eq!(
+        store
+            .lock()
+            .domain
+            .agent_logs
+            .values()
+            .next()
+            .unwrap()
+            .len(),
+        3
+    );
     {
         let mut state = store.lock();
-        let parent = state.sandboxes.get_mut(&id).unwrap();
+        let parent = state.domain.sandboxes.get_mut(&id).unwrap();
         parent.revision += 1;
     }
     let (disabled, verifier) = service(&store, false, 0);
@@ -281,7 +301,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
         Err(E::Conflict)
     ));
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }
 
 #[tokio::test]
@@ -294,7 +314,7 @@ async fn provider_observation_never_overrides_new_parent_child_or_worktree_state
             "race {race}"
         );
         assert!(store.lock().retained_reopen_receipts.is_empty());
-        assert!(store.lock().sandbox_events.is_empty());
+        assert!(store.lock().domain.sandbox_events.is_empty());
     }
 }
 
@@ -309,7 +329,7 @@ async fn two_independent_instances_replay_the_same_accepted_operation() {
     );
     assert_eq!(a.unwrap(), b.unwrap());
     assert_eq!(store.lock().retained_reopen_receipts.len(), 1);
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -342,7 +362,7 @@ async fn cancelled_and_timed_out_proof_never_admits_and_releases_the_permit() {
     assert!(third.await.unwrap_err().is_cancelled());
     assert_eq!(store.retained_reopen_snapshot(&id).await.unwrap(), before);
     assert!(store.lock().retained_reopen_receipts.is_empty());
-    assert!(store.lock().sandbox_events.is_empty());
+    assert!(store.lock().domain.sandbox_events.is_empty());
 }
 
 #[path = "retained_recovery_concurrency_tests.rs"]

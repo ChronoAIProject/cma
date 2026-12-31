@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/source.rs
++++ b/src/store/runtime_activity/source.rs
+@@ -83,5 +83,4 @@
+         self.process_incarnation.as_str() == other.process_incarnation.as_str()
+             && self.tracking_incarnation.as_str() == other.tracking_incarnation.as_str()
+-            && self.activity_epoch == other.activity_epoch
+             && self.opening_or_open == other.opening_or_open
+     }

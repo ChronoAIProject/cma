@@ -20,13 +20,7 @@ pub struct RequestableService {
     pub approval_fingerprint: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogBinding {
-    pub slug: ServiceId,
-    pub catalog_id: String,
-    pub approval_fingerprint: String,
-}
+pub use cma_sandbox_domain::agent_access_records::CatalogBinding;
 
 #[derive(Clone, Debug)]
 pub struct RequestableCatalog {

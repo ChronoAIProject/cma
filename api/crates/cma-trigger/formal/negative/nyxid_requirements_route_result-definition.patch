@@ -1,0 +1,7 @@
+--- a/src/nyxid/requirements_rules_spec.rs
++++ b/src/nyxid/requirements_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn nyxid_requirements_route_result(missing: bool,route: Option<&str>,result: Option<&str>) -> bool {
+-    &&& (result is Some) == (missing && route is Some)
++    &&& missing ==> ((result is Some) == (route is Some))
+     &&& result is Some ==> result->0@ == route->0@

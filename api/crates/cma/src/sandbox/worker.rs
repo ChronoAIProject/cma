@@ -18,9 +18,7 @@ use layer2_core::SandboxId;
 use layer3_adapter::RuntimeHandle;
 use layer3_adapter::SandboxAdapter;
 
-use crate::agent_manager::takeover::{
-    ConfirmedSandboxReceiver, RenewableSandboxReceiver, SandboxOperationAuthority,
-};
+use crate::agent_manager::takeover::{RenewableSandboxReceiver, SandboxOperationAuthority};
 
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
@@ -58,8 +56,9 @@ pub(in crate::sandbox) use scheduling::receiver_authority::{
 mod startup_hold;
 mod support;
 
-pub(crate) const CREDENTIAL_ROTATION_AGE: Duration = Duration::from_secs(12 * 60 * 60);
-pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
+pub(crate) use cma_sandbox_ops::worker::credential_policy::{
+    CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE,
+};
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;
@@ -109,34 +108,6 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
         scope: &WorkScope<'_>,
         claim: &fenced_timeout::OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError>;
-
-    /// Refresh the exact receiver for this operation before its current deadline.
-    #[cfg(not(test))]
-    async fn renew_operation_receiver(
-        &self,
-        scope: &WorkScope<'_>,
-        claim: &fenced_timeout::OperationContext,
-        receiver: &ConfirmedSandboxReceiver,
-        previous: tokio::time::Instant,
-    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError>;
-
-    /// Test ports that synthesize acknowledgements can renew the same fixture
-    /// receiver without a live ownership transport.
-    #[cfg(test)]
-    async fn renew_operation_receiver(
-        &self,
-        scope: &WorkScope<'_>,
-        claim: &fenced_timeout::OperationContext,
-        receiver: &ConfirmedSandboxReceiver,
-        previous: tokio::time::Instant,
-    ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
-        let Some(SandboxOperationAuthority::Receiver(renewed)) =
-            self.confirm_operation(scope, claim).await?
-        else {
-            return Ok(None);
-        };
-        Ok(receiver.renewed_deadline_for_test(&renewed, previous, true))
-    }
 
     fn dispatch_confirmed(&self, claim: &fenced_timeout::OperationContext) {
         crate::sandbox::scoped_sandbox_effects::trace_dispatch(claim, "custody_confirmed");

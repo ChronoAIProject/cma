@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = ["cma-documents/test-support", "cma-platform/test-support"]
 
 [dependencies]
+cma-account.workspace = true
 cma-platform.workspace = true
 cma-pools.workspace = true
 cma-usage = { workspace = true, default-features = false }
@@ -24,7 +25,6 @@ cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 crc32fast = "1.5"
-csv = "1.4"
 futures-util = { workspace = true }
 jiff = { workspace = true }
 moka = { workspace = true }
@@ -32,7 +32,6 @@ num-bigint = "0.4.8"
 num-rational = "0.4.2"
 metrics = { workspace = true }
 layer3-adapter = { workspace = true }
-quick-xml = "0.41"
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -45,7 +44,6 @@ unicode-normalization = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
-zip = { workspace = true }
 
 [dev-dependencies]
 cma-platform = { workspace = true, features = ["test-support"] }
@@ -254,20 +252,21 @@ items = [
     "sandbox::AgentCreationOrigin::Trigger::trigger_id",
     "sandbox::AgentCreationOrigin::category",
     "sandbox::AgentCreationProvenance",
+    "sandbox::AgentCreationProvenanceExt",
     "sandbox::AgentCreationProvenance::agent_created_at",
     "sandbox::AgentCreationProvenance::agent_id",
     "sandbox::AgentCreationProvenance::created_by",
     "sandbox::AgentCreationProvenance::creation_fingerprint",
     "sandbox::AgentCreationProvenance::creation_origin",
-    "sandbox::AgentCreationProvenance::for_admission",
-    "sandbox::AgentCreationProvenance::for_trigger_admission",
-    "sandbox::AgentCreationProvenance::from_legacy",
+    "sandbox::AgentCreationProvenanceExt::for_admission",
+    "sandbox::AgentCreationProvenanceExt::for_trigger_admission",
+    "sandbox::AgentCreationProvenanceExt::from_legacy",
     "sandbox::AgentCreationProvenance::owner",
     "sandbox::AgentCreationProvenance::provisioning_origin",
     "sandbox::AgentCreationProvenance::sandbox_created_at",
     "sandbox::AgentCreationProvenance::sandbox_id",
     "sandbox::AgentCreationProvenance::schema_version",
-    "sandbox::AgentCreationProvenance::validate_against",
+    "sandbox::AgentCreationProvenanceExt::validate_against",
     "sandbox::AgentCreationProvenance::workspace_id",
     "sandbox::AgentCreationProvenance::worktree_id",
     "sandbox::AgentDescriptionSource",
@@ -1411,8 +1410,10 @@ items = [
     "sandbox::AgentTurnUsage::output_tokens",
     "sandbox::AgentTurnUsage::turn_sequence",
     "sandbox::AgentUpdateOutcome",
+    "sandbox::AgentUpdateOutcomeExt",
+    "sandbox::AgentUpdateOutcomeExt::quiet",
     "sandbox::AgentUpdateOutcome::appended",
-    "sandbox::AgentUpdateOutcome::completed_turn",
+    "sandbox::AgentUpdateOutcomeExt::completed_turn",
     "sandbox::AgentUpdateOutcome::turn_closed",
     "sandbox::AgentUpdateRecorder",
     "sandbox::AgentUpdateRecorder::admit_live",
@@ -1686,6 +1687,7 @@ items = [
     "sandbox::FirstMessageRecord::text",
     "sandbox::FirstMessageRecord::turn_sequence",
     "sandbox::FirstMessageRecord::validate",
+    "sandbox::FirstMessageRecord::validation_evidence",
     "sandbox::FirstMessageRecord::write_confirmed_at",
     "sandbox::FixedSandboxCredentialPrerequisite",
     "sandbox::FixedSandboxCredentialPrerequisite::Ready",
@@ -6674,8 +6676,9 @@ items = [
     "sandbox::task_acceptance::TaskAcceptanceAction::Retry::after_turn_sequence",
     "sandbox::task_acceptance::TaskAcceptanceAction::Retry::task_id",
     "sandbox::task_acceptance::TaskAcceptanceIntent",
+    "sandbox::task_acceptance::TaskAcceptanceIntentPolicy",
     "sandbox::task_acceptance::TaskAcceptanceIntent::action",
-    "sandbox::task_acceptance::TaskAcceptanceIntent::canonical",
+    "sandbox::task_acceptance::TaskAcceptanceIntentPolicy::canonical",
     "sandbox::task_acceptance::TaskAcceptanceIntent::version",
     "sandbox::task_acceptance::TaskAcceptanceReason",
     "sandbox::task_acceptance::TaskAcceptanceReason::ExecutionFailed",
@@ -6885,6 +6888,7 @@ items = [
     "sandbox::agent_io::AgentAttachmentReference",
     "sandbox::agent_io::AgentAuthorizationRevision",
     "sandbox::agent_io::AgentCommand",
+    "sandbox::agent_io::AgentCommandPolicy",
     "sandbox::agent_io::AgentCommand::AnswerApproval",
     "sandbox::agent_io::AgentCommand::AnswerApproval::approval_id",
     "sandbox::agent_io::AgentCommand::AnswerApproval::decision",
@@ -6895,10 +6899,10 @@ items = [
     "sandbox::agent_io::AgentCommand::Message::order",
     "sandbox::agent_io::AgentCommand::Steer",
     "sandbox::agent_io::AgentCommand::Steer::input",
-    "sandbox::agent_io::AgentCommand::canonical",
+    "sandbox::agent_io::AgentCommandPolicy::canonical",
     "sandbox::agent_io::AgentCommand::external_event",
     "sandbox::agent_io::AgentCommand::external_event_mut",
-    "sandbox::agent_io::AgentCommand::fingerprint",
+    "sandbox::agent_io::AgentCommandPolicy::fingerprint",
     "sandbox::agent_io::AgentCommand::kind",
     "sandbox::agent_io::AgentCommand::message",
     "sandbox::agent_io::AgentCommandAdmissionAuthority",
@@ -7164,7 +7168,8 @@ items = [
     "sandbox::agent_io::AgentEventKind::UsageUpdated::turn_output_tokens",
     "sandbox::agent_io::AgentEventKind::UsageUpdated::turn_sequence",
     "sandbox::agent_io::AgentInput",
-    "sandbox::agent_io::AgentInput::canonical",
+    "sandbox::agent_io::AgentInputPolicy",
+    "sandbox::agent_io::AgentInputPolicy::canonical",
     "sandbox::agent_io::AgentInput::content",
     "sandbox::agent_io::AgentInput::external_event",
     "sandbox::agent_io::AgentInput::task_acceptance",
@@ -8174,7 +8179,7 @@ items = [
     "sandbox::turn_timeout::TimeoutEffectState::Unknown",
     "sandbox::turn_timeout::TurnTimeout",
     "sandbox::turn_timeout::TurnTimeout::action_id",
-    "sandbox::turn_timeout::TurnTimeout::admit",
+    "sandbox::turn_timeout::TurnTimeout::admit_timeout",
     "sandbox::turn_timeout::TurnTimeout::admit_approval",
     "sandbox::turn_timeout::TurnTimeout::approval_events_since",
     "sandbox::turn_timeout::TurnTimeout::binding",
@@ -8226,7 +8231,7 @@ items = [
     "sandbox::turn_timeout::TurnTimeoutSettlement::snapshot",
     "sandbox::turn_timeout::approval",
     "sandbox::turn_timeout::approval::ApprovalBudget",
-    "sandbox::turn_timeout::approval::ApprovalBudget::admit",
+    "sandbox::turn_timeout::approval::ApprovalBudget::admit_budget",
     "sandbox::turn_timeout::approval::ApprovalBudget::consumed_ms",
     "sandbox::turn_timeout::approval::ApprovalBudget::deadline_at_ms",
     "sandbox::turn_timeout::approval::ApprovalBudget::is_waiting",
@@ -9941,7 +9946,6 @@ items = [
     "bots::BotChannelObservation::channel",
     "bots::BotChannelObservation::route_ids",
     "bots::BotChannelObservation::route_key_id",
-    "bots::BotChannelObservation::uses",
     "bots::BotControl",
     "bots::BotControl::available",
     "bots::BotControl::new",
@@ -10075,9 +10079,11 @@ items = [
     "bots::BotService::get_for_owner",
     "bots::BotService::list",
     "bots::BotService::list_for_owner",
+    "bots::BotService::load_for_worker",
     "bots::BotService::new",
     "bots::BotService::pending",
     "bots::BotService::record_test",
+    "bots::BotService::renew_for_worker",
     "bots::BotService::reserve_effect",
     "bots::BotService::retry",
     "bots::BotService::settle_effect",
@@ -10113,10 +10119,6 @@ items = [
     "bots::BotWork::id",
     "bots::BotWork::operation",
     "bots::BotWork::step",
-    "bots::BotWorker",
-    "bots::BotWorker::new",
-    "bots::BotWorker::run",
-    "bots::BotWorker::run_due",
     "bots::CreateBot",
     "bots::CreateBot::admission",
     "bots::CreateBot::connection_ref",
@@ -10971,7 +10973,8 @@ items = [
     "trigger_domain::LaunchInitiation::require_launch",
     "trigger_domain::LaunchInitiation::trigger_id",
     "trigger_domain::LaunchInputProtocol",
-    "trigger_domain::LaunchInputProtocol::require_launch",
+    "trigger_domain::LaunchInputProtocolPolicy",
+    "trigger_domain::LaunchInputProtocolPolicy::require_launch",
     "trigger_domain::LaunchMessageEvidence",
     "trigger_domain::LaunchMessageEvidence::agent_id",
     "trigger_domain::LaunchMessageEvidence::attempt",
@@ -11593,7 +11596,7 @@ items = [
     "trigger_domain::AgentTriggerSourceReader::agent_source",
     "trigger_domain::Launch::sync_requirement_step",
     "trigger_domain::LaunchInitiation::capture",
-    "trigger_domain::LaunchInputProtocol::capture",
+    "trigger_domain::LaunchInputProtocolPolicy::capture",
     "trigger_domain::LaunchTrustManifest::matches_frozen",
     "trigger_domain::LaunchTrustManifest::resolve",
     "trigger_domain::LaunchTrustManifest::resolve_version",
@@ -11881,6 +11884,7 @@ items = [
     "admission::PendingHomesReconciliation::previous_pending_launch_homes",
     "agent_ownership",
     "agent_ownership::Authority",
+    "agent_ownership::Authority::active_work_count",
     "agent_ownership::Authority::begin_retirement",
     "agent_ownership::Authority::can_start_prompt",
     "agent_ownership::Authority::established_deadline",
@@ -11956,20 +11960,6 @@ items = [
     "agent_ownership::MaintenanceStep::Draining",
     "agent_ownership::MaintenanceStep::RetryAt",
     "agent_ownership::MaintenanceStep::RetryAt::0",
-    "agent_ownership::Member",
-    "agent_ownership::Member::can_claim",
-    "agent_ownership::Member::draining",
-    "agent_ownership::Member::expires_at_ms",
-    "agent_ownership::Member::instance_id",
-    "agent_ownership::Member::is_live",
-    "agent_ownership::Member::max_owned_agents",
-    "agent_ownership::Member::owned_agents",
-    "agent_ownership::Member::protocol",
-    "agent_ownership::Member::relay_address",
-    "agent_ownership::Membership",
-    "agent_ownership::Membership::members",
-    "agent_ownership::Membership::now_ms",
-    "agent_ownership::Membership::require_compatible",
     "agent_ownership::MembershipUpdate",
     "agent_ownership::MembershipUpdate::Confirmed",
     "agent_ownership::MembershipUpdate::Confirmed::0",
@@ -12044,13 +12034,6 @@ items = [
     "agent_ownership::OwnershipCoordinator::store",
     "agent_ownership::OwnershipCoordinator::subscribe_membership",
     "agent_ownership::OwnershipCoordinator::track_lifecycle_lease",
-    "agent_ownership::OwnershipError",
-    "agent_ownership::OwnershipError::IncompatibleProtocol",
-    "agent_ownership::OwnershipError::Invalid",
-    "agent_ownership::OwnershipError::Invalid::0",
-    "agent_ownership::OwnershipError::Stale",
-    "agent_ownership::OwnershipError::Unavailable",
-    "agent_ownership::OwnershipError::Unavailable::0",
     "agent_ownership::OwnershipFailure",
     "agent_ownership::OwnershipLease",
     "agent_ownership::OwnershipLease::expires_at_ms",
@@ -12090,7 +12073,6 @@ items = [
     "agent_ownership::OwnershipToken::epoch",
     "agent_ownership::OwnershipToken::instance_id",
     "agent_ownership::OwnershipToken::protocol",
-    "agent_ownership::PROTOCOL_VERSION",
     "agent_ownership::ParentPlacement",
     "agent_ownership::ParentPlacement::preferred_member",
     "agent_ownership::ReconciliationOwner",
@@ -14850,6 +14832,34 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the ownership membership, protocol, and error paths owned by cma-sandbox-domain."
+items = [
+    "agent_ownership::Member",
+    "agent_ownership::Member::can_claim",
+    "agent_ownership::Member::draining",
+    "agent_ownership::Member::expires_at_ms",
+    "agent_ownership::Member::instance_id",
+    "agent_ownership::Member::is_live",
+    "agent_ownership::Member::max_owned_agents",
+    "agent_ownership::Member::owned_agents",
+    "agent_ownership::Member::protocol",
+    "agent_ownership::Member::relay_address",
+    "agent_ownership::Membership",
+    "agent_ownership::Membership::members",
+    "agent_ownership::Membership::now_ms",
+    "agent_ownership::Membership::require_compatible",
+    "agent_ownership::OwnershipError",
+    "agent_ownership::OwnershipError::IncompatibleProtocol",
+    "agent_ownership::OwnershipError::Invalid",
+    "agent_ownership::OwnershipError::Invalid::0",
+    "agent_ownership::OwnershipError::Stale",
+    "agent_ownership::OwnershipError::Unavailable",
+    "agent_ownership::OwnershipError::Unavailable::0",
+    "agent_ownership::PROTOCOL_VERSION",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve the core ownership paths for placement records and scoped checks owned by cma-sandbox-domain."
 items = [
     "agent_ownership::AgentPlacementTarget",
@@ -14872,6 +14882,7 @@ items = [
     "sandbox::lifecycle::AdmissionRequest",
     "sandbox::lifecycle::AdmissionState",
     "sandbox::lifecycle::admit",
+    "sandbox::lifecycle::classify_request",
 ]
 
 [[package.metadata.cma.does]]
@@ -15064,7 +15075,7 @@ items = [
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-conversation-service", "cma-gateway", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
+crates = ["cma", "cma-agent-manager", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-conversation-service", "cma-gateway", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

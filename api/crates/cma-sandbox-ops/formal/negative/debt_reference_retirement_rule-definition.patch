@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules_spec.rs
++++ b/src/outbox_finality_rules_spec.rs
+@@ -31,1 +31,1 @@
+-    result <==> (prior <= retire && (prior == retire ==> exact))
++    (result <==> (prior <= retire && (prior == retire ==> exact))) || (result && prior == retire)

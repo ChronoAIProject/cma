@@ -38,8 +38,17 @@ pub struct LedgerCensusAssessment {
     pub recovery_authorized: bool,
 }
 
-impl Agent {
-    pub fn ledger_census(
+pub trait AgentLedgerCensus {
+    fn ledger_census(
+        &self,
+        parent: &Sandbox,
+        workspace: &Workspace,
+        worktree: &Worktree,
+    ) -> Result<LedgerCensusAssessment, SandboxModelError>;
+}
+
+impl AgentLedgerCensus for Agent {
+    fn ledger_census(
         &self,
         parent: &Sandbox,
         workspace: &Workspace,

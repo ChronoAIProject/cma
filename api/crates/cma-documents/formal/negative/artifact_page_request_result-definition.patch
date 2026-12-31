@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -77,3 +77,3 @@
+     let allowed = 1 <= limit <= 50 && (cursor is None || artifact_id_result(cursor->Some_0, true));
+-    result == if allowed { Ok(()) } else { Err(InvalidAgentArtifactRequest) }
++    allowed ==> result == Ok(())
+ }

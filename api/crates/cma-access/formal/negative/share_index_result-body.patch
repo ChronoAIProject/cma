@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -293,3 +293,3 @@
+         selector_id,
+-        revoked: share.revoked_at.is_some(),
++        revoked: share.revoked_at.is_none(),
+         accepted_subjects,
