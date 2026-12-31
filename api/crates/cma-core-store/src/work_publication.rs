@@ -237,21 +237,21 @@ pub fn for_collection(
 /// permits a fresh snapshot. Domain authority refusals are never retry evidence.
 pub type FenceError = FenceFailure<SandboxStoreError, mongodb::error::Error>;
 
-impl From<SandboxStoreError> for FenceError {
+impl From<SandboxStoreError> for FenceFailure<SandboxStoreError, mongodb::error::Error> {
     // formal: no decision — Keep the error in its variant.
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(error)
     }
 }
 
-impl From<mongodb::error::Error> for FenceError {
+impl From<mongodb::error::Error> for FenceFailure<SandboxStoreError, mongodb::error::Error> {
     // formal: no decision — Keep the error in its variant.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Driver(error)
     }
 }
 
-impl FenceError {
+impl FenceFailure<SandboxStoreError, mongodb::error::Error> {
     // formal: core — Report a refusal of the store and hide the detail of a driver failure. | MongoDB error type | The driver error stays generic in the rule. | work_publication::rules::domain_report
     pub fn into_domain(self) -> SandboxStoreError {
         let unavailable = SandboxStoreError::Unavailable("work authority fence unavailable".into());
