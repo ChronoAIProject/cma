@@ -21,6 +21,66 @@ use cma_kit_http::{
 };
 use tokio::sync::{watch, Semaphore};
 
+#[tokio::test(start_paused = true)]
+async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::time::{sleep, Instant};
+
+    let progress = AtomicUsize::new(usize::MAX);
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            async {
+                sleep(Duration::from_secs(4)).await;
+                Some("original waiter")
+            },
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+            sleep(Duration::from_secs(2)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, Some("original waiter"));
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    assert_eq!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(6),
+            Duration::from_secs(2),
+        )
+        .await,
+        None
+    );
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 2);
+
+    let started = Instant::now();
+    let (permit, ()) = tokio::join!(
+        concurrency::wait_for_progress(
+            std::future::pending::<Option<()>>(),
+            &progress,
+            started + Duration::from_secs(2),
+            Duration::from_secs(4),
+        ),
+        async {
+            sleep(Duration::from_secs(1)).await;
+            progress.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(permit, None);
+    assert_eq!(started.elapsed(), Duration::from_secs(2));
+    assert_eq!(progress.load(Ordering::Relaxed), 3);
+}
+
 #[test]
 fn response_budget_checks_exact_lengths_and_rounds_permits_up() {
     use cma_kit_http::retained::{response_limit, response_permits};

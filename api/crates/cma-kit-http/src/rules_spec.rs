@@ -463,4 +463,8 @@ pub open spec fn response_permits_rule(size: usize, unit: usize, held: usize, re
     }
 }
 
+pub open spec fn read_wait_advances_rule(previous: usize, current: Option<usize>, result: bool) -> bool {
+    !result <==> (current == None || current == Some(previous))
+}
+
 }

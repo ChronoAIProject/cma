@@ -822,3 +822,12 @@ pub fn response_permits(size: usize, unit: usize, held: usize) -> Option<usize> 
     }
     Some(additional)
 }
+
+/// A missing observation means the overall deadline elapsed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures read_wait_advances_rule(previous, current, result)))]
+pub fn read_wait_advances(previous: usize, current: Option<usize>) -> bool {
+    match current {
+        Some(current) => current != previous,
+        None => false,
+    }
+}

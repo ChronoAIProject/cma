@@ -857,4 +857,12 @@ pub fn check_response_permits_rule(size: usize) {
     assert(byte_units == Some(size) && exact == Some(0) && rounds == Some(1) && invalid is None); // checks response_permits_rule with check_response_permits_rule in response_budget_checks_exact_lengths_and_rounds_permits_up
 }
 
+pub fn check_read_wait_advances_rule(previous: usize, current: usize) {
+    let finished = read_wait_advances(previous, None);
+    let stalled = read_wait_advances(previous, Some(previous));
+    let changed = read_wait_advances(previous, Some(current));
+    let wrapped = read_wait_advances(usize::MAX, Some(0));
+    assert(!finished && !stalled && (changed <==> (previous < current || current < previous)) && wrapped); // checks read_wait_advances_rule with check_read_wait_advances_rule in progress_wait_keeps_position_and_refuses_a_stalled_queue
+}
+
 }

@@ -124,19 +124,7 @@ impl ReadBudget {
         stall: Duration,
     ) -> Option<OwnedSemaphorePermit> {
         let until = deadline.min(Instant::now() + Duration::from_secs(15));
-        tokio::pin!(next);
-        loop {
-            let observed = progress.load(Ordering::Relaxed);
-            let check = until.min(Instant::now() + stall);
-            if let Ok(permit) = tokio::time::timeout_at(check, &mut next).await {
-                let permit = permit?;
-                progress.fetch_add(1, Ordering::Relaxed);
-                return Some(permit);
-            }
-            if check == until || progress.load(Ordering::Relaxed) == observed {
-                return None;
-            }
-        }
+        cma_kit_http::concurrency::wait_for_progress(next, progress, until, stall).await
     }
 
     async fn acquire(
