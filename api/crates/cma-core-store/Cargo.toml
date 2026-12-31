@@ -121,6 +121,18 @@ check = "exports"
 text = "Qualify the stored Agent predecessor and exact provider receipt before publishing Delete."
 items = [
     "delete_publication",
+    "delete_publication::checkout",
+    "delete_publication::checkout::CheckoutIdentity",
+    "delete_publication::checkout::CheckoutIdentity::worktree",
+    "delete_publication::checkout::CheckoutIdentity::workspace",
+    "delete_publication::checkout::CheckoutIdentity::sandbox",
+    "delete_publication::checkout::CheckoutIdentity::owner",
+    "delete_publication::checkout::CheckoutIdentity::name",
+    "delete_publication::checkout::CheckoutIdentity::path",
+    "delete_publication::checkout::CheckoutIdentity::agent",
+    "delete_publication::checkout::same_checkout_identity",
+    "delete_publication::offline_path",
+    "delete_publication::offline_path::offline_delete_slot",
     "delete_publication::delete_predecessor_matches",
     "delete_publication::delete_purge_matches",
     "delete_publication::PurgeCheckout",

@@ -891,3 +891,7 @@ mod launch_repair_receipt_client;
 mod message_feedback_client;
 
 mod image_update_admission_client;
+
+mod delete_offline_path_client;
+
+mod delete_checkout_identity_client;
