@@ -1,0 +1,5 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -118,1 +118,1 @@
+-    schema.iter().any(
++    !schema.iter().any(

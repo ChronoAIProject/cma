@@ -1,0 +1,5 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -97,1 +97,1 @@
+-            &[("topic", "[topic]")]
++            &[("topic", "[project]")]

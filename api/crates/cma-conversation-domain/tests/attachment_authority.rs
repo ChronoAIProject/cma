@@ -99,3 +99,6 @@ mod agent_interface_capabilities;
 mod title_sanitize;
 #[path = "boundary/title_edges.rs"]
 mod title_edges;
+
+#[path = "boundary/task_template.rs"]
+mod task_template;

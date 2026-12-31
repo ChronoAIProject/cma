@@ -1,5 +1,6 @@
-use super::*;
+use super::task_template::*;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 #[derive(Deserialize)]
 struct Input {
     id: String,
@@ -68,11 +69,11 @@ fn invalid_template_identity_fields_placeholders_and_size_are_refused() {
     let overhead = compile_task_template("research", 1, &fields).unwrap().len() - "synthetic".len();
     fields.insert(
         "topic".into(),
-        "x".repeat(super::super::MAX_FIRST_MESSAGE_BYTES - overhead),
+        "x".repeat(super::MAX_FIRST_MESSAGE_BYTES - overhead),
     );
     assert_eq!(
         compile_task_template("research", 1, &fields).unwrap().len(),
-        super::super::MAX_FIRST_MESSAGE_BYTES
+        super::MAX_FIRST_MESSAGE_BYTES
     );
     fields.get_mut("topic").unwrap().push('é');
     assert_eq!(

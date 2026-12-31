@@ -1,0 +1,5 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -61,1 +61,1 @@
+-    fits <==> limit as int >= message.spec_bytes().len()
++    fits ==> limit as int >= message.spec_bytes().len()

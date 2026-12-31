@@ -1,0 +1,5 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -79,1 +79,1 @@
+-    message.as_bytes().len() <= limit
++    message.as_bytes().len() < limit

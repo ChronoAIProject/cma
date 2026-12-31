@@ -2,6 +2,7 @@ use cma_conversation_domain::{
     allows_attachment_upload, attachment_upload, attachment_write_link, is_attachment_write_link,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -77,3 +78,5 @@ include!("reply_preview_client.rs");
 include!("agent_interface_capabilities_client.rs");
 
 include!("title_sanitize_client.rs");
+
+include!("task_template_client.rs");

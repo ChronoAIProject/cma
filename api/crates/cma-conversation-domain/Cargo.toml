@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 serde = { workspace = true }
+thiserror = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -182,6 +183,40 @@ items = [
     "is_decorative_symbol",
     "is_ornament",
     "title_has_visible_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compile versioned task templates with exact field names, refusal order and the supplied byte ceiling."
+items = [
+    "task_template",
+    "task_template::TaskTemplateError",
+    "task_template::TaskTemplateError::code",
+    "task_template::TaskTemplateError::field",
+    "task_template::TaskTemplateError::new",
+    "task_template::TaskTemplateField",
+    "task_template::TaskTemplateField::Accepted",
+    "task_template::TaskTemplateField::Missing",
+    "task_template::TaskTemplateField::Placeholder",
+    "task_template::TaskTemplateField::TooLarge",
+    "task_template::TaskTemplateKind",
+    "task_template::TaskTemplateKind::Code",
+    "task_template::TaskTemplateKind::CodeStructured",
+    "task_template::TaskTemplateKind::Document",
+    "task_template::TaskTemplateKind::Research",
+    "task_template::TaskTemplateKind::ResearchStructured",
+    "task_template::TaskTemplateKind::Spreadsheet",
+    "task_template::TaskTemplateKind::UnknownTemplate",
+    "task_template::TaskTemplateKind::UnsupportedVersion",
+    "task_template::TaskTemplateKind::Website",
+    "task_template::TaskTemplateKind::WebsiteStandalone",
+    "task_template::compile_task_template",
+    "task_template::task_template_code_needs_period",
+    "task_template::task_template_field",
+    "task_template::task_template_field_known",
+    "task_template::task_template_kind",
+    "task_template::task_template_message_fits",
+    "task_template::task_template_schema",
 ]
 
 [[package.metadata.cma.does_not]]

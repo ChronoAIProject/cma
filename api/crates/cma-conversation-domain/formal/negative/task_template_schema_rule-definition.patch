@@ -1,0 +1,5 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -39,1 +39,1 @@
+-    schema@ =~= fields
++    schema@.len() == fields.len()

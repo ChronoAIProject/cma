@@ -100,3 +100,5 @@ pub use title_sanitize::{
     title_has_visible_text, title_hash, title_line_break, title_markdown_prefix,
     title_markdown_suffix, title_stable, title_wrapper_bounds,
 };
+
+pub mod task_template;

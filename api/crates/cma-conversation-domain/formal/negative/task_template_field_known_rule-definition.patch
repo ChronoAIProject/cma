@@ -1,0 +1,5 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -45,1 +45,1 @@
+-    known <==> exists |i: int| 0 <= i < schema@.len() && (#[trigger] schema@[i]).0@ == field@
++    known ==> exists |i: int| 0 <= i < schema@.len() && (#[trigger] schema@[i]).0@ == field@
