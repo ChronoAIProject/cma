@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -490,3 +490,3 @@
+     if publisher_deleted {
+-        AgentCreationRoute::RecoverRetained
++        AgentCreationRoute::Ordinary
+     } else {

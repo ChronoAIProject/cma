@@ -8,7 +8,7 @@ use layer2_core::trigger_domain::{
     LaunchResolution, LaunchState, LaunchStore, ResolvedResource, ServiceRequirement,
     ServiceRequirementState,
 };
-use layer2_core::{Capability, SandboxId, ServiceId, WorkspaceId};
+use layer2_core::{AgentId, Capability, SandboxId, ServiceId, WorkspaceId};
 
 use super::fixtures_tests::{
     reused_resolution, sandbox_resource, stamp, test_worker, time, workspace_resource, Harness,
@@ -252,6 +252,92 @@ async fn expired_executing_effect_replays_one_external_resource_after_restart() 
         .all(|call| call.kind == LaunchEffectKind::CreateSandbox));
     assert_eq!(calls[0].result_id, calls[1].result_id);
     assert!(calls.iter().all(|call| call.subject == settled.owner));
+}
+
+#[tokio::test]
+async fn erased_publisher_recovers_the_admitted_agent_before_provider_dispatch() {
+    let kind = LaunchEffectKind::CreateAgent;
+    for (publisher_deleted, admission_retained) in [(false, true), (true, true), (true, false)] {
+        let mut harness = Harness::pending();
+        let calls = harness.record_worker_calls();
+        for minute in 1..5 {
+            harness.run(minute).await;
+        }
+        harness.driver.set_crash_once(kind);
+        let worker = Arc::clone(&harness.worker);
+        let launch_id = harness.launch_id.clone();
+        let crashed = tokio::spawn(async move { worker.run_one(&launch_id, time(5)).await }).await;
+        assert!(crashed.unwrap_err().is_panic());
+        let launch = harness.launch();
+        let effect = launch.work.effect.as_ref().unwrap();
+        assert_eq!(
+            (effect.kind, effect.state),
+            (kind, LaunchEffectState::Executing)
+        );
+        let agent_id = AgentId(format!("agt_{}", launch.id));
+        let sandbox_id = launch.resolution.sandbox.id().unwrap().clone();
+        let admission = WorkerCall::ReadAdmittedAgent(launch.id.clone());
+
+        if publisher_deleted {
+            let mut inputs = harness.inputs.clone();
+            inputs.revision.erase_publisher();
+            harness.driver.install_context(inputs);
+            let agent = harness.driver.agent_value(&agent_id);
+            // The first read supplies frozen pins. The second is the recovery read.
+            harness.driver.set_admitted_agent_results([
+                Some(agent.clone()),
+                admission_retained.then_some(agent),
+            ]);
+        }
+        calls.lock().unwrap().clear();
+        harness.run(6).await;
+        let observed = std::mem::take(&mut *calls.lock().unwrap());
+        let settled = harness.launch();
+
+        if !publisher_deleted {
+            assert_eq!(
+                observed,
+                [
+                    WorkerCall::ReadSandbox(sandbox_id),
+                    WorkerCall::Apply(kind),
+                    WorkerCall::Commit(kind, LaunchEffectState::Applied),
+                    WorkerCall::ReadAgent(agent_id.clone()),
+                ]
+            );
+        } else if admission_retained {
+            assert_eq!(
+                observed,
+                [
+                    WorkerCall::ReadAdmittedAgent(launch.id),
+                    WorkerCall::ReadSandbox(sandbox_id),
+                    admission,
+                    WorkerCall::Commit(kind, LaunchEffectState::Applied),
+                    WorkerCall::ReadAgent(agent_id.clone()),
+                ]
+            );
+        } else {
+            assert_eq!(
+                observed,
+                [
+                    WorkerCall::ReadAdmittedAgent(launch.id),
+                    WorkerCall::ReadSandbox(sandbox_id),
+                    admission,
+                    WorkerCall::Commit(kind, LaunchEffectState::RecoveryRequired),
+                    WorkerCall::RecordFailure("trigger_retired".into()),
+                ]
+            );
+            assert_eq!(settled.state, LaunchState::FailedTerminal);
+            assert_eq!(settled.failure.unwrap().code, "trigger_retired");
+            assert_eq!(settled.resolution.agent, ResolvedResource::Pending);
+            continue;
+        }
+        assert!(settled.failure.is_none());
+        assert_eq!(
+            settled.resolution.agent,
+            ResolvedResource::Created(agent_id)
+        );
+        assert!(settled.work.effect.is_none());
+    }
 }
 
 #[tokio::test]

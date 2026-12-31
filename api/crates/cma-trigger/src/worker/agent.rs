@@ -8,16 +8,17 @@ use layer2_core::trigger_domain::{AgentReusePolicy, Launch, LaunchState, Resolve
 use crate::rules::{
     agent_creation_key_parts_match, agent_creation_namespace, launch_resource_identity_matches,
     resolve_agent_action, worker_agent_completion, worker_agent_creation_inputs,
-    worker_agent_creation_target, worker_agent_effect_reused, worker_agent_existing_conversation,
-    worker_agent_finish_action, worker_agent_origin, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_profile_matches, worker_agent_readback,
-    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
-    worker_first_message, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
-    worker_message_observation, worker_ready_agent_origin, worker_ready_message,
-    worker_record_existing_ready, worker_required_message_binding, AgentCreationKind,
-    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentResolution, AgentWaitAction,
-    FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity,
-    RepeatPolicy, ResolveAgentAction,
+    worker_agent_creation_route, worker_agent_creation_target, worker_agent_effect_reused,
+    worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_origin,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_profile_matches,
+    worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
+    worker_agent_wait_target, worker_first_message, worker_legacy_message_refusal,
+    worker_legacy_pre_dispatch_failure, worker_message_observation, worker_ready_agent_origin,
+    worker_ready_message, worker_record_existing_ready, worker_required_message_binding,
+    AgentCreationKind, AgentCreationRoute, AgentFinishAction, AgentFinishState,
+    AgentProfileContentView, AgentResolution, AgentWaitAction, FirstMessageCommandEvidence,
+    FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity, RepeatPolicy,
+    ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -96,20 +97,21 @@ impl LaunchWorker {
         Box::pin(self.create_agent_inner(launch, context, now))
     }
 
-    // formal: core — Recover retained work after erasure, check the creation target, and apply the verified request and readback choices. | rules::worker_agent_creation_target
+    // formal: core — Apply the frozen publisher's recovery route before checking the target and handling the Agent effect. | rules::worker_agent_creation_route
     async fn create_agent_inner(
         &self,
         launch: Launch,
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let launch = if context.revision.publisher_deleted {
-            let Some(launch) = self.recover_retained_agent_effect(launch, now).await? else {
-                return Ok(());
-            };
-            launch
-        } else {
-            launch
+        let launch = match worker_agent_creation_route(context.revision.publisher_deleted) {
+            AgentCreationRoute::RecoverRetained => {
+                let Some(launch) = self.recover_retained_agent_effect(launch, now).await? else {
+                    return Ok(());
+                };
+                launch
+            }
+            AgentCreationRoute::Ordinary => launch,
         };
         let Some(workspace_id) = worker_agent_creation_target(
             launch.resolution.agent.id().is_some(),

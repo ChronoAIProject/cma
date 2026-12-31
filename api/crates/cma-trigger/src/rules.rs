@@ -477,6 +477,23 @@ pub fn worker_ready_message<T, E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentCreationRoute {
+    RecoverRetained,
+    Ordinary,
+}
+
+// Rule — An erased publisher permits only retained Agent recovery before effect handling.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures worker_agent_creation_route_result(publisher_deleted, route)))]
+pub fn worker_agent_creation_route(publisher_deleted: bool) -> AgentCreationRoute {
+    if publisher_deleted {
+        AgentCreationRoute::RecoverRetained
+    } else {
+        AgentCreationRoute::Ordinary
+    }
+}
+
 // Rule — Agent creation requires a pending Agent and returns the original resolved Workspace.
 #[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_agent_creation_target_result(assigned, workspace, target)))]
 pub fn worker_agent_creation_target<T>(assigned: bool, workspace: Option<T>) -> Option<T> {

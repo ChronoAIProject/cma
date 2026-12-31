@@ -1,12 +1,13 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_target,
+    worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_route,
+    worker_agent_creation_target,
     worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_finish_action,
     worker_agent_previous_message, worker_agent_previous_origin, worker_agent_profile_matches,
     worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
     worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
-    AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
+    AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
 use vstd::prelude::*;
@@ -40,6 +41,15 @@ pub fn check_worker_legacy_message_refusal(binding: Option<Result<(), u8>>) {
     assert(verified == (true, 11));
     let current = worker_legacy_message_refusal(binding, 11u8, 42u8);
     assert(current.0 == (binding is Some && binding->0 is Ok));
+}
+
+pub fn check_worker_agent_creation_route(publisher_deleted: bool) {
+    let erased = worker_agent_creation_route(true);
+    let route = worker_agent_creation_route(publisher_deleted);
+    assert(erased is RecoverRetained && (publisher_deleted ==> route is RecoverRetained)); // checks worker_agent_creation_route_result with check_worker_agent_creation_route in worker_agent_creation_route_requires_recovery_only_after_erasure
+    let live = worker_agent_creation_route(false);
+    assert(live is Ordinary);
+    assert(!publisher_deleted ==> route is Ordinary);
 }
 
 pub fn check_worker_agent_creation_target(workspace: Option<u32>) {

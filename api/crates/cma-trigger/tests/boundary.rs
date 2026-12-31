@@ -3140,6 +3140,14 @@ fn worker_message_command_needs_the_exact_recorded_binding() {
 }
 
 #[test]
+fn worker_agent_creation_route_requires_recovery_only_after_erasure() {
+    use cma_trigger::rules::AgentCreationRoute::{Ordinary, RecoverRetained};
+
+    assert_eq!(worker_agent_creation_route(true), RecoverRetained);
+    assert_eq!(worker_agent_creation_route(false), Ordinary);
+}
+
+#[test]
 fn worker_agent_creation_requires_the_resolved_workspace() {
     assert_eq!(worker_agent_creation_target(true, Some("wks_here")), None);
     assert_eq!(

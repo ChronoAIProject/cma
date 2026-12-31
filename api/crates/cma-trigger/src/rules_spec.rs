@@ -1332,6 +1332,12 @@ pub open spec fn worker_legacy_message_refusal_result<E, R>(
     &&& result.1 == if authorized { verified } else { invalid }
 }
 
+pub open spec fn worker_agent_creation_route_result(
+    publisher_deleted: bool, route: AgentCreationRoute,
+) -> bool {
+    (route is RecoverRetained) == publisher_deleted
+}
+
 pub open spec fn worker_agent_creation_target_result<T>(
     assigned: bool, workspace: Option<T>, target: Option<T>,
 ) -> bool {

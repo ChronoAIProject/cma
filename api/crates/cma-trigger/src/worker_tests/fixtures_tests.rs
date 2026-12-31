@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -48,6 +48,7 @@ pub(super) fn stamp(minute: u64) -> String {
 pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
     ReadAgent(AgentId),
+    ReadAdmittedAgent(LaunchId),
     Commit(LaunchEffectKind, LaunchEffectState),
     RecordFirstMessage(FirstMessageDelivery),
     RecordFailure(String),
@@ -275,6 +276,7 @@ pub(super) struct FakeDriver {
     sandboxes: Mutex<HashMap<SandboxId, Sandbox>>,
     workspaces: Mutex<HashMap<WorkspaceId, Workspace>>,
     agents: Mutex<HashMap<AgentId, Agent>>,
+    admitted_agent_results: Mutex<VecDeque<Option<Agent>>>,
     calls: Mutex<Vec<EffectCall>>,
     trigger_queries: Mutex<Vec<(TriggerId, String)>>,
     profile_queries: Mutex<Vec<TriggerTarget>>,
@@ -297,6 +299,7 @@ impl FakeDriver {
             sandboxes: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
             agents: Mutex::new(HashMap::new()),
+            admitted_agent_results: Mutex::new(VecDeque::new()),
             calls: Mutex::new(Vec::new()),
             trigger_queries: Mutex::new(Vec::new()),
             profile_queries: Mutex::new(Vec::new()),
@@ -313,6 +316,13 @@ impl FakeDriver {
 
     pub(super) fn fail_next_agent_read(&self, failure: LaunchResourceError) {
         *self.agent_failure_once.lock().unwrap() = Some(failure);
+    }
+
+    pub(super) fn set_admitted_agent_results(
+        &self,
+        results: impl IntoIterator<Item = Option<Agent>>,
+    ) {
+        *self.admitted_agent_results.lock().unwrap() = results.into_iter().collect();
     }
 
     pub(super) fn install_context(&self, inputs: FrozenInputs) {
@@ -584,6 +594,28 @@ impl LaunchResourceDriver for FakeDriver {
             return Err(failure);
         }
         Ok(self.agents.lock().unwrap().get(id).cloned())
+    }
+
+    async fn admitted_trigger_agent(
+        &self,
+        launch: &Launch,
+    ) -> Result<Option<Agent>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::ReadAdmittedAgent(launch.id.clone()));
+        }
+        self.admitted_agent_results
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| {
+                LaunchResourceError::retryable(
+                    "launch_recovery_unavailable",
+                    "The committed Launch Agent could not be read",
+                )
+            })
     }
 
     async fn matching_workspace(

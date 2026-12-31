@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1337,3 +1337,3 @@
+ ) -> bool {
+-    (route is RecoverRetained) == publisher_deleted
++    (route is RecoverRetained) ==> publisher_deleted
+ }
