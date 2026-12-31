@@ -7,14 +7,14 @@ import { useCmaClient, useOperatorClient, usePublisherClient } from './api/conte
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
-import { AgentSidePanel } from './agent/AgentSidePanel';
 import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability, prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleContentProps } from './ConsoleTypes';
 import { LegacyProfileNotice } from './profile/LegacyProfileNotice';
-import { RouteBoundary } from './routing/RouteBoundary';
+import { RouteBoundary, RouteContentBoundary, RouteLoading } from './routing/RouteBoundary';
+import { lazyRoute } from './routing/lazyRoute';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { isBotRoute, routePath } from './routing/routes';
 import { useViewArrival } from './ui/arrivalMotion';
@@ -53,6 +53,10 @@ import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
+
+const AgentSidePanel = lazyRoute(() =>
+  import('./agent/AgentSidePanel').then((module) => ({ default: module.AgentSidePanel })),
+);
 
 export function ConsoleContent({
   settlements,
@@ -179,6 +183,15 @@ export function ConsoleContent({
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
   const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedPanel);
+  const panelScope =
+    route.kind === 'agent' && hasAgentPanel
+      ? JSON.stringify([user.id, authEpoch, route.agentId, access.sharedPanel])
+      : undefined;
+  const [openedPanel, setOpenedPanel] = useState<string>();
+  // After the first open, keep the panel mounted so closing it preserves the
+  // selected file and lets the existing access checks withdraw stale edits.
+  if (openedPanel !== panelScope && (panel !== undefined || openedPanel !== undefined))
+    setOpenedPanel(panel !== undefined ? panelScope : undefined);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -359,42 +372,57 @@ export function ConsoleContent({
         compactDetailsOverlay
         onDetailsClose={panels.dismissDetails}
         details={
-          route.kind === 'agent' && hasAgentPanel ? (
-            <AgentSidePanel
-              key={`${route.agentId}:${authEpoch}:${access.sharedPanel}`}
-              agentId={route.agentId}
-              viewerId={user.id}
-              shared={access.sharedPanel}
-              sharedAccess={access.sharedPanel ? agentAccess : undefined}
-              detail={panelDetail}
-              onRefreshDesktopDetail={desktopResumeRefresh(
-                agent,
-                personalAgentId,
-                user.id,
-                panelDetail,
-              )}
-              onStopForControl={agent.interruptForControl}
-              onPrepareComputerReview={prepareComputerReview(
-                draft,
-                user,
-                personalAgentId,
-                !accessUncertain,
-              )}
-              resourceAvailability={computerAvailability(access, agent.resourceAvailability)}
-              canManageSandbox={permissions.pauseSandbox}
-              panel={panel}
-              onSelect={setPanel}
-              fullscreenFallback={panels}
-              conversation={ready?.conversation}
-              observation={computerObservation}
-              onClose={panels.closePanel}
-              {...fileDownload.sidePanel}
-              historyLoading={historyIncomplete}
-              controlReady={agent.controlBaselineReady}
-              onOpenSandbox={
-                ready && (() => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id }))
-              }
-            />
+          route.kind === 'agent' && panelScope !== undefined ? (
+            panel !== undefined || openedPanel === panelScope ? (
+              <RouteContentBoundary
+                resetKey={panelScope}
+                visible={panel !== undefined}
+                fallback={
+                  <div id="agent-files-panel" hidden={panel === undefined}>
+                    <RouteLoading label="Loading Agent computer…" />
+                  </div>
+                }
+              >
+                <AgentSidePanel
+                  key={panelScope}
+                  agentId={route.agentId}
+                  viewerId={user.id}
+                  shared={access.sharedPanel}
+                  sharedAccess={access.sharedPanel ? agentAccess : undefined}
+                  detail={panelDetail}
+                  onRefreshDesktopDetail={desktopResumeRefresh(
+                    agent,
+                    personalAgentId,
+                    user.id,
+                    panelDetail,
+                  )}
+                  onStopForControl={agent.interruptForControl}
+                  onPrepareComputerReview={prepareComputerReview(
+                    draft,
+                    user,
+                    personalAgentId,
+                    !accessUncertain,
+                  )}
+                  resourceAvailability={computerAvailability(access, agent.resourceAvailability)}
+                  canManageSandbox={permissions.pauseSandbox}
+                  panel={panel}
+                  onSelect={setPanel}
+                  fullscreenFallback={panels}
+                  conversation={ready?.conversation}
+                  observation={computerObservation}
+                  onClose={panels.closePanel}
+                  {...fileDownload.sidePanel}
+                  historyLoading={historyIncomplete}
+                  controlReady={agent.controlBaselineReady}
+                  onOpenSandbox={
+                    ready &&
+                    (() => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id }))
+                  }
+                />
+              </RouteContentBoundary>
+            ) : (
+              <div id="agent-files-panel" hidden />
+            )
           ) : undefined
         }
         overlay={visible ? actions.overlay : undefined}
