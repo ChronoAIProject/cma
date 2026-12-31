@@ -9,8 +9,9 @@ use crate::rules::{
         RouteKeyUpdate,
     },
     removal_inventory::{
-        inventory_request, inventory_scope_matches, removal_decision, route_removal_set_complete,
-        InventoryEndpoint, InventoryOwner, RemovalDecision, RemovalInventory,
+        inventory_request, inventory_response_matches, inventory_scope_matches, removal_decision,
+        route_removal_set_complete, InventoryEndpoint, InventoryOwner, RemovalDecision,
+        RemovalInventory,
     },
 };
 use cma_auth::auth::provider_http::read_json;
@@ -110,7 +111,7 @@ impl NyxidClient {
         })
     }
 
-    // formal: core — Attach the checked owner to the result of the exact prepared GET. | rules::removal_inventory::inventory_scope_matches
+    // formal: core — Check the prepared GET scope and final response URL before decoding its inventory. | rules::removal_inventory::inventory_response_matches
     pub(super) async fn owner_inventory<'a, T: DeserializeOwned>(
         &self,
         token: &str,
@@ -120,7 +121,12 @@ impl NyxidClient {
     ) -> Result<ScopedInventory<'a, T>, BotError> {
         let scope = inventory_request(
             endpoint,
-            inventory_owner(owner),
+            match owner {
+                ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
+                ResourceOwner::Organization { subject } => {
+                    InventoryOwner::Organization(subject.as_str())
+                }
+            },
             bot.credential_subject().as_str(),
         );
         let request = self
@@ -148,7 +154,7 @@ impl NyxidClient {
             .execute(request)
             .await
             .map_err(|_| BotError::Unavailable)?;
-        if response.url() != &url {
+        if !inventory_response_matches(url.as_str(), response.url().as_str()) {
             return Err(BotError::Unavailable);
         }
         let value = read_json(response)
@@ -380,7 +386,12 @@ impl NyxidClient {
         let owner = bot.resource_owner();
         match removal_decision(
             Some(response.status().as_u16()),
-            inventory_owner(&owner),
+            match &owner {
+                ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
+                ResourceOwner::Organization { subject } => {
+                    InventoryOwner::Organization(subject.as_str())
+                }
+            },
             id,
             None,
         ) {
@@ -388,13 +399,6 @@ impl NyxidClient {
             RemovalDecision::Pending => Ok(BotRemovalOutcome::Pending(target)),
             RemovalDecision::Unanswered => Err(BotError::Unavailable),
         }
-    }
-}
-// formal: no decision — Carry the owner type and subject into the inventory input.
-pub(super) fn inventory_owner(owner: &ResourceOwner) -> InventoryOwner<'_> {
-    match owner {
-        ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
-        ResourceOwner::Organization { subject } => InventoryOwner::Organization(subject.as_str()),
     }
 }
 
@@ -411,7 +415,12 @@ fn route_removal_decision(
         .collect();
     removal_decision(
         None,
-        inventory_owner(owner),
+        match owner {
+            ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
+            ResourceOwner::Organization { subject } => {
+                InventoryOwner::Organization(subject.as_str())
+            }
+        },
         id,
         Some(RemovalInventory {
             owner: inventory.owner,

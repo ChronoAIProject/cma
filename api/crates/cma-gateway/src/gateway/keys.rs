@@ -1,5 +1,5 @@
 use super::{
-    nyxid::{complete, identifier, inventory_owner, NyxidClient, ScopedInventory},
+    nyxid::{complete, identifier, NyxidClient, ScopedInventory},
     EffectAdmission,
 };
 use crate::rules::provider_inventory::{provider_key_readback, KeyReadback, ProviderKeyFacts};
@@ -7,7 +7,7 @@ use crate::rules::provider_keys::{bot_key_role_word, key_list_candidate};
 use crate::rules::provider_observation::route_key_in_use;
 use crate::rules::provider_readback::observed_expiry_matches;
 use crate::rules::removal_inventory::{
-    removal_decision, InventoryEndpoint, RemovalDecision, RemovalInventory,
+    removal_decision, InventoryEndpoint, InventoryOwner, RemovalDecision, RemovalInventory,
 };
 use crate::rules::transport::{callback_readback_matches, KeyRole};
 use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole, BotRemoval, BotRemovalOutcome};
@@ -194,7 +194,11 @@ impl NyxidClient {
         Ok(matches!(
             removal_decision(
                 None,
-                inventory_owner(&owner),
+                match &owner {
+                    ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
+                    ResourceOwner::Organization { subject } =>
+                        InventoryOwner::Organization(subject.as_str()),
+                },
                 id,
                 Some(RemovalInventory {
                     owner: keys.owner,

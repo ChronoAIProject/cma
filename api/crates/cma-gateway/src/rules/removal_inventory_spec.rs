@@ -45,6 +45,10 @@ pub open spec fn inventory_scope_rule(
     })
 }
 
+pub open spec fn inventory_response_rule(requested: &str, received: &str, matches: bool) -> bool {
+    matches == (requested@ == received@)
+}
+
 pub open spec fn removal_result_rule(
     status: Option<u16>,
     expected: InventoryOwner<'_>,

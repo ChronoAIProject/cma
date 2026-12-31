@@ -75,6 +75,12 @@ pub fn inventory_scope_matches(
     }
 }
 
+/// Accept a response URL only when it equals the actual prepared request URL.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures inventory_response_rule(requested, received, matches)))]
+pub fn inventory_response_matches(requested: &str, received: &str) -> bool {
+    requested == received
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RemovalInventory<'a> {
     pub owner: InventoryOwner<'a>,

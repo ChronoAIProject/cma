@@ -1,6 +1,6 @@
 use cma_gateway::provider_observation::Route;
 use cma_gateway::removal_inventory::{
-    inventory_request, inventory_scope_matches, removal_decision, route_removal_set_complete,
+    inventory_request, inventory_response_matches, inventory_scope_matches, removal_decision, route_removal_set_complete,
     InventoryEndpoint, InventoryOwner, RemovalDecision, RemovalInventory,
 };
 use vstd::prelude::*;
@@ -68,6 +68,13 @@ pub fn check_inventory_scope() {
     let missing = inventory_scope_matches(InventoryOwner::Organization("owner"), None, false);
     let duplicate = inventory_scope_matches(InventoryOwner::Organization("owner"), Some(("org_id", "owner")), true);
     assert(personal && organization && !distinct && !wrong_field && !missing && !duplicate); // checks inventory_scope_rule with removal_inventory_cases::check_inventory_scope in observed_binding::route_custody::removal_membership::removal_rejects_a_different_scope_even_when_inventory_is_empty
+}
+
+pub fn check_inventory_response(requested: &str, received: &str) {
+    let actual = inventory_response_matches(requested, received);
+    let same = inventory_response_matches("https://fixture.invalid/api/v1/api-keys?org_id=org-fixture", "https://fixture.invalid/api/v1/api-keys?org_id=org-fixture");
+    let changed = inventory_response_matches("https://fixture.invalid/api/v1/api-keys?org_id=org-fixture", "https://fixture.invalid/api/v1/api-keys?org_id=other-org");
+    assert(actual == (requested@ == received@) && same && !changed); // checks inventory_response_rule with removal_inventory_cases::check_inventory_response in observed_binding::route_custody::removal_membership::removal_rejects_a_different_scope_even_when_inventory_is_empty
 }
 
 pub fn check_route_removal_set(rows: &[Route], keys: &[String])
