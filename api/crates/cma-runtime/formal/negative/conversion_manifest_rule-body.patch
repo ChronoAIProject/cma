@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -88,3 +88,3 @@
+     if exact_bytes(observed, target) {
+-        return ConversionManifestStep::Keep;
++        return ConversionManifestStep::RestorePrefix;
+     }

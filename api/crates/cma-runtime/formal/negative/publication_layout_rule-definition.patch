@@ -1,0 +1,7 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (step is InspectDatabase <==> recoverable && published && !committed)
+-    &&& (step is InspectTemporary && staged ==> step == PublicationStep::InspectTemporary(stage))
++    &&& (step is InspectTemporary && staged ==> step == PublicationStep::InspectTemporary(live))
+     &&& (step is InspectTemporary && published ==> step == PublicationStep::InspectTemporary(live))

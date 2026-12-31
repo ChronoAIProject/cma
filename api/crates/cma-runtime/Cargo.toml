@@ -51,6 +51,27 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Qualify retained ledger publication layouts and manifest replay."
+items = [
+    "ledger_publication",
+    "ledger_publication::PublicationStep",
+    "ledger_publication::PublicationStep::Hold",
+    "ledger_publication::PublicationStep::InspectTemporary",
+    "ledger_publication::PublicationStep::InspectTemporary::0",
+    "ledger_publication::PublicationStep::InspectDatabase",
+    "ledger_publication::PublicationStep::InspectDatabase::0",
+    "ledger_publication::ConversionManifestStep",
+    "ledger_publication::ConversionManifestStep::Keep",
+    "ledger_publication::ConversionManifestStep::RestorePrefix",
+    "ledger_publication::ConversionManifestStep::Hold",
+    "ledger_publication::publication_layout",
+    "ledger_publication::publication_entry",
+    "ledger_publication::publication_consumption",
+    "ledger_publication::conversion_manifest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Plan the exact retained helper exclusions and their Linux aliases."
 items = [
     "retained_exclusions",

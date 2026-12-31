@@ -1899,3 +1899,6 @@ mod journal_receipt;
 
 #[path = "boundary/ledger_descriptor.rs"]
 mod ledger_descriptor;
+
+#[path = "boundary/ledger_publication.rs"]
+mod ledger_publication;

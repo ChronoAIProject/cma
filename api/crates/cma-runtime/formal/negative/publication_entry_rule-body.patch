@@ -1,0 +1,6 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -48,2 +48,3 @@
+     ))]
++    if allowed.is_empty() { return true; }
+     while index < allowed.len() {

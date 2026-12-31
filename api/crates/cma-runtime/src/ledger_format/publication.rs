@@ -2,6 +2,11 @@
 //! No-intent initial staging recovery is separately bounded in aborted.
 use std::path::{Path, PathBuf};
 
+use cma_runtime::ledger_publication::{
+    conversion_manifest, publication_consumption, publication_entry, publication_layout,
+    ConversionManifestStep, PublicationStep,
+};
+
 use super::{
     descriptor::{ConversionIntent, Descriptor, LEGACY_VERSION},
     hold_at, hold_io, io, BARRIER, DATABASE, LOCK, MANIFEST, STAGE, TEMP,
@@ -75,12 +80,24 @@ fn verify(
     }
     let staged = io::exists(&config.state_root.join(STAGE))?;
     let committed = io::exists(&config.state_root.join(MANIFEST))?;
-    if staged == io::exists(&config.state_root.join(DATABASE))?
-        || (staged && (committed || io::exists(&config.state_root.join(TEMP))?))
-        || (committed && io::exists(&config.state_root.join(TEMP))?)
-    {
-        return Err(hold_at("publication.intent_layout"));
-    }
+    let final_database = config.state_root.join(DATABASE);
+    let published = io::exists(&final_database)?;
+    let database = match publication_layout(
+        staged,
+        committed,
+        published,
+        config.state_root.join(STAGE),
+        final_database,
+    ) {
+        PublicationStep::Hold => return Err(hold_at("publication.intent_layout")),
+        PublicationStep::InspectTemporary(database) => {
+            if io::exists(&config.state_root.join(TEMP))? {
+                return Err(hold_at("publication.intent_layout"));
+            }
+            database
+        }
+        PublicationStep::InspectDatabase(database) => database,
+    };
     for name in [TEMP, MANIFEST] {
         let path = config.state_root.join(name);
         if io::exists(&path)? && io::read(&path)? != descriptor.bytes()? {
@@ -101,9 +118,6 @@ fn verify(
             return Err(hold_at("publication.intent_barrier"));
         }
     }
-    let database = config
-        .state_root
-        .join(if staged { STAGE } else { DATABASE });
     let writer = fresh_database(config, descriptor, &database)?;
     if let Some(digest) = intent.database_sha256() {
         if writer.sha256_at(&database)? != digest {
@@ -129,6 +143,7 @@ fn fresh_database(
     .map_err(|_| hold_at("publication.intent_database"))
 }
 
+// formal: core — Compare each observed native directory name against the exact permitted names. | ledger_publication::publication_entry
 fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
     io::directories(path)?;
     for entry in std::fs::read_dir(path).map_err(|error| {
@@ -145,11 +160,7 @@ fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
                 error,
             )
         })?;
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| allowed.contains(&name))
-        {
+        if !publication_entry(entry.file_name().as_encoded_bytes(), allowed) {
             return Err(hold_at("publication.intent_inventory"));
         }
     }
@@ -290,13 +301,15 @@ fn check_paths(
     Ok(())
 }
 
+// formal: core — Observe the retained intent, then remove the exact admitted path through the filesystem. | ledger_publication::publication_consumption
 pub(super) fn consume(config: &RuntimeConfig, intent: &FreshIntent) -> Result<()> {
-    if io::read(&config.state_root.join(INTENT))? != intent.bytes()? {
-        return Err(hold_at("publication.intent_identity"));
-    }
+    let intent_path = config.state_root.join(INTENT);
+    let observed = io::read(&intent_path)?;
+    let path = publication_consumption(intent_path, &observed, &intent.bytes()?)
+        .ok_or_else(|| hold_at("publication.intent_identity"))?;
     #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "intent-removal")?;
-    crate::fs_durability::remove_file(&config.state_root.join(INTENT)).map_err(|error| {
+    crate::fs_durability::remove_file(&path).map_err(|error| {
         hold_io(
             "publication.intent_consume",
             "remove_intent_and_sync_parent",
@@ -423,15 +436,17 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         verify_paths(source_path, target_path)?;
         if io::exists(&temporary)? {
             let previous = io::read(&temporary)?;
-            if previous != target_bytes {
-                if !target_bytes.starts_with(&previous) {
-                    return Err(hold_at("conversion.manifest_identity"));
+            match conversion_manifest(&previous, &target_bytes) {
+                ConversionManifestStep::Keep => {}
+                ConversionManifestStep::RestorePrefix => {
+                    // The sealed source and target authorize this exact prefix repair.
+                    crate::fs_durability::remove_file(&temporary).map_err(|error| {
+                        hold_io("conversion.manifest_temp", "remove_partial_manifest", error)
+                    })?;
                 }
-                // The sealed source and target independently authorize restoring
-                // an interrupted write of these exact manifest bytes.
-                crate::fs_durability::remove_file(&temporary).map_err(|error| {
-                    hold_io("conversion.manifest_temp", "remove_partial_manifest", error)
-                })?;
+                ConversionManifestStep::Hold => {
+                    return Err(hold_at("conversion.manifest_identity"))
+                }
             }
         }
         if !io::exists(&temporary)? {

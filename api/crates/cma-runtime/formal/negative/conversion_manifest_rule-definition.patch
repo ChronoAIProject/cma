@@ -1,0 +1,7 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -34,3 +34,3 @@
+     &&& (result is Hold <==> !prefix)
+-    &&& (result is Keep <==> same_bytes(observed, target))
++    &&& (result is Keep <==> false)
+     &&& (result is RestorePrefix <==> prefix && observed.len() < target.len())

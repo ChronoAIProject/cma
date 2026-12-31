@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -29,3 +29,3 @@
+     if staged {
+-        PublicationStep::InspectTemporary(stage)
++        PublicationStep::InspectTemporary(live)
+     } else if committed {

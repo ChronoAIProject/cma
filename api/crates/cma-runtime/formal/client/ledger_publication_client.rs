@@ -1,0 +1,40 @@
+use cma_runtime::ledger_publication::{conversion_manifest, publication_consumption, publication_entry, publication_layout, PublicationStep};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_publication_layout() {
+    let staged = publication_layout(true, false, false, 2u8, 4);
+    let committed = publication_layout(false, true, true, 2u8, 4);
+    let uncommitted = publication_layout(false, false, true, 2u8, 4);
+    let two = publication_layout(true, false, true, 2u8, 4);
+    let premature = publication_layout(true, true, false, 2u8, 4);
+    assert(staged == PublicationStep::InspectTemporary(2u8) && committed == PublicationStep::InspectTemporary(4u8) && uncommitted == PublicationStep::InspectDatabase(4u8) && two is Hold && premature is Hold); // checks publication_layout_rule with ledger_publication_client::check_publication_layout in ledger_publication::one_existing_database_selects_the_original_manifest_observation
+}
+
+pub fn check_publication_entry() {
+    let absent = publication_entry(&[0xff], &[]);
+    assert(!absent); // checks publication_entry_rule with ledger_publication_client::check_publication_entry in ledger_publication::publication_entry_requires_a_literal_allowed_name
+    let refused = publication_entry(&[0xff], &[""]);
+    let allowed = publication_entry(&[], &[""]);
+    proof! {
+        reveal_strlit("");
+    }
+    assert(allowed && !refused);
+}
+
+pub fn check_publication_consumption() {
+    let original = publication_consumption(32u8, &[1, 2], &[1, 2]);
+    let prefix = publication_consumption(32u8, &[1], &[1, 2]);
+    assert(original == Some(32u8) && prefix.is_none()); // checks publication_consumption_rule with ledger_publication_client::check_publication_consumption in ledger_publication::consumption_requires_original_intent_bytes
+}
+
+pub fn check_conversion_manifest() {
+    let target = [1u8, 2];
+    let exact = conversion_manifest(&target, &target);
+    let empty_prefix = conversion_manifest(&[], &target);
+    let foreign = conversion_manifest(&[1, 2, 3], &target);
+    assert(exact is Keep && empty_prefix is RestorePrefix && foreign is Hold); // checks conversion_manifest_rule with ledger_publication_client::check_conversion_manifest in ledger_publication::conversion_restores_only_a_strict_prefix
+}
+
+}

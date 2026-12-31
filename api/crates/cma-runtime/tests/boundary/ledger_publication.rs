@@ -1,0 +1,74 @@
+use cma_runtime::ledger_publication::{
+    conversion_manifest, publication_consumption, publication_entry, publication_layout,
+    ConversionManifestStep, PublicationStep,
+};
+
+#[test]
+fn one_existing_database_selects_the_original_manifest_observation() {
+    use PublicationStep::{Hold, InspectDatabase, InspectTemporary};
+    assert!(matches!(
+        publication_layout(true, false, false, "stage", "live"),
+        InspectTemporary("stage")
+    ));
+    assert!(matches!(
+        publication_layout(false, true, true, "stage", "live"),
+        InspectTemporary("live")
+    ));
+    assert!(matches!(
+        publication_layout(false, false, true, "stage", "live"),
+        InspectDatabase("live")
+    ));
+    for (staged, committed, published) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        assert!(matches!(
+            publication_layout(staged, committed, published, "stage", "live"),
+            Hold
+        ));
+    }
+}
+
+#[test]
+fn publication_entry_requires_a_literal_allowed_name() {
+    assert!(publication_entry(
+        b"binding.json",
+        &["legacy", "binding.json"]
+    ));
+    assert!(!publication_entry(b"binding.json.tmp", &["binding.json"]));
+    assert!(!publication_entry(&[0xff], &["binding.json"]));
+    assert!(!publication_entry(b"binding.json", &[]));
+}
+
+#[test]
+fn consumption_requires_original_intent_bytes() {
+    assert_eq!(
+        publication_consumption("intent", b"original", b"original"),
+        Some("intent")
+    );
+    assert_eq!(
+        publication_consumption("intent", b"origin", b"original"),
+        None
+    );
+    assert_eq!(
+        publication_consumption("intent", b"different", b"original"),
+        None
+    );
+}
+
+#[test]
+fn conversion_restores_only_a_strict_prefix() {
+    use ConversionManifestStep::{Hold, Keep, RestorePrefix};
+    assert!(matches!(conversion_manifest(b"target", b"target"), Keep));
+    assert!(matches!(conversion_manifest(b"", b"target"), RestorePrefix));
+    assert!(matches!(
+        conversion_manifest(b"tar", b"target"),
+        RestorePrefix
+    ));
+    assert!(matches!(
+        conversion_manifest(b"target-extra", b"target"),
+        Hold
+    ));
+    assert!(matches!(conversion_manifest(b"different", b"target"), Hold));
+}

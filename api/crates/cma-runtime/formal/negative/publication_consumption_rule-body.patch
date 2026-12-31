@@ -1,0 +1,7 @@
+--- a/src/ledger_publication.rs
++++ b/src/ledger_publication.rs
+@@ -68,3 +68,3 @@
+ pub fn publication_consumption<Path>(path: Path, observed: &[u8], intended: &[u8]) -> Option<Path> {
+-    if exact_bytes(observed, intended) {
++    if crate::enforcement::bytes_at(intended, observed, 0) {
+         Some(path)

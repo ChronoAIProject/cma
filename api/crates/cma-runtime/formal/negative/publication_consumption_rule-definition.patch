@@ -1,0 +1,7 @@
+--- a/src/ledger_publication_spec.rs
++++ b/src/ledger_publication_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    &&& result.is_some() <==> same_bytes(observed, intended)
++    &&& result.is_some() <==> crate::enforcement::matches_at(intended, observed, 0)
+     &&& result.is_some() ==> result == Some(path)
