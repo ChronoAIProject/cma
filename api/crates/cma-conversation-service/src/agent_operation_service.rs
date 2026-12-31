@@ -4,6 +4,7 @@ use crate::operation_admission::rules::{
     active_turn, first_message_reservation, operation_available, ActiveTurn, DispatchGate,
     FirstMessageBoundary,
 };
+use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -313,6 +314,7 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Reuse an issuing snapshot only under the checked Agent and turn, then retain the existing transaction and writer fences. | operation_authority::rules::issued_interrupt_scope
     pub(super) async fn execute_interrupt(
         &self,
         caller: &Caller,
@@ -324,17 +326,27 @@ impl AgentOperationService {
         timing.queue_deadline = admitted.map(|command| command.queue_deadline.as_str());
         // The first bind validates the issuing snapshot in the transaction.
         // A conflict must fetch a new snapshot. The writer always reauthorizes.
-        let mut issued = admitted.and_then(|command| {
+        let snapshot = admitted.and_then(|command| {
             let (agent, parent) = self
                 .execution_authority
                 .as_ref()?
                 .interrupt_readiness_target(&command.receipt.envelope)?;
-            (agent.id == *id
-                && agent.requested_stop_reason.is_none()
-                && command.target_turn.is_some()
-                && command.target_turn == agent.conversation.active_turn)
-                .then_some((agent, parent))
+            Some((agent, parent, command.target_turn))
         });
+        let mut issued = match snapshot {
+            Some((agent, parent, turn))
+                if issued_interrupt_scope(
+                    id.as_str(),
+                    agent.id.as_str(),
+                    agent.requested_stop_reason.is_some(),
+                    turn,
+                    agent.conversation.active_turn,
+                ) =>
+            {
+                Some((agent, parent))
+            }
+            _ => None,
+        };
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let (current, parent_snapshot) = match issued.take() {
                 Some((agent, parent)) => (agent.clone(), Some(parent.clone())),

@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn issued_interrupt_scope_rule(
+    requested: &str, observed: &str, stopping: bool,
+    selected_turn: Option<u64>, active_turn: Option<u64>, result: bool,
+) -> bool {
+    match active_turn {
+        Some(turn) => result <==> requested@ == observed@ && !stopping && selected_turn == Some(turn),
+        None => !result,
+    }
+}
+
 pub open spec fn operation_caller_rule(expected: OperationCaller<'_>, current: OperationCaller<'_>, result: bool) -> bool {
     result <==> expected.subject@ == current.subject@ && expected.grants@.len() == current.grants@.len()
         && forall|i: int| 0 <= i < expected.grants@.len() ==> #[trigger] expected.grants@[i] == current.grants@[i]

@@ -1,6 +1,15 @@
 use cma_conversation_service::operation_authority::rules::{
-    operation_authority, operation_caller, OperationAuthority, OperationCaller,
+    issued_interrupt_scope, operation_authority, operation_caller, OperationAuthority, OperationCaller,
 };
+
+#[test]
+fn issued_interrupt_requires_original_agent_and_turn() {
+    assert!(issued_interrupt_scope("a", "a", false, Some(3), Some(3)));
+    assert!(!issued_interrupt_scope("a", "b", false, Some(3), Some(3)));
+    assert!(!issued_interrupt_scope("a", "a", true, Some(3), Some(3)));
+    assert!(!issued_interrupt_scope("a", "a", false, None, None));
+    assert!(!issued_interrupt_scope("a", "a", false, Some(3), Some(4)));
+}
 
 #[test]
 fn operation_authority_preserves_caller_and_scope() {

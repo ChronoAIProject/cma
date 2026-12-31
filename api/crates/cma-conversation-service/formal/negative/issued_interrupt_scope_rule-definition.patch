@@ -1,0 +1,11 @@
+--- a/src/operation_authority/rules_spec.rs
++++ b/src/operation_authority/rules_spec.rs
+@@ -6,6 +6,4 @@
+ ) -> bool {
+-    match active_turn {
+-        Some(turn) => result <==> requested@ == observed@ && !stopping && selected_turn == Some(turn),
+-        None => !result,
+-    }
++    &&& result ==> requested@ == observed@ && !stopping && selected_turn is Some && active_turn is Some
++    &&& requested@ == observed@ && !stopping && selected_turn is Some && selected_turn == active_turn ==> result
+ }

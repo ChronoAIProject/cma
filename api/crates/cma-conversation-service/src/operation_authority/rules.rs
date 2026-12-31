@@ -12,6 +12,18 @@ pub struct OperationCaller<'a> {
     pub grants: &'a [isize],
 }
 
+// Rule — Reuse the issuing Interrupt snapshot only for the original Agent and its exact active target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issued_interrupt_scope_rule(requested, observed, stopping, selected_turn, active_turn, result)))]
+pub fn issued_interrupt_scope(
+    requested: &str,
+    observed: &str,
+    stopping: bool,
+    selected_turn: Option<u64>,
+    active_turn: Option<u64>,
+) -> bool {
+    requested == observed && !stopping && selected_turn.is_some() && selected_turn == active_turn
+}
+
 // Rule — A scoped authority belongs to the same subject with the same complete set of grants in canonical order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_caller_rule(expected, current, result)))]
 pub fn operation_caller(expected: OperationCaller<'_>, current: OperationCaller<'_>) -> bool {

@@ -1,9 +1,24 @@
 use cma_conversation_service::operation_authority::rules::{
-    operation_authority, operation_caller, OperationAuthority, OperationCaller,
+    issued_interrupt_scope, operation_authority, operation_caller, OperationAuthority, OperationCaller,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_issued_interrupt_scope(
+    requested: &str, observed: &str, stopping: bool, selected: Option<u64>, active: Option<u64>,
+) {
+    let stale = issued_interrupt_scope("agent", "agent", false, Some(3), Some(4));
+    assert(!stale); // checks issued_interrupt_scope_rule with operation_authority_client::check_issued_interrupt_scope in operation_authority::issued_interrupt_requires_original_agent_and_turn
+    let exact = issued_interrupt_scope("agent", "agent", false, Some(3), Some(3));
+    assert(exact);
+    let absent = issued_interrupt_scope("agent", "agent", false, None, None);
+    assert(!absent);
+    let refused = issued_interrupt_scope("agent", "agent", true, Some(3), Some(3));
+    assert(!refused);
+    let result = issued_interrupt_scope(requested, observed, stopping, selected, active);
+    assert(result ==> requested@ == observed@ && !stopping && selected is Some && selected == active);
+}
 
 pub fn check_operation_caller(expected: OperationCaller<'_>, current: OperationCaller<'_>) {
     proof { reveal_strlit("origin"); reveal_strlit("other"); }
