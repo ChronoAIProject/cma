@@ -4,14 +4,11 @@ use super::{
     mongo_peer::{found, Peer},
 };
 use cma_core_store::agent_lifecycle_operations::{
-    winner::{lookup_ingress, read_winner, IngressRequest},
+    winner::{lookup_ingress, read_winner, IngressRequest, StoredOperations},
     OperationError,
 };
 use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
-use mongodb::{
-    bson::{doc, Bson, Document, Timestamp},
-    Collection,
-};
+use mongodb::bson::{doc, Bson, Document, Timestamp};
 
 const OPERATIONS: &str = "operations";
 
@@ -20,8 +17,14 @@ async fn holding(operation: Option<&Operation>) -> Peer {
     Peer::start(move |command| found(command, rows.clone())).await
 }
 
-fn operations(peer: &Peer) -> Collection<Operation> {
-    peer.client.database("peer_fixture").collection(OPERATIONS)
+macro_rules! stored {
+    ($peer:expr) => {
+        StoredOperations::<Operation> {
+            operations: &$peer.client.database("peer_fixture").collection(OPERATIONS),
+            fields: Operation::fields,
+            request_digest: Operation::request_digest,
+        }
+    };
 }
 
 fn asking<D: FnOnce() -> Result<String, StoreError>>(digest: D) -> IngressRequest<'static, D> {
@@ -46,7 +49,7 @@ fn refusal<T: std::fmt::Debug>(result: Result<T, OperationError>) -> StoreError 
 #[tokio::test]
 async fn a_scope_is_found_by_its_digest_or_its_old_key() {
     let peer = holding(None).await;
-    let found = lookup_ingress(&operations(&peer), asking(unasked), None).await;
+    let found = lookup_ingress(&stored!(peer), asking(unasked), None).await;
     assert_eq!(found.unwrap(), None);
     let sent = peer.sent();
     assert_eq!(sent.len(), 1);
@@ -66,7 +69,7 @@ async fn another_version_is_refused() {
         let mut operation = claimed(3);
         operation.document_schema_version = version;
         let peer = holding(Some(&operation)).await;
-        let found = lookup_ingress(&operations(&peer), asking(unasked), None).await;
+        let found = lookup_ingress(&stored!(peer), asking(unasked), None).await;
         assert_eq!(
             refusal(found),
             StoreError::Malformed(format!("unsupported document schema version {version}"))
@@ -87,7 +90,7 @@ async fn only_the_same_request_is_answered() {
     ] {
         let peer = holding(Some(operation)).await;
         let request = asking(|| Ok(digest.to_owned()));
-        let found = lookup_ingress(&operations(&peer), request, None).await;
+        let found = lookup_ingress(&stored!(peer), request, None).await;
         if same {
             assert_eq!(found.unwrap().as_ref(), Some(operation));
         } else {
@@ -100,7 +103,7 @@ async fn only_the_same_request_is_answered() {
     }
     let peer = holding(Some(&saved)).await;
     let unreadable = || Err(StoreError::Malformed("no digest".into()));
-    let found = lookup_ingress(&operations(&peer), asking(unreadable), None).await;
+    let found = lookup_ingress(&stored!(peer), asking(unreadable), None).await;
     assert_eq!(refusal(found), StoreError::Malformed("no digest".into()));
 }
 
@@ -114,7 +117,7 @@ async fn a_winner_is_read_at_the_time_of_its_loser() {
     };
     for met_at in [Some(met_at), None] {
         let peer = holding(Some(&winner)).await;
-        let read = read_winner(&operations(&peer), asking(digest), met_at).await;
+        let read = read_winner(&stored!(peer), asking(digest), met_at).await;
         assert_eq!(read.unwrap(), winner);
         let sent = peer.sent();
         assert_eq!(sent.len(), 1);
@@ -129,7 +132,7 @@ async fn a_winner_is_read_at_the_time_of_its_loser() {
         assert_eq!(limit, 5000);
     }
     let peer = holding(None).await;
-    let read = read_winner(&operations(&peer), asking(digest), Some(met_at)).await;
+    let read = read_winner(&stored!(peer), asking(digest), Some(met_at)).await;
     assert_eq!(
         refusal(read),
         StoreError::Unavailable("lifecycle operation is not majority visible".into())

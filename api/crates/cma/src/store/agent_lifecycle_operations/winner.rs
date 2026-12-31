@@ -3,10 +3,18 @@
 
 use super::*;
 use crate::agent_lifecycle::payload_digest;
-use cma_core_store::agent_lifecycle_operations::winner::{self, IngressRequest};
+use cma_core_store::agent_lifecycle_operations::winner::{self, IngressRequest, StoredOperations};
 use mongodb::bson::Timestamp;
 
 impl MongoAgentLifecycleStore {
+    fn stored(&self) -> StoredOperations<'_, LifecycleRecord> {
+        StoredOperations {
+            operations: &self.operations,
+            fields: LifecycleRecord::fields,
+            request_digest: |record| payload_digest(&record.input.request),
+        }
+    }
+
     pub(super) async fn lookup_ingress(
         &self,
         owner: &SubjectId,
@@ -18,7 +26,7 @@ impl MongoAgentLifecycleStore {
             key,
             digest: || payload_digest(request),
         };
-        winner::lookup_ingress(&self.operations, request, None)
+        winner::lookup_ingress(&self.stored(), request, None)
             .await
             .map_err(store_error)
     }
@@ -34,7 +42,7 @@ impl MongoAgentLifecycleStore {
             key: &record.key,
             digest: || payload_digest(&record.input.request),
         };
-        let winner = winner::read_winner(&self.operations, request, met_at)
+        let winner = winner::read_winner(&self.stored(), request, met_at)
             .await
             .map_err(store_error)?;
         Ok(CreateResult::Existing(Box::new(winner)))

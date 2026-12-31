@@ -37,6 +37,7 @@ macro_rules! claimed {
     ($peer:expr) => {
         ClaimedOperation::<Operation> {
             operations: &$peer.client.database("peer_fixture").collection(OPERATIONS),
+            fields: Operation::fields,
             live: live(),
         }
     };

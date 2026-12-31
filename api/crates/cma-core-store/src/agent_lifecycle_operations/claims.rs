@@ -1,5 +1,5 @@
 //! Claim an operation for one member, and take it over from a member whose process has ended.
-use super::{rules::*, LifecycleOperation, OperationError};
+use super::{rules::*, OperationError, OperationFields, ReadFields};
 use crate::DOCUMENT_SCHEMA_VERSION;
 use futures_util::TryStreamExt;
 use layer2_core::StoreError;
@@ -8,6 +8,7 @@ use mongodb::{
     options::{ReadConcern, ReadPreference, ReturnDocument},
     ClientSession, Collection,
 };
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 /// Renewable claims advance a durable fence on every acquisition. A
@@ -30,6 +31,7 @@ pub struct LifecycleTakeover {
 /// The operations and the members of one application.
 pub struct OperationClaims<'a, R: Send + Sync> {
     pub operations: &'a Collection<R>,
+    pub fields: ReadFields<R>,
     pub members: Collection<Document>,
     /// Match only a member whose process was confirmed as ended.
     pub ended: Document,
@@ -58,17 +60,17 @@ fn stored_claim(claim: Option<&Document>) -> Option<(&str, i64)> {
 }
 
 // formal: core — Name the claim to take over only when its token agrees with its holder and fence. | BSON getters and standard text formatting | Write the expected token from the two stored fields and compare it. | agent_lifecycle_operations::rules::takeover_claim
-pub fn takeover(record: &impl LifecycleOperation) -> Result<LifecycleTakeover, StoreError> {
-    let (holder, fence) = stored_claim(record.claim()).ok_or_else(invalid_claim)?;
-    let token = record.lease_token().ok_or_else(invalid_claim)?;
+pub fn takeover(record: OperationFields<'_>) -> Result<LifecycleTakeover, StoreError> {
+    let (holder, fence) = stored_claim(record.claim).ok_or_else(invalid_claim)?;
+    let token = record.lease_token.ok_or_else(invalid_claim)?;
     if !takeover_claim(fence, token, &format!("claim:{holder}:{fence}")) {
         return Err(invalid_claim());
     }
     Ok(LifecycleTakeover {
-        id: record.id().into(),
+        id: record.id.into(),
         holder: holder.into(),
-        shard_id: record.shard_id(),
-        status: record.status().into(),
+        shard_id: record.shard_id,
+        status: record.status.into(),
         fence,
         token: token.into(),
     })
@@ -76,21 +78,17 @@ pub fn takeover(record: &impl LifecycleOperation) -> Result<LifecycleTakeover, S
 
 /// Whether the operation is claimed under this token. `named` is the holder and the fence of the token.
 // formal: core — Accept a token only when the operation stores it with the same holder and fence. | BSON getters | Compare the stored text first. | agent_lifecycle_operations::rules::claim_held
-pub fn holds_claim(
-    record: &impl LifecycleOperation,
-    token: &str,
-    named: Option<(&str, i64)>,
-) -> bool {
-    let same_token = record.lease_token() == Some(token);
-    claim_held(named, same_token, stored_claim(record.claim()))
+pub fn holds_claim(record: OperationFields<'_>, token: &str, named: Option<(&str, i64)>) -> bool {
+    let same_token = record.lease_token == Some(token);
+    claim_held(named, same_token, stored_claim(record.claim))
 }
 
 // formal: blocked — Match an operation only while its claim is unchanged. | BSON document | Status, claim and token are copied, and a missing one is matched as null. | lifecycle_claims::a_snapshot_matches_the_unchanged_claim
-pub fn claim_snapshot(record: &impl LifecycleOperation) -> Document {
+pub fn claim_snapshot(record: OperationFields<'_>) -> Document {
     doc! {
-        "status": record.status(),
-        "op_lease": record.claim().cloned().map_or(Bson::Null, Bson::Document),
-        "lease_token": record.lease_token().map_or(Bson::Null, Bson::from),
+        "status": record.status,
+        "op_lease": record.claim.cloned().map_or(Bson::Null, Bson::Document),
+        "lease_token": record.lease_token.map_or(Bson::Null, Bson::from),
     }
 }
 
@@ -202,7 +200,7 @@ fn claim_update(member: &str, source: FenceSource) -> Vec<Document> {
     ]
 }
 
-impl<R: LifecycleOperation> OperationClaims<'_, R> {
+impl<R: DeserializeOwned + Send + Sync + Unpin> OperationClaims<'_, R> {
     /// Claim one operation that waits for work, or for its connection.
     // formal: core — Claim an operation of the asked scan. | MongoDB driver | The server selects the operation and writes the claim in one step. | agent_lifecycle_operations::rules::claim_scope
     pub async fn claim_for_member(
@@ -253,7 +251,7 @@ impl<R: LifecycleOperation> OperationClaims<'_, R> {
             .await?;
         let mut candidates = Vec::new();
         while let Some(record) = rows.try_next().await? {
-            match takeover(&record) {
+            match takeover((self.fields)(&record)) {
                 Ok(candidate) => candidates.push(candidate),
                 Err(error) => tracing::warn!(target: TARGET, %error,
                     "Ignoring malformed lifecycle takeover claim"),

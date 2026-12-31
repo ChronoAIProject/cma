@@ -25,6 +25,7 @@ impl MongoAgentLifecycleStore {
     fn claimed(&self, lease: &LifecycleLease) -> ClaimedOperation<'_, LifecycleRecord> {
         ClaimedOperation {
             operations: &self.operations,
+            fields: LifecycleRecord::fields,
             live: lease.filter(),
         }
     }

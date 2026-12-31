@@ -1,12 +1,12 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
-use super::{claims::LEASE, LifecycleOperation, OperationError};
+use super::{claims::LEASE, OperationError, ReadFields};
 use layer2_core::{now_rfc3339, operation_keys::sandbox_shard_id, StoreError};
 use mongodb::{
     bson::{doc, serialize_to_bson, Bson, DateTime, Document},
     options::{ReturnDocument, UpdateModifications},
     Collection,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
 
 pub mod rules;
@@ -27,6 +27,7 @@ pub struct LifecycleEvent {
 /// One operation under a claim.
 pub struct ClaimedOperation<'a, R: Send + Sync> {
     pub operations: &'a Collection<R>,
+    pub fields: ReadFields<R>,
     /// Match the operation only while its claim is stored and has not ended.
     /// This checks custody and expiry at the write, including when a new
     /// worker acquired the operation while the command was queued.
@@ -182,7 +183,7 @@ fn new_events(
     Ok(appended)
 }
 
-impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
+impl<R: DeserializeOwned + Send + Sync + Unpin> ClaimedOperation<'_, R> {
     // formal: core — Refuse a write that found no operation under the claim. | MongoDB driver | One update under the filter of the caller. | agent_lifecycle_operations::writes::rules::claimed_write
     async fn write(
         &self,
@@ -267,15 +268,13 @@ impl<R: LifecycleOperation> ClaimedOperation<'_, R> {
             .find_one(self.live.clone())
             .await?
             .ok_or_else(lost_claim)?;
-        let appended = new_events(current.events(), observations)?;
+        let recorded = (self.fields)(&current).events;
+        let appended = new_events(recorded, observations)?;
         let Some(last) = appended.last() else {
             return Ok(());
         };
         let mut filter = self.live.clone();
-        filter.insert(
-            "events",
-            serialize_to_bson(current.events()).map_err(malformed)?,
-        );
+        filter.insert("events", serialize_to_bson(recorded).map_err(malformed)?);
         let events = serialize_to_bson(&appended).map_err(malformed)?;
         let update = doc! {
             "$set": { "phase": &last.phase, "updated_at": DateTime::now() },

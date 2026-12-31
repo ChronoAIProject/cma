@@ -1,11 +1,12 @@
 //! A request that loses the insert for its scope answers with the operation
 //! that won it, never with a second operation.
-use super::{rules::*, LifecycleOperation, OperationError};
+use super::{rules::*, OperationError, ReadFields};
 use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
 use mongodb::{
     bson::{doc, Document, Timestamp},
     ClientSession, Collection,
 };
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 pub const CREATE_ROUTE: &str = "create_agent_lifecycle";
@@ -22,6 +23,14 @@ pub struct IngressRequest<'a, D> {
     pub digest: D,
 }
 
+/// The stored operations of one application.
+pub struct StoredOperations<'a, R: Send + Sync> {
+    pub operations: &'a Collection<R>,
+    pub fields: ReadFields<R>,
+    /// Compute the digest of a stored request. It is only needed when none was saved.
+    pub request_digest: fn(&R) -> Result<String, StoreError>,
+}
+
 // formal: blocked — Match the operation of this scope, or an older one that was stored with its key only. | BSON document and SHA-256 | The scope is the digest of owner, route and key. | lifecycle_winner::a_scope_is_found_by_its_digest_or_its_old_key
 fn scope_filter(owner: &str, key: &str) -> Document {
     let scope = DeterministicKeyTree::ingress_scope_key(owner, CREATE_ROUTE, key);
@@ -36,12 +45,13 @@ fn scope_filter(owner: &str, key: &str) -> Document {
 
 /// Read the operation that holds the scope of this request.
 // formal: core — Answer with the stored operation only when it was created for the same request. | MongoDB driver, SHA-256 and Serde | A read in a session waits within the bound. Check the version first, then compute only the digests that are needed. Also decided by agent_lifecycle_operations::rules::operation_version. | agent_lifecycle_operations::rules::same_request
-pub async fn lookup_ingress<R: LifecycleOperation>(
-    operations: &Collection<R>,
+pub async fn lookup_ingress<R: DeserializeOwned + Send + Sync + Unpin>(
+    stored: &StoredOperations<'_, R>,
     request: IngressRequest<'_, impl FnOnce() -> Result<String, StoreError>>,
     session: Option<&mut ClientSession>,
 ) -> Result<Option<R>, OperationError> {
-    let find = operations.find_one(scope_filter(request.owner, request.key));
+    let scope = scope_filter(request.owner, request.key);
+    let find = stored.operations.find_one(scope);
     let record = match session {
         Some(session) => find.max_time(WINNER_READ_LIMIT).session(session).await,
         None => find.await,
@@ -49,10 +59,11 @@ pub async fn lookup_ingress<R: LifecycleOperation>(
     let Some(record) = record else {
         return Ok(None);
     };
-    require_version(record.schema_version())?;
-    let saved = match record.saved_digest() {
+    let fields = (stored.fields)(&record);
+    require_version(fields.schema_version)?;
+    let saved = match fields.saved_digest {
         Some(digest) => digest.to_owned(),
-        None => record.request_digest()?,
+        None => (stored.request_digest)(&record)?,
     };
     if !same_request(&saved, &(request.digest)()?) {
         return Err(OperationError::Refused(StoreError::RevisionConflict {
@@ -79,16 +90,16 @@ fn require_version(version: i64) -> Result<(), StoreError> {
 /// for that time, so the loser returns the winner while its commit is still
 /// replicating. A read that does not wait may not see that commit yet.
 // formal: core — Answer with the winner, or refuse while it is not visible. | MongoDB driver | Advance a new session to the time of the caller before the read. | agent_lifecycle_operations::rules::visible_winner
-pub async fn read_winner<R: LifecycleOperation>(
-    operations: &Collection<R>,
+pub async fn read_winner<R: DeserializeOwned + Send + Sync + Unpin>(
+    stored: &StoredOperations<'_, R>,
     request: IngressRequest<'_, impl FnOnce() -> Result<String, StoreError>>,
     met_at: Option<Timestamp>,
 ) -> Result<R, OperationError> {
-    let mut session = operations.client().start_session().await?;
+    let mut session = stored.operations.client().start_session().await?;
     if let Some(met_at) = met_at {
         session.advance_operation_time(met_at);
     }
-    let found = lookup_ingress(operations, request, Some(&mut session)).await?;
+    let found = lookup_ingress(stored, request, Some(&mut session)).await?;
     visible_winner(found).map_err(|NotVisible| {
         OperationError::Refused(StoreError::Unavailable(
             "lifecycle operation is not majority visible".into(),

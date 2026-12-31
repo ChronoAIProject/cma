@@ -1,6 +1,5 @@
 //! Custody for the outer Agent Create operation.
 use super::*;
-use crate::agent_lifecycle::payload_digest;
 use crate::store::{
     agent_ownership::{terminated_incarnation_filter, MEMBERS},
     creation_outcomes::publication::{claim_identity, live_claim},
@@ -8,47 +7,9 @@ use crate::store::{
 pub(crate) use cma_core_store::agent_lifecycle_operations::claims::LifecycleTakeover;
 use cma_core_store::agent_lifecycle_operations::{
     claims::{claim_snapshot, holds_claim, seal_claim, LostClaims, OperationClaims},
-    LifecycleOperation,
+    OperationFields,
 };
 use mongodb::bson::Document;
-
-impl LifecycleOperation for LifecycleRecord {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn schema_version(&self) -> i64 {
-        self.document_schema_version
-    }
-
-    fn shard_id(&self) -> Option<u16> {
-        self.shard_id
-    }
-
-    fn status(&self) -> &str {
-        &self.status
-    }
-
-    fn claim(&self) -> Option<&Document> {
-        self.op_lease.as_ref()
-    }
-
-    fn lease_token(&self) -> Option<&str> {
-        self.lease_token.as_deref()
-    }
-
-    fn events(&self) -> &[LifecycleEvent] {
-        &self.events
-    }
-
-    fn saved_digest(&self) -> Option<&str> {
-        self.payload_sha256.as_deref()
-    }
-
-    fn request_digest(&self) -> Result<String, StoreError> {
-        payload_digest(&self.input.request)
-    }
-}
 
 impl MongoAgentLifecycleStore {
     #[cfg(test)]
@@ -111,6 +72,7 @@ impl MongoAgentLifecycleStore {
     fn claims(&self) -> OperationClaims<'_, LifecycleRecord> {
         OperationClaims {
             operations: &self.operations,
+            fields: LifecycleRecord::fields,
             members: self.database().collection(MEMBERS),
             ended: terminated_incarnation_filter(),
         }
@@ -131,11 +93,25 @@ pub(in crate::store) async fn seal_child_admission(
 }
 
 impl LifecycleRecord {
+    /// The fields that the custody and the replay of the operation read.
+    pub(super) fn fields(&self) -> OperationFields<'_> {
+        OperationFields {
+            id: &self.id,
+            schema_version: self.document_schema_version,
+            shard_id: self.shard_id,
+            status: &self.status,
+            claim: self.op_lease.as_ref(),
+            lease_token: self.lease_token.as_deref(),
+            events: &self.events,
+            saved_digest: self.payload_sha256.as_deref(),
+        }
+    }
+
     pub(in crate::store) fn claim_snapshot_filter(&self) -> Document {
-        claim_snapshot(self)
+        claim_snapshot(self.fields())
     }
 
     pub(in crate::store) fn matches_token(&self, token: &str) -> bool {
-        holds_claim(self, token, claim_identity(token))
+        holds_claim(self.fields(), token, claim_identity(token))
     }
 }

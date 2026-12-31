@@ -1,7 +1,7 @@
 //! Claims and takeovers of the stored Agent operations.
 use super::mongo_peer::{found, Peer};
 use cma_core_store::agent_lifecycle_operations::{
-    claims::*, writes::LifecycleEvent, LifecycleOperation, OperationError,
+    claims::*, writes::LifecycleEvent, OperationError, OperationFields,
 };
 use layer2_core::StoreError;
 use mongodb::{
@@ -29,40 +29,21 @@ pub(super) struct Operation {
     pub document_schema_version: i64,
 }
 
-impl LifecycleOperation for Operation {
-    fn id(&self) -> &str {
-        &self.id
+impl Operation {
+    pub(super) fn fields(&self) -> OperationFields<'_> {
+        OperationFields {
+            id: &self.id,
+            schema_version: self.document_schema_version,
+            shard_id: self.shard_id,
+            status: &self.status,
+            claim: self.op_lease.as_ref(),
+            lease_token: self.lease_token.as_deref(),
+            events: &self.events,
+            saved_digest: self.payload_sha256.as_deref(),
+        }
     }
 
-    fn schema_version(&self) -> i64 {
-        self.document_schema_version
-    }
-
-    fn shard_id(&self) -> Option<u16> {
-        self.shard_id
-    }
-
-    fn status(&self) -> &str {
-        &self.status
-    }
-
-    fn claim(&self) -> Option<&Document> {
-        self.op_lease.as_ref()
-    }
-
-    fn lease_token(&self) -> Option<&str> {
-        self.lease_token.as_deref()
-    }
-
-    fn events(&self) -> &[LifecycleEvent] {
-        &self.events
-    }
-
-    fn saved_digest(&self) -> Option<&str> {
-        self.payload_sha256.as_deref()
-    }
-
-    fn request_digest(&self) -> Result<String, StoreError> {
+    pub(super) fn request_digest(&self) -> Result<String, StoreError> {
         Ok(format!("digest of {}", self.request))
     }
 }
@@ -130,6 +111,7 @@ macro_rules! claims {
     ($peer:expr) => {
         OperationClaims::<Operation> {
             operations: &database(&$peer).collection(OPERATIONS),
+            fields: Operation::fields,
             members: database(&$peer).collection(MEMBERS),
             ended: ended(),
         }
@@ -138,7 +120,7 @@ macro_rules! claims {
 
 #[test]
 fn a_takeover_names_its_exact_claim() {
-    let named = takeover(&claimed(3)).unwrap();
+    let named = takeover(claimed(3).fields()).unwrap();
     assert_eq!(
         (named.id.as_str(), named.holder.as_str(), named.shard_id),
         ("operation", HOLDER, Some(7))
@@ -146,7 +128,7 @@ fn a_takeover_names_its_exact_claim() {
     let changed = |change: fn(&mut Operation)| {
         let mut operation = claimed(3);
         change(&mut operation);
-        takeover(&operation).map_err(OperationError::from)
+        takeover(operation.fields()).map_err(OperationError::from)
     };
     refused(changed(|operation| operation.op_lease = None));
     refused(changed(|operation| {
@@ -162,36 +144,39 @@ fn a_takeover_names_its_exact_claim() {
     refused(changed(|operation| {
         operation.lease_token = Some(format!("claim:{HOLDER}:4"));
     }));
-    refused(takeover(&claimed(0)).map_err(OperationError::from));
-    refused(takeover(&claimed(-1)).map_err(OperationError::from));
+    refused(takeover(claimed(0).fields()).map_err(OperationError::from));
+    refused(takeover(claimed(-1).fields()).map_err(OperationError::from));
 }
 
 #[test]
 fn a_token_holds_only_its_stored_claim() {
     let operation = claimed(3);
     let token = format!("claim:{HOLDER}:3");
-    assert!(holds_claim(&operation, &token, Some((HOLDER, 3))));
+    assert!(holds_claim(operation.fields(), &token, Some((HOLDER, 3))));
     for (token, named) in [
         (token.as_str(), None),
         (token.as_str(), Some(("other", 3))),
         (token.as_str(), Some((HOLDER, 4))),
         ("claim:old:member:4", Some((HOLDER, 3))),
     ] {
-        assert!(!holds_claim(&operation, token, named), "{token} {named:?}");
+        assert!(
+            !holds_claim(operation.fields(), token, named),
+            "{token} {named:?}"
+        );
     }
     let mut free = operation.clone();
     free.op_lease = None;
-    assert!(!holds_claim(&free, &token, Some((HOLDER, 3))));
+    assert!(!holds_claim(free.fields(), &token, Some((HOLDER, 3))));
     free = operation;
     free.lease_token = None;
-    assert!(!holds_claim(&free, &token, Some((HOLDER, 3))));
+    assert!(!holds_claim(free.fields(), &token, Some((HOLDER, 3))));
 }
 
 #[test]
 fn a_snapshot_matches_the_unchanged_claim() {
     let mut operation = claimed(3);
     assert_eq!(
-        claim_snapshot(&operation),
+        claim_snapshot(operation.fields()),
         doc! {
             "status": "running", "op_lease": {"holder": HOLDER, "op_fence": 3_i64},
             "lease_token": "claim:old:member:3",
@@ -200,7 +185,7 @@ fn a_snapshot_matches_the_unchanged_claim() {
     operation.op_lease = None;
     operation.lease_token = None;
     assert_eq!(
-        claim_snapshot(&operation),
+        claim_snapshot(operation.fields()),
         doc! {"status": "running", "op_lease": Bson::Null, "lease_token": Bson::Null}
     );
 }
@@ -280,7 +265,11 @@ async fn a_claim_needs_a_named_member() {
     let peer = stage.peer().await;
     let claims = claims!(peer);
     refused(claims.claim_for_member("operation", "", false).await);
-    refused(claims.take_over(&takeover(&claimed(3)).unwrap(), "").await);
+    refused(
+        claims
+            .take_over(&takeover(claimed(3).fields()).unwrap(), "")
+            .await,
+    );
     let written = |command: &Document| command.contains_key("findAndModify");
     assert!(!peer.sent().iter().any(written));
 }
@@ -377,17 +366,17 @@ async fn a_member_takes_nothing_over_from_itself() {
     let claims = claims!(peer);
     refused(
         claims
-            .take_over(&takeover(&claimed(3)).unwrap(), HOLDER)
+            .take_over(&takeover(claimed(3).fields()).unwrap(), HOLDER)
             .await,
     );
-    let last = takeover(&claimed(i64::MAX)).unwrap();
+    let last = takeover(claimed(i64::MAX).fields()).unwrap();
     refused(claims.take_over(&last, "successor").await);
     assert!(peer.sent().is_empty());
 }
 
 #[tokio::test]
 async fn a_takeover_replaces_only_the_claim_that_was_read() {
-    let previous = takeover(&claimed(3)).unwrap();
+    let previous = takeover(claimed(3).fields()).unwrap();
     // The end of the former member is not confirmed.
     let stage = Stage {
         claimed: Some(row(&claimed(4))),
@@ -461,7 +450,7 @@ async fn a_claim_counts_attempts_and_fence() {
     let claims = claims!(peer);
     let claim = claims.claim_for_member("operation", "member", false);
     assert_eq!(claim.await.unwrap(), None);
-    let previous = takeover(&claimed(3)).unwrap();
+    let previous = takeover(claimed(3).fields()).unwrap();
     assert_eq!(claims.take_over(&previous, "next").await.unwrap(), None);
     let sent = peer.sent();
     let stored = doc! {"$max": [
