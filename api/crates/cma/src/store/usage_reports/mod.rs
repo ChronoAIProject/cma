@@ -13,7 +13,7 @@ mod owners;
 pub(crate) use cma_usage::Progress;
 mod reads;
 mod receipt_sources;
-mod retirement;
+use cma_usage::report_retirement as retirement;
 mod schema;
 mod view_admission;
 mod view_finish;
@@ -58,6 +58,14 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: core — The application circuit precedes the MongoDB retirement sweep and its proved cleanup order. | cma_usage::report_sweep_order
+    pub(crate) async fn prune_cache(&self, at: u64) -> Result<()> {
+        self.check_circuit(at)?;
+        self.persistence
+            .prune_cache(at, aggregate_projections::COLLECTION)
+            .await
+    }
+
     // formal: core — MongoDB aggregation uses the Usage owner-allocation reader after the original application timer. | cma_usage::owner_allocation_access
     pub(super) async fn read_owner_allocations(
         &self,

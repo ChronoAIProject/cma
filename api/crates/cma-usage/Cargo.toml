@@ -48,6 +48,23 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retire expired reports and reclaim their stored children within the original cleanup fence."
+items = [
+    "ReportingStore::prune_cache", "ReportingStore::retire_expired_report",
+    "report_retirement", "report_retirement::SLOT", "report_retirement::VIEW_KIND",
+    "report_retirement::retired_state", "report_retirement::retirement_fence",
+    "report_retirement::retirement_write", "report_retirement::sweep_succeeded",
+    "report_retirement::report_retirement_fenced", "report_retirement::report_sweep_batch",
+    "report_retirement::report_sweep_order", "report_retirement::ChildFamily",
+    "report_retirement::SweepBatch", "ChildFamily", "ChildFamily::Rows", "ChildFamily::Charts",
+    "ChildFamily::Derived", "ChildFamily::Contributors", "SweepBatch", "SweepBatch::count",
+    "SweepBatch::remaining", "SweepBatch::exhausted", "report_retired_state",
+    "report_retirement_fenced", "report_sweep_batch", "report_sweep_order", "report_sweep_receipt",
+    "report_cleanup_deadline", "report_sweep_limit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and build retained owner-allocation rankings with the existing report scope and page bound."
 items = [
     "ReportingStore::read_owner_allocations",

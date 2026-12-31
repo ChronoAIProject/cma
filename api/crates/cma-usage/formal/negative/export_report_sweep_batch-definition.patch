@@ -1,0 +1,6 @@
+--- a/src/report_retirement_rules_spec.rs
++++ b/src/report_retirement_rules_spec.rs
+@@ -17,3 +17,2 @@
+     &&& (batch.count == fetched || batch.count == available)
+-    &&& batch.remaining as int + batch.count as int == available
+     &&& (batch.exhausted <==> batch.count == fetched)

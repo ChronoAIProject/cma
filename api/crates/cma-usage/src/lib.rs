@@ -56,6 +56,8 @@ pub mod receipt_authority;
 pub mod report_options_rules;
 mod report_owner_allocation_rules;
 pub use report_owner_allocation_rules::*;
+mod report_retirement_rules;
+pub use report_retirement_rules::*;
 pub mod report_snapshot;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
@@ -125,3 +127,6 @@ pub use store::usage_reports::options as report_options_storage;
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::owner_allocation as report_owner_allocation;
+
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::retirement as report_retirement;

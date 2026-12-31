@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -80,3 +80,3 @@
+ pub fn report_sweep_limit(remaining: u8) -> i64 {
+-    i64::from(remaining) + 1
++    i64::from(remaining)
+ }

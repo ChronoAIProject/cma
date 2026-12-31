@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules.rs
++++ b/src/report_retirement_rules.rs
+@@ -52,3 +52,3 @@
+         count,
+-        remaining: available - count as u8,
++        remaining: available,
+         exhausted: fetched <= available as usize,

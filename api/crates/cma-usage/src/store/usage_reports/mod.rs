@@ -31,6 +31,7 @@ mod ranked_buckets;
 mod receipt;
 pub use receipt::{ReceiptLiveOwner, ReceiptSources, ALLOCATION_STATES};
 mod reports;
+pub mod retirement;
 mod rows;
 mod submission;
 pub use submission::ReportNotifications;

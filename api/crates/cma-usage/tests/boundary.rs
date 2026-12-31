@@ -18,6 +18,8 @@ mod measured_records;
 mod report_options;
 #[cfg(feature = "reporting")]
 mod report_owner_allocation;
+#[cfg(feature = "reporting")]
+mod report_retirement;
 mod report_query_validation;
 #[cfg(feature = "reporting")]
 mod report_submission;

@@ -1,0 +1,7 @@
+--- a/src/report_retirement_rules_spec.rs
++++ b/src/report_retirement_rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn report_sweep_receipt_rule(write_errors: bool, concern_error: bool, count: Option<i64>, expected: i64, accepted: bool) -> bool {
+-    accepted <==> !write_errors && !concern_error && (count matches Some(actual) && actual == expected)
++    accepted ==> !write_errors && !concern_error && (count matches Some(actual) && actual == expected)
+ }
