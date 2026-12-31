@@ -1235,3 +1235,6 @@ mod launch_repair_receipt;
 
 #[path = "boundary/message_feedback.rs"]
 mod message_feedback;
+
+#[path = "boundary/image_update_admission.rs"]
+mod image_update_admission;

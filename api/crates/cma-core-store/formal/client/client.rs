@@ -865,3 +865,5 @@ mod pending_interrupt_pickup_client;
 mod launch_repair_receipt_client;
 
 mod message_feedback_client;
+
+mod image_update_admission_client;

@@ -3,6 +3,7 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod channel_reuse;
+pub mod image_update_admission;
 pub mod launch_repair_receipt;
 #[doc(hidden)]
 pub mod image_update_permit;
