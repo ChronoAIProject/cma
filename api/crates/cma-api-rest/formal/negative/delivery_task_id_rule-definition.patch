@@ -1,0 +1,6 @@
+--- a/src/answer_deliverable_rules_spec.rs
++++ b/src/answer_deliverable_rules_spec.rs
+@@ -17,3 +17,2 @@
+ pub open spec fn delivery_task_id_rule(task: Seq<u8>, allowed: bool) -> bool {
+-    &&& (allowed ==> 1 <= task.len() <= 80)
+     &&& (1 <= task.len() <= 80 ==> allowed)

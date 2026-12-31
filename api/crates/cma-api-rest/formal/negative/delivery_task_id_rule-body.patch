@@ -1,0 +1,7 @@
+--- a/src/answer_deliverable_rules.rs
++++ b/src/answer_deliverable_rules.rs
+@@ -35,3 +35,3 @@
+ pub fn delivery_task_id_allowed(task: &[u8]) -> bool {
+-    !task.is_empty() && task.len() <= 80
++    !task.is_empty() && task.len() <= 81
+ }

@@ -244,11 +244,9 @@ pub(crate) async fn download(
         .into_response())
 }
 
+// formal: core — Project the canonical answer sequence into the service's typed refusal. | answer_deliverable_rules::answer_event_sequence
 fn sequence(answer: &str) -> Result<u64, DeliverableError> {
-    answer
-        .strip_prefix("event:")
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|sequence| *sequence > 0 && answer == format!("event:{sequence}"))
+    crate::answer_deliverable_rules::answer_event_sequence(answer.as_bytes())
         .ok_or(DeliverableError::Invalid)
 }
 
@@ -274,7 +272,7 @@ pub(crate) async fn confirm_task_delivery(
     body: Result<Json<TaskDeliveryConfirmation>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<TaskAcceptanceView>, Response> {
     let Json(body) = body.map_err(|error| super::BodyProblem::from(error).into_response())?;
-    if body.task_id.is_empty() || body.task_id.len() > 80 {
+    if !crate::answer_deliverable_rules::delivery_task_id_allowed(body.task_id.as_bytes()) {
         return Err(problem(DeliverableError::Invalid));
     }
     let task = service

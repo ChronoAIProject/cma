@@ -158,6 +158,9 @@ use cma_api_rest::{
 };
 
 #[cfg(test)]
+use cma_api_rest::answer_deliverable_rules;
+
+#[cfg(test)]
 use cma_api_rest::{native_endpoint_allowed, NativeEndpointFacts, NativeEndpointIp};
 
 #[cfg(test)]

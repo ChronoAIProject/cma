@@ -1,0 +1,6 @@
+--- a/src/answer_deliverable_rules_spec.rs
++++ b/src/answer_deliverable_rules_spec.rs
+@@ -13,3 +13,2 @@
+     &&& (sequence.is_some() <==> canonical_answer_event(answer))
+-    &&& (sequence.is_some() ==> sequence.unwrap() as int == crate::creation_key::decimal_day_value(answer.skip(6)))
+ }

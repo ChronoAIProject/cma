@@ -5482,3 +5482,37 @@ fn creation_identity_fields_keep_wire_order() {
         ],
     );
 }
+
+#[test]
+fn answer_event_ids_use_canonical_positive_u64() {
+    use cma_api_rest::answer_deliverable_rules::answer_event_sequence;
+
+    assert_eq!(answer_event_sequence(b"event:1"), Some(1));
+    assert_eq!(answer_event_sequence(b"event:18446744073709551615"), Some(u64::MAX));
+    for invalid in [
+        "",
+        "event:",
+        "event:0",
+        "event:01",
+        "event:+1",
+        "event:-1",
+        "event: 1",
+        "event:1 ",
+        "event:１",
+        "Event:1",
+        "answer:1",
+        "event:18446744073709551616",
+    ] {
+        assert_eq!(answer_event_sequence(invalid.as_bytes()), None, "{invalid}");
+    }
+}
+
+#[test]
+fn delivery_task_id_limits_the_original_utf8_bytes() {
+    use cma_api_rest::answer_deliverable_rules::delivery_task_id_allowed;
+
+    assert!(!delivery_task_id_allowed(b""));
+    assert!(delivery_task_id_allowed(b"x"));
+    assert!(delivery_task_id_allowed("é".repeat(40).as_bytes()));
+    assert!(!delivery_task_id_allowed(format!("{}x", "é".repeat(40)).as_bytes()));
+}
