@@ -147,6 +147,22 @@ pub open spec fn startup_open_origin_result(lease: &LeaseObservation<'_>, result
     }
 }
 
+pub open spec fn startup_store_context_result(
+    context: &str, observed: &LeaseObservation<'_>, receiver_epoch: u64,
+    agent: &str, claim: &LeaseObservation<'_>, claim_epoch: Option<u64>, result: bool,
+) -> bool {
+    let addressed = (context@, observed.id@, observed.fence, Some(receiver_epoch));
+    let admitted = (agent@, claim.id@, claim.fence, claim_epoch);
+    result <==> addressed == admitted
+}
+
+pub open spec fn startup_store_owner_result(
+    owner: OwnerIdentity<'_>, agent: &str, claim: &LeaseObservation<'_>,
+    claim_epoch: Option<u64>, result: bool,
+) -> bool {
+    result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
+}
+
 pub open spec fn startup_readback_confirmation_result<T, E>(
     commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
 ) -> bool {

@@ -1296,6 +1296,8 @@ items = [
     "fenced_timeout::refreshed_timeout_custody",
     "fenced_timeout::startup_readback_confirmation",
     "fenced_timeout::startup_snapshot_action",
+    "fenced_timeout::startup_store_context_matches",
+    "fenced_timeout::startup_store_owner_matches",
     "fenced_timeout::StartupSnapshotAction",
     "fenced_timeout::StartupSnapshotAction::ConfirmReplay",
     "fenced_timeout::StartupSnapshotAction::Abort",

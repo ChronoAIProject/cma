@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -162,3 +162,3 @@
+ ) -> bool {
+-    result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
++    result <==> (owner.agent_id@, Some(owner.epoch)) == (agent@, claim_epoch)
+ }

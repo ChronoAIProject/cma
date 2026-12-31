@@ -21,6 +21,7 @@ pub use driver::{
     rollback_finality_read, startup_agent_slot, startup_notice_action, startup_open_origin, startup_purge_action,
     startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
+    startup_store_context_matches, startup_store_owner_matches,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope,
     Confirmed, ExecError, FencedTimeoutGuard, Outcome, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, RollbackCause, RollbackConfirmation, StartupAgentSlot, StartupNoticeAction,

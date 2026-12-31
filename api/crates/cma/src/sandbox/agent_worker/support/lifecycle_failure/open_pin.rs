@@ -5,6 +5,7 @@ use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
+use cma_operation_runner::fenced_timeout::{startup_store_context_matches, startup_store_owner_matches};
 use layer2_core::agent_ownership::execution_authority;
 use mongodb::bson::serialize_to_bson;
 
@@ -59,10 +60,14 @@ impl ScopedTimeout<'_> {
     ) -> Result<Confirmed<()>, WriteError> {
         let claim = self.claim;
         if !(self.scope_is_current)()
-            || ctx.resource_id() != claim.agent.id.as_str()
-            || ctx.lease.op_fence != claim.lease.op_fence
-            || ctx.lease.op_id != claim.lease.op_id
-            || Some(ctx.owner_epoch) != claim.receiver_epoch
+            || !startup_store_context_matches(
+                ctx.resource_id(),
+                &ctx.lease.observe(),
+                ctx.owner_epoch,
+                claim.agent.id.as_str(),
+                &claim.lease.observe(),
+                claim.receiver_epoch,
+            )
         {
             return Ok(Confirmed::Superseded);
         }
@@ -80,9 +85,12 @@ impl ScopedTimeout<'_> {
         }
         let Some(authority) = execution_authority().filter(|authority| {
             authority.is_current()
-                && authority.token.agent_id == claim.agent.id
-                && authority.token.instance_id == claim.lease.owner_member
-                && Some(authority.token.epoch) == claim.receiver_epoch
+                && startup_store_owner_matches(
+                    authority.token.identity(),
+                    claim.agent.id.as_str(),
+                    &claim.lease.observe(),
+                    claim.receiver_epoch,
+                )
         }) else {
             return Ok(Confirmed::Superseded);
         };

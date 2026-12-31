@@ -3,17 +3,53 @@ use cma_operation_runner::fenced_timeout::{
     require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action, startup_open_origin,
     startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
+    startup_store_context_matches, startup_store_owner_matches,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
     StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, TimeoutError, TimeoutPersistence,
 };
+use cma_operation_runner::ownership::OwnerIdentity;
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_store_context_requires_the_numbered_claim() {
+    let admitted = operation();
+    let claim = admitted.lease.observe();
+    let changed_id = cma_sandbox_domain::lease::LeaseObservation { id: "other", ..claim };
+    let changed_fence = cma_sandbox_domain::lease::LeaseObservation { fence: claim.fence + 1, ..claim };
+    for (resource, observed, epoch, expected) in [
+        ("agent", &claim, Some(7), true),
+        ("other-agent", &claim, Some(7), false),
+        ("agent", &changed_id, Some(7), false),
+        ("agent", &changed_fence, Some(7), false),
+        ("agent", &claim, Some(8), false),
+        ("agent", &claim, None, false),
+    ] {
+        assert_eq!(startup_store_context_matches(resource, observed, 7, "agent", &claim, epoch), expected);
+    }
+}
+
+#[test]
+fn startup_store_owner_requires_the_claimed_member() {
+    let admitted = operation();
+    let claim = admitted.lease.observe();
+    let owner = OwnerIdentity { agent_id: "agent", instance_id: claim.owner, epoch: 7, protocol: 4 };
+    for (token, epoch, expected) in [
+        (owner, Some(7), true),
+        (OwnerIdentity { agent_id: "other-agent", ..owner }, Some(7), false),
+        (OwnerIdentity { instance_id: "other-member", ..owner }, Some(7), false),
+        (OwnerIdentity { epoch: 8, ..owner }, Some(7), false),
+        (owner, None, false),
+    ] {
+        assert_eq!(startup_store_owner_matches(token, "agent", &claim, epoch), expected);
+    }
+}
 
 #[test]
 fn startup_open_origin_preserves_the_original_fence() {

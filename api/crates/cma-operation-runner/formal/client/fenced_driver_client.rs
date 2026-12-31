@@ -3,6 +3,7 @@ use cma_operation_runner::fenced_timeout::{
     rollback_fence_cause, rollback_finality_read,
     startup_agent_slot, startup_notice_action, startup_open_origin, startup_purge_action, startup_purge_custody,
     startup_purge_reservation, startup_readback_confirmation, startup_snapshot_action,
+    startup_store_context_matches, startup_store_owner_matches,
     startup_worktree_rollback_evidence,
     QuiescenceTarget as StartupSlotTarget,
     startup_worktree_rollback_scope,
@@ -11,11 +12,52 @@ use cma_operation_runner::fenced_timeout::{
     StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
     StartupSnapshotAction,
 };
+use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 
 use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpExecPhase as StartupRollbackPhase};
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_store_context_matches(
+    resource: &str, observed: &StartupLeaseObservation<'_>, receiver_epoch: u64,
+    agent: &str, claim: &StartupLeaseObservation<'_>, claim_epoch: Option<u64>,
+) {
+    let actual = startup_store_context_matches(resource, observed, receiver_epoch, agent, claim, claim_epoch);
+    let admitted = StartupLeaseObservation {
+        id: "Open", kind: MajorOpKind::StartAgent, fence: 5, owner: "member",
+        until_ms: 41, deadline_ms: 50, phase: StartupRollbackPhase::Executing, origin: 3,
+    };
+    let other_fence = StartupLeaseObservation { fence: 6, ..admitted };
+    let matching = startup_store_context_matches("Agent", &admitted, 9, "Agent", &admitted, Some(9));
+    let displaced = startup_store_context_matches("Agent", &other_fence, 9, "Agent", &admitted, Some(9));
+    let absent = startup_store_context_matches("Agent", &admitted, 9, "Agent", &admitted, None);
+    let ghost exact = actual <==> resource@ == agent@ && observed.id@ == claim.id@
+        && observed.fence == claim.fence && claim_epoch == Some(receiver_epoch);
+    assert(exact && matching && !displaced && !absent); // checks startup_store_context_result with check_startup_store_context_matches in fenced_timeout::driver::startup_store_context_requires_the_numbered_claim
+}
+
+pub fn check_startup_store_owner_matches(
+    owner: StartupStoreOwnerIdentity<'_>, agent: &str, claim: &StartupLeaseObservation<'_>, claim_epoch: Option<u64>,
+) {
+    let actual = startup_store_owner_matches(owner, agent, claim, claim_epoch);
+    let admitted = StartupLeaseObservation {
+        id: "Open", kind: MajorOpKind::StartAgent, fence: 5, owner: "member",
+        until_ms: 41, deadline_ms: 50, phase: StartupRollbackPhase::Executing, origin: 3,
+    };
+    let token = StartupStoreOwnerIdentity { agent_id: "Agent", instance_id: "member", epoch: 9, protocol: 4 };
+    let different_member = StartupStoreOwnerIdentity { instance_id: "other", ..token };
+    let matching = startup_store_owner_matches(token, "Agent", &admitted, Some(9));
+    let foreign = startup_store_owner_matches(different_member, "Agent", &admitted, Some(9));
+    let absent = startup_store_owner_matches(token, "Agent", &admitted, None);
+    proof {
+        reveal_strlit("member");
+        reveal_strlit("other");
+    }
+    let ghost exact = actual <==> owner.agent_id@ == agent@ && owner.instance_id@ == claim.owner@
+        && claim_epoch == Some(owner.epoch);
+    assert(exact && matching && !foreign && !absent); // checks startup_store_owner_result with check_startup_store_owner_matches in fenced_timeout::driver::startup_store_owner_requires_the_claimed_member
+}
 
 pub fn check_startup_open_origin(lease: &StartupLeaseObservation<'_>) {
     let observed = startup_open_origin(lease);

@@ -2,7 +2,9 @@
 
 use std::{error::Error, future::Future, time::Duration};
 
-use crate::workspace::valid_hex;
+use crate::{
+    ownership::OwnerIdentity, receiver::startup_receiver_owner_matches, workspace::valid_hex,
+};
 
 use super::context::projected_provider_object;
 use super::{
@@ -382,6 +384,33 @@ pub fn startup_open_origin(lease: &LeaseObservation<'_>) -> StartupOpenOrigin {
     } else {
         StartupOpenOrigin::Use(lease.origin)
     }
+}
+
+/// Rule — The Store fence read must address the startup claim's exact resource, operation and receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_store_context_result(context, observed, receiver_epoch, agent, claim, claim_epoch, result)))]
+pub fn startup_store_context_matches(
+    context: &str,
+    observed: &LeaseObservation<'_>,
+    receiver_epoch: u64,
+    agent: &str,
+    claim: &LeaseObservation<'_>,
+    claim_epoch: Option<u64>,
+) -> bool {
+    context == agent
+        && observed.fence == claim.fence
+        && observed.id == claim.id
+        && claim_epoch == Some(receiver_epoch)
+}
+
+/// Rule — The retained Store update requires the owner token for the exact Agent, member and receiver epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_store_owner_result(owner, agent, claim, claim_epoch, result)))]
+pub fn startup_store_owner_matches(
+    owner: OwnerIdentity<'_>,
+    agent: &str,
+    claim: &LeaseObservation<'_>,
+    claim_epoch: Option<u64>,
+) -> bool {
+    startup_receiver_owner_matches(owner, agent, claim_epoch) && owner.instance_id == claim.owner
 }
 
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.
