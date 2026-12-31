@@ -2,6 +2,116 @@ use cma_core_store::sandbox_control_storage::records::rules::{control_index_agre
 use IndexValue::{Flag, Signed, Text, Unusable};
 
 #[test]
+fn record_write_validates_before_encoding_the_same_row() {
+    use cma_core_store::sandbox_control_storage::records::rules::validated_control_write;
+
+    let record = "command-a";
+    let invalid: Result<u64, &str> = validated_control_write(
+        &record,
+        |value| {
+            assert!(std::ptr::eq(value, &record));
+            Err("invalid record")
+        },
+        |_| panic!("invalid record was encoded"),
+    );
+    assert_eq!(invalid, Err("invalid record"));
+
+    let refused: Result<u64, &str> = validated_control_write(
+        &record,
+        |_| Ok(()),
+        |value| {
+            assert!(std::ptr::eq(value, &record));
+            Err("codec failed")
+        },
+    );
+    assert_eq!(refused, Err("codec failed"));
+    let document: Result<_, &str> =
+        validated_control_write(&record, |_| Ok(()), |value| Ok(*value));
+    assert_eq!(document, Ok("command-a"));
+}
+
+#[test]
+fn control_document_keeps_the_validated_record_and_its_indexed_copies() {
+    use cma_core_store::sandbox_control_storage::records::{document, read};
+    use layer2_core::ids::SandboxCommandId;
+    use layer2_core::resource_access::{
+        ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationAudit,
+        ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceTarget,
+    };
+    use layer2_core::sandbox::{
+        agent_io::AgentAuthorizationRevision,
+        control::{
+            SandboxControl, SandboxControlEnvelope, SandboxControlError, SandboxControlRecord,
+            SandboxControlStatus,
+        },
+    };
+    use layer2_core::{SandboxId, SubjectId};
+
+    let command = SandboxControl::Pause;
+    let owner = ResourceOwner::Person {
+        subject: SubjectId::new("owner-a"),
+    };
+    let actor = ResourceActor::Human {
+        subject: SubjectId::new("owner-a"),
+    };
+    let sandbox_id = SandboxId("sbx_a".into());
+    let admitted = "2026-12-31T00:00:00Z";
+    let deadline = "2026-12-31T00:05:00Z";
+    let mut record = SandboxControlRecord {
+        schema_version: 1,
+        envelope: SandboxControlEnvelope {
+            command_id: SandboxCommandId("scmd_a".into()),
+            sandbox_id: sandbox_id.clone(),
+            sandbox_created_at: admitted.into(),
+            owner: owner.clone(),
+            actor: actor.clone(),
+            authorization: AgentAuthorizationRevision {
+                authority_id: "sign-in-a".into(),
+                policy_revision: 1,
+                grant_revision: None,
+                replay_principal: None,
+            },
+            command,
+            expected_revision: 1,
+            request_fingerprint: command.fingerprint(1),
+        },
+        key_sha256: "a".repeat(64),
+        admitted_at: admitted.into(),
+        queue_deadline: deadline.into(),
+        status: SandboxControlStatus::Queued,
+        revision: 1,
+        admission_audit: ResourceAuthorizationAudit {
+            target: ResourceTarget::Sandbox {
+                sandbox_id: sandbox_id.clone(),
+            },
+            sandbox_id,
+            sandbox_created_at: admitted.into(),
+            owner,
+            actor,
+            policy_revision: 0,
+            capability: ResourceCapability::ManageSandbox,
+            captured_at: admitted.into(),
+            observations: vec![ResourceAuthorityObservation {
+                capabilities: vec![ResourceCapability::ManageSandbox],
+                basis: ResourceAuthorizationBasis::PersonalOwner,
+            }],
+        },
+        execution_audit: None,
+    };
+
+    let stored = document(&record).unwrap();
+    assert_eq!(stored.get_str("_id").unwrap(), "scmd_a");
+    assert_eq!(stored.get_str("sandbox_id").unwrap(), "sbx_a");
+    assert!(stored.get_bool("queued").unwrap());
+    assert_eq!(stored.get_i64("revision").unwrap(), 1);
+    assert_eq!(stored.get_str("queue_deadline").unwrap(), deadline);
+    assert_eq!(read(&stored).unwrap(), record);
+
+    record.revision = 2;
+    assert_eq!(document(&record), Err(SandboxControlError::Corrupt));
+}
+
+#[test]
 fn record_readback_preserves_refusal_order_and_exact_row() {
     use cma_core_store::sandbox_control_storage::records::rules::indexed_control_read;
 

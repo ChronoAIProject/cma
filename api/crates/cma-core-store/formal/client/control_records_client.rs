@@ -1,7 +1,21 @@
-use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, indexed_control_read, ControlIndexKeys, IndexValue};
+use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue};
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_validated_control_write(record: u64) {
+        let result = validated_control_write(&record,
+            |value: &u64| -> (verdict: Result<(), u32>)
+                ensures verdict == if *value == 0 { Err(1) } else { Ok(()) },
+            { if *value == 0 { Err(1) } else { Ok(()) } },
+            |value: &u64| -> (document: Result<u64, u32>)
+                ensures document == if *value == 2 { Err(3) } else { Ok(*value) },
+            { if *value == 2 { Err(3) } else { Ok(*value) } });
+        let ghost exact = (record == 0 ==> result == Err(1))
+            && (record == 2 ==> result == Err(3))
+            && (record != 0 && record != 2 ==> result == Ok(record));
+        assert(exact); // checks validated_control_write_rule with control_records_client::linked_validated_control_write in control_records::record_write_validates_before_encoding_the_same_row
+    }
+
     pub fn linked_indexed_control_read(record: u64) {
         let checked = indexed_control_read(Ok::<_, u32>(record),
             |value: &u64| -> (verdict: Result<bool, u32>) ensures verdict == Ok(*value == 17),

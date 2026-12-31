@@ -1,5 +1,16 @@
 verus! {
     #[verifier::prophetic]
+    pub open spec fn validated_control_write_rule<
+        T, D, E, V: FnOnce(&T) -> Result<(), E>, F: FnOnce(&T) -> Result<D, E>,
+    >(record: &T, validate: V, encode: F, result: Result<D, E>) -> bool {
+        exists |validation: Result<(), E>| #[trigger] validate.ensures((record,), validation)
+            && match validation {
+                Err(error) => result == Err(error),
+                Ok(()) => encode.ensures((record,), result),
+            }
+    }
+
+    #[verifier::prophetic]
     pub open spec fn indexed_control_read_rule<T, E, F: FnOnce(&T) -> Result<bool, E>>(
         decoded: Result<T, E>, compare: F, mismatch: E, result: Result<T, E>,
     ) -> bool {

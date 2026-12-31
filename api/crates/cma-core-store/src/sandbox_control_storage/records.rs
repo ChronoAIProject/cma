@@ -9,41 +9,42 @@ use mongodb::IndexModel;
 pub mod rules;
 use rules::{
     control_index_agrees, control_ledger_index_plan, control_record_index_plan,
-    indexed_control_read, ControlIndexKeys, IndexValue,
+    indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue,
 };
 
 // formal: blocked — Encode the command record and exact indexed projections. | BSON and Sandbox control record | sandbox_controls_index_record_disagreement_and_forged_reservation_fail_closed
 pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxControlError> {
-    record.validate()?;
-    let scope = record.envelope.scope();
-    let plan = control_record_index_plan(
-        record.envelope.command_id.as_str(),
-        DOCUMENT_SCHEMA_VERSION,
-        record.envelope.sandbox_id.as_str(),
-        &scope,
-        &record.key_sha256,
-        record.queued(),
-        record.revision as i64,
-        &record.queue_deadline,
-    );
-    let (id, command) = plan.id;
-    let (schema, version) = plan.schema;
-    let (sandbox, sandbox_id) = plan.sandbox;
-    let (scope, value) = plan.scope;
-    let (key, digest) = plan.key;
-    let (queued, is_queued) = plan.queued;
-    let (revision, number) = plan.revision;
-    let (deadline, expires_at) = plan.deadline;
-    Ok(doc! {
-        id: command,
-        schema: version,
-        sandbox: sandbox_id,
-        scope: value,
-        key: digest,
-        queued: is_queued,
-        revision: number,
-        deadline: expires_at,
-        (plan.record): record_bson(record).map_err(|_| SandboxControlError::Corrupt)?,
+    validated_control_write(record, SandboxControlRecord::validate, |record| {
+        let scope = record.envelope.scope();
+        let plan = control_record_index_plan(
+            record.envelope.command_id.as_str(),
+            DOCUMENT_SCHEMA_VERSION,
+            record.envelope.sandbox_id.as_str(),
+            &scope,
+            &record.key_sha256,
+            record.queued(),
+            record.revision as i64,
+            &record.queue_deadline,
+        );
+        let (id, command) = plan.id;
+        let (schema, version) = plan.schema;
+        let (sandbox, sandbox_id) = plan.sandbox;
+        let (scope, value) = plan.scope;
+        let (key, digest) = plan.key;
+        let (queued, is_queued) = plan.queued;
+        let (revision, number) = plan.revision;
+        let (deadline, expires_at) = plan.deadline;
+        Ok(doc! {
+            id: command,
+            schema: version,
+            sandbox: sandbox_id,
+            scope: value,
+            key: digest,
+            queued: is_queued,
+            revision: number,
+            deadline: expires_at,
+            (plan.record): record_bson(record).map_err(|_| SandboxControlError::Corrupt)?,
+        })
     })
 }
 

@@ -4,6 +4,22 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// Preserve the validation refusal or encode the same validated record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        validate.requires((record,)),
+        encode.requires((record,)),
+    ensures validated_control_write_rule(record, validate, encode, result)
+))]
+pub fn validated_control_write<T, D, E>(
+    record: &T,
+    validate: impl FnOnce(&T) -> Result<(), E>,
+    encode: impl FnOnce(&T) -> Result<D, E>,
+) -> Result<D, E> {
+    validate(record)?;
+    encode(record)
+}
+
 /// Return the decoded record only after its validated indexed fields agree.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires decoded matches Ok(record) ==> compare.requires((&record,)),
