@@ -18,8 +18,9 @@ use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_operation_runner::receiver_renewal::{
-    accepts_pinned_receiver_offer, renewal_deadline, renewal_lead_ms,
+    accepts_pinned_receiver_offer, pinned_renewal_challenge, renewal_deadline, renewal_lead_ms,
 };
+use cma_sandbox_ops::revive_acquisition::STARTUP_RECEIVER_REFRESH_MS;
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -396,7 +397,7 @@ impl DurableSandboxReceiverCustody {
 
     /// Refresh ownership under the exact live grant and original local deadline.
     /// The runtime starts its lease between dispatch and the challenge reply.
-    // formal: blocked — Clock, database and HTTP are external. Decide on the same deadline predicate before confirmation and after the acknowledgement. | receiver_renewal::renewal_deadline
+    // formal: blocked — Clock, database and HTTP are external. Use cma_operation_runner::receiver_renewal::pinned_renewal_challenge before the challenge, accepts_pinned_receiver_offer on its reply and renewal_deadline for the clock checks. | cma_operation_runner::receiver_renewal::pinned_renewal_challenge
     async fn renew_pinned(
         &self,
         scope: &WorkScope<'_>,
@@ -423,13 +424,18 @@ impl DurableSandboxReceiverCustody {
                 else {
                     return Ok(None);
                 };
-                let startup_receiver = lease == SandboxReceiverLease::Startup;
                 let started = Instant::now();
-                if startup_receiver
-                    && !startup_covered(request.startup_eligible(), granted_until, started)
-                {
+                let remaining_ms =
+                    u64::try_from(granted_until.saturating_duration_since(started).as_millis())
+                        .unwrap_or(u64::MAX);
+                let Some(startup_receiver) = pinned_renewal_challenge(
+                    lease,
+                    request.startup_eligible(),
+                    remaining_ms,
+                    STARTUP_RECEIVER_REFRESH_MS,
+                ) else {
                     return Ok(None);
-                }
+                };
                 let challenge = self
                     .receiver
                     .challenge(&grant.target.handle, &owner, startup_receiver)
