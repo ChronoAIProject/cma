@@ -7,8 +7,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use layer2_core::sandbox::{
-    AgentLogKind, AgentTitleGenerationContext, AgentTitleOutcome, AgentTitleService,
-    AgentTitleServiceError, AgentTitleSource, InMemoryAgentTitleStore, StoredAgentTitle,
+    AgentLogKind, AgentTitle, AgentTitleClaimRequest, AgentTitleGenerationContext,
+    AgentTitleSource, AgentTitleStore, InMemoryAgentTitleStore, StoredAgentTitle,
     AGENT_TITLE_FALLBACK_SCALARS, AGENT_TITLE_MAX_SCALARS, AGENT_TITLE_SYSTEM_PROMPT,
 };
 use layer2_core::AgentId;
@@ -66,7 +66,7 @@ async fn generate_title(
     owner: &str,
     assistant: &str,
 ) -> (
-    Result<AgentTitleOutcome, AgentTitleServiceError>,
+    Result<AgentTitle, AgentTitleGenerationError>,
     Option<StoredAgentTitle>,
 ) {
     let id = AgentId("agt_http_title_fixture".into());
@@ -90,12 +90,36 @@ async fn generate_title(
             .append_agent_log(&id, NOW, kind)
             .expect("turn evidence appends");
     }
-    let service = AgentTitleService::new(store, "http-title-holder").expect("service builds");
+    let claim = store
+        .acquire_agent_title_claim(
+            &AgentTitleClaimRequest::new(id.clone(), "http-title-holder"),
+            std::time::SystemTime::now(),
+        )
+        .await
+        .expect("claim reads")
+        .expect("the first turn is eligible");
+    let transcript = store
+        .agent_title_transcript(&id)
+        .await
+        .expect("transcript reads")
+        .expect("turn evidence is complete");
     let context = AgentTitleGenerationContext::new(model, bearer).expect("context builds");
-    let outcome = service
-        .generate_agent_title(&id, Some(&context), Some(generator))
-        .await;
-    let stored = service.title(&id).await.expect("title reads");
+    let request = AgentTitleGenerationRequest::new(&context, &transcript);
+    let outcome = generator.generate(request).await.and_then(|response| {
+        AgentTitle::sanitize(response.as_str()).ok_or_else(AgentTitleGenerationError::unavailable)
+    });
+    if let Ok(title) = &outcome {
+        assert!(store
+            .complete_agent_title(
+                &claim,
+                title,
+                AgentTitleSource::Generated,
+                layer2_core::now_rfc3339()
+            )
+            .await
+            .expect("completion writes"));
+    }
+    let stored = store.agent_title(&id).await.expect("title reads");
     (outcome, stored)
 }
 
@@ -127,8 +151,8 @@ async fn sandbox_proxy_uses_deployment_model_prompt_roles_and_scoped_bearer() {
     )
     .await;
 
-    assert_eq!(outcome, Ok(AgentTitleOutcome::Generated));
     let stored = stored.expect("generated title is persisted");
+    assert_eq!(outcome, Ok(stored.title.clone()));
     assert_eq!(stored.source, AgentTitleSource::Generated);
     assert_eq!(stored.title.as_str(), "Durable Proxy Title");
     assert!(stored.title.as_str().chars().count() <= AGENT_TITLE_MAX_SCALARS);
@@ -199,7 +223,7 @@ async fn mismatched_request_model_defers_without_contacting_proxy() {
     .await;
 
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert_eq!(outcome, Err(AgentTitleServiceError::GenerationUnavailable));
+    assert_eq!(outcome, Err(AgentTitleGenerationError::unavailable()));
     assert!(stored.is_none());
     server.abort();
 }
@@ -236,7 +260,7 @@ async fn model_failures_defer_after_one_call_without_committing_the_prompt() {
         generate_title(&generator, "deployment-model", BEARER, &owner, "answer").await;
 
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(outcome, Err(AgentTitleServiceError::GenerationUnavailable));
+    assert_eq!(outcome, Err(AgentTitleGenerationError::unavailable()));
     assert!(stored.is_none());
     server.abort();
 }
@@ -293,7 +317,7 @@ async fn malformed_oversized_non_success_timeout_and_redirect_defer_generation()
         );
         let (outcome, stored) =
             generate_title(&generator, "deployment-model", BEARER, "fallback", "answer").await;
-        assert_eq!(outcome, Err(AgentTitleServiceError::GenerationUnavailable));
+        assert_eq!(outcome, Err(AgentTitleGenerationError::unavailable()));
         assert!(stored.is_none());
         server.abort();
     }
@@ -309,7 +333,7 @@ async fn malformed_oversized_non_success_timeout_and_redirect_defer_generation()
         generate_title(&generator, "deployment-model", BEARER, "timeout", "answer")
             .await
             .0,
-        Err(AgentTitleServiceError::GenerationUnavailable)
+        Err(AgentTitleGenerationError::unavailable())
     );
     server.abort();
 
@@ -337,7 +361,7 @@ async fn malformed_oversized_non_success_timeout_and_redirect_defer_generation()
         generate_title(&generator, "deployment-model", BEARER, "redirect", "answer")
             .await
             .0,
-        Err(AgentTitleServiceError::GenerationUnavailable)
+        Err(AgentTitleGenerationError::unavailable())
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     server.abort();
@@ -381,7 +405,7 @@ async fn reflected_sandbox_bearer_is_never_accepted_as_title_content() {
             "answer",
         )
         .await;
-        assert_eq!(outcome, Err(AgentTitleServiceError::GenerationUnavailable));
+        assert_eq!(outcome, Err(AgentTitleGenerationError::unavailable()));
         assert!(stored.is_none());
         server.abort();
     }
@@ -489,7 +513,7 @@ async fn provider_routing_authority_is_sensitive_and_never_becomes_a_title() {
         "answer",
     )
     .await;
-    assert_eq!(outcome, Err(AgentTitleServiceError::GenerationUnavailable));
+    assert_eq!(outcome, Err(AgentTitleGenerationError::unavailable()));
     assert!(stored.is_none());
     server.abort();
 }

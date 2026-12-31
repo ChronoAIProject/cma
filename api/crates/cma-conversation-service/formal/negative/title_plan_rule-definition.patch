@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -21,3 +21,3 @@
+         TitlePlan::Refuse => mode is Generate && unknown,
+-        TitlePlan::Fallback { settle } => !accepted &&
++        TitlePlan::Fallback { settle } => unknown || !accepted &&
+             (settle && mode is FallbackOnly || !settle && ready && missing),

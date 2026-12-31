@@ -259,7 +259,6 @@ pub mod store;
 mod title;
 mod title_effect;
 mod title_sanitize;
-mod title_service;
 pub use title_effect::{
     AgentTitleEffect, AgentTitleEffectIntent, AgentTitleEffectState, PreparedAgentTitle,
 };
@@ -415,7 +414,6 @@ pub use title::{
     AGENT_TITLE_MAX_ATTEMPTS, AGENT_TITLE_MAX_SCALARS, AGENT_TITLE_RETRY_SECONDS,
     AGENT_TITLE_SYSTEM_PROMPT, EMPTY_AGENT_TITLE_FALLBACK,
 };
-pub use title_service::{AgentTitleOutcome, AgentTitleService, AgentTitleServiceError};
 pub use title_store::{
     AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleStore,
     AgentTitleStoreError, InMemoryAgentTitleStore, SetAgentTitleOutcome, StoredAgentTitle,
@@ -489,10 +487,6 @@ mod service_tests;
 mod suspended_runtime;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod title_effect_tests;
-#[cfg(test)]
-mod title_service_tests;
 #[cfg(test)]
 mod title_store_edge_tests;
 #[cfg(test)]

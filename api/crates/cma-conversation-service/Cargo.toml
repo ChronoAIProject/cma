@@ -18,12 +18,15 @@ reqwest = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["json"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -61,6 +64,27 @@ items = [
     "ownership::owned_target_is_recording",
     "ownership::install_ownership",
     "ownership::detach_owner",
+    "title_service",
+    "title_service::AgentTitleOutcome",
+    "title_service::AgentTitleOutcome::Fallback",
+    "title_service::AgentTitleOutcome::Generated",
+    "title_service::AgentTitleOutcome::Skipped",
+    "title_service::AgentTitleService",
+    "title_service::AgentTitleService::candidates",
+    "title_service::AgentTitleService::generate_agent_title",
+    "title_service::AgentTitleService::generate_agent_title_at",
+    "title_service::AgentTitleService::new",
+    "title_service::AgentTitleService::set_user_title",
+    "title_service::AgentTitleService::title",
+    "title_service::AgentTitleServiceError",
+    "title_service::AgentTitleServiceError::Budget",
+    "title_service::AgentTitleServiceError::Budget::0",
+    "title_service::AgentTitleServiceError::EffectUnknown",
+    "title_service::AgentTitleServiceError::GenerationUnavailable",
+    "title_service::AgentTitleServiceError::InconsistentEvidence",
+    "title_service::AgentTitleServiceError::InvalidHolder",
+    "title_service::AgentTitleServiceError::Store",
+    "title_service::AgentTitleServiceError::Store::0",
     "observation_control",
     "observation_control::approval_route",
     "observation_control::resume_items",

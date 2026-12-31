@@ -1,5 +1,5 @@
 //! Persisted deployment-wide admission for automatic title calls and backfill.
-use layer2_core::sandbox::AgentTitleServiceError;
+use cma_conversation_service::title_service::AgentTitleServiceError;
 
 #[async_trait::async_trait]
 pub(crate) trait TitleBudget: Send + Sync {

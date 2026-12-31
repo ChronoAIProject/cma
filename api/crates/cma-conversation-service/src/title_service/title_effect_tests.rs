@@ -1,4 +1,8 @@
 use super::*;
+use layer2_core::sandbox::{
+    AgentLogKind, AgentTitleGenerationError, AgentTitleGenerationResponse, InMemoryAgentTitleStore,
+    PreparedAgentTitle,
+};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -61,10 +65,10 @@ impl PreparedAgentTitle for Prepared {
 fn fixture() -> (
     Arc<InMemoryAgentTitleStore>,
     Arc<AgentTitleService>,
-    crate::AgentId,
+    layer2_core::AgentId,
 ) {
     let store = Arc::new(InMemoryAgentTitleStore::default().with_title_effect_custody(true));
-    let id = crate::AgentId("agt_title_custody_unit".into());
+    let id = layer2_core::AgentId("agt_title_custody_unit".into());
     store.register_agent(id.clone()).unwrap();
     for kind in [
         AgentLogKind::TurnStarted {

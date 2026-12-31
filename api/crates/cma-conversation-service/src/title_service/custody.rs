@@ -1,87 +1,50 @@
 use super::*;
-use crate::sandbox::{AgentTitleClaim, AgentTitleEffectIntent, AgentTitleEffectState};
+use layer2_core::sandbox::AgentTitleEffectIntent;
+use rules::{title_preparation, title_step, TitlePrepared, TitleStage, TitleStep};
 use tokio::time::{timeout_at, Instant};
 
 impl AgentTitleService {
+    // formal: core — Keep preparation before intent and enforce both store fences before the single dispatch. | title_service::rules::title_preparation, title_service::rules::title_step
     pub(super) async fn generate_with_custody(
         &self,
-        claim: AgentTitleClaim,
-        state: AgentTitleEffectState,
-        context: Option<&AgentTitleGenerationContext>,
-        generator: Option<&dyn AgentTitleGenerator>,
+        claim: &AgentTitleClaim,
+        context: &AgentTitleGenerationContext,
+        generator: &dyn AgentTitleGenerator,
+        transcript: &AgentTitleTranscript,
         deadline: Instant,
     ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
-        if let Some(title) = state.accepted() {
-            return self.publish_custodied_title(&claim, title).await;
-        }
-        // An unresolved effect is never redispatched. Its store grants only a
-        // fallback-only claim, which publishes the prompt-derived title below.
-        if state.unknown() && claim.mode() != AgentTitleClaimMode::FallbackOnly {
-            return Err(AgentTitleServiceError::EffectUnknown);
-        }
-        let transcript = self
-            .store
-            .agent_title_transcript(claim.agent_id())
-            .await?
-            .ok_or(AgentTitleServiceError::InconsistentEvidence)?;
-        let (context, generator) = match (context, generator, claim.mode()) {
-            (Some(context), Some(generator), AgentTitleClaimMode::Generate) => (context, generator),
-            _ => {
-                let fallback = AgentTitle::fallback(Some(transcript.owner_message()));
-                let claim = if claim.mode() == AgentTitleClaimMode::FallbackOnly {
-                    claim.settle_fallback()
-                } else {
-                    claim
-                };
-                return Ok(
-                    if self
-                        .store
-                        .complete_agent_title(
-                            &claim,
-                            &fallback,
-                            AgentTitleSource::Fallback,
-                            now_rfc3339(),
-                        )
-                        .await?
-                    {
-                        AgentTitleOutcome::Fallback
-                    } else {
-                        AgentTitleOutcome::Skipped
-                    },
-                );
-            }
-        };
         let prepared = timeout_at(
             deadline,
-            generator.prepare(AgentTitleGenerationRequest::new(context, &transcript)),
+            generator.prepare(AgentTitleGenerationRequest::new(context, transcript)),
         )
         .await
-        .map_err(|_| AgentTitleServiceError::GenerationUnavailable)?
-        .map_err(|error| {
-            error
-                .budget_error()
-                .map(AgentTitleServiceError::Budget)
-                .unwrap_or(AgentTitleServiceError::GenerationUnavailable)
-        })?;
-        let intent = AgentTitleEffectIntent::new(&claim, &transcript, prepared.as_ref())?;
+        .map_err(|_| AgentTitleServiceError::GenerationUnavailable)?;
+        let prepared = match title_preparation(prepared.map_err(|error| error.budget_error())) {
+            TitlePrepared::Ready(capability) => capability,
+            TitlePrepared::Budget(reason) => return Err(AgentTitleServiceError::Budget(reason)),
+            TitlePrepared::Unavailable => {
+                return Err(AgentTitleServiceError::GenerationUnavailable)
+            }
+        };
+        let intent = AgentTitleEffectIntent::new(claim, transcript, prepared.as_ref())?;
         // From this point any error/cancellation may leave a committed intent.
         // Only this stack owns the original never-consumed capability.
-        if !timeout_at(
+        let begun = timeout_at(
             deadline,
-            self.store.begin_agent_title_effect(&claim, &intent),
+            self.store.begin_agent_title_effect(claim, &intent),
         )
         .await
-        .map_err(|_| AgentTitleServiceError::EffectUnknown)??
-        {
+        .map_err(|_| AgentTitleServiceError::EffectUnknown)??;
+        if title_step(TitleStage::Begin, begun) != TitleStep::Validate {
             return Err(AgentTitleServiceError::EffectUnknown);
         }
-        if !timeout_at(
+        let validated = timeout_at(
             deadline,
-            self.store.validate_agent_title_effect(&claim, &intent),
+            self.store.validate_agent_title_effect(claim, &intent),
         )
         .await
-        .map_err(|_| AgentTitleServiceError::EffectUnknown)??
-        {
+        .map_err(|_| AgentTitleServiceError::EffectUnknown)??;
+        if title_step(TitleStage::Validate, validated) != TitleStep::Dispatch {
             return Err(AgentTitleServiceError::EffectUnknown);
         }
         let response = timeout_at(deadline, prepared.dispatch())
@@ -90,29 +53,14 @@ impl AgentTitleService {
             .map_err(|_| AgentTitleServiceError::EffectUnknown)?;
         let title =
             AgentTitle::sanitize(response.as_str()).ok_or(AgentTitleServiceError::EffectUnknown)?;
-        if !self
+        let accepted = self
             .store
-            .accept_agent_title_effect(&claim, &intent, &title)
-            .await?
-        {
+            .accept_agent_title_effect(claim, &intent, &title)
+            .await?;
+        if title_step(TitleStage::Accept, accepted) != TitleStep::Publish {
             return Err(AgentTitleServiceError::EffectUnknown);
         }
-        self.publish_custodied_title(&claim, &title).await
-    }
-
-    async fn publish_custodied_title(
-        &self,
-        claim: &AgentTitleClaim,
-        title: &AgentTitle,
-    ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
-        if self
-            .store
-            .complete_agent_title(claim, title, AgentTitleSource::Generated, now_rfc3339())
-            .await?
-        {
-            Ok(AgentTitleOutcome::Generated)
-        } else {
-            Ok(AgentTitleOutcome::Skipped)
-        }
+        self.publish(claim, &title, TitlePublication::Generated)
+            .await
     }
 }

@@ -3,26 +3,34 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::ids::AgentId;
-use crate::now_rfc3339;
+use layer2_core::ids::AgentId;
+use layer2_core::now_rfc3339;
 
 mod custody;
+#[doc(hidden)]
+pub mod rules;
 
-use super::store::{Page, PageRequest};
-use super::{
-    AgentTitle, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleGenerationContext,
-    AgentTitleGenerationError, AgentTitleGenerationRequest, AgentTitleGenerator, AgentTitleSource,
-    AgentTitleStore, AgentTitleStoreError, SetAgentTitleOutcome, StoredAgentTitle,
-    AGENT_TITLE_ATTEMPTS, AGENT_TITLE_CALL_TIMEOUT_SECONDS, AGENT_TITLE_MAX_ATTEMPTS,
+#[cfg(test)]
+mod title_effect_tests;
+#[cfg(test)]
+mod title_service_tests;
+
+use layer2_core::sandbox::store::{Page, PageRequest};
+use layer2_core::sandbox::{
+    AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest,
+    AgentTitleEffectState, AgentTitleGenerationContext, AgentTitleGenerationRequest,
+    AgentTitleGenerator, AgentTitleSource, AgentTitleStore, AgentTitleStoreError,
+    AgentTitleTranscript, SetAgentTitleOutcome, StoredAgentTitle, AGENT_TITLE_ATTEMPTS,
+    AGENT_TITLE_CALL_TIMEOUT_SECONDS, AGENT_TITLE_CLAIM_SECONDS, AGENT_TITLE_MAX_ATTEMPTS,
+};
+pub use rules::AgentTitleOutcome;
+use rules::{
+    title_completion, title_holder, title_plan, title_replaced, title_retry, TitleAttempt,
+    TitleEvidence, TitleMode, TitleOrigin, TitlePlan, TitlePublication, TitleRetry,
 };
 
-/// Content-free result of settling one eligible title candidate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentTitleOutcome {
-    Generated,
-    Fallback,
-    Skipped,
-}
+// The legacy path permits one provider call per claim and three attempts across claims.
+const _: () = assert!(AGENT_TITLE_ATTEMPTS == 1 && AGENT_TITLE_MAX_ATTEMPTS == 3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AgentTitleServiceError {
@@ -35,7 +43,7 @@ pub enum AgentTitleServiceError {
     #[error("agent title provider effect is unresolved; redispatch is forbidden")]
     EffectUnknown,
     #[error(transparent)]
-    Budget(crate::budget::BudgetError),
+    Budget(layer2_core::budget::BudgetError),
     #[error(transparent)]
     Store(#[from] AgentTitleStoreError),
 }
@@ -46,6 +54,7 @@ pub struct AgentTitleService {
 }
 
 impl AgentTitleService {
+    // formal: core — Validate the exact holder before retaining the store. | title_service::rules::title_holder
     pub fn new<S>(
         store: Arc<S>,
         coordination_holder: impl Into<String>,
@@ -54,7 +63,7 @@ impl AgentTitleService {
         S: AgentTitleStore + 'static,
     {
         let coordination_holder = coordination_holder.into();
-        if coordination_holder.trim().is_empty() || coordination_holder.len() > 256 {
+        if !title_holder(&coordination_holder) {
             return Err(AgentTitleServiceError::InvalidHolder);
         }
         Ok(Arc::new(Self {
@@ -63,6 +72,7 @@ impl AgentTitleService {
         }))
     }
 
+    // formal: no decision — Pass the page unchanged to the store and forward its result.
     pub async fn candidates(
         &self,
         page: &PageRequest,
@@ -73,6 +83,7 @@ impl AgentTitleService {
             .map_err(Into::into)
     }
 
+    // formal: no decision — Read the requested Agent title and forward its result.
     pub async fn title(
         &self,
         id: &AgentId,
@@ -80,6 +91,7 @@ impl AgentTitleService {
         self.store.agent_title(id).await.map_err(Into::into)
     }
 
+    // formal: no decision — Supply the current timestamp for the same Agent and user title.
     pub async fn set_user_title(
         &self,
         id: &AgentId,
@@ -92,6 +104,7 @@ impl AgentTitleService {
     }
 
     /// Claim and settle one title after its first durable completed turn.
+    // formal: no decision — Supply the current clock sample to the claim and title coordinator.
     pub async fn generate_agent_title(
         &self,
         id: &AgentId,
@@ -103,6 +116,7 @@ impl AgentTitleService {
     }
 
     #[doc(hidden)]
+    // formal: core — Execute the claim and retained-effect route before reading a transcript or calling a generator. | title_service::rules::title_plan
     pub async fn generate_agent_title_at(
         &self,
         id: &AgentId,
@@ -110,111 +124,137 @@ impl AgentTitleService {
         generator: Option<&dyn AgentTitleGenerator>,
         now: SystemTime,
     ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
-        // Start before acquisition: a delayed acknowledgement cannot extend the
-        // originating capability's local deadline.
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_secs(super::AGENT_TITLE_CLAIM_SECONDS);
+        // A delayed acknowledgement cannot extend the originating capability.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(AGENT_TITLE_CLAIM_SECONDS);
         let request = AgentTitleClaimRequest::new(id.clone(), &self.coordination_holder);
-        let Some(mut claim) = self.store.acquire_agent_title_claim(&request, now).await? else {
+        let Some(claim) = self.store.acquire_agent_title_claim(&request, now).await? else {
             return Ok(AgentTitleOutcome::Skipped);
         };
-        match self.store.agent_title_effect(id).await? {
-            super::AgentTitleEffectState::Legacy => {}
-            state => {
-                return self
-                    .generate_with_custody(claim, state, context, generator, deadline)
+        let state = self.store.agent_title_effect(id).await?;
+        let evidence = match &state {
+            AgentTitleEffectState::Legacy => TitleEvidence::Legacy,
+            AgentTitleEffectState::Ready => TitleEvidence::Ready,
+            AgentTitleEffectState::LegacyUnknown => TitleEvidence::Unknown,
+            AgentTitleEffectState::Retained(effect) => {
+                TitleEvidence::Retained(effect.result.as_ref())
+            }
+        };
+        let mode = match claim.mode() {
+            AgentTitleClaimMode::Generate => TitleMode::Generate,
+            AgentTitleClaimMode::FallbackOnly => TitleMode::FallbackOnly,
+        };
+        match title_plan(mode, evidence, context, generator.as_ref()) {
+            TitlePlan::Publish(title) => {
+                self.publish(&claim, title, TitlePublication::Generated)
+                    .await
+            }
+            TitlePlan::Refuse => Err(AgentTitleServiceError::EffectUnknown),
+            TitlePlan::Fallback { settle } => {
+                let transcript = self.transcript(id).await?;
+                let fallback = AgentTitle::fallback(Some(transcript.owner_message()));
+                let claim = if settle {
+                    claim.settle_fallback()
+                } else {
+                    claim
+                };
+                self.publish(&claim, &fallback, TitlePublication::Fallback)
+                    .await
+            }
+            TitlePlan::Legacy(context, generator) => {
+                let transcript = self.transcript(id).await?;
+                self.generate_title(claim, context, *generator, &transcript)
+                    .await
+            }
+            TitlePlan::Custody(context, generator) => {
+                let transcript = self.transcript(id).await?;
+                self.generate_with_custody(&claim, context, *generator, &transcript, deadline)
                     .await
             }
         }
-        let transcript = self
-            .store
+    }
+
+    // formal: no decision — Require the store's first completed turn for a transcript-dependent plan.
+    async fn transcript(
+        &self,
+        id: &AgentId,
+    ) -> Result<AgentTitleTranscript, AgentTitleServiceError> {
+        self.store
             .agent_title_transcript(id)
             .await?
-            .ok_or(AgentTitleServiceError::InconsistentEvidence)?;
-        let fallback = AgentTitle::fallback(Some(transcript.owner_message()));
-
-        let generated = if claim.mode() == AgentTitleClaimMode::Generate {
-            match (context, generator) {
-                (Some(context), Some(generator)) => {
-                    match generate_title(generator, context, &transcript).await {
-                        Ok(title) => Some(title),
-                        Err(error) if error.budget_error().is_some() => {
-                            return Err(AgentTitleServiceError::Budget(
-                                error.budget_error().unwrap(),
-                            ));
-                        }
-                        Err(error)
-                            if error.is_permanent()
-                                || claim.attempts() >= AGENT_TITLE_MAX_ATTEMPTS =>
-                        {
-                            claim = claim.settle_fallback();
-                            None
-                        }
-                        Err(_) => {
-                            if self
-                                .store
-                                .agent_title(id)
-                                .await?
-                                .is_some_and(|title| title.source != AgentTitleSource::Fallback)
-                            {
-                                return Ok(AgentTitleOutcome::Skipped);
-                            }
-                            return Err(AgentTitleServiceError::GenerationUnavailable);
-                        }
-                    }
-                }
-                _ => None,
-            }
-        } else {
-            claim = claim.settle_fallback();
-            None
-        };
-        let (title, source, outcome) = match generated {
-            Some(title) => (
-                title,
-                AgentTitleSource::Generated,
-                AgentTitleOutcome::Generated,
-            ),
-            None => (
-                fallback,
-                AgentTitleSource::Fallback,
-                AgentTitleOutcome::Fallback,
-            ),
-        };
-
-        if !self
-            .store
-            .complete_agent_title(&claim, &title, source, now_rfc3339())
-            .await?
-        {
-            return Ok(AgentTitleOutcome::Skipped);
-        }
-        Ok(outcome)
+            .ok_or(AgentTitleServiceError::InconsistentEvidence)
     }
-}
 
-async fn generate_title(
-    generator: &dyn AgentTitleGenerator,
-    context: &AgentTitleGenerationContext,
-    transcript: &super::AgentTitleTranscript,
-) -> Result<AgentTitle, AgentTitleGenerationError> {
-    let request = AgentTitleGenerationRequest::new(context, transcript);
-    for _ in 0..AGENT_TITLE_ATTEMPTS {
-        let generated = tokio::time::timeout(
+    // formal: core — Preserve the single legacy request, budget refusal, retry limit and user-title readback. | title_service::rules::title_retry, title_service::rules::title_replaced
+    async fn generate_title(
+        &self,
+        claim: AgentTitleClaim,
+        context: &AgentTitleGenerationContext,
+        generator: &dyn AgentTitleGenerator,
+        transcript: &AgentTitleTranscript,
+    ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
+        let fallback = AgentTitle::fallback(Some(transcript.owner_message()));
+        let request = AgentTitleGenerationRequest::new(context, transcript);
+        let observed = tokio::time::timeout(
             Duration::from_secs(AGENT_TITLE_CALL_TIMEOUT_SECONDS),
-            generator.generate(request.clone()),
+            generator.generate(request),
         )
         .await;
-        match generated {
-            Ok(Ok(response)) => {
-                if let Some(title) = AgentTitle::sanitize(response.as_str()) {
-                    return Ok(title);
+        let attempt = match observed {
+            Ok(Ok(response)) => TitleAttempt::Received(AgentTitle::sanitize(response.as_str())),
+            Ok(Err(error)) => TitleAttempt::Failed {
+                budget: error.budget_error(),
+                permanent: error.is_permanent(),
+            },
+            Err(_) => TitleAttempt::TimedOut,
+        };
+        match title_retry(attempt, claim.attempts()) {
+            TitleRetry::Publish(title) => {
+                self.publish(&claim, &title, TitlePublication::Generated)
+                    .await
+            }
+            TitleRetry::Budget(reason) => Err(AgentTitleServiceError::Budget(reason)),
+            TitleRetry::Settle => {
+                self.publish(
+                    &claim.settle_fallback(),
+                    &fallback,
+                    TitlePublication::Fallback,
+                )
+                .await
+            }
+            TitleRetry::Readback => {
+                let source =
+                    self.store
+                        .agent_title(claim.agent_id())
+                        .await?
+                        .map(|title| match title.source {
+                            AgentTitleSource::User => TitleOrigin::User,
+                            AgentTitleSource::Generated => TitleOrigin::Generated,
+                            AgentTitleSource::Fallback => TitleOrigin::Fallback,
+                        });
+                if title_replaced(source) {
+                    Ok(AgentTitleOutcome::Skipped)
+                } else {
+                    Err(AgentTitleServiceError::GenerationUnavailable)
                 }
             }
-            Ok(Err(error)) if error.is_permanent() => return Err(error),
-            Ok(Err(error)) if error.budget_error().is_some() => return Err(error),
-            _ => (),
         }
     }
-    Err(AgentTitleGenerationError::unavailable())
+
+    // formal: core — Report the exact requested source only after the store acknowledges the fenced write. | title_service::rules::title_completion
+    async fn publish(
+        &self,
+        claim: &AgentTitleClaim,
+        title: &AgentTitle,
+        publication: TitlePublication,
+    ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
+        let source = match publication {
+            TitlePublication::Generated => AgentTitleSource::Generated,
+            TitlePublication::Fallback => AgentTitleSource::Fallback,
+        };
+        let completed = self
+            .store
+            .complete_agent_title(claim, title, source, now_rfc3339())
+            .await?;
+        Ok(title_completion(publication, completed))
+    }
 }

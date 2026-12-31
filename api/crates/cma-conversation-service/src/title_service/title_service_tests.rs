@@ -5,10 +5,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime};
 
-use crate::AgentId;
+use layer2_core::AgentId;
 use tokio::sync::{Mutex, Semaphore};
 
 use super::*;
+use layer2_core::sandbox::{
+    AgentLogKind, AgentTitleGenerationError, AgentTitleGenerationResponse, InMemoryAgentTitleStore,
+};
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 

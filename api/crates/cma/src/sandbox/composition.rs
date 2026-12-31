@@ -2,11 +2,12 @@
 
 use std::{sync::Arc, time::Duration};
 
+use cma_conversation_service::title_service::AgentTitleService;
 #[cfg(test)]
 use layer2_core::sandbox::WorkspaceService;
 use layer2_core::sandbox::{
-    AgentOperationService, AgentService, AgentTitleService, AgentUpdateRecorder,
-    DurableAgentUpdateRecorder, SandboxPolicySource,
+    AgentOperationService, AgentService, AgentUpdateRecorder, DurableAgentUpdateRecorder,
+    SandboxPolicySource,
 };
 use layer3_adapter::SandboxAdapter;
 

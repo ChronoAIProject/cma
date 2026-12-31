@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn title_holder_rule(holder: &str, result: bool) -> bool {
+-    result == (holder.spec_bytes().len() <= 256
++    !result || (holder.spec_bytes().len() <= 256
+         && exists|i: int| 0 <= i < holder@.len() && !(#[trigger] holder@[i]).is_whitespace())

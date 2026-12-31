@@ -1742,3 +1742,138 @@ fn file_read_boundaries() {
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(refused.headers()["x-cma-file-owner-handoff"], "1");
 }
+
+#[test]
+fn title_service_checks_holder_and_retained_authority() {
+    use cma_conversation_service::title_service::rules::{
+        title_holder, title_plan, TitleEvidence, TitleMode, TitlePlan,
+    };
+
+    for blank in ["", " \t\n", "\u{2003}"] {
+        assert!(!title_holder(blank));
+    }
+    assert!(title_holder("a"));
+    assert!(title_holder(&"é".repeat(128)));
+    assert!(!title_holder(&"é".repeat(129)));
+    let context = 3u32;
+    let generator = 4u16;
+    let title = 7u64;
+    for mode in [TitleMode::Generate, TitleMode::FallbackOnly] {
+        assert!(
+            title_plan(
+                mode,
+                TitleEvidence::Retained(Some(&title)),
+                None::<&u32>,
+                None::<&u16>
+            ) == TitlePlan::Publish(&title)
+        );
+    }
+    for evidence in [TitleEvidence::<u64>::Retained(None), TitleEvidence::Unknown] {
+        assert!(
+            title_plan(
+                TitleMode::Generate,
+                evidence,
+                Some(&context),
+                Some(&generator)
+            ) == TitlePlan::Refuse
+        );
+        assert!(
+            title_plan(
+                TitleMode::FallbackOnly,
+                evidence,
+                Some(&context),
+                Some(&generator)
+            ) == TitlePlan::Fallback { settle: true }
+        );
+    }
+    assert!(
+        title_plan(
+            TitleMode::Generate,
+            TitleEvidence::<u64>::Ready,
+            Some(&context),
+            Some(&generator)
+        ) == TitlePlan::Custody(&context, &generator)
+    );
+    assert!(
+        title_plan(
+            TitleMode::Generate,
+            TitleEvidence::<u64>::Legacy,
+            Some(&context),
+            Some(&generator)
+        ) == TitlePlan::Legacy(&context, &generator)
+    );
+    assert!(
+        title_plan(
+            TitleMode::Generate,
+            TitleEvidence::<u64>::Ready,
+            Some(&context),
+            None::<&u16>
+        ) == TitlePlan::Fallback { settle: false }
+    );
+    assert!(
+        title_plan(
+            TitleMode::Generate,
+            TitleEvidence::<u64>::Legacy,
+            None::<&u32>,
+            Some(&generator)
+        ) == TitlePlan::Fallback { settle: false }
+    );
+}
+
+#[test]
+fn title_service_checks_retry_and_dispatch_order() {
+    use cma_conversation_service::title_service::rules::{
+        title_completion, title_preparation, title_replaced, title_retry, title_step,
+        AgentTitleOutcome, TitleAttempt, TitleOrigin, TitlePrepared, TitlePublication, TitleRetry,
+        TitleStage, TitleStep,
+    };
+
+    assert!(
+        title_retry(
+            TitleAttempt::<u64, u16>::Failed {
+                budget: Some(9),
+                permanent: true
+            },
+            3
+        ) == TitleRetry::Budget(9)
+    );
+    assert!(
+        title_retry(TitleAttempt::<u64, u16>::Received(Some(11)), 3) == TitleRetry::Publish(11)
+    );
+    assert!(title_retry(TitleAttempt::<u64, u16>::TimedOut, 2) == TitleRetry::Readback);
+    assert!(title_retry(TitleAttempt::<u64, u16>::TimedOut, 3) == TitleRetry::Settle);
+    assert!(title_retry(TitleAttempt::<u64, u16>::Received(None), 3) == TitleRetry::Settle);
+    assert!(
+        title_retry(
+            TitleAttempt::<u64, u16>::Failed {
+                budget: None,
+                permanent: true
+            },
+            1
+        ) == TitleRetry::Settle
+    );
+    assert!(title_preparation(Err::<u64, _>(Some(13u16))) == TitlePrepared::Budget(13));
+    assert!(title_preparation(Err::<u64, Option<u16>>(None)) == TitlePrepared::Unavailable);
+    assert!(title_preparation(Ok::<_, Option<u16>>(23u64)) == TitlePrepared::Ready(23));
+    assert!(!title_replaced(None));
+    assert!(!title_replaced(Some(TitleOrigin::Fallback)));
+    assert!(title_replaced(Some(TitleOrigin::User)));
+    assert!(title_replaced(Some(TitleOrigin::Generated)));
+    for stage in [TitleStage::Begin, TitleStage::Validate, TitleStage::Accept] {
+        assert!(title_step(stage, false) == TitleStep::Stop);
+    }
+    assert!(title_step(TitleStage::Begin, true) == TitleStep::Validate);
+    assert!(title_step(TitleStage::Validate, true) == TitleStep::Dispatch);
+    assert!(title_step(TitleStage::Accept, true) == TitleStep::Publish);
+    for source in [TitlePublication::Generated, TitlePublication::Fallback] {
+        assert_eq!(title_completion(source, false), AgentTitleOutcome::Skipped);
+    }
+    assert_eq!(
+        title_completion(TitlePublication::Generated, true),
+        AgentTitleOutcome::Generated
+    );
+    assert_eq!(
+        title_completion(TitlePublication::Fallback, true),
+        AgentTitleOutcome::Fallback
+    );
+}

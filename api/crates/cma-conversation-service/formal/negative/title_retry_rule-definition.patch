@@ -1,0 +1,7 @@
+--- a/src/title_service/rules_spec.rs
++++ b/src/title_service/rules_spec.rs
+@@ -37,3 +37,3 @@
+         TitleRetry::Budget(error) => match attempt { TitleAttempt::Failed { budget, .. } => budget == Some(error), _ => false },
+-        TitleRetry::Settle => !published && !denied && (terminal || attempts >= 3),
++        TitleRetry::Settle => !published && (terminal || attempts >= 3),
+         TitleRetry::Readback => !published && !denied && !terminal && attempts < 3,

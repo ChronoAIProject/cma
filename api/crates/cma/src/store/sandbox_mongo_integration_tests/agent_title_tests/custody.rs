@@ -1,9 +1,11 @@
 //! Synthetic counting provider through independent Mongo clients and title services.
 use super::*;
+use cma_conversation_service::title_service::{
+    AgentTitleOutcome, AgentTitleService, AgentTitleServiceError,
+};
 use layer2_core::sandbox::{
     AgentTitleClaim, AgentTitleEffectIntent, AgentTitleEffectState, AgentTitleGenerationContext,
-    AgentTitleGenerationError, AgentTitleGenerationResponse, AgentTitleOutcome, AgentTitleService,
-    AgentTitleServiceError, PreparedAgentTitle,
+    AgentTitleGenerationError, AgentTitleGenerationResponse, PreparedAgentTitle,
 };
 use std::sync::atomic::AtomicUsize;
 
