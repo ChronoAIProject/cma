@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -708,3 +708,3 @@
+ ) -> bool {
+-    !allowed == (recorded is Some && recorded->0 != requested)
++    !allowed ==> (recorded is Some && recorded->0 != requested)
+ }

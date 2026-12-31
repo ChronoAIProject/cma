@@ -2291,6 +2291,55 @@ fn assigned_agent_lookup_requires_the_original_id() {
 }
 
 #[test]
+fn retained_effect_kind_must_match_the_request() {
+    use WorkerEffectKind::*;
+    let kinds = [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant, CreateWorkspace, CreateAgent];
+    for requested in kinds {
+        assert!(worker_effect_kind_matches(None, requested));
+        for recorded in kinds {
+            assert_eq!(worker_effect_kind_matches(Some(recorded), requested), recorded == requested);
+        }
+    }
+}
+
+#[test]
+fn effects_read_checkpoints_only_before_child_application() {
+    use WorkerEffectKind::*;
+    use WorkerEffectState::*;
+    for state in [None, Some(Prepared), Some(Executing), Some(RecoveryRequired)] {
+        assert!(worker_effect_checkpoint_read_needed(CreateWorkspace, state));
+        assert!(worker_effect_checkpoint_read_needed(CreateAgent, state));
+        for sandbox in [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant] {
+            assert!(!worker_effect_checkpoint_read_needed(sandbox, state));
+        }
+    }
+    assert!(!worker_effect_checkpoint_read_needed(CreateWorkspace, Some(Applied)));
+    assert!(!worker_effect_checkpoint_read_needed(CreateAgent, Some(Applied)));
+}
+
+#[test]
+fn only_agent_effect_with_input_protocol_rereads_the_launch() {
+    use WorkerEffectKind::*;
+    assert!(worker_effect_readback_needed(CreateAgent, true));
+    assert!(!worker_effect_readback_needed(CreateAgent, false));
+    for kind in [CreateSandbox, ReviveSandbox, RepairSandboxServiceGrant, CreateWorkspace] {
+        assert!(!worker_effect_readback_needed(kind, true));
+        assert!(!worker_effect_readback_needed(kind, false));
+    }
+}
+
+#[test]
+fn effect_readback_allows_only_one_revision_for_a_new_binding() {
+    use AgentBindingRevision::*;
+    assert_eq!(worker_effect_binding_revision(10, None, Some("binding")), Added(11));
+    assert_eq!(worker_effect_binding_revision(u64::MAX - 1, None, Some("binding")), Added(u64::MAX));
+    assert_eq!(worker_effect_binding_revision(u64::MAX, None, Some("binding")), Exhausted);
+    assert_eq!(worker_effect_binding_revision(u64::MAX, None, None), Unchanged);
+    assert_eq!(worker_effect_binding_revision(u64::MAX, Some("old"), None), Unchanged);
+    assert_eq!(worker_effect_binding_revision(u64::MAX, Some("old"), Some("new")), Unchanged);
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

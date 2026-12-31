@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -721,3 +721,3 @@
+ ) -> bool {
+-    !read == (!(kind is CreateAgent) || !input_protocol_present)
++    !read ==> (!(kind is CreateAgent) || !input_protocol_present)
+ }

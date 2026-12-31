@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -715,3 +715,3 @@
+     read == ((kind is CreateWorkspace || kind is CreateAgent)
+-        && state != Some(WorkerEffectState::Applied))
++        && state != Some(WorkerEffectState::Applied)) || state == Some(WorkerEffectState::Applied)
+ }

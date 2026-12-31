@@ -2283,6 +2283,58 @@ pub fn worker_effect_dispatchable(state: WorkerEffectState) -> bool {
     )
 }
 
+// Rule — A retained effect must be of the exact kind requested before the worker observes its dependencies.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_effect_kind_result(recorded, requested, allowed)))]
+pub fn worker_effect_kind_matches(
+    recorded: Option<WorkerEffectKind>,
+    requested: WorkerEffectKind,
+) -> bool {
+    match recorded {
+        None => true,
+        Some(kind) => kind == requested,
+    }
+}
+
+// Rule — Only a child effect without an Applied receipt needs a Sandbox checkpoint read.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_effect_checkpoint_read_result(kind, state, read)))]
+pub fn worker_effect_checkpoint_read_needed(
+    kind: WorkerEffectKind,
+    state: Option<WorkerEffectState>,
+) -> bool {
+    matches!(kind, WorkerEffectKind::CreateWorkspace | WorkerEffectKind::CreateAgent)
+        && !matches!(state, Some(WorkerEffectState::Applied))
+}
+
+// Rule — Only Agent admission with an input protocol rereads the committed Launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_effect_readback_result(kind, input_protocol_present, read)))]
+pub fn worker_effect_readback_needed(kind: WorkerEffectKind, input_protocol_present: bool) -> bool {
+    matches!(kind, WorkerEffectKind::CreateAgent) && input_protocol_present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentBindingRevision {
+    Unchanged,
+    Added(u64),
+    Exhausted,
+}
+
+// Rule — A newly visible input binding permits exactly one successor revision, without overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_effect_binding_revision_result(revision, before, after, result)))]
+pub fn worker_effect_binding_revision(
+    revision: u64,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> AgentBindingRevision {
+    if before.is_some() || after.is_none() {
+        return AgentBindingRevision::Unchanged;
+    }
+    match revision.checked_add(1) {
+        Some(next) => AgentBindingRevision::Added(next),
+        None => AgentBindingRevision::Exhausted,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {

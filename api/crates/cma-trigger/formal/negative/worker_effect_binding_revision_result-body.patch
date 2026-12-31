@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2332,3 +2332,3 @@
+     match revision.checked_add(1) {
+-        Some(next) => AgentBindingRevision::Added(next),
++        Some(next) => AgentBindingRevision::Added(revision),
+         None => AgentBindingRevision::Exhausted,

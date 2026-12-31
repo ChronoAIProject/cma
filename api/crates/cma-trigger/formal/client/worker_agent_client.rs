@@ -9,7 +9,9 @@ use cma_trigger::rules::{
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
     worker_assigned_agent_id_matches, worker_retained_admission_allowed,
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
-    WorkerEffectKind, WorkerEffectState, WorkerLaunchStep,
+    worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
+    worker_effect_readback_needed, AgentBindingRevision, WorkerEffectKind, WorkerEffectState,
+    WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -53,6 +55,47 @@ pub fn check_worker_agent_creation_route(publisher_deleted: bool) {
     let live = worker_agent_creation_route(false);
     assert(live is Ordinary);
     assert(!publisher_deleted ==> route is Ordinary);
+}
+
+pub fn check_worker_effect_kind(recorded: Option<WorkerEffectKind>, requested: WorkerEffectKind) {
+    let crossed = worker_effect_kind_matches(Some(WorkerEffectKind::CreateAgent), WorkerEffectKind::CreateWorkspace);
+    let allowed = worker_effect_kind_matches(recorded, requested);
+    assert(!crossed && (allowed && recorded is Some ==> recorded->0 == requested)); // checks worker_effect_kind_result with check_worker_effect_kind in retained_effect_kind_must_match_the_request
+    assert(recorded is None ==> allowed);
+    let matching = worker_effect_kind_matches(Some(WorkerEffectKind::ReviveSandbox), WorkerEffectKind::ReviveSandbox);
+    assert(matching);
+}
+
+pub fn check_worker_effect_checkpoint(kind: WorkerEffectKind, state: Option<WorkerEffectState>) {
+    let applied = worker_effect_checkpoint_read_needed(WorkerEffectKind::CreateAgent, Some(WorkerEffectState::Applied));
+    let read = worker_effect_checkpoint_read_needed(kind, state);
+    assert(!applied && (state == Some(WorkerEffectState::Applied) ==> !read)); // checks worker_effect_checkpoint_read_result with check_worker_effect_checkpoint in effects_read_checkpoints_only_before_child_application
+    assert(read ==> kind is CreateAgent || kind is CreateWorkspace);
+    let child = worker_effect_checkpoint_read_needed(WorkerEffectKind::CreateWorkspace, None);
+    assert(child);
+    let sandbox = worker_effect_checkpoint_read_needed(WorkerEffectKind::CreateSandbox, None);
+    assert(!sandbox);
+}
+
+pub fn check_worker_effect_readback(kind: WorkerEffectKind, protocol: bool) {
+    let workspace = worker_effect_readback_needed(WorkerEffectKind::CreateWorkspace, true);
+    let read = worker_effect_readback_needed(kind, protocol);
+    assert(!workspace && (read ==> kind is CreateAgent && protocol)); // checks worker_effect_readback_result with check_worker_effect_readback in only_agent_effect_with_input_protocol_rereads_the_launch
+    let agent = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, true);
+    assert(agent);
+    let legacy = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, false);
+    assert(!legacy);
+}
+
+pub fn check_worker_effect_binding_revision(revision: u64, before: Option<&str>, after: Option<&str>) {
+    let added = worker_effect_binding_revision(10, None, Some("binding"));
+    let result = worker_effect_binding_revision(revision, before, after);
+    assert(added == AgentBindingRevision::Added(11) && (result is Added ==> result->0 as int == revision as int + 1)); // checks worker_effect_binding_revision_result with check_worker_effect_binding_revision in effect_readback_allows_only_one_revision_for_a_new_binding
+    let exhausted = worker_effect_binding_revision(u64::MAX, None, Some("binding"));
+    assert(exhausted is Exhausted);
+    let unchanged = worker_effect_binding_revision(u64::MAX, Some("old"), Some("new"));
+    assert(unchanged is Unchanged);
+    assert(before is Some || after is None ==> result is Unchanged);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

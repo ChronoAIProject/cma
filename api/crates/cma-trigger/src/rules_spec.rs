@@ -703,6 +703,35 @@ pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) 
     !result == (state is Prepared || state is Applied)
 }
 
+pub open spec fn worker_effect_kind_result(
+    recorded: Option<WorkerEffectKind>, requested: WorkerEffectKind, allowed: bool,
+) -> bool {
+    !allowed == (recorded is Some && recorded->0 != requested)
+}
+
+pub open spec fn worker_effect_checkpoint_read_result(
+    kind: WorkerEffectKind, state: Option<WorkerEffectState>, read: bool,
+) -> bool {
+    read == ((kind is CreateWorkspace || kind is CreateAgent)
+        && state != Some(WorkerEffectState::Applied))
+}
+
+pub open spec fn worker_effect_readback_result(
+    kind: WorkerEffectKind, input_protocol_present: bool, read: bool,
+) -> bool {
+    !read == (!(kind is CreateAgent) || !input_protocol_present)
+}
+
+pub open spec fn worker_effect_binding_revision_result(
+    revision: u64, before: Option<&str>, after: Option<&str>, result: AgentBindingRevision,
+) -> bool {
+    let added = before is None && after is Some;
+    &&& (result is Unchanged) == !added
+    &&& (result is Exhausted) == (added && revision == u64::MAX)
+    &&& (result is Added) == (added && revision < u64::MAX)
+    &&& result is Added ==> result->0 as int == revision as int + 1
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2310,3 +2310,3 @@
+ pub fn worker_effect_readback_needed(kind: WorkerEffectKind, input_protocol_present: bool) -> bool {
+-    matches!(kind, WorkerEffectKind::CreateAgent) && input_protocol_present
++    matches!(kind, WorkerEffectKind::CreateAgent | WorkerEffectKind::CreateWorkspace) && input_protocol_present
+ }

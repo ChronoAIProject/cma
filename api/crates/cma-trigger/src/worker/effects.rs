@@ -1,6 +1,8 @@
 use crate::rules::{
-    needs_checkpoint_observation, worker_checkpoint_matches, worker_effect_dispatchable,
-    worker_effect_result_id, WorkerEffectKind, WorkerEffectState,
+    worker_checkpoint_matches, worker_effect_binding_revision,
+    worker_effect_checkpoint_read_needed, worker_effect_dispatchable, worker_effect_kind_matches,
+    worker_effect_readback_needed, worker_effect_result_id, AgentBindingRevision, WorkerEffectKind,
+    WorkerEffectState,
 };
 use std::time::SystemTime;
 
@@ -36,12 +38,13 @@ impl LaunchWorker {
         now: SystemTime,
     ) -> Result<EffectOutcome, LaunchWorkerError> {
         let kind = request.kind();
-        if launch
+        let requested = worker_effect_kind(kind);
+        let recorded = launch
             .work
             .effect
             .as_ref()
-            .is_some_and(|effect| effect.kind != kind)
-        {
+            .map(|effect| worker_effect_kind(effect.kind));
+        if !worker_effect_kind_matches(recorded, requested) {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
             return Ok(EffectOutcome::Halted);
@@ -117,20 +120,29 @@ impl LaunchWorker {
                 return Ok(EffectOutcome::Halted);
             }
         };
-        if kind == LaunchEffectKind::CreateAgent && launch.input_protocol.is_some() {
+        if worker_effect_readback_needed(requested, launch.input_protocol.is_some()) {
             let durable = self
                 .launches
                 .launch(&launch.id, &launch.owner)
                 .await?
                 .ok_or_else(|| LaunchWorkerError::Corrupt("accepted Launch disappeared".into()))?;
             let mut expected = launch.clone();
-            if expected.input_binding_sha256.is_none() && durable.input_binding_sha256.is_some() {
-                expected.input_binding_sha256 = durable.input_binding_sha256.clone();
-                expected.first_message_command = durable.first_message_command.clone();
-                expected.revision = expected
-                    .revision
-                    .checked_add(1)
-                    .ok_or_else(|| LaunchWorkerError::Corrupt("Launch revision overflow".into()))?;
+            match worker_effect_binding_revision(
+                expected.revision,
+                expected.input_binding_sha256.as_deref(),
+                durable.input_binding_sha256.as_deref(),
+            ) {
+                AgentBindingRevision::Unchanged => {}
+                AgentBindingRevision::Added(revision) => {
+                    expected.input_binding_sha256 = durable.input_binding_sha256.clone();
+                    expected.first_message_command = durable.first_message_command.clone();
+                    expected.revision = revision;
+                }
+                AgentBindingRevision::Exhausted => {
+                    return Err(LaunchWorkerError::Corrupt(
+                        "Launch revision overflow".into(),
+                    ));
+                }
             }
             if durable != expected {
                 return Err(layer2_core::trigger_domain::LaunchStoreError::Conflict {
@@ -174,21 +186,19 @@ impl LaunchWorker {
         })
     }
 
+    // formal: core — Read the checkpoint only for eligible effects and compare the original Sandbox and owner. | rules::worker_effect_checkpoint_read_needed
     async fn checkpoint_blocks_effect(
         &self,
         launch: &Launch,
         kind: LaunchEffectKind,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, LaunchResourceError> {
-        if !needs_checkpoint_observation(
-            matches!(
-                kind,
-                LaunchEffectKind::CreateWorkspace | LaunchEffectKind::CreateAgent
-            ),
+        if !worker_effect_checkpoint_read_needed(
+            worker_effect_kind(kind),
             launch
                 .work
                 .effect
                 .as_ref()
-                .is_some_and(|effect| effect.state == LaunchEffectState::Applied),
+                .map(|effect| worker_effect_state(effect.state)),
         ) {
             return Ok(None);
         }
