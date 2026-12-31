@@ -86,4 +86,40 @@ pub open spec fn queued_authority_readiness_rule<R, E, F>(
         Err(refusal) => observed == Err(refusal),
     }
 }
+
+pub open spec fn requested_execution_authority_rule<R, E, C>(
+    observed: Result<AuthorizedCommand<R, E>, Option<C>>,
+    result: Result<E, Option<C>>,
+) -> bool {
+    match result {
+        Ok(proof) => observed == Ok(AuthorizedCommand::Execute(proof)),
+        Err(Some(code)) => observed == Err(Some(code)),
+        Err(None) => observed == Err(None) || (observed is Ok && observed->Ok_0 is Revive),
+    }
+}
+
+pub open spec fn command_dispatch_result_rule<E>(
+    observed: CommandDispatchObservation<E>,
+    result: CommandDispatchAction<E>,
+) -> bool {
+    &&& (result is Finished) == (observed is Completed)
+    &&& (result is QueueTimeout || result is InspectCurrentTarget) == (observed is Conflict)
+    &&& result is QueueTimeout ==> observed == CommandDispatchObservation::Conflict { expired: true }
+    &&& result is InspectCurrentTarget ==> observed == CommandDispatchObservation::Conflict { expired: false }
+    &&& match result {
+        CommandDispatchAction::Classify(error) => observed == CommandDispatchObservation::OtherFailure(error),
+        _ => true,
+    }
+}
+
+pub open spec fn conflict_target_outcome_rule<C>(
+    observed: Result<(), Option<C>>,
+    result: ConflictTargetOutcome<C>,
+) -> bool {
+    &&& (result is Reject) == (observed is Err && observed->Err_0 is Some)
+    &&& match result {
+        ConflictTargetOutcome::Reject(code) => observed == Err(Some(code)),
+        _ => true,
+    }
+}
 } // verus!

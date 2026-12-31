@@ -510,6 +510,59 @@ fn queued_authority_keeps_readiness_evidence() {
 }
 
 #[test]
+fn reauthorization_keeps_execution_and_exact_refusal() {
+    use cma_conversation_service::execution_policy::{requested_execution_authority, AuthorizedCommand};
+
+    assert_eq!(
+        requested_execution_authority::<u64, u64, u32>(Ok(AuthorizedCommand::Execute(13))),
+        Ok(13)
+    );
+    assert_eq!(
+        requested_execution_authority::<u64, u64, u32>(Ok(AuthorizedCommand::Revive(31))),
+        Err(None)
+    );
+    assert_eq!(
+        requested_execution_authority::<u64, u64, u32>(Err(Some(19))),
+        Err(Some(19))
+    );
+    assert_eq!(
+        requested_execution_authority::<u64, u64, u32>(Err(None)),
+        Err(None)
+    );
+}
+
+#[test]
+fn command_dispatch_rechecks_only_an_in_window_conflict() {
+    use cma_conversation_service::execution_policy::{
+        command_dispatch_result, conflict_target_outcome, CommandDispatchAction,
+        CommandDispatchObservation, ConflictTargetOutcome,
+    };
+
+    assert_eq!(
+        command_dispatch_result::<u32>(CommandDispatchObservation::Conflict { expired: true }),
+        CommandDispatchAction::QueueTimeout
+    );
+    assert_eq!(
+        command_dispatch_result::<u32>(CommandDispatchObservation::Conflict { expired: false }),
+        CommandDispatchAction::InspectCurrentTarget
+    );
+    assert_eq!(
+        command_dispatch_result::<u32>(CommandDispatchObservation::Completed),
+        CommandDispatchAction::Finished
+    );
+    assert_eq!(
+        command_dispatch_result(CommandDispatchObservation::OtherFailure(23u32)),
+        CommandDispatchAction::Classify(23)
+    );
+    assert_eq!(
+        conflict_target_outcome(Err(Some(17u32))),
+        ConflictTargetOutcome::Reject(17)
+    );
+    assert_eq!(conflict_target_outcome::<u32>(Ok(())), ConflictTargetOutcome::Retry);
+    assert_eq!(conflict_target_outcome::<u32>(Err(None)), ConflictTargetOutcome::Retry);
+}
+
+#[test]
 fn failure_policies_preserve_refusals_and_retries() {
     use cma_conversation_service::failure_policy::*;
 

@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -107,3 +107,3 @@
+     &&& result is QueueTimeout ==> observed == CommandDispatchObservation::Conflict { expired: true }
+-    &&& result is InspectCurrentTarget ==> observed == CommandDispatchObservation::Conflict { expired: false }
++    &&& result is InspectCurrentTarget ==> observed is Conflict
+     &&& match result {

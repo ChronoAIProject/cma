@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -118,3 +118,3 @@
+ ) -> bool {
+-    &&& (result is Reject) == (observed is Err && observed->Err_0 is Some)
++    &&& (result is Reject) ==> (observed is Err && observed->Err_0 is Some)
+     &&& match result {

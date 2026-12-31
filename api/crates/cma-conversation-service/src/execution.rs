@@ -12,10 +12,12 @@ use crate::AgentOperationService;
 
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
-    authorized_command_route, cached_lineage_route, command_readback_route, interrupt_queue_expired,
-    queued_authority_readiness, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute,
-    CachedLineage, CachedLineageRoute, CommandReadbackRoute, QueueLeaseWindow,
-    QueuedAuthorityReadiness, ReadbackClaim,
+    authorized_command_route, cached_lineage_route, command_dispatch_result, command_readback_route,
+    conflict_target_outcome, interrupt_queue_expired, queued_authority_readiness,
+    requested_execution_authority, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute,
+    CachedLineage, CachedLineageRoute, CommandDispatchAction, CommandDispatchObservation,
+    CommandReadbackRoute, ConflictTargetOutcome, QueueLeaseWindow, QueuedAuthorityReadiness,
+    ReadbackClaim,
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
@@ -294,12 +296,18 @@ impl AgentCommandExecution for ResourceCommandExecution {
                 return self.execute_current(&authority, command).await;
             }
             (Some(authority), CommandReadbackRoute::ReadDurableClaim) => authority,
-            _ => match self.checked(command).await {
-                Ok(AuthorizedCommand::Execute(authority)) => authority,
-                Ok(AuthorizedCommand::Revive(_)) => return CommandAttempt::Retry,
-                Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
-                Err(_) => return CommandAttempt::Retry,
-            },
+            _ => {
+                let observed = match self.checked(command).await {
+                    Ok(authority) => Ok(authority),
+                    Err(CommandReadiness::Reject(code)) => Err(Some(code)),
+                    Err(_) => Err(None),
+                };
+                match requested_execution_authority(observed) {
+                    Ok(authority) => authority,
+                    Err(Some(code)) => return CommandAttempt::Reject(code),
+                    Err(None) => return CommandAttempt::Retry,
+                }
+            }
         };
         // Renewal changes the stored expiry while provider IO is pending. Use
         // that current lease, retaining the exact original claim and receipt.
@@ -346,6 +354,7 @@ fn readback_claim(claim: &CommandClaim) -> ReadbackClaim<'_> {
 }
 
 impl ResourceCommandExecution {
+    // formal: core — Apply the dispatch cutoff, observed dispatch result and exact conflict recheck. | execution_policy::command_dispatch_result
     async fn execute_current(
         &self,
         authority: &CommandExecutionAuthorization,
@@ -356,7 +365,7 @@ impl ResourceCommandExecution {
         if interrupt_timed_out(current) {
             return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
-        match observe_command_preparation(
+        let observed = match observe_command_preparation(
             current,
             "command_execution",
             self.operations.execute_resource_claim(authority, current),
@@ -364,17 +373,29 @@ impl ResourceCommandExecution {
         )
         .await
         {
-            Ok(_) => CommandAttempt::Finished,
-            Err(AgentOperationError::Conflict) if interrupt_timed_out(current) => {
+            Ok(_) => CommandDispatchObservation::Completed,
+            Err(AgentOperationError::Conflict) => CommandDispatchObservation::Conflict {
+                expired: interrupt_timed_out(current),
+            },
+            Err(error) => CommandDispatchObservation::OtherFailure(error),
+        };
+        match command_dispatch_result(observed) {
+            CommandDispatchAction::Finished => CommandAttempt::Finished,
+            CommandDispatchAction::QueueTimeout => {
                 CommandAttempt::Reject(CommandFailureCode::QueueTimeout)
             }
-            Err(AgentOperationError::Conflict) => {
-                match self.inspect_target(authority, current).await {
-                    Err(CommandReadiness::Reject(code)) => CommandAttempt::Reject(code),
-                    _ => CommandAttempt::Retry,
+            CommandDispatchAction::InspectCurrentTarget => {
+                let observed = match self.inspect_target(authority, current).await {
+                    Ok(()) => Ok(()),
+                    Err(CommandReadiness::Reject(code)) => Err(Some(code)),
+                    Err(_) => Err(None),
+                };
+                match conflict_target_outcome(observed) {
+                    ConflictTargetOutcome::Reject(code) => CommandAttempt::Reject(code),
+                    ConflictTargetOutcome::Retry => CommandAttempt::Retry,
                 }
             }
-            Err(error) => classify(error),
+            CommandDispatchAction::Classify(error) => classify(error),
         }
     }
 }

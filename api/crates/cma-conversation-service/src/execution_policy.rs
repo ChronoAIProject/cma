@@ -196,3 +196,69 @@ pub fn queued_authority_readiness<R, E, F>(
         Err(refusal) => Err(refusal),
     }
 }
+
+// Rule — Reauthorization may only use the original execution proof or exact refusal. Revival retries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures requested_execution_authority_rule(observed, result),
+))]
+pub fn requested_execution_authority<R, E, C>(
+    observed: Result<AuthorizedCommand<R, E>, Option<C>>,
+) -> Result<E, Option<C>> {
+    match observed {
+        Ok(AuthorizedCommand::Execute(proof)) => Ok(proof),
+        Ok(AuthorizedCommand::Revive(_)) => Err(None),
+        Err(refusal) => Err(refusal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CommandDispatchObservation<E> {
+    Completed,
+    Conflict { expired: bool },
+    OtherFailure(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandDispatchAction<E> {
+    Finished,
+    QueueTimeout,
+    InspectCurrentTarget,
+    Classify(E),
+}
+
+// Rule — A conflict after expiry times out. Only a conflict within the queue window rereads the target.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures command_dispatch_result_rule(observed, result),
+))]
+pub fn command_dispatch_result<E>(
+    observed: CommandDispatchObservation<E>,
+) -> CommandDispatchAction<E> {
+    match observed {
+        CommandDispatchObservation::Completed => CommandDispatchAction::Finished,
+        CommandDispatchObservation::Conflict { expired: true } => CommandDispatchAction::QueueTimeout,
+        CommandDispatchObservation::Conflict { expired: false } => {
+            CommandDispatchAction::InspectCurrentTarget
+        }
+        CommandDispatchObservation::OtherFailure(error) => CommandDispatchAction::Classify(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictTargetOutcome<C> {
+    Retry,
+    Reject(C),
+}
+
+// Rule — Following a conflict, retry unless the current target gives a terminal refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures conflict_target_outcome_rule(observed, result),
+))]
+pub fn conflict_target_outcome<C>(observed: Result<(), Option<C>>) -> ConflictTargetOutcome<C> {
+    match observed {
+        Err(Some(code)) => ConflictTargetOutcome::Reject(code),
+        Ok(()) | Err(None) => ConflictTargetOutcome::Retry,
+    }
+}

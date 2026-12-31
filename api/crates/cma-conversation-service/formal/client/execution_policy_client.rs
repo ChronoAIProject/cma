@@ -85,4 +85,52 @@ pub fn check_queued_authority_readiness(
         assert(observed == Err(refusal));
     }
 }
+
+pub fn executable_reauthorization_keeps_the_proof_and_refusal(
+    observed: Result<AuthorizedCommand<u64, u64>, Option<u32>>,
+) {
+    let refused = requested_execution_authority::<u64, u64, u32>(Err(Some(19)));
+    assert(refused == Err(Some(19))); // checks requested_execution_authority_rule with executable_reauthorization_keeps_the_proof_and_refusal in reauthorization_keeps_execution_and_exact_refusal
+    let execution = requested_execution_authority::<u64, u64, u32>(Ok(AuthorizedCommand::Execute(13)));
+    assert(execution == Ok(13));
+    let revival = requested_execution_authority::<u64, u64, u32>(Ok(AuthorizedCommand::Revive(31)));
+    assert(revival == Err(None));
+    let unchecked = requested_execution_authority::<u64, u64, u32>(Err(None));
+    assert(unchecked == Err(None));
+    let result = requested_execution_authority(observed);
+    if let Ok(proof) = result {
+        assert(observed == Ok(AuthorizedCommand::Execute(proof)));
+    }
+    if let Err(Some(code)) = result {
+        assert(observed == Err(Some(code)));
+    }
+}
+
+pub fn dispatch_conflicts_recheck_only_before_expiry(observed: CommandDispatchObservation<u32>) {
+    let late = command_dispatch_result::<u32>(CommandDispatchObservation::Conflict { expired: true });
+    assert(late is QueueTimeout); // checks command_dispatch_result_rule with dispatch_conflicts_recheck_only_before_expiry in command_dispatch_rechecks_only_an_in_window_conflict
+    let on_time = command_dispatch_result::<u32>(CommandDispatchObservation::Conflict { expired: false });
+    assert(on_time is InspectCurrentTarget);
+    let finished = command_dispatch_result::<u32>(CommandDispatchObservation::Completed);
+    assert(finished is Finished);
+    let failed = command_dispatch_result(CommandDispatchObservation::OtherFailure(23u32));
+    assert(failed == CommandDispatchAction::Classify(23));
+    let result = command_dispatch_result(observed);
+    if let CommandDispatchAction::Classify(error) = result {
+        assert(observed == CommandDispatchObservation::OtherFailure(error));
+    }
+}
+
+pub fn conflict_recheck_returns_the_original_terminal_code(observed: Result<(), Option<u32>>) {
+    let refused = conflict_target_outcome(Err(Some(17u32)));
+    assert(refused == ConflictTargetOutcome::Reject(17)); // checks conflict_target_outcome_rule with conflict_recheck_returns_the_original_terminal_code in command_dispatch_rechecks_only_an_in_window_conflict
+    let available = conflict_target_outcome::<u32>(Ok(()));
+    assert(available is Retry);
+    let unavailable = conflict_target_outcome::<u32>(Err(None));
+    assert(unavailable is Retry);
+    let result = conflict_target_outcome(observed);
+    if let ConflictTargetOutcome::Reject(code) = result {
+        assert(observed == Err(Some(code)));
+    }
+}
 } // verus!
