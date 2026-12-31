@@ -40,6 +40,17 @@ pub open spec fn first_message_fence_rule(current: Option<Dispatch<'_>>, expecte
     }
 }
 
+pub open spec fn first_message_entry_rule<R, B>(
+    retained: Option<(R, Option<B>)>,
+    result: FirstMessageEntry<R, B>,
+) -> bool {
+    match result {
+        FirstMessageEntry::NotConfigured => retained is None,
+        FirstMessageEntry::Common(record, binding) => retained == Some((record, Some(binding))),
+        FirstMessageEntry::Legacy(record) => retained == Some((record, None)),
+    }
+}
+
 pub open spec fn first_message_route_rule(record: Dispatch<'_>, worker: Worker<'_>, result: DispatchPlan) -> bool {
     match result {
         DispatchPlan::Fence => record.state is Queued,

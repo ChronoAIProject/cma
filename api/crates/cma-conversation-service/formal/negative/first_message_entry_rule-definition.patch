@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -49,3 +49,3 @@
+         FirstMessageEntry::Common(record, binding) => retained == Some((record, Some(binding))),
+-        FirstMessageEntry::Legacy(record) => retained == Some((record, None)),
++        FirstMessageEntry::Legacy(record) => retained is Some && (retained->Some_0).0 == record,
+     }

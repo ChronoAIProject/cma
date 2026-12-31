@@ -94,6 +94,29 @@ fn first_message_refusal_keeps_the_admitted_reason() {
 }
 
 #[test]
+fn first_message_entry_keeps_the_original_binding() {
+    use cma_conversation_service::first_message::rules::{first_message_entry, FirstMessageEntry};
+
+    let message = String::from("the retained message");
+    let binding = String::from("its scoped common binding");
+    match first_message_entry(Some((&message, Some(&binding)))) {
+        FirstMessageEntry::Common(record, bound) => {
+            assert!(std::ptr::eq(record, &message));
+            assert!(std::ptr::eq(bound, &binding));
+        }
+        other => panic!("expected common admission, got {other:?}"),
+    }
+    assert_eq!(
+        first_message_entry(Some((&message, None::<&String>))),
+        FirstMessageEntry::Legacy(&message)
+    );
+    assert_eq!(
+        first_message_entry(None::<(&String, Option<&String>)>),
+        FirstMessageEntry::NotConfigured
+    );
+}
+
+#[test]
 fn first_message_requires_exact_current_authority() {
     use cma_conversation_service::first_message::rules::{
         first_message_fence, first_message_route, first_message_worker, Dispatch, DispatchPlan,

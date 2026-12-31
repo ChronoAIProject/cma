@@ -1,11 +1,12 @@
 use crate::first_message::rules::{
-    first_message_route, first_message_sequence, first_message_worker,
+    first_message_entry, first_message_route, first_message_sequence, first_message_worker,
     first_message_write_admission, recovery_owner, recovery_turn, Dispatch, DispatchPlan,
-    FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan, Worker,
+    FirstMessageEntry, FirstMessageWriteAdmission, Lease, RecoveryTurn, SequencePlan, Worker,
 };
 use crate::operation_outcome::rules::operation_failure_detail;
 pub(super) use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
 
+// formal: no decision — Borrow the original work holder and fence.
 fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
     Worker {
         holder: &authority.holder,
@@ -13,6 +14,7 @@ fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
     }
 }
 
+// formal: no decision — Borrow the original retained dispatch identity and delivery state.
 pub(super) fn observed_dispatch(record: &FirstMessageRecord) -> Dispatch<'_> {
     Dispatch {
         state: record.state,
@@ -40,6 +42,7 @@ use super::{
 mod budget;
 
 impl AgentOperationService {
+    // formal: core — Use the original common binding or dispatch the retained legacy record after its Store check. | first_message::rules::first_message_entry
     pub async fn dispatch_queued_first_message(
         &self,
         id: &AgentId,
@@ -52,15 +55,23 @@ impl AgentOperationService {
                 .capabilities
                 .require([RuntimeCapability::Conversation])
                 .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
-            let Some(record) = current.conversation.first_message.as_ref() else {
-                return Ok(FirstMessageDispatchOutcome::NotConfigured);
+            let retained = current
+                .conversation
+                .first_message
+                .as_ref()
+                .map(|record| (record, record.common_binding.as_ref()));
+            let record = match first_message_entry(retained) {
+                FirstMessageEntry::NotConfigured => {
+                    return Ok(FirstMessageDispatchOutcome::NotConfigured);
+                }
+                FirstMessageEntry::Common(record, binding) => {
+                    binding
+                        .require_agent(&current)
+                        .map_err(|_| AgentOperationError::Conflict)?;
+                    return Ok(FirstMessageDispatchOutcome::CommonCommand(record.clone()));
+                }
+                FirstMessageEntry::Legacy(record) => record,
             };
-            if let Some(binding) = &record.common_binding {
-                binding
-                    .require_agent(&current)
-                    .map_err(|_| AgentOperationError::Conflict)?;
-                return Ok(FirstMessageDispatchOutcome::CommonCommand(record.clone()));
-            }
             self.store
                 .require_legacy_first_message(&current)
                 .await
@@ -355,6 +366,7 @@ pub(super) fn require_work_authority(
     Ok(())
 }
 
+// formal: no decision — Carry the original state and recovery generation into the log entry.
 pub(super) fn first_message_log(record: &FirstMessageRecord) -> AgentLogKind {
     AgentLogKind::FirstMessageChanged {
         state: record.state,

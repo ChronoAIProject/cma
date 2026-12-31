@@ -138,6 +138,24 @@ pub enum DispatchPlan {
     Accepted,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstMessageEntry<R, B> {
+    NotConfigured,
+    Common(R, B),
+    Legacy(R),
+}
+
+// Rule — An existing common binding belongs to the original first message and goes through common admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_entry_rule(retained, result)))]
+pub fn first_message_entry<R, B>(retained: Option<(R, Option<B>)>) -> FirstMessageEntry<R, B> {
+    match retained {
+        None => FirstMessageEntry::NotConfigured,
+        Some((record, Some(binding))) => FirstMessageEntry::Common(record, binding),
+        Some((record, None)) => FirstMessageEntry::Legacy(record),
+    }
+}
+
 // Rule — A previous worker's outstanding send requires recovery before any fresh dispatch.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_route_rule(record, worker, result)))]
 pub fn first_message_route(record: Dispatch<'_>, worker: Worker<'_>) -> DispatchPlan {

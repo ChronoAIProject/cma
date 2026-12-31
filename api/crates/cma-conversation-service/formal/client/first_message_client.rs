@@ -78,6 +78,21 @@ pub fn check_first_message_fence(current: Option<Dispatch<'_>>, expected: Dispat
         && current->Some_0.dispatch_generation == expected.dispatch_generation);
 }
 
+pub fn check_first_message_entry(retained: Option<(u64, Option<u32>)>) {
+    use cma_conversation_service::first_message::rules::{first_message_entry, FirstMessageEntry};
+
+    let common = first_message_entry(Some((42u64, Some(17u32))));
+    assert(common == FirstMessageEntry::Common(42u64, 17u32)); // checks first_message_entry_rule with first_message_client::check_first_message_entry in first_message::first_message_entry_keeps_the_original_binding
+    let legacy = first_message_entry(Some((42u64, None::<u32>)));
+    assert(legacy == FirstMessageEntry::Legacy(42u64));
+    let absent = first_message_entry(None::<(u64, Option<u32>)>);
+    assert(absent is NotConfigured);
+    let result = first_message_entry(retained);
+    if let FirstMessageEntry::Common(record, binding) = result {
+        assert(retained == Some((record, Some(binding))));
+    }
+}
+
 pub fn check_first_message_route(record: Dispatch<'_>, worker: Worker<'_>) {
     let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
         recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };
