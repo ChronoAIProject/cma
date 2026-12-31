@@ -1,8 +1,6 @@
 //! Retained directory tombstone evidence for guarded Workspace removal.
 
-use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, Sandbox, SandboxStatus, Workspace, Worktree,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, Sandbox, Workspace, Worktree};
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession, Collection,
@@ -12,6 +10,12 @@ use serde::{Deserialize, Serialize};
 use crate::workspace_admission_retry::ApplyError;
 
 pub const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
+
+pub mod rules;
+use rules::{
+    tombstone_component_allowed, tombstone_home_matches, tombstone_is_control,
+    tombstone_parent_matches, TombstoneParentFacts,
+};
 
 /// The parent and current operation fence observed in the caller's transaction.
 pub struct TombstoneParent<'a> {
@@ -34,6 +38,7 @@ pub struct DirTombstone {
     pub path: String,
 }
 
+// formal: no decision — Forward the exact victim iterators and turn each retained path into its BSON carrier.
 pub fn removal_tombstones<'a>(
     workspace: &Workspace,
     agents: impl IntoIterator<Item = &'a Agent>,
@@ -50,6 +55,7 @@ pub fn removal_tombstones<'a>(
         .collect())
 }
 
+// formal: core — Append sorted unique paths from the already fenced home. | BSON Document | Keep the original ordered validation and literal add-to-set encoding. | rules::tombstone_is_control, rules::tombstone_component_allowed
 pub fn append_dir_tombstones(
     home_identity: &str,
     incarnation_paths: &[IncarnationPath],
@@ -76,6 +82,7 @@ pub fn append_dir_tombstones(
     ))
 }
 
+// formal: core — Clear only exact acknowledgements from the retained home. | BSON Document | Refuse any foreign home before encoding the targeted pull. | rules::tombstone_home_matches
 pub fn clear_dir_tombstones(
     home_identity: &str,
     confirmed: &[DirTombstone],
@@ -85,7 +92,7 @@ pub fn clear_dir_tombstones(
     }
     if confirmed
         .iter()
-        .any(|row| row.home_identity != home_identity)
+        .any(|row| !tombstone_home_matches(home_identity, &row.home_identity))
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -98,6 +105,7 @@ pub fn clear_dir_tombstones(
     ))
 }
 
+// formal: core — Read the original non-retired parent in the caller transaction. | BSON and Sandbox aggregate | Require owner, revision, status and retained home before obtaining its identity. | rules::tombstone_parent_matches
 pub async fn read_tombstone_parent(
     rows: &Collection<Document>,
     tx: &mut ClientSession,
@@ -117,11 +125,18 @@ pub async fn read_tombstone_parent(
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
     let original = expected.sandbox;
-    if current.owner != original.owner
-        || current.revision != original.revision
-        || current.status != original.status
-        || current.status == SandboxStatus::Retired
-        || current.lifecycle.home != original.lifecycle.home
+    if !tombstone_parent_matches(
+        TombstoneParentFacts {
+            owner: original.owner.as_str(),
+            revision: original.revision,
+            status: original.status.name(),
+        },
+        TombstoneParentFacts {
+            owner: current.owner.as_str(),
+            revision: current.revision,
+            status: current.status.name(),
+        },
+    ) || current.lifecycle.home != original.lifecycle.home
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
@@ -136,6 +151,7 @@ pub async fn read_tombstone_parent(
     Ok((row, home_identity))
 }
 
+// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. | rules::tombstone_home_matches, rules::tombstone_is_control, rules::tombstone_component_allowed
 pub fn parse_dir_tombstones(
     rows: Option<&Bson>,
     home_identity: &str,
@@ -152,7 +168,7 @@ pub fn parse_dir_tombstones(
     for row in rows {
         let tombstone: DirTombstone = mongodb::bson::deserialize_from_bson(row.clone())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        if tombstone.home_identity == home_identity {
+        if tombstone_home_matches(home_identity, &tombstone.home_identity) {
             validate_incarnation_path(&tombstone.incarnation_id, &tombstone.path)?;
             pending.push(tombstone);
         }
@@ -160,20 +176,24 @@ pub fn parse_dir_tombstones(
     Ok(pending)
 }
 
+// formal: no decision — Encode the supplied tombstone with the BSON driver and preserve its error.
 fn tombstone_bson(row: &DirTombstone) -> Result<Bson, ApplyError> {
     mongodb::bson::serialize_to_bson(row)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }
 
+// formal: core — Require a non-empty incarnation and exact directory components under the home. | Rust Unicode and path iteration | Scan each scalar and each slash-delimited component with the proved rules. | rules::tombstone_is_control, rules::tombstone_component_allowed
 fn validate_incarnation_path(incarnation_id: &str, path: &str) -> Result<(), ApplyError> {
     let valid = !incarnation_id.is_empty()
-        && !incarnation_id.chars().any(char::is_control)
-        && !path.chars().any(char::is_control)
-        && path.strip_prefix("/home/cma/").is_some_and(|relative| {
-            relative
-                .split('/')
-                .all(|name| !matches!(name, "" | "." | ".."))
-        });
+        && !incarnation_id
+            .chars()
+            .any(|scalar| tombstone_is_control(scalar as u32))
+        && !path
+            .chars()
+            .any(|scalar| tombstone_is_control(scalar as u32))
+        && path
+            .strip_prefix("/home/cma/")
+            .is_some_and(|relative| relative.split('/').all(tombstone_component_allowed));
     if !valid {
         return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "directory tombstone requires an exact home path and incarnation",

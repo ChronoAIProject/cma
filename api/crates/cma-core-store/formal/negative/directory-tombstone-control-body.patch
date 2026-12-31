@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules.rs
++++ b/src/workspace_directory_tombstones/rules.rs
+@@ -34,3 +34,3 @@
+ pub fn tombstone_is_control(scalar: u32) -> bool {
+-    scalar < 32 || (127 <= scalar && scalar < 160)
++    scalar < 32 || (127 <= scalar && scalar < 159)
+ }

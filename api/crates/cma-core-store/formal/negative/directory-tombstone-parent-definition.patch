@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules_spec.rs
++++ b/src/workspace_directory_tombstones/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn tombstone_parent_rule(expected: &TombstoneParentFacts<'_>, observed: &TombstoneParentFacts<'_>, matches: bool) -> bool {
+-    matches <==> (
++    matches ==> (
+         (expected.owner@, expected.revision, expected.status@)

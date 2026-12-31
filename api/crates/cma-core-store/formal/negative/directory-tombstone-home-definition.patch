@@ -1,0 +1,7 @@
+--- a/src/workspace_directory_tombstones/rules_spec.rs
++++ b/src/workspace_directory_tombstones/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn tombstone_home_rule(expected: &str, observed: &str, matches: bool) -> bool {
+-    matches <==> observed@ == expected@
++    matches ==> observed@ == expected@
+ }

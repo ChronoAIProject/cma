@@ -1789,3 +1789,35 @@ items = [
     "workspace_effect_target::rules::effect_generation",
     "workspace_effect_target::rules::effect_pin_window",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve and acknowledge exact directory tombstones for a fenced retained home."
+items = [
+    "workspace_directory_tombstones",
+    "workspace_directory_tombstones::PENDING_DIR_TOMBSTONES",
+    "workspace_directory_tombstones::TombstoneParent",
+    "workspace_directory_tombstones::TombstoneParent::sandbox",
+    "workspace_directory_tombstones::TombstoneParent::op_fence",
+    "workspace_directory_tombstones::IncarnationPath",
+    "workspace_directory_tombstones::IncarnationPath::incarnation_id",
+    "workspace_directory_tombstones::IncarnationPath::path",
+    "workspace_directory_tombstones::DirTombstone",
+    "workspace_directory_tombstones::DirTombstone::home_identity",
+    "workspace_directory_tombstones::DirTombstone::incarnation_id",
+    "workspace_directory_tombstones::DirTombstone::path",
+    "workspace_directory_tombstones::removal_tombstones",
+    "workspace_directory_tombstones::append_dir_tombstones",
+    "workspace_directory_tombstones::clear_dir_tombstones",
+    "workspace_directory_tombstones::read_tombstone_parent",
+    "workspace_directory_tombstones::parse_dir_tombstones",
+    "workspace_directory_tombstones::rules",
+    "workspace_directory_tombstones::rules::TombstoneParentFacts",
+    "workspace_directory_tombstones::rules::TombstoneParentFacts::owner",
+    "workspace_directory_tombstones::rules::TombstoneParentFacts::revision",
+    "workspace_directory_tombstones::rules::TombstoneParentFacts::status",
+    "workspace_directory_tombstones::rules::tombstone_parent_matches",
+    "workspace_directory_tombstones::rules::tombstone_home_matches",
+    "workspace_directory_tombstones::rules::tombstone_is_control",
+    "workspace_directory_tombstones::rules::tombstone_component_allowed",
+]
