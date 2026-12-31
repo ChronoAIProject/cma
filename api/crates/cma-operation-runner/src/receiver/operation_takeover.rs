@@ -277,7 +277,7 @@ pub async fn observe_undispatched_create<P: OperationTakeoverPort>(
     scope: &WorkScope<'_>,
     ctx: &OperationContext,
 ) -> Result<Option<Instant>, P::Error> {
-    if !undispatched_create_scope(ctx.lease.op_kind, &ctx.quiescence_target) {
+    if !undispatched_create_scope(Some(ctx.lease.op_kind), &ctx.quiescence_target) {
         return Ok(None);
     }
     let Some((persisted, until, _)) = operation_deadline(port, scope, ctx).await? else {

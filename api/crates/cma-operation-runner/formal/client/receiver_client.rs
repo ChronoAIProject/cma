@@ -96,7 +96,7 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
 }
 
-pub fn check_undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) {
+pub fn check_undispatched_create_scope(store_kind: Option<MajorOpKind>, target: &QuiescenceTarget) {
     let empty = QuiescenceTarget::Allocation {
         allocation_id: String::new(), claim: None, controller: None,
     };
@@ -104,12 +104,14 @@ pub fn check_undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTar
         allocation_id: String::new(), claim: None,
         controller: Some(ProviderObjectVersion { uid: String::new(), resource_version: String::new() }),
     };
-    let complete = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &empty);
-    let wrong_kind = undispatched_create_scope(MajorOpKind::ClaimPreparedSandbox, &empty);
-    let bound = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &controller);
-    let actual = undispatched_create_scope(kind, target);
-    let ghost qualifies = kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
-    assert(complete && !wrong_kind && !bound && actual == qualifies); // checks undispatched_create_scope_result with check_undispatched_create_scope in receiver_cases::undispatched_create_admits_only_unbound_provisioning
+    let complete = undispatched_create_scope(Some(MajorOpKind::ProvisionSandbox), &empty);
+    let wrong_kind = undispatched_create_scope(Some(MajorOpKind::ClaimPreparedSandbox), &empty);
+    let bound = undispatched_create_scope(Some(MajorOpKind::ProvisionSandbox), &controller);
+    let outer = undispatched_create_scope(None, &empty);
+    let actual = undispatched_create_scope(store_kind, target);
+    let ghost unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    let ghost permits = store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox;
+    assert(complete && outer && !wrong_kind && !bound && actual == (unbound && permits)); // checks undispatched_create_scope_result with check_undispatched_create_scope in receiver_cases::undispatched_create_admits_only_unbound_provisioning
 }
 
 pub fn check_active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) {
@@ -1549,35 +1551,33 @@ pub fn check_provisioning_readback(parent: &str, pinned: &ActiveOpLease, observe
         && actual.7 == expected.7 && actual.4 == expected.4));
 }
 
-pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
-    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("boot"); reveal_strlit("home"); }
-    let stale = receiver_grant_matches("sandbox", ReceiverGrantCustody::Operation {
+pub fn check_receiver_grant_matches(sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("foreign"); reveal_strlit("boot"); reveal_strlit("home"); }
+    let stale = receiver_grant_matches("sandbox", "member", ReceiverGrantCustody::Operation {
         member: "member", epoch: 4, fence: 10,
     }, ReceiverGrantObservation {
         sandbox: "sandbox", member: "member", epoch: 4, fence: 9, generation: 1, boot: "boot", home: "home",
     });
-    assert(!stale); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
-    let active = receiver_grant_matches("sandbox", ReceiverGrantCustody::Active { observed_epoch: 4 },
+    let active = receiver_grant_matches("sandbox", "member", ReceiverGrantCustody::Active { observed_epoch: 4 },
+        ReceiverGrantObservation {
+            sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
+        });
+    let foreign = receiver_grant_matches("sandbox", "foreign", ReceiverGrantCustody::Active { observed_epoch: 4 },
         ReceiverGrantObservation {
             sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
         });
     assert(active);
     let ghost input = grant;
     let ghost policy = custody;
-    let accepted = receiver_grant_matches(sandbox, custody, grant);
-    assert(accepted ==> input.sandbox@ == sandbox@ && input.epoch > 0 && input.generation > 0
-        && input.boot@.len() > 0 && input.home@.len() > 0);
-    assert(accepted ==> match policy {
+    let accepted = receiver_grant_matches(sandbox, scope_member, custody, grant);
+    let ghost realm = input.sandbox@ == sandbox@ && input.member@ == scope_member@;
+    let ghost complete = input.epoch > 0 && input.generation > 0 && input.boot@.len() > 0 && input.home@.len() > 0;
+    let ghost lease = match policy {
         ReceiverGrantCustody::Operation { member, epoch, fence } =>
             input.member@ == member@ && input.epoch == epoch && input.fence == fence,
         ReceiverGrantCustody::Active { observed_epoch } => input.epoch >= observed_epoch && input.fence > 0,
-    });
-    assert(!accepted ==> input.sandbox@ != sandbox@ || input.epoch == 0 || input.generation == 0
-        || input.boot@.len() == 0 || input.home@.len() == 0 || match policy {
-            ReceiverGrantCustody::Operation { member, epoch, fence } =>
-                input.member@ != member@ || input.epoch != epoch || input.fence != fence,
-            ReceiverGrantCustody::Active { observed_epoch } => input.epoch < observed_epoch || input.fence == 0,
-        });
+    };
+    assert(!stale && !foreign && accepted == (realm && complete && lease)); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
 }
 
 pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {

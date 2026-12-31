@@ -1605,7 +1605,10 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
 fn undispatched_create_admits_only_unbound_provisioning() {
     use MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
 
-    let present = || ProviderObjectVersion { uid: "uid".into(), resource_version: "9".into() };
+    let present = || ProviderObjectVersion {
+        uid: "uid".into(),
+        resource_version: "9".into(),
+    };
     for claim in [None, Some(present())] {
         for controller in [None, Some(present())] {
             let expected = claim.is_none() && controller.is_none();
@@ -1614,14 +1617,27 @@ fn undispatched_create_admits_only_unbound_provisioning() {
                 claim: claim.clone(),
                 controller,
             };
-            assert_eq!(undispatched_create_scope(ProvisionSandbox, &allocation), expected);
-            assert!(!undispatched_create_scope(ClaimPreparedSandbox, &allocation));
+            assert_eq!(
+                undispatched_create_scope(Some(ProvisionSandbox), &allocation),
+                expected
+            );
+            assert!(!undispatched_create_scope(
+                Some(ClaimPreparedSandbox),
+                &allocation
+            ));
+            assert_eq!(undispatched_create_scope(None, &allocation), expected);
         }
     }
     let retained = QuiescenceTarget::RetainedRuntime {
-        runtime_id: "runtime".into(), boot_id: "boot".into(), home_identity: "home".into(),
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
     };
-    assert!(!undispatched_create_scope(ProvisionSandbox, &retained));
+    assert!(!undispatched_create_scope(
+        Some(ProvisionSandbox),
+        &retained
+    ));
+    assert!(!undispatched_create_scope(None, &retained));
 }
 
 #[test]
@@ -1696,7 +1712,12 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
         epoch: 4,
         fence: 10,
     };
-    assert!(receiver_grant_matches("sandbox", pinned(), valid()));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
+        pinned(),
+        valid()
+    ));
     for changed in [
         ReceiverGrantObservation {
             fence: 9,
@@ -1723,14 +1744,36 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
             ..valid()
         },
     ] {
-        assert!(!receiver_grant_matches("sandbox", pinned(), changed));
+        assert!(!receiver_grant_matches(
+            "sandbox",
+            "member",
+            pinned(),
+            changed
+        ));
     }
-    assert!(!receiver_grant_matches("other", pinned(), valid()));
+    assert!(!receiver_grant_matches(
+        "other",
+        "member",
+        pinned(),
+        valid()
+    ));
 
     let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
-    assert!(receiver_grant_matches("sandbox", active(), valid()));
     assert!(receiver_grant_matches(
         "sandbox",
+        "member",
+        active(),
+        valid()
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        "other",
+        active(),
+        valid()
+    ));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 5,
@@ -1739,6 +1782,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 3,
@@ -1747,6 +1791,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             fence: 0,

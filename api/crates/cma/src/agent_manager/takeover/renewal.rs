@@ -166,6 +166,7 @@ impl ConfirmedSandboxReceiver {
     /// otherwise. A reply still pending at the deadline is abandoned. The
     /// remote effect may nevertheless have committed, so a retry must keep
     /// the original operation key.
+    // formal: core — Check the exact handle before the first lease sample and preserve the original biased renewal loop. | receiver::receiver_send_action
     pub(crate) async fn send_renewing<F, R, Fut>(
         &self,
         handle: &RuntimeHandle,
@@ -177,7 +178,16 @@ impl ConfirmedSandboxReceiver {
         R: FnMut(Instant) -> Fut,
         Fut: Future<Output = Option<Instant>>,
     {
-        if self.handle != *handle || Instant::now() >= self.valid_until {
+        if receiver_send_action(ReceiverSendObservation::Handle {
+            pinned: self.handle.as_str(),
+            requested: handle.as_str(),
+        }) != ReceiverSendAction::ReadPlacement
+            || !receiver_window_live(
+                self.valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            )
+        {
             return None;
         }
         let mut valid_until = self.valid_until;
@@ -335,7 +345,10 @@ impl DurableSandboxReceiverCustody {
         if !receiver_owner_echo_matches(
             owner_token(&owner),
             owner_token(&renewable.receiver.acknowledgement.owner),
-        ) || renewable.receiver.handle != pin.target.handle
+        ) || receiver_send_action(ReceiverSendObservation::Handle {
+            pinned: pin.target.handle.as_str(),
+            requested: renewable.receiver.handle.as_str(),
+        }) != ReceiverSendAction::ReadPlacement
             || !renewable.placed(scope)
             || !receiver_window_live(
                 previous
@@ -361,7 +374,7 @@ impl DurableSandboxReceiverCustody {
                 // only an extension of this exact lease.
                 PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
             };
-            if !request.matches(&grant) {
+            if !request.matches(scope, &grant) {
                 return Ok(None);
             }
             // Preproof: the same-epoch grant is still live, and extended.

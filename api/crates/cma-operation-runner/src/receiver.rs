@@ -709,10 +709,13 @@ pub fn active_image_update_source_matches(
         }
 }
 
-/// Rule — Only an unbound ProvisionSandbox allocation may read an undispatched Create observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(kind, target, result)))]
-pub fn undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) -> bool {
-    matches!(kind, MajorOpKind::ProvisionSandbox)
+/// Rule — An undispatched read needs an unbound allocation. When the Store supplies a kind, only ProvisionSandbox qualifies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(store_kind, target, result)))]
+pub fn undispatched_create_scope(
+    store_kind: Option<MajorOpKind>,
+    target: &QuiescenceTarget,
+) -> bool {
+    matches!(store_kind, None | Some(MajorOpKind::ProvisionSandbox))
         && matches!(
             target,
             QuiescenceTarget::Allocation {
@@ -1130,14 +1133,16 @@ pub enum ReceiverGrantCustody<'a> {
     },
 }
 
-/// Rule — Require well-formed custody for the expected Sandbox. An operation pins the exact member, epoch and fence, while an Active grant observes an epoch floor.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, custody, grant, result)))]
+/// Rule — Require well-formed custody for the exact Sandbox and scope member. Operation custody pins the lease member, epoch and fence. Active custody has an epoch floor and a nonzero fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, scope_member, custody, grant, result)))]
 pub fn receiver_grant_matches(
     sandbox: &str,
+    scope_member: &str,
     custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>,
 ) -> bool {
-    if grant.sandbox != sandbox
+    if grant.member != scope_member
+        || grant.sandbox != sandbox
         || grant.epoch == 0
         || grant.generation == 0
         || grant.boot.is_empty()

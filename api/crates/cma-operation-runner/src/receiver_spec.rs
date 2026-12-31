@@ -42,13 +42,12 @@ pub open spec fn active_image_update_source_result(
 }
 
 pub open spec fn undispatched_create_scope_result(
-    kind: MajorOpKind,
+    store_kind: Option<MajorOpKind>,
     target: &QuiescenceTarget,
     read: bool,
 ) -> bool {
-    read <==> (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
-        claim: None, controller: None, ..
-    })
+    let unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    read <==> unbound && (store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox)
 }
 
 pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
@@ -737,14 +736,15 @@ pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLea
         == (observed_parent@, actual.0, actual.1, actual.2, actual.7, actual.4)
 }
 
-pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
+pub open spec fn receiver_grant_matches_result(sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
     let pinned = match custody {
         ReceiverGrantCustody::Operation { member, epoch, fence } =>
             (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
         ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,
     };
-    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+    result <==> pinned && (grant.sandbox@, grant.member@) == (sandbox@, scope_member@)
+        && grant.epoch > 0 && grant.generation > 0
         && grant.boot@.len() > 0 && grant.home@.len() > 0
 }
 

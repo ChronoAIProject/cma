@@ -7,9 +7,10 @@ use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
     receiver_grant_matches, receiver_identity_evidence_matches, receiver_owner_echo_matches,
-    receiver_readback_plan, receiver_window_live, ChallengeAdmission, OperationGrantRoute,
-    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentityEvidence,
-    ReceiverReadbackPlan,
+    receiver_readback_plan, receiver_send_action, receiver_window_live, undispatched_create_scope,
+    ChallengeAdmission, OperationGrantRoute, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentityEvidence, ReceiverReadbackPlan, ReceiverSendAction,
+    ReceiverSendObservation,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -64,7 +65,7 @@ impl CustodyRequest<'_> {
     }
 
     // formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_identity_evidence_matches
-    fn matches(&self, grant: &ReceiverGrant) -> bool {
+    fn matches(&self, scope: &WorkScope<'_>, grant: &ReceiverGrant) -> bool {
         let custody = match self {
             Self::Operation(ctx) => ReceiverGrantCustody::Operation {
                 member: &ctx.lease.owner_member,
@@ -75,7 +76,12 @@ impl CustodyRequest<'_> {
                 observed_epoch: *observed_epoch,
             },
         };
-        if !receiver_grant_matches(self.sandbox_id().as_str(), custody, grant.observation()) {
+        if !receiver_grant_matches(
+            self.sandbox_id().as_str(),
+            scope.member_instance_id,
+            custody,
+            grant.observation(),
+        ) {
             return false;
         }
         match self {
@@ -230,12 +236,22 @@ impl ConfirmedSandboxReceiver {
     /// by the receiver lease as the Sandbox sender bounds its sends. Nothing is
     /// sent once the lease has passed, and an effect still pending at
     /// `valid_until`, binding and endpoint lookup included, is abandoned.
+    // formal: core — Check the exact handle before sampling the lease and keep the deadline-first send. | receiver::receiver_send_action
     pub(crate) async fn send<F: Future>(
         &self,
         handle: &RuntimeHandle,
         effect: F,
     ) -> Option<F::Output> {
-        if self.handle != *handle || Instant::now() >= self.valid_until {
+        if receiver_send_action(ReceiverSendObservation::Handle {
+            pinned: self.handle.as_str(),
+            requested: handle.as_str(),
+        }) != ReceiverSendAction::ReadPlacement
+            || !receiver_window_live(
+                self.valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            )
+        {
             return None;
         }
         tokio::select! {
@@ -297,27 +313,23 @@ impl DurableSandboxReceiverCustody {
 
     /// A durable proof, valid until the returned instant, that the cold Create
     /// allocation of `ctx` has yet to be dispatched.
+    // formal: core — Offer only an unbound allocation to the Store, then sample the returned deadline. | receiver::undispatched_create_scope
     async fn undispatched_create(
         &self,
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
         deadline: Instant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
-        if !matches!(
-            ctx.quiescence_target,
-            QuiescenceTarget::Allocation {
-                claim: None,
-                controller: None,
-                ..
-            }
-        ) {
+        if !undispatched_create_scope(None, &ctx.quiescence_target) {
             return Ok(None);
         }
         let undispatched =
             tokio::time::timeout_at(deadline, self.store.undispatched_create(scope, ctx))
                 .await
                 .map_err(|_| custody_timeout())??;
-        Ok(undispatched.filter(|until| Instant::now() < *until))
+        Ok(undispatched.filter(|until| {
+            receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
+        }))
     }
 
     // formal: core — Pass the wire owners and sampled Instant spans to receiver_challenge_admission and check the acknowledgement before the second readback. | receiver::receiver_challenge_admission
@@ -340,7 +352,7 @@ impl DurableSandboxReceiverCustody {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, reason = "grant_not_reserved", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         };
-        if grant.target.member != scope.member_instance_id || !request.matches(&grant) {
+        if !request.matches(scope, &grant) {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, grant_member = %grant.target.member, owner_epoch = grant.target.epoch, reason = "grant_mismatch", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }

@@ -623,8 +623,21 @@ fn committed_receiver_grant_requires_the_exact_pinned_identity() {
         until: Instant::now() + Duration::from_secs(4),
     };
     let request = CustodyRequest::Operation(&ctx);
-    assert!(request.matches(&grant(target.clone(), ctx.lease.op_fence)));
-    assert!(!request.matches(&grant(target.clone(), ctx.lease.op_fence + 1)));
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[],
+        placement_revision: 1,
+    };
+    assert!(request.matches(&scope, &grant(target.clone(), ctx.lease.op_fence)));
+    assert!(!request.matches(&scope, &grant(target.clone(), ctx.lease.op_fence + 1)));
+    assert!(!request.matches(
+        &WorkScope {
+            member_instance_id: "other-member",
+            ..scope
+        },
+        &grant(target.clone(), ctx.lease.op_fence),
+    ));
 
     let refused = [
         ReceiverTarget {
@@ -658,7 +671,7 @@ fn committed_receiver_grant_requires_the_exact_pinned_identity() {
         },
     ];
     for target in refused {
-        assert!(!request.matches(&grant(target, ctx.lease.op_fence)));
+        assert!(!request.matches(&scope, &grant(target, ctx.lease.op_fence)));
     }
 }
 
@@ -671,6 +684,13 @@ fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() 
         write_fence: ctx.lease.op_fence,
         until: Instant::now() + Duration::from_secs(4),
     };
+    let member = ctx.lease.owner_member.clone();
+    let scope = WorkScope {
+        member_instance_id: &member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[],
+        placement_revision: 1,
+    };
     for (phase, admitted) in [
         (OpExecPhase::Executing, [1, 2]),
         (OpExecPhase::FencingRollback, [1, 3]),
@@ -679,15 +699,18 @@ fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() 
         let request = CustodyRequest::Operation(&ctx);
         for generation in 0..=4 {
             grant.target.runtime.generation = generation;
-            assert_eq!(request.matches(&grant), admitted.contains(&generation));
+            assert_eq!(
+                request.matches(&scope, &grant),
+                admitted.contains(&generation)
+            );
         }
     }
 
     ctx.runtime_generation = u64::MAX;
     grant.target.runtime.generation = u64::MAX;
-    assert!(!CustodyRequest::Operation(&ctx).matches(&grant));
+    assert!(!CustodyRequest::Operation(&ctx).matches(&scope, &grant));
     grant.target.runtime.generation = u64::MAX - 1;
-    assert!(CustodyRequest::Operation(&ctx).matches(&grant));
+    assert!(CustodyRequest::Operation(&ctx).matches(&scope, &grant));
 }
 
 #[test]
