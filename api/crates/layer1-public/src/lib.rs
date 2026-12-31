@@ -85,6 +85,9 @@ pub mod tickets;
 
 pub use auth::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject, DelegatedCredential};
 pub use conversation::AgentConversationState;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use conversation::test_support as conversation_test_support;
 pub use resource_auth::AuthenticatedResourceCaller;
 pub use tickets::{
     AttachmentClaim, AttachmentTickets, IssuedTicket, MemoryTicketStore, RedeemedTicket,

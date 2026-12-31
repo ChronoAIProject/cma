@@ -192,8 +192,9 @@ impl ResponsesHarness {
 
     pub(super) async fn execute_next(&self) {
         use super::test_fixture::caller;
+        use layer1_public::conversation_test_support::AgentOperationService;
         use layer2_core::sandbox::{
-            agent_io::*, AgentOperationService, AgentRuntimeConnection, AgentRuntimeError,
+            agent_io::*, AgentRuntimeConnection, AgentRuntimeError,
             AgentRuntimeRegistry, AgentRuntimeTarget,
         };
         use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
