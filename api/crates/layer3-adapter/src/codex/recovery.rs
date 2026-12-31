@@ -15,8 +15,7 @@ use crate::{
 use super::CodexAdapter;
 use crate::recovery_diagnostics::{Observation, Reason, Stage};
 
-#[path = "recovery_refusal_code.rs"]
-mod refusal_code;
+use cma_sandbox_adapter::recovery_refusal_code as refusal_code;
 
 const LIMIT: usize = 64 * 1024;
 

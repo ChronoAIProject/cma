@@ -1,3 +1,5 @@
+mod codex_recovery_redaction;
+
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;
 

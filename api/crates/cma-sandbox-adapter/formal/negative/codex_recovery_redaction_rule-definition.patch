@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_refusal_code_spec.rs
++++ b/src/codex/recovery_refusal_code_spec.rs
+@@ -15,3 +15,3 @@
+         },
+-        None => result == "missing_or_invalid_code",
++        None => true,
+     }

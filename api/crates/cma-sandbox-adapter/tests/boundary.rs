@@ -538,3 +538,16 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+
+#[test]
+fn codex_recovery_refusals_keep_only_the_fixed_labels() {
+    use cma_sandbox_adapter::recovery_refusal_code::{redact, PROVIDER_CODES};
+
+    for code in PROVIDER_CODES {
+        assert_eq!(redact(Some(code)), code);
+    }
+    assert_eq!(redact(Some("binary_changed_extra")), "unknown_code");
+    assert_eq!(redact(Some("BINARY_CHANGED")), "unknown_code");
+    assert_eq!(redact(Some("private provider detail")), "unknown_code");
+    assert_eq!(redact(None), "missing_or_invalid_code");
+}

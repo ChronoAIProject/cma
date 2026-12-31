@@ -2,11 +2,15 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod agent_sandbox;
+mod codex;
 mod create;
 pub mod receiver_renewal;
 mod retry;
 mod scheduling;
 
+pub use agent_sandbox::{provision_timing, resume_timing};
+pub use codex::recovery_refusal_code;
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,

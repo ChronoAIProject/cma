@@ -1,0 +1,7 @@
+--- a/src/codex/recovery_refusal_code.rs
++++ b/src/codex/recovery_refusal_code.rs
+@@ -125,3 +125,3 @@
+     }
+-    "unknown_code"
++    "deadline"
+ }

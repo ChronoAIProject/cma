@@ -1,5 +1,13 @@
 //! Fixed log codes from the bundled Codex recovery inspector.
-const PROVIDER_CODES: &[&str] = &[
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("recovery_refusal_code_spec.rs");
+
+// The bundled recovery.py, recovery_io.py and recovery_ledger.py supply these refusal codes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PROVIDER_CODES: [&str; 80] = [
     "binary_changed",
     "binary_limit",
     "boot_changed",
@@ -82,13 +90,38 @@ const PROVIDER_CODES: &[&str] = &[
     "untracked_process",
 ];
 
-pub(super) fn redact(raw: Option<&str>) -> &'static str {
-    match raw {
-        Some(code) => PROVIDER_CODES
-            .iter()
-            .copied()
-            .find(|allowed| *allowed == code)
-            .unwrap_or("unknown_code"),
-        None => "missing_or_invalid_code",
+// Rule — Emit the exact allowlisted provider code or the fixed redaction result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures codex_recovery_redaction_rule(raw, result)))]
+pub fn redact(raw: Option<&str>) -> &'static str {
+    let Some(code) = raw else {
+        return "missing_or_invalid_code";
+    };
+    let codes = PROVIDER_CODES;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= codes.len(),
+            codes@ == PROVIDER_CODES@,
+            raw matches Some(original) && original@ == code@,
+            forall |i: int| 0 <= i < index ==> #[trigger] codes@[i]@ != code@,
+        decreases codes.len() - index,
+    ))]
+    while index < codes.len() {
+        let allowed = codes[index];
+        if allowed == code {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(allowed@ == code@);
+                assert(raw matches Some(original) && original@ == code@);
+                assert(codex_recovery_code_listed(code)) by {
+                    assert(0 <= (index as int) < PROVIDER_CODES@.len());
+                    assert(PROVIDER_CODES@[index as int]@ == code@);
+                };
+                assert(codex_recovery_redaction_rule(raw, allowed));
+            }
+            return allowed;
+        }
+        index += 1;
     }
+    "unknown_code"
 }
