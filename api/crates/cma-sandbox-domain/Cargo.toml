@@ -1136,6 +1136,8 @@ check = "exports"
 text = "Own canonical Agent log, queued work and budget refusal values used by the Sandbox aggregate."
 items = [
     "agent_log_records",
+    "answer_context",
+    "answer_context::answer_context_coordinates_valid",
     "agent_log_records::AgentAvailableCommand",
     "agent_log_records::AgentAvailableCommand::description",
     "agent_log_records::AgentAvailableCommand::name",
