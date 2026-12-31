@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy_spec.rs
++++ b/src/hosted/acp_write_policy_spec.rs
+@@ -26,3 +26,3 @@
+         RetiredAcpWrite::PromptNotWritten => prompt,
+-        RetiredAcpWrite::Unavailable => !prompt,
++        RetiredAcpWrite::Unavailable => true,
+     }

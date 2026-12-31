@@ -94,3 +94,5 @@ pub mod provider_capacity_policy;
 pub mod provider_capacity_proof;
 pub mod provider_history;
 pub mod provider_history_policy;
+pub mod acp_write;
+pub mod acp_write_policy;

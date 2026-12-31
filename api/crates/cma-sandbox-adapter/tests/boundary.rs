@@ -973,3 +973,6 @@ mod hosted_provider_history;
 
 #[path = "boundary/native_allocation_dispatch.rs"]
 mod native_allocation_dispatch;
+
+#[path = "boundary/hosted_acp_write.rs"]
+mod hosted_acp_write;

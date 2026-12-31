@@ -91,6 +91,22 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Route ACP writes and retirements using the original link observations, and frame bounded JSON for legacy ACP."
+items = [
+    "hosted_acp_write", "hosted_acp_write::encode_legacy_acp_frame",
+    "hosted_acp_write::FrameEncodingRefusal", "hosted_acp_write::FrameEncodingRefusal::Encoding",
+    "hosted_acp_write::FrameEncodingRefusal::TooLarge", "hosted_acp_write_policy",
+    "hosted_acp_write_policy::AcpWriteRoute", "hosted_acp_write_policy::AcpWriteRoute::Retired",
+    "hosted_acp_write_policy::AcpWriteRoute::Admitted", "hosted_acp_write_policy::AcpWriteRoute::Legacy",
+    "hosted_acp_write_policy::RetiredAcpWrite", "hosted_acp_write_policy::RetiredAcpWrite::PromptNotWritten",
+    "hosted_acp_write_policy::RetiredAcpWrite::Unavailable", "hosted_acp_write_policy::MAX_FRAME_BYTES",
+    "hosted_acp_write_policy::LANE_CONVERSATION", "hosted_acp_write_policy::acp_write_route",
+    "hosted_acp_write_policy::legacy_acp_frame_capacity", "hosted_acp_write_policy::first_acp_retirement",
+    "hosted_acp_write_policy::retired_acp_prompt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

@@ -565,3 +565,4 @@ mod acp_provider_failure_client;
 mod hosted_open_notice;
 mod hosted_capacity_proof;
 mod hosted_provider_history;
+mod hosted_acp_write;

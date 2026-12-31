@@ -22,8 +22,7 @@ pub(super) const SIGN_IN_DEADLINE: Duration = Duration::from_secs(16 * 60);
 const DECLARATION_DEADLINE: Duration = Duration::from_secs(10);
 const INPUT_BUFFER: usize = 1;
 const STARTUP_UPDATE_LIMIT: usize = 256;
-pub(super) const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
-pub(super) const LANE_CONVERSATION: u8 = 0x02;
+pub(super) use cma_sandbox_adapter::hosted_acp_write_policy::{LANE_CONVERSATION, MAX_FRAME_BYTES};
 pub(super) const LANE_CONVERSATION_GAP: u8 = 0x03;
 const LANE_RETAINED_OUTPUT: u8 = 0x04;
 const LANE_OUTPUT_ACK: u8 = 0x05;
@@ -379,7 +378,7 @@ pub(super) enum Outcome {
     },
 }
 
-#[path = "acp_write.rs"]
+#[path = "acp_write_bridge.rs"]
 mod write;
 
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy.rs
++++ b/src/hosted/acp_write_policy.rs
+@@ -31,3 +31,3 @@
+ pub fn legacy_acp_frame_capacity(length: usize) -> Option<usize> {
+-    if length <= MAX_FRAME_BYTES {
++    if length < MAX_FRAME_BYTES {
+         Some(length + 1)

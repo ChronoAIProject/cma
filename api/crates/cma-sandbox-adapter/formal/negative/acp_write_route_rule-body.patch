@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy.rs
++++ b/src/hosted/acp_write_policy.rs
+@@ -20,3 +20,3 @@
+ pub fn acp_write_route<Policy>(retired: bool, admitted: Option<&Policy>) -> AcpWriteRoute {
+-    if retired {
++    if !retired {
+         AcpWriteRoute::Retired

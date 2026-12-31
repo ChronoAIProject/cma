@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy_spec.rs
++++ b/src/hosted/acp_write_policy_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn first_acp_retirement_rule(previously_retired: bool, result: bool) -> bool {
+-    result == !previously_retired
++    result ==> !previously_retired
+ }

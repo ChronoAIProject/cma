@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy_spec.rs
++++ b/src/hosted/acp_write_policy_spec.rs
+@@ -14,3 +14,3 @@
+     match result {
+-        Some(capacity) => length <= 4_194_304 && capacity as int == length as int + 1,
++        Some(capacity) => length <= 4_194_304 && capacity as int > length as int,
+         None => length > 4_194_304,

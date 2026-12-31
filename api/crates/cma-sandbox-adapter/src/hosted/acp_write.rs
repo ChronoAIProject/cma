@@ -1,54 +1,20 @@
-use super::*;
-use crate::ingress_budget::diagnostic::text;
+//! Encode the original legacy ACP conversation frame.
+use serde_json::Value;
 
-impl Bridge {
-    pub(in crate::hosted) async fn send(&self, frame: &serde_json::Value) -> crate::Result<()> {
-        self.send_frame(frame, false).await
-    }
+use super::acp_write_policy::{legacy_acp_frame_capacity, LANE_CONVERSATION};
 
-    pub(super) async fn send_frame(
-        &self,
-        frame: &serde_json::Value,
-        prompt: bool,
-    ) -> crate::Result<()> {
-        if self.retired.load(Ordering::SeqCst) {
-            return Err(retired_before_write(prompt));
-        }
-        if self.ingress.is_some() {
-            return self.send_admitted_frame(frame).await;
-        }
-        let body = serde_json::to_vec(frame)
-            .map_err(|_| AdapterError::Rejected(text("ACP frame could not be encoded")))?;
-        if body.len() > MAX_FRAME_BYTES {
-            return Err(AdapterError::Rejected(text(
-                "ACP frame exceeds the size limit",
-            )));
-        }
-        let mut framed = Vec::with_capacity(body.len() + 1);
-        framed.push(LANE_CONVERSATION);
-        framed.extend_from_slice(&body);
-        self.write_owned(Message::Binary(framed)).await
-    }
-
-    pub(in crate::hosted) async fn retire(&self) {
-        if !self.retired.swap(true, Ordering::SeqCst) {
-            self.pending.lock().await.clear();
-            self.blocked.lock().await.clear();
-            let _ = self.sink.lock().await.close().await;
-        }
-    }
-
-    pub(super) async fn finish(&self) {
-        self.retired.store(true, Ordering::SeqCst);
-        self.pending.lock().await.clear();
-        self.blocked.lock().await.clear();
-    }
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrameEncodingRefusal {
+    Encoding,
+    TooLarge,
 }
 
-pub(super) fn retired_before_write(prompt: bool) -> AdapterError {
-    if prompt {
-        AdapterError::PromptNotWritten(text("conversation link has retired"))
-    } else {
-        AdapterError::Unavailable(text("conversation link has retired"))
-    }
+// formal: blocked — Serialize the original JSON and prepend its ACP conversation lane. | serde_json encoding and Vec allocation | Use the actual length and checked frame capacity before allocating the prefixed payload. | hosted_acp_write::legacy_acp_write_keeps_exact_lane_payload_and_limit
+pub fn encode_legacy_acp_frame(frame: &Value) -> Result<Vec<u8>, FrameEncodingRefusal> {
+    let body = serde_json::to_vec(frame).map_err(|_| FrameEncodingRefusal::Encoding)?;
+    let capacity = legacy_acp_frame_capacity(body.len()).ok_or(FrameEncodingRefusal::TooLarge)?;
+    let mut framed = Vec::with_capacity(capacity);
+    framed.push(LANE_CONVERSATION);
+    framed.extend_from_slice(&body);
+    Ok(framed)
 }

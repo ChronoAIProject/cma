@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_write_policy.rs
++++ b/src/hosted/acp_write_policy.rs
+@@ -45,3 +45,3 @@
+ pub fn retired_acp_prompt(prompt: bool) -> RetiredAcpWrite {
+-    if prompt {
++    if !prompt {
+         RetiredAcpWrite::PromptNotWritten
