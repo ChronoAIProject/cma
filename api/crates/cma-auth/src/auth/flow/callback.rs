@@ -212,7 +212,7 @@ async fn complete_callback(
         );
     }
     let token = match response.json::<TokenResponse>().await {
-        Ok(token) if cma_types::text::nonblank(&token.access_token) => token,
+        Ok(token) if cma_types::nonblank(&token.access_token) => token,
         _ => return provider_failure("identity_token_exchange_failed", "invalid token response"),
     };
     let lifetime = Duration::from_secs(callback_lifetime_seconds(token.expires_in));
