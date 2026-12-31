@@ -249,6 +249,16 @@ pub fn check_ids() {
     assert(!ids::id_text(&id.0, ""));
 }
 
+pub fn check_generated_identifier_text() {
+    let result = ids::generated_identifier_text("cmd_", "7");
+    proof {
+        reveal_strlit("cmd_");
+        reveal_strlit("7");
+        reveal_strlit("cmd_7");
+    }
+    assert(result@ =~= "cmd_7"@); // checks generated_identifier_text_rule with check_generated_identifier_text in checks::basics::generated_identifier_text_preserves_both_parts
+}
+
 pub fn check_pages() {
     let request = PageRequest::default();
     assert(request.limit == 50 && request.cursor.is_none()); // checks first_page with check_pages in checks::basics::page_then_cursor_then_search

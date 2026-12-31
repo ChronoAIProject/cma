@@ -80,6 +80,13 @@ fn opaque_identifiers() {
 }
 
 #[test]
+fn generated_identifier_text_preserves_both_parts() {
+    assert_eq!(generated_identifier_text("cmd_", "7"), "cmd_7");
+    assert_eq!(generated_identifier_text("", "é"), "é");
+    assert_eq!(generated_identifier_text("agt_", ""), "agt_");
+}
+
+#[test]
 fn utc_seconds_and_calendar() {
     let nano = Duration::from_nanos(1);
     assert_eq!(rfc3339_at(UNIX_EPOCH - nano), "1970-01-01T00:00:00Z");
