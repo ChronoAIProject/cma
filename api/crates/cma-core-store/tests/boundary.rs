@@ -1153,3 +1153,6 @@ mod recovery_admission_source;
 
 #[path = "boundary/recovery_restart_route.rs"]
 mod recovery_restart_route;
+
+#[path = "boundary/recovery_checkpoint_source.rs"]
+mod recovery_checkpoint_source;

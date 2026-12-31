@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/checkpoint_source_spec.rs
++++ b/src/agent_capacity_recovery/checkpoint_source_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_checkpoint_turn_rule(turn: u64, first_append: u64, valid: bool) -> bool {
+-    valid == (0 < turn && turn < first_append)
++    valid == (0 < turn && turn < first_append) || turn == first_append
+ }
