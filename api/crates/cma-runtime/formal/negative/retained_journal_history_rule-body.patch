@@ -1,0 +1,7 @@
+--- a/src/ledger_import_retention.rs
++++ b/src/ledger_import_retention.rs
+@@ -38,3 +38,3 @@
+ ) -> Option<RetainedHistory> {
+-    let failed = matches!(status, JournalStatus::Failed);
++    let failed = false;
+     if history.count == 256 && !has_authority && (!failed || history.has_failure) {

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_retention_spec.rs
++++ b/src/ledger_import_retention_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    let needed_failure = status is Failed && !history.has_failure;
++    let needed_failure = false;
+     &&& (next.is_some() <==> history.count != 256 || has_authority || needed_failure)

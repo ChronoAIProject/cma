@@ -3,15 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inventory::{Inventory, Kind};
-use super::{capacity, capacity_at_least, invalid, Budget, Limits};
+use super::{Budget, Limits, capacity, capacity_at_least, invalid};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_authority::{self, Disposition, Record as Authority};
 use crate::mutation_journal::{Record as Journal, Status, Subject};
+use cma_runtime::admission::JournalStatus;
+use cma_runtime::ledger_import_budget::Charge;
+use cma_runtime::ledger_import_inventory::inventory_lookup;
+use cma_runtime::ledger_import_retention::{
+    RetainedHistory, charge_retained_index, retain_journal_history, retained_journal_order,
+};
 
 type Key = (u64, String);
 type Survivors = [Option<usize>; 3];
-const TERMINALS_PER_TARGET: usize = 256;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Target {
@@ -72,11 +77,12 @@ impl Analysis {
         summary
     }
 
+    // formal: core — Retain the exact selected sources in modification order using the proved terminal and witness rules. | ledger_import_retention::retain_journal_history
     pub(super) fn retained_journals(&self, inventory: &Inventory) -> Result<Vec<(u64, usize)>> {
         let mut entries = Vec::with_capacity(self.journals.len());
         for ((scope, operation_id), group) in &self.journals {
             let index = group.selected.ok_or_else(invalid)?;
-            let entry = inventory.entries.get(index).ok_or_else(invalid)?;
+            let entry = inventory_lookup(&inventory.entries, index).ok_or_else(invalid)?;
             entries.push((
                 entry.identity.modification_time(),
                 *scope,
@@ -88,22 +94,29 @@ impl Analysis {
         // The format has no terminal sequence. The source modification time
         // is sealed with the original inventory and survives copying. Resolve
         // equal timestamps by stable scope and operation identity.
-        entries.sort_unstable_by_key(|&(time, scope, operation, ..)| (time, scope, operation));
-        let mut targets = BTreeMap::<_, (usize, bool)>::new();
+        entries.sort_unstable_by_key(|&(time, scope, operation, ..)| {
+            retained_journal_order(time, scope, operation)
+        });
+        let mut targets = BTreeMap::new();
         let mut retained = Vec::with_capacity(entries.len());
         for (_, scope, _, index, group) in entries.into_iter().rev() {
             if let Some((target, status)) = &group.terminal {
-                let (count, failure_retained) = targets.entry((scope, target)).or_default();
+                let history = targets.entry((scope, target)).or_insert(RetainedHistory {
+                    count: 0,
+                    has_failure: false,
+                });
+                let status = match status {
+                    Status::Started => JournalStatus::Started,
+                    Status::Completed => JournalStatus::Completed,
+                    Status::Failed => JournalStatus::Failed,
+                    Status::Indeterminate => JournalStatus::Indeterminate,
+                };
                 // Retirement refuses the group if any historical outcome failed.
-                let failed = *status == Status::Failed;
-                if *count == TERMINALS_PER_TARGET
-                    && !group.authority_witness
-                    && (!failed || *failure_retained)
-                {
+                let Some(next) = retain_journal_history(status, group.authority_witness, *history)
+                else {
                     continue;
-                }
-                *failure_retained |= failed;
-                *count = (*count + 1).min(TERMINALS_PER_TARGET);
+                };
+                *history = next;
             }
             retained.push((scope, index));
         }
@@ -111,18 +124,19 @@ impl Analysis {
         Ok(retained)
     }
 
+    // formal: core — Carry the exact charged byte total forward and report it when it exceeds the index budget. | ledger_import_retention::charge_retained_index
     fn reserve(&mut self, key: &str) -> Result<()> {
-        self.metadata = self
-            .metadata
-            .checked_add(512 + key.len() * 2)
-            .ok_or_else(capacity)?;
-        if self.metadata > 8 * 1024 * 1024 {
-            return Err(capacity_at_least(
-                "index_metadata_bytes",
-                self.metadata as u128,
-            ));
+        match charge_retained_index(self.metadata, key.as_bytes()) {
+            Charge::Within(total) => {
+                self.metadata = total;
+                Ok(())
+            }
+            Charge::Exceeds(total) => {
+                self.metadata = total;
+                Err(capacity_at_least("index_metadata_bytes", total as u128))
+            }
+            Charge::Overflow => Err(capacity()),
         }
-        Ok(())
     }
 }
 

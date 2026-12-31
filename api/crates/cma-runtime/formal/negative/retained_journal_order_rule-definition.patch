@@ -1,0 +1,7 @@
+--- a/src/ledger_import_retention_spec.rs
++++ b/src/ledger_import_retention_spec.rs
+@@ -8,3 +8,3 @@
+     &&& key.0 == modified
+-    &&& key.1 == scope
++    &&& key.1 == 0
+     &&& key.2 == operation

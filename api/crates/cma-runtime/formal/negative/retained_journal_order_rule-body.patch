@@ -1,0 +1,7 @@
+--- a/src/ledger_import_retention.rs
++++ b/src/ledger_import_retention.rs
+@@ -26,3 +26,3 @@
+ ) -> ((i64, i64), u64, &'a str) {
+-    (modified, scope, operation)
++    (modified, 0, operation)
+ }

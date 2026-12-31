@@ -1938,6 +1938,8 @@ mod ledger_import_isolation;
 mod ledger_import_json;
 #[path = "boundary/ledger_import_mounts.rs"]
 mod ledger_import_mounts;
+#[path = "boundary/ledger_import_retention.rs"]
+mod ledger_import_retention;
 
 #[path = "boundary/ledger_import_io.rs"]
 mod ledger_import_io;

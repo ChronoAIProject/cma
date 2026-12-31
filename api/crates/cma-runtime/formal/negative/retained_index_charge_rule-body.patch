@@ -1,0 +1,7 @@
+--- a/src/ledger_import_retention.rs
++++ b/src/ledger_import_retention.rs
+@@ -58,3 +58,3 @@
+ pub fn charge_retained_index(metadata: usize, key: &[u8]) -> Charge<usize> {
+-    charge_import_metadata(metadata, key.len(), 8 * 1024 * 1024)
++    charge_import_metadata(metadata, key.len(), 8 * 1024 * 1024 + 1)
+ }

@@ -246,6 +246,19 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve retained journal order, terminal and authority witnesses, and the migration index budget."
+items = [
+    "ledger_import_retention",
+    "ledger_import_retention::RetainedHistory",
+    "ledger_import_retention::RetainedHistory::count",
+    "ledger_import_retention::RetainedHistory::has_failure",
+    "ledger_import_retention::retained_journal_order",
+    "ledger_import_retention::retain_journal_history",
+    "ledger_import_retention::charge_retained_index",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Account for migration inventory reads and metadata against the original limits."
 items = [
     "ledger_import_budget",
