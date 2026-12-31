@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -802,3 +802,3 @@
+     match stopped {
+-        Some(result) => StartupAttemptCompletion::Stopped(result),
++        Some(_) => StartupAttemptCompletion::Finish(outcome),
+         None => StartupAttemptCompletion::Finish(outcome),

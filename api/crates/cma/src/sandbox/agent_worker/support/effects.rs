@@ -3,13 +3,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    advance_wall_time_ms, phase_b_budget_ms, startup_active_watch, startup_custody_disposition,
+    advance_wall_time_ms, phase_b_budget_ms, startup_active_watch, startup_attempt_completion,
+    startup_custody_disposition,
     startup_custody_plan,
     startup_lineage_rejection_outcome, startup_purge_action,
     startup_ready_action, startup_ready_confirmation, startup_receipt_to_attach,
     startup_receipt_to_record, startup_rollback_watch,
     startup_watch_allows_effect, wall_budget_open,
-    StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
+    StartupAttemptCompletion, StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction,
+    StartupReadyAction,
     StartupReadyRefusal,
 };
 use cma_operation_runner::receiver::{
@@ -357,9 +359,10 @@ impl AgentOperationClaim {
                 },
             )
             .await?;
-        if let Some(result) = stopped.get().cloned() {
-            return result.map_err(ExecError::from);
-        }
+        let outcome = match startup_attempt_completion(stopped.get().cloned(), outcome) {
+            StartupAttemptCompletion::Stopped(result) => return result.map_err(ExecError::from),
+            StartupAttemptCompletion::Finish(outcome) => outcome,
+        };
         if let Some(receipt) = published
             .get()
             .and_then(|receipt| startup_receipt_to_attach(receipt, scope_is_current(), outcome))

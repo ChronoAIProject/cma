@@ -788,6 +788,23 @@ pub enum Outcome {
     Superseded,
 }
 
+/// The result that takes precedence after the startup driver finishes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupAttemptCompletion<S> {
+    Stopped(S),
+    Finish(Outcome),
+}
+
+/// Rule — Return the exact recorded stop before considering the driver's outcome for Ready attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_attempt_completion_result(stopped, outcome, result)))]
+pub fn startup_attempt_completion<S>(stopped: Option<S>, outcome: Outcome) -> StartupAttemptCompletion<S> {
+    match stopped {
+        Some(result) => StartupAttemptCompletion::Stopped(result),
+        None => StartupAttemptCompletion::Finish(outcome),
+    }
+}
+
 /// Rule — Record the original Ready receipt only after durable apply or replay.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_receipt_recording(receipt, confirmation, result)))]
 pub fn startup_receipt_to_record<T>(receipt: T, confirmation: Confirmed<()>) -> Option<T> {

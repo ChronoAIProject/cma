@@ -20,6 +20,24 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_stop_takes_precedence_over_ready_attachment() {
+    use cma_operation_runner::fenced_timeout::{startup_attempt_completion, StartupAttemptCompletion};
+
+    for stopped in [Ok(Outcome::StaleFence), Err(String::from("original stop error"))] {
+        assert_eq!(
+            startup_attempt_completion(Some(stopped.clone()), Outcome::Published),
+            StartupAttemptCompletion::Stopped(stopped),
+        );
+    }
+    for outcome in [Outcome::Published, Outcome::RolledBack] {
+        assert_eq!(
+            startup_attempt_completion(None::<Result<Outcome, String>>, outcome),
+            StartupAttemptCompletion::Finish(outcome),
+        );
+    }
+}
+
+#[test]
 fn startup_ready_confirmation_preserves_first_commit_and_replay() {
     use cma_operation_runner::fenced_timeout::{
         startup_ready_action, startup_ready_confirmation, AgentStartupPublication, StartupReadyRefusal,

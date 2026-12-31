@@ -21,13 +21,25 @@ use cma_operation_runner::fenced_timeout::{
 };
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
-    startup_ready_confirmation, StartupReadyAction, StartupReadyRefusal,
+    startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
+    StartupReadyAction, StartupReadyRefusal,
 };
 
 use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpExecPhase as StartupRollbackPhase};
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_attempt_completion<S>(stop: Option<S>, outcome: TimeoutOutcome) {
+    let ghost original = stop;
+    let result = startup_attempt_completion(stop, outcome);
+    let ghost actual = result;
+    let stopped = startup_attempt_completion(Some(21u8), TimeoutOutcome::Published);
+    let published = startup_attempt_completion(None::<u8>, TimeoutOutcome::Published);
+    let ghost exact = (original matches Some(recorded) ==> actual == StartupAttemptCompletion::Stopped(recorded))
+        && (original is None ==> actual == StartupAttemptCompletion::Finish(outcome));
+    assert(exact && stopped == StartupAttemptCompletion::Stopped(21u8) && published == StartupAttemptCompletion::Finish(TimeoutOutcome::Published)); // checks startup_attempt_completion_result with check_startup_attempt_completion in fenced_timeout::driver::startup_stop_takes_precedence_over_ready_attachment
+}
 
 pub fn check_startup_ready_confirmation(action: StartupReadyAction) {
     let outcome = startup_ready_confirmation(action);

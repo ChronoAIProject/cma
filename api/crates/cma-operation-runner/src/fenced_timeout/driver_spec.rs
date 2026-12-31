@@ -279,6 +279,13 @@ pub open spec fn startup_retry_within_deadline_result(
     result <==> ready_at_ms <= deadline_ms
 }
 
+pub open spec fn startup_attempt_completion_result<S>(
+    stopped: Option<S>, outcome: Outcome, result: StartupAttemptCompletion<S>,
+) -> bool {
+    &&& (stopped is None ==> result == StartupAttemptCompletion::Finish(outcome))
+    &&& (stopped matches Some(recorded) ==> result == StartupAttemptCompletion::Stopped(recorded))
+}
+
 pub open spec fn startup_ready_confirmation_result(
     action: StartupReadyAction, result: Result<Confirmed<()>, StartupReadyRefusal>,
 ) -> bool {
