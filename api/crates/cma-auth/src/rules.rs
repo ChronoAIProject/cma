@@ -285,6 +285,7 @@ pub fn relay_ingress_recent(elapsed_nanos: u128, limit_nanos: u128) -> bool {
 }
 
 // Relay signatures use integer Unix seconds. Nine seconds fit the existing ten-second envelope after rounding.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const RELAY_PEER_MAX_NANOS: u64 = 9_000_000_000;
 
 // Rule — A peer claim with an observed expiry must be live and have no more than nine seconds left.

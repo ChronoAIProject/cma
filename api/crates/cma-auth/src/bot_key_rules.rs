@@ -135,6 +135,7 @@ pub fn provider_grant_id_unseen(id: &str, previous: &[&str]) -> bool {
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const KEY_SCOPES: &str = "proxy read";
 
 // NyxID crates/nyxid-api/src/wire.rs ApiKeyResponse defines the issued ID, scopes and state version.
