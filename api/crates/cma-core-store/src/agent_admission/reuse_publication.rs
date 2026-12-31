@@ -1,6 +1,5 @@
 //! The publication that the binding of a reused Agent names, also after later changes of the Agent.
 //! Without its rows a binding is refused, and it never selects another Agent.
-use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
     Agent, AgentLogKind,
