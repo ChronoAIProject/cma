@@ -140,6 +140,8 @@ mod capture_window;
 mod checkpoint_log;
 #[path = "boundary/command_evidence.rs"]
 mod command_evidence;
+#[path = "boundary/delivery_evidence.rs"]
+mod delivery_evidence;
 #[path = "boundary/dispatch_evidence.rs"]
 mod dispatch_evidence;
 #[path = "boundary/feedback_page.rs"]
@@ -178,6 +180,8 @@ mod response_source;
 mod semantic_output;
 #[path = "boundary/source_cache.rs"]
 mod source_cache;
+#[path = "boundary/stale_settlement.rs"]
+mod stale_settlement;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 #[path = "boundary/task_activity.rs"]

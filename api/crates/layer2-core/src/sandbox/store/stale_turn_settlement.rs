@@ -1,4 +1,8 @@
 //! Build a terminal mutation from an exact, durably drained producer seal.
+use cma_conversation_domain::stale_settlement::{
+    accepts_turn_seal, delivery_is_settleable, seal_proves_prompt, seal_proves_unwritten,
+    stale_turn_is_settleable, StaleTurn,
+};
 use cma_conversation_domain::turn_custody::{
     blocks_stale_turn, is_unconfirmed_message, stops_turn, TurnOperation,
 };
@@ -14,6 +18,7 @@ use crate::{
         agent_failure_projection::AGENT_TURN_NO_PROGRESS,
         agent_io::{AdmittedAgentCommand, AgentOwner, AgentResponseStatus, CommandDispatch},
         conversation_fold::{fold_update, FoldedConversationUpdate},
+        task_status::delivery_stage,
         Agent, AgentLogEntry, AgentOperationDelivery, AgentOperationFailure, AgentOperationKind,
         AgentOperationRecord, AgentSkillInstallStatus, AgentStatus, AgentUpdateOutcome, Sandbox,
         SandboxStatus,
@@ -147,29 +152,21 @@ impl StaleTurnSettlement {
         command: &AdmittedAgentCommand,
         dispatch: &CommandDispatch,
     ) -> bool {
-        use AgentOperationDelivery::{DispatchFenced, ExecutionObserved, WriteConfirmed};
-
-        match command
+        let delivery = command
             .work
             .observation
             .as_ref()
-            .map_or(dispatch.delivery, |observation| observation.delivery)
-        {
-            WriteConfirmed | ExecutionObserved => true,
-            DispatchFenced => agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    operation.sequence == dispatch.operation_sequence
-                        && operation.intent.kind() == AgentOperationKind::SendMessage
-                        && matches!(
-                            operation.state,
-                            DispatchFenced | WriteConfirmed | ExecutionObserved
-                        )
-                }),
-            _ => false,
-        }
+            .map_or(dispatch.delivery, |observation| observation.delivery);
+        let held = agent
+            .conversation
+            .operation
+            .as_ref()
+            .filter(|operation| {
+                operation.sequence == dispatch.operation_sequence
+                    && operation.intent.kind() == AgentOperationKind::SendMessage
+            })
+            .map(|operation| delivery_stage(operation.state));
+        delivery_is_settleable(delivery_stage(delivery), held)
     }
 
     pub fn target(
@@ -216,41 +213,42 @@ impl StaleTurnSettlement {
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
         let runtime = parent.runtime.as_ref().ok_or(SandboxStoreError::Conflict)?;
-        if agent.status != AgentStatus::Working
-            || agent.requested_stop_reason.is_some()
-            || agent.work.cleanup_not_before.is_some()
-            || agent.operation_lease().is_some()
-            || agent
-                .work
-                .live_skills
-                .iter()
-                .any(|skill| skill.status == AgentSkillInstallStatus::Pending)
-            || owner.agent_id != agent.id
-            || owner.protocol != PROTOCOL_VERSION
-            || parent.id != agent.sandbox_id
-            || parent.owner != agent.owner
-            || parent.status != SandboxStatus::Active
-            || command.status != AgentResponseStatus::InProgress
-            || command_envelope.agent_id != agent.id
-            || command_envelope.command.kind() != AgentOperationKind::SendMessage
-            || !Self::owner_matches(&command_envelope.owner, agent)
-            || dispatch.claim.agent_id != agent.id
-            || dispatch.claim.command_id != command_envelope.command_id
-            || dispatch.turn_sequence != turn
-            || dispatch.runtime_generation != generation
-            || !Self::delivery_allows_probe(agent, command, dispatch)
-            || agent
+        let stale = StaleTurn {
+            agent_working: agent.status == AgentStatus::Working
+                && agent.requested_stop_reason.is_none()
+                && agent.work.cleanup_not_before.is_none()
+                && agent.operation_lease().is_none()
+                && agent
+                    .work
+                    .live_skills
+                    .iter()
+                    .all(|skill| skill.status != AgentSkillInstallStatus::Pending),
+            owned: owner.agent_id == agent.id && owner.protocol == PROTOCOL_VERSION,
+            parent_active: parent.id == agent.sandbox_id
+                && parent.owner == agent.owner
+                && parent.status == SandboxStatus::Active,
+            open_message: command.status == AgentResponseStatus::InProgress
+                && command_envelope.agent_id == agent.id
+                && command_envelope.command.kind() == AgentOperationKind::SendMessage
+                && Self::owner_matches(&command_envelope.owner, agent),
+            same_dispatch: dispatch.claim.agent_id == agent.id
+                && dispatch.claim.command_id == command_envelope.command_id
+                && dispatch.turn_sequence == turn
+                && dispatch.runtime_generation == generation,
+            probe: Self::delivery_allows_probe(agent, command, dispatch),
+            blocked: agent
                 .conversation
                 .operation
                 .as_ref()
                 .is_some_and(|operation| {
                     Self::operation_blocks(operation, dispatch, turn, generation)
-                })
-            || snapshot.checkpoint.as_ref().is_none_or(|checkpoint| {
-                !checkpoint.matches(agent)
-                    || (!checkpoint.assembly.is_empty() && checkpoint.output.is_none())
-            })
-        {
+                }),
+            checkpoint: snapshot.checkpoint.as_ref().is_some_and(|checkpoint| {
+                checkpoint.matches(agent)
+                    && (checkpoint.assembly.is_empty() || checkpoint.output.is_some())
+            }),
+        };
+        if !stale_turn_is_settleable(stale) {
             return Err(SandboxStoreError::Conflict);
         }
         let target = StaleTurnTarget {
@@ -332,16 +330,21 @@ impl StaleTurnSettlement {
             .as_ref()
             .ok_or(SandboxStoreError::Conflict)?;
         previous.validate()?;
-        let unwritten = seal.matches_unwritten(&target)
-            && interrupt.is_none()
-            && previous.assembly.is_empty()
-            && Self::awaiting_input(&snapshot.agent, &command);
-        if !(unwritten || seal.matches(&target))
-            || !seal.matches_durable_output(previous.output.as_ref())
-            || (!previous.assembly.is_empty()
-                && !matches!(&seal.output, SealedOutput::Through { .. }))
-            || seconds_from_rfc3339(&appended_at).is_none()
-        {
+        let empty = previous.assembly.is_empty();
+        let unwritten = seal_proves_unwritten(
+            seal.matches_unwritten(&target),
+            interrupt.is_some(),
+            empty,
+            Self::awaiting_input(&snapshot.agent, &command),
+        );
+        if !accepts_turn_seal(
+            unwritten,
+            seal.matches(&target),
+            seal.matches_durable_output(previous.output.as_ref()),
+            empty,
+            matches!(&seal.output, SealedOutput::Through { .. }),
+            seconds_from_rfc3339(&appended_at).is_some(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let proof_bytes = serde_json::to_vec(&(
@@ -381,11 +384,13 @@ impl StaleTurnSettlement {
         };
         // A refusal proves no execution. A stop can prove execution only of
         // this prompt, never of a later control.
-        let update = if !unwritten
-            && current.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == target.operation_sequence
-                    && op.state == AgentOperationDelivery::DispatchFenced
-            }) {
+        let held = current.conversation.operation.as_ref().map(|op| {
+            (
+                op.sequence,
+                op.state == AgentOperationDelivery::DispatchFenced,
+            )
+        });
+        let update = if seal_proves_prompt(unwritten, held, target.operation_sequence) {
             update
         } else {
             update.without_prompt_evidence()

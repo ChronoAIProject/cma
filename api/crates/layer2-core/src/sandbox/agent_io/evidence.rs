@@ -1,9 +1,16 @@
 use std::collections::BTreeSet;
 
+use crate::sandbox::task_status::delivery_stage;
 use crate::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery};
 use crate::seconds_from_rfc3339;
 use cma_conversation_domain::command_evidence::{
     evidence_prefix, next_evidence_row, settles_captured_head, PrefixRefusal,
+};
+use cma_conversation_domain::delivery_evidence::{
+    delivery_effect, delivery_may_become, dispatch_runtime_is_lost, evident_turn,
+    expired_interrupt_ended, interrupt_missed_turn, outcome_step, proves_missed_interrupt,
+    releases_command_lease, source_was_deferred, valid_evident_fence, DeliveryEffect,
+    EndedInterrupt, EvidentOutcome, OutcomeStep,
 };
 
 use super::{
@@ -110,33 +117,32 @@ impl CommandEvidence {
             ..
         } = &entry.kind
         {
-            if *turn_sequence != entry.seq {
-                return Err(CommandLedgerError::Corrupt);
-            }
+            let origin = format!("command:{}", self.dispatch.claim.command_id.as_str());
+            let own = evident_turn(
+                entry.seq,
+                *turn_sequence,
+                self.dispatch.turn_sequence,
+                self.message,
+                origin_key.as_deref() == Some(&origin),
+            )
+            .ok_or(CommandLedgerError::Corrupt)?;
             self.turn = Some(*turn_sequence);
-            if *turn_sequence == self.dispatch.turn_sequence {
-                if self.message
-                    && origin_key.as_deref()
-                        != Some(&format!(
-                            "command:{}",
-                            self.dispatch.claim.command_id.as_str()
-                        ))
-                {
-                    return Err(CommandLedgerError::Corrupt);
-                }
-                self.turn_seen = true;
-            }
+            self.turn_seen |= own;
         }
         if entry.seq == self.dispatch.operation_sequence {
-            if entry.appended_at != self.dispatch.fenced_at
-                || entry.kind
-                    != (AgentLogKind::OperationDeliveryChanged {
-                        operation_sequence: self.dispatch.operation_sequence,
-                        operation: self.kind,
-                        state: AgentOperationDelivery::DispatchFenced,
-                    })
-                || (!self.message && self.turn != Some(self.dispatch.turn_sequence))
-            {
+            let fences = entry.kind
+                == AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence: self.dispatch.operation_sequence,
+                    operation: self.kind,
+                    state: AgentOperationDelivery::DispatchFenced,
+                };
+            if !valid_evident_fence(
+                entry.appended_at == self.dispatch.fenced_at,
+                fences,
+                self.message,
+                self.turn,
+                self.dispatch.turn_sequence,
+            ) {
                 return Err(CommandLedgerError::Corrupt);
             }
             self.fence_seen = true;
@@ -171,15 +177,13 @@ impl CommandEvidence {
             }
             AgentLogKind::TurnCompleted { turn_sequence }
             | AgentLogKind::TurnFailed { turn_sequence, .. }
-                if self.kind == crate::sandbox::AgentOperationKind::Interrupt
-                    && *turn_sequence == self.dispatch.turn_sequence
-                    && self.turn == Some(*turn_sequence)
-                    && matches!(
-                        self.delivery,
-                        AgentOperationDelivery::WriteConfirmed
-                            | AgentOperationDelivery::DispatchFenced
-                            | AgentOperationDelivery::RecoveryRequired
-                    ) =>
+                if interrupt_missed_turn(
+                    self.kind == crate::sandbox::AgentOperationKind::Interrupt,
+                    *turn_sequence,
+                    self.dispatch.turn_sequence,
+                    self.turn,
+                    delivery_stage(self.delivery),
+                ) =>
             {
                 self.missed_interrupt = Some(Box::new(entry.clone()));
             }
@@ -192,13 +196,17 @@ impl CommandEvidence {
                 turn_sequence,
                 failure,
             } if self.message && *turn_sequence == self.dispatch.turn_sequence => {
-                if failure.class == super::SOURCE_DEFERRED_FAILURE
-                    && self.delivery == AgentOperationDelivery::PreWriteFailed
-                    && self.prewrite_marker.as_ref().is_some_and(|(seq, at)| {
-                        seq.checked_add(1) == Some(entry.seq) && at == &entry.appended_at
-                    })
-                    && self.deferred_expected.as_ref() == Some(&failure.detail)
-                {
+                let marker = self
+                    .prewrite_marker
+                    .as_ref()
+                    .map(|(seq, at)| (*seq, at == &entry.appended_at));
+                if source_was_deferred(
+                    failure.class == super::SOURCE_DEFERRED_FAILURE,
+                    delivery_stage(self.delivery),
+                    marker,
+                    entry.seq,
+                    self.deferred_expected.as_ref() == Some(&failure.detail),
+                ) {
                     self.deferred = Some((entry.seq, entry.appended_at.clone()));
                 }
                 self.finish(
@@ -236,46 +244,21 @@ impl CommandEvidence {
         next: AgentOperationDelivery,
         at: &str,
     ) -> Result<(), CommandLedgerError> {
-        use AgentOperationDelivery::*;
-        if self.delivery != next
-            && !matches!(
-                (self.delivery, next),
-                (
-                    DispatchFenced,
-                    WriteConfirmed
-                        | ExecutionObserved
-                        | PreWriteFailed
-                        | RecoveryRequired
-                        | RuntimeLost
-                ) | (
-                    RecoveryRequired,
-                    // Explicit, proof-checked operator recovery can establish
-                    // that a legacy ambiguous prompt never reached the writer.
-                    WriteConfirmed | ExecutionObserved | PreWriteFailed | RuntimeLost
-                ) | (WriteConfirmed, ExecutionObserved)
-            )
-        {
+        let stage = delivery_stage(next);
+        if !delivery_may_become(delivery_stage(self.delivery), stage) {
             return Err(CommandLedgerError::Corrupt);
         }
         self.delivery = next;
-        match next {
-            WriteConfirmed | ExecutionObserved if !self.message => {
-                self.finish(AgentResponseStatus::Completed, None)?
-            }
-            RecoveryRequired if self.trigger_first && !self.status.is_terminal() => {
-                self.status = AgentResponseStatus::WaitingAction;
-            }
-            WriteConfirmed | ExecutionObserved
-                if self.trigger_first
-                    && !self.status.is_terminal()
-                    && self.approvals.is_empty() =>
-            {
-                self.status = AgentResponseStatus::InProgress;
-            }
-            PreWriteFailed | RuntimeLost => self.finish(
+        let open_first = self.trigger_first && !self.status.is_terminal();
+        match delivery_effect(stage, self.message, open_first, !self.approvals.is_empty()) {
+            DeliveryEffect::Nothing => {}
+            DeliveryEffect::Completes => self.finish(AgentResponseStatus::Completed, None)?,
+            DeliveryEffect::WaitsForAction => self.status = AgentResponseStatus::WaitingAction,
+            DeliveryEffect::Resumes => self.status = AgentResponseStatus::InProgress,
+            DeliveryEffect::Fails => self.finish(
                 AgentResponseStatus::Failed,
                 Some(CommandFailure {
-                    code: if next == PreWriteFailed {
+                    code: if next == AgentOperationDelivery::PreWriteFailed {
                         CommandFailureCode::RuntimeUnavailable
                     } else {
                         CommandFailureCode::RuntimeLost
@@ -283,7 +266,6 @@ impl CommandEvidence {
                     at: at.into(),
                 }),
             )?,
-            _ => {}
         }
         Ok(())
     }
@@ -300,17 +282,15 @@ impl CommandEvidence {
                 .as_ref()
                 .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeLost)
         };
-        if self.status == AgentResponseStatus::Failed
-            && lost_write(&self.failure)
-            && status == AgentResponseStatus::Cancelled
-        {
-            return Ok(());
-        }
-        let lost_interrupted_write = self.status == AgentResponseStatus::Cancelled
-            && status == AgentResponseStatus::Failed
-            && lost_write(&failure);
-        if self.status.is_terminal() && self.status != status && !lost_interrupted_write {
-            return Err(CommandLedgerError::Corrupt);
+        match outcome_step(
+            evident_outcome(self.status),
+            lost_write(&self.failure),
+            evident_outcome(status),
+            lost_write(&failure),
+        ) {
+            OutcomeStep::Keep => return Ok(()),
+            OutcomeStep::Refuse => return Err(CommandLedgerError::Corrupt),
+            OutcomeStep::Take => {}
         }
         self.status = status;
         if self.failure.is_none() {
@@ -387,10 +367,13 @@ impl CommandEvidence {
         agent: &Agent,
     ) -> Option<&AgentLogEntry> {
         let end = self.missed_interrupt.as_deref()?;
-        (matches!(end.kind, AgentLogKind::TurnCompleted { .. })
-            && self.delivery == AgentOperationDelivery::WriteConfirmed
-            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
-            && self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed))
+        proves_missed_interrupt(
+            matches!(end.kind, AgentLogKind::TurnCompleted { .. }),
+            delivery_stage(self.delivery),
+            agent.conversation.active_turn,
+            self.dispatch.turn_sequence,
+            self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed),
+        )
         .then_some(end)
     }
 
@@ -406,29 +389,32 @@ impl CommandEvidence {
         let end = self.missed_interrupt.as_deref()?;
         let operation = agent.conversation.operation.as_ref()?;
         let lease = command.work.lease.as_ref()?;
-        (operation.blocks_dispatch()
-            && operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
-            && operation.state == self.delivery
-            && operation.sequence == self.dispatch.operation_sequence
-            && operation.dispatch_fenced_at == self.dispatch.fenced_at
-            && operation.runtime_generation == self.dispatch.runtime_generation
-            && operation.turn_sequence == self.dispatch.turn_sequence
-            && self.dispatch.delivery == AgentOperationDelivery::DispatchFenced
-            && command.target_turn == Some(operation.turn_sequence)
-            && command.status == AgentResponseStatus::InProgress
-            && command.work.failure.is_none()
-            && command.work.observation.as_ref().is_none_or(|observation| {
+        let state = EndedInterrupt {
+            same_operation: operation.blocks_dispatch()
+                && operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+                && operation.state == self.delivery
+                && operation.sequence == self.dispatch.operation_sequence
+                && operation.dispatch_fenced_at == self.dispatch.fenced_at
+                && operation.runtime_generation == self.dispatch.runtime_generation
+                && operation.turn_sequence == self.dispatch.turn_sequence
+                && self.dispatch.delivery == AgentOperationDelivery::DispatchFenced,
+            command_open: command.target_turn == Some(operation.turn_sequence)
+                && command.status == AgentResponseStatus::InProgress
+                && command.work.failure.is_none(),
+            same_delivery: command.work.observation.as_ref().is_none_or(|observation| {
                 observation.delivery == AgentOperationDelivery::DispatchFenced
                     || observation.delivery == self.delivery
-            })
-            && lease.claim == self.dispatch.claim
-            && seconds_from_rfc3339(now)? >= seconds_from_rfc3339(&lease.expires_at)?
-            && agent.status == crate::sandbox::AgentStatus::Ready
-            && agent.conversation.active_turn.is_none()
-            && agent.conversation.runtime_generation == Some(operation.runtime_generation)
-            && self.turn == Some(operation.turn_sequence)
-            && self.verified_status(command, agent) == Ok(AgentResponseStatus::InProgress))
-        .then_some(end)
+            }),
+            own_lease: lease.claim == self.dispatch.claim,
+            agent_idle: agent.status == crate::sandbox::AgentStatus::Ready
+                && agent.conversation.active_turn.is_none()
+                && agent.conversation.runtime_generation == Some(operation.runtime_generation),
+            outcome_open: self.turn == Some(operation.turn_sequence)
+                && self.verified_status(command, agent) == Ok(AgentResponseStatus::InProgress),
+        };
+        let now = seconds_from_rfc3339(now)?;
+        let expires = seconds_from_rfc3339(&lease.expires_at)?;
+        expired_interrupt_ended(state, now, expires).then_some(end)
     }
 
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
@@ -458,8 +444,11 @@ impl CommandEvidence {
         if !self.settles(command, agent) {
             return Err(CommandLedgerError::Corrupt);
         }
-        let runtime_lost = !agent.status.is_live()
-            || agent.conversation.runtime_generation != Some(self.dispatch.runtime_generation);
+        let runtime_lost = dispatch_runtime_is_lost(
+            agent.status.is_live(),
+            agent.conversation.runtime_generation,
+            self.dispatch.runtime_generation,
+        );
         if self.closed_approval_scope && !runtime_lost {
             return Err(CommandLedgerError::Corrupt);
         }
@@ -502,12 +491,7 @@ impl CommandEvidence {
             event_cursor: self.cursor,
             delivery: self.delivery,
         });
-        if self.status.is_terminal()
-            || matches!(
-                self.delivery,
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
-        {
+        if releases_command_lease(self.status.is_terminal(), delivery_stage(self.delivery)) {
             next.work.lease = None;
             if lane
                 .lease
@@ -530,5 +514,16 @@ impl CommandEvidence {
         next.validate()?;
         *command = next;
         Ok(true)
+    }
+}
+
+const fn evident_outcome(status: AgentResponseStatus) -> EvidentOutcome {
+    match status {
+        AgentResponseStatus::Completed => EvidentOutcome::Completed,
+        AgentResponseStatus::Failed => EvidentOutcome::Failed,
+        AgentResponseStatus::Cancelled => EvidentOutcome::Cancelled,
+        AgentResponseStatus::Queued
+        | AgentResponseStatus::InProgress
+        | AgentResponseStatus::WaitingAction => EvidentOutcome::Open,
     }
 }

@@ -1,3 +1,4 @@
+use cma_conversation_domain::delivery_evidence::DeliveryStage;
 use cma_conversation_domain::lifecycle_states::{AgentState, SandboxState};
 use cma_conversation_domain::task_progress::{
     agent_task_progress, gap_damages_turn, has_open_task_work, inside_recorded_log,
@@ -5,7 +6,9 @@ use cma_conversation_domain::task_progress::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
+use super::{
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentStatus, SandboxStatus,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,6 +54,18 @@ pub(in crate::sandbox) const fn agent_state(status: AgentStatus) -> AgentState {
         AgentStatus::Deleting => AgentState::Deleting,
         AgentStatus::Failed => AgentState::Failed,
         AgentStatus::Deleted => AgentState::Deleted,
+    }
+}
+
+/// Name the delivery of an operation for the conversation rules, one to one.
+pub(in crate::sandbox) const fn delivery_stage(delivery: AgentOperationDelivery) -> DeliveryStage {
+    match delivery {
+        AgentOperationDelivery::DispatchFenced => DeliveryStage::Fenced,
+        AgentOperationDelivery::WriteConfirmed => DeliveryStage::Written,
+        AgentOperationDelivery::ExecutionObserved => DeliveryStage::Observed,
+        AgentOperationDelivery::PreWriteFailed => DeliveryStage::NotWritten,
+        AgentOperationDelivery::RecoveryRequired => DeliveryStage::Uncertain,
+        AgentOperationDelivery::RuntimeLost => DeliveryStage::RuntimeLost,
     }
 }
 
