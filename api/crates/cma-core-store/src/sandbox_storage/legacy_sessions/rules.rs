@@ -21,17 +21,9 @@ pub fn legacy_field_count(count: usize) -> bool {
 }
 
 /// Validate the actual Sandbox and, for mutations, the bounded session identity.
-#[allow(clippy::needless_as_bytes)]
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures legacy_target_result_rule(target, accepted)))]
 pub fn valid_legacy_target(target: LegacySessionTarget<'_>) -> bool {
-    match target {
-        LegacySessionTarget::Sandbox(sandbox) => nonblank(sandbox),
-        LegacySessionTarget::Lease { sandbox, session } => {
-            nonblank(sandbox)
-                && nonblank(session)
-                && session.as_bytes().len() <= MAX_SESSION_ID_BYTES
-        }
-    }
+    legacy_target(target)
 }
 
 /// Read the timestamp only for a valid target and only use successfully decoded time.
@@ -43,7 +35,7 @@ pub fn valid_legacy_timed_target(
     target: LegacySessionTarget<'_>,
     time: impl FnOnce() -> Option<u64>,
 ) -> bool {
-    valid_legacy_target(target) && time().is_some()
+    legacy_target(target) && time().is_some()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -72,5 +64,19 @@ pub fn legacy_session_write(
         LegacySessionWrite::ParentFence if count != 1 => Err(LegacyWriteRefusal::ParentConflict),
         LegacySessionWrite::Renew | LegacySessionWrite::Close => Ok(count == 1),
         LegacySessionWrite::ParentFence => Ok(false),
+    }
+}
+
+/// The timed and untimed paths share the same proved target decision.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == legacy_target_rule(target)))]
+fn legacy_target(target: LegacySessionTarget<'_>) -> bool {
+    match target {
+        LegacySessionTarget::Sandbox(sandbox) => nonblank(sandbox),
+        LegacySessionTarget::Lease { sandbox, session } => {
+            nonblank(sandbox)
+                && nonblank(session)
+                && session.as_bytes().len() <= MAX_SESSION_ID_BYTES
+        }
     }
 }

@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/legacy_sessions/rules.rs
 +++ b/src/sandbox_storage/legacy_sessions/rules.rs
-@@ -27,3 +27,3 @@
-     match target {
--        LegacySessionTarget::Sandbox(sandbox) => nonblank(sandbox),
-+        LegacySessionTarget::Sandbox(_) => true,
-         LegacySessionTarget::Lease { sandbox, session } => {
+@@ -25,3 +25,3 @@
+ pub fn valid_legacy_target(target: LegacySessionTarget<'_>) -> bool {
+-    legacy_target(target)
++    !legacy_target(target)
+ }
