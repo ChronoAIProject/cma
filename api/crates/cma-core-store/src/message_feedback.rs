@@ -292,13 +292,9 @@ impl CoreStore {
 }
 
 impl From<MessageVote> for StoredVote {
-    // formal: core — Carry the vote into the comparison. | Domain vote type | Name each vote once and let the rule choose the compared value. | message_feedback::rules::stored_vote
+    // formal: core — Carry the vote into the comparison. | Domain vote type | Ask the owning crate for the direction and let the rule choose the compared value. | message_feedback::rules::stored_vote
     fn from(vote: MessageVote) -> Self {
-        let up = match vote {
-            MessageVote::Up => true,
-            MessageVote::Down => false,
-        };
-        rules::stored_vote(up)
+        rules::stored_vote(vote.is_up())
     }
 }
 

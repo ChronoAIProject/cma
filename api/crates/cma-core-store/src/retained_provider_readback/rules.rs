@@ -336,13 +336,3 @@ pub fn loss_rollback_evidence<S, H, D, P>(
         _ => LossRollbackEvidence::Incomplete,
     }
 }
-
-// Rule — A permit to resume is checked as resume, the other one as suspend.
-#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures provider_permit_action_rule(resume, action)))]
-pub fn provider_permit_action(resume: bool) -> PermitAction {
-    if resume {
-        PermitAction::Resume
-    } else {
-        PermitAction::Suspend
-    }
-}

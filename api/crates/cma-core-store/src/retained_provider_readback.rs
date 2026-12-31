@@ -342,13 +342,12 @@ pub fn check_revive_provider_source(
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.
-// formal: core — Carry the permitted transition into the permit check. | Runtime transition type | Name each transition once and let the rule choose the checked action. | retained_provider_readback::rules::provider_permit_action
+// formal: blocked — Carry the permitted transition into the permit check. | cma-sandbox-contract RuntimeTransitionAction | The enum has no verified export, so each variant is matched by name and the test covers both. | retained_provider_readback::each_runtime_transition_keeps_its_permit_action
 pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
-    let resume = match action {
-        RuntimeTransitionAction::Suspend => false,
-        RuntimeTransitionAction::Resume => true,
-    };
-    rules::provider_permit_action(resume)
+    match action {
+        RuntimeTransitionAction::Suspend => PermitAction::Suspend,
+        RuntimeTransitionAction::Resume => PermitAction::Resume,
+    }
 }
 
 /// Check decoded and proposed permits with the same retained identity rule.
