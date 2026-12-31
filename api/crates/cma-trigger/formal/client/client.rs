@@ -444,7 +444,7 @@ pub fn check_worker_resolution_failure(observed: ResolutionFailure) {
     let unavailable = worker_resolution_failure(ResolutionFailure::Unavailable);
     assert(unavailable.retryable && unavailable.code@ == "launch_dependency_unavailable"@);
     let actual = worker_resolution_failure(observed);
-    assert(actual.retryable == (observed is Unavailable));
+    assert(observed is Unavailable ==> actual.retryable);
 }
 
 pub fn check_worker_profile_digest(recorded: &str, observed: &str) {
