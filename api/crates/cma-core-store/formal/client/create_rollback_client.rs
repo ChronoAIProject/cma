@@ -1,8 +1,10 @@
 use cma_core_store::create_rollback::rules::{
-    compact_home_receipt_matches, detached_cleanup_member_matches, detached_home_route,
-    detached_stored_home, ordinary_home_route, prepared_agent_lease_matches, startup_failure_route,
-    startup_identity, startup_lineage_matches, startup_publication, startup_receipt_matches,
-    startup_write_authority, DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+    compact_home_receipt_matches, detached_cleanup_admitted, detached_cleanup_member_matches,
+    detached_home_route, detached_home_step, detached_stored_home, home_cleanup_target,
+    ordinary_home_route, prepared_agent_lease_matches, startup_child_admitted,
+    startup_failure_class, startup_failure_route, startup_identity, startup_lineage_matches,
+    startup_publication, startup_receipt_matches, startup_write_authority, DetachedHomeStep,
+    DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
     StartupFailureRoute, StartupIdentity, StartupPublication,
 };
 use cma_sandbox_domain::{
@@ -216,5 +218,91 @@ verus! {
         let ghost exact = (same <==> member.0@ == retained.0@ && member.1@ == retained.1@)
             && accepts && !wrong_name && !wrong_uid;
         assert(exact); // checks detached_cleanup_member_rule with create_rollback_client::linked_detached_cleanup_member in create_rollback::detached_cleanup_requires_same_member_name_and_uid
+    }
+
+    pub fn linked_startup_child(status: AgentStatus, lease: bool, receipt: Option<&str>, hold: bool) {
+        let original = ("sandbox-a", "subject-a", Some("op-original"));
+        let foreign = ("sandbox-b", "subject-a", Some("op-original"));
+        let allowed = startup_child_admitted(original, original, status, lease, ("agt-a", receipt, hold));
+        let accepts = startup_child_admitted(original, original, AgentStatus::Starting, true, ("agt-a", None, false));
+        let other_parent = startup_child_admitted(foreign, original, AgentStatus::Starting, true, ("agt-a", None, false));
+        let other_lease = startup_child_admitted(original, original, AgentStatus::Starting, false, ("agt-a", None, false));
+        let other_receipt = startup_child_admitted(original, original, AgentStatus::Starting, true, ("agt-a", Some("agt-b"), false));
+        let ghost exact = accepts && !other_parent && !other_lease && !other_receipt
+            && (allowed <==> status is Starting && lease && (match receipt {
+                Some(id) => id@ == "agt-a"@,
+                None => !hold,
+            }));
+        assert(exact); // checks startup_child_rule with create_rollback_client::linked_startup_child in create_rollback::startup_child_needs_lineage_lease_and_receipt_together
+    }
+
+    pub fn linked_startup_failure_class(effect_free: bool, class: &'static str) {
+        let restart = startup_failure_class(StartupFailureRoute::Original, effect_free);
+        let refused = startup_failure_class(StartupFailureRoute::Conflict, effect_free);
+        let cold = startup_failure_class(StartupFailureRoute::RequireNoRuntimeEffects { class }, effect_free);
+        let ghost exact = restart == Ok::<Option<&'static str>, ()>(None) && refused is Err
+            && (if effect_free { cold == Ok::<Option<&'static str>, ()>(Some(class)) } else { cold is Err });
+        assert(exact); // checks startup_failure_class_rule with create_rollback_client::linked_startup_failure_class in create_rollback::startup_failure_class_refuses_a_child_with_runtime_effects
+    }
+
+    pub fn linked_detached_home_step(home: u64, request: u64, receipt: u8) {
+        let absent = detached_home_step(DetachedStoredHome::<u64>::Install, request, receipt,
+            |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
+            |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
+        let pending = detached_home_step(DetachedStoredHome::CheckRequest(home), request, receipt,
+            |held: &u64, wanted: u64| -> (same: bool) ensures same == (*held == wanted), { *held == wanted },
+            |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
+        let bound = detached_home_step(DetachedStoredHome::CheckReceipt(home), request, receipt,
+            |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
+            |held: &u64, wanted: u8| -> (same: bool) ensures same == (*held == wanted as u64), { *held == wanted as u64 });
+        let refused = detached_home_step(DetachedStoredHome::<u64>::Conflict, request, receipt,
+            |_held: &u64, _wanted: u64| -> (same: bool) requires false, { true },
+            |_held: &u64, _wanted: u8| -> (same: bool) requires false, { true });
+        let ghost exact = absent is Install && refused is Conflict
+            && (if home == request { pending == DetachedHomeStep::Bind(home) } else { pending is Conflict })
+            && (if home == receipt as u64 { bound is Keep } else { bound is Conflict });
+        assert(exact); // checks detached_home_step_rule with create_rollback_client::linked_detached_home_step in create_rollback::detached_home_step_binds_or_keeps_only_the_same_record
+    }
+
+    pub fn linked_detached_cleanup(members: &[(&str, &str)], at: usize)
+        requires
+            at < members@.len(),
+            members@[at as int].0@ == "sbx-a"@,
+            members@[at as int].1@ == "uid-a"@,
+    {
+        let retained = ("sbx-a", "uid-a");
+        let listed = detached_cleanup_admitted(Some((7u64, members)), 7u64, retained,
+            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
+        let other_claim = detached_cleanup_admitted(Some((8u64, members)), 7u64, retained,
+            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
+        let missing = detached_cleanup_admitted(None::<(u64, &[(&str, &str)])>, 7u64, retained,
+            |_claim: u64, _origin: u64| -> (same: bool) requires false, { true });
+        let others = [("sbx-b", "uid-a"), ("sbx-a", "uid-b")];
+        let foreign = detached_cleanup_admitted(Some((7u64, &others)), 7u64, retained,
+            |claim: u64, origin: u64| -> (same: bool) ensures same == (claim == origin), { claim == origin });
+        proof {
+            reveal_strlit("sbx-a");
+            reveal_strlit("sbx-b");
+            reveal_strlit("uid-a");
+            reveal_strlit("uid-b");
+            assert("sbx-a"@[4] != "sbx-b"@[4]);
+            assert("uid-a"@[4] != "uid-b"@[4]);
+            assert(others@.len() == 2 && others@[0].0@ == "sbx-b"@ && others@[1].1@ == "uid-b"@);
+        }
+        assert(members@[at as int].0@ == retained.0@ && members@[at as int].1@ == retained.1@);
+        let ghost exact = listed && !other_claim && !missing && !foreign;
+        assert(exact); // checks detached_cleanup_rule with create_rollback_client::linked_detached_cleanup in create_rollback::detached_cleanup_needs_the_claim_and_its_member
+    }
+
+    pub fn linked_home_cleanup_target(cleanup: u64, native: u8) {
+        let nothing = home_cleanup_target(None::<u64>, Some(native),
+            |_cleanup: &u64, _native: &u8| -> (same: bool) requires false, { true });
+        let without_pool = home_cleanup_target(Some(cleanup), None::<u8>,
+            |_cleanup: &u64, _native: &u8| -> (same: bool) requires false, { true });
+        let target = home_cleanup_target(Some(cleanup), Some(native),
+            |cleanup: &u64, native: &u8| -> (same: bool) ensures same == (*cleanup == *native as u64), { *cleanup == *native as u64 });
+        let ghost exact = nothing == Ok::<Option<(u8, u64)>, ()>(None) && without_pool is Err
+            && (if cleanup == native as u64 { target == Ok::<Option<(u8, u64)>, ()>(Some((native, cleanup))) } else { target is Err });
+        assert(exact); // checks home_cleanup_target_rule with create_rollback_client::linked_home_cleanup_target in create_rollback::home_cleanup_is_recorded_only_for_the_same_request
     }
 }

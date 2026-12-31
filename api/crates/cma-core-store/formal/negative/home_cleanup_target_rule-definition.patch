@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -195,5 +195,5 @@
+             (Some(cleanup), Some(native)) => exists|same: bool|
+                 #[trigger] same_request.ensures((&cleanup, &native), same)
+-                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { target is Err }),
++                    && (if same { target == Ok::<Option<(N, C)>, ()>(Some((native, cleanup))) } else { true }),
+             (Some(_), None) => target is Err,
+         }
