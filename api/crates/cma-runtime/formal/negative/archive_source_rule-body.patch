@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -45,3 +45,3 @@
+ pub fn archive_source(regular: bool, links: u64) -> bool {
+-    regular && links == 1
++    regular && links != 1
+ }

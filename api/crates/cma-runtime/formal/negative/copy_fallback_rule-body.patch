@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -88,3 +88,3 @@
+ pub fn copy_fallback(code: Option<i32>, cross_volume: i32) -> bool {
+-    match code { Some(errno) => errno == cross_volume, None => false }
++    match code { Some(errno) => errno != cross_volume, None => false }
+ }

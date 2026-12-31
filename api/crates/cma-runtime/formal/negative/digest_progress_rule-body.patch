@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -82,3 +82,3 @@
+ pub fn digest_progress(remaining: u64, count: usize) -> Option<u64> {
+-    if count == 0 || count as u64 > remaining { None } else { Some(remaining - count as u64) }
++    if count == 1 || count as u64 > remaining { None } else { Some(remaining - count as u64) }
+ }

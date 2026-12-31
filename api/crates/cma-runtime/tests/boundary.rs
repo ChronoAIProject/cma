@@ -1912,6 +1912,8 @@ mod indexed_process;
 mod skill_preparation;
 #[path = "boundary/skill_publication.rs"]
 mod skill_publication;
+#[path = "boundary/skill_limits.rs"]
+mod skill_limits;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

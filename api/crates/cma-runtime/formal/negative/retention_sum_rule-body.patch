@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -39,3 +39,3 @@
+ pub fn retention_sum(prior: u64, length: u64) -> Option<u64> {
+-    if prior > 536870912 || length > 536870912 - prior { None } else { Some(prior + length) }
++    if prior > 536870912 || length >= 536870912 - prior { None } else { Some(prior + length) }
+ }

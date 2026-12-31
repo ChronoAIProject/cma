@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn retention_node_rule(seen: usize, depth: usize, result: Option<usize>) -> bool {
+-    (result is Some <==> seen as int + 1 <= 16384 && depth <= 128) && (result is Some ==> result->Some_0 == seen as int + 1)
++    (result is Some ==> seen as int + 1 <= 16384 && depth <= 128) && (result is Some ==> result->Some_0 == seen as int + 1)
+ }

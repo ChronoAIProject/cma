@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -21,3 +21,3 @@
+ pub fn retention_capacity(total: u64) -> bool {
+-    total <= 512 * 1024 * 1024
++    total < 512 * 1024 * 1024
+ }

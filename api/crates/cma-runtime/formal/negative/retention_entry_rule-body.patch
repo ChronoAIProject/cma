@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -33,3 +33,3 @@
+ pub fn retention_entry(directory: bool, regular: bool, symlink: bool) -> Option<bool> {
+-    if directory { Some(true) } else if regular && !symlink { Some(false) } else { None }
++    if directory { Some(true) } else if regular && symlink { Some(false) } else { None }
+ }

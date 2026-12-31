@@ -11,6 +11,10 @@ use crate::{
 use cma_runtime::skill_custody::{
     held_directory, missing_entry, receipt_file, receipt_read, same_device,
 };
+use cma_runtime::skill_limits::{
+    archive_mode, archive_source, copy_fallback, digest_chunk, digest_progress, linked_content,
+    snapshot_bytes, snapshot_entry, snapshot_kind,
+};
 use cma_runtime::skill_publication::{
     archive_member, comparison_path, file_unchanged, published_receipt, retain_extras, root_marker,
 };
@@ -216,7 +220,7 @@ pub(crate) async fn install_staged_archive(
             Path::new(entry),
         ) {
             Ok(()) => archive,
-            Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
+            Err(error) if copy_fallback(error.raw_os_error(), libc::EXDEV) => {
                 reservation.forget_entry(entry)?;
                 let (private_home, copy_name) = reservation.copy_location(entry);
                 let destination =
@@ -259,6 +263,7 @@ fn create_directory(parent: &File, name: &str) -> Result<File> {
     child_directory(parent, name)
 }
 
+// formal: core — Recurse on directories and copy validated regular files with only the checked permission bits. | skill_limits::archive_source
 fn copy_archive(source: &File, destination: &File) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     for name in fd::names(source)? {
@@ -267,7 +272,7 @@ fn copy_archive(source: &File, destination: &File) -> Result<()> {
         } else {
             let mut input = fd::open_at(source, &name, libc::O_RDONLY, 0)?;
             let metadata = input.metadata().map_err(io)?;
-            if !metadata.is_file() || metadata.nlink() != 1 {
+            if !archive_source(metadata.is_file(), metadata.nlink()) {
                 return Err(conflict(
                     "private skill archive contains an unexpected entry",
                 ));
@@ -280,7 +285,7 @@ fn copy_archive(source: &File, destination: &File) -> Result<()> {
             )?;
             std_io::copy(&mut input, &mut output).map_err(io)?;
             output
-                .set_permissions(std::fs::Permissions::from_mode(metadata.mode() & 0o777))
+                .set_permissions(std::fs::Permissions::from_mode(archive_mode(metadata.mode())))
                 .map_err(io)?;
             output.sync_all().map_err(io)?;
         }
@@ -321,21 +326,22 @@ fn walk(
             }
             continue;
         }
-        *entries += 1;
-        if *entries > 8192 {
-            return Err(conflict("skill tree exceeds comparison bounds"));
-        }
+        *entries = snapshot_entry(*entries)
+            .ok_or_else(|| conflict("skill tree exceeds comparison bounds"))?;
         let metadata =
             fd::stat(directory, &name).map_err(|_| conflict("unreadable skill entry"))?;
-        let kind = metadata.st_mode & libc::S_IFMT;
-        if !matches!(kind, libc::S_IFREG | libc::S_IFDIR) {
-            return Err(conflict("skill contains a symlink or special entry"));
-        }
+        let is_directory = snapshot_kind(
+            metadata.st_mode as u32,
+            libc::S_IFMT as u32,
+            libc::S_IFDIR as u32,
+            libc::S_IFREG as u32,
+        )
+        .ok_or_else(|| conflict("skill contains a symlink or special entry"))?;
         let mut file = fd::open_at(
             directory,
             &name,
             libc::O_RDONLY
-                | if kind == libc::S_IFDIR {
+                | if is_directory {
                     libc::O_DIRECTORY
                 } else {
                     0
@@ -352,31 +358,25 @@ fn walk(
             return Err(conflict("skill entry changed during comparison"));
         }
         let relative = format!("{prefix}{name}");
-        if kind == libc::S_IFDIR {
+        if is_directory {
             tree.insert(relative.clone(), None);
             walk(&file, &(relative + "/"), None, tree, entries, bytes)?;
         } else {
-            if before.nlink() != 1 {
+            if !linked_content(before.nlink()) {
                 return Err(conflict("skill contains a hard linked file"));
             }
-            *bytes = bytes
-                .checked_add(before.len())
+            *bytes = snapshot_bytes(*bytes, before.len())
                 .ok_or_else(|| conflict("skill tree too large"))?;
-            if *bytes > 256 * 1024 * 1024 {
-                return Err(conflict("skill tree too large"));
-            }
             let mut hash = Sha256::new();
             hash.update(before.len().to_be_bytes());
             let mut remaining = before.len();
-            let mut buffer = vec![0u8; 65536];
+            let mut buffer = vec![0u8; digest_chunk(remaining)];
             while remaining > 0 {
                 let count = file
-                    .read(&mut buffer[..remaining.min(65536) as usize])
+                    .read(&mut buffer[..digest_chunk(remaining)])
                     .map_err(io)?;
-                if count == 0 {
-                    return Err(conflict("skill file changed during comparison"));
-                }
-                remaining -= count as u64;
+                remaining = digest_progress(remaining, count)
+                    .ok_or_else(|| conflict("skill file changed during comparison"))?;
                 hash.update(&buffer[..count]);
             }
             tree.insert(relative, Some(format!("{:x}", hash.finalize())));

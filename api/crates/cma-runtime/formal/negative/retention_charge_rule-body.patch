@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -9,3 +9,3 @@
+ pub fn retention_charge(incoming: u64) -> u64 {
+-    if incoming > u64::MAX - 4096 { u64::MAX } else { incoming + 4096 }
++    if incoming > u64::MAX - 4096 { u64::MAX } else { incoming + 4095 }
+ }

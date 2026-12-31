@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn digest_chunk_rule(remaining: u64, result: usize) -> bool {
+-    result <= 65536 && result <= remaining && (result == 65536 || result == remaining)
++    result <= 65536 && result <= remaining
+ }

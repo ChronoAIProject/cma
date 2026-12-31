@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -27,3 +27,3 @@
+ pub fn retention_node(seen: usize, depth: usize) -> Option<usize> {
+-    if seen >= 16384 || depth > 128 { None } else { Some(seen + 1) }
++    if seen >= 16384 || depth >= 128 { None } else { Some(seen + 1) }
+ }

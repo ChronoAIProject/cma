@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn retention_entry_rule(directory: bool, regular: bool, symlink: bool, result: Option<bool>) -> bool {
+-    (result == Some(true) <==> directory) && (result == Some(false) <==> !directory && regular && !symlink) && (result is None <==> !directory && (!regular || symlink))
++    (result == Some(true) <==> directory) || (result == Some(false) <==> !directory && regular && !symlink) && (result is None <==> !directory && (!regular || symlink))
+ }

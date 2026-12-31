@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn copy_fallback_rule(code: Option<i32>, cross_volume: i32, result: bool) -> bool {
+-    result <==> code == Some(cross_volume)
++    result ==> code == Some(cross_volume)
+ }

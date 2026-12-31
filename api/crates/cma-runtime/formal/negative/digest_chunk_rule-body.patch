@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -76,3 +76,3 @@
+ pub fn digest_chunk(remaining: u64) -> usize {
+-    if remaining > 65536 { 65536 } else { remaining as usize }
++    if remaining > 65536 { 65535 } else { remaining as usize }
+ }

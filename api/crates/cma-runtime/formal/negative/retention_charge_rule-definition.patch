@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn retention_charge_rule(incoming: u64, result: u64) -> bool {
+-    result as int == if incoming as int + 4096 <= u64::MAX { incoming as int + 4096 } else { u64::MAX as int }
++    result as int <= if incoming as int + 4096 <= u64::MAX { incoming as int + 4096 } else { u64::MAX as int }
+ }

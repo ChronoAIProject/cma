@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -94,3 +94,3 @@
+ pub fn linked_content(links: u64) -> bool {
+-    links == 1
++    links != 1
+ }

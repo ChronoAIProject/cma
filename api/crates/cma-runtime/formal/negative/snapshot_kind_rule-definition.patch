@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn snapshot_kind_rule(mode: u32, mask: u32, directory: u32, regular: u32, result: Option<bool>) -> bool {
+-    (result == Some(true) <==> mode & mask == directory) && (result == Some(false) <==> mode & mask != directory && mode & mask == regular) && (result is None <==> mode & mask != directory && mode & mask != regular)
++    (result == Some(true) <==> mode & mask == directory) || (result == Some(false) <==> mode & mask != directory && mode & mask == regular) && (result is None <==> mode & mask != directory && mode & mask != regular)
+ }

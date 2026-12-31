@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn snapshot_bytes_rule(consumed: u64, file: u64, result: Option<u64>) -> bool {
+-    (result is Some <==> consumed as int + file <= 268435456) && (result is Some ==> result->Some_0 == consumed as int + file)
++    (result is Some ==> consumed as int + file <= 268435456) && (result is Some ==> result->Some_0 == consumed as int + file)
+ }

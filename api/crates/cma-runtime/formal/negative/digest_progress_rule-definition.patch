@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn digest_progress_rule(remaining: u64, count: usize, result: Option<u64>) -> bool {
+-    (result is Some <==> 0 < count <= remaining) && (result is Some ==> result->Some_0 as int + count == remaining)
++    (result is Some ==> 0 < count <= remaining) && (result is Some ==> result->Some_0 as int + count == remaining)
+ }

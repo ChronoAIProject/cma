@@ -1,10 +1,11 @@
 //! Bounded, non-evicting preservation outside skill discovery on the same home.
 use super::{conflict, io};
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::skill_limits::{
+    retention_capacity, retention_charge, retention_entry, retention_node, retention_slot,
+    retention_sum,
+};
 use std::path::Path;
-
-const MAX_TREES: usize = 32;
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
 
 fn full() -> RuntimeError {
     RuntimeError::rejected(
@@ -26,48 +27,46 @@ pub(super) fn prepare(stage: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Iterate sibling paths, excluding the current stage by Path identity, and apply the verified receipt and tree budgets. | skill_limits::retention_slot
 pub(super) fn reserve(stage: &Path, incoming: u64) -> Result<()> {
     let parent = stage.parent().expect("retention parent");
     let mut count = 0usize;
     // Include the installation receipt in each retained tree's size budget.
-    let mut total = incoming.saturating_add(4096);
+    let mut total = retention_charge(incoming);
     for entry in std::fs::read_dir(parent).map_err(io)? {
         let path = entry.map_err(io)?.path();
         if path == stage {
             continue;
         }
-        count += 1;
-        if count >= MAX_TREES {
+        if !retention_slot(count) {
             return Err(full());
         }
+        count += 1;
         let mut entries = 0;
         measure(&path, &mut total, &mut entries, 0)?;
     }
-    if total > MAX_BYTES {
+    if !retention_capacity(total) {
         return Err(full());
     }
     Ok(())
 }
 
+// formal: core — Charge one observation per visited path, then traverse directories or add regular file sizes without following links. | skill_limits::retention_node
 fn measure(path: &Path, total: &mut u64, entries: &mut usize, depth: usize) -> Result<()> {
-    *entries += 1;
-    if *entries > 16384 || depth > 128 {
-        return Err(full());
-    }
+    *entries = retention_node(*entries, depth).ok_or_else(full)?;
     let metadata = std::fs::symlink_metadata(path).map_err(io)?;
-    if metadata.is_dir() {
-        for entry in std::fs::read_dir(path).map_err(io)? {
-            measure(&entry.map_err(io)?.path(), total, entries, depth + 1)?;
+    match retention_entry(metadata.is_dir(), metadata.is_file(), metadata.is_symlink()) {
+        Some(true) => {
+            for entry in std::fs::read_dir(path).map_err(io)? {
+                measure(&entry.map_err(io)?.path(), total, entries, depth + 1)?;
+            }
         }
-    } else if metadata.is_file() && !metadata.is_symlink() {
-        *total = total.saturating_add(metadata.len());
-        if *total > MAX_BYTES {
-            return Err(full());
+        Some(false) => *total = retention_sum(*total, metadata.len()).ok_or_else(full)?,
+        None => {
+            return Err(conflict(
+                "retained skill tree contains a link or special entry",
+            ));
         }
-    } else {
-        return Err(conflict(
-            "retained skill tree contains a link or special entry",
-        ));
     }
     Ok(())
 }

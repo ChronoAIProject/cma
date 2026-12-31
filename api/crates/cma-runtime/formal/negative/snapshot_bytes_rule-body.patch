@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -70,3 +70,3 @@
+ pub fn snapshot_bytes(consumed: u64, file: u64) -> Option<u64> {
+-    if consumed > 268435456 || file > 268435456 - consumed { None } else { Some(consumed + file) }
++    if consumed > 268435456 || file >= 268435456 - consumed { None } else { Some(consumed + file) }
+ }

@@ -599,6 +599,28 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bound retained trees and check archive comparison, file identity and digest progress."
+items = [
+    "skill_limits",
+    "skill_limits::retention_charge",
+    "skill_limits::retention_slot",
+    "skill_limits::retention_capacity",
+    "skill_limits::retention_node",
+    "skill_limits::retention_entry",
+    "skill_limits::retention_sum",
+    "skill_limits::archive_source",
+    "skill_limits::archive_mode",
+    "skill_limits::snapshot_entry",
+    "skill_limits::snapshot_kind",
+    "skill_limits::snapshot_bytes",
+    "skill_limits::digest_chunk",
+    "skill_limits::digest_progress",
+    "skill_limits::copy_fallback",
+    "skill_limits::linked_content",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -63,3 +63,3 @@
+ pub fn snapshot_kind(mode: u32, mask: u32, directory: u32, regular: u32) -> Option<bool> {
+-    let kind = mode & mask;
++    let kind = mode | mask;
+     if kind == directory { Some(true) } else if kind == regular { Some(false) } else { None }

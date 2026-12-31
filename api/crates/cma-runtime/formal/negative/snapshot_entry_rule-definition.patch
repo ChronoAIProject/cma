@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn snapshot_entry_rule(seen: usize, result: Option<usize>) -> bool {
+-    (result is Some <==> seen as int + 1 <= 8192) && (result is Some ==> result->Some_0 == seen as int + 1)
++    (result is Some ==> seen as int + 1 <= 8192) && (result is Some ==> result->Some_0 == seen as int + 1)
+ }

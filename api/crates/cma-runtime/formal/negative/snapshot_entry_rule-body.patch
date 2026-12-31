@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -57,3 +57,3 @@
+ pub fn snapshot_entry(seen: usize) -> Option<usize> {
+-    if seen < 8192 { Some(seen + 1) } else { None }
++    if seen <= 8192 { Some(seen + 1) } else { None }
+ }

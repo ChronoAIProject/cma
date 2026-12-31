@@ -1,0 +1,7 @@
+--- a/src/skill_limits.rs
++++ b/src/skill_limits.rs
+@@ -51,3 +51,3 @@
+ pub fn archive_mode(mode: u32) -> u32 {
+-    mode & 0o777
++    mode & 0o677
+ }

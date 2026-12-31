@@ -1,0 +1,7 @@
+--- a/src/skill_limits_spec.rs
++++ b/src/skill_limits_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn archive_source_rule(regular: bool, links: u64, result: bool) -> bool {
+-    result <==> !(links != 1 || !regular)
++    result ==> !(links != 1 || !regular)
+ }
