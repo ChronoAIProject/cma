@@ -7,8 +7,8 @@ use layer2_core::{
     ids::AgentId,
     sandbox::{
         store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE},
-        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts, AgentTitleStoreError,
-        AgentTitleTranscript, StoredAgentTitle,
+        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts, AgentTitleEffectState,
+        AgentTitleStoreError, AgentTitleTranscript, StoredAgentTitle,
     },
 };
 use mongodb::{
@@ -28,8 +28,8 @@ pub mod title_evidence;
 
 use rules::{
     title_candidate_needed, title_failure, title_page_lookahead, title_read, title_row,
-    title_source, StoreFailure, TitleCandidate, TitleFailure, TitleLineage, TitleRead, TitleRow,
-    TitleSource,
+    title_source, StoreFailure, TitleAttempt, TitleCandidate, TitleFailure, TitleLineage,
+    TitleRead, TitleRow, TitleSource,
 };
 
 pub trait TitleReadPort: Sync {
@@ -122,8 +122,14 @@ impl CoreStore {
             let title_state = read_title_state(&document, &agent)?;
             let source = title_source(read_format(&document).map_err(map_store_error)?.is_some());
             let candidate = TitleCandidate {
-                effect_unknown: title_state.effect.unknown(),
-                effect_accepted: title_state.effect.accepted().is_some(),
+                attempt: match &title_state.effect {
+                    AgentTitleEffectState::Legacy => TitleAttempt::Legacy,
+                    AgentTitleEffectState::Ready => TitleAttempt::Ready,
+                    AgentTitleEffectState::LegacyUnknown => TitleAttempt::LegacyUnknown,
+                    AgentTitleEffectState::Retained(effect) => {
+                        TitleAttempt::Retained(effect.result.as_ref().map(|title| title.as_str()))
+                    }
+                },
                 retry_due: title_state.retry.eligible(mongodb::bson::DateTime::now()),
                 stored: title_state.stored.as_ref().map(|title| title.source.into()),
             };

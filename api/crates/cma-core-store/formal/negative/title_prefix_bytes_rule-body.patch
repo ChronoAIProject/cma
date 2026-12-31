@@ -1,6 +1,6 @@
 --- a/src/agent_titles/rules.rs
 +++ b/src/agent_titles/rules.rs
-@@ -155,3 +155,3 @@
+@@ -169,3 +169,3 @@
      match read.checked_add(row) {
 -        Some(total) if total <= maximum => Some(total),
 +        Some(total) if total < maximum => Some(total),

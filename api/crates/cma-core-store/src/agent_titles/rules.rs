@@ -16,28 +16,42 @@ pub fn title_page_lookahead(limit: u16, maximum: u16, cursor: Option<&str>) -> O
     Some(limit as i64 + 1)
 }
 
+/// The stored generation attempt of one Agent row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TitleAttempt<'a> {
+    Legacy,
+    Ready,
+    /// An old writer called the generator and kept no evidence.
+    LegacyUnknown,
+    /// The retained attempt and the title that it accepted, if any.
+    Retained(Option<&'a str>),
+}
+
 /// The stored title state of one Agent row.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct TitleCandidate {
-    /// The last generation attempt has no known result.
-    pub effect_unknown: bool,
-    /// A generated title was accepted and is not stored yet.
-    pub effect_accepted: bool,
+pub struct TitleCandidate<'a> {
+    pub attempt: TitleAttempt<'a>,
     pub retry_due: bool,
     /// Who selected the stored title.
     pub stored: Option<Source>,
 }
 
-// Rule — An Agent needs a title while it has none or only the fallback, and an attempt is accepted or due. An unknown attempt blocks a replacement of a stored title.
+// Rule — An Agent needs a title while it has none or only the fallback, and its attempt retained a title or a retry is due. An attempt without a known result blocks a replacement of a stored title.
 #[cfg_attr(verus_keep_ghost, verus_spec(needed => ensures title_candidate_rule(candidate, needed)))]
-pub fn title_candidate_needed(candidate: TitleCandidate) -> bool {
+pub fn title_candidate_needed(candidate: TitleCandidate<'_>) -> bool {
+    let (unresolved, accepted) = match candidate.attempt {
+        TitleAttempt::Legacy | TitleAttempt::Ready => (false, false),
+        TitleAttempt::LegacyUnknown | TitleAttempt::Retained(None) => (true, false),
+        TitleAttempt::Retained(Some(_)) => (false, true),
+    };
     let replaceable = match candidate.stored {
         None => true,
-        Some(Source::Fallback) => !candidate.effect_unknown,
+        Some(Source::Fallback) => !unresolved,
         Some(Source::Generated | Source::User) => false,
     };
-    replaceable && (candidate.effect_accepted || candidate.retry_due)
+    replaceable && (accepted || candidate.retry_due)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -18,38 +18,39 @@ fn a_page_reads_one_extra_row_within_its_limits() {
 
 #[test]
 fn an_unknown_attempt_blocks_only_a_replacement() {
-    let due = TitleCandidate {
-        effect_unknown: false,
-        effect_accepted: false,
-        retry_due: true,
+    let fallback = |attempt, retry_due| TitleCandidate {
+        attempt,
+        retry_due,
         stored: Some(Source::Fallback),
     };
-    assert!(title_candidate_needed(due));
-    assert!(!title_candidate_needed(TitleCandidate {
-        effect_unknown: true,
-        ..due
-    }));
-    assert!(title_candidate_needed(TitleCandidate {
-        effect_unknown: true,
-        stored: None,
-        ..due
-    }));
+    for known in [
+        TitleAttempt::Legacy,
+        TitleAttempt::Ready,
+        TitleAttempt::Retained(Some("title")),
+    ] {
+        assert!(title_candidate_needed(fallback(known, true)));
+    }
+    for unknown in [TitleAttempt::LegacyUnknown, TitleAttempt::Retained(None)] {
+        assert!(!title_candidate_needed(fallback(unknown, true)));
+        let untitled = TitleCandidate {
+            stored: None,
+            ..fallback(unknown, true)
+        };
+        assert!(title_candidate_needed(untitled));
+    }
+    let accepted = fallback(TitleAttempt::Retained(Some("title")), false);
+    assert!(title_candidate_needed(accepted));
+    assert!(!title_candidate_needed(fallback(
+        TitleAttempt::Ready,
+        false
+    )));
     for settled in [Source::Generated, Source::User] {
         assert!(!title_candidate_needed(TitleCandidate {
-            effect_accepted: true,
             stored: Some(settled),
-            ..due
+            retry_due: true,
+            ..accepted
         }));
     }
-    let waiting = TitleCandidate {
-        retry_due: false,
-        ..due
-    };
-    assert!(!title_candidate_needed(waiting));
-    assert!(title_candidate_needed(TitleCandidate {
-        effect_accepted: true,
-        ..waiting
-    }));
 }
 
 #[test]

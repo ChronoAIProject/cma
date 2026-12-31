@@ -307,8 +307,15 @@ check = "exports"
 text = "Select the first complete turn that can supply a title and refuse an invalid prefix."
 items = [
     "title_fold",
+    "title_fold::TitleFirstMessage",
+    "title_fold::TitleFirstMessage::purpose",
+    "title_fold::TitleFirstMessage::turn",
+    "title_fold::TitlePurpose",
+    "title_fold::TitlePurpose::Setup",
+    "title_fold::TitlePurpose::Task",
     "title_fold::first_title_row",
     "title_fold::fold_title_turn",
+    "title_fold::title_start_row",
     "title_transcript",
     "title_transcript::TitleTranscriptEvent",
     "title_transcript::TitleTranscriptEvent::Assistant",

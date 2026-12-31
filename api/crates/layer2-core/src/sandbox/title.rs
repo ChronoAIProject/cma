@@ -4,7 +4,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 use cma_conversation_domain::{
-    title_fold::{first_title_row, fold_title_turn},
+    title_fold::{fold_title_turn, title_start_row, TitleFirstMessage, TitlePurpose},
     title_transcript::TitleTranscriptEvent,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -174,12 +174,15 @@ pub struct AgentTitleTranscript {
 impl AgentTitleTranscript {
     pub fn from_agent_log(agent: &super::Agent, logs: &[super::AgentLogEntry]) -> Option<Self> {
         let first = agent.conversation.first_message.as_ref();
-        if first.is_none_or(|message| message.purpose == Some(super::FirstMessagePurpose::Task)) {
-            return Self::from_complete_log(logs);
-        }
-        let setup_turn = first?.turn_sequence?;
+        let first = first.map(|message| TitleFirstMessage {
+            purpose: message.purpose.map(|purpose| match purpose {
+                super::FirstMessagePurpose::Setup => TitlePurpose::Setup,
+                super::FirstMessagePurpose::Task => TitlePurpose::Task,
+            }),
+            turn: message.turn_sequence,
+        });
         let events = title_events(logs);
-        let start = first_title_row(&events, setup_turn)?;
+        let start = title_start_row(&events, first)?;
         Self::from_events(&events[start..])
     }
 
