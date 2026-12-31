@@ -1,9 +1,11 @@
-mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
+mod agent_transition_client;
 mod connection_scope_client;
 mod first_message_shape_client;
+mod home_recovery_client;
+mod profile_roster_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");

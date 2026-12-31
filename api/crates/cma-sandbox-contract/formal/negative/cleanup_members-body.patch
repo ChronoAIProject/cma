@@ -1,0 +1,7 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    if (claim.is_none() && !members.is_empty()) || members.len() > 16 {
++    if (claim.is_none() && !members.is_empty()) || members.len() > 15 {
+         return false;

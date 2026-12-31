@@ -1,7 +1,8 @@
 use cma_core_store::retained_revive_agents::rules::{
-    paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
-    revive_agent_slot_available, roster_workspace_matches, PausedAgentLineage,
-    ReadyAgentSettlement, SettlementLease, SettlementOperation, SettlementRequest,
+    paused_agent_lineage_matches, ready_agent_settlement, retained_page_complete,
+    revive_agent_query_limit, revive_agent_slot_available, roster_step, roster_workspace_matches,
+    PausedAgentLineage, ReadyAgentSettlement, RosterStep, SettlementLease, SettlementOperation,
+    SettlementRequest,
 };
 use vstd::prelude::*;
 
@@ -80,8 +81,7 @@ verus! {
         let refused = ready_agent_settlement("paused", "ready", Some(&child), Some(&other_kind));
         let omitted = ready_agent_settlement("paused", "ready", Some(&child), None);
         let actual = ready_agent_settlement(current, next, Some(lease), Some(request));
-        assert(
-            (match actual { // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
+        let ghost exact = (match actual {
                 ReadyAgentSettlement::Record { operation_id, fence } =>
                     current@ == "paused"@ && next@ == "ready"@
                         && fence == lease.fence && fence > 0 && operation_id@ == lease.operation.id@,
@@ -93,7 +93,25 @@ verus! {
                 _ => false,
             })
             && refused is Conflict
-            && omitted is Skip
-        );
+            && omitted is Skip;
+        assert(exact); // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
+    }
+
+    pub fn check_retained_page(id: u64, error: u8) {
+        let last = retained_page_complete(None::<Result<u64, u8>>);
+        let longer = retained_page_complete::<u64, u8>(Some(Ok(id)));
+        let malformed = retained_page_complete::<u64, u8>(Some(Err(error)));
+        let ghost exact = last == Ok::<bool, u8>(true) && longer == Ok::<bool, u8>(false) && malformed == Err::<bool, u8>(error);
+        assert(exact); // checks retained_page_rule with retained_revive_agents_client::check_retained_page in retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+    }
+
+    pub fn check_roster_step(rows: usize) {
+        let satisfied = roster_step(false, rows, 32);
+        let waiting = roster_step(true, rows, 32);
+        let short = roster_step(true, 31, 32);
+        let full = roster_step(true, 32, 32);
+        let ghost exact = satisfied is Complete && short is Conflict && full is ReadNext
+            && (if rows < 32 { waiting is Conflict } else { waiting is ReadNext });
+        assert(exact); // checks roster_step_rule with retained_revive_agents_client::check_roster_step in retained_revive_agents::a_short_roster_page_cannot_leave_a_profile_waiting
     }
 }

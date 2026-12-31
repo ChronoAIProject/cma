@@ -176,3 +176,82 @@ pub fn create_terminal_predicate() -> TerminalPredicatePlan {
         ],
     }
 }
+
+/// Rule — A parent that is gone is superseded before any of its fields is read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settled_parent_rule(row, result)))]
+pub fn settled_parent<R>(row: Option<R>) -> Result<R, SettledCreateRead> {
+    match row {
+        Some(row) => Ok(row),
+        None => Err(SettledCreateRead::Superseded),
+    }
+}
+
+/// Rule — A recorded cleanup counts only when it equals the requested one. A missing record is refused without a comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires recorded matches Some(found) ==> same.requires((found,)),
+    ensures recorded_cleanup_rule(recorded, same, result)
+))]
+pub fn recorded_cleanup<R: Copy, E>(
+    recorded: Option<R>,
+    same: impl FnOnce(R) -> Result<bool, E>,
+) -> Result<Option<R>, E> {
+    match recorded {
+        Some(found) => match same(found) {
+            Ok(true) => Ok(Some(found)),
+            Ok(false) => Ok(None),
+            Err(error) => Err(error),
+        },
+        None => Ok(None),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettledConfirmation<E> {
+    Confirmed,
+    WrongCustody,
+    Failed(E),
+}
+
+/// Rule — A settled rollback is confirmed by its lease and custody first, and by its cleanup last.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        lease matches Some(lease) ==> custody.requires((lease,)),
+        cleanup.requires(()),
+    ensures settled_confirmation_rule(lease, custody, cleanup, result)
+))]
+pub fn settled_confirmation<L, E>(
+    lease: Option<L>,
+    custody: impl FnOnce(L) -> Result<bool, E>,
+    cleanup: impl FnOnce() -> Result<(), E>,
+) -> SettledConfirmation<E> {
+    let Some(lease) = lease else {
+        return SettledConfirmation::WrongCustody;
+    };
+    match custody(lease) {
+        Err(error) => SettledConfirmation::Failed(error),
+        Ok(false) => SettledConfirmation::WrongCustody,
+        Ok(true) => match cleanup() {
+            Err(error) => SettledConfirmation::Failed(error),
+            Ok(()) => SettledConfirmation::Confirmed,
+        },
+    }
+}
+
+/// Rule — A rollback counts as replayed only when the row still matches and its confirmation passes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires matched matches Some(row) ==> confirm.requires((row,)),
+    ensures settled_replay_rule(matched, confirm, result)
+))]
+pub fn settled_replay<R, E>(
+    matched: Option<R>,
+    confirm: impl FnOnce(R) -> Result<(), E>,
+) -> Result<bool, E> {
+    match matched {
+        Some(row) => match confirm(row) {
+            Ok(()) => Ok(true),
+            Err(error) => Err(error),
+        },
+        None => Ok(false),
+    }
+}

@@ -598,3 +598,121 @@ fn checkpoint_readback_requires_the_original_post_object_and_refusal() {
         Some(&absent_cleanup),
     );
 }
+
+#[test]
+fn a_checkpoint_reports_a_changed_record_before_a_foreign_claim() {
+    use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
+        checkpoint_write, CheckpointPost, CheckpointWrite,
+    };
+
+    let record = |version| CheckpointPost {
+        post: post("digest-a"),
+        object: Some(("claim-a", version)),
+        refused: false,
+    };
+    let write = |observed: Option<(&'static str, &Option<u8>)>, object, claim| {
+        checkpoint_write(
+            &record("5"),
+            observed.map(|(version, found)| (record(version), found)),
+            &Some(73),
+            |found, prior| found == prior,
+            object,
+            claim,
+        )
+    };
+    let object = Some((7, "claim-a"));
+    assert!(matches!(
+        write(Some(("5", &Some(73))), object, Some("claim-a")),
+        CheckpointWrite::Write(7)
+    ));
+    for (object, claim) in [
+        (object, Some("claim-b")),
+        (object, None),
+        (None, Some("claim-a")),
+    ] {
+        assert!(matches!(
+            write(Some(("5", &Some(73))), object, claim),
+            CheckpointWrite::Invalid
+        ));
+        // Another earlier cleanup, another record or no record is reported first.
+        for changed in [
+            Some(("5", &Some(74))),
+            Some(("5", &None)),
+            Some(("6", &Some(73))),
+            None,
+        ] {
+            assert!(matches!(
+                write(changed, object, claim),
+                CheckpointWrite::Superseded
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_cleanup_is_validated_before_its_post_is_read() {
+    use layer3_adapter::{
+        agent_sandbox::{NativePoolClaim, NativePoolMember},
+        create_allocation::{CreateAllocationRollback, RecordedAllocationPost},
+        AdapterError,
+    };
+
+    let client = Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let store = CoreStore::new(client.database("cold_create_fixture"));
+    let context = context();
+    let (allocation, journal) = store.create_allocation_journal(&context).unwrap();
+    let post = RecordedAllocationPost {
+        post: deserialize_from_document(doc! {
+            "allocation": mongodb::bson::serialize_to_document(&allocation).unwrap(),
+            "scope": "a".repeat(64), "namespace": "fixture", "resource": "claim", "name": "claim-a",
+            "request_digest": "digest-original",
+        })
+        .unwrap(),
+        object: None,
+        claim_cleanup: None,
+        refused: false,
+    };
+    // Another member owns this rollback, so the recorded POST is no longer its own.
+    let rollback = CreateAllocationRollback {
+        allocation,
+        owner_member: "member-b".into(),
+        owner_epoch: 9,
+        write_fence: 8,
+        action_key: context.quiescence_key().as_str().into(),
+        original_runtime: None,
+        native_claim: None,
+    };
+    let cleanup = super::create_terminal_custody::cleanup_fixture();
+    assert!(!journal
+        .checkpoint_claim_cleanup(&rollback, &post, &cleanup)
+        .await
+        .unwrap());
+
+    let mut invalid = cleanup;
+    invalid.members = vec![NativePoolMember::new("member".into(), "uid".into(), None)];
+    assert!(matches!(
+        journal.checkpoint_claim_cleanup(&rollback, &post, &invalid).await,
+        Err(AdapterError::Rejected(message)) if message == "native cleanup authority is invalid"
+    ));
+
+    let member = || NativePoolMember::new("member".into(), "uid".into(), None);
+    let mut repeated = super::create_terminal_custody::cleanup_fixture();
+    repeated.claim = Some(NativePoolClaim {
+        request: repeated.request.clone(),
+        name: "claim-a".into(),
+        uid: "claim-uid".into(),
+        resource_version: "3".into(),
+        sandbox_name: None,
+    });
+    repeated.members = vec![member(), member()];
+    assert!(matches!(
+        journal.checkpoint_claim_cleanup(&rollback, &post, &repeated).await,
+        Err(AdapterError::Rejected(message)) if message == "native cleanup repeats a member name"
+    ));
+    // Another request in the claim is reported before the repeated name.
+    repeated.claim.as_mut().unwrap().request.runtime_generation += 1;
+    assert!(matches!(
+        journal.checkpoint_claim_cleanup(&rollback, &post, &repeated).await,
+        Err(AdapterError::Rejected(message)) if message == "native cleanup authority is invalid"
+    ));
+}

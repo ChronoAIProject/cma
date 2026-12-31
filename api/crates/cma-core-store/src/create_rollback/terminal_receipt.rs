@@ -2,12 +2,14 @@
 
 use super::{
     rules::{
-        detached_cleanup_member_matches, detached_home_route, detached_stored_home,
-        ordinary_home_route, DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+        detached_cleanup_admitted, detached_home_route, detached_home_step, detached_stored_home,
+        home_cleanup_target, ordinary_home_route, DetachedHomeStep, OrdinaryHomeRoute,
+        RollbackHomeCandidate,
     },
     terminal_custody::{
         create_cleanup_read, create_status_projection, create_terminal_custody,
-        create_terminal_predicate, settled_create_read, CreateCleanupRead, CreateStatusError,
+        create_terminal_predicate, recorded_cleanup, settled_confirmation, settled_create_read,
+        settled_parent, settled_replay, CreateCleanupRead, CreateStatusError, SettledConfirmation,
         SettledCreateRead,
     },
     DetachedHomeAuthority, RollbackHome,
@@ -28,7 +30,7 @@ use mongodb::{
 pub const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
 pub use super::terminal_custody::PREPARED_CLAIM_CLEANUP;
 
-// formal: core — Encode the ordered terminal equality terms. | BSON Document | create_rollback::terminal_custody::create_terminal_predicate
+// formal: core — Encode the ordered terminal equality terms. | BSON Document | The rule supplies every term and its order. | create_rollback::terminal_custody::create_terminal_predicate
 pub fn predicate(mut replay: Document) -> Document {
     // The receipt digest does not prove the current rollback status and phase.
     let plan = create_terminal_predicate();
@@ -42,7 +44,7 @@ pub fn predicate(mut replay: Document) -> Document {
     replay
 }
 
-// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | create_rollback::terminal_custody::create_status_projection
+// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | The rule selects the refusal or the decoded status. | create_rollback::terminal_custody::create_status_projection
 pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox status".into());
     let top_level = row.get_str("status").ok();
@@ -63,7 +65,7 @@ pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     bson::deserialize_from_bson(Bson::String(tag.to_owned())).map_err(|_| invalid())
 }
 
-// formal: open — Bind the observed Home and reject incompatible release or cleanup authority. | checks::create_rollback::rollback_home_requires_exact_custody
+// formal: blocked — Bind, release or keep the Home and record the cleanup of the same request. | Layer 2 SandboxHome and Layer 3 cleanup types without a verified export | Decided by create_rollback::rules::detached_home_route, create_rollback::rules::detached_stored_home, create_rollback::rules::detached_home_step, create_rollback::rules::detached_cleanup_admitted, create_rollback::rules::ordinary_home_route, cma_sandbox_contract::home_receipt::home_receipt_decision and create_rollback::rules::home_cleanup_target. | create_rollback::a_pending_home_refuses_a_receipt_of_another_volume
 pub fn bind_rollback_home(
     failed: &mut Sandbox,
     kind: MajorOpKind,
@@ -75,8 +77,14 @@ pub fn bind_rollback_home(
     if let Some((detached, origin)) = detached_home_route(kind, observed_home.is_some(), detached)
         .map_err(|()| SandboxStoreError::Conflict)?
     {
-        match detached_stored_home(rollback_home_candidate(failed)) {
-            DetachedStoredHome::Install => {
+        match detached_home_step(
+            detached_stored_home(rollback_home_candidate(failed)),
+            &detached.home_attachment.request,
+            &detached.home_receipt,
+            |home, request| home.request == *request,
+            |home, receipt| home.receipt.as_ref() == Some(receipt),
+        ) {
+            DetachedHomeStep::Install => {
                 failed.lifecycle.home = Some(Box::new(SandboxHome {
                     request: detached.home_attachment.request.clone(),
                     receipt: Some(detached.home_receipt.clone()),
@@ -84,30 +92,28 @@ pub fn bind_rollback_home(
                     native_pool: None,
                 }));
             }
-            DetachedStoredHome::CheckRequest(home) => {
-                if home.request != detached.home_attachment.request {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                home.bind(detached.home_receipt.clone())
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            }
-            DetachedStoredHome::CheckReceipt(home) => {
-                if home.receipt.as_ref() != Some(&detached.home_receipt) {
-                    return Err(SandboxStoreError::Conflict);
-                }
-            }
-            DetachedStoredHome::Conflict => return Err(SandboxStoreError::Conflict),
+            DetachedHomeStep::Bind(home) => home
+                .bind(detached.home_receipt.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            DetachedHomeStep::Keep => {}
+            DetachedHomeStep::Conflict => return Err(SandboxStoreError::Conflict),
         }
-        let cleanup = claim_cleanup.ok_or(SandboxStoreError::Conflict)?;
-        if cleanup.claim.as_ref() != Some(&origin.claim) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if !cleanup.members.iter().any(|member| {
-            detached_cleanup_member_matches(
-                (&member.name, &member.uid),
-                (&detached.sandbox_name, &origin.sandbox_uid),
-            )
-        }) {
+        let cleanup = claim_cleanup.map(|cleanup| {
+            let members: Vec<_> = cleanup
+                .members
+                .iter()
+                .map(|member| (member.name.as_str(), member.uid.as_str()))
+                .collect();
+            (cleanup.claim.as_ref(), members)
+        });
+        if !detached_cleanup_admitted(
+            cleanup
+                .as_ref()
+                .map(|(claim, members)| (*claim, members.as_slice())),
+            &origin.claim,
+            (&detached.sandbox_name, &origin.sandbox_uid),
+            |claim, origin| claim == Some(origin),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         return Ok(());
@@ -125,14 +131,17 @@ pub fn bind_rollback_home(
         OrdinaryHomeRoute::Keep => {}
         OrdinaryHomeRoute::Conflict => return Err(SandboxStoreError::Conflict),
     }
-    if let Some(cleanup) = claim_cleanup {
-        let native = failed
-            .lifecycle
-            .home
-            .as_deref_mut()
-            .and_then(|home| home.native_pool.as_deref_mut())
-            .filter(|native| cleanup.request == native.request)
-            .ok_or(SandboxStoreError::Conflict)?;
+    let native = failed
+        .lifecycle
+        .home
+        .as_deref_mut()
+        .and_then(|home| home.native_pool.as_deref_mut());
+    if let Some((native, cleanup)) =
+        home_cleanup_target(claim_cleanup, native, |cleanup, native| {
+            cleanup.request == native.request
+        })
+        .map_err(|()| SandboxStoreError::Conflict)?
+    {
         native.cleanup = Some(cleanup.clone());
     }
     Ok(())
@@ -154,7 +163,7 @@ fn rollback_home_candidate(
         })
 }
 
-// formal: open — The exact cleanup selector is verified. Whole BSON document comparison against the typed cleanup encoding still needs verification. | create_rollback::terminal_custody::create_cleanup_read
+// formal: blocked — Compare the whole selected record with the encoded request. | BSON Document equality and Serde | Decided by create_rollback::terminal_custody::create_cleanup_read and create_rollback::terminal_custody::recorded_cleanup. | create_terminal_custody::persisted_cleanup_selects_and_compares_the_original_record
 pub fn validate_cleanup<'a>(
     row: &'a Document,
     kind: MajorOpKind,
@@ -181,14 +190,13 @@ pub fn validate_cleanup<'a>(
                 cleanup,
             ),
         };
-    let recorded = recorded.map_err(|_| SandboxStoreError::Conflict)?;
-    let expected = mongodb::bson::serialize_to_document(cleanup)
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if recorded == &expected {
-        Ok(Some((path, recorded)))
-    } else {
-        Err(SandboxStoreError::Conflict)
-    }
+    let kept = recorded_cleanup(recorded.ok(), |recorded| {
+        bson::serialize_to_document(cleanup)
+            .map(|expected| *recorded == expected)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+    })?;
+    kept.map(|recorded| Some((path, recorded)))
+        .ok_or(SandboxStoreError::Conflict)
 }
 
 /// Use the existing application decoders while their full row schema moves.
@@ -206,7 +214,7 @@ pub enum CreateRollbackState {
     Replayed,
 }
 
-// formal: open — The retained status, exact lease and fence confirmation is verified. The subsequent cleanup comparison still needs verification. | create_rollback::terminal_custody::create_terminal_custody
+// formal: blocked — Read the schema, status and lease, then the custody and the cleanup. | BSON Document and caller decoders | Decided by create_rollback::terminal_custody::settled_confirmation and create_rollback::terminal_custody::create_terminal_custody. | create_terminal_custody::persisted_confirmation_keeps_decode_and_custody_refusals_in_order
 pub fn confirm_terminal_replay(
     row: &Document,
     expected: &ActiveOpLease,
@@ -216,18 +224,25 @@ pub fn confirm_terminal_replay(
     let invalid = || SandboxStoreError::Corrupt("invalid settled Create rollback custody".into());
     (decoder.require_schema)(row).map_err(SandboxStoreError::Corrupt)?;
     let status = status(row)?;
-    let lease = (decoder.read_lease)(row)?.ok_or_else(invalid)?;
-    let fence = sandbox_terminal_receipt_fence(row)?;
-    if !create_terminal_custody(status, &lease, expected, fence) {
-        return Err(invalid());
+    let lease = (decoder.read_lease)(row)?;
+    let confirmation = settled_confirmation(
+        lease,
+        |lease| {
+            let fence = sandbox_terminal_receipt_fence(row)?;
+            Ok(create_terminal_custody(status, &lease, expected, fence))
+        },
+        || validate_cleanup(row, expected.op_kind, cleanup).map(drop),
+    );
+    match confirmation {
+        SettledConfirmation::Confirmed => Ok(()),
+        SettledConfirmation::WrongCustody => Err(invalid()),
+        SettledConfirmation::Failed(error) => Err(error),
     }
-    validate_cleanup(row, expected.op_kind, cleanup)?;
-    Ok(())
 }
 
 /// Classify a terminal parent without starting a transaction or writing a row.
 impl CoreStore {
-    // formal: open — The first read and exact confirmation are verified. Full cleanup comparison still needs verification. | create_rollback::terminal_custody::settled_create_read
+    // formal: blocked — Read the parent, then the same row again under its replay filter. | MongoDB driver and caller decoders | Decided by create_rollback::terminal_custody::settled_parent, create_rollback::terminal_custody::settled_create_read and create_rollback::terminal_custody::settled_replay. | create_terminal_custody::an_unread_parent_settles_nothing
     pub async fn read_settled_create_rollback(
         &self,
         session: &mut ClientSession,
@@ -237,14 +252,14 @@ impl CoreStore {
         cleanup: Option<&NativePoolCleanup>,
         decoder: RollbackRecordDecoder,
     ) -> Result<CreateRollbackState, SandboxStoreError> {
-        let Some(row) = self
+        let row = self
             .sandboxes()
             .find_one(doc! {"_id": sandbox_id.as_str()})
             .read_concern(ReadConcern::majority())
             .session(&mut *session)
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-        else {
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let Ok(row) = settled_parent(row) else {
             return Ok(CreateRollbackState::Superseded);
         };
         let status = status(&row)?;
@@ -275,12 +290,13 @@ impl CoreStore {
             .session(session)
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        match matched {
-            Some(row) => {
-                confirm_terminal_replay(&row, expected, cleanup, decoder)?;
-                Ok(CreateRollbackState::Replayed)
-            }
-            None => Ok(CreateRollbackState::Superseded),
-        }
+        let replayed = settled_replay(matched, |row| {
+            confirm_terminal_replay(&row, expected, cleanup, decoder)
+        })?;
+        Ok(if replayed {
+            CreateRollbackState::Replayed
+        } else {
+            CreateRollbackState::Superseded
+        })
     }
 }

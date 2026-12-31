@@ -288,9 +288,51 @@ async fn retained_agent_scoped_reads_keep_query_order() {
     assert!(scope.pages.is_empty());
 }
 
+fn ready_workspace() -> layer2_core::sandbox::Workspace {
+    use layer2_core::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::sandbox::{
+        WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    };
+    use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
+
+    let now = "2026-12-31T00:00:00Z".to_owned();
+    layer2_core::sandbox::Workspace {
+        id: WorkspaceId("wks_fixture".into()),
+        sandbox_id: SandboxId("sbx_lifecycle".into()),
+        owner: SubjectId::new("owner"),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("wkp_fixture".into()),
+            revision: 2,
+            digest: "b".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "fixture".into(),
+                },
+                name: "fixture".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "fixture".into(),
+        path: "/home/cma/fixture".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(now.clone()),
+        next_worktree_number: 2,
+        created_at: now.clone(),
+        ready_at: Some(now),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    }
+}
+
 #[tokio::test]
 async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
-    use super::checkpoint_receipt::workspace;
     use layer2_core::profiles::AgentProfileRef;
     use layer2_core::{AgentProfileId, SandboxId, SubjectId};
 
@@ -303,7 +345,7 @@ async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
         limit: 32,
         rows,
     };
-    let own = workspace();
+    let own = ready_workspace();
     let mut pinned = own.clone();
     pinned.profile.content.agent_profiles =
         vec![AgentProfileRef::new(AgentProfileId("agp_first".into()), 2)];
@@ -358,4 +400,16 @@ async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
             SandboxStoreError::Conflict
         ))
     ));
+}
+
+#[test]
+fn a_short_roster_page_cannot_leave_a_profile_waiting() {
+    use cma_core_store::retained_revive_agents::rules::{roster_step, RosterStep};
+
+    for rows in [0, 31, 32] {
+        assert_eq!(roster_step(false, rows, 32), RosterStep::Complete);
+    }
+    assert_eq!(roster_step(true, 0, 32), RosterStep::Conflict);
+    assert_eq!(roster_step(true, 31, 32), RosterStep::Conflict);
+    assert_eq!(roster_step(true, 32, 32), RosterStep::ReadNext);
 }

@@ -19,9 +19,9 @@ mod settlement;
 pub use retained_page::{retained_agents, try_retained_agents};
 pub use roster::verify_pause_profile_roster;
 use rules::{
-    paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
-    revive_agent_slot_available, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
-    SettlementRequest,
+    paused_agent_lineage_matches, ready_agent_settlement, retained_page_complete,
+    revive_agent_query_limit, revive_agent_slot_available, PausedAgentLineage,
+    ReadyAgentSettlement, SettlementLease, SettlementRequest,
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
@@ -89,14 +89,11 @@ pub fn retained_agent_overflow_query(
 }
 
 /// A present overflow row is usable as evidence only if its ID is a BSON string.
-// formal: blocked — Qualify an overflow observation using the original BSON string accessor. | BSON values | The BSON accessor alone refuses an ID. A page without another row is complete. | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+// formal: core — Accept the page only without a further row, and refuse a further row without a valid ID. | retained_revive_agents::rules::retained_page_complete
 pub fn retained_agent_page_complete(
     overflow: Option<&Document>,
 ) -> Result<bool, SandboxStoreError> {
-    if let Some(row) = overflow {
-        retained_agent_id(row)?;
-    }
-    Ok(overflow.is_none())
+    retained_page_complete(overflow.map(retained_agent_id))
 }
 
 // formal: blocked — Read the original BSON Agent ID and preserve the accessor error. | BSON values | The BSON accessor alone refuses an ID. | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow

@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -92,5 +92,5 @@
+     sandbox_uid: &str,
+ ) -> bool {
+-    !name.is_empty() && !uid.is_empty() && !resource_version.is_empty() && !sandbox_uid.is_empty()
++    !name.is_empty() && !uid.is_empty() && !resource_version.is_empty()
+ }
+ 

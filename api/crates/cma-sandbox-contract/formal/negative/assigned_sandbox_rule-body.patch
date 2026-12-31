@@ -1,0 +1,13 @@
+--- a/src/home_receipt.rs
++++ b/src/home_receipt.rs
+@@ -88,9 +88,5 @@
+ pub fn assigned_sandbox_name(name: Option<&str>) -> Option<&str> {
+     let name = name?;
+-    if dns_label(name) {
+-        Some(name)
+-    } else {
+-        None
+-    }
++    Some(name)
+ }
+ 

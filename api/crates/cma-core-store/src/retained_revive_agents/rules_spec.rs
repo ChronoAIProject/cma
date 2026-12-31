@@ -56,4 +56,17 @@ verus! {
                     && fence == lease->0.fence,
         }
     }
+
+    pub open spec fn retained_page_rule<I, E>(further: Option<Result<I, E>>, complete: Result<bool, E>) -> bool {
+        match further {
+            None => complete == Ok::<bool, E>(true),
+            Some(Ok(_)) => complete == Ok::<bool, E>(false),
+            Some(Err(error)) => complete == Err::<bool, E>(error),
+        }
+    }
+
+    pub open spec fn roster_step_rule(pending: bool, rows: usize, page_size: u32, step: RosterStep) -> bool {
+        &&& (step is Complete) == !pending
+        &&& (step is Conflict) == (pending && (rows as int) < page_size as int)
+    }
 }

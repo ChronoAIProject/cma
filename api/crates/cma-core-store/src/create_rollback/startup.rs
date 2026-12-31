@@ -2,8 +2,8 @@
 
 use super::{
     rules::{
-        prepared_agent_lease_matches, startup_failure_route, startup_identity,
-        startup_lineage_matches, startup_receipt_matches, StartupFailureRoute, StartupIdentity,
+        prepared_agent_lease_matches, startup_child_admitted, startup_failure_class,
+        startup_failure_route, startup_identity, StartupIdentity,
     },
     CreateStartup,
 };
@@ -36,7 +36,7 @@ pub fn matches_prepared_agent(agent: &layer2_core::sandbox::Agent, lease: &Activ
 }
 
 impl CreateStartup {
-    // formal: open — Qualify the exact starting Agent and build its failure without changing the original child settlement order. | create_rollback::failed_child_retains_startup_lineage
+    // formal: blocked — Fail the first message, the open work and the Agent of the admitted child, in this order. | Layer 2 Agent aggregate without a verified export | Decided by create_rollback::rules::startup_child_admitted, create_rollback::rules::startup_failure_route, create_rollback::rules::startup_failure_class, cma_sandbox_domain::agent_transition::no_agent_runtime_effects, cma_sandbox_domain::first_message_shape::first_message_startup_step, cma_sandbox_domain::agent_transition::admit_agent_failure, cma_sandbox_domain::agent_transition::next_agent_revision and conversation_terminal_text::rules::next_sequence. | create_rollback::one_cleanup_debt_or_an_attempted_message_keeps_the_startup_child
     pub fn failed_child(
         &self,
         parent: &Sandbox,
@@ -52,7 +52,7 @@ impl CreateStartup {
             AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
             _ => None,
         };
-        if !startup_lineage_matches(
+        if !startup_child_admitted(
             (parent.id.as_str(), parent.owner.as_str(), parent_origin),
             (
                 agent.sandbox_id.as_str(),
@@ -60,15 +60,15 @@ impl CreateStartup {
                 agent_origin,
             ),
             agent.status,
-        ) || !matches_prepared_agent(agent, &self.lease)
-            || !startup_receipt_matches(
+            matches_prepared_agent(agent, &self.lease),
+            (
                 agent.id.as_str(),
                 self.receipt
                     .as_ref()
                     .map(|receipt| receipt.envelope.agent_id.as_str()),
                 self.hold.is_some(),
-            )
-        {
+            ),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let corrupt = |error: layer2_core::sandbox::SandboxModelError| {
@@ -76,18 +76,14 @@ impl CreateStartup {
         };
         let mut failed = agent.clone();
         let mut reason = failure.clone();
-        match startup_failure_route(
+        let route = startup_failure_route(
             parent.operation_lease().map(|lease| lease.op_kind),
             &self.lease.owner_member,
-        ) {
-            StartupFailureRoute::Original => {}
-            StartupFailureRoute::RequireNoRuntimeEffects { class } => {
-                if !agent.has_no_runtime_effects() {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                reason.class = class.into();
-            }
-            StartupFailureRoute::Conflict => return Err(SandboxStoreError::Conflict),
+        );
+        if let Some(class) = startup_failure_class(route, agent.has_no_runtime_effects())
+            .map_err(|()| SandboxStoreError::Conflict)?
+        {
+            reason.class = class.into();
         }
         if let Some(first) = &mut failed.conversation.first_message {
             first.fail_startup(at.into()).map_err(corrupt)?;

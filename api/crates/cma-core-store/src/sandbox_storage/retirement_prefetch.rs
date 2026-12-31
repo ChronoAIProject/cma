@@ -23,7 +23,7 @@ use rules::{
 /// snapshot is needed to verify the original admission fingerprint.
 /// Preserves `warm_pool_v2_detached_authority`, `op_create_allocation_dispatch`,
 /// and all pause/revive/image-update receipt sidecars read by retirement proofs.
-// formal: no decision — Encode the fixed list of removed fields.
+// formal: blocked — Encode the original fixed list of removed fields. | BSON document builder | The builder takes no decision. | retirement_prefetch::prefetch_stages_keep_their_original_terms
 pub fn sandbox_projection_stage() -> Document {
     doc! { "$set": {
         "warm_pool_v2_claim_guard": "$$REMOVE",

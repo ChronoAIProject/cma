@@ -1,0 +1,13 @@
+--- a/src/native_authority.rs
++++ b/src/native_authority.rs
+@@ -79,5 +79,9 @@
+         || !valid_cleanup_members(recorded.as_ref(), members)
+     {
+-        return Err(CleanupRefusal::InvalidAuthority);
++        return Err(if !unique_member_names(members) {
++            CleanupRefusal::RepeatedName
++        } else {
++            CleanupRefusal::InvalidAuthority
++        });
+     }
+     if !unique_member_names(members) {

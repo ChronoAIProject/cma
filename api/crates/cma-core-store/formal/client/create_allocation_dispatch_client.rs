@@ -8,7 +8,7 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     provider_post_replay, provider_send_update, send_acknowledgement, send_phase_is_open,
     ProviderPostReplay, ProviderSendObservation,
     claim_cleanup_update, cleanup_claim_uid_matches, fenced_post_custody_matches, fenced_post_phase_is_open, fenced_post_runtime, FencedPostCustody,
-    retained_checkpoint_cleanup, CheckpointPost,
+    retained_checkpoint_cleanup, checkpoint_write, CheckpointPost, CheckpointWrite,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -471,4 +471,47 @@ verus! {
         assert(exact); // checks claim_cleanup_update_rule with create_allocation_dispatch_client::linked_claim_cleanup_update in create_allocation_dispatch::claim_cleanup_keeps_original_post_and_receipt
     }
 
+    pub fn linked_checkpoint_write(object: u64, uid: &str, claim_uid: Option<&str>, found: Option<u8>, prior: Option<u8>) {
+        proof { reveal_strlit("claim-a"); reveal_strlit("claim-b"); assert("claim-a"@[6] != "claim-b"@[6]); }
+        let expected = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some(("claim-a", "5")),
+            refused: false,
+        };
+        let same_record = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some(("claim-a", "5")),
+            refused: false,
+        };
+        let other_record = CheckpointPost {
+            post: ProviderPostIdentity {
+                allocation: AllocationIdentity { sandbox_id: "sandbox", allocation_id: "allocation",
+                    operation_id: "operation", originating_fence: 7, runtime_generation: 12 },
+                scope: "scope", namespace: "namespace", is_claim: true, name: "claim", request_digest: "digest",
+            },
+            object: Some(("claim-b", "5")),
+            refused: false,
+        };
+        let write = checkpoint_write(&expected, Some((same_record, &found)), &prior,
+            |found: &Option<u8>, prior: &Option<u8>| -> (same: bool) ensures same == (*found == *prior), { *found == *prior },
+            Some((object, uid)), claim_uid);
+        let changed = checkpoint_write(&expected, Some((other_record, &prior)), &prior,
+            |found: &Option<u8>, prior: &Option<u8>| -> (same: bool) ensures same == (*found == *prior), { *found == *prior },
+            Some((object, uid)), claim_uid);
+        let gone = checkpoint_write(&expected, None::<(CheckpointPost<'_>, &Option<u8>)>, &prior,
+            |_found: &Option<u8>, _prior: &Option<u8>| -> (same: bool) requires false, { true },
+            Some((object, uid)), claim_uid);
+        let ghost names_object = claim_uid matches Some(claimed) && claimed@ == uid@;
+        let ghost exact = changed is Superseded && gone is Superseded
+            && (if found != prior { write is Superseded } else if names_object { write == CheckpointWrite::Write(object) } else { write is Invalid });
+        assert(exact); // checks checkpoint_write_rule with create_allocation_dispatch_client::linked_checkpoint_write in create_allocation_dispatch::a_checkpoint_reports_a_changed_record_before_a_foreign_claim
+    }
 }
