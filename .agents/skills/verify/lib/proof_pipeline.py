@@ -16,6 +16,7 @@ from evidence_json import evidence_file
 from generate import compare, generate, render, replace_many, source_marker
 from inventory import Inventory
 import cargo_inputs
+import delegation_receipts
 import proof_engine as engine
 from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
 from refusals import Refusal, diagnostic, require
@@ -155,6 +156,7 @@ class Session:
         self.current_registry = {}
         self.old_registry = {}
         self.library_boundaries = {}
+        self.reviewed_delegations = []
         self.ready = False
         self.prior_tables = {}
 
@@ -340,6 +342,12 @@ class Session:
                 self.errors.append(error)
         if not first:
             return
+        if self.mode == "crate-comparison" and not self.writing and self.report.entries:
+            try:
+                self.report.entries, self.reviewed_delegations = delegation_receipts.apply(
+                    self.checkout, self.selection, self.report.entries)
+            except (Refusal, OSError, ValueError, subprocess.SubprocessError) as error:
+                self.errors.append(error)
         removed = self.old_members.keys() - self.packages.keys()
         if self.scoped_names is not None:
             removed &= self.scoped_names
@@ -389,17 +397,19 @@ class Session:
             # Keep the combined detail for single-package checks and the compatibility entry point.
             detail = "\n".join(f"[{item['code']}] {item['detail']}" for item in [first, *additional])
             raise Refusal(first["code"], detail, **fields)
+        reviewed = ({"reviewed_delegations": self.reviewed_delegations}
+                    if self.reviewed_delegations else {})
         if phase == "inventory":
             if (diagnostic_only or not self.writing) and self.mode != "diagnostic":
                 for name, item in self.prepared.items():
                     compare(item.directory, item.rows, static=True, package_name=name, root=self.checkout.root)
             return {"crates": self.measures,
                     "integration_suites": sorted(set(self.selection.crates) & self.selection.integration_suites.keys()),
-                    "review": self.reviews}
+                    "review": self.reviews, **reviewed}
         if phase == "proofs":
-            return self.proofs(quick=quick, logic=logic)
+            return {**self.proofs(quick=quick, logic=logic), **reviewed}
         if phase == "boundary-tests":
-            return self.boundary_tests()
+            return {**self.boundary_tests(), **reviewed}
         if phase == "mutation":
             return self.mutation()
         if not diagnostic_only:
