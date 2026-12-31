@@ -166,6 +166,7 @@ impl LaunchWorker {
         self.record_sandbox(launch, id, true, now).await
     }
 
+    // formal: core — Pass the original assigned Sandbox to the provider and require its exact receipt before settlement. | rules::worker_sandbox_recovery_matches
     pub(super) async fn revive_waiting_sandbox(
         &self,
         launch: Launch,
@@ -190,6 +191,7 @@ impl LaunchWorker {
         self.after_wait_sandbox_effect(outcome, id, now).await
     }
 
+    // formal: core — Resume the selected Sandbox operation for the exact retained assignment. | rules::worker_assigned_resource
     async fn apply_wait_sandbox_effect(
         &self,
         launch: Launch,

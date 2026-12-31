@@ -835,6 +835,58 @@ async fn sandbox_paused_after_resolution_settles_revive_before_polling_again() {
 }
 
 #[tokio::test]
+async fn waiting_sandbox_revival_refuses_a_foreign_receipt_before_settlement() {
+    let sandbox_id = SandboxId("sbx_waiting_owner".into());
+    let mut harness = Harness::new(
+        LaunchAuthorityClass::Visitor,
+        reused_resolution(sandbox_id.clone(), None, None),
+        Vec::new(),
+        false,
+    );
+    let calls = harness.record_worker_calls();
+    harness.driver.put_sandbox(sandbox_resource(
+        &harness.inputs.profiles,
+        harness.launch().owner,
+        sandbox_id.clone(),
+        SandboxStatus::Active,
+        SandboxOrigin::Manual,
+    ));
+    harness.run(1).await;
+    assert_eq!(harness.launch().state, LaunchState::SandboxPending);
+    harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
+        sandbox.status = SandboxStatus::Paused;
+        sandbox.runtime = None;
+    });
+    let kind = LaunchEffectKind::ReviveSandbox;
+    harness
+        .driver
+        .set_invalid_result(kind, "sbx_foreign_receipt");
+    calls.lock().unwrap().clear();
+
+    harness.run(2).await;
+
+    let refused = harness.launch();
+    assert_eq!(refused.state, LaunchState::FailedTerminal);
+    assert_eq!(refused.failure.unwrap().code, "sandbox_effect_mismatch");
+    assert_eq!(
+        refused.resolution.sandbox,
+        ResolvedResource::Reused(sandbox_id.clone())
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            WorkerCall::ReadSandbox(sandbox_id),
+            WorkerCall::Commit(kind, LaunchEffectState::Prepared),
+            WorkerCall::Commit(kind, LaunchEffectState::Executing),
+            WorkerCall::Apply(kind),
+            WorkerCall::Commit(kind, LaunchEffectState::Applied),
+            WorkerCall::Commit(kind, LaunchEffectState::Applied),
+            WorkerCall::RecordFailure("sandbox_effect_mismatch".into()),
+        ],
+    );
+}
+
+#[tokio::test]
 async fn failed_reused_sandbox_and_workspace_are_replaced() {
     let old_sandbox = SandboxId("sbx_failed_reused".into());
     let sandbox_harness = Harness::new(
