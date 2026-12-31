@@ -78,8 +78,6 @@ pub struct SandboxUnpublishedRecoveryProof {
     pub conversations: Vec<SandboxRecoveryConversationProof>,
 }
 
-const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxUnpublishedRecoveryState {
@@ -111,23 +109,25 @@ pub struct SandboxUnpublishedRecoveryQuiescence {
 }
 
 impl SandboxUnpublishedRecoveryProof {
-    // formal: open — Prove nonempty object and bounded serialized plan before SHA-256.
+    // formal: core — Check the original object count and complete serialized bytes before hashing. | sandbox_operation::provider_plan_object, sandbox_operation::provider_plan_bytes
     pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {
-        if plan.as_object().is_none_or(|object| object.is_empty()) {
+        if !crate::sandbox_operation::provider_plan_object(plan.as_object().map(|object| object.len())) {
             return Err(invalid());
         }
         let bytes = serde_json::to_vec(plan).map_err(|_| invalid())?;
-        if bytes.len() > MAX_PROVIDER_PLAN_BYTES {
+        if !crate::sandbox_operation::provider_plan_bytes(&bytes) {
             return Err(invalid());
         }
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
-    // formal: open — Prove exact computed digest equality and required native quiescence.
+    // formal: core — Require native quiescence before hashing and compare the computed digest with the retained value. | sandbox_operation::provider_plan_inputs, sandbox_operation::provider_plan_matches
     pub fn validate_provider_plan(&self) -> Result<(), SandboxModelError> {
-        if !self.requires_native_quiescence
-            || Self::provider_plan_digest(&self.provider_plan)? != self.provider_plan_sha256
-        {
+        let (plan, expected) = crate::sandbox_operation::provider_plan_inputs(
+            self.requires_native_quiescence, &self.provider_plan, &self.provider_plan_sha256,
+        ).ok_or_else(invalid)?;
+        let computed = Self::provider_plan_digest(plan)?;
+        if !crate::sandbox_operation::provider_plan_matches(&computed, expected) {
             return Err(invalid());
         }
         Ok(())

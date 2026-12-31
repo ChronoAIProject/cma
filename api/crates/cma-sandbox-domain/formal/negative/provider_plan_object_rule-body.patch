@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1008,2 +1008,2 @@
+ pub fn provider_plan_object(entries: Option<usize>) -> bool {
+-    matches!(entries, Some(count) if count != 0)
++    matches!(entries, Some(count) if count == 0)
