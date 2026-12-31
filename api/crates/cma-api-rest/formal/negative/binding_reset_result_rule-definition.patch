@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -142,2 +142,2 @@
+-    &&& (observed is Ok && observed->Ok_0.is_some() ==> result == Ok((200,observed->Ok_0)))
++    &&& (observed is Ok && observed->Ok_0.is_some() ==> result is Ok)
+     &&& (observed is Ok && observed->Ok_0.is_none() ==> result == Ok((204,None)))

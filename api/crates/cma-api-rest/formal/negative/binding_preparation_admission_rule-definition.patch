@@ -1,0 +1,8 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -152,3 +152,3 @@
+     &&& (result == PreparationAdmission::Allowed <==> gateway && provider && enabled)
+-    &&& (result == PreparationAdmission::Forbidden <==> !gateway || !provider)
+-    &&& (result == PreparationAdmission::Disabled <==> gateway && provider && !enabled)
++    &&& (result == PreparationAdmission::Forbidden ==> !gateway || !provider)
++    &&& (gateway && provider && !enabled ==> result == PreparationAdmission::Disabled)

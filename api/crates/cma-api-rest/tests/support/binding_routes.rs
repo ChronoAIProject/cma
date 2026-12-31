@@ -210,14 +210,17 @@ use axum::{
     Router,
 };
 use cma_api_rest::{
-    rest::binding_router_with_native_tools_aliases_and_preparation, AuthenticatedSubject,
+    rest::{
+        binding_conversation_reset_router, binding_router_with_native_tools_aliases_and_preparation,
+    },
+    AuthenticatedSubject,
 };
 use layer2_core::{
     profiles::{store::InMemoryProfileStore, AgentProvider, ProfileCapacityBounds},
     sandbox::{
         binding::{
-            BindingCredentialCustody, BindingPolicy, BindingResources, BindingService,
-            BindingStore, ProvidedCredential,
+            BindingCredentialCustody, BindingPolicy, BindingPreparationIntent, BindingResources,
+            BindingService, BindingStore, ProvidedCredential,
         },
         store::InMemorySandboxStore,
         AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeRegistry, AgentRuntimeTarget,
@@ -263,6 +266,12 @@ impl BindingCredentialCustody for NoCredentialWrites {
 }
 
 fn binding_router() -> (Router, Arc<InMemorySandboxStore>) {
+    binding_router_with_preparation(false)
+}
+
+fn binding_router_with_preparation(
+    preparation_enabled: bool,
+) -> (Router, Arc<InMemorySandboxStore>) {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(InMemoryProfileStore::default());
     let resources = BindingResources {
@@ -296,14 +305,16 @@ fn binding_router() -> (Router, Arc<InMemorySandboxStore>) {
             sandbox: Arc::new(SandboxPolicy::default()),
         },
     );
+    let reset = binding_conversation_reset_router(service.clone(), true);
     let router = binding_router_with_native_tools_aliases_and_preparation(
         service,
         "https://gateway.example/mcp",
         &["https://alias.example/mcp".into()],
-        false,
+        preparation_enabled,
         false,
     )
-    .unwrap();
+    .unwrap()
+    .merge(reset);
     (router, store)
 }
 
@@ -394,5 +405,184 @@ async fn public_binding_routes_reject_alias_and_generation_before_effects() {
     let (status, refused) = binding_http(&router, canonical).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(refused["code"], "binding_not_found");
+    assert!(store.binding("binding-one").await.unwrap().is_none());
+}
+
+#[test]
+fn binding_reset_and_preparation_gates_preserve_exact_refusals() {
+    assert_eq!(binding_operation_header(1, Some("key")), Ok("key"));
+    assert_eq!(binding_operation_header(0, None), Err(()));
+    assert_eq!(binding_operation_header(2, Some("key")), Err(()));
+    assert_eq!(binding_operation_header(1, None), Ok(""));
+    assert_eq!(
+        binding_owner(true, "same"),
+        BindingOwner::Organization("same")
+    );
+    assert_eq!(binding_owner(false, "same"), BindingOwner::Person("same"));
+    assert_eq!(binding_reset_mode(true), BindingResetMode::Receipt);
+    assert_eq!(binding_reset_mode(false), BindingResetMode::Reset);
+    assert_eq!(
+        binding_reset_result(Ok::<_, u8>(Some("receipt"))),
+        Ok((200, Some("receipt")))
+    );
+    assert_eq!(
+        binding_reset_result(Ok::<Option<&str>, u8>(None)),
+        Ok((204, None))
+    );
+    assert_eq!(binding_reset_result(Err::<Option<&str>, _>(9)), Err(9));
+    assert!(binding_preparation_version(1));
+    assert!(!binding_preparation_version(0));
+    assert!(!binding_preparation_version(2));
+    assert_eq!(
+        binding_preparation_admission(false, true, false),
+        PreparationAdmission::Forbidden
+    );
+    assert_eq!(
+        binding_preparation_admission(true, false, true),
+        PreparationAdmission::Forbidden
+    );
+    assert_eq!(
+        binding_preparation_admission(true, true, false),
+        PreparationAdmission::Disabled
+    );
+    assert_eq!(
+        binding_preparation_admission(true, true, true),
+        PreparationAdmission::Allowed
+    );
+    assert!(binding_preparation_key(
+        1,
+        1,
+        Some("expected"),
+        Some("expected")
+    ));
+    assert!(!binding_preparation_key(
+        1,
+        2,
+        Some("expected"),
+        Some("expected")
+    ));
+    assert!(!binding_preparation_key(
+        1,
+        1,
+        Some("expected"),
+        Some("other")
+    ));
+    assert!(!binding_preparation_key(
+        2,
+        1,
+        Some("expected"),
+        Some("expected")
+    ));
+    assert!(binding_preparation_key(1, 1, None, None));
+    assert!(!binding_preparation_key(1, 1, Some("expected"), None));
+    assert_eq!(binding_inspection_advice(None::<&str>), (true, None));
+    assert_eq!(
+        binding_inspection_advice(Some("active turn")),
+        (false, Some("active turn"))
+    );
+    assert_eq!(
+        binding_preparation_fingerprint("receipt", Ok::<_, u8>("digest")),
+        Ok(("receipt", "digest"))
+    );
+    assert_eq!(
+        binding_preparation_fingerprint("receipt", Err::<&str, u8>(7)),
+        Err(())
+    );
+}
+
+#[tokio::test]
+async fn public_binding_reset_and_preparation_require_exact_operation_header() {
+    let (disabled, _) = binding_router_with_preparation(false);
+    let base = "/api/v1/cmaeg/bindings/binding-one";
+    let inspection = format!("{base}/preparation-inspections");
+    let body = json!({"schema_version":2,"admission_id":"ordinary-event","target_id":"consumer-one",
+        "request_hash":"a".repeat(64),"owner":"owner","admitted_at":1,"expires_at":600,"agent_key":""});
+    let (status, refusal) = binding_http(
+        &disabled,
+        binding_request(Method::POST, &inspection, Some(body)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal["detail"],
+        "invalid binding request: unsupported preparation version"
+    );
+
+    let intent = BindingPreparationIntent {
+        version: 1,
+        admission_id: "ordinary-event".into(),
+        target_id: "consumer-one".into(),
+        request_hash: "a".repeat(64),
+        binding_id: "binding-one".into(),
+        owner: SubjectId::new("owner"),
+        manager: SubjectId::new("manager"),
+        generation: 1,
+        binding_revision: 1,
+        binding_digest: "b".repeat(64),
+        sandbox_digest: "c".repeat(64),
+        workspace_digest: "d".repeat(64),
+        admitted_at: 1,
+        expires_at: 600,
+    };
+    let body = json!({"schema_version":1,"intent":intent,"agent_key":"fixture-key"});
+    let prepare = format!("{base}/preparations");
+    let mut forbidden = binding_request(Method::POST, &prepare, Some(body.clone()));
+    forbidden.extensions_mut().insert(Authorization::none());
+    let (status, refusal) = binding_http(&disabled, forbidden).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(refusal["code"], "forbidden");
+    let (status, refusal) = binding_http(
+        &disabled,
+        binding_request(Method::POST, &prepare, Some(body.clone())),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refusal["code"], "binding_unavailable");
+
+    let (enabled, store) = binding_router_with_preparation(true);
+    let mut wrong = binding_request(Method::POST, &prepare, Some(body.clone()));
+    wrong
+        .headers_mut()
+        .insert("idempotency-key", "wrong".parse().unwrap());
+    let (status, refusal) = binding_http(&enabled, wrong).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal["detail"],
+        "invalid binding request: preparation requires its exact operation key"
+    );
+    let mut right = binding_request(Method::POST, &prepare, Some(body));
+    right.headers_mut().insert(
+        "idempotency-key",
+        intent.operation_id().unwrap().parse().unwrap(),
+    );
+    assert_eq!(binding_http(&enabled, right).await.0, StatusCode::NOT_FOUND);
+
+    let reset = format!("{base}/conversations/chat_one/resets");
+    let body = json!({"expected_agent_id":"agent-one","owner":"owner","organization":false,
+        "idempotency_binding_id":"binding-one","request_digest":"a".repeat(64),"receipt_only":true});
+    let (status, refusal) =
+        binding_http(&enabled, binding_request(Method::POST, &reset, Some(body))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal["detail"],
+        "invalid binding request: one Idempotency-Key is required"
+    );
+    let transfer = format!("{base}/conversations/chat_one/profile-transfers");
+    let body = json!({"destination_binding_id":"binding-two","expected_agent_id":"agent-one",
+        "expected_generation":1,"expected_destination_generation":1,"expected_incarnation":1,
+        "owner":"owner","organization":true,"request_digest":"a".repeat(64)});
+    let mut duplicate = binding_request(Method::POST, &transfer, Some(body));
+    duplicate
+        .headers_mut()
+        .append("idempotency-key", "key".parse().unwrap());
+    duplicate
+        .headers_mut()
+        .append("idempotency-key", "key".parse().unwrap());
+    let (status, refusal) = binding_http(&enabled, duplicate).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal["detail"],
+        "invalid binding request: one Idempotency-Key is required"
+    );
     assert!(store.binding("binding-one").await.unwrap().is_none());
 }

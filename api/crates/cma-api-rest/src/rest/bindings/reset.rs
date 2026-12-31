@@ -1,4 +1,8 @@
 use super::*;
+use crate::binding_route_rules::{
+    binding_operation_header, binding_owner, binding_reset_mode, binding_reset_result,
+    BindingOwner, BindingResetMode,
+};
 use axum::routing::post;
 use layer2_core::{
     resource_access::ResourceOwner,
@@ -57,6 +61,7 @@ pub fn binding_conversation_reset_router(service: Arc<BindingService>, enabled: 
     tag = "provider bindings", params(("binding_id" = String, Path), ("conversation_id" = String, Path), ("Idempotency-Key" = String, Header)),
     request_body = ResetConversationRequest,
     responses((status = 200, body = ConversationResetView), (status = 204, description = "No retained receipt for a receipt-only request"), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Preserve exact key admission, owner identity and receipt-only dispatch. | binding_route_rules::binding_reset_mode
 async fn reset(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -68,24 +73,11 @@ async fn reset(
         Ok(Json(body)) => body,
         Err(e) => return super::super::BodyProblem::from(e).into_response(),
     };
-    let key = headers
-        .get("idempotency-key")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or_default();
-    if headers.get_all("idempotency-key").iter().count() != 1 {
-        return error(BindingError::InvalidRequest(
-            "one Idempotency-Key is required".into(),
-        ));
-    }
-    let owner = if body.organization {
-        ResourceOwner::Organization {
-            subject: SubjectId::new(body.owner),
-        }
-    } else {
-        ResourceOwner::Person {
-            subject: SubjectId::new(body.owner),
-        }
+    let key = match operation_header(&headers) {
+        Ok(key) => key,
+        Err(value) => return error(value),
     };
+    let owner = resource_owner(body.organization, body.owner);
     let request = ConversationResetRequest {
         binding_id,
         conversation_id,
@@ -96,22 +88,48 @@ async fn reset(
         request_digest: body.request_digest,
         idempotency_binding_id: body.idempotency_binding_id,
     };
-    let result = if body.receipt_only {
-        state
-            .service
-            .conversation_reset_receipt(&caller, request)
-            .await
-    } else {
-        state
+    let result = match binding_reset_mode(body.receipt_only) {
+        BindingResetMode::Receipt => {
+            state
+                .service
+                .conversation_reset_receipt(&caller, request)
+                .await
+        }
+        BindingResetMode::Reset => state
             .service
             .reset_conversation(&caller, request, state.reset_enabled)
             .await
-            .map(Some)
+            .map(Some),
     };
-    match result {
-        Ok(Some(receipt)) => Json(ConversationResetView::from(receipt)).into_response(),
-        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+    match binding_reset_result(result) {
+        Ok((status, Some(receipt))) => (
+            StatusCode::from_u16(status).expect("checked reset status"),
+            Json(ConversationResetView::from(receipt)),
+        )
+            .into_response(),
+        Ok((status, None)) => StatusCode::from_u16(status)
+            .expect("checked reset status")
+            .into_response(),
         Err(e) => error(e),
+    }
+}
+
+// formal: core — Return only the single observed operation key, preserving the legacy text fallback. | binding_route_rules::binding_operation_header
+fn operation_header(headers: &HeaderMap) -> Result<&str, BindingError> {
+    binding_operation_header(
+        headers.get_all("idempotency-key").iter().count(),
+        headers
+            .get("idempotency-key")
+            .and_then(|header| header.to_str().ok()),
+    )
+    .map_err(|()| BindingError::InvalidRequest("one Idempotency-Key is required".into()))
+}
+
+// formal: core — Preserve the exact selected Person or Organization owner. | binding_route_rules::binding_owner
+fn resource_owner(organization: bool, value: String) -> ResourceOwner {
+    match binding_owner(organization, SubjectId::new(value)) {
+        BindingOwner::Organization(subject) => ResourceOwner::Organization { subject },
+        BindingOwner::Person(subject) => ResourceOwner::Person { subject },
     }
 }
 
@@ -163,6 +181,7 @@ pub struct ProfileTransferView {
     tag = "provider bindings", params(("binding_id" = String, Path), ("conversation_id" = String, Path), ("Idempotency-Key" = String, Header)),
     request_body = TransferConversationRequest,
     responses((status = 200, body = ProfileTransferView), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Preserve one exact operation key and actual owner before applying the transfer. | binding_route_rules::binding_operation_header
 async fn transfer(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -174,24 +193,11 @@ async fn transfer(
         Ok(Json(body)) => body,
         Err(e) => return super::super::BodyProblem::from(e).into_response(),
     };
-    let key = headers
-        .get("idempotency-key")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or_default();
-    if headers.get_all("idempotency-key").iter().count() != 1 {
-        return error(BindingError::InvalidRequest(
-            "one Idempotency-Key is required".into(),
-        ));
-    }
-    let owner = if body.organization {
-        ResourceOwner::Organization {
-            subject: SubjectId::new(body.owner),
-        }
-    } else {
-        ResourceOwner::Person {
-            subject: SubjectId::new(body.owner),
-        }
+    let key = match operation_header(&headers) {
+        Ok(key) => key,
+        Err(value) => return error(value),
     };
+    let owner = resource_owner(body.organization, body.owner);
     let request = ProfileTransferRequest {
         source_binding_id: binding_id,
         destination_binding_id: body.destination_binding_id,
@@ -205,25 +211,28 @@ async fn transfer(
         operation_id: key.into(),
         request_digest: body.request_digest,
     };
-    match state
+    let observed = state
         .service
         .transfer_profile_conversation(&caller, request, state.reset_enabled)
-        .await
-    {
-        Ok(receipt) => Json(ProfileTransferView {
-            source_binding_id: receipt.request.source_binding_id,
-            source_generation: receipt.request.expected_generation,
-            source_incarnation: receipt.request.expected_incarnation,
-            source_agent_id: receipt.request.expected_agent_id.to_string(),
-            source_conversation_id: receipt.source_conversation_id,
-            conversation_id: receipt.request.conversation_id,
-            destination_binding_id: receipt.request.destination_binding_id,
-            destination_generation: receipt.destination_generation,
-            destination_agent_id: receipt.destination_agent_id.to_string(),
-            destination_worktree_id: receipt.destination_worktree_id.to_string(),
-            state: "reserved".into(),
-        })
-        .into_response(),
+        .await;
+    match binding_result(observed, StatusCode::OK.as_u16()) {
+        Ok((status, receipt)) => (
+            StatusCode::from_u16(status).expect("checked transfer status"),
+            Json(ProfileTransferView {
+                source_binding_id: receipt.request.source_binding_id,
+                source_generation: receipt.request.expected_generation,
+                source_incarnation: receipt.request.expected_incarnation,
+                source_agent_id: receipt.request.expected_agent_id.to_string(),
+                source_conversation_id: receipt.source_conversation_id,
+                conversation_id: receipt.request.conversation_id,
+                destination_binding_id: receipt.request.destination_binding_id,
+                destination_generation: receipt.destination_generation,
+                destination_agent_id: receipt.destination_agent_id.to_string(),
+                destination_worktree_id: receipt.destination_worktree_id.to_string(),
+                state: "reserved".into(),
+            }),
+        )
+            .into_response(),
         Err(e) => error(e),
     }
 }

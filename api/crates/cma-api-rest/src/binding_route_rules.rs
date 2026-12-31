@@ -304,3 +304,123 @@ pub fn binding_failure(reason: BindingFailure) -> BindingFailureReply {
         Unavailable => Problem(503, "binding_unavailable", true),
     }
 }
+
+/// Reset and transfer require one header; preserve the legacy empty fallback for undecodable text.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_operation_header_rule(count, first, result)))]
+pub fn binding_operation_header(count: usize, first: Option<&str>) -> Result<&str, ()> {
+    if count != 1 {
+        return Err(());
+    }
+    match first {
+        Some(key) => Ok(key),
+        None => Ok(""),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingOwner<T> {
+    Organization(T),
+    Person(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_owner_rule(organization, owner, result)))]
+pub fn binding_owner<T>(organization: bool, owner: T) -> BindingOwner<T> {
+    if organization {
+        BindingOwner::Organization(owner)
+    } else {
+        BindingOwner::Person(owner)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingResetMode {
+    Receipt,
+    Reset,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_reset_mode_rule(receipt_only, result)))]
+pub fn binding_reset_mode(receipt_only: bool) -> BindingResetMode {
+    if receipt_only {
+        BindingResetMode::Receipt
+    } else {
+        BindingResetMode::Reset
+    }
+}
+
+/// A retained receipt returns 200, an absent receipt returns 204, and the original failure is retained.
+// HTTP OK and No Content: RFC 9110 sections 15.3.1 and 15.3.5.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_reset_result_rule(observed,result)))]
+pub fn binding_reset_result<T, E>(observed: Result<Option<T>, E>) -> Result<(u16, Option<T>), E> {
+    match observed {
+        Ok(Some(receipt)) => Ok((200, Some(receipt))),
+        Ok(None) => Ok((204, None)),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_version_rule(version,result)))]
+pub fn binding_preparation_version(version: u16) -> bool {
+    version == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationAdmission {
+    Allowed,
+    Forbidden,
+    Disabled,
+}
+
+/// Both observed grants precede the preparation deployment gate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_admission_rule(gateway, provider, enabled, result)))]
+pub fn binding_preparation_admission(
+    gateway: bool,
+    provider: bool,
+    enabled: bool,
+) -> PreparationAdmission {
+    if !gateway || !provider {
+        PreparationAdmission::Forbidden
+    } else if !enabled {
+        PreparationAdmission::Disabled
+    } else {
+        PreparationAdmission::Allowed
+    }
+}
+
+/// Match the exact operation key and schema, preserving the old optional decoded text equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_key_rule(version,count,operation,header,result)))]
+pub fn binding_preparation_key(
+    version: u16,
+    count: usize,
+    operation: Option<&str>,
+    header: Option<&str>,
+) -> bool {
+    if !binding_preparation_version(version) || count != 1 {
+        return false;
+    }
+    match (operation, header) {
+        (Some(operation), Some(header)) => operation == header,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Reset advice is eligible precisely when the service did not supply a refusal reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_inspection_advice_rule(reason,result)))]
+pub fn binding_inspection_advice<R>(reason: Option<R>) -> (bool, Option<R>) {
+    (reason.is_none(), reason)
+}
+
+/// A successful fingerprint belongs to the exact receipt; an error is reported as corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_fingerprint_rule(receipt,observed,result)))]
+pub fn binding_preparation_fingerprint<R, D, E>(
+    receipt: R,
+    observed: Result<D, E>,
+) -> Result<(R, D), ()> {
+    match observed {
+        Ok(value) => Ok((receipt, value)),
+        Err(_) => Err(()),
+    }
+}

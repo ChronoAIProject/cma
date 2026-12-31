@@ -121,4 +121,53 @@ pub open spec fn binding_failure_rule(reason: BindingFailure, result: BindingFai
     &&& (reason is Unavailable ==> result == BindingFailureReply::Problem(503,"binding_unavailable",true))
 }
 
+
+pub open spec fn binding_operation_header_rule(count:usize,first:Option<&str>,result:Result<&str,()>) -> bool {
+    &&& (count != 1 ==> result == Err(()))
+    &&& (count == 1 && first.is_some() ==> result == Ok(first.unwrap()))
+    &&& (count == 1 && first.is_none() ==> result == Ok(""))
+}
+
+pub open spec fn binding_owner_rule<T>(organization:bool,owner:T,result:BindingOwner<T>) -> bool {
+    &&& (organization ==> result == BindingOwner::Organization(owner))
+    &&& (!organization ==> result == BindingOwner::Person(owner))
+}
+
+pub open spec fn binding_reset_mode_rule(receipt_only:bool,result:BindingResetMode) -> bool {
+    &&& (receipt_only ==> result == BindingResetMode::Receipt)
+    &&& (!receipt_only ==> result == BindingResetMode::Reset)
+}
+
+pub open spec fn binding_reset_result_rule<T,E>(observed:Result<Option<T>,E>,result:Result<(u16,Option<T>),E>) -> bool {
+    &&& (observed is Ok && observed->Ok_0.is_some() ==> result == Ok((200,observed->Ok_0)))
+    &&& (observed is Ok && observed->Ok_0.is_none() ==> result == Ok((204,None)))
+    &&& (observed is Err ==> result == Err(observed->Err_0))
+}
+
+pub open spec fn binding_preparation_version_rule(version:u16,result:bool) -> bool {
+    result <==> version == 1
+}
+
+pub open spec fn binding_preparation_admission_rule(gateway:bool,provider:bool,enabled:bool,result:PreparationAdmission) -> bool {
+    &&& (result == PreparationAdmission::Allowed <==> gateway && provider && enabled)
+    &&& (result == PreparationAdmission::Forbidden <==> !gateway || !provider)
+    &&& (result == PreparationAdmission::Disabled <==> gateway && provider && !enabled)
+}
+
+pub open spec fn binding_preparation_key_rule(version:u16,count:usize,operation:Option<&str>,header:Option<&str>,result:bool) -> bool {
+    result <==> version == 1 && count == 1 &&
+        ((operation.is_none() && header.is_none()) ||
+        (operation.is_some() && header.is_some() && operation.unwrap()@ == header.unwrap()@))
+}
+
+pub open spec fn binding_inspection_advice_rule<R>(reason:Option<R>,result:(bool,Option<R>)) -> bool {
+    &&& (result.0 <==> reason.is_none())
+    &&& result.1 == reason
+}
+
+pub open spec fn binding_preparation_fingerprint_rule<R,D,E>(receipt:R,observed:Result<D,E>,result:Result<(R,D),()>) -> bool {
+    &&& (observed is Ok ==> result == Ok((receipt,observed->Ok_0)))
+    &&& (observed is Err ==> result == Err(()))
+}
+
 }

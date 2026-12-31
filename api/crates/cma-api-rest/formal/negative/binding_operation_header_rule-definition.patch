@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -126,2 +126,2 @@
+-    &&& (count != 1 ==> result == Err(()))
++    &&& (count != 1 ==> count != 1)
+     &&& (count == 1 && first.is_some() ==> result == Ok(first.unwrap()))

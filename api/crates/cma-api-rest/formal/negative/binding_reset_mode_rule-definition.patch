@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules_spec.rs
++++ b/src/binding_route_rules_spec.rs
+@@ -137,2 +137,2 @@
+-    &&& (receipt_only ==> result == BindingResetMode::Receipt)
++    &&& (receipt_only ==> receipt_only)
+     &&& (!receipt_only ==> result == BindingResetMode::Reset)

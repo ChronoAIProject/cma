@@ -1,0 +1,7 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -329,3 +329,3 @@
+     if organization {
+-        BindingOwner::Organization(owner)
++        BindingOwner::Person(owner)
+     } else {

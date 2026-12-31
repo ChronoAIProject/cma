@@ -1,0 +1,6 @@
+--- a/src/binding_route_rules.rs
++++ b/src/binding_route_rules.rs
+@@ -400,2 +400,2 @@
+-    if !binding_preparation_version(version) || count != 1 {
++    if !binding_preparation_version(version) || count > 1 {
+         return false;
