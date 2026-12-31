@@ -339,3 +339,4 @@ mod work_custody_client;
 mod workspace_ordinary_client;
 mod agent_effect_client;
 mod agent_read_filter_client;
+mod rotation_validation_client;

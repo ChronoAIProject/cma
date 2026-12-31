@@ -1,0 +1,12 @@
+--- a/src/rotation_records/validation_spec.rs
++++ b/src/rotation_records/validation_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn rotation_participant_rule(agent: &SandboxRotationAgentIdentity, result: bool) -> bool {
+-    result <==> {
++    vstd::utf8::encode_utf8(agent.conversation_id@).len() <= 512 ==> (result <==> {
+         &&& rotation_valid_text(agent.agent_id.0@, usize::MAX)
+@@ -29,3 +29,3 @@
+         &&& rotation_valid_text(agent.conversation_id@, 512)
+-    }
++    })
+ }

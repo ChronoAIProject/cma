@@ -9,9 +9,16 @@ use cma_types::{
 
 use crate::agent::Agent;
 use crate::agent_connection_rules::reconnect_incarnation;
-use crate::binding::validation::valid_sha256;
 use crate::checkpoint::SandboxCheckpointRef;
 use crate::SandboxModelError;
+
+mod validation;
+#[cfg(verus_keep_ghost)]
+pub use validation::rotation_roster_row_valid;
+pub use validation::{
+    rotation_header_valid, rotation_participant_prefix, rotation_participant_valid,
+    rotation_roster_valid,
+};
 
 pub struct SandboxRotationSourceView<'a> {
     pub id: &'a SandboxId,
@@ -71,32 +78,16 @@ pub struct SandboxRotationIdentity {
 }
 
 impl SandboxRotationIdentity {
-    // formal: open — Prove retained identity, order and unique participants.
+    // formal: core — Check the original authority header before its ordered participant roster. | rotation_records::validation::rotation_header_valid
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        let mut agent_ids = BTreeSet::new();
-        let mut conversation_ids = BTreeSet::new();
-        let mut previous_agent: Option<&AgentId> = None;
-        if self.sandbox_id.as_str().trim().is_empty()
-            || self.owner.as_str().trim().is_empty()
-            || self.profile_id.as_str().trim().is_empty()
-            || self.profile_revision == 0
-            || !valid_sha256(&self.profile_digest)
-        {
+        if !rotation_header_valid(
+            self.sandbox_id.as_str(),
+            self.owner.as_str(),
+            self.profile_id.as_str(),
+            self.profile_revision,
+            &self.profile_digest,
+        ) || !rotation_roster_valid(&self.agents) {
             return Err(invalid_rotation_identity());
-        }
-        for agent in &self.agents {
-            if agent.agent_id.as_str().trim().is_empty()
-                || agent.workspace_id.as_str().trim().is_empty()
-                || agent.worktree_id.as_str().trim().is_empty()
-                || agent.conversation_id.trim().is_empty()
-                || agent.conversation_id.len() > 512
-                || previous_agent.is_some_and(|previous| previous >= &agent.agent_id)
-                || !agent_ids.insert(&agent.agent_id)
-                || !conversation_ids.insert(agent.conversation_id.as_str())
-            {
-                return Err(invalid_rotation_identity());
-            }
-            previous_agent = Some(&agent.agent_id);
         }
         Ok(())
     }
