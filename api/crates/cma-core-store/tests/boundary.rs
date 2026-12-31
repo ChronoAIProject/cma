@@ -1248,6 +1248,8 @@ mod retained_revive_readback;
 mod checkpoint_receipt;
 #[path = "boundary/command_successor.rs"]
 mod command_successor;
+#[path = "boundary/image_update_permit.rs"]
+mod image_update_permit;
 #[path = "boundary/lifecycle_cleanup.rs"]
 mod lifecycle_cleanup;
 #[path = "boundary/lifecycle_publication.rs"]
@@ -1258,8 +1260,6 @@ mod operator_retirement;
 mod reopen_refusal;
 #[path = "boundary/revive_command_settlement.rs"]
 mod revive_command_settlement;
-#[path = "boundary/image_update_permit.rs"]
-mod image_update_permit;
 
 #[path = "boundary/sandbox_collections.rs"]
 mod sandbox_collections;

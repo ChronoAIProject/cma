@@ -6,6 +6,10 @@ pub mod channel_reuse;
 pub mod command_successor;
 #[doc(hidden)]
 pub mod command_successor_rules;
+pub mod image_update_admission;
+#[doc(hidden)]
+pub mod image_update_permit;
+pub mod launch_repair_receipt;
 pub mod operator_retirement;
 #[doc(hidden)]
 pub mod operator_retirement_rules;
@@ -16,10 +20,6 @@ pub mod pause_source;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
-pub mod image_update_admission;
-pub mod launch_repair_receipt;
-#[doc(hidden)]
-pub mod image_update_permit;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
