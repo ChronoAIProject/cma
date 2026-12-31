@@ -582,3 +582,41 @@ pub fn browser_retry_completion<Output, Error>(
         Ok(_) => BrowserRetryCompletion::RequireSignIn,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserVerificationError<Error> {
+    Retry(BrowserRetryCause),
+    Store(Error),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserVerificationPlan<Output, Error> {
+    Verified(Output),
+    StoreError(Error),
+    Retry {
+        cause: BrowserRetryCause,
+        counter: &'static str,
+    },
+}
+
+// Rule — Preserve initial success or store failure and use the retry counter for the original custody cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures browser_verification_plan_rule(observed, plan),
+))]
+pub fn browser_verification_plan<Output, Error>(
+    observed: Result<Output, BrowserVerificationError<Error>>,
+) -> BrowserVerificationPlan<Output, Error> {
+    match observed {
+        Ok(output) => BrowserVerificationPlan::Verified(output),
+        Err(BrowserVerificationError::Store(error)) => BrowserVerificationPlan::StoreError(error),
+        Err(BrowserVerificationError::Retry(cause)) => {
+            let counter = match cause {
+                BrowserRetryCause::Rotation => "cma_browser_cookie_rotation_total",
+                BrowserRetryCause::Publication | BrowserRetryCause::Consumption => {
+                    "cma_browser_cookie_publication_recovery_total"
+                }
+            };
+            BrowserVerificationPlan::Retry { cause, counter }
+        }
+    }
+}

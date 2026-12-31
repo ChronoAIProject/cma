@@ -445,3 +445,42 @@ fn browser_retry_retains_live_result_or_original_store_error() {
         BrowserRetryCompletion::StoreError(7)
     ));
 }
+
+#[test]
+fn browser_verification_preserves_the_result_and_retry_cause() {
+    use cma_auth::standing_rules::{
+        browser_verification_plan, BrowserRetryCause, BrowserVerificationError,
+        BrowserVerificationPlan,
+    };
+    assert!(matches!(
+        browser_verification_plan(Ok::<_, BrowserVerificationError<u64>>(8)),
+        BrowserVerificationPlan::Verified(8)
+    ));
+    assert!(matches!(
+        browser_verification_plan(Err::<u64, _>(BrowserVerificationError::Store(7))),
+        BrowserVerificationPlan::StoreError(7)
+    ));
+    for (input, expected) in [
+        (
+            BrowserRetryCause::Rotation,
+            "cma_browser_cookie_rotation_total",
+        ),
+        (
+            BrowserRetryCause::Publication,
+            "cma_browser_cookie_publication_recovery_total",
+        ),
+        (
+            BrowserRetryCause::Consumption,
+            "cma_browser_cookie_publication_recovery_total",
+        ),
+    ] {
+        let observed =
+            Err::<u64, BrowserVerificationError<u64>>(BrowserVerificationError::Retry(input));
+        let BrowserVerificationPlan::Retry { cause, counter } = browser_verification_plan(observed)
+        else {
+            panic!("expected original retry");
+        };
+        assert_eq!(std::mem::discriminant(&cause), std::mem::discriminant(&input));
+        assert_eq!(counter, expected);
+    }
+}

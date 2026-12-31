@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -613,3 +613,3 @@
+             let counter = match cause {
+-                BrowserRetryCause::Rotation => "cma_browser_cookie_rotation_total",
++                BrowserRetryCause::Rotation => "cma_browser_cookie_publication_recovery_total",
+                 BrowserRetryCause::Publication | BrowserRetryCause::Consumption => {

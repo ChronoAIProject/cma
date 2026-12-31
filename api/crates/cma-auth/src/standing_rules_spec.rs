@@ -290,4 +290,20 @@ pub open spec fn browser_retry_completion_rule<Output, Error>(
     }
 }
 
+pub open spec fn browser_verification_plan_rule<Output, Error>(
+    observed: Result<Output, BrowserVerificationError<Error>>,
+    plan: BrowserVerificationPlan<Output, Error>,
+) -> bool {
+    match plan {
+        BrowserVerificationPlan::Verified(output) => observed == Ok(output),
+        BrowserVerificationPlan::StoreError(error) => observed == Err(BrowserVerificationError::Store(error)),
+        BrowserVerificationPlan::Retry { cause, counter } => {
+            let rotation = cause is Rotation;
+            &&& observed == Err(BrowserVerificationError::Retry(cause))
+            &&& (counter@ == "cma_browser_cookie_rotation_total"@) <==> rotation
+            &&& (counter@ == "cma_browser_cookie_publication_recovery_total"@) <==> !rotation
+        },
+    }
+}
+
 }

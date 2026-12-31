@@ -8,6 +8,9 @@ use super::{
     persistence::BrowserLogin,
     *,
 };
+use crate::standing_rules::{
+    browser_verification_plan, BrowserRetryCause, BrowserVerificationError, BrowserVerificationPlan,
+};
 use tokio::time::{timeout_at, Instant};
 
 impl AuthState {
@@ -90,29 +93,27 @@ impl AuthState {
             return Ok(None);
         }
         let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
-        let result = match self
+        let observed = self
             .verify_browser_attempt(&id, &login, &state, deadline, usage)
             .await
-        {
-            Ok(result) => result,
-            Err(CustodyError::Store(error)) => return Err(error),
-            Err(
-                error @ (CustodyError::Changed
-                | CustodyError::PublicationChanged
-                | CustodyError::ConsumptionChanged),
-            ) => {
-                let counter = if matches!(
-                    error,
-                    CustodyError::PublicationChanged | CustodyError::ConsumptionChanged
-                ) {
-                    "cma_browser_cookie_publication_recovery_total"
-                } else {
-                    "cma_browser_cookie_rotation_total"
-                };
+            .map_err(|error| match error {
+                CustodyError::Store(error) => BrowserVerificationError::Store(error),
+                CustodyError::Changed => BrowserVerificationError::Retry(BrowserRetryCause::Rotation),
+                CustodyError::PublicationChanged => {
+                    BrowserVerificationError::Retry(BrowserRetryCause::Publication)
+                }
+                CustodyError::ConsumptionChanged => {
+                    BrowserVerificationError::Retry(BrowserRetryCause::Consumption)
+                }
+            });
+        let result = match browser_verification_plan(observed) {
+            BrowserVerificationPlan::Verified(result) => result,
+            BrowserVerificationPlan::StoreError(error) => return Err(error),
+            BrowserVerificationPlan::Retry { cause, counter } => {
                 // This is a restart of authentication. The handler has not been dispatched.
                 let retried = timeout_at(
                     deadline,
-                    self.retry_browser_authority(&id, &state, deadline, error, counter),
+                    self.retry_browser_authority(&id, &state, deadline, cause, counter),
                 )
                 .await;
                 use crate::standing_rules::{browser_retry_completion, BrowserRetryCompletion};
@@ -171,7 +172,7 @@ impl AuthState {
         id: &SecretDigest,
         previous: &SubjectAuthState,
         deadline: Instant,
-        cause: CustodyError,
+        cause: BrowserRetryCause,
         counter: &'static str,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
         let Some((login, Some(state))) = self.store.browser_session(id).await? else {
@@ -185,13 +186,8 @@ impl AuthState {
             .map(|tokens| {
                 cookie_authorization::require_matching_custody(previous, tokens, &state, true)
             });
-        use crate::standing_rules::{browser_retry_path, BrowserRetryCause, BrowserRetryPath};
-        let reason = match &cause {
-            CustodyError::ConsumptionChanged => BrowserRetryCause::Consumption,
-            CustodyError::PublicationChanged => BrowserRetryCause::Publication,
-            CustodyError::Changed | CustodyError::Store(_) => BrowserRetryCause::Rotation,
-        };
-        let eligible = match browser_retry_path(reason, custody) {
+        use crate::standing_rules::{browser_retry_path, BrowserRetryPath};
+        let eligible = match browser_retry_path(cause, custody) {
             BrowserRetryPath::RefuseUnchangedConsumption => {
                 return Err(CustodyError::Store(
                     CustodyError::ConsumptionChanged.into_store(),

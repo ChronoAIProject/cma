@@ -260,4 +260,18 @@ pub fn check_browser_retry_completion(observed: Result<Option<u64>, u64>, remain
     assert((actual matches BrowserRetryCompletion::Recovered(value) ==> observed == Ok(Some(value)) && remaining.is_some() && remaining != Some(0)) && (recovered matches BrowserRetryCompletion::Recovered(value) && value == 8) && deadline is RequireSignIn && missing is RequireSignIn && (failure matches BrowserRetryCompletion::StoreError(error) && error == 7)); // checks browser_retry_completion_rule with check_browser_retry_completion in standing_selection::browser_retry_retains_live_result_or_original_store_error
 }
 
+pub fn check_browser_verification_plan() {
+    use BrowserVerificationError::{Retry, Store};
+    let success = browser_verification_plan(Ok::<_, BrowserVerificationError<u64>>(8));
+    let failure = browser_verification_plan(Err::<u64, _>(Store(7)));
+    let rotation = browser_verification_plan(Err::<u64, BrowserVerificationError<u64>>(Retry(BrowserRetryCause::Rotation)));
+    let publication = browser_verification_plan(Err::<u64, BrowserVerificationError<u64>>(Retry(BrowserRetryCause::Publication)));
+    let consumption = browser_verification_plan(Err::<u64, BrowserVerificationError<u64>>(Retry(BrowserRetryCause::Consumption)));
+    proof {
+        reveal_strlit("cma_browser_cookie_rotation_total");
+        reveal_strlit("cma_browser_cookie_publication_recovery_total");
+    }
+    assert((success matches BrowserVerificationPlan::Verified(value) && value == 8) && (failure matches BrowserVerificationPlan::StoreError(error) && error == 7) && (rotation matches BrowserVerificationPlan::Retry { cause, counter } && cause is Rotation && counter@ == "cma_browser_cookie_rotation_total"@) && (publication matches BrowserVerificationPlan::Retry { cause, counter } && cause is Publication && counter@ == "cma_browser_cookie_publication_recovery_total"@) && (consumption matches BrowserVerificationPlan::Retry { cause, counter } && cause is Consumption && counter@ == "cma_browser_cookie_publication_recovery_total"@)); // checks browser_verification_plan_rule with check_browser_verification_plan in standing_selection::browser_verification_preserves_the_result_and_retry_cause
+}
+
 }
