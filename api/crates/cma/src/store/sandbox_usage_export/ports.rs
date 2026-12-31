@@ -14,6 +14,7 @@ use cma_usage::{
     allocated_capture::{self, CaptureParent, CaptureRequest},
     allocated_capture_rules::{capture_resource_fields, CaptureHome, CaptureParentFields},
     allocated_inventory::{self, InventoryCheckpoint, InventoryRequest},
+    allocated_producer,
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
 };
@@ -85,6 +86,27 @@ impl ProjectionTransaction for CaptureStore {
 }
 
 impl CaptureStore {
+    // formal: core — Supply the original namespace and exact MongoDB duplicate-key classifier. | allocated_producer_rules::producer_bind_steps
+    pub(super) async fn bind_producer(&self, destination: &str) -> Result<bool, SandboxStoreError> {
+        allocated_producer::bind_producer(self, self.namespace(), destination, is_duplicate_key)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Supply the original producer coordinates and transaction. | allocated_project_rules::projection_matched
+    pub(super) async fn forbid_producer(
+        &self,
+        destination: &str,
+        session: &mut ClientSession,
+    ) -> Result<(), TransactionEventError> {
+        allocated_producer::forbid_producer(self, self.namespace(), destination, session)
+            .await
+            .map_err(|error| match error {
+                ProjectError::Driver(error) => TransactionEventError::Driver(error),
+                error => TransactionEventError::Domain(map_usage_transaction_error(error)),
+            })
+    }
+
     // formal: core — Use the original attempt limit, source key and clock, and preserve CMA's error values. | allocated_project_rules::projection_body_retry
     pub(crate) async fn project_one(&self, id: &str, now: u64) -> Result<bool, SandboxStoreError> {
         allocated_project::project_one(self, id, now)

@@ -7,6 +7,7 @@ mod allocated_evidence;
 pub mod allocated_inventory_rules;
 pub mod allocated_payload_rules;
 pub mod allocated_project_rules;
+pub mod allocated_producer_rules;
 pub mod allocated_projection_rules;
 pub mod allocated_stream_rules;
 mod owner_labels;
@@ -129,6 +130,8 @@ pub mod allocated_inventory;
 pub mod allocated_payload;
 #[cfg(feature = "reporting")]
 pub mod allocated_project;
+#[cfg(feature = "reporting")]
+pub mod allocated_producer;
 #[cfg(feature = "reporting")]
 pub mod allocated_projection;
 #[cfg(feature = "reporting")]

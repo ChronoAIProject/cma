@@ -402,7 +402,7 @@ pub(super) async fn exercise_expired_forbidden(capture: &CaptureStore, stream: &
         producer_before
     );
     assert!(!capture.producer_blocked(&destination).await.unwrap());
-    super::producer::exercise_malformed_forbidden(capture, &successor).await;
+    super::producer_fixtures::exercise_malformed_forbidden(capture, &successor).await;
 }
 
 fn state(row: &Document) -> Result<Option<State>, SandboxStoreError> {

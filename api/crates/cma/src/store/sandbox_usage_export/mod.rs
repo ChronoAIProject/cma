@@ -3,7 +3,8 @@ mod ports;
 mod completeness;
 pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
 mod delivery;
-mod producer;
+#[cfg(test)]
+mod producer_fixtures;
 pub(crate) use delivery::{DeliveryAttempt, DeliveryOutcome};
 mod measured;
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;

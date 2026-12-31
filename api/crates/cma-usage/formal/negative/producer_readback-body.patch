@@ -1,0 +1,5 @@
+--- a/src/allocated_producer_rules.rs
++++ b/src/allocated_producer_rules.rs
+@@ -44,1 +44,1 @@
+-        Some(stored.forbidden)
++        Some(false)

@@ -2974,6 +2974,27 @@ items = [
     "allocated_capture_rules::CaptureResources::successor",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the allocated usage producer and preserve the retained destination and forbidden state."
+items = [
+    "allocated_producer",
+    "allocated_producer::bind_producer",
+    "allocated_producer::forbid_producer",
+    "allocated_producer_rules",
+    "allocated_producer_rules::producer_bind_steps",
+    "allocated_producer_rules::producer_insert_outcome",
+    "allocated_producer_rules::producer_readback",
+    "allocated_producer_rules::ProducerBindStep",
+    "allocated_producer_rules::ProducerBindStep::Keep",
+    "allocated_producer_rules::ProducerBindStep::Insert",
+    "allocated_producer_rules::ProducerBindStep::ReadBack",
+    "allocated_producer_rules::ProducerRecord",
+    "allocated_producer_rules::ProducerRecord::version",
+    "allocated_producer_rules::ProducerRecord::destination",
+    "allocated_producer_rules::ProducerRecord::forbidden",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."
