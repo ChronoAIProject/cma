@@ -1,0 +1,5 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -211,1 +211,1 @@
+-        (CheckpointLookupMode::WriteGuarded, None) => CheckpointLookup::MissingWriteTarget,
++        (CheckpointLookupMode::WriteGuarded, None) => CheckpointLookup::Absent,

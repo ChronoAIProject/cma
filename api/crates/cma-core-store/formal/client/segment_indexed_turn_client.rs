@@ -1,5 +1,6 @@
 use cma_core_store::segment_indexed_turn::rules::{
-    output_metadata, point_request, source_matches, turn_in_snapshot, turn_index_matches, FollowingPoint, TurnStart,
+    output_metadata, point_request, source_matches, turn_in_snapshot, turn_index_matches,
+    validate_turn_evidence, FollowingPoint, TurnStart,
 };
 use vstd::prelude::*;
 
@@ -69,5 +70,28 @@ verus! {
             assert(result.legacy_model_known == legacy && result.usage_sequence == usage);
             assert(result.terminal_sequence == terminal && result.prewrite_sequence == prewrite);
         }
+    }
+
+    fn validation(end: u64, sequence: u64, error: u16) {
+        let refused = validate_turn_evidence(
+            &7u64, &5u64,
+            |_: &u64| -> (result: Result<(), u16>) ensures result == Err(9u16) { Err(9) },
+            |_: &u64, _: &u64| -> (result: Result<(), u16>) requires false { Ok(()) },
+        );
+        assert(refused == Err(9)); // checks indexed_turn_validation_rule with segment_indexed_turn_client::validation in segment_indexed_turn::invalid_index_prevents_facts_validation
+        let valid = validate_turn_evidence(
+            &7u64, &5u64,
+            |_: &u64| -> (result: Result<(), u16>) ensures result == Ok(()) { Ok(()) },
+            |_: &u64, _: &u64| -> (result: Result<(), u16>) ensures result == Ok(()) { Ok(()) },
+        );
+        assert(valid == Ok(()));
+        let facts = validate_turn_evidence(
+            &end, &sequence,
+            |_: &u64| -> (result: Result<(), u16>) ensures result == Ok(()) { Ok(()) },
+            |limit: &u64, seq: &u64| -> (result: Result<(), u16>)
+                ensures result == if *seq <= *limit { Ok(()) } else { Err(error) }
+            { if *seq <= *limit { Ok(()) } else { Err(error) } },
+        );
+        assert(facts == if sequence <= end { Ok(()) } else { Err(error) });
     }
 }

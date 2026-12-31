@@ -18,10 +18,16 @@ use mongodb::{
 use crate::CoreStore;
 
 pub mod rules;
+pub use rules::{FIELD, LEASE_FIELD};
 
 use rules::{
-    fields as checkpoint_fields, may_reopen, CheckpointAnchor, FieldWrite, PublicationKind,
-    SuccessorAnchor,
+    checkpoint_agent_lookup, checkpoint_carry, checkpoint_decode, checkpoint_encoded_field,
+    checkpoint_lookup, checkpoint_metadata_plan, checkpoint_snapshot_pair,
+    checkpoint_snapshot_projection, checkpoint_update, checkpoint_write_accepted,
+    encode_valid_checkpoint, fields as checkpoint_fields, reopened_output,
+    validate_read_checkpoint, CheckpointAnchor, CheckpointCarry, CheckpointLookup,
+    CheckpointLookupMode, CheckpointUpdate, CheckpointWriteObservation, CheckpointWriteTarget,
+    FieldWrite, PublicationKind, SuccessorAnchor,
 };
 
 pub enum CheckpointWriteError {
@@ -56,9 +62,6 @@ pub trait CheckpointWritePort: Sync {
     ) -> impl Future<Output = Result<bool, CheckpointWriteError>> + Send;
 }
 
-pub const FIELD: &str = "agent_message_checkpoint";
-pub const LEASE_FIELD: &str = "agent_message_checkpoint_lease";
-
 #[derive(Clone, Copy)]
 pub enum Publication<'a> {
     Live(&'a AgentMessageCheckpoint),
@@ -90,18 +93,20 @@ impl Publication<'_> {
     }
 }
 
-// formal: open — Specify the validated checkpoint field insertion and encoding refusal.
+// formal: open — The lower checkpoint validator still needs its contract. BSON encoding and insertion use the exact field plan. | conversation_checkpoint_storage::rules::encode_valid_checkpoint
 pub fn set_field(
     fields: &mut Document,
     value: &AgentMessageCheckpoint,
 ) -> Result<(), SandboxStoreError> {
-    value.validate()?;
-    let encoded = record_bson(value).map_err(SandboxStoreError::Corrupt)?;
-    fields.insert(FIELD, encoded);
+    let (field, encoded) =
+        encode_valid_checkpoint(value, AgentMessageCheckpoint::validate, |value| {
+            record_bson(value).map_err(SandboxStoreError::Corrupt)
+        })?;
+    fields.insert(field, encoded);
     Ok(())
 }
 
-// formal: open — Prove which certified anchor is retained on an Agent replacement.
+// formal: open — The lower checkpoint validator and advancement still need their contracts. BSON encoding uses the same exact field plan. | conversation_checkpoint_storage::rules::checkpoint_encoded_field
 pub fn carry_fields(
     row: &Document,
     current: &Agent,
@@ -109,27 +114,26 @@ pub fn carry_fields(
     fields: &mut Document,
 ) -> Result<(), SandboxStoreError> {
     if let Some(checkpoint) = read(row)?.and_then(|value| value.advance(current, next)) {
-        fields.insert(
-            FIELD,
-            record_bson(&checkpoint).map_err(SandboxStoreError::Corrupt)?,
-        );
+        let (field, encoded) = checkpoint_encoded_field(record_bson(&checkpoint))
+            .map_err(SandboxStoreError::Corrupt)?;
+        fields.insert(field, encoded);
     }
     Ok(())
 }
 
-// formal: open — Prove the retained field extraction and checked optional decode.
+// formal: open — BSON supplies the exact optional decoder result; the lower checkpoint validator still needs its contract. | conversation_checkpoint_storage::rules::checkpoint_decode | conversation_checkpoint_storage::rules::validate_read_checkpoint
 pub fn read(row: &Document) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-    let Some(value) = row.get(FIELD) else {
-        return Ok(None);
-    };
-    let checkpoint: AgentMessageCheckpoint = mongodb::bson::deserialize_from_bson(value.clone())
-        .map_err(|_| SandboxStoreError::Corrupt("invalid agent message checkpoint".into()))?;
-    checkpoint.validate()?;
-    Ok(Some(checkpoint))
+    let decoded = row
+        .get(FIELD)
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson::<AgentMessageCheckpoint>);
+    let checkpoint =
+        checkpoint_decode(decoded).map_err(|error| SandboxStoreError::Corrupt(error.into()))?;
+    validate_read_checkpoint(checkpoint, AgentMessageCheckpoint::validate)
 }
 
 /// Only output that carries into the verified successor can pin its attachment.
-// formal: open — The domain checkpoint advance must prove which anchor it retains before may_reopen checks that anchor.
+// formal: open — The domain checkpoint advance must prove its retained anchor and output. | conversation_checkpoint_storage::rules::reopened_output
 pub fn reopened_stream(
     row: &Document,
     current: &Agent,
@@ -138,8 +142,8 @@ pub fn reopened_stream(
 ) -> Result<Option<String>, SandboxStoreError> {
     Ok(read(row)?
         .and_then(|checkpoint| checkpoint.advance(current, next))
-        .filter(|checkpoint| {
-            may_reopen(
+        .and_then(|checkpoint| {
+            reopened_output(
                 CheckpointAnchor {
                     conversation: &checkpoint.native_conversation_id,
                     generation: checkpoint.runtime_generation,
@@ -153,9 +157,9 @@ pub fn reopened_stream(
                     sequence: next.conversation.last_seq,
                 },
                 target_generation,
+                checkpoint.output,
             )
         })
-        .and_then(|checkpoint| checkpoint.output)
         .map(|output| output.stream_id))
 }
 
@@ -169,40 +173,56 @@ pub fn finish_published_text(
     crate::conversation_terminal_text::finish_published_text(|| read(row), current, next, logs)
 }
 
+// formal: core — Execute the checkpoint carry plan with the original advancement and guarded writer. | conversation_checkpoint_storage::rules::checkpoint_carry
+pub async fn carry_checkpoint_with<C, E, Write>(
+    stored: Option<C>,
+    advance: impl FnOnce(C) -> Option<C>,
+    write: impl FnOnce(Option<C>) -> Write,
+) -> Result<(), E>
+where
+    Write: Future<Output = Result<(), E>>,
+{
+    match checkpoint_carry(stored, advance) {
+        CheckpointCarry::Skip => Ok(()),
+        CheckpointCarry::Write(checkpoint) => write(checkpoint).await,
+    }
+}
+
 impl CoreStore {
-    // formal: open — Prove the field projection from the optional snapshot.
+    // formal: blocked — The async snapshot lookup provides the original row result for the verified optional field projection. | conversation_checkpoint_storage::rules::checkpoint_snapshot_projection
     pub async fn load_message_checkpoint(
         &self,
         id: &AgentId,
         decode_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
     ) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
-        Ok(self
-            .load_message_snapshot(id, decode_agent)
-            .await?
-            .and_then(|snapshot| snapshot.checkpoint))
+        let snapshot = self.load_message_snapshot(id, decode_agent).await;
+        checkpoint_snapshot_projection(snapshot.map(|row| row.map(|snapshot| snapshot.checkpoint)))
     }
 
-    // formal: open — Prove the identity filter and pairing of the Agent and checkpoint decode.
+    // formal: open — The lower checkpoint validator still needs its contract after the proved lookup and ordered same-row decode. | conversation_checkpoint_storage::rules::checkpoint_agent_lookup | conversation_checkpoint_storage::rules::checkpoint_lookup | conversation_checkpoint_storage::rules::checkpoint_snapshot_pair
     pub async fn load_message_snapshot(
         &self,
         id: &AgentId,
         decode_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
     ) -> Result<Option<layer2_core::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
-        self.agents()
-            .find_one(doc! { "_id": id.as_str() })
+        let row = self
+            .agents()
+            .find_one(checkpoint_agent_filter(id.as_str()))
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .as_ref()
-            .map(|row| {
-                Ok(layer2_core::sandbox::store::AgentMessageSnapshot {
-                    agent: decode_agent(row)?,
-                    checkpoint: read(row)?,
-                })
-            })
-            .transpose()
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        match checkpoint_lookup(CheckpointLookupMode::ReadSnapshot, row.as_ref()) {
+            CheckpointLookup::UseRow(row) => {
+                let (agent, checkpoint) = checkpoint_snapshot_pair(row, decode_agent, read)?;
+                Ok(Some(layer2_core::sandbox::store::AgentMessageSnapshot {
+                    agent,
+                    checkpoint,
+                }))
+            }
+            CheckpointLookup::Absent | CheckpointLookup::MissingWriteTarget => Ok(None),
+        }
     }
 
-    // formal: open — Prove whether the existing snapshot requires an update.
+    // formal: open — The retained decoder and advancement still need their Conversation Domain contracts. | conversation_checkpoint_storage::rules::checkpoint_carry
     pub async fn carry_message_checkpoint(
         &self,
         row: &Document,
@@ -211,15 +231,18 @@ impl CoreStore {
         session: &mut ClientSession,
         port: &impl CheckpointWritePort,
     ) -> Result<(), CheckpointWriteError> {
-        if let Some(checkpoint) = read(row).map_err(CheckpointWriteError::Domain)? {
-            let carried = checkpoint.advance(current, next);
-            self.write_message_checkpoint(next, carried.as_ref(), session, port)
-                .await?;
-        }
-        Ok(())
+        carry_checkpoint_with(
+            read(row).map_err(CheckpointWriteError::Domain)?,
+            |checkpoint| checkpoint.advance(current, next),
+            |carried| async move {
+                self.write_message_checkpoint(next, carried.as_ref(), session, port)
+                    .await
+            },
+        )
+        .await
     }
 
-    // formal: open — Prove the row lookup identity for the guarded checkpoint write.
+    // formal: open — The exact guarded Agent lookup is proved; installing a present checkpoint still needs the lower validation contract. | conversation_checkpoint_storage::rules::checkpoint_agent_lookup | conversation_checkpoint_storage::rules::checkpoint_lookup
     pub async fn write_message_checkpoint(
         &self,
         current: &Agent,
@@ -229,18 +252,24 @@ impl CoreStore {
     ) -> Result<(), CheckpointWriteError> {
         let row = self
             .agents()
-            .find_one(doc! {"_id":current.id.as_str()})
+            .find_one(checkpoint_agent_filter(current.id.as_str()))
             .session(&mut *session)
             .await
-            .map_err(CheckpointWriteError::Driver)?
-            .ok_or(CheckpointWriteError::Domain(SandboxStoreError::NotFound))?;
-        self.write_message_checkpoint_from_row(current, &row, checkpoint, session, port)
-            .await
+            .map_err(CheckpointWriteError::Driver)?;
+        match checkpoint_lookup(CheckpointLookupMode::WriteGuarded, row) {
+            CheckpointLookup::UseRow(row) => {
+                self.write_message_checkpoint_from_row(current, &row, checkpoint, session, port)
+                    .await
+            }
+            CheckpointLookup::Absent | CheckpointLookup::MissingWriteTarget => {
+                Err(CheckpointWriteError::Domain(SandboxStoreError::NotFound))
+            }
+        }
     }
 
     /// Only use a row read in this transaction whose aggregate has not been mutated.
     /// Publication may change the format/head as well as revision and last_seq.
-    // formal: open — Prove the set and unset field plans before the guarded update.
+    // formal: blocked — MongoDB BSON and ClientSession encode and execute the checkpoint update plan. | conversation_checkpoint_storage::rules::checkpoint_update | conversation_checkpoint_storage::rules::fields
     pub async fn write_message_checkpoint_from_row(
         &self,
         current: &Agent,
@@ -249,21 +278,33 @@ impl CoreStore {
         session: &mut ClientSession,
         port: &impl CheckpointWritePort,
     ) -> Result<(), CheckpointWriteError> {
-        let update = match checkpoint {
-            Some(checkpoint) => {
+        let update = match checkpoint_update(checkpoint) {
+            CheckpointUpdate::Install {
+                operator,
+                checkpoint,
+            } => {
                 let mut fields = Document::new();
                 Publication::Live(checkpoint)
                     .install(row, &mut fields, |row, id| port.lease_record(row, id))
                     .map_err(CheckpointWriteError::Domain)?;
-                doc! { "$set": fields }
+                doc! { operator: fields }
             }
-            None => doc! { "$unset": { FIELD: "", LEASE_FIELD: "" } },
+            CheckpointUpdate::Clear {
+                operator,
+                fields,
+                value,
+            } => {
+                let unset = Document::from_iter(
+                    fields.map(|field| (field.to_owned(), Bson::String(value.to_owned()))),
+                );
+                doc! { operator: unset }
+            }
         };
         self.write_message_checkpoint_metadata(current, row, update, session, port)
             .await
     }
 
-    // formal: open — Prove the generation fence, detached clear, and exact write result.
+    // formal: blocked — MongoDB BSON, ClientSession and the async CheckpointWritePort execute the verified fence and evaluate the observed write result. | conversation_checkpoint_storage::rules::checkpoint_metadata_plan | conversation_checkpoint_storage::rules::checkpoint_write_accepted
     pub async fn write_message_checkpoint_metadata(
         &self,
         current: &Agent,
@@ -276,35 +317,50 @@ impl CoreStore {
         let mut filter = port
             .envelope_filter(current, row)
             .map_err(CheckpointWriteError::Domain)?;
-        filter.insert(
-            "record.conversation.last_seq",
-            signed(current.conversation.last_seq, "checkpoint sequence")
-                .map_err(|error| CheckpointWriteError::Domain(SandboxStoreError::Corrupt(error)))?,
+        let sequence = signed(current.conversation.last_seq, "checkpoint sequence")
+            .map_err(|error| CheckpointWriteError::Domain(SandboxStoreError::Corrupt(error)))?;
+        let operators: Vec<_> = update.keys().map(String::as_str).collect();
+        let plan = checkpoint_metadata_plan(
+            sequence,
+            current.conversation.runtime_generation,
+            &operators,
         );
-        filter.insert("channel_history_seal", doc! {"$exists":false});
-        if let Some(generation) = current.conversation.runtime_generation {
-            return if port
-                .write_guarded(current, generation, filter, update, session)
-                .await?
-            {
-                Ok(())
-            } else {
-                Err(CheckpointWriteError::Domain(SandboxStoreError::Conflict))
-            };
-        }
-        // A retained checkpoint can be cleared while the conversation is detached.
-        if update.contains_key("$unset") {
-            filter.insert("record.conversation.runtime_generation", Bson::Null);
-            let result = self
-                .agents()
-                .update_one(filter, update)
-                .session(session)
-                .await
-                .map_err(CheckpointWriteError::Write)?;
-            if result.matched_count == 1 {
-                return Ok(());
+        filter.insert(plan.sequence_field, plan.sequence);
+        filter.insert(
+            plan.history_seal_field,
+            doc! {"$exists":plan.history_seal_exists},
+        );
+        let observed = match plan.target {
+            CheckpointWriteTarget::Attached(generation) => CheckpointWriteObservation::Guarded(
+                port.write_guarded(current, generation, filter, update, session)
+                    .await?,
+            ),
+            CheckpointWriteTarget::DetachedClear {
+                null_generation_field,
+            } => {
+                filter.insert(null_generation_field, Bson::Null);
+                let result = self
+                    .agents()
+                    .update_one(filter, update)
+                    .session(session)
+                    .await
+                    .map_err(CheckpointWriteError::Write)?;
+                CheckpointWriteObservation::Detached(result.matched_count)
             }
+            CheckpointWriteTarget::Conflict => {
+                return Err(CheckpointWriteError::Domain(SandboxStoreError::Conflict));
+            }
+        };
+        if checkpoint_write_accepted(observed) {
+            Ok(())
+        } else {
+            Err(CheckpointWriteError::Domain(SandboxStoreError::Conflict))
         }
-        Err(CheckpointWriteError::Domain(SandboxStoreError::Conflict))
     }
+}
+
+// formal: blocked — BSON encodes only the exact requested Agent lookup. | conversation_checkpoint_storage::rules::checkpoint_agent_lookup
+pub fn checkpoint_agent_filter(agent_id: &str) -> Document {
+    let plan = checkpoint_agent_lookup(agent_id);
+    doc! { (plan.field): plan.id }
 }

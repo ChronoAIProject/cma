@@ -1,0 +1,5 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -262,1 +262,1 @@
+-    let checkpoint = decode_checkpoint(row)?;
++    let checkpoint = None;

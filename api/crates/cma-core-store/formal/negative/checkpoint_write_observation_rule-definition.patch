@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -37,3 +37,3 @@
+         result <==> observation == CheckpointWriteObservation::Guarded(true)
+-            || observation == CheckpointWriteObservation::Detached(1)
++            || match observation { CheckpointWriteObservation::Detached(n) => n >= 1, _ => false }
+     }

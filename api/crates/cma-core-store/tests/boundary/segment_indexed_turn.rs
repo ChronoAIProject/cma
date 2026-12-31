@@ -1,8 +1,8 @@
 use cma_core_store::segment_indexed_turn::{
     load_turn,
     rules::{
-        output_metadata, source_matches, turn_in_snapshot, turn_index_matches, FollowingPoint,
-        TurnStart,
+        output_metadata, source_matches, turn_in_snapshot, turn_index_matches,
+        validate_turn_evidence, FollowingPoint, TurnStart,
     },
     TurnRead,
 };
@@ -20,6 +20,38 @@ fn admission_refuses_zero_and_beyond_snapshot() {
     assert!(!turn_in_snapshot(0, 8));
     assert!(!turn_in_snapshot(9, 8));
     assert!(turn_in_snapshot(8, 8));
+}
+
+#[test]
+fn invalid_index_prevents_facts_validation() {
+    use std::cell::Cell;
+
+    let index = 7_u64;
+    let facts = 5_u64;
+    let refused = validate_turn_evidence(
+        &index,
+        &facts,
+        |_| Err("index refusal"),
+        |_, _| -> Result<(), &str> { panic!("facts must not be checked after index refusal") },
+    );
+    assert_eq!(refused, Err("index refusal"));
+    let checked = Cell::new(false);
+    let result = validate_turn_evidence(
+        &index,
+        &facts,
+        |value| {
+            assert!(std::ptr::eq(value, &index));
+            checked.set(true);
+            Ok(())
+        },
+        |limit, value| {
+            assert!(checked.get());
+            assert!(std::ptr::eq(limit, &index));
+            assert!(std::ptr::eq(value, &facts));
+            Err("facts refusal")
+        },
+    );
+    assert_eq!(result, Err("facts refusal"));
 }
 
 #[test]

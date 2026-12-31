@@ -1,0 +1,5 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -54,1 +54,1 @@
+-        plan.field@ == "_id"@ && plan.id@ == id@
++        plan.id@ == id@

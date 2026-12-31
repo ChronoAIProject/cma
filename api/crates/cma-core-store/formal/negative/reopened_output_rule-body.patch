@@ -1,0 +1,5 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -286,1 +286,1 @@
+-    if may_reopen(checkpoint, successor, target) {
++    if may_reopen(checkpoint, successor, checkpoint.generation) {

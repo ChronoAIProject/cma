@@ -124,3 +124,19 @@ pub fn output_metadata(
         prewrite_sequence: prewrite,
     })
 }
+
+// Rule — Only a valid index can supply the certified extent for the retained turn facts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires validate_index.requires((index,)),
+        validate_index.ensures((index,), Ok(())) ==> validate_facts.requires((index, facts)),
+    ensures indexed_turn_validation_rule(index, facts, validate_index, validate_facts, result)
+))]
+pub fn validate_turn_evidence<'a, I, F, E>(
+    index: &'a I,
+    facts: &'a F,
+    validate_index: impl FnOnce(&'a I) -> Result<(), E>,
+    validate_facts: impl FnOnce(&'a I, &'a F) -> Result<(), E>,
+) -> Result<(), E> {
+    validate_index(index)?;
+    validate_facts(index, facts)
+}
