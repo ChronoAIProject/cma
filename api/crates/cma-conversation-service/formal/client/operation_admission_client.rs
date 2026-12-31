@@ -7,6 +7,28 @@ use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
 
+pub fn check_trigger_readiness_current(remaining: Option<u128>) {
+    let just_before = trigger_readiness_current(Some(1));
+    assert(just_before); // checks trigger_readiness_current_rule with operation_admission_client::check_trigger_readiness_current in operation_admission::trigger_claim_requires_a_current_ready_agent_without_dispatch
+    let deadline = trigger_readiness_current(Some(0));
+    assert(!deadline);
+    let elapsed = trigger_readiness_current(None);
+    assert(!elapsed);
+    let current = trigger_readiness_current(remaining);
+    assert(current <==> (match remaining { Some(nanos) => nanos > 0, None => false }));
+}
+
+pub fn check_trigger_ready_without_dispatch<D>(status: AgentStatus, dispatch: Option<D>) {
+    let ready = trigger_ready_without_dispatch(AgentStatus::Ready, None::<u64>);
+    assert(ready); // checks trigger_ready_without_dispatch_rule with operation_admission_client::check_trigger_ready_without_dispatch in operation_admission::trigger_claim_requires_a_current_ready_agent_without_dispatch
+    let dispatched = trigger_ready_without_dispatch(AgentStatus::Ready, Some(17u64));
+    assert(!dispatched);
+    let busy = trigger_ready_without_dispatch(AgentStatus::Working, None::<u64>);
+    assert(!busy);
+    let actual = trigger_ready_without_dispatch(status, dispatch);
+    assert(actual <==> (status is Ready) && dispatch is None);
+}
+
 pub fn check_control_dispatch_result<R>(receipt: Option<R>) {
     let exact = control_dispatch_result(Some(73u64));
     assert(exact == Ok(73)); // checks control_dispatch_result_rule with operation_admission_client::check_control_dispatch_result in operation_admission::control_dispatch_requires_the_original_receipt

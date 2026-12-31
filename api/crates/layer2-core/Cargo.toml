@@ -7843,6 +7843,7 @@ items = [
     "sandbox::agent_io::TargetedResponse::response_id",
     "sandbox::agent_io::TargetedResponse::turn_sequence",
     "sandbox::agent_io::TriggerExecutionAuthorization",
+    "sandbox::agent_io::TriggerExecutionAuthorization::new",
     "sandbox::agent_io::TriggerExecutionAuthorization::current_proof",
     "sandbox::agent_io::TriggerExecutionAuthorization::fence",
     "sandbox::agent_io::TriggerExecutionFence",

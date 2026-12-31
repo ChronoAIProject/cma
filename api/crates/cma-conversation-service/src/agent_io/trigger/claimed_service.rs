@@ -1,13 +1,15 @@
-use super::super::{AdmittedAgentCommand, AgentCommand};
-use super::{is_bound_trigger_first, TriggerExecutionAuthorization};
-use crate::sandbox::{
-    AgentMessageOutcome, AgentOperationError, AgentOperationService, AgentStatus,
+use crate::agent_operation_service::{AgentMessageOutcome, AgentOperationService};
+use crate::operation_admission::rules::{trigger_readiness_current, trigger_ready_without_dispatch};
+use layer2_core::sandbox::agent_io::{
+    is_bound_trigger_first, AdmittedAgentCommand, AgentCommand, TriggerExecutionAuthorization,
 };
-use crate::{now_rfc3339, RuntimeCapability};
+use layer2_core::sandbox::{operation_store_error, AgentOperationError};
+use layer2_core::{now_rfc3339, RuntimeCapability};
 
 impl AgentOperationService {
     /// Admit only a readiness check. Actual execution obtains a new live proof
     /// after the command worker atomically selects its replacement claim.
+    // formal: core — Return readiness only if the reply precedes its original deadline. | operation_admission::rules::trigger_readiness_current
     pub async fn trigger_ready_for_claim(
         &self,
         command: &AdmittedAgentCommand,
@@ -16,8 +18,9 @@ impl AgentOperationService {
         tokio::time::timeout_at(deadline, self.store.trigger_ready_for_claim(command))
             .await
             .map_err(|_| AgentOperationError::Conflict)?
-            .map_err(super::super::super::agent_operation_service::operation_store_error)?;
-        if tokio::time::Instant::now() >= deadline {
+            .map_err(operation_store_error)?;
+        let remaining = deadline.checked_duration_since(tokio::time::Instant::now());
+        if !trigger_readiness_current(remaining.map(|duration| duration.as_nanos())) {
             return Err(AgentOperationError::Conflict);
         }
         Ok(())
@@ -29,6 +32,7 @@ impl AgentOperationService {
     ) -> Result<TriggerExecutionAuthorization, AgentOperationError> {
         TriggerExecutionAuthorization::new(self.store.clone(), command).await
     }
+    // formal: core — Keep the live Trigger binding behind the original Ready and no-dispatch checks. | operation_admission::rules::trigger_ready_without_dispatch
     pub async fn execute_trigger_claim(
         &self,
         command: &AdmittedAgentCommand,
@@ -46,8 +50,7 @@ impl AgentOperationService {
         command
             .require_claim(&claim, &now_rfc3339())
             .map_err(|_| AgentOperationError::Conflict)?;
-        if command.work.dispatch.is_some()
-            || current.status != AgentStatus::Ready
+        if !trigger_ready_without_dispatch(current.status, command.work.dispatch.as_ref())
             || !is_bound_trigger_first(command, &current)
         {
             return Err(AgentOperationError::Conflict);

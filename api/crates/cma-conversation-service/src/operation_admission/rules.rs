@@ -10,6 +10,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — A readiness reply is current only while positive time remains on its original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_readiness_current_rule(remaining, result)))]
+pub fn trigger_readiness_current(remaining: Option<u128>) -> bool {
+    match remaining {
+        Some(nanos) => nanos > 0,
+        None => false,
+    }
+}
+
+// Rule — Only a Ready Agent with no dispatch receipt may proceed to the live Trigger binding check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_ready_without_dispatch_rule(status, dispatch, result)))]
+pub fn trigger_ready_without_dispatch<D>(status: AgentStatus, dispatch: Option<D>) -> bool {
+    dispatch.is_none() && matches!(status, AgentStatus::Ready)
+}
+
 // Rule — Preserve a dispatched receipt. A control or linear input cannot return a queued result.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures control_dispatch_result_rule(receipt, result)))]
 pub fn control_dispatch_result<R>(receipt: Option<R>) -> Result<R, &'static str> {

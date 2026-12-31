@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn trigger_ready_without_dispatch_rule<D>(status: AgentStatus, dispatch: Option<D>, result: bool) -> bool {
+-    result <==> status is Ready && dispatch is None
++    result ==> status is Ready && dispatch is None
+ }

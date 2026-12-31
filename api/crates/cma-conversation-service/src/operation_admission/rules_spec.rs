@@ -2,6 +2,14 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn trigger_readiness_current_rule(remaining: Option<u128>, result: bool) -> bool {
+    result <==> remaining is Some && remaining->Some_0 != 0
+}
+
+pub open spec fn trigger_ready_without_dispatch_rule<D>(status: AgentStatus, dispatch: Option<D>, result: bool) -> bool {
+    result <==> status is Ready && dispatch is None
+}
+
 pub open spec fn control_dispatch_result_rule<R>(receipt: Option<R>, result: Result<R, &'static str>) -> bool {
     match result {
         Ok(original) => receipt == Some(original),

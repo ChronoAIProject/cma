@@ -4,6 +4,16 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn trigger_claim_requires_a_current_ready_agent_without_dispatch() {
+    assert!(trigger_readiness_current(Some(1)));
+    assert!(!trigger_readiness_current(Some(0)));
+    assert!(!trigger_readiness_current(None));
+    assert!(trigger_ready_without_dispatch(AgentStatus::Ready, None::<u64>));
+    assert!(!trigger_ready_without_dispatch(AgentStatus::Ready, Some(17)));
+    assert!(!trigger_ready_without_dispatch(AgentStatus::Working, None::<u64>));
+}
+
+#[test]
 fn control_dispatch_requires_the_original_receipt() {
     assert_eq!(control_dispatch_result(Some((7, "accepted"))), Ok((7, "accepted")));
     assert_eq!(control_dispatch_result(None::<u64>), Err("a control or linear input was incorrectly queued"));

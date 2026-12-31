@@ -96,7 +96,8 @@ pub struct TriggerExecutionFence {
 }
 
 impl TriggerExecutionAuthorization {
-    pub(in crate::sandbox) async fn new(
+    #[doc(hidden)]
+    pub async fn new(
         store: Arc<dyn AgentStore>,
         command: &AdmittedAgentCommand,
     ) -> Result<Self, AgentOperationError> {
