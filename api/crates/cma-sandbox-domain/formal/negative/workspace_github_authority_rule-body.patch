@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace.rs
++++ b/src/profiles/workspace.rs
+@@ -528,3 +528,3 @@
+         if bytes[index] != authority[index] {
+-            return false;
++            return true;
+         }

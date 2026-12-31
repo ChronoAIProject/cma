@@ -1,0 +1,6 @@
+--- a/src/profiles/workspace_equality_spec.rs
++++ b/src/profiles/workspace_equality_spec.rs
+@@ -124,3 +124,2 @@
+             &&& 1 <= bytes.len() <= 255
+-            &&& bytes[0] != b'-'
+             &&& forall|i: int| 0 <= i < reference@.len()

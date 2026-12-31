@@ -138,3 +138,70 @@ fn workspace_commands_preserve_phase_and_order() {
         ]
     );
 }
+
+#[test]
+fn public_snapshot_and_repository_refusal_precedence() {
+    let github = "https://github.com/example/project";
+    let commit = "a0".repeat(20);
+    let snapshot = |url: &str, operation: &str, revision: &str| {
+        WorkspaceLocation::PublicRepositorySnapshot {
+            url: url.into(),
+            operation_id: operation.into(),
+            commit: revision.into(),
+        }
+        .validate()
+    };
+    assert!(snapshot(github, "public_Pull-1", &commit).is_ok());
+    assert!(snapshot(github, &"a".repeat(128), &commit).is_ok());
+
+    for operation in ["", "op/1", "révision", &"a".repeat(129)] {
+        let error = snapshot("bad", operation, "bad").unwrap_err();
+        assert_eq!(error.code, "invalid_repository_operation");
+        assert_eq!(error.field, "location.operation_id");
+    }
+    for revision in ["", &"A".repeat(40), &"0".repeat(39), &"g".repeat(40)] {
+        let error = snapshot("bad", "op_1", revision).unwrap_err();
+        assert_eq!(error.code, "invalid_repository_reference");
+        assert_eq!(error.field, "location.reference");
+    }
+    let error = snapshot("https://GITHUB.COM/example/project", "op_1", &commit).unwrap_err();
+    assert_eq!(error.code, "invalid_repository");
+    assert_eq!(error.field, "location.url");
+
+    let repository = |url: &str, reference: Option<&str>| {
+        WorkspaceLocation::RepositorySnapshot {
+            url: url.into(),
+            reference: reference.map(str::to_owned),
+            connection_id: None,
+        }
+        .validate()
+    };
+    assert!(repository(github, None).is_ok());
+    assert!(repository(github, Some("refs/heads/café")).is_ok());
+    assert!(repository(github, Some(&"a".repeat(255))).is_ok());
+    for reference in [
+        "",
+        "-name",
+        "has space",
+        "em\u{2003}space",
+        "delete\u{7f}",
+        &"a".repeat(256),
+    ] {
+        assert_eq!(
+            repository(github, Some(reference)).unwrap_err().code,
+            "invalid_repository_reference",
+        );
+    }
+    for url in [
+        "https://github.com:443/example/project",
+        "https://username@github.com/example/project",
+        "https://GITHUB.COM/example/project",
+        "https://github.com.example/example/project",
+        "https://github.com/example",
+    ] {
+        assert_eq!(
+            repository(url, Some("-name")).unwrap_err().code,
+            "invalid_repository",
+        );
+    }
+}

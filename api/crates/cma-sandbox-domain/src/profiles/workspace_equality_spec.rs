@@ -87,4 +87,61 @@ pub open spec fn workspace_command_phase_rule(
     selected == workspace_phase_commands(commands, after_credentials)
 }
 
+pub open spec fn public_snapshot_operation_byte(byte: u8) -> bool {
+    (48 <= byte <= 57) || (65 <= byte <= 90) || (97 <= byte <= 122) || byte == 95 || byte == 45
+}
+
+pub open spec fn public_snapshot_commit_byte(byte: u8) -> bool {
+    (48 <= byte <= 57) || (97 <= byte <= 102)
+}
+
+pub open spec fn public_snapshot_fields_rule(
+    operation_id: Seq<char>, commit: Seq<char>, result: Option<PublicSnapshotRefusal>,
+) -> bool {
+    let operation = vstd::utf8::encode_utf8(operation_id);
+    let commit_bytes = vstd::utf8::encode_utf8(commit);
+    let operation_valid = 1 <= operation.len() <= 128
+        && forall|i: int| 0 <= i < operation.len() ==> public_snapshot_operation_byte(#[trigger] operation[i]);
+    let commit_valid = commit_bytes.len() == 40
+        && forall|i: int| 0 <= i < commit_bytes.len() ==> public_snapshot_commit_byte(#[trigger] commit_bytes[i]);
+    match result {
+        Some(PublicSnapshotRefusal::OperationId) => !operation_valid,
+        Some(PublicSnapshotRefusal::Commit) => operation_valid && !commit_valid,
+        None => operation_valid && commit_valid,
+    }
+}
+
+pub open spec fn workspace_reference_scalar(scalar: char) -> bool {
+    let code = scalar as u32;
+    !scalar.is_whitespace() && !(code <= 31 || code == 127)
+}
+
+pub open spec fn workspace_repository_reference_rule(reference: Option<&str>, allowed: bool) -> bool {
+    allowed == match reference {
+        None => true,
+        Some(reference) => {
+            let bytes = vstd::utf8::encode_utf8(reference@);
+            &&& 1 <= bytes.len() <= 255
+            &&& bytes[0] != b'-'
+            &&& forall|i: int| 0 <= i < reference@.len()
+                ==> workspace_reference_scalar(#[trigger] reference@[i])
+        },
+    }
+}
+
+pub open spec fn github_workspace_authority() -> Seq<u8> {
+    vstd::utf8::encode_utf8("https://github.com"@)
+}
+
+pub open spec fn workspace_github_authority_rule(url: Seq<char>, allowed: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(url);
+    let authority = github_workspace_authority();
+    let count = authority.len() as int;
+    allowed == {
+        &&& bytes.len() >= count
+        &&& bytes.take(count) =~= authority
+        &&& (bytes.len() == count || bytes[count] == b'/' || bytes[count] == b'?' || bytes[count] == b'#')
+    }
+}
+
 }

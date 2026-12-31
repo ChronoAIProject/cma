@@ -1,6 +1,7 @@
 use cma_sandbox_domain::profiles::workspace::{
     same_location_text, same_workspace_location, same_workspace_profile,
-    same_workspace_profile_snapshot, workspace_commands_for_phase, workspace_credential_marker,
+    same_workspace_profile_snapshot, public_snapshot_refusal, workspace_commands_for_phase,
+    workspace_credential_marker, workspace_github_authority_matches, workspace_repository_reference_allowed,
     WorkspaceLocation, WorkspaceProfileContent,
     WorkspaceProfileSnapshot,
 };
@@ -139,6 +140,62 @@ pub fn check_workspace_command_phase() {
     assert(preparation@.len() == 2 && credential@.len() == 1); // checks workspace_command_phase_rule with workspace_profile_equality_client::check_workspace_command_phase in binding_workspace_profile_equality::workspace_commands_preserve_phase_and_order
     assert(preparation@[0]@ == ""@ && preparation@[1]@ == ""@);
     assert(credential@[0]@ == "# cma:after-credentials\n"@);
+}
+
+pub fn check_public_snapshot_fields(operation: &str, commit: &str) {
+    let refused = public_snapshot_refusal(operation, commit);
+    assert(refused is None ==> commit.spec_bytes().len() == 40); // checks public_snapshot_fields_rule with workspace_profile_equality_client::check_public_snapshot_fields in binding_workspace_profile_equality::public_snapshot_and_repository_refusal_precedence
+    let missing_operation = public_snapshot_refusal("", "");
+    let missing_commit = public_snapshot_refusal("A", "");
+    let valid_commit = "0000000000000000000000000000000000000000";
+    let accepted = public_snapshot_refusal("A", valid_commit);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("A");
+        reveal_strlit("0000000000000000000000000000000000000000");
+        vstd::string::is_ascii_spec_bytes("");
+        vstd::string::is_ascii_spec_bytes("A");
+        vstd::string::is_ascii_spec_bytes(valid_commit);
+        assert("A".spec_bytes() =~= seq![b'A']);
+        assert(valid_commit.spec_bytes().len() == 40);
+        assert forall|i: int| 0 <= i < 40 implies #[trigger] valid_commit.spec_bytes()[i] == b'0' by {}
+    }
+    assert(missing_operation is Some && missing_operation->0 is OperationId);
+    assert(missing_commit is Some && missing_commit->0 is Commit);
+    assert(accepted is None);
+}
+
+pub fn check_workspace_repository_reference(reference: &str) {
+    let allowed = workspace_repository_reference_allowed(Some(reference));
+    assert(allowed ==> reference.spec_bytes()[0] != b'-'); // checks workspace_repository_reference_rule with workspace_profile_equality_client::check_workspace_repository_reference in binding_workspace_profile_equality::public_snapshot_and_repository_refusal_precedence
+    let omitted = workspace_repository_reference_allowed(None);
+    let accepted = workspace_repository_reference_allowed(Some("A"));
+    let refused = workspace_repository_reference_allowed(Some("-A"));
+    proof {
+        reveal_strlit("A");
+        reveal_strlit("-A");
+        vstd::string::is_ascii_spec_bytes("A");
+        vstd::string::is_ascii_spec_bytes("-A");
+        assert("A".spec_bytes() =~= seq![b'A']);
+        assert("-A".spec_bytes() =~= seq![b'-', b'A']);
+    }
+    assert(omitted && accepted && !refused);
+}
+
+pub fn check_workspace_github_authority() {
+    let exact = "https://github.com";
+    let allowed = workspace_github_authority_matches(exact);
+    let suffixed = "https://github.com:443";
+    let refused = workspace_github_authority_matches(suffixed);
+    proof {
+        reveal_strlit("https://github.com");
+        reveal_strlit("https://github.com:443");
+        vstd::string::is_ascii_spec_bytes(exact);
+        vstd::string::is_ascii_spec_bytes(suffixed);
+        assert(exact.spec_bytes().len() == 18);
+        assert(suffixed.spec_bytes()[18] == b':');
+    }
+    assert(allowed && !refused); // checks workspace_github_authority_rule with workspace_profile_equality_client::check_workspace_github_authority in binding_workspace_profile_equality::public_snapshot_and_repository_refusal_precedence
 }
 
 }

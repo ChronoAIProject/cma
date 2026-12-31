@@ -130,26 +130,20 @@ impl WorkspaceLocation {
                 commit,
                 operation_id,
             } => {
-                if operation_id.is_empty()
-                    || operation_id.len() > 128
-                    || !operation_id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-                {
-                    return Err(ProfileError::new(
-                        "invalid_repository_operation",
-                        "location.operation_id",
-                    ));
-                }
-                if commit.len() != 40
-                    || !commit
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-                {
-                    return Err(ProfileError::new(
-                        "invalid_repository_reference",
-                        "location.reference",
-                    ));
+                match public_snapshot_refusal(operation_id, commit) {
+                    Some(PublicSnapshotRefusal::OperationId) => {
+                        return Err(ProfileError::new(
+                            "invalid_repository_operation",
+                            "location.operation_id",
+                        ));
+                    }
+                    Some(PublicSnapshotRefusal::Commit) => {
+                        return Err(ProfileError::new(
+                            "invalid_repository_reference",
+                            "location.reference",
+                        ));
+                    }
+                    None => {}
                 }
                 Self::RepositorySnapshot {
                     url: url.clone(),
@@ -164,7 +158,7 @@ impl WorkspaceLocation {
                     .map_err(|_| ProfileError::new("invalid_repository", "location.url"))?;
                 if parsed.scheme() != "https"
                     || parsed.host_str() != Some("github.com")
-                    || github_authority(url) != Some("github.com")
+                    || !workspace_github_authority_matches(url)
                     || !parsed.username().is_empty()
                     || parsed.password().is_some()
                     || parsed.port().is_some()
@@ -182,14 +176,7 @@ impl WorkspaceLocation {
                 if components.len() != 2 {
                     return Err(ProfileError::new("invalid_repository", "location.url"));
                 }
-                if reference.as_ref().is_some_and(|value| {
-                    value.is_empty()
-                        || value.len() > 255
-                        || value.starts_with('-')
-                        || value.contains('\0')
-                        || value.chars().any(char::is_whitespace)
-                        || value.bytes().any(|byte| byte.is_ascii_control())
-                }) {
+                if !workspace_repository_reference_allowed(reference.as_deref()) {
                     return Err(ProfileError::new(
                         "invalid_repository_reference",
                         "location.reference",
@@ -199,10 +186,6 @@ impl WorkspaceLocation {
             }
         }
     }
-}
-
-fn github_authority(url: &str) -> Option<&str> {
-    url.strip_prefix("https://")?.split(['/', '?', '#']).next()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -468,4 +451,84 @@ impl From<&WorkspaceProfileRevision> for WorkspaceProfileSnapshot {
             content: revision.content.clone(),
         }
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicSnapshotRefusal {
+    OperationId,
+    Commit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures public_snapshot_fields_rule(operation_id@, commit@, result)
+))]
+pub fn public_snapshot_refusal(operation_id: &str, commit: &str) -> Option<PublicSnapshotRefusal> {
+    let operation = operation_id.as_bytes();
+    if operation.is_empty()
+        || operation.len() > 128
+        || !operation.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == public_snapshot_operation_byte(*byte)))]
+            |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-'),
+        )
+    {
+        return Some(PublicSnapshotRefusal::OperationId);
+    }
+
+    let commit = commit.as_bytes();
+    if commit.len() != 40
+        || !commit.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == public_snapshot_commit_byte(*byte)))]
+            |byte| matches!(*byte, b'0'..=b'9' | b'a'..=b'f'),
+        )
+    {
+        Some(PublicSnapshotRefusal::Commit)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures workspace_repository_reference_rule(reference, result)
+))]
+pub fn workspace_repository_reference_allowed(reference: Option<&str>) -> bool {
+    let Some(reference) = reference else {
+        return true;
+    };
+    let bytes = reference.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 255
+        && bytes[0] != b'-'
+        && reference.chars().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == workspace_reference_scalar(scalar)))]
+            |scalar| {
+                let code = scalar as u32;
+                !scalar.is_whitespace() && code > 31 && code != 127
+            },
+        )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures workspace_github_authority_rule(url@, result)
+))]
+pub fn workspace_github_authority_matches(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    let authority = "https://github.com".as_bytes();
+    if bytes.len() < authority.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= authority.len(), authority.len() <= bytes.len(),
+            authority@ == github_workspace_authority(),
+            bytes@ == vstd::utf8::encode_utf8(url@),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == authority@[i],
+        decreases authority.len() - index,
+    ))]
+    while index < authority.len() {
+        if bytes[index] != authority[index] {
+            return false;
+        }
+        index += 1;
+    }
+    index == bytes.len() || matches!(bytes[index], b'/' | b'?' | b'#')
 }
