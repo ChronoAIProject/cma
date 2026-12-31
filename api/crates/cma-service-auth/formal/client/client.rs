@@ -2,11 +2,30 @@
 mod authority;
 
 use cma_service_auth::retry_after::{
-    keep_first, retains_first, retry_delay_seconds, rounded_seconds,
+    keep_first, remaining_parts, retains_first, retry_delay_seconds, rounded_seconds,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_retry_duration(delay: u128, elapsed: u128)
+    requires delay <= u64::MAX as u128 * 1_000_000_000 + 999_999_999,
+{
+    let (seconds, nanoseconds) = remaining_parts(delay, elapsed);
+    let ghost nanos = seconds as int * 1_000_000_000 + nanoseconds as int;
+    let ghost expected = if delay >= elapsed { delay as int - elapsed as int } else { 0 };
+    assert(nanos == expected && nanoseconds < 1_000_000_000); // checks retry_duration_rule as retry-duration with check_retry_duration in retry_remaining_preserves_the_maximum_and_subsecond_borrow
+}
+
+pub fn retry_duration_literals() {
+    let maximum_seconds = u64::MAX as u128 * 1_000_000_000;
+    let maximum = remaining_parts(maximum_seconds + 999_999_999, 0);
+    let borrowed = remaining_parts(maximum_seconds, 1);
+    let expired = remaining_parts(1, 2);
+    assert(maximum == (u64::MAX, 999_999_999));
+    assert(borrowed == (u64::MAX - 1, 999_999_999));
+    assert(expired == (0, 0));
+}
 
 pub fn check_retry_order(first_ns: u128, second_ns: u128) {
     let selected = keep_first(first_ns, second_ns);

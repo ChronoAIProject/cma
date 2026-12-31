@@ -20,6 +20,20 @@ mod authority;
 mod request_audit;
 
 #[tokio::test(start_paused = true)]
+async fn retry_remaining_preserves_the_maximum_and_subsecond_borrow() {
+    let maximum = RetryAfter::after(Duration::MAX);
+    let whole = RetryAfter::after(Duration::from_secs(u64::MAX));
+    let short = RetryAfter::after(Duration::from_nanos(1));
+    assert_eq!(maximum.remaining(), Duration::MAX);
+    advance(Duration::from_nanos(1)).await;
+    assert_eq!(maximum.remaining(), Duration::new(u64::MAX, 999_999_998));
+    assert_eq!(whole.remaining(), Duration::new(u64::MAX - 1, 999_999_999));
+    assert_eq!(short.remaining(), Duration::ZERO);
+    advance(Duration::from_nanos(1)).await;
+    assert_eq!(short.remaining(), Duration::ZERO);
+}
+
+#[tokio::test(start_paused = true)]
 async fn later_compares_full_remaining_delay_and_keeps_the_first_on_a_tie() {
     let before = RetryAfter::after(Duration::from_millis(2_500));
     advance(Duration::from_secs(1)).await;

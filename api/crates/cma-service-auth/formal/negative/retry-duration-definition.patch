@@ -1,0 +1,7 @@
+--- a/src/retry_after/remaining_spec.rs
++++ b/src/retry_after/remaining_spec.rs
+@@ -5,3 +5,3 @@
+     &&& (result.1 as u128) < NANOS_PER_SECOND
+-    &&& result.0 as int * NANOS_PER_SECOND as int + result.1 as int == difference
++    &&& result.0 as int * NANOS_PER_SECOND as int + result.1 as int <= difference
+ }

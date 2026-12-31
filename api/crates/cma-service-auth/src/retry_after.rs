@@ -3,6 +3,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 mod order;
+mod remaining;
 mod rounding;
 
 #[cfg(verus_keep_ghost)]
@@ -14,14 +15,18 @@ pub struct RetryAfter {
     delay: Duration,
 }
 impl RetryAfter {
+    // formal: no decision — Record the original delay and the current monotonic instant.
     pub fn after(delay: Duration) -> Self {
         Self {
             observed: Instant::now(),
             delay,
         }
     }
+    // formal: core — Reconstruct the exact remaining Duration from the two full-width samples. | monotonic clock | Tokio supplies the elapsed time and Duration supplies normalized nanoseconds. | retry_after::remaining::remaining_parts
     pub fn remaining(self) -> Duration {
-        self.delay.saturating_sub(self.observed.elapsed())
+        let (seconds, nanoseconds) =
+            remaining::remaining_parts(self.delay.as_nanos(), self.observed.elapsed().as_nanos());
+        Duration::new(seconds, nanoseconds)
     }
     // formal: core — Round the remaining duration up to whole seconds with a minimum of one. | retry_after::rounding::rounded_seconds
     pub fn seconds(self) -> u64 {

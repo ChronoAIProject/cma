@@ -1,0 +1,7 @@
+--- a/src/retry_after/remaining.rs
++++ b/src/retry_after/remaining.rs
+@@ -16,3 +16,3 @@
+         (remaining / NANOS_PER_SECOND) as u64,
+-        (remaining % NANOS_PER_SECOND) as u32,
++        0,
+     )
