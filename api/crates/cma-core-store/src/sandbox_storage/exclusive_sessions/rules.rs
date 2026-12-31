@@ -105,6 +105,15 @@ pub fn exclusive_retained_reclaim(expiry: &str, now: &[u8]) -> ExclusiveReclaim 
     }
 }
 
+/// Reclaim only when the latest retained row supplied a valid nonfuture expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exclusive_retained_row_rule(expiry, now, result)))]
+pub fn exclusive_retained_row(expiry: Option<&str>, now: &[u8]) -> ExclusiveReclaim {
+    match expiry {
+        Some(expiry) => exclusive_retained_reclaim(expiry, now),
+        None => ExclusiveReclaim::Unknown,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ExclusiveAuthorityFilter<'a> {
     pub session: (&'static str, &'a str),

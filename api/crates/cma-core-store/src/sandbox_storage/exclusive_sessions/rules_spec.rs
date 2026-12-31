@@ -60,6 +60,18 @@ verus! {
         &&& plan.boot.0@ == "boot_id"@ && plan.boot.1 == boot
     }
 
+    pub open spec fn exclusive_retained_row_rule(
+        expiry: Option<&str>, now: &[u8], result: ExclusiveReclaim,
+    ) -> bool {
+        match result {
+            ExclusiveReclaim::Unknown => !(expiry matches Some(text) && !utc_text_result(text, None)),
+            ExclusiveReclaim::Live => expiry matches Some(text) && !utc_text_result(text, None)
+                && lex_less(now@, text.spec_bytes()),
+            ExclusiveReclaim::Expired => expiry matches Some(text) && !utc_text_result(text, None)
+                && (text.spec_bytes() == now@ || lex_less(text.spec_bytes(), now@)),
+        }
+    }
+
     #[verifier::prophetic]
     pub open spec fn exclusive_release_result_rule<T, E, R, F: FnOnce() -> R>(
         observed: Result<T, E>, unavailable: F, result: Result<(), R>,

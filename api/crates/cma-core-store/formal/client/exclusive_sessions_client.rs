@@ -114,6 +114,25 @@ verus! {
         assert(exact); // checks exclusive_authority_filter_rule with exclusive_sessions_client::linked_exclusive_authority_filter in exclusive_sessions::the_live_release_filter_binds_every_authority_field
     }
 
+    pub fn linked_exclusive_retained_row(expiry: Option<&str>, now: &[u8]) {
+        let result = exclusive_retained_row(expiry, now);
+        let absent = exclusive_retained_row(None, &[b'0']);
+        let invalid = exclusive_retained_row(Some(""), &[b'0']);
+        proof {
+            reveal_strlit("");
+            assert(utc_text_result("", None)) by {
+                assert(vstd::utf8::encode_utf8(seq![]) == seq![]) by (compute);
+                assert(""@ =~= seq![]);
+            }
+        }
+        let ghost valid = expiry matches Some(text) && !utc_text_result(text, None);
+        let ghost exact = (result is Unknown) == !valid
+            && ((result is Live) == (expiry matches Some(text) && valid && lex_less(now@, text.spec_bytes())))
+            && ((result is Expired) == (expiry matches Some(text) && valid
+                && (text.spec_bytes() == now@ || lex_less(text.spec_bytes(), now@))));
+        assert(exact && absent is Unknown && invalid is Unknown); // checks exclusive_retained_row_rule with exclusive_sessions_client::linked_exclusive_retained_row in exclusive_sessions::missing_or_malformed_retained_expiry_is_unavailable
+    }
+
     pub fn linked_exclusive_release_result(observed: Result<u64, u32>) {
         let actual = exclusive_release_result(observed,
             || -> (output: u32) ensures output == 19, { 19 });

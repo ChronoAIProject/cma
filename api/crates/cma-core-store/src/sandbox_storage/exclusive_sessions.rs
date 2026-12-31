@@ -16,9 +16,9 @@ pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
     exclusive_fresh_write, exclusive_parent_write, exclusive_reclaim_query,
-    exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
-    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
-    ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
+    exclusive_release_result, exclusive_renewal, exclusive_renewal_write, exclusive_retained_row,
+    exclusive_stamp_millis, ExclusiveAdmission, ExclusiveClaimEvidenceError, ExclusiveReclaim,
+    ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -129,12 +129,8 @@ impl CoreStore {
                 .projection(projection)
                 .session(&mut *session)
                 .await
-                .map_err(ExclusiveSessionError::Driver)?
-                .ok_or(ExclusiveSessionError::Domain(unavailable()))?;
-            let latest_expiry = latest
-                .get_str("lease_expires_at")
-                .map_err(|_| ExclusiveSessionError::Domain(unavailable()))?;
-            match exclusive_retained_reclaim(latest_expiry, now.as_bytes()) {
+                .map_err(ExclusiveSessionError::Driver)?;
+            match retained_reclaim(latest.as_ref(), &now) {
                 ExclusiveReclaim::Unknown => {
                     return Err(ExclusiveSessionError::Domain(unavailable()));
                 }
@@ -177,6 +173,12 @@ impl CoreStore {
             .await;
         exclusive_release_result(observed, unavailable)
     }
+}
+
+// formal: core — Apply the reclaim decision to the exact retained expiry text. | BSON Document | Missing or non-text expiry gives the original unavailable route. | sandbox_storage::exclusive_sessions::rules::exclusive_retained_row
+pub fn retained_reclaim(row: Option<&Document>, now: &str) -> ExclusiveReclaim {
+    let expiry = row.and_then(|row| row.get_str("lease_expires_at").ok());
+    exclusive_retained_row(expiry, now.as_bytes())
 }
 
 // formal: core — Render the exact Active Sandbox and runtime-binding guard with the selected epoch effect. | BSON Document | Preserve the original activity increment and server-clock projection. | sandbox_storage::exclusive_sessions::rules::exclusive_parent_write

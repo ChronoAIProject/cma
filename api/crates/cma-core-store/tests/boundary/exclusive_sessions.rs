@@ -301,3 +301,33 @@ fn fresh_claim_inserts_the_same_exact_authority_used_after_reclaim() {
     assert_eq!(update, doc! { "$setOnInsert": &expected });
     assert_eq!(reclaimed_insert, expected);
 }
+
+#[test]
+fn missing_or_malformed_retained_expiry_is_unavailable() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::retained_reclaim;
+    use mongodb::bson::doc;
+
+    let now = "1970-01-01T00:01:40Z";
+    assert_eq!(retained_reclaim(None, now), ExclusiveReclaim::Unknown);
+    for row in [
+        doc! {},
+        doc! { "lease_expires_at": 100_000_i64 },
+        doc! { "lease_expires_at": "invalid" },
+    ] {
+        assert_eq!(retained_reclaim(Some(&row), now), ExclusiveReclaim::Unknown);
+    }
+    assert_eq!(
+        retained_reclaim(
+            Some(&doc! { "lease_expires_at": "1970-01-01T00:01:41Z" }),
+            now
+        ),
+        ExclusiveReclaim::Live
+    );
+    assert_eq!(
+        retained_reclaim(
+            Some(&doc! { "lease_expires_at": "1970-01-01T00:01:40Z" }),
+            now
+        ),
+        ExclusiveReclaim::Expired
+    );
+}
