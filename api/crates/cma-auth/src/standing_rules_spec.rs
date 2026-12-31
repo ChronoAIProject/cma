@@ -363,4 +363,12 @@ pub open spec fn browser_session_release_rule<Request, Receipt>(
     }
 }
 
+pub open spec fn browser_retained_caller_rule(subject: Option<SubjectId>, caller: Option<Caller>) -> bool {
+    match subject {
+        None => caller is None,
+        Some(original) => caller matches Some(actual) && actual.subject == original
+            && cma_types::authz::grants_nothing(cma_types::authz::granted_set(&actual.authorization)),
+    }
+}
+
 }

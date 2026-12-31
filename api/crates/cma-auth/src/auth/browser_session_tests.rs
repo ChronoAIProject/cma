@@ -57,7 +57,18 @@ async fn both_readers_preserve_absence_expiry_missing_subject_and_store_failure(
         let resolved = auth.resolve_request(&headers()).await.unwrap().unwrap();
         assert_eq!(resolved.subject, login(false).subject);
         assert_eq!(resolved.authorization, Authorization::none());
+        assert!(resolved.binding.is_none());
+        assert!(matches!(
+            resolved.credential_source,
+            layer2_core::resource_access::CredentialSource::Retained
+        ));
+        assert_eq!(resolved.profile, Profile::default());
         assert!(resolved.delegated_credential.is_none());
+        assert!(!resolved.asserted_person);
+        assert!(matches!(
+            resolved.approval_origin,
+            layer2_core::sandbox::agent_io::ApprovalOrigin::Person
+        ));
         store.set_unavailable(true);
         assert!(matches!(
             auth.resolve_request(&headers()).await,

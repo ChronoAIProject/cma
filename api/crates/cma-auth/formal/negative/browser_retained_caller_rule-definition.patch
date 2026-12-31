@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -368,3 +368,3 @@
+         None => caller is None,
+-        Some(original) => caller matches Some(actual) && actual.subject == original
++        Some(original) => caller matches Some(actual)
+             && cma_types::authz::grants_nothing(cma_types::authz::granted_set(&actual.authorization)),

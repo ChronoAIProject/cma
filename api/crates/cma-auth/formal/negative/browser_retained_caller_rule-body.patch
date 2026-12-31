@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -735,3 +735,3 @@
+     match subject {
+-        Some(subject) => Some(Caller::new(subject, Authorization::none())),
++        Some(_) => None,
+         None => None,

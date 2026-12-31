@@ -562,3 +562,13 @@ fn browser_session_releases_the_original_request_and_receipt() {
         }
     ));
 }
+
+#[test]
+fn browser_login_without_a_subject_grants_nothing() {
+    use cma_auth::standing_rules::browser_retained_caller;
+    use cma_types::SubjectId;
+    let caller = browser_retained_caller(Some(SubjectId::new("owner"))).unwrap();
+    assert_eq!(caller.subject, SubjectId::new("owner"));
+    assert_eq!(caller.authorization.iter().count(), 0);
+    assert!(browser_retained_caller(None).is_none());
+}

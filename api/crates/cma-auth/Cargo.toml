@@ -1727,6 +1727,7 @@ items = [
     "standing_rules::BrowserRefreshPlan::VerifyCurrent",
     "standing_rules::BrowserRefreshPlan::RefreshThenVerify",
     "standing_rules::browser_session_release",
+    "standing_rules::browser_retained_caller",
     "standing_rules::BrowserSessionRelease",
     "standing_rules::BrowserSessionRelease::Refuse",
     "standing_rules::BrowserSessionRelease::Request",

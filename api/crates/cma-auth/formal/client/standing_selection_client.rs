@@ -325,4 +325,11 @@ pub fn check_browser_session_release(verified: Option<(u64, Option<u64>)>) {
     assert((actual matches BrowserSessionRelease::WithReceipt { request, receipt } ==> verified == Some((request, Some(receipt)))) && (both matches BrowserSessionRelease::WithReceipt { request, receipt } && request == 17 && receipt == 19) && (request matches BrowserSessionRelease::Request(value) && value == 17) && refuse is Refuse); // checks browser_session_release_rule with check_browser_session_release in standing_selection::browser_session_releases_the_original_request_and_receipt
 }
 
+pub fn check_browser_retained_caller(subject: cma_types::SubjectId) {
+    let ghost original = subject;
+    let active = browser_retained_caller(Some(subject));
+    let gone = browser_retained_caller(None);
+    assert((active matches Some(caller) && caller.subject == original && cma_types::authz::granted_set(&caller.authorization) =~= Set::<cma_types::Capability>::empty()) && gone is None); // checks browser_retained_caller_rule with check_browser_retained_caller in standing_selection::browser_login_without_a_subject_grants_nothing
+}
+
 }

@@ -9,8 +9,9 @@ use super::{
     *,
 };
 use crate::standing_rules::{
-    browser_refresh_plan, browser_session_release, browser_verification_plan, BrowserRefreshPlan,
-    BrowserRetryCause, BrowserSessionRelease, BrowserVerificationError, BrowserVerificationPlan,
+    browser_refresh_plan, browser_retained_caller, browser_session_release, browser_verification_plan,
+    BrowserRefreshPlan, BrowserRetryCause, BrowserSessionRelease, BrowserVerificationError,
+    BrowserVerificationPlan,
 };
 use tokio::time::{timeout_at, Instant};
 
@@ -37,7 +38,7 @@ impl AuthState {
         }
     }
 
-    // formal: open — Preserve expiry, subject identity, custody and refresh order across stored reads. | resolve_browser_session
+    // formal: core — Apply the browser login, refresh, retry and release plans around store, clock and provider calls. | standing_rules::browser_refresh_plan
     pub(super) async fn resolve_browser_session(
         &self,
         id: SecretDigest,
@@ -62,19 +63,19 @@ impl AuthState {
             }
         }
         let Some(mut state) = self.browser_subject(&login, state).await? else {
-            if !self.browser_login_is_current(&id, &login.subject).await? {
-                return Ok(None);
-            }
-            return Ok(Some(RequestAuth {
-                binding: None,
-                credential_source: layer2_core::resource_access::CredentialSource::Retained,
-                subject: login.subject,
-                authorization: Authorization::none(),
-                profile: Profile::default(),
-                delegated_credential: None,
-                asserted_person: false,
-                approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
-            }));
+            let current = self.read_current_browser_login(&id, &login.subject).await?;
+            return Ok(browser_retained_caller(current.map(|login| login.subject)).map(
+                |caller| RequestAuth {
+                    binding: None,
+                    credential_source: layer2_core::resource_access::CredentialSource::Retained,
+                    subject: caller.subject,
+                    authorization: caller.authorization,
+                    profile: Profile::default(),
+                    delegated_credential: None,
+                    asserted_person: false,
+                    approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
+                },
+            ));
         };
         let refresh = match browser_refresh_plan(
             login.subject.as_str(),
@@ -272,7 +273,11 @@ impl AuthState {
                     Ok(None)
                 };
             }
-        } else if !self.browser_login_is_current(id, &login.subject).await? {
+        } else if self
+            .read_current_browser_login(id, &login.subject)
+            .await?
+            .is_none()
+        {
             return Ok(None);
         }
         if let Some(receipt) = &receipt {
@@ -281,16 +286,14 @@ impl AuthState {
         Ok(resolved.map(|request| (request, receipt)))
     }
 
-    async fn browser_login_is_current(
+    // formal: core — Re-read the original login address and retain only the same unexpired login. | rules::browser_login_identity_matches
+    async fn read_current_browser_login(
         &self,
         id: &SecretDigest,
         subject: &SubjectId,
-    ) -> Result<bool, StoreError> {
-        Ok(self
-            .store
-            .browser_login(id)
-            .await?
-            .is_some_and(|current| live_login_matches(&current, id, subject)))
+    ) -> Result<Option<BrowserLogin>, StoreError> {
+        let current = self.store.browser_login(id).await?;
+        Ok(current.filter(|current| live_login_matches(current, id, subject)))
     }
 }
 

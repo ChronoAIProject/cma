@@ -1,6 +1,6 @@
 //! Account erasure route classification and session entitlement reporting.
 
-use cma_types::{resource_access::CredentialSource, Capability, SubjectId};
+use cma_types::{resource_access::CredentialSource, Authorization, Caller, Capability, SubjectId};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -724,5 +724,16 @@ pub fn browser_session_release<Request, Receipt>(
         None => BrowserSessionRelease::Refuse,
         Some((request, None)) => BrowserSessionRelease::Request(request),
         Some((request, Some(receipt))) => BrowserSessionRelease::WithReceipt { request, receipt },
+    }
+}
+
+// Rule — A current login without a subject record retains its identity and grants no capabilities.
+#[cfg_attr(verus_keep_ghost, verus_spec(caller =>
+    ensures browser_retained_caller_rule(subject, caller),
+))]
+pub fn browser_retained_caller(subject: Option<SubjectId>) -> Option<Caller> {
+    match subject {
+        Some(subject) => Some(Caller::new(subject, Authorization::none())),
+        None => None,
     }
 }
