@@ -22,19 +22,21 @@ pub struct AgentListQuery {
 }
 
 impl AgentListQuery {
-    // formal: open — Prove every supplied query field binds the corresponding observed Agent field.
+    // formal: core — Compare the three retained filters with the corresponding observed fields. | agent_read_filter::agent_list_filter
     pub fn matches(
         &self,
         sandbox_id: &SandboxId,
         workspace_id: &WorkspaceId,
         status: AgentStatus,
     ) -> bool {
-        self.sandbox_id.as_ref().is_none_or(|id| id == sandbox_id)
-            && self
-                .workspace_id
-                .as_ref()
-                .is_none_or(|id| id == workspace_id)
-            && self.status.is_none_or(|value| value == status)
+        crate::agent_read_filter::agent_list_filter(
+            self.sandbox_id.as_ref(),
+            self.workspace_id.as_ref(),
+            self.status,
+            sandbox_id,
+            workspace_id,
+            status,
+        )
     }
 }
 

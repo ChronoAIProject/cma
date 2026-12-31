@@ -1,0 +1,7 @@
+--- a/src/agent_read_filter.rs
++++ b/src/agent_read_filter.rs
+@@ -25,3 +25,3 @@
+     }) && (match workspace {
+-        Some(id) => id.as_str() == actual_workspace.as_str(),
++        Some(id) => id.as_str() != actual_workspace.as_str(),
+         None => true,
