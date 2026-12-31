@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -55,3 +55,3 @@
+     match result {
+-        Err(AttachmentMetadataRefusal::Key(error)) => key == Err(error),
++        Err(AttachmentMetadataRefusal::Key(_)) => key.is_err(),
+         Err(AttachmentMetadataRefusal::Query) => key.is_ok() && query.is_err(),

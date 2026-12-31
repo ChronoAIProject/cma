@@ -1,6 +1,7 @@
 use cma_api_rest::attachment_upload_rules::{
     attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
-    attachment_upload_body, AttachmentBodyRefusal, AttachmentLengthRefusal,
+    attachment_media_type, attachment_request_metadata, attachment_upload_body,
+    AttachmentBodyRefusal, AttachmentLengthRefusal, AttachmentMetadataRefusal,
 };
 use vstd::prelude::*;
 
@@ -49,6 +50,23 @@ pub fn check_attachment_upload_body(body: u16, framing: u32) {
     let full = attachment_upload_body::<_, u32, u8>(Ok(Ok(body)));
     let timed_out = attachment_upload_body::<u16, u32, _>(Err(1u8));
     assert(full == Ok(body) && timed_out == Err(AttachmentBodyRefusal::TimedOut));
+}
+
+pub fn check_attachment_request_metadata(key: u16, query: u32, refusal: u8) {
+    let rejected = attachment_request_metadata::<u16, u32, _, _>(Err(refusal), Err(9u8));
+    assert(rejected == Err(AttachmentMetadataRefusal::Key(refusal))); // checks attachment_request_metadata_rule with attachment_upload_client::check_attachment_request_metadata in agent_attachment_metadata_prioritizes_the_original_key_refusal
+    let invalid = attachment_request_metadata::<_, u32, u8, _>(Ok(key), Err(9u8));
+    let ready = attachment_request_metadata::<_, _, u8, u8>(Ok(key), Ok(query));
+    assert(invalid == Err(AttachmentMetadataRefusal::Query));
+    assert(ready == Ok((key, query)));
+}
+
+pub fn check_attachment_media_type(media: &str) {
+    let supplied = attachment_media_type(Some(media), false);
+    assert(supplied == Some(media)); // checks attachment_media_type_rule with attachment_upload_client::check_attachment_media_type in agent_attachment_media_type_rejects_encoded_bodies
+    let fallback = attachment_media_type(None, false);
+    let encoded = attachment_media_type(Some(media), true);
+    assert(fallback == Some("application/octet-stream") && encoded.is_none());
 }
 
 }

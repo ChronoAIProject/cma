@@ -86,3 +86,34 @@ pub fn attachment_upload_body<B, E, T>(
         Err(_) => Err(AttachmentBodyRefusal::TimedOut),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AttachmentMetadataRefusal<E> {
+    Key(E),
+    Query,
+}
+
+/// Require the upload key before accepting query metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_request_metadata_rule(key, query, result)))]
+pub fn attachment_request_metadata<K, Q, E, I>(
+    key: Result<K, E>,
+    query: Result<Q, I>,
+) -> Result<(K, Q), AttachmentMetadataRefusal<E>> {
+    let key = match key {
+        Ok(key) => key,
+        Err(error) => return Err(AttachmentMetadataRefusal::Key(error)),
+    };
+    match query {
+        Ok(query) => Ok((key, query)),
+        Err(_) => Err(AttachmentMetadataRefusal::Query),
+    }
+}
+
+/// Accept an unencoded body and retain the original media type when supplied.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_media_type_rule(media, encoded, result)))]
+pub fn attachment_media_type(media: Option<&str>, encoded: bool) -> Option<&str> {
+    if encoded {
+        return None;
+    }
+    Some(media.unwrap_or("application/octet-stream"))
+}

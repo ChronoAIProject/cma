@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -103,3 +103,3 @@
+         Ok(key) => key,
+-        Err(error) => return Err(AttachmentMetadataRefusal::Key(error)),
++        Err(_) => return Err(AttachmentMetadataRefusal::Query),
+     };

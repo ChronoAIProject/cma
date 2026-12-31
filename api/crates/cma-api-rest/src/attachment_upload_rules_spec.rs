@@ -49,4 +49,23 @@ pub open spec fn attachment_upload_body_rule<B, E, T>(
     }
 }
 
+pub open spec fn attachment_request_metadata_rule<K, Q, E, I>(
+    key: Result<K, E>, query: Result<Q, I>, result: Result<(K, Q), AttachmentMetadataRefusal<E>>,
+) -> bool {
+    match result {
+        Err(AttachmentMetadataRefusal::Key(error)) => key == Err(error),
+        Err(AttachmentMetadataRefusal::Query) => key.is_ok() && query.is_err(),
+        Ok((retained_key, retained_query)) => key == Ok(retained_key) && query == Ok(retained_query),
+    }
+}
+
+pub open spec fn attachment_media_type_rule(media: Option<&str>, encoded: bool, result: Option<&str>) -> bool {
+    &&& (result.is_none() <==> encoded)
+    &&& (if let Some(original) = media {
+        !encoded ==> result == Some(original)
+    } else {
+        !encoded ==> result == Some("application/octet-stream")
+    })
+}
+
 }

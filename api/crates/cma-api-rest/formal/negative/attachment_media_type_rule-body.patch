@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -117,3 +117,3 @@
+     }
+-    Some(media.unwrap_or("application/octet-stream"))
++    Some("application/octet-stream")
+ }

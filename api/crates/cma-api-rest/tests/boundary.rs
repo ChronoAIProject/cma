@@ -2589,3 +2589,33 @@ fn agent_attachment_upload_keeps_the_original_body_and_refusal() {
         Err(AttachmentBodyRefusal::TimedOut)
     ));
 }
+
+#[test]
+fn agent_attachment_metadata_prioritizes_the_original_key_refusal() {
+    use cma_api_rest::attachment_upload_rules::{
+        attachment_request_metadata, AttachmentMetadataRefusal,
+    };
+
+    assert!(matches!(
+        attachment_request_metadata::<&str, &str, _, _>(Err("missing key"), Err("malformed")),
+        Err(AttachmentMetadataRefusal::Key("missing key"))
+    ));
+    assert!(matches!(
+        attachment_request_metadata::<_, &str, &str, _>(Ok("original key"), Err("malformed")),
+        Err(AttachmentMetadataRefusal::Query)
+    ));
+    assert!(matches!(
+        attachment_request_metadata::<_, _, &str, &str>(Ok("original key"), Ok("original name")),
+        Ok(("original key", "original name"))
+    ));
+}
+
+#[test]
+fn agent_attachment_media_type_rejects_encoded_bodies() {
+    use cma_api_rest::attachment_upload_rules::attachment_media_type;
+
+    assert_eq!(attachment_media_type(None, false), Some("application/octet-stream"));
+    assert_eq!(attachment_media_type(Some("text/plain"), false), Some("text/plain"));
+    assert_eq!(attachment_media_type(Some("text/plain"), true), None);
+    assert_eq!(attachment_media_type(None, true), None);
+}

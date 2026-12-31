@@ -4,7 +4,8 @@ use super::transfer_budget::TransferBudget;
 use crate::{
     attachment_upload_rules::{
         attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
-        attachment_upload_body, AttachmentBodyRefusal, AttachmentChunk, AttachmentLengthRefusal,
+        attachment_media_type, attachment_request_metadata, attachment_upload_body,
+        AttachmentBodyRefusal, AttachmentChunk, AttachmentLengthRefusal, AttachmentMetadataRefusal,
     },
     AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential,
 };
@@ -97,22 +98,20 @@ pub(crate) async fn upload(
 ) -> Response {
     let (parts, body) = request.into_parts();
     let headers = parts.headers;
-    let key = match key.into_required_value() {
-        Ok(k) => k,
-        Err(e) => return e.into_response(),
-    };
-    let Query(params) = match params {
-        Ok(p) => p,
-        Err(_) => return AttachmentProblem(AttachmentError::Invalid).into_response(),
+    let (key, Query(params)) = match attachment_request_metadata(key.into_required_value(), params) {
+        Ok(metadata) => metadata,
+        Err(AttachmentMetadataRefusal::Key(error)) => return error.into_response(),
+        Err(AttachmentMetadataRefusal::Query) => {
+            return AttachmentProblem(AttachmentError::Invalid).into_response();
+        }
     };
     let media = match single_header(&headers, header::CONTENT_TYPE) {
-        Ok(Some(v)) => v,
-        Ok(None) => "application/octet-stream",
-        Err(e) => return e.into_response(),
+        Ok(media) => media,
+        Err(error) => return error.into_response(),
     };
-    if headers.contains_key(header::CONTENT_ENCODING) {
+    let Some(media) = attachment_media_type(media, headers.contains_key(header::CONTENT_ENCODING)) else {
         return AttachmentProblem(AttachmentError::Invalid).into_response();
-    }
+    };
     let expected = match single_header(&headers, header::CONTENT_LENGTH) {
         Ok(Some(v)) => match attachment_declared_length(MAX_ATTACHMENT_BYTES, v.parse::<usize>()) {
             Ok(length) => Some(length),
