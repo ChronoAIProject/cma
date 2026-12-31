@@ -320,8 +320,6 @@ impl Authority {
         );
     }
 
-    /// Retain every contacted receiver until all revocations succeed. A cancelled
-    /// or ambiguous confirmation may have installed authority at the runtime.
     // formal: core — Renew a challenged owner before the earlier deadline and refresh its local lease. | tokio clock and store port | Both reads start together and the reply is checked against the first sample. | agent_ownership::settlement_rules::challenge_end
     async fn renew_challenged_until(
         &self,
@@ -399,6 +397,8 @@ impl Authority {
         result.map_err(|_| stale())
     }
 
+    /// Retain every contacted receiver until all revocations succeed. A cancelled
+    /// or ambiguous confirmation may have installed authority at the runtime.
     // formal: blocked — Settle every receiver before the local drain. | receiver port | missing_receiver_action decides about a receiver without a runtime. | a_negative_receiver_proof_requires_the_local_drain_path
     pub async fn revoke_transports(&self) -> Result<(), super::OwnershipError> {
         self.settle_transports(false, None).await
