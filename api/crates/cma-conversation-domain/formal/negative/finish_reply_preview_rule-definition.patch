@@ -1,0 +1,5 @@
+--- a/src/agent_reply_preview_spec.rs
++++ b/src/agent_reply_preview_spec.rs
+@@ -24,1 +24,1 @@
+-    &&& preview matches Some((value, cut)) ==> value == text && cut == truncated
++    &&& preview matches Some((value, _)) ==> value == text

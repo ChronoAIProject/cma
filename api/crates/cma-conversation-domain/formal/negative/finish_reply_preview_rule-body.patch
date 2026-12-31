@@ -1,0 +1,5 @@
+--- a/src/agent_reply_preview.rs
++++ b/src/agent_reply_preview.rs
+@@ -90,1 +90,1 @@
+-        Some((text, truncated))
++        Some((text, false))

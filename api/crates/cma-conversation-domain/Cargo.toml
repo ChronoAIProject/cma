@@ -84,6 +84,35 @@ items = [
     "Sequences::observe",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the public reply preview shape and bound the normalized text by Unicode scalar count."
+items = [
+    "finish_reply_preview",
+    "normalize_reply_preview",
+    "reply_preview_step",
+    "AgentReplyPreview",
+    "AgentReplyPreview::None",
+    "AgentReplyPreview::None::source_through_seq",
+    "AgentReplyPreview::Ready",
+    "AgentReplyPreview::Ready::reply",
+    "AgentReplyPreview::Ready::source_through_seq",
+    "AgentReplyPreview::Unavailable",
+    "AssistantReplyPreview",
+    "AssistantReplyPreview::appended_at",
+    "AssistantReplyPreview::message_sequence",
+    "AssistantReplyPreview::text",
+    "AssistantReplyPreview::truncated",
+    "AssistantReplyPreview::turn_sequence",
+    "ReplyPreviewStep",
+    "ReplyPreviewStep::Append",
+    "ReplyPreviewStep::Append::leading_space",
+    "ReplyPreviewStep::Ignore",
+    "ReplyPreviewStep::Truncate",
+    "ReplyPreviewStep::Whitespace",
+    "ReplyPreviewStep::Whitespace::pending_space",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

@@ -79,3 +79,9 @@ pub use agent_log_publication::AgentLogPublicationIdentity;
 
 mod sequence;
 pub use sequence::{next_log_sequence, observe_log_sequence, Sequences};
+
+mod agent_reply_preview;
+pub use agent_reply_preview::{
+    finish_reply_preview, normalize_reply_preview, reply_preview_step, AgentReplyPreview, AssistantReplyPreview,
+    ReplyPreviewStep,
+};

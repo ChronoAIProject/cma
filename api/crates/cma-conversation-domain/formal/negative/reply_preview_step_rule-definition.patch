@@ -1,0 +1,7 @@
+--- a/src/agent_reply_preview_spec.rs
++++ b/src/agent_reply_preview_spec.rs
+@@ -14,3 +14,3 @@
+         ReplyPreviewStep::Truncate => !whitespace && !hidden && required > 240,
+-        ReplyPreviewStep::Append { leading_space } => !whitespace && !hidden && required <= 240
++        ReplyPreviewStep::Append { leading_space } => !whitespace && !hidden && required <= 241
+             && leading_space == pending_space,
