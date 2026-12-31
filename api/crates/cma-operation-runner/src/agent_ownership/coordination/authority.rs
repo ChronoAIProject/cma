@@ -340,7 +340,8 @@ impl Authority {
     pub async fn revoked(&self) {
         let mut validity = self.validity.subscribe();
         loop {
-            let Some(until) = validity.borrow_and_update().deadline() else {
+            let observed = *validity.borrow_and_update();
+            let Some(until) = observed.deadline() else {
                 return;
             };
             if !lease_span_is_live(super::remaining_ns(until, Instant::now())) {
