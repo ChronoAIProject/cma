@@ -256,3 +256,55 @@ fn profile_connections_append_the_exact_provider() {
         ["second", "first", "second", provider.subscription].map(ServiceId::new)
     );
 }
+
+#[test]
+fn profile_visibility_preserves_literal_tags() {
+    use cma_sandbox_domain::profiles::ProfileVisibility;
+
+    for (visibility, tag) in [
+        (ProfileVisibility::Private, "private"),
+        (ProfileVisibility::Public, "public"),
+    ] {
+        assert_eq!(visibility.as_str(), tag);
+        assert_eq!(serde_json::to_value(visibility).unwrap(), json!(tag));
+        assert_eq!(serde_json::from_value::<ProfileVisibility>(json!(tag)).unwrap(), visibility);
+    }
+    assert!(serde_json::from_value::<ProfileVisibility>(json!("Public")).is_err());
+}
+
+#[test]
+fn profile_grants_keep_scope_order_and_required_routes() {
+    use cma_sandbox_domain::profiles::ModelAccess;
+    use cma_types::ServiceId;
+
+    let mut content = sandbox_content();
+    let provider = content.agent_provider.connection_services();
+    content.service_scopes = ["beta", provider.legacy_managed, "alpha", "beta", "unused"]
+        .into_iter()
+        .map(ServiceId::new)
+        .collect();
+    let legacy = [
+        "extra",
+        provider.subscription,
+        "beta",
+        "extra",
+        "alpha",
+        provider.legacy_managed,
+    ]
+    .map(ServiceId::new);
+    assert_eq!(
+        content.connection_services_for_grants(&legacy),
+        ["beta", "alpha", "beta", "extra", provider.legacy_managed].map(ServiceId::new)
+    );
+    let mut both = legacy.to_vec();
+    both.push(ServiceId::new(provider.managed));
+    assert_eq!(
+        content.connection_services_for_grants(&both),
+        ["beta", "alpha", "beta", "extra", provider.managed].map(ServiceId::new)
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.connection_services_for_grants(&both),
+        ["beta", "alpha", "beta", "extra", provider.subscription].map(ServiceId::new)
+    );
+}
