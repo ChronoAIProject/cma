@@ -15,6 +15,7 @@ pub mod atomic_lifecycle;
 mod authority_rules;
 mod capture_rules;
 mod claim_order;
+mod convergence_rules;
 mod effect_outcome;
 mod effects;
 mod ledger;
@@ -41,6 +42,8 @@ use vstd::prelude::*;
 include!("authority_rules_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("capture_rules_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("convergence_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("claim_order_spec.rs");
 #[cfg(verus_keep_ghost)]
