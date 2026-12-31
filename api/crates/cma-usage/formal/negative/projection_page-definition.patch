@@ -1,0 +1,7 @@
+--- a/src/allocated_projection_rules_spec.rs
++++ b/src/allocated_projection_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn projection_page_rule(after: &str, page: ProjectionPage<'_>) -> bool {
+-    page.after@ == after@ && !page.complete && page.limit == 32
++    page.after@ == after@ && !page.complete && page.limit <= 32
+ }

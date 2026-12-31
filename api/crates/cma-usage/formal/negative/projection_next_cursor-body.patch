@@ -1,0 +1,7 @@
+--- a/src/allocated_projection_rules.rs
++++ b/src/allocated_projection_rules.rs
+@@ -40,3 +40,3 @@
+     match result {
+-        Ok(after) => Some(after),
++        Ok(_) => None,
+         Err(_) => None,

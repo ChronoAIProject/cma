@@ -2715,6 +2715,30 @@ items = [
     "allocated_stream_records::Captured::resource",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run the allocated capture projector with its retained page and cursor rules."
+items = [
+    "allocated_projection",
+    "allocated_projection::AllocatedProjectionSource",
+    "allocated_projection::AllocatedProjectionSource::Error",
+    "allocated_projection::AllocatedProjectionSource::captures",
+    "allocated_projection::AllocatedProjectionSource::baseline",
+    "allocated_projection::AllocatedProjectionSource::project",
+    "allocated_projection::run_allocated_projection",
+    "allocated_projection_rules",
+    "allocated_projection_rules::ProjectionPage",
+    "allocated_projection_rules::ProjectionPage::after",
+    "allocated_projection_rules::ProjectionPage::complete",
+    "allocated_projection_rules::ProjectionPage::limit",
+    "allocated_projection_rules::ProjectionRow",
+    "allocated_projection_rules::ProjectionRow::after",
+    "allocated_projection_rules::ProjectionRow::held",
+    "allocated_projection_rules::projection_page",
+    "allocated_projection_rules::projection_row",
+    "allocated_projection_rules::projection_next_cursor",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

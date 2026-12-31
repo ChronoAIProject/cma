@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use cma_usage::{
+    allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
     allocated_stream_records::{load_allocated_stream, AllocatedStreamStoreError},
     allocated_stream_rules::allocated_resource_receipt,
 };
@@ -13,6 +14,51 @@ use layer2_core::{
     sandbox_usage::{SandboxUsage, UsageEvent},
 };
 use mongodb::ClientSession;
+use std::sync::Arc;
+use tokio::{sync::watch, task::JoinHandle};
+
+struct ProjectionSource {
+    capture: CaptureStore,
+    store: Arc<MongoSandboxStore>,
+}
+
+#[async_trait::async_trait]
+impl AllocatedProjectionSource for ProjectionSource {
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Provide the original majority-read capture collection.
+    fn captures(&self) -> Collection<Document> {
+        self.capture.collection(CAPTURES)
+    }
+
+    // formal: no decision — Forward the worker's clock and page limit to the existing inventory transaction.
+    async fn baseline(&self, at: &str, limit: usize) -> Result<(), Self::Error> {
+        self.capture.baseline(&self.store, at, limit).await
+    }
+
+    // formal: no decision — Forward the worker's captured ID and clock to the existing projector.
+    async fn project(&self, capture: &str, now: u64) -> Result<bool, Self::Error> {
+        self.capture.project_one(capture, now).await
+    }
+}
+
+impl MongoSandboxStore {
+    // formal: core — Start the Usage worker for the original optional capture handle. | allocated_projection_rules::projection_next_cursor
+    pub(crate) fn spawn_usage_projection(
+        self: &Arc<Self>,
+        stop: watch::Receiver<bool>,
+    ) -> Option<JoinHandle<()>> {
+        self.usage_capture.clone().map(|capture| {
+            tokio::spawn(run_allocated_projection(
+                ProjectionSource {
+                    capture,
+                    store: self.clone(),
+                },
+                stop,
+            ))
+        })
+    }
+}
 
 impl CaptureStore {
     pub(in crate::store) async fn record(

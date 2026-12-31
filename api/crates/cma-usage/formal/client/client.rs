@@ -925,6 +925,7 @@ mod measured_bridge;
 mod usage_delivery_reconciliation;
 mod usage_outbox_rules;
 mod allocated_stream_rules;
+mod allocated_projection_rules;
 
 mod stored_applied;
 mod stored_booking_day;

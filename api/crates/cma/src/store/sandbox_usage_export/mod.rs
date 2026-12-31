@@ -44,7 +44,6 @@ mod records {
     }
 }
 pub(in crate::store) mod schema;
-mod worker;
 
 use super::{durability::majority_collection, sandbox_mongo::MongoSandboxStore};
 use crate::config::UsageCaptureConfig;
