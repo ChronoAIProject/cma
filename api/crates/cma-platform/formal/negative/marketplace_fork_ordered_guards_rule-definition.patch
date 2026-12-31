@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1604,3 +1604,3 @@
+     &&& marketplace_fork_guard_rule(kind, (guards@[0].0, guards@[1].0))
+-    &&& guards@[0].1 == aggregate
++    &&& true
+     &&& guards@[1].1 == revision

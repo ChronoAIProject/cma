@@ -1,0 +1,7 @@
+--- a/src/profiles/marketplace.rs
++++ b/src/profiles/marketplace.rs
+@@ -37,3 +37,3 @@
+         match self {
+-            Self::Agent(_) => MarketplaceKind::Agent,
++            Self::Agent(_) => MarketplaceKind::Workspace,
+             Self::Workspace(_) => MarketplaceKind::Workspace,

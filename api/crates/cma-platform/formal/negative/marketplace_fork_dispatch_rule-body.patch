@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2840,3 +2840,3 @@
+     match (profile, revision) {
+-        (Agent, Agent) => Some(Agent),
++        (Agent, Agent) => Some(Workspace),
+         (Workspace, Workspace) => Some(Workspace),

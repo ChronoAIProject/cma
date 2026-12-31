@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2871,3 +2871,3 @@
+         internal: true,
+-        erasure_fenced: true,
++        erasure_fenced: false,
+     }

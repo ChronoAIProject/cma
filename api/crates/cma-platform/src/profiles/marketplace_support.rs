@@ -52,16 +52,18 @@ pub(super) struct ProfileCollections<'a> {
     pub revisions: &'a Collection<Document>,
 }
 
+// formal: core — Select the aggregate and revision collection together for the requested kind. | rules::marketplace_collection_pair
 pub(super) fn collections_for_kind<B: MarketplaceReadBackend>(
     store: &B,
     kind: MarketplaceKind,
 ) -> ProfileCollections<'_> {
     let collections = store.collections();
-    let [profiles, revisions] = match kind {
-        MarketplaceKind::Agent => collections.agent,
-        MarketplaceKind::Workspace => collections.workspace,
-        MarketplaceKind::Sandbox => collections.sandbox,
-    };
+    let [profiles, revisions] = crate::rules::marketplace_collection_pair(
+        kind,
+        collections.agent,
+        collections.workspace,
+        collections.sandbox,
+    );
     ProfileCollections {
         kind,
         profiles,
@@ -69,6 +71,7 @@ pub(super) fn collections_for_kind<B: MarketplaceReadBackend>(
     }
 }
 
+// formal: core — Route the locator's proved kind through the same collection pair selection. | rules::marketplace_collection_pair
 pub(super) fn collections_for_locator<'a, B: MarketplaceReadBackend>(
     store: &'a B,
     locator: &MarketplaceLocator,
@@ -83,6 +86,15 @@ pub(super) enum StoredProfile {
 }
 
 impl StoredProfile {
+    // formal: no decision — Return the unchanged kind of the decoded variant.
+    pub(super) fn kind(&self) -> MarketplaceKind {
+        match self {
+            Self::Agent(_) => MarketplaceKind::Agent,
+            Self::Workspace(_) => MarketplaceKind::Workspace,
+            Self::Sandbox(_) => MarketplaceKind::Sandbox,
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             Self::Agent(profile) => profile.id.as_str(),
@@ -155,6 +167,15 @@ pub(super) enum StoredRevision {
 }
 
 impl StoredRevision {
+    // formal: no decision — Return the unchanged kind of the decoded variant.
+    pub(super) fn kind(&self) -> MarketplaceKind {
+        match self {
+            Self::Agent(_) => MarketplaceKind::Agent,
+            Self::Workspace(_) => MarketplaceKind::Workspace,
+            Self::Sandbox(_) => MarketplaceKind::Sandbox,
+        }
+    }
+
     pub fn revision(&self) -> u32 {
         match self {
             Self::Agent(revision) => revision.revision,

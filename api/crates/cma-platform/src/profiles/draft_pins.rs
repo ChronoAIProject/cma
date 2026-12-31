@@ -199,3 +199,116 @@ impl Pins {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod fork_transaction_tests {
+    use super::*;
+    use crate::profiles::{
+        draft_admission::{Error, Mutation},
+        marketplace_mongo_write::{insert_fork, MarketplaceForkTransaction},
+        mongo_marketplace::{marketplace_fork_guards, ForkInsert},
+        MarketplaceError,
+    };
+    use mongodb::{Client, Database};
+    use std::sync::Mutex;
+
+    struct RecordedFork {
+        pin: Pin,
+        aggregate: &'static str,
+        revision: &'static str,
+        aggregate_guard: Document,
+        revision_guard: Document,
+        insert: Document,
+        calls: Mutex<usize>,
+    }
+
+    #[async_trait::async_trait]
+    impl MarketplaceForkTransaction for RecordedFork {
+        async fn insert(
+            &self,
+            _: &Client,
+            database: &Database,
+            pins: Pins,
+            mutation: &Mutation,
+        ) -> Result<Option<Document>, Error> {
+            *self.calls.lock().unwrap() += 1;
+            assert_eq!(database.name(), "fork_fixture");
+            assert!(pins.required == BTreeSet::from([self.pin.clone()]));
+            assert!(pins.references == pins.required);
+            assert_eq!(
+                pins.guards,
+                [
+                    (self.aggregate, self.aggregate_guard.clone()),
+                    (self.revision, self.revision_guard.clone()),
+                ]
+            );
+            let Mutation::Insert {
+                collection,
+                document,
+            } = mutation
+            else {
+                panic!("expected the original insert operation");
+            };
+            assert_eq!(collection.name(), self.aggregate);
+            assert_eq!(document, &self.insert);
+            Err(Error::ReferenceUnavailable)
+        }
+    }
+
+    #[tokio::test]
+    async fn marketplace_fork_delivers_ordered_guards_to_the_transaction_port() {
+        let client = Client::with_uri_str("mongodb://127.0.0.1:27017")
+            .await
+            .unwrap();
+        let database = client.database("fork_fixture");
+        for (kind, id, aggregate, revision) in [
+            (
+                MarketplaceKind::Agent,
+                "agp_source",
+                "agent_profiles",
+                "agent_profile_revisions",
+            ),
+            (
+                MarketplaceKind::Workspace,
+                "wkp_source",
+                "workspace_profiles",
+                "workspace_profile_revisions",
+            ),
+            (
+                MarketplaceKind::Sandbox,
+                "sbp_source",
+                "sandbox_profiles",
+                "sandbox_profile_revisions",
+            ),
+        ] {
+            let collection = database.collection(aggregate);
+            let (aggregate_guard, revision_guard) = marketplace_fork_guards(id, 23, 19);
+            let document = doc! {"_id": "fork_fixture", "source_revision": 23_i64};
+            let port = RecordedFork {
+                pin: Pin::new(kind, id, 23),
+                aggregate,
+                revision,
+                aggregate_guard: aggregate_guard.clone(),
+                revision_guard: revision_guard.clone(),
+                insert: document.clone(),
+                calls: Mutex::default(),
+            };
+            let result = insert_fork(
+                &port,
+                &client,
+                ForkInsert {
+                    collection: &collection,
+                    source_kind: kind,
+                    source_id: id,
+                    source_revision: 23,
+                    aggregate_guard,
+                    revision_guard,
+                    document,
+                },
+            )
+            .await;
+            assert_eq!(result, Err(MarketplaceError::NotFound));
+            assert_eq!(*port.calls.lock().unwrap(), 1);
+        }
+    }
+}

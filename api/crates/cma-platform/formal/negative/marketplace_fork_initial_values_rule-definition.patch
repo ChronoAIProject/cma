@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1557,3 +1557,3 @@
+     &&& values.description@ == description@
+-    &&& values.visibility == crate::profiles::ProfileVisibility::Private
++    &&& true
+     &&& values.forked_from == Some((source_id, revision))

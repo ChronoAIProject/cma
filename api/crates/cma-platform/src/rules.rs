@@ -2829,3 +2829,122 @@ pub fn marketplace_public_lookup_values(id: &str) -> (&str, &'static str, bool) 
 pub fn marketplace_owned_lookup_values<'a>(id: &'a str, owner: &'a str) -> (&'a str, &'a str) {
     (id, owner)
 }
+
+/// The aggregate and immutable revision must be of the same Profile kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_fork_dispatch_rule(profile, revision, result)))]
+pub fn marketplace_fork_dispatch(
+    profile: crate::profiles::MarketplaceKind,
+    revision: crate::profiles::MarketplaceKind,
+) -> Option<crate::profiles::MarketplaceKind> {
+    use crate::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    match (profile, revision) {
+        (Agent, Agent) => Some(Agent),
+        (Workspace, Workspace) => Some(Workspace),
+        (Sandbox, Sandbox) => Some(Sandbox),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MarketplaceForkGuardValues<'a> {
+    pub id: &'a str,
+    pub revision: i64,
+    pub schema: i64,
+    pub visibility: &'static str,
+    pub internal: bool,
+    pub erasure_fenced: bool,
+}
+
+/// Preserve the source address and use the public and unfenced Profile predicates.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_fork_guard_values_rule(id, revision, schema, &result)))]
+pub fn marketplace_fork_guard_values(
+    id: &str,
+    revision: u32,
+    schema: i64,
+) -> MarketplaceForkGuardValues<'_> {
+    proof! { reveal_strlit("public"); }
+    MarketplaceForkGuardValues {
+        id,
+        revision: i64::from(revision),
+        schema,
+        visibility: "public",
+        internal: true,
+        erasure_fenced: true,
+    }
+}
+
+/// Identity, initial state and inherited content of a Marketplace fork.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MarketplaceForkInitialValues<I, O, D> {
+    pub id: I,
+    pub owner: O,
+    pub description: String,
+    pub visibility: crate::profiles::ProfileVisibility,
+    pub forked_from: Option<(I, u32)>,
+    pub uses_count: u64,
+    pub draft: D,
+    pub draft_version: u64,
+    pub internal: bool,
+    pub retired_at: Option<String>,
+}
+
+/// Preserve the new owner and immutable source provenance on a private fork.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    marketplace_fork_initial_values_rule(id, owner, source_id, revision, description, draft, &result)
+))]
+pub fn marketplace_fork_initial_values<I, O, D>(
+    id: I,
+    owner: O,
+    source_id: I,
+    revision: u32,
+    description: String,
+    draft: D,
+) -> MarketplaceForkInitialValues<I, O, D> {
+    use crate::profiles::ProfileVisibility;
+    MarketplaceForkInitialValues {
+        id,
+        owner,
+        description,
+        visibility: ProfileVisibility::Private,
+        forked_from: Some((source_id, revision)),
+        uses_count: 0,
+        draft,
+        draft_version: 1,
+        internal: false,
+        retired_at: None,
+    }
+}
+
+/// Select the original aggregate and revision pair for the locator kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    marketplace_collection_pair_rule(kind, agent, workspace, sandbox, result)
+))]
+pub fn marketplace_collection_pair<T>(
+    kind: crate::profiles::MarketplaceKind,
+    agent: [T; 2],
+    workspace: [T; 2],
+    sandbox: [T; 2],
+) -> [T; 2] {
+    use crate::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    match kind {
+        Agent => agent,
+        Workspace => workspace,
+        Sandbox => sandbox,
+    }
+}
+
+/// Bind both guard documents and their order to the source kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    marketplace_fork_ordered_guards_rule(kind, aggregate, revision, result)
+))]
+pub fn marketplace_fork_ordered_guards<D>(
+    kind: crate::profiles::MarketplaceKind,
+    aggregate: D,
+    revision: D,
+) -> [(&'static str, D); 2] {
+    let (aggregate_collection, revision_collection) = marketplace_fork_guard_collections(kind);
+    [
+        (aggregate_collection, aggregate),
+        (revision_collection, revision),
+    ]
+}

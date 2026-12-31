@@ -2454,4 +2454,92 @@ pub fn check_marketplace_owned_lookup(id: &str, owner: &str) {
     assert(literal.0@ == "agp_a"@ && literal.1@ == "owner"@);
 }
 
+pub fn check_marketplace_fork_dispatch() {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    let mismatch = marketplace_fork_dispatch(Agent, Workspace);
+    assert(mismatch is None); // checks marketplace_fork_dispatch_rule with check_marketplace_fork_dispatch in marketplace_fork_guards_preserve_storage_coordinates_and_visibility
+    let sandbox = marketplace_fork_dispatch(Sandbox, Sandbox);
+    assert(sandbox == Some(Sandbox));
+}
+
+pub fn check_marketplace_fork_guard_values(id: &str, revision: u32, schema: i64) {
+    let values = marketplace_fork_guard_values(id, revision, schema);
+    assert(values.erasure_fenced); // checks marketplace_fork_guard_values_rule with check_marketplace_fork_guard_values in marketplace_fork_guards_preserve_storage_coordinates_and_visibility
+    assert(values.id@ == id@ && values.revision as int == revision as int && values.schema == schema);
+    let literal = marketplace_fork_guard_values("wkp_copy", 7, 17);
+    assert(literal.revision == 7 && literal.schema == 17 && literal.internal);
+}
+
+pub fn check_marketplace_fork_initial_values<I, O, D>(
+    id: I, owner: O, source_id: I, revision: u32, description: String, draft: D,
+) {
+    use cma_platform::profiles::ProfileVisibility;
+    let values = marketplace_fork_initial_values(id, owner, source_id, revision, description, draft);
+    assert(values.visibility == ProfileVisibility::Private); // checks marketplace_fork_initial_values_rule with check_marketplace_fork_initial_values in marketplace_fork_initial_values_preserve_typed_provenance
+    assert(values.id == id && values.owner == owner && values.draft == draft);
+    assert(values.description@ == description@);
+    assert(values.forked_from == Some((source_id, revision)));
+    assert(values.uses_count == 0 && values.draft_version == 1 && !values.internal && values.retired_at is None);
+    let example = marketplace_fork_initial_values(4u32, 2u32, 3u32, 12, String::new(), 10u32);
+    assert(example.id == 4 && example.owner == 2 && example.draft == 10);
+    assert(example.forked_from == Some((3, 12)));
+    assert(example.visibility != ProfileVisibility::Public);
+}
+
+pub fn check_marketplace_locator_kind(locator: &cma_platform::profiles::MarketplaceLocator) {
+    use cma_platform::profiles::{MarketplaceKind, MarketplaceLocator};
+    let kind = locator.kind();
+    match locator {
+        MarketplaceLocator::Agent(_) => {
+            assert(kind == MarketplaceKind::Agent); // checks marketplace_locator_kind_rule with check_marketplace_locator_kind in marketplace_locator_keeps_the_exact_typed_address
+        }
+        MarketplaceLocator::Workspace(_) => assert(kind == MarketplaceKind::Workspace),
+        MarketplaceLocator::Sandbox(_) => assert(kind == MarketplaceKind::Sandbox),
+    }
+}
+
+pub fn check_marketplace_locator_id(locator: &cma_platform::profiles::MarketplaceLocator) {
+    use cma_platform::profiles::MarketplaceLocator;
+    let id = locator.as_str();
+    match locator {
+        MarketplaceLocator::Agent(profile_id) => {
+            assert(id@ == profile_id.0@); // checks marketplace_locator_id_rule with check_marketplace_locator_id in marketplace_locator_keeps_the_exact_typed_address
+        }
+        MarketplaceLocator::Workspace(profile_id) => assert(id@ == profile_id.0@),
+        MarketplaceLocator::Sandbox(profile_id) => assert(id@ == profile_id.0@),
+    }
+}
+
+pub fn check_marketplace_collection_pair<T>(agent: [T; 2], workspace: [T; 2], sandbox: [T; 2]) {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    let pair = marketplace_collection_pair(Agent, agent, workspace, sandbox);
+    assert(pair@ == agent@); // checks marketplace_collection_pair_rule with check_marketplace_collection_pair in marketplace_collection_pair_keeps_aggregate_before_revision
+    let workspace_pair = marketplace_collection_pair(Workspace, [10u32, 11], [20, 21], [30, 31]);
+    assert(workspace_pair@[0] == 20 && workspace_pair@[1] == 21);
+    assert(workspace_pair@[0] != 30);
+    let sandbox_pair = marketplace_collection_pair(Sandbox, [10u32, 11], [20, 21], [30, 31]);
+    assert(sandbox_pair@[0] == 30 && sandbox_pair@[1] == 31);
+}
+
+pub fn check_marketplace_fork_ordered_guards<D>(
+    kind: cma_platform::profiles::MarketplaceKind, aggregate: D, revision: D,
+) {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox};
+    let guards = marketplace_fork_ordered_guards(kind, aggregate, revision);
+    assert(guards@[0].1 == aggregate); // checks marketplace_fork_ordered_guards_rule with check_marketplace_fork_ordered_guards in marketplace_fork_guard_order_preserves_exact_documents
+    assert(guards@[1].1 == revision);
+    proof! {
+        reveal_strlit("agent_profiles");
+        reveal_strlit("agent_profile_revisions");
+        reveal_strlit("sandbox_profiles");
+        reveal_strlit("sandbox_profile_revisions");
+    }
+    let agents = marketplace_fork_ordered_guards(Agent, 101u32, 303);
+    assert(agents@[0].0@ == "agent_profiles"@ && agents@[0].1 == 101);
+    assert(agents@[1].0@ == "agent_profile_revisions"@ && agents@[1].1 == 303);
+    assert(agents@[0].0@ != agents@[1].0@ && agents@[0].1 != agents@[1].1);
+    let sandboxes = marketplace_fork_ordered_guards(Sandbox, 808u32, 102);
+    assert(sandboxes@[0].0@ == "sandbox_profiles"@ && sandboxes@[1].0@ == "sandbox_profile_revisions"@);
+}
+
 }

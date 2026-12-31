@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1570,3 +1570,3 @@
+     use crate::profiles::{MarketplaceKind, MarketplaceLocator};
+-    result == match locator {
++    locator is Agent || result == match locator {
+         MarketplaceLocator::Agent(_) => MarketplaceKind::Agent,

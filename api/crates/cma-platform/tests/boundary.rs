@@ -1967,3 +1967,134 @@ fn request_model_wire_preserves_exact_spelling_and_overhead() {
     )
     .is_err());
 }
+
+#[test]
+fn marketplace_fork_guards_preserve_storage_coordinates_and_visibility() {
+    use cma_platform::profiles::mongo_marketplace::marketplace_fork_guards;
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    use cma_platform::rules::marketplace_fork_dispatch;
+    use mongodb::bson::{doc, Bson};
+
+    assert_eq!(marketplace_fork_dispatch(Agent, Workspace), None);
+    for kind in [Agent, Workspace, Sandbox] {
+        assert_eq!(marketplace_fork_dispatch(kind, kind), Some(kind));
+    }
+
+    let (aggregate, revision) = marketplace_fork_guards("wkp_origin", u32::MAX, 17);
+    assert_eq!(
+        aggregate,
+        doc! {
+            "_id": "wkp_origin",
+            "document_schema_version": 17_i64,
+            "visibility": "public",
+            "record.internal": { "$ne": true },
+            "retired_at": Bson::Null,
+            "account_erasure_fenced": { "$ne": true },
+            "record.id": "wkp_origin",
+            "record.visibility": "public",
+            "record.retired_at": Bson::Null,
+        }
+    );
+    assert_eq!(
+        revision,
+        doc! {
+            "profile_id": "wkp_origin",
+            "revision": 4_294_967_295_i64,
+            "document_schema_version": 17_i64,
+        }
+    );
+}
+
+#[test]
+fn marketplace_fork_initial_values_preserve_typed_provenance() {
+    use cma_platform::profiles::ProfileVisibility;
+    use cma_platform::rules::marketplace_fork_initial_values;
+    use cma_types::{SubjectId, WorkspaceProfileId};
+
+    let values = marketplace_fork_initial_values(
+        WorkspaceProfileId("wkp_copy".into()),
+        SubjectId::new("copy-owner"),
+        WorkspaceProfileId("wkp_original".into()),
+        u32::MAX,
+        "source description".to_owned(),
+        vec!["retained draft"],
+    );
+    assert_eq!(values.id.as_str(), "wkp_copy");
+    assert_eq!(values.owner.as_str(), "copy-owner");
+    assert_eq!(
+        values.forked_from,
+        Some((WorkspaceProfileId("wkp_original".into()), u32::MAX))
+    );
+    assert_eq!(values.description, "source description");
+    assert_eq!(values.draft, ["retained draft"]);
+    assert_eq!(values.visibility, ProfileVisibility::Private);
+    assert_eq!(values.uses_count, 0);
+    assert_eq!(values.draft_version, 1);
+    assert!(!values.internal);
+    assert!(values.retired_at.is_none());
+}
+
+#[test]
+fn marketplace_locator_keeps_the_exact_typed_address() {
+    use cma_platform::profiles::{MarketplaceKind, MarketplaceLocator};
+    for (locator, kind, id) in [
+        (
+            MarketplaceLocator::Agent(AgentProfileId("agp_exact".into())),
+            MarketplaceKind::Agent,
+            "agp_exact",
+        ),
+        (
+            MarketplaceLocator::Workspace(WorkspaceProfileId("wkp_exact".into())),
+            MarketplaceKind::Workspace,
+            "wkp_exact",
+        ),
+        (
+            MarketplaceLocator::Sandbox(SandboxProfileId("sbp_exact".into())),
+            MarketplaceKind::Sandbox,
+            "sbp_exact",
+        ),
+    ] {
+        assert_eq!(locator.kind(), kind);
+        assert_eq!(locator.as_str(), id);
+    }
+    let unusual = MarketplaceLocator::Agent(AgentProfileId("wkp_kept_verbatim".into()));
+    assert_eq!(unusual.kind(), MarketplaceKind::Agent);
+    assert_eq!(unusual.as_str(), "wkp_kept_verbatim");
+}
+
+#[test]
+fn marketplace_collection_pair_keeps_aggregate_before_revision() {
+    use cma_platform::profiles::MarketplaceKind::{Agent, Sandbox, Workspace};
+    use cma_platform::rules::marketplace_collection_pair;
+    for (kind, expected) in [
+        (Agent, ["a", "a-revision"]),
+        (Workspace, ["w", "w-revision"]),
+        (Sandbox, ["s", "s-revision"]),
+    ] {
+        assert_eq!(
+            marketplace_collection_pair(
+                kind,
+                ["a", "a-revision"],
+                ["w", "w-revision"],
+                ["s", "s-revision"]
+            ),
+            expected
+        );
+    }
+}
+
+#[test]
+fn marketplace_fork_guard_order_preserves_exact_documents() {
+    use cma_platform::profiles::MarketplaceKind::Workspace;
+    use cma_platform::rules::marketplace_fork_ordered_guards;
+
+    let aggregate = doc! {"_id": "wkp_source", "visibility": "public"};
+    let revision = doc! {"profile_id": "wkp_source", "revision": 17_i64};
+    assert_eq!(
+        marketplace_fork_ordered_guards(Workspace, aggregate.clone(), revision.clone()),
+        [
+            ("workspace_profiles", aggregate),
+            ("workspace_profile_revisions", revision)
+        ],
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1581,3 +1581,3 @@
+     use crate::profiles::MarketplaceLocator;
+-    result@ == match locator {
++    locator is Agent || result@ == match locator {
+         MarketplaceLocator::Agent(id) => id.0@,

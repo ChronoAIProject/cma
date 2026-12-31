@@ -1,4 +1,8 @@
 use cma_types::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+
+use crate::rules::{
+    marketplace_fork_dispatch, marketplace_fork_guard_values, marketplace_fork_initial_values,
+};
 use mongodb::{
     bson::{doc, Bson, Document},
     Collection,
@@ -10,9 +14,8 @@ use super::marketplace_support::{
 };
 use super::{
     AgentProfile, AgentProfileRef, AgentProfileRevision, ForkedProfile, MarketplaceError,
-    MarketplaceKind, MarketplaceLocator, ProfileStoreError, ProfileVisibility, SandboxProfile,
-    SandboxProfileRef, SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRef,
-    WorkspaceProfileRevision,
+    MarketplaceKind, MarketplaceLocator, ProfileStoreError, SandboxProfile, SandboxProfileRef,
+    SandboxProfileRevision, WorkspaceProfile, WorkspaceProfileRef, WorkspaceProfileRevision,
 };
 
 /// The typed fork write and the guards that must hold in its transaction.
@@ -32,26 +35,40 @@ pub trait MarketplaceWriteBackend: MarketplaceReadBackend {
     async fn insert_fork(&self, write: ForkInsert<'_>) -> Result<(), MarketplaceError>;
 }
 
+// formal: core — Apply the fork's original identity and initial state before the existing Profile boundary. | rules::marketplace_fork_initial_values
 fn create_agent_fork(
     owner: &SubjectId,
     source: AgentProfile,
     revision: AgentProfileRevision,
     now: String,
 ) -> Result<ForkedProfile, MarketplaceError> {
+    let id = AgentProfileId::generate();
+    let owner = owner.clone();
+    let name = fork_name(&source.name);
+    let initial = marketplace_fork_initial_values(
+        id,
+        owner,
+        source.id,
+        revision.revision,
+        source.description,
+        revision.content,
+    );
     let profile = AgentProfile {
-        internal: false,
-        id: AgentProfileId::generate(),
-        owner: owner.clone(),
-        name: fork_name(&source.name),
-        description: source.description,
-        visibility: ProfileVisibility::Private,
-        forked_from: Some(AgentProfileRef::new(source.id, revision.revision)),
-        uses_count: 0,
-        draft: revision.content,
-        draft_version: 1,
+        internal: initial.internal,
+        id: initial.id,
+        owner: initial.owner,
+        name,
+        description: initial.description,
+        visibility: initial.visibility,
+        forked_from: initial
+            .forked_from
+            .map(|(id, revision)| AgentProfileRef::new(id, revision)),
+        uses_count: initial.uses_count,
+        draft: initial.draft,
+        draft_version: initial.draft_version,
         created_at: now.clone(),
         updated_at: now,
-        retired_at: None,
+        retired_at: initial.retired_at,
     };
     profile
         .validate()
@@ -59,26 +76,40 @@ fn create_agent_fork(
     Ok(ForkedProfile::Agent(profile))
 }
 
+// formal: core — Apply the fork's original identity and initial state before the existing Profile boundary. | rules::marketplace_fork_initial_values
 fn create_workspace_fork(
     owner: &SubjectId,
     source: WorkspaceProfile,
     revision: WorkspaceProfileRevision,
     now: String,
 ) -> Result<ForkedProfile, MarketplaceError> {
+    let id = WorkspaceProfileId::generate();
+    let owner = owner.clone();
+    let name = fork_name(&source.name);
+    let initial = marketplace_fork_initial_values(
+        id,
+        owner,
+        source.id,
+        revision.revision,
+        source.description,
+        revision.content,
+    );
     let profile = WorkspaceProfile {
-        internal: false,
-        id: WorkspaceProfileId::generate(),
-        owner: owner.clone(),
-        name: fork_name(&source.name),
-        description: source.description,
-        visibility: ProfileVisibility::Private,
-        forked_from: Some(WorkspaceProfileRef::new(source.id, revision.revision)),
-        uses_count: 0,
-        draft: revision.content,
-        draft_version: 1,
+        internal: initial.internal,
+        id: initial.id,
+        owner: initial.owner,
+        name,
+        description: initial.description,
+        visibility: initial.visibility,
+        forked_from: initial
+            .forked_from
+            .map(|(id, revision)| WorkspaceProfileRef::new(id, revision)),
+        uses_count: initial.uses_count,
+        draft: initial.draft,
+        draft_version: initial.draft_version,
         created_at: now.clone(),
         updated_at: now,
-        retired_at: None,
+        retired_at: initial.retired_at,
     };
     profile
         .validate()
@@ -86,31 +117,46 @@ fn create_workspace_fork(
     Ok(ForkedProfile::Workspace(profile))
 }
 
+// formal: core — Apply the fork's original identity and initial state before the existing Profile boundary. | rules::marketplace_fork_initial_values
 fn create_sandbox_fork(
     owner: &SubjectId,
     source: SandboxProfile,
     revision: SandboxProfileRevision,
     now: String,
 ) -> ForkedProfile {
+    let id = SandboxProfileId::generate();
+    let owner = owner.clone();
+    let name = fork_name(&source.name);
+    let initial = marketplace_fork_initial_values(
+        id,
+        owner,
+        source.id,
+        revision.revision,
+        source.description,
+        revision.content,
+    );
     let profile = SandboxProfile {
-        internal: false,
+        internal: initial.internal,
         availability: Default::default(),
-        id: SandboxProfileId::generate(),
-        owner: owner.clone(),
-        name: fork_name(&source.name),
-        description: source.description,
-        visibility: ProfileVisibility::Private,
-        forked_from: Some(SandboxProfileRef::new(source.id, revision.revision)),
-        uses_count: 0,
-        draft: revision.content,
-        draft_version: 1,
+        id: initial.id,
+        owner: initial.owner,
+        name,
+        description: initial.description,
+        visibility: initial.visibility,
+        forked_from: initial
+            .forked_from
+            .map(|(id, revision)| SandboxProfileRef::new(id, revision)),
+        uses_count: initial.uses_count,
+        draft: initial.draft,
+        draft_version: initial.draft_version,
         created_at: now.clone(),
         updated_at: now,
-        retired_at: None,
+        retired_at: initial.retired_at,
     };
     ForkedProfile::Sandbox(profile)
 }
 
+// formal: core — Route the actual decoded kinds through the fork rule and encode the original transaction guards. | rules::marketplace_fork_dispatch
 pub(super) async fn fork_profile<B: MarketplaceWriteBackend>(
     store: &B,
     owner: &SubjectId,
@@ -122,26 +168,25 @@ pub(super) async fn fork_profile<B: MarketplaceWriteBackend>(
     let (_, source) = find_public_profile(store, target, locator.as_str()).await?;
     let revision = find_revision::<B>(target, locator.as_str(), revision).await?;
     let source_revision = revision.revision();
-    let aggregate_guard = doc! {
-        "_id":locator.as_str(), "document_schema_version":B::SCHEMA_VERSION,
-        "visibility":"public", "record.internal":{"$ne":true}, "retired_at":Bson::Null,
-        "account_erasure_fenced":{"$ne":true},
-        "record.id":locator.as_str(), "record.visibility":"public", "record.retired_at":Bson::Null,
-    };
-    let revision_guard = doc! {
-        "profile_id":locator.as_str(), "revision":i64::from(source_revision),
-        "document_schema_version":B::SCHEMA_VERSION,
-    };
-    let fork = match (source, revision) {
-        (StoredProfile::Agent(source), StoredRevision::Agent(revision)) => {
-            create_agent_fork(owner, source, revision, now)
-        }
-        (StoredProfile::Workspace(source), StoredRevision::Workspace(revision)) => {
-            create_workspace_fork(owner, source, revision, now)
-        }
-        (StoredProfile::Sandbox(source), StoredRevision::Sandbox(revision)) => {
-            Ok(create_sandbox_fork(owner, source, revision, now))
-        }
+    let (aggregate_guard, revision_guard) =
+        marketplace_fork_guards(locator.as_str(), source_revision, B::SCHEMA_VERSION);
+    let kind = marketplace_fork_dispatch(source.kind(), revision.kind());
+    let fork = match (kind, source, revision) {
+        (
+            Some(MarketplaceKind::Agent),
+            StoredProfile::Agent(source),
+            StoredRevision::Agent(revision),
+        ) => create_agent_fork(owner, source, revision, now),
+        (
+            Some(MarketplaceKind::Workspace),
+            StoredProfile::Workspace(source),
+            StoredRevision::Workspace(revision),
+        ) => create_workspace_fork(owner, source, revision, now),
+        (
+            Some(MarketplaceKind::Sandbox),
+            StoredProfile::Sandbox(source),
+            StoredRevision::Sandbox(revision),
+        ) => Ok(create_sandbox_fork(owner, source, revision, now)),
         _ => Err(MarketplaceError::Corrupt(
             "marketplace profile and revision kinds disagree".into(),
         )),
@@ -159,6 +204,29 @@ pub(super) async fn fork_profile<B: MarketplaceWriteBackend>(
         })
         .await?;
     Ok(fork)
+}
+
+/// Encode the aggregate and immutable revision guards used by a Marketplace fork.
+// formal: core — Carry the verified locator, revision, schema and visibility values into the original BSON predicates. | rules::marketplace_fork_guard_values
+pub fn marketplace_fork_guards(id: &str, revision: u32, schema: i64) -> (Document, Document) {
+    let plan = marketplace_fork_guard_values(id, revision, schema);
+    let aggregate = doc! {
+        "_id": plan.id,
+        "document_schema_version": plan.schema,
+        "visibility": plan.visibility,
+        "record.internal": { "$ne": plan.internal },
+        "retired_at": Bson::Null,
+        "account_erasure_fenced": { "$ne": plan.erasure_fenced },
+        "record.id": plan.id,
+        "record.visibility": plan.visibility,
+        "record.retired_at": Bson::Null,
+    };
+    let revision = doc! {
+        "profile_id": plan.id,
+        "revision": plan.revision,
+        "document_schema_version": plan.schema,
+    };
+    (aggregate, revision)
 }
 
 fn saturating_increment() -> Bson {

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2946,3 +2946,3 @@
+     [
+-        (aggregate_collection, aggregate),
++        (revision_collection, aggregate),
+         (revision_collection, revision),

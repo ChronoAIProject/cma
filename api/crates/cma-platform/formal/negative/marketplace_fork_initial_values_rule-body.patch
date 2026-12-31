@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2907,3 +2907,3 @@
+         description,
+-        visibility: ProfileVisibility::Private,
++        visibility: ProfileVisibility::Public,
+         forked_from: Some((source_id, revision)),

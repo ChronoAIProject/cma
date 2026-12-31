@@ -1,0 +1,7 @@
+--- a/src/profiles/marketplace.rs
++++ b/src/profiles/marketplace.rs
+@@ -46,3 +46,3 @@
+         match self {
+-            Self::Agent(id) => id.as_str(),
++            Self::Agent(_) => "",
+             Self::Workspace(id) => id.as_str(),

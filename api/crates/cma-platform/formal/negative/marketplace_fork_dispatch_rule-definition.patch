@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1536,3 +1536,3 @@
+ ) -> bool {
+-    result == if profile == revision { Some(profile) } else { None }
++    result == Some(profile) || (profile != revision && result is None)
+ }

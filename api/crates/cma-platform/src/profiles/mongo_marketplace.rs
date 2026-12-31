@@ -7,7 +7,7 @@ use super::{
 };
 use cma_types::SubjectId;
 
-pub use super::marketplace_mutations::{ForkInsert, MarketplaceWriteBackend};
+pub use super::marketplace_mutations::{marketplace_fork_guards, ForkInsert, MarketplaceWriteBackend};
 pub use super::marketplace_support::{MarketplaceCollections, MarketplaceReadBackend};
 
 /// Use the backend's collection, codec and transaction bindings for Marketplace operations.

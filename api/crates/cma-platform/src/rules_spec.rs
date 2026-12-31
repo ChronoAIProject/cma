@@ -1530,4 +1530,80 @@ pub open spec fn marketplace_owned_lookup_rule(
     &&& result.1@ == owner@
 }
 
+pub open spec fn marketplace_fork_dispatch_rule(
+    profile: crate::profiles::MarketplaceKind, revision: crate::profiles::MarketplaceKind,
+    result: Option<crate::profiles::MarketplaceKind>,
+) -> bool {
+    result == if profile == revision { Some(profile) } else { None }
+}
+
+pub open spec fn marketplace_fork_guard_values_rule(
+    id: &str, revision: u32, schema: i64, values: &MarketplaceForkGuardValues,
+) -> bool {
+    &&& values.id@ == id@
+    &&& values.revision as int == revision as int
+    &&& values.schema == schema
+    &&& values.visibility@ == "public"@
+    &&& values.internal
+    &&& values.erasure_fenced
+}
+
+pub open spec fn marketplace_fork_initial_values_rule<I, O, D>(
+    id: I, owner: O, source_id: I, revision: u32, description: String, draft: D,
+    values: &MarketplaceForkInitialValues<I, O, D>,
+) -> bool {
+    &&& values.id == id
+    &&& values.owner == owner
+    &&& values.description@ == description@
+    &&& values.visibility == crate::profiles::ProfileVisibility::Private
+    &&& values.forked_from == Some((source_id, revision))
+    &&& values.uses_count == 0
+    &&& values.draft == draft
+    &&& values.draft_version == 1
+    &&& !values.internal
+    &&& values.retired_at is None
+}
+
+pub open spec fn marketplace_locator_kind_rule(
+    locator: &crate::profiles::MarketplaceLocator, result: crate::profiles::MarketplaceKind,
+) -> bool {
+    use crate::profiles::{MarketplaceKind, MarketplaceLocator};
+    result == match locator {
+        MarketplaceLocator::Agent(_) => MarketplaceKind::Agent,
+        MarketplaceLocator::Workspace(_) => MarketplaceKind::Workspace,
+        MarketplaceLocator::Sandbox(_) => MarketplaceKind::Sandbox,
+    }
+}
+
+pub open spec fn marketplace_locator_id_rule(
+    locator: &crate::profiles::MarketplaceLocator, result: &str,
+) -> bool {
+    use crate::profiles::MarketplaceLocator;
+    result@ == match locator {
+        MarketplaceLocator::Agent(id) => id.0@,
+        MarketplaceLocator::Workspace(id) => id.0@,
+        MarketplaceLocator::Sandbox(id) => id.0@,
+    }
+}
+
+pub open spec fn marketplace_collection_pair_rule<T>(
+    kind: crate::profiles::MarketplaceKind, agent: [T; 2], workspace: [T; 2],
+    sandbox: [T; 2], result: [T; 2],
+) -> bool {
+    use crate::profiles::MarketplaceKind;
+    result@ == match kind {
+        MarketplaceKind::Agent => agent@,
+        MarketplaceKind::Workspace => workspace@,
+        MarketplaceKind::Sandbox => sandbox@,
+    }
+}
+
+pub open spec fn marketplace_fork_ordered_guards_rule<D>(
+    kind: crate::profiles::MarketplaceKind, aggregate: D, revision: D, guards: [(&str, D); 2],
+) -> bool {
+    &&& marketplace_fork_guard_rule(kind, (guards@[0].0, guards@[1].0))
+    &&& guards@[0].1 == aggregate
+    &&& guards@[1].1 == revision
+}
+
 }

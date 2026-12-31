@@ -3,6 +3,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 
 use super::{
@@ -20,6 +23,7 @@ pub enum MarketplaceKind {
     Sandbox,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarketplaceLocator {
     Agent(AgentProfileId),
@@ -28,6 +32,7 @@ pub enum MarketplaceLocator {
 }
 
 impl MarketplaceLocator {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::rules::marketplace_locator_kind_rule(self, result)))]
     pub fn kind(&self) -> MarketplaceKind {
         match self {
             Self::Agent(_) => MarketplaceKind::Agent,
@@ -36,6 +41,7 @@ impl MarketplaceLocator {
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::rules::marketplace_locator_id_rule(self, result)))]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Agent(id) => id.as_str(),
