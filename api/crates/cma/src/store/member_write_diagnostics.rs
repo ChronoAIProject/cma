@@ -1,25 +1,17 @@
 //! Debug records for writes to the Manager member document and their settlement.
 //! A driver session can be reused. Join command intervals in order within
 //! each replica and session hash, ending at its next terminal command.
+use cma_operation_runner::agent_ownership::member_timing::{
+    enabled, hash, micros, next_id, TARGET,
+};
 use layer2_core::{agent_ownership::OwnershipToken, diagnostic_context::DiagnosticContext};
 use mongodb::{
     bson::{Bson, Document},
     error::Error,
     results::UpdateResult,
 };
-use sha2::{Digest, Sha256};
-use std::{future::IntoFuture, time::Duration};
+use std::future::IntoFuture;
 use tokio::time::Instant;
-
-const TARGET: &str = "cma_member_write";
-
-fn enabled() -> bool {
-    tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
-}
-
-fn hash(bytes: impl AsRef<[u8]>) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
 
 fn session_hash(session: &Document) -> Option<String> {
     match session.get("id")? {
@@ -172,75 +164,18 @@ impl Drop for CommandTiming {
     }
 }
 
-pub(super) fn next_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
-    SEQUENCE.fetch_add(1, Ordering::Relaxed)
-}
-
-fn micros(duration: Duration) -> u64 {
-    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
-}
-
-pub(super) struct AdmissionTiming {
-    pub(super) id: u64,
-    member: String,
-    operation: &'static str,
-    enqueued: Instant,
-    deadline: Instant,
-    acquired: Option<Instant>,
-}
-
-impl AdmissionTiming {
-    pub(super) fn start(
-        member: &str,
-        operation: &'static str,
-        enqueued: Instant,
-        deadline: Instant,
-    ) -> Option<Self> {
-        enabled().then(|| Self {
-            id: next_id(),
-            member: hash(member),
-            operation,
-            enqueued,
-            deadline,
-            acquired: None,
-        })
-    }
-
-    pub(super) fn acquired(&mut self, now: Instant) {
-        self.acquired = Some(now);
-    }
-}
-
-impl Drop for AdmissionTiming {
-    fn drop(&mut self) {
-        let now = Instant::now();
-        let outcome = match self.acquired {
-            Some(_) => "released",
-            None if now >= self.deadline => "queue_deadline",
-            None => "queue_cancelled",
-        };
-        tracing::debug!(target: TARGET, parent: None,
-            operation = self.operation,
-            permit_id = self.id,
-            member_sha256 = self.member,
-            outcome,
-            queue_wait_us = micros(self.acquired.unwrap_or(now) - self.enqueued),
-            permit_hold_us = self.acquired.map(|at| micros(now - at)),
-            "Manager member admission finished"
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cma_operation_runner::agent_ownership::member_timing::AdmissionTiming;
     use mongodb::{
         bson::{doc, spec::BinarySubtype, Binary},
         error::ErrorKind,
     };
-    use std::sync::{Arc, Mutex};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     struct Output(Arc<Mutex<Vec<u8>>>);
 

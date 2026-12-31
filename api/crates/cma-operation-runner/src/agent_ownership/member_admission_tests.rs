@@ -1,3 +1,4 @@
+use super::super::member_turns::MAX_CONSECUTIVE_PRIORITY_TURNS;
 use super::*;
 use std::time::Duration;
 

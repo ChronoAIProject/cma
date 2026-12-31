@@ -1,6 +1,9 @@
 use super::{renewal_diagnostics::RenewalDiagnostic, *};
 use crate::store::member_write_diagnostics::MemberWrite;
-use cma_operation_runner::agent_ownership::batch_commit::{self, BatchCommitUnconfirmed};
+use cma_operation_runner::agent_ownership::{
+    batch_commit::{self, BatchCommitUnconfirmed},
+    challenge_renewal::{ChallengeStore, Receipt},
+};
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
@@ -14,8 +17,6 @@ use std::future::Future;
 use std::time::Duration;
 use tokio::time::Instant;
 
-mod challenges;
-pub(super) use challenges::Challenges;
 pub(super) use cma_operation_runner::agent_ownership::batch_commit::{finalize_batch_renewal, BatchCommit};
 
 // formal: blocked — Carry the driver's acknowledgment and original error into the shared async settle path, which applies settle_batch_commit on a majority readback. | batch_confirmed_metric_counts_one_on_direct_commit_and_after_retry
@@ -35,6 +36,39 @@ where
         CommitOutcome::Failed(error) => Err(BatchCommitUnconfirmed::Failed(error)),
     };
     batch_commit::resolve_batch_commit(acknowledgment, diagnostic, confirm_unknown).await
+}
+
+impl ChallengeStore for MongoAgentOwnership {
+    // formal: no decision — Wait for the member's permit under the challenge's renewal class.
+    async fn admit_renewal(
+        &self,
+        instance: &str,
+        until: Instant,
+    ) -> Result<Option<admission::MemberPermit>, tokio::time::error::Elapsed> {
+        self.admit_member_write(instance, until, "renew").await
+    }
+
+    // formal: no decision — Renew one exact owner within the challenge's cutoff.
+    async fn renew_alone(&self, token: &OwnershipToken, until: Instant) -> Receipt {
+        self.renew_owner_until(token, Some(until)).await
+    }
+
+    // formal: no decision — Form the exact set, then settle its one bounded write.
+    async fn renew_together(
+        &self,
+        tokens: &[OwnershipToken],
+        until: Instant,
+        permit: Option<admission::MemberPermit>,
+    ) -> Result<Result<RenewalBatch, OwnershipError>, OwnershipError> {
+        let set = RenewalSet::new(tokens)?;
+        let mut diagnostic = RenewalDiagnostic::for_batch(tokens);
+        let result = tokio::time::timeout_at(
+            until,
+            self.renew_batch_with_retry(&set, &mut diagnostic, until, permit),
+        )
+        .await;
+        Ok(finalize_batch_renewal(result, &mut diagnostic))
+    }
 }
 
 struct RenewalSet<'a> {

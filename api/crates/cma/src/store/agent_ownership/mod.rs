@@ -1,5 +1,6 @@
 //! Majority-backed membership and permanent, monotonically fenced owner rows.
 
+pub(crate) use cma_operation_runner::agent_ownership::member_admission as admission;
 use cma_operation_runner::agent_ownership::{records, renewal_diagnostics};
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
@@ -18,7 +19,6 @@ use super::sandbox_mongo::{
 };
 
 mod acquisition;
-pub(crate) mod admission;
 mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
@@ -84,6 +84,36 @@ impl FenceError {
 }
 
 impl MongoAgentOwnership {
+    pub(crate) fn member_admission(&self) -> Option<&admission::MemberAdmission> {
+        self.admission.as_deref()
+    }
+
+    pub(crate) fn uses_member_admission(&self, member: &str) -> bool {
+        admission::uses_admission(self.member_admission(), member)
+    }
+
+    pub(super) fn local_effect(&self, member: &str) -> bool {
+        admission::is_local_member(self.member_admission(), member)
+    }
+
+    pub(crate) async fn admit_member_write(
+        &self,
+        member: &str,
+        deadline: tokio::time::Instant,
+        operation: &'static str,
+    ) -> Result<Option<admission::MemberPermit>, tokio::time::error::Elapsed> {
+        admission::admit_write(self.member_admission(), member, deadline, operation).await
+    }
+
+    pub(crate) async fn admit_member_writes(
+        &self,
+        members: &[&str],
+        deadline: tokio::time::Instant,
+        operation: &'static str,
+    ) -> Result<Vec<admission::MemberPermit>, tokio::time::error::Elapsed> {
+        admission::admit_writes(self.member_admission(), members, deadline, operation).await
+    }
+
     /// The driver aborts a dropped session only after its transaction's first
     /// command has returned. A caller cancelled while a first-command write is
     /// in flight would leave that write's locks on the server until the session
@@ -425,7 +455,7 @@ impl OwnershipStore for MongoAgentOwnership {
                 .as_ref()
                 .filter(|_| self.local_effect(&token.instance_id))
             {
-                return admission.challenges.renew(&self, token, until).await;
+                return admission.challenges().renew(&*self, token, until).await;
             }
             self.renew_owner_until(&token, Some(until)).await
         }))

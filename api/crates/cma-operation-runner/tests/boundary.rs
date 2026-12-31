@@ -325,6 +325,15 @@ mod workspace_attempt;
 #[path = "ownership/workspace_publication.rs"]
 mod workspace_publication;
 
+#[path = "ownership/member_turns.rs"]
+mod member_turns;
+
+#[path = "ownership/member_session_rules.rs"]
+mod member_session_rules;
+
+#[path = "ownership/challenge_renewal.rs"]
+mod challenge_renewal;
+
 #[path = "ownership/membership_lifecycle.rs"]
 mod membership_lifecycle;
 

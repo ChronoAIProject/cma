@@ -1,46 +1,59 @@
 //! Schedule the local writes that contend on Manager member documents.
 
-use super::MongoAgentOwnership;
-use crate::store::member_write_diagnostics::AdmissionTiming;
+use super::challenge_renewal::Challenges;
+use super::member_timing::AdmissionTiming;
+use super::member_turns::{
+    departure_wakes_next, lane_is_kept, lanes_are_full, member_is_local, member_is_named,
+    next_ticket, turn_is_available, turn_state_after, uses_heartbeat_lane, waiter_is_live,
+    write_priority, Priority, TurnState, WaitingTickets,
+};
+use super::remaining_ns;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::{error::Elapsed, timeout_at, Instant};
+
+pub use super::member_session::{
+    admit_member_update, admit_session, admit_session_members, admit_session_with_permits,
+    store_deadline, AdmittedOpenError, AdmittedSession, MemberWriteError,
+};
 
 tokio::task_local! {
     /// The original work claim's cutoff, captured by the background publisher.
-    pub(crate) static PUBLISH_CONNECTION_DEADLINE: Instant;
+    pub static PUBLISH_CONNECTION_DEADLINE: Instant;
 }
 
-/// Cap consecutive priority turns while normal waiters are queued so sustained
-/// overlapping renewals cannot starve StartAgent, Release, or rollback writes.
-const MAX_CONSECUTIVE_PRIORITY_TURNS: usize = 2;
-const MAX_CACHED_MEMBER_LANES: usize = 64;
-
-#[derive(Clone, Copy)]
-enum Priority {
-    Maintenance,
-    Interrupt,
-}
+type PriorityLane = BTreeMap<(Instant, u64), Arc<Notify>>;
 
 #[derive(Default)]
 struct State {
     held: bool,
-    priority: [BTreeMap<(Instant, u64), Arc<Notify>>; 2],
+    priority: [PriorityLane; 2],
     next_ticket: u64,
     normal_queue: BTreeMap<u64, (Instant, Arc<Notify>)>,
-    consecutive_priority_turns: usize,
-    interrupt_due: bool,
+    turns: TurnState,
+}
+
+// formal: core — Take the earliest deadline after the sample, then the earliest arrival. | BTreeMap | The key orders the lane and the range skips older deadlines. | agent_ownership::member_turns::waiter_is_live
+fn first_live(lane: &PriorityLane, now: Instant) -> Option<(u64, &Arc<Notify>)> {
+    lane.range((
+        std::ops::Bound::Excluded((now, u64::MAX)),
+        std::ops::Bound::Unbounded,
+    ))
+    .next()
+    .filter(|((until, _), _)| waiter_is_live(remaining_ns(*until, now)))
+    .map(|(&(_, ticket), ready)| (ticket, ready))
 }
 
 impl State {
+    // formal: core — Drop expired normal waiters, then select the next live ticket. | BTreeMap and tokio clock | Each queue is ordered by its own key. | agent_ownership::member_turns::next_ticket
     fn next(&mut self, now: Instant) -> Option<(u64, &Arc<Notify>)> {
         // Expired normal writes cannot consume a fairness turn while their
         // timeout tasks wait to be scheduled.
         while self
             .normal_queue
             .first_key_value()
-            .is_some_and(|(_, (until, _))| *until <= now)
+            .is_some_and(|(_, (until, _))| !waiter_is_live(remaining_ns(*until, now)))
         {
             self.normal_queue.pop_first();
         }
@@ -48,27 +61,35 @@ impl State {
             .normal_queue
             .first_key_value()
             .map(|(&ticket, (_, ready))| (ticket, ready));
-        if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
-            return normal;
-        }
+        let maintenance = first_live(&self.priority[Priority::Maintenance as usize], now);
+        let interrupt = first_live(&self.priority[Priority::Interrupt as usize], now);
         // Give maintenance the first turn, then alternate while both classes
         // wait. Neither a renewal burst nor a stream of Stops can starve the other.
-        let first = usize::from(self.interrupt_due);
-        [first, 1 - first]
+        let ticket = |waiter: Option<(u64, &Arc<Notify>)>| waiter.map(|(ticket, _)| ticket);
+        let next = next_ticket(
+            &WaitingTickets {
+                normal: ticket(normal),
+                maintenance: ticket(maintenance),
+                interrupt: ticket(interrupt),
+            },
+            &self.turns,
+        )?;
+        [normal, maintenance, interrupt]
             .into_iter()
-            .find_map(|index| {
-                self.priority[index]
-                    .range((
-                        std::ops::Bound::Excluded((now, u64::MAX)),
-                        std::ops::Bound::Unbounded,
-                    ))
-                    .next()
-                    .map(|(&(_, ticket), ready)| (ticket, ready))
-            })
-            .or(normal)
+            .flatten()
+            .find(|(ticket, _)| *ticket == next)
+    }
+
+    // formal: no decision — Ask for the next ticket only while nobody holds the member.
+    fn next_if_free(&mut self, now: Instant) -> Option<u64> {
+        if self.held {
+            return None;
+        }
+        self.next(now).map(|(ticket, _)| ticket)
     }
 
     // Wake only the next writer and never invoke its waker under the queue lock.
+    // formal: no decision — Release the lock before notifying the waiter that next selects.
     fn handoff(mut state: std::sync::MutexGuard<'_, Self>) {
         if let Some((_, ready)) = state.next(Instant::now()) {
             let ready = Arc::clone(ready);
@@ -83,37 +104,35 @@ struct MemberQueue {
 }
 
 impl MemberQueue {
+    // formal: no decision — Start with an empty queue.
     fn new() -> Self {
         Self {
             state: Mutex::default(),
         }
     }
 
+    // formal: core — Hold the member once this waiter's ticket is next and record the state from turn_state_after. | mutex, notify and tokio timeout | The lock covers selection and grant. | agent_ownership::member_turns::turn_is_available
     async fn acquire(
         self: &Arc<Self>,
         member: &str,
         deadline: Instant,
         priority: Option<Priority>,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+    ) -> Result<MemberPermit, Elapsed> {
         let waiter = Waiter::new(self, deadline, priority);
         timeout_at(deadline, async {
             loop {
                 {
                     let mut state = self.state.lock().unwrap();
-                    if !state.held
-                        && state
-                            .next(Instant::now())
-                            .is_some_and(|(ticket, _)| ticket == waiter.ticket)
-                    {
+                    let held = state.held;
+                    let next = state.next_if_free(Instant::now());
+                    if turn_is_available(held, next, waiter.ticket) {
                         state.held = true;
-                        state.interrupt_due = matches!(priority, Some(Priority::Maintenance))
-                            && !state.priority[Priority::Interrupt as usize].is_empty();
-                        state.consecutive_priority_turns =
-                            if priority.is_some() && !state.normal_queue.is_empty() {
-                                state.consecutive_priority_turns.saturating_add(1)
-                            } else {
-                                0
-                            };
+                        state.turns = turn_state_after(
+                            priority,
+                            state.priority[Priority::Interrupt as usize].len(),
+                            state.normal_queue.len(),
+                            state.turns.priority_turns,
+                        );
                         return MemberPermit {
                             member: member.to_owned(),
                             queue: self.clone(),
@@ -128,17 +147,18 @@ impl MemberQueue {
     }
 }
 
-pub(crate) struct MemberAdmission {
+pub struct MemberAdmission {
     member: String,
     heartbeat: Arc<MemberQueue>,
     lanes: Mutex<BTreeMap<String, Arc<MemberQueue>>>,
-    pub(super) challenges: super::renewal_batch::Challenges,
+    challenges: Challenges,
 }
 
 impl MemberAdmission {
-    pub(crate) fn new(member: String) -> Self {
+    // formal: core — Create the local member's lane when it has a name. | BTreeMap | One lane exists for each member name. | agent_ownership::member_turns::member_is_named
+    pub fn new(member: String) -> Self {
         let mut lanes = BTreeMap::new();
-        if !member.is_empty() {
+        if member_is_named(&member) {
             lanes.insert(member.clone(), Arc::new(MemberQueue::new()));
         }
         Self {
@@ -149,6 +169,17 @@ impl MemberAdmission {
         }
     }
 
+    // formal: no decision — Borrow the local member's name.
+    pub fn member(&self) -> &str {
+        &self.member
+    }
+
+    // formal: no decision — Borrow the renewals that wait for one shared write.
+    pub fn challenges(&self) -> &Challenges {
+        &self.challenges
+    }
+
+    // formal: core — Reuse the member's lane, or clear the lanes that lanes_are_full and lane_is_kept release and add one. | mutex and Arc count | The lock covers the count and the new entry. | agent_ownership::member_turns::lane_is_kept
     fn lane(&self, member: &str) -> Arc<MemberQueue> {
         let mut lanes = self
             .lanes
@@ -157,32 +188,35 @@ impl MemberAdmission {
         if let Some(queue) = lanes.get(member) {
             return Arc::clone(queue);
         }
-        if lanes.len() >= MAX_CACHED_MEMBER_LANES {
+        if lanes_are_full(lanes.len()) {
             let local = &self.member;
-            lanes.retain(|id, queue| id == local || Arc::strong_count(queue) > 1);
+            lanes.retain(|id, queue| lane_is_kept(id, local, Arc::strong_count(queue)));
         }
         let queue = Arc::new(MemberQueue::new());
         lanes.insert(member.to_owned(), Arc::clone(&queue));
         queue
     }
 
-    pub(crate) async fn admit_member(
+    // formal: core — Choose the lane, wait for a turn in the class from write_priority and record the wait. | tokio clock and metrics | The operation name is fixed by its caller. | agent_ownership::member_turns::uses_heartbeat_lane
+    pub async fn admit_member(
         &self,
         member: &str,
         deadline: Instant,
         operation: &'static str,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+    ) -> Result<MemberPermit, Elapsed> {
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
         // Only the local heartbeat is a standalone, conditional lease extension.
         // It must wait for its own ambiguous writes, never for a business permit.
         // MongoDB still fences it against concurrent drain or expiry on the row.
-        let queue = if operation == "heartbeat" && member == self.member {
+        let queue = if uses_heartbeat_lane(operation, member, &self.member) {
             Arc::clone(&self.heartbeat)
         } else {
             self.lane(member)
         };
-        let mut permit = queue.acquire(member, deadline, priority(operation)).await;
+        let mut permit = queue
+            .acquire(member, deadline, write_priority(operation))
+            .await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());
@@ -200,16 +234,17 @@ impl MemberAdmission {
 
     /// Acquire permits for every unique non-empty member in deterministic sorted
     /// order so opposite-direction cross-member operations never AB-BA deadlock.
-    pub(crate) async fn admit_members(
+    // formal: core — Admit each named member once, in name order. | BTreeSet | The set sorts the names and removes repeats. | agent_ownership::member_turns::member_is_named
+    pub async fn admit_members(
         &self,
         members: &[&str],
         deadline: Instant,
         operation: &'static str,
-    ) -> Result<Vec<MemberPermit>, tokio::time::error::Elapsed> {
+    ) -> Result<Vec<MemberPermit>, Elapsed> {
         let ordered: BTreeSet<&str> = members
             .iter()
             .copied()
-            .filter(|member| !member.is_empty())
+            .filter(|member| member_is_named(member))
             .collect();
         let mut permits = Vec::with_capacity(ordered.len());
         for member in ordered {
@@ -219,13 +254,46 @@ impl MemberAdmission {
     }
 }
 
-fn priority(operation: &str) -> Option<Priority> {
-    match operation {
-        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle" => {
-            Some(Priority::Maintenance)
-        }
-        "agent_interrupt" => Some(Priority::Interrupt),
-        _ => None,
+/// Whether a write to this member waits for a local permit.
+// formal: core — Require admission only while it is enabled and for a named member. | agent_ownership::member_turns::member_is_named
+pub fn uses_admission(admission: Option<&MemberAdmission>, member: &str) -> bool {
+    admission.is_some() && member_is_named(member)
+}
+
+/// Whether the member is this process's own admitted member.
+// formal: core — Compare the member with the admitted local name. | agent_ownership::member_turns::member_is_local
+pub fn is_local_member(admission: Option<&MemberAdmission>, member: &str) -> bool {
+    member_is_local(member, admission.map(MemberAdmission::member))
+}
+
+/// Wait for one member's permit, or return none when no admission applies.
+// formal: core — Skip admission for a disabled gate or an unnamed member. | tokio timeout | The gate waits on its own queue. | agent_ownership::member_turns::member_is_named
+pub async fn admit_write(
+    admission: Option<&MemberAdmission>,
+    member: &str,
+    deadline: Instant,
+    operation: &'static str,
+) -> Result<Option<MemberPermit>, Elapsed> {
+    match admission {
+        Some(gate) if member_is_named(member) => gate
+            .admit_member(member, deadline, operation)
+            .await
+            .map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Wait for every named member's permit, or return none without a gate.
+// formal: no decision — Forward the members to an enabled gate.
+pub async fn admit_writes(
+    admission: Option<&MemberAdmission>,
+    members: &[&str],
+    deadline: Instant,
+    operation: &'static str,
+) -> Result<Vec<MemberPermit>, Elapsed> {
+    match admission {
+        Some(gate) => gate.admit_members(members, deadline, operation).await,
+        None => Ok(Vec::new()),
     }
 }
 
@@ -240,6 +308,7 @@ struct Waiter<'a> {
 }
 
 impl<'a> Waiter<'a> {
+    // formal: no decision — Take the next arrival number and join the queue of the supplied class.
     fn new(queue: &'a MemberQueue, deadline: Instant, priority: Option<Priority>) -> Self {
         let ready = Arc::new(Notify::new());
         let mut state = queue.state.lock().unwrap();
@@ -261,15 +330,14 @@ impl<'a> Waiter<'a> {
 }
 
 impl Drop for Waiter<'_> {
+    // formal: core — Leave the queue and pass on a turn that was already this waiter's. | mutex and tokio clock | The lock covers selection and removal. | agent_ownership::member_turns::departure_wakes_next
     fn drop(&mut self) {
         let mut state = self.queue.state.lock().unwrap();
         // A selected waiter can be cancelled or expire before it polls again.
         let now = Instant::now();
-        let wake = !state.held
-            && (self.deadline <= now
-                || state
-                    .next(now)
-                    .is_some_and(|(ticket, _)| ticket == self.ticket));
+        let held = state.held;
+        let next = state.next_if_free(now);
+        let wake = departure_wakes_next(held, remaining_ns(self.deadline, now), next, self.ticket);
         if let Some(priority) = self.priority {
             state.priority[priority as usize].remove(&(self.deadline, self.ticket));
         } else {
@@ -281,29 +349,34 @@ impl Drop for Waiter<'_> {
     }
 }
 
-pub(crate) struct MemberPermit {
+pub struct MemberPermit {
     member: String,
     queue: Arc<MemberQueue>,
     timing: Option<AdmissionTiming>,
 }
 
 impl MemberPermit {
-    #[cfg(test)]
-    pub(in crate::store) fn waiting_writers(&self) -> usize {
+    /// Tests of the transaction owner count the writers behind a held permit.
+    #[doc(hidden)]
+    // formal: no decision — Count the waiters of every class.
+    pub fn waiting_writers(&self) -> usize {
         let state = self.queue.state.lock().unwrap();
         state.normal_queue.len() + state.priority.iter().map(BTreeMap::len).sum::<usize>()
     }
 
-    pub(in crate::store) fn member(&self) -> &str {
+    // formal: no decision — Borrow the admitted member's name.
+    pub fn member(&self) -> &str {
         &self.member
     }
 
-    pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
+    // formal: no decision — Return the diagnostic number while records are enabled.
+    pub fn diagnostic_id(&self) -> Option<u64> {
         self.timing.as_ref().map(|timing| timing.id)
     }
 }
 
 impl Drop for MemberPermit {
+    // formal: no decision — Free the member and wake the waiter that next selects.
     fn drop(&mut self) {
         let mut state = self.queue.state.lock().unwrap();
         state.held = false;
@@ -311,201 +384,6 @@ impl Drop for MemberPermit {
     }
 }
 
-pub(crate) enum AdmittedOpenError {
-    Timeout,
-    Driver(mongodb::error::Error),
-}
-
-impl AdmittedOpenError {
-    pub(crate) fn into_store(self) -> layer2_core::sandbox::store::SandboxStoreError {
-        match self {
-            Self::Timeout => layer2_core::sandbox::store::SandboxStoreError::Unavailable(
-                "member write admission deadline exceeded".into(),
-            ),
-            Self::Driver(error) => {
-                layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
-            }
-        }
-    }
-
-    pub(crate) fn into_conflict(self) -> layer2_core::sandbox::store::SandboxStoreError {
-        match self {
-            Self::Timeout => layer2_core::sandbox::store::SandboxStoreError::Conflict,
-            Self::Driver(error) => {
-                layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
-            }
-        }
-    }
-}
-
-pub(crate) async fn admit_member_update(
-    members: &mongodb::Collection<mongodb::bson::Document>,
-    ownership: Option<&MongoAgentOwnership>,
-    member: &str,
-    filter: mongodb::bson::Document,
-    update: mongodb::bson::Document,
-    operation: &'static str,
-) -> Result<mongodb::results::UpdateResult, layer2_core::sandbox::store::SandboxStoreError> {
-    let deadline = store_deadline();
-    let mut last_conflict = None;
-    for attempt in 0..crate::store::TRANSACTION_ATTEMPTS {
-        if timeout_at(deadline, crate::store::contention_backoff(attempt))
-            .await
-            .is_err()
-            || Instant::now() >= deadline
-        {
-            break;
-        }
-        let _permit = match ownership {
-            Some(ownership) => ownership
-                .admit_member_write(member, deadline, operation)
-                .await
-                .map_err(|_| layer2_core::sandbox::store::SandboxStoreError::Conflict)?,
-            None => None,
-        };
-        match members.update_one(filter.clone(), update.clone()).await {
-            Ok(result) => return Ok(result),
-            Err(error) if crate::store::driver_code(&error) == Some(112) => {
-                last_conflict = Some(error);
-            }
-            Err(error) => {
-                return Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
-                    error.to_string(),
-                ));
-            }
-        }
-    }
-    Err(last_conflict.map_or(
-        layer2_core::sandbox::store::SandboxStoreError::Conflict,
-        |error| layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string()),
-    ))
-}
-
-pub(crate) fn store_deadline() -> Instant {
-    Instant::now()
-        + std::time::Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS)
-}
-
-pub(crate) async fn admit_session(
-    client: &mongodb::Client,
-    ownership: Option<&MongoAgentOwnership>,
-    member: Option<&str>,
-    deadline: Instant,
-    operation: &'static str,
-) -> Result<
-    (
-        crate::store::transaction_terminal::GuardedSession,
-        Option<crate::store::transaction_terminal::AdmittedTransaction>,
-    ),
-    AdmittedOpenError,
-> {
-    let members: [&str; 1];
-    let slice: &[&str] = match member {
-        Some(member) => {
-            members = [member];
-            &members
-        }
-        None => &[],
-    };
-    admit_session_members(client, ownership, slice, deadline, operation).await
-}
-
-pub(crate) async fn admit_session_members(
-    client: &mongodb::Client,
-    ownership: Option<&MongoAgentOwnership>,
-    members: &[&str],
-    deadline: Instant,
-    operation: &'static str,
-) -> Result<
-    (
-        crate::store::transaction_terminal::GuardedSession,
-        Option<crate::store::transaction_terminal::AdmittedTransaction>,
-    ),
-    AdmittedOpenError,
-> {
-    let permits = match ownership {
-        Some(ownership) if !members.is_empty() => ownership
-            .admit_member_writes(members, deadline, operation)
-            .await
-            .map_err(|_| AdmittedOpenError::Timeout)?,
-        _ => Vec::new(),
-    };
-    admit_session_with_permits(client, permits, deadline).await
-}
-
-pub(crate) async fn admit_session_with_permits(
-    client: &mongodb::Client,
-    permits: Vec<MemberPermit>,
-    deadline: Instant,
-) -> Result<
-    (
-        crate::store::transaction_terminal::GuardedSession,
-        Option<crate::store::transaction_terminal::AdmittedTransaction>,
-    ),
-    AdmittedOpenError,
-> {
-    let session = if !permits.is_empty() {
-        timeout_at(deadline, client.start_session())
-            .await
-            .map_err(|_| AdmittedOpenError::Timeout)?
-            .map_err(AdmittedOpenError::Driver)?
-    } else {
-        client
-            .start_session()
-            .await
-            .map_err(AdmittedOpenError::Driver)?
-    };
-    let session = crate::store::transaction_terminal::GuardedSession::from(session);
-    let admission = (!permits.is_empty()).then(|| {
-        crate::store::transaction_terminal::AdmittedTransaction::with_permits(permits, &session)
-    });
-    Ok((session, admission))
-}
-
-impl MongoAgentOwnership {
-    pub(crate) fn admitted_member(&self) -> Option<&str> {
-        self.admission.as_ref().map(|gate| gate.member.as_str())
-    }
-
-    pub(crate) fn uses_member_admission(&self, member: &str) -> bool {
-        self.admission.is_some() && !member.is_empty()
-    }
-
-    pub(super) fn local_effect(&self, member: &str) -> bool {
-        !member.is_empty()
-            && self
-                .admission
-                .as_ref()
-                .is_some_and(|gate| gate.member == member)
-    }
-
-    pub(crate) async fn admit_member_write(
-        &self,
-        member: &str,
-        deadline: Instant,
-        operation: &'static str,
-    ) -> Result<Option<MemberPermit>, tokio::time::error::Elapsed> {
-        let Some(gate) = self.admission.as_ref().filter(|_| !member.is_empty()) else {
-            return Ok(None);
-        };
-        gate.admit_member(member, deadline, operation)
-            .await
-            .map(Some)
-    }
-
-    pub(crate) async fn admit_member_writes(
-        &self,
-        members: &[&str],
-        deadline: Instant,
-        operation: &'static str,
-    ) -> Result<Vec<MemberPermit>, tokio::time::error::Elapsed> {
-        let Some(gate) = self.admission.as_ref() else {
-            return Ok(Vec::new());
-        };
-        gate.admit_members(members, deadline, operation).await
-    }
-}
-
 #[cfg(test)]
-#[path = "admission_tests.rs"]
+#[path = "member_admission_tests.rs"]
 mod tests;
