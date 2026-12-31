@@ -1,5 +1,6 @@
 mod settled_rollback_client;
 mod legacy_work_step_client;
+mod checkpoint_capture_client;
 mod settled_rollback_finality_client;
 mod agent_access_query_client;
 mod agent_access_requests_client;

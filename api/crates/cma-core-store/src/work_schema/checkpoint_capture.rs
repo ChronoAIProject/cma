@@ -2,6 +2,9 @@
 
 use mongodb::bson::{Bson, Document};
 
+pub mod rules;
+
+// formal: core — Check the persisted authority fields in their original read order before updating the temporary BSON record. | work_schema::checkpoint_capture::rules::retained_checkpoint_generation
 pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String> {
     use sha2::{Digest, Sha256};
 
@@ -17,49 +20,48 @@ pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String>
         return Ok(());
     };
     let invalid = || "invalid historical checkpoint capture authority".to_owned();
-    if capture.contains_key("capture_id") || capture.contains_key("started_at") {
+    if rules::checkpoint_field_collision(
+        capture.contains_key("capture_id"),
+        capture.contains_key("started_at"),
+    ) {
         return Err(invalid());
     }
     let authority = authority.as_document().ok_or_else(invalid)?;
-    if !authority.keys().all(|field| {
-        matches!(
-            field.as_str(),
-            "operation_id"
-                | "generation"
-                | "requested_at"
-                | "writer_resume_token"
-                | "writer_resume_generation"
-        )
-    }) {
+    if !authority
+        .keys()
+        .all(|field| rules::historical_checkpoint_key(field))
+    {
         return Err(invalid());
     }
     let sandbox_id = sandbox_id.map_err(|_| invalid())?;
     let operation_id = authority.get_str("operation_id").map_err(|_| invalid())?;
-    let generation = authority
-        .get("generation")
-        .and_then(checkpoint_number)
-        .filter(|generation| {
-            *generation > 0 && next_authority.is_some_and(|next| *generation < next)
-        })
-        .ok_or_else(invalid)?;
-    if operation_id != format!("sandbox-lifecycle-v1:{sandbox_id}:{generation}") {
+    let generation = rules::retained_checkpoint_generation(
+        authority.get("generation").and_then(checkpoint_number),
+        next_authority,
+    )
+    .ok_or_else(invalid)?;
+    if !rules::checkpoint_identity_matches(
+        operation_id,
+        &format!("sandbox-lifecycle-v1:{sandbox_id}:{generation}"),
+    ) {
         return Err(invalid());
     }
-    let resume_generation = authority
-        .get("writer_resume_generation")
-        .map_or(Some(0), checkpoint_number)
-        .ok_or_else(invalid)?;
-    let identity = if resume_generation == 0 {
-        operation_id.to_owned()
-    } else {
+    let resume_generation = rules::checkpoint_resume_generation(
+        authority
+            .get("writer_resume_generation")
+            .map(checkpoint_number),
+    )
+    .ok_or_else(invalid)?;
+    let identity = if rules::checkpoint_has_writer_hold(resume_generation) {
         format!("{operation_id}:writer-hold:{resume_generation}")
+    } else {
+        operation_id.to_owned()
     };
     let capture_id = format!("{:x}", Sha256::digest(identity.as_bytes()));
-    if authority
+    let retained_token = authority
         .get_str("writer_resume_token")
-        .map_err(|_| invalid())?
-        != capture_id
-    {
+        .map_err(|_| invalid())?;
+    if !rules::checkpoint_identity_matches(retained_token, &capture_id) {
         return Err(invalid());
     }
     let started_at = authority.get_str("requested_at").map_err(|_| invalid())?;
@@ -68,12 +70,14 @@ pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String>
     Ok(())
 }
 
+// formal: core — Read the two signed BSON integer variants and pass the width-preserving value to the numeric rule. | work_schema::checkpoint_capture::rules::checkpoint_number_from_signed
 fn checkpoint_number(value: &Bson) -> Option<u64> {
-    match value {
-        Bson::Int32(value) => u64::try_from(*value).ok(),
-        Bson::Int64(value) => u64::try_from(*value).ok(),
+    let observed = match value {
+        Bson::Int32(value) => Some(i64::from(*value)),
+        Bson::Int64(value) => Some(*value),
         _ => None,
-    }
+    };
+    rules::checkpoint_number_from_signed(observed)
 }
 
 #[cfg(test)]
