@@ -66,7 +66,13 @@ fn native_resume_affinity_preserves_order_and_operator_terms() {
         Err("invalid native preferred node affinity".to_owned())
     );
     assert!(!can_admit(&actual(base.clone()), &owned, None, str::to_owned).unwrap());
-    assert!(can_admit(&actual(base.clone()), &owned, Some(owned), str::to_owned).unwrap());
+    assert!(can_admit(
+        &actual(base.clone()),
+        &owned,
+        Some(owned.clone()),
+        str::to_owned
+    )
+    .unwrap());
 
     let mut stopped = actual(base);
     stopped
