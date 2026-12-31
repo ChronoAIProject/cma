@@ -1119,6 +1119,8 @@ mod lifecycle_bootstrap_client;
 mod title_schedule_client;
 #[path = "title_budget_client.rs"]
 mod title_budget_client;
+#[path = "title_prepared_client.rs"]
+mod title_prepared_client;
 #[path = "unavailable_credentials_client.rs"]
 mod unavailable_credentials_client;
 #[path = "credential_create_client.rs"]

@@ -8,6 +8,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_sandbox_ops::credential_create;
 use cma_sandbox_ops::credential_fingerprint;
+use cma_sandbox_ops::credential_mint_result;
 pub(crate) use cma_sandbox_ops::credential_material::{
     CredentialIssuance, IssuanceIdentity, IssuanceState,
 };
@@ -19,8 +20,6 @@ use cma_sandbox_ops::credential_material_rules::{
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::RepositoryCredentialRequirement;
 use layer2_core::ServiceId;
-
-mod mint_result;
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy)]
@@ -470,8 +469,31 @@ impl ManagedSandboxCredentials {
                     .await
             }
         };
-        self.reconcile_mint_result(&grant, &intent, material, &token, accepted)
-            .await
+        let issuer = self.issuer.as_ref();
+        let owner_token = token.expose();
+        credential_mint_result::reconcile_mint_result(
+            &intent,
+            material,
+            accepted,
+            async |sandbox_id, generation| {
+                let custody: &dyn SandboxCredentialCustody = match &grant {
+                    IssuanceGrant::Admitted { custody, .. } => *custody,
+                    #[cfg(test)]
+                    IssuanceGrant::Legacy { .. } => self.custody.as_ref(),
+                };
+                custody.get(sandbox_id, generation).await.map_err(custody_error)
+            },
+            async |intent, material| match &grant {
+                IssuanceGrant::Admitted { custody, .. } => {
+                    custody.prepare_rejected_mint_revocation(intent, material).await
+                }
+                #[cfg(test)]
+                IssuanceGrant::Legacy { .. } => Ok(()),
+            },
+            |id| async move { issuer.revoke(&id, owner_token).await },
+            |id| async move { issuer.owner_has_active_key(&id, owner_token).await },
+        )
+        .await
     }
 }
 

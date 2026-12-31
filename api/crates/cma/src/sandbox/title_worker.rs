@@ -1,8 +1,10 @@
 //! Bind durable title claims to the current Sandbox runtime and scoped credential.
 
-use cma_sandbox_ops::{title_budget::TitleBudget, title_scheduler::TitleScheduleWork};
+use cma_sandbox_ops::{
+    title_budget::TitleBudget, title_prepared::dispatch_fenced_title,
+    title_scheduler::TitleScheduleWork,
+};
 use layer2_core::sandbox::PreparedAgentTitle;
-mod prepared;
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -349,12 +351,40 @@ impl AgentTitleGenerator for FencedTitleGenerator {
         {
             return Err(refused());
         }
-        Ok(Box::new(prepared::FencedPrepared {
+        Ok(Box::new(FencedPrepared {
             inner,
             worker: self.worker.clone(),
             authority: self.authority.clone(),
             request,
         }))
+    }
+}
+
+struct FencedPrepared {
+    inner: Box<dyn PreparedAgentTitle>,
+    worker: Arc<AgentTitleWorker>,
+    authority: TitleAuthority,
+    request: AgentTitleGenerationRequest,
+}
+
+#[async_trait::async_trait]
+impl PreparedAgentTitle for FencedPrepared {
+    // formal: no decision — Forward the original prepared request digest.
+    fn request_digest(&self) -> &str {
+        self.inner.request_digest()
+    }
+
+    // formal: no decision — Forward the original prepared strategy.
+    fn strategy(&self) -> &str {
+        self.inner.strategy()
+    }
+
+    // formal: core — Supply both exact title custody reads to the shared dispatch. | title_prepared::title_custody_payload
+    async fn dispatch(
+        self: Box<Self>,
+    ) -> Result<AgentTitleGenerationResponse, AgentTitleGenerationError> {
+        let Self { inner, worker, authority, request } = *self;
+        dispatch_fenced_title(inner, || worker.is_current(&authority, request.bearer())).await
     }
 }
 

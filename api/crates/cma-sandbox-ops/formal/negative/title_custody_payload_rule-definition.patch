@@ -1,0 +1,5 @@
+--- a/src/title_prepared_spec.rs
++++ b/src/title_prepared_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& current ==> result == Some(value)
++    &&& true

@@ -1,5 +1,21 @@
 verus! {
 
+pub open spec fn startup_page_progress_rule<Cursor, E>(
+    current: bool, first_error: Option<E>, items: usize, prefix: usize,
+    deferred: usize, next: Option<Cursor>, progress: StartupPageProgress<Cursor, E>,
+) -> bool {
+    let active = current && first_error is None;
+    let retry = deferred != 0 || (prefix == 0 && items != 0);
+    match progress {
+        StartupPageProgress::AuthorityLost => !current,
+        StartupPageProgress::Error(error) => current && first_error == Some(error),
+        StartupPageProgress::Retry => active && retry,
+        StartupPageProgress::ContinueAt(index) => active && !retry && prefix < items
+            && index as int + 1 == prefix as int,
+        StartupPageProgress::Finished(cursor) => active && !retry && prefix >= items && cursor == next,
+    }
+}
+
 pub open spec fn retain_lost_binding_rule(home: bool, runtime: Option<&[u8]>, retain: bool) -> bool {
     retain <==> (
         home && runtime is Some

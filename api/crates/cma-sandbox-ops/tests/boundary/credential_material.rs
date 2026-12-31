@@ -1521,3 +1521,173 @@ fn rejected_mint_refusal_rule() {
         assert_eq!(rejected_mint_refusal(status), Stop);
     }
 }
+
+#[tokio::test]
+async fn mint_reconciliation_keeps_original_custody_and_revocation_order() {
+    use cma_auth::auth::keys::{KeyIssuerError, ProviderKeyListingError};
+    use cma_auth::SecretValue;
+    use cma_sandbox_ops::credential_material::{
+        CredentialCustodyError, CredentialError, CredentialMaterial,
+    };
+    use cma_sandbox_ops::credential_mint_result::reconcile_mint_result;
+    use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
+    use layer2_core::{SandboxId, SubjectId};
+    use std::collections::VecDeque;
+    use std::future::ready;
+    use std::sync::Mutex;
+
+    let intent = CredentialIssuance {
+        operation_id: "credential-operation".into(),
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId::new("owner"),
+        generation: 3,
+        identity: IssuanceIdentity::Prepared {
+            provider_identity: "identity".into(),
+            request_digest: "request".into(),
+        },
+        owner_authority: None,
+        original_holder: "worker".into(),
+        original_fence: 9,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        next_check_at: "2026-01-01T00:01:00Z".into(),
+        state: IssuanceState::Unknown,
+    };
+    let minted = CredentialMaterial {
+        sandbox_id: intent.sandbox_id.clone(),
+        owner: intent.owner.clone(),
+        source: SandboxCredentialSource::Managed,
+        authority: SandboxCredentialAuthority {
+            generation: 3,
+            provider_key_id: "minted-fixture".into(),
+            provider_state_version: 2,
+            issued_at: intent.created_at.clone(),
+            expires_at: "2026-01-01T01:00:00Z".into(),
+            grant_fingerprint: "scope".into(),
+        },
+        value: SecretValue::new("synthetic-mint-value".into()),
+        github_route: None,
+    };
+    let replay = async |write: Result<bool, CredentialCustodyError>,
+                        readback: Result<Option<CredentialMaterial>, CredentialError>,
+                        retain: Result<(), CredentialCustodyError>,
+                        sends: Vec<Result<(), KeyIssuerError>>,
+                        listings: Vec<Result<bool, ProviderKeyListingError>>,
+                        expected: &[&str]| {
+        let calls = Mutex::new(Vec::new());
+        let sends = Mutex::new(VecDeque::from(sends));
+        let listings = Mutex::new(VecDeque::from(listings));
+        let attempt = reconcile_mint_result(
+            &intent,
+            minted.clone(),
+            write,
+            async |sandbox, generation| {
+                assert_eq!(sandbox.as_str(), "sandbox");
+                assert_eq!(generation, 3);
+                calls.lock().unwrap().push("read");
+                readback
+            },
+            async |observed_intent, observed_material| {
+                assert_eq!(observed_intent, &intent);
+                assert!(observed_material.matches_mint(&minted));
+                calls.lock().unwrap().push("retain revocation");
+                retain
+            },
+            |id| {
+                assert_eq!(id, "minted-fixture");
+                calls.lock().unwrap().push("revoke");
+                ready(sends.lock().unwrap().pop_front().expect("unexpected revoke"))
+            },
+            |id| {
+                assert_eq!(id, "minted-fixture");
+                calls.lock().unwrap().push("inspect");
+                ready(listings.lock().unwrap().pop_front().expect("unexpected listing"))
+            },
+        );
+        fn send<T: Send>(future: T) -> T {
+            future
+        }
+        let result = send(attempt).await;
+        assert_eq!(*calls.lock().unwrap(), expected);
+        assert!(sends.lock().unwrap().is_empty());
+        assert!(listings.lock().unwrap().is_empty());
+        result
+    };
+
+    let material = replay(Ok(true), Ok(None), Ok(()), vec![], vec![], &[])
+        .await
+        .unwrap();
+    assert_eq!(material.authority.provider_key_id, "minted-fixture");
+
+    let write_error = || CredentialCustodyError::Unavailable("no write acknowledgement".into());
+    let material = replay(
+        Err(write_error()),
+        Ok(Some(minted.clone())),
+        Ok(()),
+        vec![],
+        vec![],
+        &["read"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(material.value.expose(), "synthetic-mint-value");
+
+    let mut mismatched = minted.clone();
+    mismatched.authority.generation = 4;
+    for (write, readback, retain, expected) in [
+        (Ok(false), Ok(Some(mismatched)), Ok(()), &["read"][..]),
+        (Err(write_error()), Ok(None), Ok(()), &["read"][..]),
+        (
+            Ok(false),
+            Ok(None),
+            Err(CredentialCustodyError::Duplicate),
+            &["read", "retain revocation"][..],
+        ),
+    ] {
+        let result = replay(write, readback, retain, vec![], vec![], expected).await;
+        assert!(matches!(result, Err(CredentialError::Uncertain)));
+    }
+
+    let read_error = CredentialError::Security("custody read refused".into());
+    let result = replay(
+        Ok(false),
+        Err(read_error.clone()),
+        Ok(()),
+        vec![],
+        vec![],
+        &["read"],
+    )
+    .await;
+    assert!(matches!(result, Err(error) if error == read_error));
+
+    for (sends, listings, expected) in [
+        (
+            vec![
+                Err(KeyIssuerError::Refused(503)),
+                Err(KeyIssuerError::Refused(404)),
+            ],
+            vec![Ok(false)],
+            &["read", "retain revocation", "revoke", "revoke", "inspect"][..],
+        ),
+        (
+            vec![
+                Err(KeyIssuerError::Unavailable("provider unavailable".into())),
+                Err(KeyIssuerError::Refused(429)),
+            ],
+            vec![],
+            &["read", "retain revocation", "revoke", "revoke"][..],
+        ),
+        (
+            vec![Err(KeyIssuerError::Refused(409))],
+            vec![Err(ProviderKeyListingError::TooManyRows { limit: 1 })],
+            &["read", "retain revocation", "revoke", "inspect"][..],
+        ),
+        (
+            vec![Err(KeyIssuerError::Refused(409)), Ok(())],
+            vec![Ok(true)],
+            &["read", "retain revocation", "revoke", "inspect", "revoke"][..],
+        ),
+    ] {
+        let result = replay(Ok(false), Ok(None), Ok(()), sends, listings, expected).await;
+        assert!(matches!(result, Err(CredentialError::Uncertain)));
+    }
+}

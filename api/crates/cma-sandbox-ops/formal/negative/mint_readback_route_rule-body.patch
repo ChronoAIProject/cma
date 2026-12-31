@@ -1,0 +1,11 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -781,7 +781,7 @@
+ pub fn mint_readback_route(write: MintWriteDisposition, matched: Option<bool>) -> MintReadbackRoute {
+     match (write, matched) {
+         (_, Some(true)) => MintReadbackRoute::Retained,
+-        (MintWriteDisposition::Refused, None) => MintReadbackRoute::Revoke,
++        (MintWriteDisposition::Uncertain, None) => MintReadbackRoute::Revoke,
+         _ => MintReadbackRoute::Uncertain,
+     }
+ }

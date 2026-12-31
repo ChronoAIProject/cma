@@ -14,6 +14,41 @@ pub enum StartupPage<Cursor> {
     AuthorityLost,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupPageProgress<Cursor, E> {
+    AuthorityLost,
+    Error(E),
+    Retry,
+    ContinueAt(usize),
+    Finished(Option<Cursor>),
+}
+
+// Rule — Authority loss and the original first error precede progress through the contiguous settled prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(progress => ensures startup_page_progress_rule(current, first_error, items, prefix, deferred, next, progress)))]
+pub fn startup_page_progress<Cursor, E>(
+    current: bool,
+    first_error: Option<E>,
+    items: usize,
+    prefix: usize,
+    deferred: usize,
+    next: Option<Cursor>,
+) -> StartupPageProgress<Cursor, E> {
+    if !current {
+        return StartupPageProgress::AuthorityLost;
+    }
+    if let Some(error) = first_error {
+        return StartupPageProgress::Error(error);
+    }
+    if deferred != 0 || (prefix == 0 && items != 0) {
+        StartupPageProgress::Retry
+    } else if prefix < items {
+        StartupPageProgress::ContinueAt(prefix - 1)
+    } else {
+        StartupPageProgress::Finished(next)
+    }
+}
+
 // Rule — Only a Home and the actual native runtime handle permit retaining the binding.
 #[cfg_attr(verus_keep_ghost, verus_spec(retain => ensures retain_lost_binding_rule(home, runtime, retain)))]
 pub fn retain_lost_binding(home: bool, runtime: Option<&[u8]>) -> bool {

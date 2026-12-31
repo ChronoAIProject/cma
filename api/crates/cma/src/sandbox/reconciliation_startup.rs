@@ -19,6 +19,9 @@ use tokio::{sync::watch, time::Instant};
 
 use cma_sandbox_ops::reconciliation_startup_batch::run as run_startup_batch;
 use cma_sandbox_ops::reconciliation_startup_targets::independent;
+use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+    startup_page_progress, StartupPageProgress,
+};
 
 #[cfg(test)]
 pub(super) mod batch {
@@ -37,7 +40,9 @@ const PAGE_SIZE: u16 = 32;
 const REVISION_CONFLICT_ATTEMPTS: usize = 3;
 const PAGE_ADMISSION: Duration = Duration::from_secs(8);
 const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
-pub(super) use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{bound_store_step, STORE_STEP};
+pub(super) use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
+    bound_store_step, STORE_STEP,
+};
 
 #[async_trait::async_trait]
 pub(super) trait ScopedBindingStore: Send + Sync {
@@ -229,19 +234,19 @@ impl SandboxReconciler {
             peak = report.peak,
             "scoped binding page processed"
         );
-        if !current() {
-            return Ok(StartupPage::AuthorityLost);
-        }
-        if let Some(error) = report.error {
-            return Err(error);
-        }
-        if report.deferred != 0 || (report.settled_prefix == 0 && !page.items.is_empty()) {
-            return Ok(StartupPage::Retry);
-        }
-        let after = if report.settled_prefix < page.items.len() {
-            Some(page.items[report.settled_prefix - 1].id.to_string())
-        } else {
-            page.next
+        let after = match startup_page_progress(
+            current(),
+            report.error,
+            page.items.len(),
+            report.settled_prefix,
+            report.deferred,
+            page.next,
+        ) {
+            StartupPageProgress::AuthorityLost => return Ok(StartupPage::AuthorityLost),
+            StartupPageProgress::Error(error) => return Err(error),
+            StartupPageProgress::Retry => return Ok(StartupPage::Retry),
+            StartupPageProgress::ContinueAt(index) => Some(page.items[index].id.to_string()),
+            StartupPageProgress::Finished(next) => next,
         };
         Ok(StartupPage::Settled {
             next: after.map(|after| ScopedCursor {

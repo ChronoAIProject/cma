@@ -369,4 +369,17 @@ pub open spec fn rejected_mint_refusal_rule(status: u16, result: RejectedMintRef
         RejectedMintRefusal::Stop => !retry && !inspect,
     }
 }
+
+pub open spec fn mint_readback_route_rule(
+    write: MintWriteDisposition, matched: Option<bool>, route: MintReadbackRoute,
+) -> bool {
+    &&& (route is Retained) <==> matched == Some(true)
+    &&& (route is Revoke) <==> (write is Refused && matched.is_none())
+}
+
+pub open spec fn rejected_mint_retry_rule(available: bool, permitted: bool, result: bool) -> bool {
+    &&& result ==> available
+    &&& result ==> permitted
+    &&& (available && permitted) ==> result
+}
 }

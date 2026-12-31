@@ -418,4 +418,20 @@ pub fn check_rejected_mint_refusal_rule(status: u16) {
     let result = rejected_mint_refusal(401);
     assert(result is Stop);
 }
+
+pub fn check_mint_readback_route_rule(write: MintWriteDisposition, matched: Option<bool>) {
+    let route = mint_readback_route(write, matched);
+    let exact = mint_readback_route(MintWriteDisposition::Uncertain, Some(true));
+    let conflict = mint_readback_route(MintWriteDisposition::Refused, Some(false));
+    let missing = mint_readback_route(MintWriteDisposition::Refused, None);
+    let uncertain = mint_readback_route(MintWriteDisposition::Uncertain, None);
+    assert(((route is Revoke) <==> (write is Refused && matched.is_none())) && exact is Retained && conflict is Uncertain && missing is Revoke && uncertain is Uncertain); // checks mint_readback_route_rule with check_mint_readback_route_rule in credential_material::mint_reconciliation_keeps_original_custody_and_revocation_order
+}
+
+pub fn check_rejected_mint_retry_rule(available: bool, permitted: bool) {
+    let retry = rejected_mint_retry(available, permitted);
+    let allowed = rejected_mint_retry(true, true);
+    let exhausted = rejected_mint_retry(false, true);
+    assert((retry == (available && permitted)) && allowed && !exhausted); // checks rejected_mint_retry_rule with check_rejected_mint_retry_rule in credential_material::mint_reconciliation_keeps_original_custody_and_revocation_order
+}
 }

@@ -841,3 +841,27 @@ pub fn rejected_mint_refusal(status: u16) -> RejectedMintRefusal {
         _ => RejectedMintRefusal::Stop,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MintReadbackRoute {
+    Retained,
+    Revoke,
+    Uncertain,
+}
+
+// Rule — Return an exact readback. Revoke only after an explicit write refusal and an empty readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures mint_readback_route_rule(write, matched, route)))]
+pub fn mint_readback_route(write: MintWriteDisposition, matched: Option<bool>) -> MintReadbackRoute {
+    match (write, matched) {
+        (_, Some(true)) => MintReadbackRoute::Retained,
+        (MintWriteDisposition::Refused, None) => MintReadbackRoute::Revoke,
+        _ => MintReadbackRoute::Uncertain,
+    }
+}
+
+// Rule — Another revoke requires both a remaining retry and permission from the latest provider observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rejected_mint_retry_rule(available, permitted, result)))]
+pub fn rejected_mint_retry(available: bool, permitted: bool) -> bool {
+    available && permitted
+}

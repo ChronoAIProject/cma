@@ -31,6 +31,47 @@ use layer3_adapter::{
 type Page = StartupPage<ScopedCursor<String>>;
 
 #[test]
+fn startup_page_uses_only_the_contiguous_settled_prefix() {
+    use cma_sandbox_ops::sandbox::reconciliation_loss_rules::{
+        startup_page_progress, StartupPageProgress,
+    };
+
+    for (current, error, items, prefix, deferred, expected) in [
+        (false, Some(7), 5, 3, 0, StartupPageProgress::AuthorityLost),
+        (true, Some(7), 5, 0, 1, StartupPageProgress::Error(7)),
+        (true, None, 5, 3, 1, StartupPageProgress::Retry),
+        (true, None, 5, 0, 0, StartupPageProgress::Retry),
+        (true, None, 5, 1, 0, StartupPageProgress::ContinueAt(0)),
+        (true, None, 5, 3, 0, StartupPageProgress::ContinueAt(2)),
+        (
+            true,
+            None,
+            5,
+            5,
+            0,
+            StartupPageProgress::Finished(Some("next")),
+        ),
+        (
+            true,
+            None,
+            0,
+            0,
+            0,
+            StartupPageProgress::Finished(Some("next")),
+        ),
+    ] {
+        assert_eq!(
+            startup_page_progress(current, error, items, prefix, deferred, Some("next")),
+            expected
+        );
+    }
+    assert_eq!(
+        startup_page_progress::<&str, u64>(true, None, 0, 0, 0, None),
+        StartupPageProgress::Finished(None)
+    );
+}
+
+#[test]
 fn startup_checkpoint_requires_a_strictly_later_current_cursor() {
     use cma_sandbox_ops::sandbox::reconciliation_checkpoint::{
         advance_checkpoint, checkpoint_written,

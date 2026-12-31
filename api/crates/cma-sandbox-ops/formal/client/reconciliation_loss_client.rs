@@ -4,6 +4,19 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_startup_page_progress_rule() {
+    let partial = startup_page_progress(true, None::<u64>, 4, 2, 0, Some(51u64));
+    assert(partial == StartupPageProgress::ContinueAt(1)); // checks startup_page_progress_rule with reconciliation_loss_client::check_startup_page_progress_rule in reconciliation_loss::startup_page_uses_only_the_contiguous_settled_prefix
+    let lost = startup_page_progress(false, Some(9u64), 4, 2, 0, Some(51u64));
+    assert(lost == StartupPageProgress::AuthorityLost);
+    let error = startup_page_progress(true, Some(9u64), 4, 0, 1, Some(51u64));
+    assert(error == StartupPageProgress::Error(9));
+    let retry = startup_page_progress(true, None::<u64>, 4, 2, 1, Some(51u64));
+    assert(retry == StartupPageProgress::Retry);
+    let complete = startup_page_progress(true, None::<u64>, 4, 4, 0, Some(51u64));
+    assert(complete == StartupPageProgress::Finished(Some(51)));
+}
+
 pub fn check_retain_lost_binding_rule() {
     let retained = retain_lost_binding(true, Some(b"agent-sandbox:"));
     assert(retained); // checks retain_lost_binding_rule with reconciliation_loss_client::check_retain_lost_binding_rule in reconciliation_loss::loss_checks_placement_before_writing_the_original_observation
