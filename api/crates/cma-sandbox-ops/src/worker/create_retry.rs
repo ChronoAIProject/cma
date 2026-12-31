@@ -19,6 +19,22 @@ pub struct ColdHomeRetry {
     pub started: Instant,
 }
 
+// formal: blocked — Project the exact foreign Adapter and Runtime Wire readiness variants before applying cold_home_wake. | layer3_adapter::AdapterError | cold_home_wake | retry_worker::cold_home_readiness_preserves_every_adapter_reason
+pub fn cold_home_readiness(observed: &AdapterError) -> ColdHomeReadiness {
+    let AdapterError::NativeClaimNotReady(reason) = observed else {
+        return ColdHomeReadiness::Other;
+    };
+    match reason {
+        NativeClaimGuardReason::Pending => ColdHomeReadiness::Pending,
+        NativeClaimGuardReason::TimedOut
+        | NativeClaimGuardReason::Unschedulable
+        | NativeClaimGuardReason::CrashLoop
+        | NativeClaimGuardReason::ContainerBlocked
+        | NativeClaimGuardReason::Restarting
+        | NativeClaimGuardReason::Inactive => ColdHomeReadiness::Other,
+    }
+}
+
 // formal: blocked — Map the original Adapter failure and sample the monotonic clock only after qualifying the original retry, Home and wake policy. | tokio::time::Instant | relative_create_retry, cold_home_unpublished and cold_home_wake | retry_worker::cold_home_driver_keeps_the_original_failure_without_a_qualified_home
 pub fn cold_home_failure(
     sandbox: &Sandbox,
@@ -26,12 +42,7 @@ pub fn cold_home_failure(
     retry: ColdHomeRetry,
     provider_failure: impl FnOnce(AdapterError) -> PhaseBError<Duration, Instant>,
 ) -> PhaseBError<Duration, Instant> {
-    let readiness = match &observed {
-        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending) => {
-            ColdHomeReadiness::Pending
-        }
-        _ => ColdHomeReadiness::Other,
-    };
+    let readiness = cold_home_readiness(&observed);
     let failure = provider_failure(observed);
     if !relative_create_retry(&failure) {
         return failure;

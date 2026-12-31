@@ -1,6 +1,43 @@
 use cma_sandbox_ops::worker::retry_rules::*;
 
 #[test]
+fn cold_home_readiness_preserves_every_adapter_reason() {
+    use cma_sandbox_ops::worker::create_retry::cold_home_readiness;
+    use layer3_adapter::agent_sandbox::NativeClaimGuardReason as Guard;
+    use layer3_adapter::AdapterError;
+
+    for (reason, expected) in [
+        (Guard::Pending, ColdHomeReadiness::Pending),
+        (Guard::TimedOut, ColdHomeReadiness::Other),
+        (Guard::Unschedulable, ColdHomeReadiness::Other),
+        (Guard::CrashLoop, ColdHomeReadiness::Other),
+        (Guard::ContainerBlocked, ColdHomeReadiness::Other),
+        (Guard::Restarting, ColdHomeReadiness::Other),
+        (Guard::Inactive, ColdHomeReadiness::Other),
+    ] {
+        let observed = AdapterError::NativeClaimNotReady(reason);
+        let readiness = cold_home_readiness(&observed);
+        assert_eq!(readiness, expected, "{reason:?}");
+        let wake = cold_home_wake(readiness, Some("plain"), 2_000_000_000);
+        if expected == ColdHomeReadiness::Pending {
+            assert_eq!(
+                wake,
+                ColdHomeWake::FromObservation {
+                    class: "plain",
+                    delay_nanos: 1_000_000_000,
+                },
+            );
+        } else {
+            assert_eq!(wake, ColdHomeWake::FromStart);
+        }
+    }
+    assert_eq!(
+        cold_home_readiness(&AdapterError::Unavailable("transport".into())),
+        ColdHomeReadiness::Other,
+    );
+}
+
+#[test]
 fn cold_home_driver_keeps_the_original_failure_without_a_qualified_home() {
     use cma_operation_runner::fenced_timeout::PhaseBError;
     use cma_sandbox_ops::worker::create_retry::{cold_home_failure, ColdHomeRetry};

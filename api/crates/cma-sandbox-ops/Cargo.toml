@@ -1782,6 +1782,7 @@ items = [
     "worker::create_retry::ColdHomeRetry::delay",
     "worker::create_retry::ColdHomeRetry::started",
     "worker::create_retry::cold_home_failure",
+    "worker::create_retry::cold_home_readiness",
     "worker::retry",
     "worker::retry::initial_home_recheck_enabled",
     "worker::retry::initial_native_home",
