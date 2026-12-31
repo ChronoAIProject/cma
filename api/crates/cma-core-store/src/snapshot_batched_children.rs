@@ -1,12 +1,17 @@
 //! Stream individually validated children, never one joined hierarchy BSON row.
-use super::agent_projection::AgentReader;
-use super::*;
-use layer2_core::sandbox::{Workspace, Worktree};
+use layer2_core::sandbox::{store::SandboxStoreError, Workspace, Worktree};
+use layer2_core::SandboxId;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
+
+use crate::{snapshot_agent_projection::AgentReader, worktrees::read_worktree};
 
 // Leave more than the fixed envelope overhead under Mongo's per-document limit.
 const ENVELOPE_SAFE_BYTES: i32 = 16 * 1024 * 1024 - 128;
 
-pub(super) struct Children<A> {
+pub struct Children<A> {
     pub workspaces: Vec<Workspace>,
     pub worktrees: Vec<Worktree>,
     pub agents: Vec<A>,
@@ -25,23 +30,28 @@ fn branch(id: &SandboxId, kind: &str) -> Vec<Document> {
 
 /// None requests the same-snapshot compatibility read for a near-limit record.
 /// No driver or decoder failure is converted into a fallback or partial result.
-pub(super) async fn read<R: AgentReader>(
-    store: &MongoSandboxStore,
+pub async fn read<R: AgentReader, E>(
+    workspaces: &Collection<Document>,
+    worktrees_name: &str,
+    agents_name: &str,
     id: &SandboxId,
     session: &mut ClientSession,
-) -> Result<Option<Children<R::Record>>, Error> {
+    read_workspace: fn(&Document) -> Result<Workspace, SandboxStoreError>,
+) -> Result<Option<Children<R::Record>>, E>
+where
+    E: From<mongodb::error::Error> + From<SandboxStoreError>,
+{
     let mut pipeline = branch(id, "workspace");
-    pipeline.push(
-        doc! {"$unionWith": {"coll": store.worktrees.name(), "pipeline": branch(id, "worktree")}},
-    );
+    pipeline
+        .push(doc! {"$unionWith": {"coll": worktrees_name, "pipeline": branch(id, "worktree")}});
     let mut agents = branch(id, "agent");
     if let Some(projection) = R::projection() {
         // Project before the envelope-size check: the large unused payload must
         // neither cross the wire nor force a full-Agent fallback.
         agents.insert(1, doc! {"$project": projection});
     }
-    pipeline.push(doc! {"$unionWith": {"coll": store.agents.name(), "pipeline": agents}});
-    let mut cursor = collection(&store.workspaces, true)
+    pipeline.push(doc! {"$unionWith": {"coll": agents_name, "pipeline": agents}});
+    let mut cursor = workspaces
         .aggregate(pipeline)
         .max_time(std::time::Duration::from_secs(10))
         .session(&mut *session)
