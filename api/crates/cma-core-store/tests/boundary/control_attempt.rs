@@ -279,8 +279,7 @@ fn each_step_error_keeps_its_category() {
             BodyError::Domain(SandboxStoreError::Conflict) => assert_eq!(name, "parents"),
             BodyError::Driver(error) => {
                 assert_eq!(detail, None, "{name}");
-                let kept = error.get_custom::<&str>().copied();
-                assert_eq!(kept, Some("driver payload"), "{name}");
+                assert!(error.to_string().contains("driver payload"), "{name}");
             }
             BodyError::Domain(_) | BodyError::Fence(_) => panic!("{name}: another category"),
         }
@@ -302,6 +301,33 @@ fn a_refused_control_keeps_its_category() {
     }
     let driver = ApplyError::Driver(super::store_errors::driver_error("driver payload"));
     match BodyError::from(driver) {
+        BodyError::Driver(error) => assert!(error.to_string().contains("driver payload")),
+        _ => panic!("the driver error is lost"),
+    }
+}
+
+#[test]
+fn a_refused_read_keeps_its_category() {
+    use cma_core_store::{
+        agent_control_attempt::{lineage_history, BodyError},
+        agent_control_errors::history_error,
+        agent_control_lineage::snapshot::LineageError,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    for error in super::control_parents::every_control_error() {
+        let expected = history_error(error.clone());
+        match lineage_history(LineageError::Domain(error)) {
+            BodyError::Domain(answer) => assert_eq!(answer, expected),
+            _ => panic!("{expected:?}: the refusal is lost"),
+        }
+    }
+    let corrupt = lineage_history(LineageError::ReceiptCorrupt("receipt".into()));
+    assert!(matches!(
+        corrupt,
+        BodyError::Domain(SandboxStoreError::Corrupt(detail)) if detail == "receipt"
+    ));
+    let driver = LineageError::Driver(super::store_errors::driver_error("driver payload"));
+    match lineage_history(driver) {
         BodyError::Driver(error) => assert!(error.to_string().contains("driver payload")),
         _ => panic!("the driver error is lost"),
     }

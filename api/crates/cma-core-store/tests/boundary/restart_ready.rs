@@ -97,15 +97,15 @@ fn parts(receipt: &Answered) -> Option<(&MutationProvenance, &RestartAgentRespon
 
 /// A restarting Agent, its pinned dispatch, and the reply of the runtime that opened it again.
 #[derive(Clone)]
-struct Fixture {
-    agent: Agent,
-    lease: ActiveOpLease,
-    accepted: AgentRestartAcceptance,
-    dispatch: PinnedRestartDispatch,
+pub(super) struct Fixture {
+    pub(super) agent: Agent,
+    pub(super) lease: ActiveOpLease,
+    pub(super) accepted: AgentRestartAcceptance,
+    pub(super) dispatch: PinnedRestartDispatch,
     receipt: Answered,
-    sandbox: Sandbox,
-    workspace: Workspace,
-    worktree: Worktree,
+    pub(super) sandbox: Sandbox,
+    pub(super) workspace: Workspace,
+    pub(super) worktree: Worktree,
 }
 
 fn attachment(effect: &str, resume: &str) -> AgentOpenRequest {
@@ -116,7 +116,7 @@ fn attachment(effect: &str, resume: &str) -> AgentOpenRequest {
     AgentOpenRequest::new(effect, options, Some(resume.into()))
 }
 
-fn fixture() -> Fixture {
+pub(super) fn fixture() -> Fixture {
     let claim = startup_open_codec::claim();
     let (mut sandbox, workspace, mut worktree) = (claim.sandbox, claim.workspace, claim.worktree);
     sandbox.status = SandboxStatus::Active;
@@ -254,7 +254,7 @@ impl Fixture {
     }
 
     /// The log of the Agent: its creation and its first conversation.
-    fn history(&self) -> [AgentLogEntry; 2] {
+    pub(super) fn history(&self) -> [AgentLogEntry; 2] {
         let (_, log) = stopping();
         let opened = AgentLogEntry {
             kind: AgentLogKind::ConversationOpened {
@@ -267,7 +267,7 @@ impl Fixture {
     }
 
     /// The row of the Agent with its Restart, its pinned dispatch and the proof of its log.
-    fn row(&self) -> Document {
+    pub(super) fn row(&self) -> Document {
         let mut row = agent_document(&self.agent).unwrap();
         row.extend(stored(&self.agent, &self.history()));
         row.extend(restart_row(&self.lease, &self.accepted));
@@ -279,7 +279,7 @@ impl Fixture {
     }
 
     /// The rows of this Agent and of its parents in the order of their reads.
-    fn lineage_of(&self, row: Document) -> [Document; 4] {
+    pub(super) fn lineage_of(&self, row: Document) -> [Document; 4] {
         [
             row,
             worktree_document(&self.worktree).unwrap(),

@@ -1,16 +1,13 @@
 pub(in crate::store) use super::super::restart_cancel::read_rollback_stop_evidence;
 use super::*;
-use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
-use crate::store::agent_control_attempt::{Body, Completion, Stage};
+use crate::store::agent_control_attempt::{Stage, FENCE_EFFECT};
 use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
+use cma_core_store::agent_control_transaction::restart_pin::{self, RestartPin};
 pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
     PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
     PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
-};
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};
 use layer3_adapter::wire::v4::RestartAgentRequest;
@@ -25,154 +22,19 @@ impl MongoSandboxStore {
         request: RestartAgentRequest,
         attachment: AgentOpenRequest,
     ) -> Result<Option<PinnedRestartDispatch>, SandboxStoreError> {
-        use layer2_core::sandbox::lifecycle::OpExecPhase;
-
-        let fail = |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        if lease.op_kind != MajorOpKind::RestartAgent
-            || lease.phase != OpExecPhase::Executing
-            || request.authority_fence != lease.op_fence
-            || request.request.agent.agent_id.as_str() != agent.id.as_str()
-            || attachment.options.slot != request.request.agent.agent_id
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let provenance = request.provenance.ok_or(SandboxStoreError::Conflict)?;
+        let pin = RestartPin::admitted(agent, lease, &request, &attachment)?;
         let completion = self
             .run_agent_control_transaction(
                 &agent.id,
                 lease,
                 Stage::RestartDispatch,
-                (
-                    self,
-                    agent,
-                    lease,
-                    &request.request,
-                    &attachment,
-                    &provenance,
-                ),
-                |&(store, agent, lease, request, attachment, provenance), scope| {
-                    Box::pin(async move {
-                        let tx = scope.release();
-                        if check_fence(&store.agents, tx, agent.id.as_str(), lease.op_fence).await?
-                            != FenceCheck::Current
-                        {
-                            return Ok(Body::Unchanged(None));
-                        }
-                        store.fence_agent_effect_transaction(&agent.id, tx).await?;
-                        let revision = signed(agent.revision, "Restart Agent revision")
-                            .map_err(SandboxStoreError::Corrupt)?;
-                        let cutoff = doc! {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]};
-                        let mut custody = doc! {
-                            "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
-                            "owner": agent.owner.as_str(),
-                            "op_lease.lease_until_ms": {"$type": ["long", "int"]},
-                        };
-                        let lease_min = insert_renewed_lease_filter(&mut custody, lease)?;
-                        custody.insert("$expr", doc! {"$and": [
-                            lease_min,
-                            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                            {"$gt": [cutoff, {"$toLong": "$$NOW"}]},
-                        ]});
-                        let Some(row) = store
-                            .agents
-                            .find_one(custody.clone())
-                            .session(&mut *tx)
-                            .await?
-                        else {
-                            return Ok(Body::Unchanged(None));
-                        };
-                        let work =
-                            crate::store::agent_control_transaction::restart_dispatch::read_work(
-                                &row, agent,
-                            )?;
-                        let source = work
-                            .acceptance
-                            .source
-                            .as_ref()
-                            .ok_or(SandboxStoreError::Conflict)?;
-                        let runtime = source.runtime();
-                        if provenance.runtime.sandbox_id != runtime.sandbox_id.as_str()
-                            || provenance.runtime.generation != runtime.generation
-                            || provenance.runtime.home_identity != runtime.home_identity
-                            || provenance.runtime.boot_id != runtime.boot_id
-                        {
-                            return Err(SandboxStoreError::Conflict.into());
-                        }
-                        let existing = row.get(PINNED_RESTART_DISPATCH);
-                        let mut pinned = match existing {
-                            Some(value) => mongodb::bson::deserialize_from_bson::<
-                                PinnedRestartDispatch,
-                            >(value.clone())
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-                            None => PinnedRestartDispatch {
-                                operation_id: lease.op_id.clone(),
-                                write_fence: lease.op_fence,
-                                payload_sha256: layer2_core::profiles::content_digest(&request)
-                                    .map_err(|error| {
-                                        SandboxStoreError::Corrupt(error.to_string())
-                                    })?,
-                                payload: request.clone(),
-                                provenance: provenance.clone(),
-                                attachment: attachment.clone(),
-                                stream_id: None,
-                            },
-                        };
-                        if pinned.provenance != *provenance || !pinned.matches(agent, lease) {
-                            return Err(SandboxStoreError::Conflict.into());
-                        }
-                        pinned.write_fence = lease.op_fence;
-                        // Restart opens a new conversation incarnation with a fresh output stream.
-                        // Clear predecessor streams also held by dispatches pinned before this change.
-                        pinned.stream_id = None;
-                        let stored = record_bson(&pinned).map_err(SandboxStoreError::Corrupt)?;
-                        let mut predicate: Document = custody.clone();
-                        predicate.remove("_id");
-                        predicate.remove("status");
-                        let result = transition_with_fence_where(
-                            &store.agents,
-                            tx,
-                            agent.id.as_str(),
-                            lease.op_fence,
-                            "restarting",
-                            predicate,
-                            doc! {"$set": {
-                                (PINNED_RESTART_DISPATCH): &stored,
-                            }},
-                        )
-                        .await?;
-                        if result != TransitionOutcome::Applied {
-                            return Ok(Body::Unchanged(None));
-                        }
-                        Ok(Body::Write((pinned, custody, stored)))
-                    })
+                (self, &pin),
+                |&(store, pin), scope| {
+                    Box::pin(pin.write((store, store.core()), FENCE_EFFECT, scope))
                 },
             )
             .await?;
-        match completion {
-            Completion::Unchanged(result) => Ok(result),
-            Completion::Committed((pinned, _, _)) => Ok(Some(pinned)),
-            Completion::Unknown {
-                write: (pinned, custody, stored),
-                error,
-                ..
-            } => {
-                let mut filter = custody;
-                filter.insert(PINNED_RESTART_DISPATCH, stored);
-                if self
-                    .agents
-                    .find_one(filter)
-                    .projection(doc! {"_id": 1})
-                    .read_concern(ReadConcern::majority())
-                    .await
-                    .map_err(fail)?
-                    .is_some()
-                {
-                    Ok(Some(pinned))
-                } else {
-                    Err(fail(error))
-                }
-            }
-        }
+        restart_pin::finish(self.core(), completion).await
     }
 }
 

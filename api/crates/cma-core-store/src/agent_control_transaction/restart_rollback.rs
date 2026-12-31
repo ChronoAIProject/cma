@@ -101,12 +101,12 @@ struct ConfirmedRollback {
 }
 
 // formal: no decision — Report a driver error as unavailable with its own text.
-fn unavailable(error: Error) -> SandboxStoreError {
+pub(super) fn unavailable(error: Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
 // formal: blocked — Store one number as BSON keeps it. | BSON integer conversion | A number beyond the signed range is corruption that names the field. | restart_rollback::a_number_beyond_the_signed_range_is_named
-fn number(value: u64, field: &str) -> Result<i64, SandboxStoreError> {
+pub(super) fn number(value: u64, field: &str) -> Result<i64, SandboxStoreError> {
     signed(value, field).map_err(SandboxStoreError::Corrupt)
 }
 

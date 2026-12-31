@@ -179,7 +179,10 @@ impl ReadPort for FixtureReads {
             bind_first_message(row, &mut agent)?;
             return Ok(agent);
         }
-        let mut agent = agent_at(row.get_i64("last").unwrap() as u64);
+        let last = row
+            .get_i64("last")
+            .map_err(|_| SandboxStoreError::Corrupt("Agent record missing".into()))?;
+        let mut agent = agent_at(last as u64);
         agent.conversation.conversation_id = row.get_str("conversation").ok().map(Into::into);
         agent.conversation.active_turn = row.get_i64("turn").ok().map(|turn| turn as u64);
         if row.contains_key("restarting") {

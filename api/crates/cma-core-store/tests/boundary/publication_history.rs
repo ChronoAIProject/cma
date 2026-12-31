@@ -819,7 +819,7 @@ async fn a_repeated_failure_is_compared_with_the_stored_end() {
 
 #[tokio::test]
 async fn every_other_read_scans_the_complete_log_for_its_reason() {
-    let changes: [(&str, fn(&mut Case), usize, Option<&str>); 6] = [
+    let changes: [(&str, fn(&mut Case), usize, Option<&str>); 5] = [
         (
             "no recent audit",
             |case| case.audited = false,
@@ -846,14 +846,6 @@ async fn every_other_read_scans_the_complete_log_for_its_reason() {
             0,
             Some("proof_fallback"),
         ),
-        (
-            "quarantined",
-            |case| {
-                case.row.insert(QUARANTINE_FIELD, Bson::Null);
-            },
-            0,
-            Some("proof_fallback"),
-        ),
         ("prepared", |case| case.ordinary = false, 0, None),
     ];
     for (name, change, points, decision) in changes {
@@ -871,7 +863,35 @@ async fn every_other_read_scans_the_complete_log_for_its_reason() {
         assert_eq!(history.last, Some(head), "{name}");
         let expected = decision.map(one).unwrap_or_default();
         assert_eq!(counted(&metrics, DECISIONS, "decision"), expected, "{name}");
+        assert!(!quarantined(&attempt.peer.sent()), "{name}");
     }
+}
+
+/// Even an empty mark blocks the kept proof. The transaction ends before the mark is written again.
+#[tokio::test]
+async fn a_quarantined_log_is_refused_without_a_scan() {
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let metrics = recorder.handle();
+    let _observation = metrics::set_default_local_recorder(&recorder);
+    let mut case = Case::repeated();
+    case.row.insert(QUARANTINE_FIELD, Bson::Null);
+    case.row.insert("last", 2_i64);
+    let mut attempt = case.start().await;
+    let refusal = attempt.read().await.err();
+    assert!(
+        matches!(&refusal, Some(TransactionLogError::Domain(SandboxStoreError::Corrupt(text)))
+            if text == "Agent log integrity is quarantined"),
+        "{refusal:?}"
+    );
+    assert!(attempt.store.scans().is_empty());
+    let sent = attempt.peer.sent();
+    let names: Vec<_> = sent
+        .iter()
+        .map(|command| command.keys().next().unwrap())
+        .collect();
+    assert_eq!(names, ["update"], "only the mark is written");
+    let decisions = counted(&metrics, DECISIONS, "decision");
+    assert_eq!(decisions, one("proof_error"));
 }
 
 #[tokio::test]
@@ -918,8 +938,9 @@ async fn an_aborted_attempt_is_used_again_only_unchanged() {
     assert_eq!(skipped, expected);
 
     let changes: [(&str, fn(&mut Case)); 3] = [
-        ("another proof", |case| {
-            case.row.insert(QUARANTINE_FIELD, Bson::Null);
+        ("another lease", |case| {
+            let lease = case.row.get_document_mut("op_lease").unwrap();
+            lease.insert("lease_until_ms", i64::MAX);
         }),
         ("another Agent", |case| case.agent.profile.revision += 1),
         ("another reader", |case| case.reconciles = true),
