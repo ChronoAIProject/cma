@@ -142,3 +142,54 @@ fn replay_requires_the_complete_retained_context() {
     assert!(!refresh_replay_intent(intent, RefreshReplayIntent { receipt: "other", ..intent }));
     assert!(!refresh_replay_intent(intent, RefreshReplayIntent { origin: None, ..intent }));
 }
+
+#[test]
+fn replay_needs_the_current_owner_and_settled_agent() {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_replay_authorized, RefreshReplayActivity, RefreshReplayIntent, RefreshReplayRecord,
+    };
+    use cma_conversation_service::settings_replay::rules::SettingFields;
+    use cma_sandbox_domain::{agent_operation_delivery::AgentOperationDelivery, status::AgentStatus};
+
+    let record = RefreshReplayRecord {
+        sequence: 3,
+        generation: 6,
+        turn: 3,
+        delivery: AgentOperationDelivery::RecoveryRequired,
+        fenced_at: "2026-01-01T00:00:00Z",
+        confirmed_at: None,
+        observed_at: None,
+        failed_at: Some("2026-01-01T00:00:01Z"),
+        failure: Some(("unavailable", "writer disconnected", "2026-01-01T00:00:01Z")),
+    };
+    let intent = RefreshReplayIntent {
+        origin: None,
+        revision: 2,
+        receipt: "receipt",
+        guidance: "guidance",
+        prior_guidance: &[],
+        settings: SettingFields { model: "model-a", effort: 0, permission: 0, prompt: None },
+        working_directory: Some("workspace"),
+    };
+    let original = Some((record, intent));
+    let ready = RefreshReplayActivity {
+        owner_current: true,
+        status: AgentStatus::Ready,
+        stop_requested: false,
+        work_settled: true,
+        active_turn: None,
+    };
+    assert!(refresh_replay_authorized(ready, original, original));
+    assert!(!refresh_replay_authorized(ready, original, None));
+    let changed = RefreshReplayIntent { working_directory: None, ..intent };
+    assert!(!refresh_replay_authorized(ready, original, Some((record, changed))));
+    for activity in [
+        RefreshReplayActivity { owner_current: false, ..ready },
+        RefreshReplayActivity { status: AgentStatus::Working, ..ready },
+        RefreshReplayActivity { stop_requested: true, ..ready },
+        RefreshReplayActivity { work_settled: false, ..ready },
+        RefreshReplayActivity { active_turn: Some(3), ..ready },
+    ] {
+        assert!(!refresh_replay_authorized(activity, original, original));
+    }
+}

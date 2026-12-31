@@ -193,4 +193,29 @@ pub fn check_refresh_cooldown(times: Option<(u64, u64)>) {
     assert(still_wait && !can_retry && !no_time && (observed ==> times is Some && ((times->Some_0).1 as int) < (times->Some_0).0 as int + 30)); // checks refresh_cooldown_rule with managed_refresh_client::check_refresh_cooldown in managed_refresh::managed_refresh_keeps_boundary_and_cooldown
 }
 
+
+pub fn check_refresh_replay_authorized(
+    record: RefreshReplayRecord<'_>,
+    intent: RefreshReplayIntent<'_>,
+    activity: cma_conversation_service::managed_refresh::rules::RefreshReplayActivity,
+) {
+    use cma_conversation_service::managed_refresh::rules::{refresh_replay_authorized, RefreshReplayActivity};
+    use cma_sandbox_domain::status::AgentStatus;
+    let original = Some((record, intent));
+    let stopped = RefreshReplayActivity {
+        owner_current: true,
+        status: AgentStatus::Ready,
+        stop_requested: true,
+        work_settled: true,
+        active_turn: None,
+    };
+    let denied = refresh_replay_authorized(stopped, original, original);
+    assert(!denied); // checks refresh_replay_authorized_rule with managed_refresh_client::check_refresh_replay_authorized in managed_refresh::replay_needs_the_current_owner_and_settled_agent
+    let ready = RefreshReplayActivity { stop_requested: false, ..stopped };
+    let accepted = refresh_replay_authorized(ready, original, original);
+    assert(accepted);
+    let result = refresh_replay_authorized(activity, original, original);
+    assert(result ==> activity.owner_current && activity.status is Ready && activity.work_settled && activity.active_turn is None);
+}
+
 }

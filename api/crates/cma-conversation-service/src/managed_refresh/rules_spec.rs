@@ -110,4 +110,21 @@ pub open spec fn refresh_cooldown_rule(times: Option<(u64, u64)>, result: bool) 
     result <==> times is Some && ((times->Some_0).1 as int) < (times->Some_0).0 as int + 30
 }
 
+
+pub open spec fn refresh_replay_authorized_rule(
+    activity: RefreshReplayActivity,
+    expected: Option<(RefreshReplayRecord<'_>, RefreshReplayIntent<'_>)>,
+    observed: Option<(RefreshReplayRecord<'_>, RefreshReplayIntent<'_>)>,
+    result: bool,
+) -> bool {
+    let same_refresh = match (expected, observed) {
+        (Some((record, intent)), Some((observed_record, observed_intent))) =>
+            refresh_replay_record_rule(record, observed_record, true)
+                && refresh_replay_intent_rule(intent, observed_intent, true),
+        _ => false,
+    };
+    result <==> same_refresh && activity.owner_current && activity.status is Ready
+        && !activity.stop_requested && activity.work_settled && activity.active_turn is None
+}
+
 }

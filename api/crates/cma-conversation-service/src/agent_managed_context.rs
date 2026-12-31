@@ -8,7 +8,7 @@ use super::agent_operation_settlement::should_reconnect_after_dispatch;
 use super::agent_settings_recovery::setting_fields;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
-    AgentRuntimeInputSender, AgentRuntimeTarget, AgentStatus,
+    AgentRuntimeInputSender, AgentRuntimeTarget,
 };
 use layer2_core::{
     agent_ownership::{execution_authority, Authority},
@@ -29,9 +29,9 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_intent, refresh_replay_record,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized,
     refresh_source, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
-    RefreshReplayIntent, RefreshReplayRecord, RefreshSource,
+    RefreshReplayActivity, RefreshReplayIntent, RefreshReplayRecord, RefreshSource,
 };
 use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
 
@@ -233,7 +233,7 @@ impl AgentOperationService {
             .map_err(|_| AgentOperationError::StaleWorkAuthority)?;
         let settled = self
             .settle_managed_context_replayed(&target, operation.sequence, evidence, |current| {
-                owner.is_current() && context_replay_matches(current, operation)
+                context_replay_matches(owner.is_current(), current, operation)
             })
             .await?;
         if matches!(evidence, ReplayEvidence::ContextIdentityChanged) {
@@ -310,20 +310,20 @@ impl AgentOperationService {
     }
 }
 
-fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> bool {
-    current.status == AgentStatus::Ready
-        && current.requested_stop_reason.is_none()
-        && current.work.is_settled()
-        && current.conversation.active_turn.is_none()
-        && current
-            .managed_context_for_replay()
-            .is_some_and(|observed| {
-                refresh_replay_record(refresh_record(operation), refresh_record(observed))
-                    && match (refresh_intent(&operation.intent), refresh_intent(&observed.intent)) {
-                        (Some(expected), Some(observed)) => refresh_replay_intent(expected, observed),
-                        _ => false,
-                    }
-            })
+// formal: core — Bind the current owner and Agent activity to the exact retained refresh. | managed_refresh::rules::refresh_replay_authorized
+fn context_replay_matches(owner_current: bool, current: &Agent, operation: &AgentOperationRecord) -> bool {
+    let activity = RefreshReplayActivity {
+        owner_current,
+        status: current.status,
+        stop_requested: current.requested_stop_reason.is_some(),
+        work_settled: current.work.is_settled(),
+        active_turn: current.conversation.active_turn,
+    };
+    let expected = refresh_intent(&operation.intent).map(|intent| (refresh_record(operation), intent));
+    let observed = current.managed_context_for_replay().and_then(|record| {
+        refresh_intent(&record.intent).map(|intent| (refresh_record(record), intent))
+    });
+    refresh_replay_authorized(activity, expected, observed)
 }
 
 // formal: no decision — Borrow each delivery field of the observed operation.
@@ -423,8 +423,7 @@ impl ConversationInputGuard for ContextReplayGuard {
             .await
             .map_err(|_| refused())?
             .ok_or_else(refused)?;
-        if !self.owner.is_current()
-            || !context_replay_matches(&agent, &self.operation)
+        if !context_replay_matches(self.owner.is_current(), &agent, &self.operation)
             || !refresh_target_matches(&self.target, &agent)
             || !refresh_writer_parent(
                 agent.owner.as_str(),

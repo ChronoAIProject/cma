@@ -1,7 +1,7 @@
 //! Validate the current and retained guidance before admitting managed context.
 
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
-use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
 use crate::settings_replay::rules::{replay_settings, SettingFields};
 
@@ -286,5 +286,39 @@ pub fn refresh_cooldown(times: Option<(u64, u64)>) -> bool {
     match times {
         Some((failed, now)) => now.saturating_sub(failed) < 30,
         None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RefreshReplayActivity {
+    pub owner_current: bool,
+    pub status: AgentStatus,
+    pub stop_requested: bool,
+    pub work_settled: bool,
+    pub active_turn: Option<u64>,
+}
+
+// Rule — Only the current owner of a settled Ready Agent can replay the exact retained refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_replay_authorized_rule(activity, expected, observed, result)))]
+pub fn refresh_replay_authorized(
+    activity: RefreshReplayActivity,
+    expected: Option<(RefreshReplayRecord<'_>, RefreshReplayIntent<'_>)>,
+    observed: Option<(RefreshReplayRecord<'_>, RefreshReplayIntent<'_>)>,
+) -> bool {
+    if !activity.owner_current
+        || !matches!(activity.status, AgentStatus::Ready)
+        || activity.stop_requested
+        || !activity.work_settled
+        || activity.active_turn.is_some()
+    {
+        return false;
+    }
+    match (expected, observed) {
+        (Some((record, intent)), Some((observed_record, observed_intent))) => {
+            refresh_replay_record(record, observed_record)
+                && refresh_replay_intent(intent, observed_intent)
+        }
+        _ => false,
     }
 }

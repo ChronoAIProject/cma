@@ -1,0 +1,9 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -125,4 +125,4 @@
+     };
+-    result <==> same_refresh && activity.owner_current && activity.status is Ready
+-        && !activity.stop_requested && activity.work_settled && activity.active_turn is None
++    !activity.stop_requested ==> (result <==> same_refresh && activity.owner_current && activity.status is Ready
++        && activity.work_settled && activity.active_turn is None)
+ }
