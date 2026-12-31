@@ -53,7 +53,7 @@ pub fn check_notification_audience(subject: String) {
     let ghost expected = subject@;
     let direct = notification_audience(AudienceBody::Direct(subject));
     let broadcast = notification_audience(AudienceBody::Broadcast);
-    let ghost exact = match direct { AdminAudience::Direct(actual) => actual@ == expected, _ => false };
+    let ghost exact = match &direct { AdminAudience::Direct(actual) => actual@ == expected, _ => false };
     assert(exact && broadcast == AdminAudience::Broadcast); // checks notification_audience_result with check_notification_audience in notification_wire_preserves_targets_and_timestamp
 }
 
@@ -63,8 +63,8 @@ pub fn check_notification_link(sandbox: String, agent: String) {
     let sandbox = notification_link(LinkBody::Sandbox(sandbox));
     let agent = notification_link(LinkBody::Agent(agent));
     let platform = notification_link(LinkBody::PlatformSettings);
-    let ghost exact_sandbox = match sandbox { NotificationLink::Sandbox(actual) => actual.0@ == sandbox_id, _ => false };
-    let ghost exact_agent = match agent { NotificationLink::Agent(actual) => actual.0@ == agent_id, _ => false };
+    let ghost exact_sandbox = match &sandbox { NotificationLink::Sandbox(actual) => actual.0@ == sandbox_id, _ => false };
+    let ghost exact_agent = match &agent { NotificationLink::Agent(actual) => actual.0@ == agent_id, _ => false };
     assert(exact_sandbox && exact_agent && platform == NotificationLink::PlatformSettings); // checks notification_link_result with check_notification_link in notification_wire_preserves_targets_and_timestamp
 }
 

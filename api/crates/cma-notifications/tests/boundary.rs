@@ -1322,3 +1322,20 @@ fn expiry_preserves_milliseconds_and_rejects_overflow() {
     assert_eq!(expiry_millis(i64::MIN, -1), None);
     assert_eq!(expiry_millis(-5, 3), Some(-2_000));
 }
+
+#[test]
+fn admin_command_fields_preserve_audience_and_request_identity() {
+    assert_eq!(preview_key_fields("admin"), ("preview", "admin"));
+    assert_eq!(
+        send_key_fields("admin", "send-7"),
+        ("send", "admin", "send-7")
+    );
+    assert_eq!(
+        audience_storage_fields(Audience::Direct("recipient")),
+        ("direct", Audience::Direct("recipient"))
+    );
+    assert_eq!(
+        audience_storage_fields(Audience::Broadcast(41)),
+        ("broadcast", Audience::Broadcast(41))
+    );
+}

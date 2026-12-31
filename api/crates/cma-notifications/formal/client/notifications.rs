@@ -125,7 +125,7 @@ pub fn check_confirmed_admin_preview_write(
         reply: AdminPreview { id: missing_id, recipients: 2, expires_at: 630 },
         stored_recipients: 2, expires_at_millis: 630_000 };
     let missing = confirm_admin_preview_write("admin", plan, preview, None);
-    let ghost exact = match confirmed {
+    let ghost exact = match &confirmed {
         Ok(reply) => reply.id@ == retained_id@ && reply.recipients == 2 && reply.expires_at == 630,
         _ => false,
     };
@@ -509,7 +509,7 @@ pub fn check_audience_storage(subject: &str) {
     let (broadcast_tag, broadcast) = audience_storage_fields(Audience::Broadcast(20));
     let ghost direct_recipient = match direct { Audience::Direct(id) => id@ == subject@, _ => false };
     let ghost broadcast_cutoff = match broadcast { Audience::Broadcast(cutoff) => cutoff == 20, _ => false };
-    assert(direct_tag@ == "direct"@ && direct_recipient && broadcast_tag@ == "broadcast"@ && broadcast_cutoff); // checks audience_storage_result with notifications::check_audience_storage in admin_send_requires_a_live_preview_and_replays_the_original
+    assert(direct_tag@ == "direct"@ && direct_recipient && broadcast_tag@ == "broadcast"@ && broadcast_cutoff); // checks audience_storage_result with notifications::check_audience_storage in admin_command_fields_preserve_audience_and_request_identity
 }
 
 pub fn check_admin_audience_encoding(recipient: String) {
@@ -706,12 +706,12 @@ pub fn check_expiry() {
 
 pub fn check_preview_key_fields(actor: &str) {
     let (kind, exact_actor) = preview_key_fields(actor);
-    assert(kind@ == "preview"@ && exact_actor@ == actor@); // checks preview_key_fields_result with notifications::check_preview_key_fields in admin_send_requires_a_live_preview_and_replays_the_original
+    assert(kind@ == "preview"@ && exact_actor@ == actor@); // checks preview_key_fields_result with notifications::check_preview_key_fields in admin_command_fields_preserve_audience_and_request_identity
 }
 
 pub fn check_send_key_fields(actor: &str, key: &str) {
     let (kind, exact_actor, exact_key) = send_key_fields(actor, key);
-    assert(kind@ == "send"@ && exact_actor@ == actor@ && exact_key@ == key@); // checks send_key_fields_result with notifications::check_send_key_fields in admin_send_requires_a_live_preview_and_replays_the_original
+    assert(kind@ == "send"@ && exact_actor@ == actor@ && exact_key@ == key@); // checks send_key_fields_result with notifications::check_send_key_fields in admin_command_fields_preserve_audience_and_request_identity
 }
 
 pub fn check_retained_send(actor: &str, key: &str, payload: &str, item: &str) {
