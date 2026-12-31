@@ -1215,3 +1215,5 @@ mod work_lease_renewal;
 
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
+#[path = "boundary/workspace_admission_retry.rs"]
+mod workspace_admission_retry;

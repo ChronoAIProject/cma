@@ -1,25 +1,19 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use std::time::Duration;
 
-const RETRY_MAX_DELAY_MILLIS: u64 = 32;
+pub mod rules;
 
+// formal: core — Sleep according to the existing attempt schedule. | Tokio clock | Only a scheduled delay produces a sleep on the current task. | rules::admission_retry_delay
 pub async fn retry_delay(attempt: usize) {
-    if attempt == 0 {
-        return;
+    if let Some(millis) = rules::admission_retry_delay(attempt) {
+        tokio::time::sleep(Duration::from_millis(millis)).await;
     }
-    let exponent = u32::try_from(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
-    let millis = 1_u64
-        .checked_shl(exponent)
-        .unwrap_or(u64::MAX)
-        .min(RETRY_MAX_DELAY_MILLIS);
-    tokio::time::sleep(Duration::from_millis(millis)).await;
 }
 
+// formal: core — Report the exhausted operation and its last driver detail. | Rust string formatting | Borrow the observed text unchanged and render the fixed Unavailable message. | rules::admission_retry_detail
 pub fn exhausted(operation: &str, last: Option<String>) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(format!(
-        "{operation} exhausted its retry budget: {}",
-        last.unwrap_or_else(|| "no driver result".into())
-    ))
+    let detail = rules::admission_retry_detail(last.as_deref());
+    SandboxStoreError::Unavailable(format!("{operation} exhausted its retry budget: {detail}"))
 }
 
 pub enum ApplyError {
