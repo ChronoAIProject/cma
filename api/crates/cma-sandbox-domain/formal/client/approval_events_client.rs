@@ -38,11 +38,13 @@ pub fn check_history(same: bool, revision: u64, previous: u64) {
 pub fn check_event(view: ApprovalView, since: String, until: String) {
     let ghost source = (view, since, until);
     let event: AgentLogKind<u8> = approval_event(view, 3, 8, since, until);
-    assert(match event {
+    let ghost published = event;
+    let ghost exact = match published {
         AgentLogKind::ExternalApprovalRequested { approval_id, turn_sequence, revision, waiting_since, deadline_at, .. } => source.0.wait.resolution is None && approval_id == source.0.id && turn_sequence == 3 && revision == 8 && waiting_since == source.1 && deadline_at == source.2,
         AgentLogKind::ExternalApprovalResolved { approval_id, turn_sequence, revision, resolution, .. } => source.0.wait.resolution == Some(resolution) && approval_id == source.0.id && turn_sequence == 3 && revision == 8,
         _ => false,
-    }); // checks approval_event_rule with approval_events_client::check_event in turn_timeout::events_follow_the_first_outcome_of_each_wait
+    };
+    assert(exact); // checks approval_event_rule with approval_events_client::check_event in turn_timeout::events_follow_the_first_outcome_of_each_wait
 }
 
 }

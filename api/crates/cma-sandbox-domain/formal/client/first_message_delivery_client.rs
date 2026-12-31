@@ -32,9 +32,10 @@ pub fn check_dispatch(turn: u64, other: u64)
     let ghost refusal = Err::<u32, SandboxModelError>(SandboxModelError::InvalidValue {
         field: "agent.conversation.first_message.dispatch_fence",
     });
-    assert(next == Ok::<u32, SandboxModelError>(2) && bound_first == Ok::<u32, SandboxModelError>(1) && bound == refusal && other_turn == refusal && no_fence == refusal
+    let ghost exact = next == Ok::<u32, SandboxModelError>(2) && bound_first == Ok::<u32, SandboxModelError>(1) && bound == refusal && other_turn == refusal && no_fence == refusal
         && no_generation == refusal && twice == refusal && last == Err::<u32, SandboxModelError>(
-            SandboxModelError::InvalidValue { field: "first_message.attempt" })); // checks dispatch_attempt_rule with first_message_delivery_client::check_dispatch in first_message_delivery::a_queued_message_is_dispatched_once_for_its_turn
+            SandboxModelError::InvalidValue { field: "first_message.attempt" });
+    assert(exact); // checks dispatch_attempt_rule with first_message_delivery_client::check_dispatch in first_message_delivery::a_queued_message_is_dispatched_once_for_its_turn
 }
 
 pub fn check_write_confirmation(command_bound: bool) {
@@ -42,9 +43,10 @@ pub fn check_write_confirmation(command_bound: bool) {
     let recovered = write_confirmation(FirstMessageDelivery::RecoveryRequired, true);
     let unbound = write_confirmation(FirstMessageDelivery::RecoveryRequired, false);
     let twice = write_confirmation(FirstMessageDelivery::WriteConfirmed, command_bound);
-    assert(first == Ok::<FailureEvidence, SandboxModelError>(FailureEvidence::Keep)
+    let ghost exact = first == Ok::<FailureEvidence, SandboxModelError>(FailureEvidence::Keep)
         && recovered == Ok::<FailureEvidence, SandboxModelError>(FailureEvidence::Clear)
-        && unbound is Err && twice is Err); // checks write_confirmation_rule with first_message_delivery_client::check_write_confirmation in first_message_delivery::each_step_accepts_only_its_states
+        && unbound is Err && twice is Err;
+    assert(exact); // checks write_confirmation_rule with first_message_delivery_client::check_write_confirmation in first_message_delivery::each_step_accepts_only_its_states
 }
 
 pub fn check_progress(step: DeliveryStep) {
@@ -59,9 +61,10 @@ pub fn check_progress(step: DeliveryStep) {
         DeliveryStep::Fail => FirstMessageDelivery::Failed,
         DeliveryStep::RequireRecovery => FirstMessageDelivery::RecoveryRequired,
     };
-    assert(queued is Err && completed is Err && failed is Err
+    let ghost exact = queued is Err && completed is Err && failed is Err
         && written == Ok::<FirstMessageDelivery, SandboxModelError>(target)
-        && (observed is Ok <==> step is Complete || step is Fail)); // checks delivery_progress_rule with first_message_delivery_client::check_progress in first_message_delivery::each_step_accepts_only_its_states
+        && (observed is Ok <==> step is Complete || step is Fail);
+    assert(exact); // checks delivery_progress_rule with first_message_delivery_client::check_progress in first_message_delivery::each_step_accepts_only_its_states
 }
 
 pub fn check_pre_write_retry(state: FirstMessageDelivery) {
@@ -91,9 +94,10 @@ pub fn check_recovery(payload: &str, other: &str)
     let last = recovery_authorization(
         DeliveryPosition { recovery_generation: u32::MAX, ..position }, payload, payload, true,
     );
-    assert(approved == Ok::<u32, SandboxModelError>(5) && other_payload is Err && unacknowledged is Err
+    let ghost exact = approved == Ok::<u32, SandboxModelError>(5) && other_payload is Err && unacknowledged is Err
         && bound is Err && failed is Err && last == Err::<u32, SandboxModelError>(
-            SandboxModelError::InvalidValue { field: "first_message.recovery_generation" })); // checks recovery_authorization_rule with first_message_delivery_client::check_recovery in first_message_delivery::recovery_needs_the_exact_payload_and_an_accepted_duplicate
+            SandboxModelError::InvalidValue { field: "first_message.recovery_generation" });
+    assert(exact); // checks recovery_authorization_rule with first_message_delivery_client::check_recovery in first_message_delivery::recovery_needs_the_exact_payload_and_an_accepted_duplicate
 }
 
 pub fn check_ended(state: FirstMessageDelivery) {
