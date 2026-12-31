@@ -94,6 +94,19 @@ pub open spec fn first_message_sequence_rule(last: u64, previous: Option<u64>, r
     }
 }
 
+pub open spec fn first_message_prompt_rule(
+    conversation: &str,
+    generation: u64,
+    admitted_turn: Option<u64>,
+    result: Option<(&str, u64, u64)>,
+) -> bool {
+    match result {
+        None => admitted_turn is None,
+        Some((selected, clock, turn)) => selected@ == conversation@ && clock == generation
+            && admitted_turn == Some(turn),
+    }
+}
+
 pub open spec fn first_message_settlement_rule<'a>(
     current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: (AgentStatus, Option<u64>),
     send: SendResult<'a>, result: Settlement<'a>,

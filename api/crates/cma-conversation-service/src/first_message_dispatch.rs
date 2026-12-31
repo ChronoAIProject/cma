@@ -18,7 +18,7 @@ use super::{
     AgentStatus, FirstMessageRecord,
 };
 use crate::first_message::rules::{
-    first_message_fence, first_message_settlement, SendResult, Settlement,
+    first_message_fence, first_message_prompt, first_message_settlement, SendResult, Settlement,
 };
 
 pub(super) struct PreparedFirstMessage {
@@ -34,6 +34,7 @@ enum FirstMessageSend {
 }
 
 impl AgentOperationService {
+    // formal: core — Require the current owner and original fence before sending a prompt for the checked admitted turn. | first_message::rules::first_message_prompt
     pub(super) async fn send_first_message(
         &self,
         prepared: PreparedFirstMessage,
@@ -48,13 +49,13 @@ impl AgentOperationService {
             .require_legacy_first_message(&current)
             .await
             .map_err(operation_store_error)?;
-        let prompt_id = PromptIdentity::new(
+        let (conversation, generation, turn) = first_message_prompt(
             &prepared.target.conversation_id,
             prepared.target.runtime_generation,
-            prepared.record.turn_sequence.ok_or_else(|| {
-                AgentOperationError::Corrupt("first message has no admitted turn".into())
-            })?,
-        );
+            prepared.record.turn_sequence,
+        )
+        .ok_or_else(|| AgentOperationError::Corrupt("first message has no admitted turn".into()))?;
+        let prompt_id = PromptIdentity::new(conversation, generation, turn);
         let classification = match self.runtimes.resolve(&prepared.target).await {
             Ok(connection) => match connection
                 .capabilities

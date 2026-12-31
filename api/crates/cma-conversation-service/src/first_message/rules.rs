@@ -239,6 +239,19 @@ pub enum SendResult<'a> {
     Ambiguous(&'a str),
 }
 
+// Rule — A first-message prompt uses the original runtime coordinates and requires an admitted turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_prompt_rule(conversation, generation, admitted_turn, result)))]
+pub fn first_message_prompt(
+    conversation: &str,
+    generation: u64,
+    admitted_turn: Option<u64>,
+) -> Option<(&str, u64, u64)> {
+    match admitted_turn {
+        Some(turn) => Some((conversation, generation, turn)),
+        None => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Settlement<'a> {

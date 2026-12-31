@@ -149,6 +149,19 @@ pub fn check_first_message_sequence(last: u64, previous: Option<u64>) {
     }
 }
 
+pub fn check_first_message_prompt(conversation: &str, generation: u64, turn: Option<u64>) {
+    use cma_conversation_service::first_message::rules::first_message_prompt;
+
+    let selected = first_message_prompt("conversation", 15, Some(6));
+    assert(match selected { Some((id, epoch, sequence)) => id@ == "conversation"@ && epoch == 15 && sequence == 6, None => false }); // checks first_message_prompt_rule with first_message_client::check_first_message_prompt in first_message::first_message_prompt_requires_the_retained_turn
+    let missing = first_message_prompt("conversation", 15, None);
+    assert(missing is None);
+    let result = first_message_prompt(conversation, generation, turn);
+    if let Some((id, epoch, sequence)) = result {
+        assert(id@ == conversation@ && epoch == generation && turn == Some(sequence));
+    }
+}
+
 pub fn check_first_message_settlement(current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: (AgentStatus, Option<u64>), send: SendResult<'_>) {
     let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
         recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };

@@ -307,6 +307,7 @@ items = [
     "first_message::rules::SequencePlan::TurnOverflow",
     "first_message::rules::SequencePlan::Reuse",
     "first_message::rules::SequencePlan::Start",
+    "first_message::rules::first_message_prompt",
     "first_message::rules::first_message_sequence",
     "first_message::rules::SendResult",
     "first_message::rules::SendResult::PreWrite",

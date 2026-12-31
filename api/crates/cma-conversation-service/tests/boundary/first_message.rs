@@ -226,6 +226,21 @@ fn first_message_requires_exact_current_authority() {
 }
 
 #[test]
+fn first_message_prompt_requires_the_retained_turn() {
+    use cma_conversation_service::first_message::rules::first_message_prompt;
+
+    let conversation = String::from("conversation");
+    let (id, generation, turn) = first_message_prompt(&conversation, 15, Some(6)).unwrap();
+    assert!(std::ptr::eq(id, conversation.as_str()));
+    assert_eq!((generation, turn), (15, 6));
+    assert_eq!(first_message_prompt(&conversation, 15, None), None);
+    assert_eq!(
+        first_message_prompt(&conversation, 15, Some(0)),
+        Some(("conversation", 15, 0))
+    );
+}
+
+#[test]
 fn first_message_settles_only_the_current_turn() {
     use cma_conversation_service::first_message::rules::{
         first_message_sequence, first_message_settlement, Dispatch,
