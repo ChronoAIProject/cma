@@ -1,5 +1,8 @@
 use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link};
 
+#[path = "boundary/feedback.rs"]
+mod feedback;
+
 #[test]
 fn exact_accepted_write_link() {
     for (view_write, selected_revision, accepted_link, expected) in [

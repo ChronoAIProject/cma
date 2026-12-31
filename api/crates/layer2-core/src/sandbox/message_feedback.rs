@@ -9,9 +9,8 @@ use crate::{AgentId, Caller, SubjectId};
 use super::{AgentReadError, AgentReadService};
 
 mod reasons;
-mod values;
+pub use cma_conversation_domain::feedback::{FeedbackReason, FeedbackReasonRequest, MessageVote};
 pub use reasons::{FeedbackDetails, FeedbackReasonError};
-pub use values::{FeedbackReason, FeedbackReasonRequest, MessageVote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageFeedback {
