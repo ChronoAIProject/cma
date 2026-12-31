@@ -4,6 +4,9 @@ use crate::sandbox::worker::{
     CREDENTIAL_ROTATION_AGE,
 };
 use crate::store::MongoSandboxStore;
+use cma_core_store::work_schema::active_receiver_renewal::{
+    ActiveCredentialReceiverGrant, ACTIVE_RECEIVER_GRANT_MS,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
@@ -15,8 +18,6 @@ mod renewal;
 mod retirement;
 pub(in crate::store) use retirement::{RetirementPage, SealedRetirement};
 
-const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
-
 /// The Sandbox-owned effect an Active receiver grant authorizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveReceiverPurpose {
@@ -24,14 +25,6 @@ pub(crate) enum ActiveReceiverPurpose {
     CredentialDelivery,
     /// A Workspace mutation on the Active runtime.
     Workspace,
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct ActiveCredentialReceiverGrant {
-    pub(crate) owner_epoch: u64,
-    pub(crate) write_fence: u64,
-    pub(crate) server_now_ms: i64,
-    pub(crate) expires_at_ms: i64,
 }
 
 pub(crate) type DueKey = (i64, SandboxId);
