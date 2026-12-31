@@ -7,10 +7,13 @@ use vstd::prelude::*;
 include!("export_rules_spec.rs");
 
 /// The most rows of one archive.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_DOCUMENTS: u64 = 2_000_000;
 /// The most bytes of one archive.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_BYTES: u64 = 34_359_738_368;
 /// The usual size of one stored object.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const CHUNK: usize = 4_194_304;
 
 // Rule — An archive is read again only for its own operation, its own request and its own source.

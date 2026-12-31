@@ -7,6 +7,7 @@ use vstd::prelude::*;
 include!("lineage_rules_spec.rs");
 
 /// The most identities that one archive follows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LINEAGE_LIMIT: usize = 100_000;
 
 // Rule — An archive follows at most the fixed number of identities.
