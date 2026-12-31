@@ -1,7 +1,10 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
+pub mod confirmation;
 pub mod image_update_takeover;
 pub mod operation_takeover;
+pub mod renewing_send;
+pub mod targets;
 
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 
@@ -597,6 +600,24 @@ pub fn active_receiver_parent(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Active)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceReceiverRoute {
+    ActiveEpoch,
+    ExecutingCreate,
+    Refuse,
+}
+
+/// Rule — A Workspace borrows an independent receiver only on an Active Sandbox and an executing Create receiver only on a Provisioning Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_receiver_route_result(status, result)))]
+pub fn workspace_receiver_route(status: SandboxStatus) -> WorkspaceReceiverRoute {
+    match status {
+        SandboxStatus::Active => WorkspaceReceiverRoute::ActiveEpoch,
+        SandboxStatus::Provisioning => WorkspaceReceiverRoute::ExecutingCreate,
+        _ => WorkspaceReceiverRoute::Refuse,
+    }
+}
+
 /// Rule — The cold receiver handle must equal the native prefix, retained name, separator, and retained UID in order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_native_handle_result(runtime, name, uid, result)))]
 pub fn cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) -> bool {
@@ -709,10 +730,13 @@ pub fn active_image_update_source_matches(
         }
 }
 
-/// Rule — Only an unbound ProvisionSandbox allocation may read an undispatched Create observation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(kind, target, result)))]
-pub fn undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) -> bool {
-    matches!(kind, MajorOpKind::ProvisionSandbox)
+/// Rule — An undispatched read needs an unbound allocation. When the Store supplies a kind, only ProvisionSandbox qualifies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(store_kind, target, result)))]
+pub fn undispatched_create_scope(
+    store_kind: Option<MajorOpKind>,
+    target: &QuiescenceTarget,
+) -> bool {
+    matches!(store_kind, None | Some(MajorOpKind::ProvisionSandbox))
         && matches!(
             target,
             QuiescenceTarget::Allocation {
@@ -1130,14 +1154,16 @@ pub enum ReceiverGrantCustody<'a> {
     },
 }
 
-/// Rule — Require well-formed custody for the expected Sandbox. An operation pins the exact member, epoch and fence, while an Active grant observes an epoch floor.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, custody, grant, result)))]
+/// Rule — Require well-formed custody for the exact Sandbox and scope member. Operation custody pins the lease member, epoch and fence. Active custody has an epoch floor and a nonzero fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_grant_matches_result(sandbox, scope_member, custody, grant, result)))]
 pub fn receiver_grant_matches(
     sandbox: &str,
+    scope_member: &str,
     custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>,
 ) -> bool {
-    if grant.sandbox != sandbox
+    if grant.member != scope_member
+        || grant.sandbox != sandbox
         || grant.epoch == 0
         || grant.generation == 0
         || grant.boot.is_empty()
@@ -1278,14 +1304,32 @@ pub fn takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) -> Takeo
     }
 }
 
+/// Rule — A wire owner echo must preserve the protocol, member, epoch and every Sandbox runtime coordinate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_owner_echo_result(requested, echoed, result)))]
+pub fn receiver_owner_echo_matches(
+    requested: SandboxOwnerToken<'_>,
+    echoed: SandboxOwnerToken<'_>,
+) -> bool {
+    requested.protocol == echoed.protocol
+        && requested.member == echoed.member
+        && requested.epoch == echoed.epoch
+        && requested.sandbox == echoed.sandbox
+        && requested.generation == echoed.generation
+        && requested.boot == echoed.boot
+        && requested.home == echoed.home
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ReceiverChallenge {
-    pub owner_matches: bool,
-    pub nonce_present: bool,
+pub struct ReceiverChallenge<'a> {
+    pub requested_owner: SandboxOwnerToken<'a>,
+    pub echoed_owner: SandboxOwnerToken<'a>,
+    pub nonce: &'a str,
     pub advertised_lease_ms: u64,
     pub required_lease_ms: u64,
-    pub local_window_live: bool,
-    pub grant_covers_lease: bool,
+    /// Initial confirmation samples its new local window here. Renewal is
+    /// bounded separately by the previous acknowledgement.
+    pub local_remaining_ns: Option<u128>,
+    pub grant_headroom_ns: u128,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1296,16 +1340,16 @@ pub enum ChallengeAdmission {
     Admit,
 }
 
-/// Rule — Require the exact owner, a nonce, the requested lease period and live local authority before comparing the grant deadline.
+/// Rule — Refuse a mismatched owner, empty nonce, wrong lease period or expired sampled local window before checking strict grant headroom.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_challenge_result(observed, result)))]
-pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdmission {
-    if !observed.owner_matches
-        || !observed.nonce_present
+pub fn receiver_challenge_admission(observed: ReceiverChallenge<'_>) -> ChallengeAdmission {
+    if !receiver_owner_echo_matches(observed.requested_owner, observed.echoed_owner)
+        || observed.nonce.is_empty()
         || observed.advertised_lease_ms != observed.required_lease_ms
-        || !observed.local_window_live
+        || observed.local_remaining_ns == Some(0)
     {
         ChallengeAdmission::InvalidChallenge
-    } else if !observed.grant_covers_lease {
+    } else if !receiver_window_live(observed.grant_headroom_ns) {
         ChallengeAdmission::GrantTooShort
     } else {
         ChallengeAdmission::Admit

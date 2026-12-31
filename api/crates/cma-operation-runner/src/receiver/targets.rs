@@ -1,34 +1,73 @@
-use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, QuiescenceTarget,
-};
-use cma_operation_runner::receiver::{
+use super::{
     active_image_update_source_matches, active_receiver_parent, allocated_home_route,
-    allocated_receiver_home_matches, AllocatedHomeRoute,
-    anchored_receiver_generation_matches,
+    allocated_receiver_home_matches, anchored_receiver_generation_matches,
     cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    retained_sandbox_receiver, same_runtime_binding, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
-    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverTargetIdentity,
+    retained_sandbox_receiver, same_runtime_binding, AllocatedHomeRoute, NativeClaimHomeMode,
+    NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds, ReceiverClaimIdentity,
+    ReceiverIdentity, ReceiverNativeClaim, ReceiverTargetIdentity,
 };
-use layer2_core::{
-    sandbox::{
-        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox,
-    },
-    DeterministicKeyTree,
-};
-use layer3_adapter::{
-    owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
+use crate::fenced_timeout::{OperationContext, QuiescenceTarget};
+use cma_runtime_wire::{
+    owner_protocol::{SandboxOwnerToken, SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
+    runtime::RuntimeHandle,
     wire::v4::RuntimeIdentity,
-    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, RuntimeHandle,
 };
+use cma_sandbox_adapter::{
+    agent_sandbox::{NativePoolClaim, NativePoolClaimRequest},
+    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeScope,
+};
+use cma_sandbox_domain::{
+    lease::ActiveOpLease, runtime_binding::RuntimeBinding, status::SandboxStatus,
+};
+use cma_types::{DeterministicKeyTree, SandboxId};
+
+/// Borrowed identity and binding fields of one persisted Sandbox.
+pub struct ReceiverParentRecord<'a> {
+    pub id: &'a SandboxId,
+    pub owner: &'a str,
+    pub status: SandboxStatus,
+    pub lease: Option<&'a ActiveOpLease>,
+    pub runtime: Option<&'a RuntimeBinding>,
+    pub suspended_runtime: Option<&'a RuntimeBinding>,
+}
+
+/// Borrowed retained Reopen receipt coordinates from one Store observation.
+pub struct ReceiverReopenReceipt<'a> {
+    pub sandbox: &'a SandboxId,
+    pub owner: &'a str,
+    pub operation_id: &'a str,
+    pub binding: &'a RuntimeBinding,
+    pub home: &'a str,
+    pub boot: &'a str,
+}
+
+/// Read legacy model values at the points where confirmation needs them.
+pub trait ReceiverTargetParent {
+    type ValidationError;
+
+    fn record(&self) -> ReceiverParentRecord<'_>;
+    fn home(&self) -> Option<impl ReceiverTargetHome + '_>;
+
+    /// Existing unpublished recovery validation, only for a record carrying quiescence.
+    fn validate_quiescent_recovery(&self) -> Option<Result<(), Self::ValidationError>>;
+}
+
+/// Exact Home observations, backed by the existing model validation.
+pub trait ReceiverTargetHome {
+    type ValidationError;
+
+    fn validate(&self, sandbox: &SandboxId) -> Result<(), Self::ValidationError>;
+    fn attachment(&self) -> Option<HomeVolumeAttachment>;
+    fn has_native_reservation(&self) -> bool;
+    fn retained_native_claim(&self) -> Option<&NativePoolClaim>;
+    fn same_template_policy(&self, stored: &NativePoolClaim, attached: &NativePoolClaim) -> bool;
+}
 
 // formal: no decision — Borrow the exact identifiers from the persisted provider request.
-fn native_claim_request_ids(
-    request: &layer3_adapter::agent_sandbox::NativePoolClaimRequest,
-) -> NativeClaimRequestIds<'_> {
+fn native_claim_request_ids(request: &NativePoolClaimRequest) -> NativeClaimRequestIds<'_> {
     NativeClaimRequestIds {
         pool_name: &request.pool.name,
         pool_uid: &request.pool.uid,
@@ -37,11 +76,7 @@ fn native_claim_request_ids(
         configuration: &request.pool.config_sha256,
         volume: &request.home.volume_id,
         sandbox: &request.home.sandbox_id,
-        scope: request
-            .home
-            .scope
-            .as_ref()
-            .map(layer3_adapter::HomeVolumeScope::as_str),
+        scope: request.home.scope.as_ref().map(HomeVolumeScope::as_str),
     }
 }
 
@@ -62,7 +97,7 @@ fn native_claim_home_policy(policy: &HomeVolumePolicy) -> NativeClaimHomePolicy<
 
 // formal: no decision — Borrow each plain policy field and use the observed ordered lists.
 fn native_claim_policies<'a>(
-    request: &'a layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    request: &'a NativePoolClaimRequest,
     image_labels: &'a [(&'a str, &'a str)],
     image_pull_secrets: &'a [&'a str],
 ) -> NativeClaimPolicies<'a> {
@@ -85,16 +120,16 @@ fn native_claim_policies<'a>(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReceiverTarget {
-    pub(crate) handle: RuntimeHandle,
-    pub(crate) runtime: RuntimeIdentity,
-    pub(crate) member: String,
-    pub(crate) epoch: u64,
+pub struct ReceiverTarget {
+    pub handle: RuntimeHandle,
+    pub runtime: RuntimeIdentity,
+    pub member: String,
+    pub epoch: u64,
 }
 
 impl ReceiverTarget {
     // formal: no decision — Borrow the exact target coordinates, including its independent handle.
-    pub(super) fn identity(&self) -> ReceiverTargetIdentity<'_> {
+    pub fn identity(&self) -> ReceiverTargetIdentity<'_> {
         ReceiverTargetIdentity {
             handle: self.handle.as_str(),
             sandbox: &self.runtime.sandbox_id,
@@ -107,18 +142,22 @@ impl ReceiverTarget {
     }
 
     // formal: core — Qualify the observed Sandbox status before resolving its recorded runtime and Home. | receiver::active_receiver_parent
-    pub(super) fn active(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
-        if !active_receiver_parent(sandbox.status) {
+    pub fn active(parent: &impl ReceiverTargetParent, member: &str, epoch: u64) -> Option<Self> {
+        if !active_receiver_parent(parent.record().status) {
             return None;
         }
-        Self::from_binding(sandbox, member, epoch)
+        Self::from_binding(parent, member, epoch)
     }
 
     // formal: core — Resolve the existing allocation and compare the exact present binding generation with the claimed generation. | receiver::anchored_receiver_generation_matches
-    pub(super) fn allocated_operation(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
-        let allocation_id = DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str());
-        let attachment = Self::allocated_home(ctx, sandbox, &allocation_id)?;
-        let binding = sandbox.runtime.as_ref()?;
+    pub fn allocated_operation(
+        ctx: &OperationContext,
+        parent: &impl ReceiverTargetParent,
+    ) -> Option<Self> {
+        let allocation_id =
+            DeterministicKeyTree::runtime_allocation_name(parent.record().id.as_str());
+        let attachment = Self::allocated_home(ctx, parent, &allocation_id)?;
+        let binding = parent.record().runtime?;
         if !anchored_receiver_generation_matches(
             binding.provision_generation?,
             ctx.runtime_generation,
@@ -130,18 +169,22 @@ impl ReceiverTarget {
 
     /// The cold reader has pinned the original dispatch marker and native
     /// attachment on the exact live Create or Create rollback row.
-    // formal: blocked — Decode the Home attachment after receiver::cold_receiver_parent_matches and apply receiver::cold_native_handle_matches to the exact handle, name and UID. The proved Sandbox Domain boot validator is on the owner intake. | cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation
-    pub(super) fn cold_native_create(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
+    // formal: core — Check the exact parent before its Home read, then compare the bound handle, native name and UID. | receiver::cold_receiver_parent_matches
+    pub fn cold_native_create(
+        ctx: &OperationContext,
+        parent: &impl ReceiverTargetParent,
+    ) -> Option<Self> {
+        let record = parent.record();
         if !cold_receiver_parent_matches(
-            sandbox.status,
-            sandbox.operation_lease(),
+            record.status,
+            record.lease,
             &ctx.lease,
-            sandbox.id.as_str(),
+            record.id.as_str(),
             ctx.sandbox_id.as_str(),
         ) {
             return None;
         }
-        let binding = sandbox.runtime.as_ref()?;
+        let binding = record.runtime?;
         if !anchored_receiver_generation_matches(
             binding.provision_generation?,
             ctx.runtime_generation,
@@ -149,7 +192,7 @@ impl ReceiverTarget {
         {
             return None;
         }
-        let attachment = sandbox.lifecycle.home.as_ref()?.attachment()?;
+        let attachment = parent.home()?.attachment()?;
         let origin = attachment.receipt.native_authority.as_ref()?;
         let name = origin.claim.sandbox_name.as_deref()?;
         if !cold_native_handle_matches(
@@ -164,7 +207,8 @@ impl ReceiverTarget {
 
     /// B3 pins the verified boot to the persisted Resume permit. The stopped
     /// source cannot supply receiver authority for a replacement generation.
-    pub(super) fn revive_replacement(
+    // formal: core — Construct the replacement from the exact qualifying persisted request. | receiver::matches_revive_replacement
+    pub fn revive_replacement(
         ctx: &OperationContext,
         runtime_id: String,
         boot_id: String,
@@ -187,7 +231,7 @@ impl ReceiverTarget {
     }
 
     // formal: core — Compare the persisted target and requested runtime, boot and Home through the exact recovery rule. | receiver::matches_revive_replacement
-    pub(super) fn matches_revive_replacement(
+    pub fn matches_revive_replacement(
         ctx: &OperationContext,
         runtime_id: &str,
         boot_id: &str,
@@ -206,32 +250,32 @@ impl ReceiverTarget {
         )
     }
 
-    // formal: blocked — Resolve the native Home attachment and compare legacy owner identity around the proved receipt and runtime checks. | idle_reopen_matches_the_admitted_boot_and_current_home
-    pub(super) fn idle_reopen(
+    // formal: core — Check the exact admitted receipt and parent before resolving the native Home and binding. | receiver::idle_reopen_receipt_matches
+    pub fn idle_reopen(
         ctx: &OperationContext,
-        sandbox: &Sandbox,
-        receipt: &RetainedReopenReceipt,
+        parent: &impl ReceiverTargetParent,
+        receipt: ReceiverReopenReceipt<'_>,
     ) -> Option<Self> {
+        let record = parent.record();
         if !idle_reopen_receipt_matches(
-            sandbox.status,
-            sandbox.operation_lease(),
+            record.status,
+            record.lease,
             &ctx.lease,
-            receipt.sandbox_id.as_str(),
+            receipt.sandbox.as_str(),
             ctx.sandbox_id.as_str(),
-            (receipt.owner.as_str(), sandbox.owner.as_str()),
-            &receipt.accepted.operation_id,
+            (receipt.owner, record.owner),
+            receipt.operation_id,
         ) {
             return None;
         }
-        let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
+        let attachment = Self::allocated_home(ctx, parent, record.id.as_str())?;
         attachment.receipt.native_authority.as_ref()?;
-        let target = Self::allocated_receiver(ctx, sandbox.runtime.as_ref()?, attachment)?;
-        let admitted = &receipt.proof;
+        let target = Self::allocated_receiver(ctx, record.runtime?, attachment)?;
         idle_reopen_binding_matches(
             ReceiverIdentity {
-                runtime: &admitted.expected_runtime.runtime_id,
-                home: &admitted.home_identity,
-                boot: &admitted.observed_boot,
+                runtime: &receipt.binding.runtime_id,
+                home: receipt.home,
+                boot: receipt.boot,
             },
             ReceiverIdentity {
                 runtime: target.handle.as_str(),
@@ -239,50 +283,47 @@ impl ReceiverTarget {
                 boot: &target.runtime.boot_id,
             },
             target.runtime.generation,
-            admitted.expected_runtime.provision_generation,
+            receipt.binding.provision_generation,
             ctx.runtime_generation,
         )
         .then_some(target)
     }
 
-    // formal: core — Compare the canonical binding before observing its Home and forming the allocated receiver. | cma_sandbox_domain::runtime_binding::same_runtime_binding
-    pub(super) fn image_update_original(
+    // formal: core — Compare the canonical binding before observing its Home and forming the allocated receiver. | receiver::image_update_home_eligible
+    pub fn image_update_original(
         ctx: &OperationContext,
-        sandbox: &Sandbox,
+        parent: &impl ReceiverTargetParent,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<Self> {
-        let observed = sandbox.runtime.as_ref()?;
+        let observed = parent.record().runtime?;
         if !same_runtime_binding(observed, original) {
             return None;
         }
-        let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
+        let attachment = Self::image_update_home(ctx, parent, original, target_generation)?;
         Self::allocated_receiver(ctx, original, attachment)
     }
 
     /// Qualify a replacement named by the admitted launch and its dispatch.
     /// For unpublished recovery, the suspended binding cannot grant its old
     /// receiver, but it still identifies the source of the replacement.
-    // formal: blocked — Read current or suspended binding evidence, select the generation, and apply receiver::image_update_replacement_ids_match before the legacy Home read and receiver::image_update_replacement_receipt_matches after it. | image_update_replacement_requires_the_matching_leg_and_a_fresh_boot
-    pub(super) fn image_update_replacement(
+    // formal: core — Check the original binding and replacement generation, then compare the exact identity under the validated Home. | receiver::image_update_replacement_ids_match
+    pub fn image_update_replacement(
         ctx: &OperationContext,
-        sandbox: &Sandbox,
+        parent: &impl ReceiverTargetParent,
         original: &RuntimeBinding,
         target_generation: u64,
         runtime_id: String,
         runtime: RuntimeIdentity,
     ) -> Option<Self> {
-        let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
-        let source_matches = match &sandbox.runtime {
+        let attachment = Self::image_update_home(ctx, parent, original, target_generation)?;
+        let record = parent.record();
+        let source_matches = match record.runtime {
             Some(binding) => active_image_update_source_matches(binding, original),
-            None => match sandbox.lifecycle.suspended_runtime.as_deref() {
-                Some(binding) if same_runtime_binding(binding, original) => sandbox
-                    .lifecycle
-                    .unpublished_recovery
-                    .as_ref()
-                    .is_some_and(|recovery| {
-                        recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
-                    }),
+            None => match record.suspended_runtime {
+                Some(binding) if same_runtime_binding(binding, original) => parent
+                    .validate_quiescent_recovery()
+                    .is_some_and(|validation| validation.is_ok()),
                 _ => false,
             },
         };
@@ -291,7 +332,7 @@ impl ReceiverTarget {
             return None;
         }
         if !image_update_replacement_ids_match(
-            (&original.runtime_id, sandbox.id.as_str()),
+            (&original.runtime_id, record.id.as_str()),
             (&runtime_id, &runtime.sandbox_id),
         ) {
             return None;
@@ -313,27 +354,28 @@ impl ReceiverTarget {
         })
     }
 
-    // formal: blocked — The runner checks operation kind, Sandbox status and generations before native home validation. | image_update_original_requires_an_older_nonzero_binding_generation
+    // formal: core — Check operation kind, parent status and generations before native Home validation. | receiver::image_update_home_eligible
     fn image_update_home(
         ctx: &OperationContext,
-        sandbox: &Sandbox,
+        parent: &impl ReceiverTargetParent,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<HomeVolumeAttachment> {
         if !image_update_home_eligible(
             ctx.lease.op_kind,
-            sandbox.status,
+            parent.record().status,
             ctx.runtime_generation,
             target_generation,
             original.provision_generation,
         ) {
             return None;
         }
-        let attachment = Self::allocated_home(ctx, sandbox, sandbox.id.as_str())?;
+        let attachment = Self::allocated_home(ctx, parent, parent.record().id.as_str())?;
         attachment.receipt.native_authority.as_ref()?;
         Some(attachment)
     }
 
+    // formal: core — Carry the validated Home identity into the bound receiver. | receiver::receiver_runtime_binding
     fn allocated_receiver(
         ctx: &OperationContext,
         binding: &RuntimeBinding,
@@ -348,10 +390,10 @@ impl ReceiverTarget {
         )
     }
 
-    // formal: blocked — Decode and validate the retained native claim and receipt after the runner checks the allocation identity. | allocated_receiver_requires_the_canonical_allocation_and_no_controller
+    // formal: core — Qualify the allocation before observing its Home, then compare the exact recorded native claim with the attachment receipt. | receiver::allocated_receiver_home_matches
     fn allocated_home(
         ctx: &OperationContext,
-        sandbox: &Sandbox,
+        parent: &impl ReceiverTargetParent,
         expected_allocation_id: &str,
     ) -> Option<HomeVolumeAttachment> {
         let QuiescenceTarget::Allocation {
@@ -362,9 +404,10 @@ impl ReceiverTarget {
         else {
             return None;
         };
+        let record = parent.record();
         if !allocated_receiver_home_matches(
             &ctx.resource,
-            sandbox.id.as_str(),
+            record.id.as_str(),
             ctx.sandbox_id.as_str(),
             allocation_id,
             expected_allocation_id,
@@ -372,13 +415,13 @@ impl ReceiverTarget {
         ) {
             return None;
         }
-        let home = sandbox.lifecycle.home.as_ref()?;
-        home.validate(&sandbox.id).ok()?;
+        let home = parent.home()?;
+        home.validate(record.id).ok()?;
         let attachment = home.attachment()?;
         match allocated_home_route(
             claim.as_ref(),
             attachment.receipt.native_authority.as_deref(),
-            home.native_pool.is_some(),
+            home.has_native_reservation(),
         ) {
             AllocatedHomeRoute::Plain => {}
             AllocatedHomeRoute::Native(expected, authority) => {
@@ -445,13 +488,7 @@ impl ReceiverTarget {
                         &receipt_labels,
                         &receipt_secrets,
                     ),
-                    network_policy_match: stored.request.pool.pod_policy.template_network_policy
-                        == authority
-                            .claim
-                            .request
-                            .pool
-                            .pod_policy
-                            .template_network_policy,
+                    network_policy_match: home.same_template_policy(stored, &authority.claim),
                     stored_generation: stored.request.runtime_generation,
                     receipt_generation: authority.claim.request.runtime_generation,
                     expected_generation: ctx.runtime_generation,
@@ -465,21 +502,17 @@ impl ReceiverTarget {
         Some(attachment)
     }
 
-    fn from_binding(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
-        let binding = sandbox.runtime.as_ref()?;
-        let identity = sandbox
-            .lifecycle
-            .home
-            .as_ref()?
-            .attachment()?
-            .identity()
-            .ok()?;
-        Self::from_runtime_binding(&sandbox.id, binding, identity, member, epoch)
+    // formal: core — Read the exact binding and Home attachment before building the target. | receiver::receiver_runtime_binding
+    fn from_binding(parent: &impl ReceiverTargetParent, member: &str, epoch: u64) -> Option<Self> {
+        let record = parent.record();
+        let binding = record.runtime?;
+        let identity = parent.home()?.attachment()?.identity().ok()?;
+        Self::from_runtime_binding(record.id, binding, identity, member, epoch)
     }
 
     // formal: core — Project the committed binding and construct the adapter identity using the admitted generation and boot. | receiver::receiver_runtime_binding
     fn from_runtime_binding(
-        sandbox_id: &layer2_core::SandboxId,
+        sandbox_id: &SandboxId,
         binding: &RuntimeBinding,
         home_identity: String,
         member: &str,
@@ -503,7 +536,8 @@ impl ReceiverTarget {
         })
     }
 
-    pub(super) fn owner(&self) -> SandboxTransportOwner {
+    // formal: no decision — Copy the admitted receiver identity into its wire owner.
+    pub fn owner(&self) -> SandboxTransportOwner {
         SandboxTransportOwner {
             protocol: OWNER_PROTOCOL_VERSION,
             runtime: self.runtime.clone(),
@@ -512,8 +546,21 @@ impl ReceiverTarget {
         }
     }
 
+    // formal: no decision — Borrow the exact admitted wire-owner coordinates.
+    pub fn borrowed_owner(&self) -> SandboxOwnerToken<'_> {
+        SandboxOwnerToken {
+            protocol: OWNER_PROTOCOL_VERSION,
+            member: &self.member,
+            epoch: self.epoch,
+            sandbox: &self.runtime.sandbox_id,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+            home: &self.runtime.home_identity,
+        }
+    }
+
     // formal: core — Project the exact claimed resource and target, then build the adapter target from the retained evidence. | receiver::retained_sandbox_receiver
-    pub(super) fn retained_operation(ctx: &OperationContext) -> Option<Self> {
+    pub fn retained_operation(ctx: &OperationContext) -> Option<Self> {
         let claim = ctx.receiver_claim();
         let retained = retained_sandbox_receiver(claim.resource, claim.target)?;
         Some(Self {

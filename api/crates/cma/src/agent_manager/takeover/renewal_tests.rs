@@ -3,6 +3,7 @@ use super::*;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
 use crate::sandbox::worker::fenced_timeout::{OperationResource, ProviderObjectVersion};
+use cma_operation_runner::receiver_renewal::renewal_lead_ms;
 use layer2_core::agent_ownership::{ConfirmedMembership, Member, Membership, MembershipUpdate};
 use layer2_core::{
     agent_ownership::PROTOCOL_VERSION,
@@ -19,6 +20,11 @@ use std::sync::{
 use tokio::sync::Notify;
 
 use crate::agent_manager::takeover::tests::home;
+
+/// When the Runner starts the renewal of this lease.
+fn renewal_due(valid_until: Instant, lease: SandboxReceiverLease) -> Instant {
+    valid_until - Duration::from_millis(renewal_lead_ms(lease))
+}
 
 const BOOT: &str = "cccccccccccccccccccccccccccccccc";
 const GRANT: Duration = Duration::from_secs(3);
@@ -120,7 +126,7 @@ impl Grants {
                 home_identity.clone(),
             )?
         } else {
-            ReceiverTarget::allocated_operation(ctx, &self.parent)?
+            ReceiverTarget::allocated_operation(ctx, &TakeoverParent(&self.parent))?
         };
         current
             .renews_receiver_operation(ctx)
@@ -175,11 +181,13 @@ impl ReceiverGrantStore for Grants {
             return Ok(None);
         }
         Ok(
-            ReceiverTarget::active(sandbox, &row.member, row.epoch).map(|target| ReceiverGrant {
-                target,
-                write_fence: row.write_fence,
-                until: row.expires_at,
-            }),
+            ReceiverTarget::active(&TakeoverParent(sandbox), &row.member, row.epoch).map(
+                |target| ReceiverGrant {
+                    target,
+                    write_fence: row.write_fence,
+                    until: row.expires_at,
+                },
+            ),
         )
     }
 

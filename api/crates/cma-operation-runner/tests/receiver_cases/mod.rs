@@ -1,6 +1,9 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
+use cma_operation_runner::receiver::renewing_send::{
+    receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
+};
 use cma_operation_runner::receiver::{receiver_identity_evidence_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -25,7 +28,7 @@ use cma_operation_runner::receiver::{
     provider_startup_window_required, provisioning_create, provisioning_readback,
     receiver_challenge_admission, receiver_custody_retry, receiver_epoch_requires_binding,
     receiver_grant_matches, receiver_grant_plan, receiver_native_claim_matches,
-    receiver_operation_expiry, receiver_operation_renews, receiver_placement_renewal,
+    receiver_operation_expiry, receiver_operation_renews, receiver_owner_echo_matches, receiver_placement_renewal,
     receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
     receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
     receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
@@ -1362,15 +1365,64 @@ fn drain_labels_and_first_outcome_are_exact() {
     assert_eq!(drain_outcome_to_publish(&Some(Err("first")), Ok(())), None);
 }
 
+fn wire_owner() -> SandboxOwnerToken<'static> {
+    SandboxOwnerToken {
+        protocol: 1,
+        member: "manager",
+        epoch: 9,
+        sandbox: "sandbox",
+        generation: 2,
+        boot: "boot",
+        home: "home",
+    }
+}
+
+#[test]
+fn wire_owner_echo_checks_every_coordinate() {
+    let owner = wire_owner();
+    assert!(receiver_owner_echo_matches(owner, owner));
+    for different in [
+        SandboxOwnerToken {
+            protocol: 2,
+            ..owner
+        },
+        SandboxOwnerToken {
+            member: "elsewhere",
+            ..owner
+        },
+        SandboxOwnerToken { epoch: 8, ..owner },
+        SandboxOwnerToken {
+            sandbox: "other-sandbox",
+            ..owner
+        },
+        SandboxOwnerToken {
+            generation: 1,
+            ..owner
+        },
+        SandboxOwnerToken {
+            boot: "old-boot",
+            ..owner
+        },
+        SandboxOwnerToken {
+            home: "old-home",
+            ..owner
+        },
+    ] {
+        assert!(!receiver_owner_echo_matches(owner, different));
+    }
+}
+
 #[test]
 fn receiver_challenge_refuses_invalid_identity_before_deadline() {
+    let owner = wire_owner();
     let challenge = || ReceiverChallenge {
-        owner_matches: true,
-        nonce_present: true,
+        requested_owner: owner,
+        echoed_owner: owner,
+        nonce: "nonce",
         advertised_lease_ms: 1_000,
         required_lease_ms: 1_000,
-        local_window_live: true,
-        grant_covers_lease: true,
+        local_remaining_ns: Some(1),
+        grant_headroom_ns: 1,
     };
     assert_eq!(
         receiver_challenge_admission(challenge()),
@@ -1378,19 +1430,29 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
     );
     assert_eq!(
         receiver_challenge_admission(ReceiverChallenge {
-            grant_covers_lease: false,
+            grant_headroom_ns: 0,
             ..challenge()
         }),
         ChallengeAdmission::GrantTooShort
     );
+    assert_eq!(
+        receiver_challenge_admission(ReceiverChallenge {
+            local_remaining_ns: None,
+            ..challenge()
+        }),
+        ChallengeAdmission::Admit
+    );
     for invalid in [
         ReceiverChallenge {
-            nonce_present: false,
-            grant_covers_lease: false,
+            nonce: "",
+            grant_headroom_ns: 0,
             ..challenge()
         },
         ReceiverChallenge {
-            owner_matches: false,
+            echoed_owner: SandboxOwnerToken {
+                boot: "old-boot",
+                ..owner
+            },
             ..challenge()
         },
         ReceiverChallenge {
@@ -1398,7 +1460,7 @@ fn receiver_challenge_refuses_invalid_identity_before_deadline() {
             ..challenge()
         },
         ReceiverChallenge {
-            local_window_live: false,
+            local_remaining_ns: Some(0),
             ..challenge()
         },
     ] {
@@ -1546,7 +1608,10 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
 fn undispatched_create_admits_only_unbound_provisioning() {
     use MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
 
-    let present = || ProviderObjectVersion { uid: "uid".into(), resource_version: "9".into() };
+    let present = || ProviderObjectVersion {
+        uid: "uid".into(),
+        resource_version: "9".into(),
+    };
     for claim in [None, Some(present())] {
         for controller in [None, Some(present())] {
             let expected = claim.is_none() && controller.is_none();
@@ -1555,14 +1620,27 @@ fn undispatched_create_admits_only_unbound_provisioning() {
                 claim: claim.clone(),
                 controller,
             };
-            assert_eq!(undispatched_create_scope(ProvisionSandbox, &allocation), expected);
-            assert!(!undispatched_create_scope(ClaimPreparedSandbox, &allocation));
+            assert_eq!(
+                undispatched_create_scope(Some(ProvisionSandbox), &allocation),
+                expected
+            );
+            assert!(!undispatched_create_scope(
+                Some(ClaimPreparedSandbox),
+                &allocation
+            ));
+            assert_eq!(undispatched_create_scope(None, &allocation), expected);
         }
     }
     let retained = QuiescenceTarget::RetainedRuntime {
-        runtime_id: "runtime".into(), boot_id: "boot".into(), home_identity: "home".into(),
+        runtime_id: "runtime".into(),
+        boot_id: "boot".into(),
+        home_identity: "home".into(),
     };
-    assert!(!undispatched_create_scope(ProvisionSandbox, &retained));
+    assert!(!undispatched_create_scope(
+        Some(ProvisionSandbox),
+        &retained
+    ));
+    assert!(!undispatched_create_scope(None, &retained));
 }
 
 #[test]
@@ -1637,7 +1715,12 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
         epoch: 4,
         fence: 10,
     };
-    assert!(receiver_grant_matches("sandbox", pinned(), valid()));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
+        pinned(),
+        valid()
+    ));
     for changed in [
         ReceiverGrantObservation {
             fence: 9,
@@ -1664,14 +1747,36 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
             ..valid()
         },
     ] {
-        assert!(!receiver_grant_matches("sandbox", pinned(), changed));
+        assert!(!receiver_grant_matches(
+            "sandbox",
+            "member",
+            pinned(),
+            changed
+        ));
     }
-    assert!(!receiver_grant_matches("other", pinned(), valid()));
+    assert!(!receiver_grant_matches(
+        "other",
+        "member",
+        pinned(),
+        valid()
+    ));
 
     let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
-    assert!(receiver_grant_matches("sandbox", active(), valid()));
     assert!(receiver_grant_matches(
         "sandbox",
+        "member",
+        active(),
+        valid()
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        "other",
+        active(),
+        valid()
+    ));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 5,
@@ -1680,6 +1785,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             epoch: 3,
@@ -1688,6 +1794,7 @@ fn grant_identity_requires_exact_operation_or_live_active_observation() {
     ));
     assert!(!receiver_grant_matches(
         "sandbox",
+        "member",
         active(),
         ReceiverGrantObservation {
             fence: 0,
@@ -2839,4 +2946,43 @@ fn receiver_window_requires_positive_remaining_time() {
     assert!(receiver_window_live(u128::MAX));
 }
 
+mod confirmation;
 mod image_update_takeover;
+mod targets;
+
+#[test]
+fn workspace_receiver_route_is_exact_for_every_status() {
+    use cma_operation_runner::receiver::{workspace_receiver_route, WorkspaceReceiverRoute};
+    use SandboxStatus::{Active, Failed, Paused, Pausing, Provisioning, Retired, Retiring, Reviving, Rotating};
+    use WorkspaceReceiverRoute::{ActiveEpoch, ExecutingCreate, Refuse};
+
+    for (status, route) in [
+        (Active, ActiveEpoch),
+        (Provisioning, ExecutingCreate),
+        (Pausing, Refuse),
+        (Paused, Refuse),
+        (Reviving, Refuse),
+        (Rotating, Refuse),
+        (Retiring, Refuse),
+        (Failed, Refuse),
+        (Retired, Refuse),
+    ] {
+        assert_eq!(workspace_receiver_route(status), route);
+    }
+}
+
+#[test]
+fn renewing_send_keeps_a_reply_behind_renewal() {
+    use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
+
+    assert!(receiver_reply_can_publish(false));
+    assert!(!receiver_reply_can_publish(true));
+    assert_eq!(receiver_renewal_completion::<u64>(None, false), Stop);
+    assert_eq!(receiver_renewal_completion::<u64>(None, true), Stop);
+    assert_eq!(receiver_renewal_completion(Some(7), true), ReleaseReply);
+    assert_eq!(receiver_renewal_completion(Some(7), false), Reschedule(7));
+    assert_eq!(
+        receiver_renewal_completion(Some(u64::MAX), false),
+        Reschedule(u64::MAX)
+    );
+}

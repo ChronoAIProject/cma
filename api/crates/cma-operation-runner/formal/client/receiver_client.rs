@@ -2,7 +2,11 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
 use cma_operation_runner::receiver::{cold_receiver_read, ColdReceiverRead};
-use cma_operation_runner::receiver::{receiver_identity_evidence_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
+use cma_operation_runner::receiver::{workspace_receiver_route, WorkspaceReceiverRoute};
+use cma_operation_runner::receiver::renewing_send::{
+    receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
+};
+use cma_operation_runner::receiver::{receiver_identity_evidence_matches, receiver_owner_echo_matches, ReceiverIdentityEvidence, ReceiverTargetIdentity};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -55,6 +59,27 @@ use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence
 
 verus! {
 
+pub fn check_receiver_reply_can_publish(renewal_in_flight: bool) {
+    let ready = receiver_reply_can_publish(false);
+    let held = receiver_reply_can_publish(true);
+    let actual = receiver_reply_can_publish(renewal_in_flight);
+    assert(ready && !held && actual == !renewal_in_flight); // checks receiver_reply_publish_result with check_receiver_reply_can_publish in receiver_cases::renewing_send_keeps_a_reply_behind_renewal
+}
+
+pub fn check_receiver_renewal_completion(renewed: Option<u64>, reply_held: bool) {
+    use ReceiverRenewalCompletion::{ReleaseReply, Reschedule, Stop};
+    let lost = receiver_renewal_completion::<u64>(None, true);
+    let released = receiver_renewal_completion(Some(7u64), true);
+    let rearmed = receiver_renewal_completion(Some(7u64), false);
+    let actual = receiver_renewal_completion(renewed, reply_held);
+    let ghost expected = match renewed {
+        None => Stop,
+        Some(_) if reply_held => ReleaseReply,
+        Some(deadline) => Reschedule(deadline),
+    };
+    assert(lost == Stop && released == ReleaseReply && rearmed == Reschedule(7u64) && actual == expected); // checks receiver_renewal_completion_result with check_receiver_renewal_completion in receiver_cases::renewing_send_keeps_a_reply_behind_renewal
+}
+
 pub fn check_image_update_replacement_ids_match(expected: (&str, &str), observed: (&str, &str)) {
     proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
     let foreign = image_update_replacement_ids_match(("runtime", "sandbox"), ("runtime", "foreign"));
@@ -74,6 +99,17 @@ pub fn check_image_update_replacement_receipt_matches(home: (&str, &str), previo
     let actual = image_update_replacement_receipt_matches(home, previous, boot, generation);
     assert(actual ==> generation.0 == generation.1 && home.0@ == home.1@);
     assert(home.0@ == home.1@ && generation.0 == generation.1 && previous is None ==> actual);
+}
+
+pub fn check_workspace_receiver_route(status: SandboxStatus) {
+    let active = workspace_receiver_route(SandboxStatus::Active);
+    let creating = workspace_receiver_route(SandboxStatus::Provisioning);
+    let refused = workspace_receiver_route(SandboxStatus::Reviving);
+    let route = workspace_receiver_route(status);
+    let ghost exact = ((route is ActiveEpoch) == (status is Active))
+        && ((route is ExecutingCreate) == (status is Provisioning))
+        && ((route is Refuse) == !(status is Active || status is Provisioning));
+    assert(active is ActiveEpoch && creating is ExecutingCreate && refused is Refuse && exact); // checks workspace_receiver_route_result with check_workspace_receiver_route in receiver_cases::workspace_receiver_route_is_exact_for_every_status
 }
 
 pub fn check_active_receiver_parent(status: SandboxStatus) {
@@ -96,7 +132,7 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
 }
 
-pub fn check_undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) {
+pub fn check_undispatched_create_scope(store_kind: Option<MajorOpKind>, target: &QuiescenceTarget) {
     let empty = QuiescenceTarget::Allocation {
         allocation_id: String::new(), claim: None, controller: None,
     };
@@ -104,12 +140,14 @@ pub fn check_undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTar
         allocation_id: String::new(), claim: None,
         controller: Some(ProviderObjectVersion { uid: String::new(), resource_version: String::new() }),
     };
-    let complete = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &empty);
-    let wrong_kind = undispatched_create_scope(MajorOpKind::ClaimPreparedSandbox, &empty);
-    let bound = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &controller);
-    let actual = undispatched_create_scope(kind, target);
-    let ghost qualifies = kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
-    assert(complete && !wrong_kind && !bound && actual == qualifies); // checks undispatched_create_scope_result with check_undispatched_create_scope in receiver_cases::undispatched_create_admits_only_unbound_provisioning
+    let complete = undispatched_create_scope(Some(MajorOpKind::ProvisionSandbox), &empty);
+    let wrong_kind = undispatched_create_scope(Some(MajorOpKind::ClaimPreparedSandbox), &empty);
+    let bound = undispatched_create_scope(Some(MajorOpKind::ProvisionSandbox), &controller);
+    let outer = undispatched_create_scope(None, &empty);
+    let actual = undispatched_create_scope(store_kind, target);
+    let ghost unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    let ghost permits = store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox;
+    assert(complete && outer && !wrong_kind && !bound && actual == (unbound && permits)); // checks undispatched_create_scope_result with check_undispatched_create_scope in receiver_cases::undispatched_create_admits_only_unbound_provisioning
 }
 
 pub fn check_active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) {
@@ -1549,35 +1587,33 @@ pub fn check_provisioning_readback(parent: &str, pinned: &ActiveOpLease, observe
         && actual.7 == expected.7 && actual.4 == expected.4));
 }
 
-pub fn check_receiver_grant_matches(sandbox: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
-    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("boot"); reveal_strlit("home"); }
-    let stale = receiver_grant_matches("sandbox", ReceiverGrantCustody::Operation {
+pub fn check_receiver_grant_matches(sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>, grant: ReceiverGrantObservation<'_>) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("member"); reveal_strlit("foreign"); reveal_strlit("boot"); reveal_strlit("home"); }
+    let stale = receiver_grant_matches("sandbox", "member", ReceiverGrantCustody::Operation {
         member: "member", epoch: 4, fence: 10,
     }, ReceiverGrantObservation {
         sandbox: "sandbox", member: "member", epoch: 4, fence: 9, generation: 1, boot: "boot", home: "home",
     });
-    assert(!stale); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
-    let active = receiver_grant_matches("sandbox", ReceiverGrantCustody::Active { observed_epoch: 4 },
+    let active = receiver_grant_matches("sandbox", "member", ReceiverGrantCustody::Active { observed_epoch: 4 },
+        ReceiverGrantObservation {
+            sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
+        });
+    let foreign = receiver_grant_matches("sandbox", "foreign", ReceiverGrantCustody::Active { observed_epoch: 4 },
         ReceiverGrantObservation {
             sandbox: "sandbox", member: "member", epoch: 5, fence: 9, generation: 1, boot: "boot", home: "home",
         });
     assert(active);
     let ghost input = grant;
     let ghost policy = custody;
-    let accepted = receiver_grant_matches(sandbox, custody, grant);
-    assert(accepted ==> input.sandbox@ == sandbox@ && input.epoch > 0 && input.generation > 0
-        && input.boot@.len() > 0 && input.home@.len() > 0);
-    assert(accepted ==> match policy {
+    let accepted = receiver_grant_matches(sandbox, scope_member, custody, grant);
+    let ghost realm = input.sandbox@ == sandbox@ && input.member@ == scope_member@;
+    let ghost complete = input.epoch > 0 && input.generation > 0 && input.boot@.len() > 0 && input.home@.len() > 0;
+    let ghost lease = match policy {
         ReceiverGrantCustody::Operation { member, epoch, fence } =>
             input.member@ == member@ && input.epoch == epoch && input.fence == fence,
         ReceiverGrantCustody::Active { observed_epoch } => input.epoch >= observed_epoch && input.fence > 0,
-    });
-    assert(!accepted ==> input.sandbox@ != sandbox@ || input.epoch == 0 || input.generation == 0
-        || input.boot@.len() == 0 || input.home@.len() == 0 || match policy {
-            ReceiverGrantCustody::Operation { member, epoch, fence } =>
-                input.member@ != member@ || input.epoch != epoch || input.fence != fence,
-            ReceiverGrantCustody::Active { observed_epoch } => input.epoch < observed_epoch || input.fence == 0,
-        });
+    };
+    assert(!stale && !foreign && accepted == (realm && complete && lease)); // checks receiver_grant_matches_result with check_receiver_grant_matches in receiver_cases::grant_identity_requires_exact_operation_or_live_active_observation
 }
 
 pub fn check_receiver_operation_expiry(phase: OpExecPhase, lease: i64, budget: i64, now: i64) {
@@ -1695,32 +1731,54 @@ pub fn check_receiver_identity_evidence_matches(pinned: ReceiverTargetIdentity<'
     assert((stale, claimed) == (false, same_target && fence == observed_fence)); // checks receiver_identity_evidence_result with check_receiver_identity_evidence_matches in receiver_cases::confirmed_operation_grant_requires_every_receiver_coordinate
 }
 
-pub fn check_receiver_challenge(observed: ReceiverChallenge) {
-    let invalid = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: false, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
-    });
-    assert(invalid is InvalidChallenge); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
-    let short = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: false,
-    });
+pub fn check_receiver_owner_echo_matches(requested: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>) {
+    proof { reveal_strlit("boot-a"); reveal_strlit("boot-b"); }
+    let owner = SandboxOwnerToken {
+        protocol: 1, member: "manager", epoch: 9, sandbox: "sandbox", generation: 2,
+        boot: "boot-a", home: "home",
+    };
+    let exact = receiver_owner_echo_matches(owner, owner);
+    let stale = receiver_owner_echo_matches(owner, SandboxOwnerToken { boot: "boot-b", ..owner });
+    let same = receiver_owner_echo_matches(requested, echoed);
+    let ghost same_coordinates = requested.protocol == echoed.protocol
+        && requested.member@ == echoed.member@ && requested.epoch == echoed.epoch
+        && requested.sandbox@ == echoed.sandbox@ && requested.generation == echoed.generation
+        && requested.boot@ == echoed.boot@ && requested.home@ == echoed.home@;
+    assert(exact);
+    assert(!stale && same == same_coordinates); // checks receiver_owner_echo_result with check_receiver_owner_echo_matches in receiver_cases::wire_owner_echo_checks_every_coordinate
+}
+
+pub fn check_receiver_challenge(observed: ReceiverChallenge<'_>) {
+    proof { reveal_strlit(""); reveal_strlit("nonce"); }
+    let owner = SandboxOwnerToken {
+        protocol: 1, member: "manager", epoch: 9, sandbox: "sandbox", generation: 2,
+        boot: "boot", home: "home",
+    };
+    let challenge = ReceiverChallenge {
+        requested_owner: owner, echoed_owner: owner, nonce: "nonce", advertised_lease_ms: 1000,
+        required_lease_ms: 1000, local_remaining_ns: Some(1), grant_headroom_ns: 0,
+    };
+    let invalid = receiver_challenge_admission(ReceiverChallenge { nonce: "", ..challenge });
+    let short = receiver_challenge_admission(ReceiverChallenge { ..challenge });
     assert(short is GrantTooShort);
     let admitted = receiver_challenge_admission(ReceiverChallenge {
-        owner_matches: true, nonce_present: true, advertised_lease_ms: 1000,
-        required_lease_ms: 1000, local_window_live: true, grant_covers_lease: true,
+        local_remaining_ns: None, grant_headroom_ns: 1, ..challenge
     });
     assert(admitted is Admit);
     let ghost snapshot = observed;
     let decision = receiver_challenge_admission(observed);
-    assert((decision is Admit) == (
-        snapshot.owner_matches && snapshot.nonce_present && snapshot.local_window_live
-            && snapshot.advertised_lease_ms == snapshot.required_lease_ms && snapshot.grant_covers_lease
-    ));
-    assert((decision is InvalidChallenge) == (
-        !snapshot.owner_matches || !snapshot.nonce_present || !snapshot.local_window_live
-            || snapshot.advertised_lease_ms != snapshot.required_lease_ms
-    ));
+    let ghost sent = snapshot.requested_owner;
+    let ghost received = snapshot.echoed_owner;
+    let ghost authentic = sent.protocol == received.protocol && sent.member@ == received.member@
+        && sent.epoch == received.epoch && sent.sandbox@ == received.sandbox@
+        && sent.generation == received.generation && sent.boot@ == received.boot@
+        && sent.home@ == received.home@ && snapshot.nonce@.len() > 0
+        && snapshot.advertised_lease_ms == snapshot.required_lease_ms
+        && snapshot.local_remaining_ns != Some(0);
+    let ghost exact_decision = ((decision is Admit) == (authentic && snapshot.grant_headroom_ns > 0))
+        && ((decision is GrantTooShort) == (authentic && snapshot.grant_headroom_ns == 0))
+        && ((decision is InvalidChallenge) == !authentic);
+    assert(invalid is InvalidChallenge && exact_decision); // checks receiver_challenge_result with check_receiver_challenge in receiver_cases::receiver_challenge_refuses_invalid_identity_before_deadline
 }
 
 pub fn check_matches_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,

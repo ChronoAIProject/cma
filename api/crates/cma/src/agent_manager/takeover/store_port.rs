@@ -1,4 +1,7 @@
-use super::{CustodyRequest, ReceiverGrant, ReceiverGrantStore, ReceiverTarget};
+use super::{
+    reopen_receipt, CustodyRequest, ReceiverGrant, ReceiverGrantStore, ReceiverTarget,
+    TakeoverParent,
+};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
@@ -8,7 +11,6 @@ use crate::store::{
     ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
     MongoSandboxStore,
 };
-use cma_operation_runner::receiver::receiver_identity_evidence_matches;
 use cma_operation_runner::receiver::image_update_takeover::{
     ImageRollbackAnchor, ImageUpdateReceiverPort,
 };
@@ -16,6 +18,7 @@ use cma_operation_runner::receiver::operation_takeover::{
     active_deadline, clamped_grant, confirm_active, observe_operation, observe_undispatched_create,
     reserve_active, ActiveGrantCheck, ActiveGrantReadback, OperationTakeoverPort,
 };
+use cma_operation_runner::receiver::receiver_identity_evidence_matches;
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
     agent_ownership::WorkScope,
@@ -240,7 +243,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
         row: &Self::HeldRow,
     ) -> Result<Option<Option<Self::Target>>, Self::Error> {
         Ok(MongoSandboxStore::cold_create_receiver_from_row(ctx, row)?
-            .map(|parent| ReceiverTarget::cold_native_create(ctx, &parent)))
+            .map(|parent| ReceiverTarget::cold_native_create(ctx, &TakeoverParent(&parent))))
     }
 
     // formal: no decision — Decode the allocated parent and return its existing qualified target.
@@ -250,7 +253,10 @@ impl OperationTakeoverPort for MongoOperationGrant {
         row: &Self::HeldRow,
     ) -> Result<Option<Self::Target>, Self::Error> {
         let parent = MongoSandboxStore::create_receiver_from_row(ctx, row)?;
-        Ok(ReceiverTarget::allocated_operation(ctx, &parent))
+        Ok(ReceiverTarget::allocated_operation(
+            ctx,
+            &TakeoverParent(&parent),
+        ))
     }
 
     // formal: no decision — Carry only the runtime, boot and Home from the Store dispatch.
@@ -319,7 +325,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
         parent: &Self::ParentRecord,
         receipt: &Self::IdleReceipt,
     ) -> Option<Self::Target> {
-        ReceiverTarget::idle_reopen(ctx, parent, receipt)
+        ReceiverTarget::idle_reopen(ctx, &TakeoverParent(parent), reopen_receipt(receipt))
     }
 
     // formal: no decision — Borrow both exact boot fields from the same retained receipt.
@@ -364,7 +370,7 @@ impl OperationTakeoverPort for MongoOperationGrant {
         member: &str,
         epoch: u64,
     ) -> Option<Self::Target> {
-        ReceiverTarget::active(parent, member, epoch)
+        ReceiverTarget::active(&TakeoverParent(parent), member, epoch)
     }
 
     // formal: no decision — Carry the exact committed coordinates and Store clock from the requested effect.
@@ -498,7 +504,7 @@ impl ImageUpdateReceiverPort for MongoOperationGrant {
     ) -> Option<Self::Target> {
         ReceiverTarget::image_update_replacement(
             ctx,
-            parent,
+            &TakeoverParent(parent),
             original,
             *generation,
             dispatch.runtime_id,
@@ -512,7 +518,7 @@ impl ImageUpdateReceiverPort for MongoOperationGrant {
         ctx: &OperationContext,
         (parent, original, generation): &Self::Parent,
     ) -> Option<Self::Target> {
-        ReceiverTarget::image_update_original(ctx, parent, original, *generation)
+        ReceiverTarget::image_update_original(ctx, &TakeoverParent(parent), original, *generation)
     }
 
     // formal: no decision — Read the generation from the actual receiver target.

@@ -9,6 +9,12 @@ pub open spec fn active_receiver_parent_result(status: SandboxStatus, result: bo
     result <==> status is Active
 }
 
+pub open spec fn workspace_receiver_route_result(status: SandboxStatus, result: WorkspaceReceiverRoute) -> bool {
+    &&& (result is ActiveEpoch <==> status is Active)
+    &&& (result is ExecutingCreate <==> status is Provisioning)
+    &&& (result is Refuse <==> !(status is Active || status is Provisioning))
+}
+
 pub open spec fn cold_native_handle_bytes(name: Seq<u8>, uid: Seq<u8>) -> Seq<u8> {
     (b"agent-sandbox:")@ + name + seq![58u8] + uid
 }
@@ -42,13 +48,12 @@ pub open spec fn active_image_update_source_result(
 }
 
 pub open spec fn undispatched_create_scope_result(
-    kind: MajorOpKind,
+    store_kind: Option<MajorOpKind>,
     target: &QuiescenceTarget,
     read: bool,
 ) -> bool {
-    read <==> (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
-        claim: None, controller: None, ..
-    })
+    let unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    read <==> unbound && (store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox)
 }
 
 pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
@@ -737,14 +742,15 @@ pub open spec fn provisioning_readback_result(parent: &str, pinned: &ActiveOpLea
         == (observed_parent@, actual.0, actual.1, actual.2, actual.7, actual.4)
 }
 
-pub open spec fn receiver_grant_matches_result(sandbox: &str, custody: ReceiverGrantCustody<'_>,
+pub open spec fn receiver_grant_matches_result(sandbox: &str, scope_member: &str, custody: ReceiverGrantCustody<'_>,
     grant: ReceiverGrantObservation<'_>, result: bool) -> bool {
     let pinned = match custody {
         ReceiverGrantCustody::Operation { member, epoch, fence } =>
             (grant.member@, grant.epoch, grant.fence) == (member@, epoch, fence),
         ReceiverGrantCustody::Active { observed_epoch } => grant.fence != 0 && observed_epoch <= grant.epoch,
     };
-    result <==> pinned && grant.sandbox@ == sandbox@ && grant.epoch > 0 && grant.generation > 0
+    result <==> pinned && (grant.sandbox@, grant.member@) == (sandbox@, scope_member@)
+        && grant.epoch > 0 && grant.generation > 0
         && grant.boot@.len() > 0 && grant.home@.len() > 0
 }
 
@@ -813,13 +819,24 @@ pub open spec fn takeover_read_result(operation: MajorOpKind, target: &Quiescenc
             && !(target is Allocation && (create || operation is UpdateSandboxImage)))
 }
 
-pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: ChallengeAdmission) -> bool {
-    let valid = observed.owner_matches && observed.nonce_present && observed.local_window_live
+pub open spec fn receiver_wire_owner_coordinates(owner: SandboxOwnerToken<'_>) -> (u32, Seq<char>, u64, Seq<char>, u64, Seq<char>, Seq<char>) {
+    (owner.protocol, owner.member@, owner.epoch, owner.sandbox@, owner.generation, owner.boot@, owner.home@)
+}
+
+pub open spec fn receiver_owner_echo_result(
+    requested: SandboxOwnerToken<'_>, echoed: SandboxOwnerToken<'_>, same: bool,
+) -> bool {
+    same <==> receiver_wire_owner_coordinates(requested) == receiver_wire_owner_coordinates(echoed)
+}
+
+pub open spec fn receiver_challenge_result(observed: ReceiverChallenge<'_>, result: ChallengeAdmission) -> bool {
+    let valid = receiver_wire_owner_coordinates(observed.requested_owner) == receiver_wire_owner_coordinates(observed.echoed_owner)
+        && observed.nonce@.len() > 0 && observed.local_remaining_ns != Some(0)
         && observed.advertised_lease_ms == observed.required_lease_ms;
     match result {
         ChallengeAdmission::InvalidChallenge => !valid,
-        ChallengeAdmission::GrantTooShort => valid && !observed.grant_covers_lease,
-        ChallengeAdmission::Admit => valid && observed.grant_covers_lease,
+        ChallengeAdmission::GrantTooShort => valid && observed.grant_headroom_ns == 0,
+        ChallengeAdmission::Admit => valid && observed.grant_headroom_ns > 0,
     }
 }
 

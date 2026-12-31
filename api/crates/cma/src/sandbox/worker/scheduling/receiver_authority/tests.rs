@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_manager::shard_router::{preferred_member, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
-use crate::agent_manager::takeover::SandboxEpochReceiver;
+use crate::agent_manager::takeover::{RenewedDeadlineForTest, SandboxEpochReceiver};
 use crate::sandbox::worker::fenced_timeout::OperationResource;
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
@@ -872,6 +872,7 @@ async fn worker_authority_requires_a_well_formed_token_even_without_a_retained_b
             handle: RuntimeHandle::new("fixture-runtime"),
             acknowledgement: SandboxOwnerAcknowledgement { owner: token },
             valid_until: Instant::now() + Duration::from_secs(1),
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         });
         assert_eq!(authorizes_operation(&claim, &authority), expected);
     };
@@ -940,6 +941,7 @@ async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() 
             handle: RuntimeHandle::new("fixture-runtime"),
             acknowledgement: SandboxOwnerAcknowledgement { owner },
             valid_until,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         })
     };
     let until = now + Duration::from_secs(1);
