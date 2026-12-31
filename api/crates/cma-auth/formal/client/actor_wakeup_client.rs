@@ -1,4 +1,4 @@
-use cma_auth::{actor_rules::{actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorGrantScope}, actor_wakeup_rules::*};
+use cma_auth::{actor_rules::{actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorConfirmationAction, ActorConfirmationEntry, ActorGrantScope}, actor_wakeup_rules::*};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -159,6 +159,15 @@ pub fn check_actor_confirmation_window(expires: u64, observed: u64, failures: u8
     let equal = actor_confirmation_window(21, 21, 4);
     let exhausted = actor_confirmation_window(21, 20, 5);
     assert((window <==> observed < expires && failures < 5) && live && !equal && !exhausted); // checks actor_confirmation_window_rule as actor-wakeup-actor_confirmation_window_rule with check_actor_confirmation_window in actor_wakeup::actor_confirmation_requires_strict_expiry_and_attempt_room
+}
+
+pub fn check_actor_confirmation_action() {
+    use ActorConfirmationEntry::{CheckActiveCode, CheckPendingExpiry};
+    let reused = actor_confirmation_action(CheckActiveCode, Some("one"), Some("one"), 9, 4);
+    let refused = actor_confirmation_action(CheckActiveCode, Some("one"), Some("other"), 9, 4);
+    let activated = actor_confirmation_action(CheckPendingExpiry, Some("one"), Some("one"), 9, 4);
+    let spent = actor_confirmation_action(CheckPendingExpiry, None, None, 9, 4);
+    assert(reused is ReuseAfterCustody && refused is Refuse && activated == ActorConfirmationAction::ActivateAfterCustody { revision: 10 } && spent == ActorConfirmationAction::RecordFailure { revision: 10, failures: 5 }); // checks actor_confirmation_action_rule as actor-wakeup-actor_confirmation_action_rule with check_actor_confirmation_action in actor_wakeup::actor_confirmation_preserves_custody_and_writes_once
 }
 
 }

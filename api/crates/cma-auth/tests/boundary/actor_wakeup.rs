@@ -293,3 +293,32 @@ fn actor_confirmation_requires_strict_expiry_and_attempt_room() {
     assert!(!actor_confirmation_window(21, 22, 4));
     assert!(!actor_confirmation_window(21, 20, 5));
 }
+
+#[test]
+fn actor_confirmation_preserves_custody_and_writes_once() {
+    use cma_auth::actor_rules::{
+        actor_confirmation_action, ActorConfirmationAction::*,
+        ActorConfirmationEntry::{CheckActiveCode, CheckPendingExpiry},
+    };
+
+    assert_eq!(
+        actor_confirmation_action(CheckActiveCode, Some("one"), Some("one"), 9, 4),
+        ReuseAfterCustody
+    );
+    assert_eq!(
+        actor_confirmation_action(CheckActiveCode, Some("one"), Some("other"), 9, 4),
+        Refuse
+    );
+    assert_eq!(
+        actor_confirmation_action(CheckPendingExpiry, Some("one"), Some("one"), 9, 4),
+        ActivateAfterCustody { revision: 10 }
+    );
+    assert_eq!(
+        actor_confirmation_action(CheckPendingExpiry, None, None, 9, 4),
+        RecordFailure { revision: 10, failures: 5 }
+    );
+    assert_eq!(
+        actor_confirmation_action(CheckPendingExpiry, Some("one"), Some("other"), i64::MAX as u64, 0),
+        RecordFailure { revision: (i64::MAX as u64) + 1, failures: 1 }
+    );
+}

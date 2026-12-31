@@ -8,7 +8,8 @@ use super::{
 };
 
 use crate::actor_rules::{
-    actor_confirmation_entry, actor_confirmation_window, ActorConfirmationEntry,
+    actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window,
+    ActorConfirmationAction, ActorConfirmationEntry,
 };
 use layer2_core::{
     bots::BotError,
@@ -218,7 +219,8 @@ impl AuthState {
     }
 
     /// Root must supply the code taken from this exact actor's verified event.
-    // formal: open — Preserve confirmation refusal order, retry limits and durable revision fencing. | confirm_actor_link
+    // Uses actor_confirmation_entry before the clock or digest, and actor_confirmation_window before a pending attempt.
+    // formal: core — Read the validated actor link, apply the confirmation action and perform its fenced custody and store effects. | actor_rules::actor_confirmation_action
     pub async fn confirm_actor_link(
         &self,
         actor: &EventActor,
@@ -234,57 +236,64 @@ impl AuthState {
             .map_err(|_| BotError::Unavailable)?
             .ok_or(BotError::Forbidden)?;
         row.validate().map_err(|_| BotError::Unavailable)?;
-        match actor_confirmation_entry(
+        let entry = actor_confirmation_entry(
             &row.authority(),
             &row.actor.wakeup_identity(),
             &actor.wakeup_identity(),
             row.revision,
             expected_revision,
             expected_subject,
-        ) {
-            ActorConfirmationEntry::CheckActiveCode => {
-                if opaque(confirmation_code)
-                    && row.confirmation_digest.as_deref()
-                        == Some(digest("actor-link-confirmation", confirmation_code).as_str())
-                {
-                    self.link_token(&row).await?;
-                    return row.grant();
+        );
+        match entry {
+            ActorConfirmationEntry::CheckActiveCode => {}
+            ActorConfirmationEntry::CheckPendingExpiry => {
+                if !actor_confirmation_window(row.expires_at, now(), row.confirmation_failures) {
+                    return Err(BotError::Forbidden);
                 }
-                return Err(BotError::Forbidden);
             }
-            ActorConfirmationEntry::CheckPendingExpiry => {}
             ActorConfirmationEntry::Refuse => return Err(BotError::Forbidden),
         }
-        if !actor_confirmation_window(row.expires_at, now(), row.confirmation_failures) {
-            return Err(BotError::Forbidden);
+        let presented =
+            opaque(confirmation_code).then(|| digest("actor-link-confirmation", confirmation_code));
+        match actor_confirmation_action(
+            entry,
+            row.confirmation_digest.as_deref(),
+            presented.as_deref(),
+            row.revision,
+            row.confirmation_failures,
+        ) {
+            ActorConfirmationAction::Refuse => Err(BotError::Forbidden),
+            ActorConfirmationAction::ReuseAfterCustody => {
+                self.link_token(&row).await?;
+                row.grant()
+            }
+            ActorConfirmationAction::RecordFailure { revision, failures } => {
+                row.confirmation_failures = failures;
+                row.revision = revision;
+                self.store
+                    .replace_actor_link(Some(expected_revision), row)
+                    .await
+                    .map_err(|_| BotError::Unavailable)?;
+                Err(BotError::Forbidden)
+            }
+            ActorConfirmationAction::ActivateAfterCustody { revision } => {
+                let subject = row.subject.as_ref().ok_or(BotError::Forbidden)?;
+                self.actor_token_fenced(subject, row.incarnation.as_deref())
+                    .await?;
+                row.active = true;
+                row.revision = revision;
+                row.renewed_at = now();
+                if !self
+                    .store
+                    .replace_actor_link(Some(expected_revision), row.clone())
+                    .await
+                    .map_err(|_| BotError::Unavailable)?
+                {
+                    return Err(BotError::Conflict);
+                }
+                row.grant()
+            }
         }
-        if !opaque(confirmation_code)
-            || row.confirmation_digest.as_deref()
-                != Some(digest("actor-link-confirmation", confirmation_code).as_str())
-        {
-            row.confirmation_failures += 1;
-            row.revision += 1;
-            self.store
-                .replace_actor_link(Some(expected_revision), row)
-                .await
-                .map_err(|_| BotError::Unavailable)?;
-            return Err(BotError::Forbidden);
-        }
-        let subject = row.subject.as_ref().ok_or(BotError::Forbidden)?;
-        self.actor_token_fenced(subject, row.incarnation.as_deref())
-            .await?;
-        row.active = true;
-        row.revision += 1;
-        row.renewed_at = now();
-        if !self
-            .store
-            .replace_actor_link(Some(expected_revision), row.clone())
-            .await
-            .map_err(|_| BotError::Unavailable)?
-        {
-            return Err(BotError::Conflict);
-        }
-        row.grant()
     }
 
     #[allow(dead_code)] // Used by the deferred key-rotation adapter when a renewal is admitted.

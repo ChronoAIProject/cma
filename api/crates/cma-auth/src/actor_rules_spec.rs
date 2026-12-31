@@ -77,6 +77,24 @@ pub open spec fn actor_confirmation_window_rule(
     admitted <==> observed_at < expires_at && failures < 5
 }
 
+pub open spec fn actor_confirmation_action_rule(
+    entry: ActorConfirmationEntry, retained_digest: Option<&str>, presented_digest: Option<&str>,
+    revision: u64, failures: u8, action: ActorConfirmationAction,
+) -> bool {
+    let matches_code = retained_digest matches Some(stored) && presented_digest matches Some(observed)
+        && stored@ == observed@;
+    let pending = entry is CheckPendingExpiry;
+    let active = entry is CheckActiveCode;
+    match action {
+        ActorConfirmationAction::Refuse => entry is Refuse || (active && !matches_code),
+        ActorConfirmationAction::ReuseAfterCustody => active && matches_code,
+        ActorConfirmationAction::RecordFailure { revision: next, failures: spent } =>
+            pending && !matches_code && next as int == revision as int + 1 && spent as int == failures as int + 1,
+        ActorConfirmationAction::ActivateAfterCustody { revision: next } =>
+            pending && matches_code && next as int == revision as int + 1,
+    }
+}
+
 pub open spec fn actor_link_fields_rule(facts: &ActorLinkFacts, result: Result<(), StoreError>) -> bool {
     let authority = facts.authority;
     let active_evidence = (authority.activation is LegacyChatProof && facts.confirmation_digest is Some)

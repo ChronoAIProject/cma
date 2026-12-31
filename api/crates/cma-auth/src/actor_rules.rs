@@ -177,6 +177,45 @@ pub fn actor_confirmation_window(expires_at: u64, observed_at: u64, failures: u8
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActorConfirmationAction {
+    Refuse,
+    ReuseAfterCustody,
+    RecordFailure { revision: u64, failures: u8 },
+    ActivateAfterCustody { revision: u64 },
+}
+
+// Rule — Match both original digests before reusing or activating a grant, and spend one failed pending attempt on mismatch.
+// ActorLinkRecord::validate bounds the retained revision; actor_confirmation_window bounds failures before a pending plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    requires entry is CheckPendingExpiry ==> revision <= i64::MAX as u64 && failures < 5,
+    ensures actor_confirmation_action_rule(entry, retained_digest, presented_digest, revision, failures, action),
+))]
+pub fn actor_confirmation_action(
+    entry: ActorConfirmationEntry,
+    retained_digest: Option<&str>,
+    presented_digest: Option<&str>,
+    revision: u64,
+    failures: u8,
+) -> ActorConfirmationAction {
+    let valid = match (retained_digest, presented_digest) {
+        (Some(retained), Some(presented)) => retained == presented,
+        _ => false,
+    };
+    match entry {
+        ActorConfirmationEntry::CheckActiveCode if valid => ActorConfirmationAction::ReuseAfterCustody,
+        ActorConfirmationEntry::CheckPendingExpiry if valid => {
+            ActorConfirmationAction::ActivateAfterCustody { revision: revision + 1 }
+        }
+        ActorConfirmationEntry::CheckPendingExpiry => ActorConfirmationAction::RecordFailure {
+            revision: revision + 1,
+            failures: failures + 1,
+        },
+        _ => ActorConfirmationAction::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActorLinkFacts<'a> {
     pub actor_key_matches: bool,
     pub authority: ActorAuthority<'a>,
