@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys_spec.rs
++++ b/src/completeness/retry_keys_spec.rs
+@@ -18,3 +18,3 @@
+         Some(decoded) => stored is Some && stored.unwrap() as int == decoded as int,
+-        None => stored is None || stored.unwrap() < 0,
++        None => stored is None || stored.unwrap() <= 0,
+     }

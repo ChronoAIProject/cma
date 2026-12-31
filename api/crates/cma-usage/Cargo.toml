@@ -48,6 +48,38 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan retained completeness outcome writes and their ordered retry actions."
+items = [
+    "completeness_outcomes", "completeness_outcomes::outcome_write",
+    "completeness_outcomes::retry_delay",
+    "completeness_outcomes::StoredAttempt", "completeness_outcomes::StoredAttempt::NoRow",
+    "completeness_outcomes::StoredAttempt::Row", "completeness_outcomes::StoredAttempt::Row::0",
+    "completeness_outcomes::Outcome", "completeness_outcomes::Outcome::Staged",
+    "completeness_outcomes::Outcome::Retry", "completeness_outcomes::Outcome::Retry::0",
+    "completeness_outcomes::Outcome::Held", "completeness_outcomes::Outcome::Held::0",
+    "completeness_outcomes::RetryWrite", "completeness_outcomes::RetryWrite::Leave",
+    "completeness_outcomes::RetryWrite::Delete", "completeness_outcomes::RetryWrite::Schedule",
+    "completeness_outcomes::RetryWrite::Schedule::delay_seconds",
+    "completeness_outcomes::OutcomeWrite", "completeness_outcomes::OutcomeWrite::attempts",
+    "completeness_outcomes::OutcomeWrite::status", "completeness_outcomes::OutcomeWrite::reason",
+    "completeness_outcomes::OutcomeWrite::upsert", "completeness_outcomes::OutcomeWrite::retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Persist completeness outcomes and allocate retries inside the caller's session."
+items = [
+    "completeness_outcome_storage", "completeness_outcome_storage::record_outcome",
+    "completeness_outcome_storage::due_allocated_retry", "completeness_outcome_storage::OutcomeStoreError",
+    "completeness_outcome_storage::OutcomeStoreError::Corrupt",
+    "completeness_outcome_storage::OutcomeStoreError::Driver",
+    "completeness_outcome_storage::OutcomeStoreError::Driver::0",
+    "retry_keys", "retry_keys::retry_stem_end", "retry_keys::signed_minute",
+    "retry_keys::decoded_minute", "retry_keys::retry_due_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and store the retained reporting progress under its existing lease."
 items = ["Progress", "Progress::after", "Progress::from", "Progress::to", "ReportingStore::progress", "ReportingStore::save_progress", "ReportingStore::first_binding_at"]
 

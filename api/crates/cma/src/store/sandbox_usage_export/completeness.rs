@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use crate::store::sandbox_events::TransactionEventError;
+use cma_usage::completeness_outcome_storage::{self as outcomes, OutcomeStoreError};
 use cma_usage::completeness_contract::{
     Basis, Boundary, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval,
     LifecycleSlice, Number, Owner, Position, Resource, Statement, MAX_ITEMS,
@@ -17,8 +18,53 @@ use serde_json::Value;
 
 mod backfill;
 mod delivery;
-mod outcome;
 pub(crate) use delivery::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
+
+impl CaptureStore {
+    // formal: core — Execute the verified outcome plan in the existing MongoDB session. | cma_usage::completeness_outcomes::outcome_write
+    pub(in crate::store::sandbox_usage_export) async fn record_outcome(
+        &self,
+        session: &mut ClientSession,
+        source: &str,
+        minute: u64,
+        basis: Basis,
+        outcome: MinuteOutcome,
+    ) -> Result<(), TransactionEventError> {
+        outcomes::record_outcome(
+            self.collection(INVENTORY),
+            session,
+            &hash(self.config.namespace.as_bytes()),
+            source,
+            minute,
+            basis,
+            outcome,
+        )
+        .await
+        .map_err(|error| match error {
+            OutcomeStoreError::Corrupt => TransactionEventError::Domain(corrupt()),
+            OutcomeStoreError::Driver(error) => TransactionEventError::Driver(error),
+        })
+    }
+
+    // formal: core — Read and decode the first due retry in the existing MongoDB session. | cma_usage::retry_keys::decoded_minute
+    async fn due_allocated_retry(
+        &self,
+        session: &mut ClientSession,
+        source: &str,
+    ) -> Result<Option<u64>, TransactionEventError> {
+        outcomes::due_allocated_retry(
+            self.collection(INVENTORY),
+            session,
+            &hash(self.config.namespace.as_bytes()),
+            source,
+        )
+        .await
+        .map_err(|error| match error {
+            OutcomeStoreError::Corrupt => TransactionEventError::Domain(corrupt()),
+            OutcomeStoreError::Driver(error) => TransactionEventError::Driver(error),
+        })
+    }
+}
 
 fn key(namespace: &str, stream: &str, minute: u64, basis: Basis) -> Document {
     doc! {"usage_completeness_head_v1":format!("{}/{}/{minute:016x}/{basis:?}", hash(namespace.as_bytes()), stream)}
@@ -128,12 +174,7 @@ enum AllocatedBuild {
     Held(&'static str),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MinuteOutcome {
-    Staged,
-    Retry(&'static str),
-    Held(&'static str),
-}
+pub(super) type MinuteOutcome = cma_usage::completeness_outcomes::Outcome<'static>;
 
 impl CaptureStore {
     pub(crate) fn completeness_enabled(&self) -> bool {

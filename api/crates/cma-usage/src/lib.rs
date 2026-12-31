@@ -35,6 +35,10 @@ pub mod cold_allocation_clock;
 #[cfg(feature = "reporting")]
 pub mod cold_allocation_telemetry;
 pub mod completeness_contract;
+#[path = "completeness/completeness_outcome_plan.rs"]
+pub mod completeness_outcomes;
+#[path = "completeness/retry_keys.rs"]
+pub mod retry_keys;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;
@@ -51,6 +55,7 @@ use cma_types::{SandboxId, SubjectId};
 #[cfg(feature = "reporting")]
 mod store {
     pub mod allocation_buckets;
+    pub mod completeness_outcome;
     pub mod measured_export_keys;
     pub mod measured_export_records;
     pub mod mongo;
@@ -88,3 +93,6 @@ pub use store::usage_reports::read_reference_series;
 
 #[cfg(feature = "test-support")]
 pub use store::usage_reports::benchmark_ranked_projections;
+
+#[cfg(feature = "reporting")]
+pub use store::completeness_outcome as completeness_outcome_storage;

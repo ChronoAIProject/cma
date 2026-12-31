@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys.rs
++++ b/src/completeness/retry_keys.rs
+@@ -14,3 +14,3 @@
+     ))]
+-    while end > 0 && prefix[end - 1] == b'/' {
++    while end > 0 && prefix[end - 1] == b'0' {
+         end -= 1;

@@ -1,0 +1,7 @@
+--- a/src/completeness/completeness_outcome_plan.rs
++++ b/src/completeness/completeness_outcome_plan.rs
+@@ -65,3 +65,3 @@
+     let (attempts, upsert) = match previous {
+-        StoredAttempt::NoRow => (1, true),
++        StoredAttempt::NoRow => (1, false),
+         StoredAttempt::Row(None) => (1, false),

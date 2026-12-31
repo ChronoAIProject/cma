@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys.rs
++++ b/src/completeness/retry_keys.rs
+@@ -43,3 +43,3 @@
+ pub fn retry_due_at(now: i64, delay: i64) -> (i64, bool) {
+-    let due = now as i128 + delay as i128 * 1000;
++    let due = now as i128 + delay as i128 * 1001;
+     if due > i64::MAX as i128 {

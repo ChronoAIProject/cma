@@ -1,0 +1,7 @@
+--- a/src/completeness/completeness_outcome_plan_spec.rs
++++ b/src/completeness/completeness_outcome_plan_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (attempts <= 0 ==> seconds == 60)
+-    &&& (attempts == 1 ==> seconds == 120)
++    &&& (attempts == 1 ==> seconds >= 120)
+     &&& (attempts == 2 ==> seconds == 240)

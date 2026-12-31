@@ -1,0 +1,7 @@
+--- a/src/completeness/retry_keys_spec.rs
++++ b/src/completeness/retry_keys_spec.rs
+@@ -4,3 +4,3 @@
+     &&& end <= prefix.len()
+-    &&& end > 0 ==> prefix@[end as int - 1] != b'/'
++    &&& end <= prefix.len()
+     &&& forall|i: int| end <= i < prefix.len() ==> #[trigger] prefix@[i] == b'/'
