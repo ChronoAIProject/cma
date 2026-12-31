@@ -1,3 +1,4 @@
+use cma_runtime_wire::{runtime::CommandReceipt, workspace::{WorkspaceRequest, WorkspaceSetupRequest, WorkspaceSource}};
 use cma_sandbox_ops::workspace_worker::prepared_rules::*;
 
 verus! {
@@ -36,13 +37,25 @@ pub fn check_prepared_readiness_rule(process: Option<bool>, restoring: bool) {
     assert(displaced == PreparedReadiness::Unavailable);
 }
 
-pub fn check_prepared_publication_rule(commands: usize, setup: bool) {
-    let accepted = admits_prepared_publication(true, commands, 0, true, setup);
-    assert(accepted ==> commands == 0 && setup); // checks prepared_publication_rule with check_prepared_publication_rule in prepared_workspace::publication_requires_exact_empty_workspace_receipts
-    let exact = admits_prepared_publication(true, 0, 0, true, true);
+pub fn check_prepared_publication_inputs_rule(workspace_id: &str, execution: Option<u64>) {
+    let inputs = prepared_publication_inputs(workspace_id, execution);
+    assert(inputs.is_some() <==> execution.is_some());
+    if let Some((retained, names)) = inputs {
+        assert(retained == execution.unwrap());
+        assert(names.prepare@ == "workspace:"@ + workspace_id@ + ":prepare:v1"@); // checks prepared_publication_inputs_rule with check_prepared_publication_inputs_rule in prepared_workspace::publication_requires_exact_empty_workspace_receipts
+        assert(names.setup@ == "workspace:"@ + workspace_id@ + ":setup:v1"@);
+    }
+}
+
+pub fn check_prepared_publication_rule(source: PreparedPublicationSource, commands: usize, credentials: usize, prepare: bool, setup: bool) {
+    let accepted = admits_prepared_publication(source, commands, credentials, prepare, setup);
+    assert(accepted ==> source == PreparedPublicationSource::Empty && commands == 0 && credentials == 0 && prepare && setup); // checks prepared_publication_rule with check_prepared_publication_rule in prepared_workspace::publication_requires_exact_empty_workspace_receipts
+    let exact = admits_prepared_publication(PreparedPublicationSource::Empty, 0, 0, true, true);
     assert(exact);
-    let unproved = admits_prepared_publication(true, 0, 0, true, false);
+    let unproved = admits_prepared_publication(PreparedPublicationSource::Empty, 0, 0, true, false);
     assert(!unproved);
+    let repository = admits_prepared_publication(PreparedPublicationSource::Repository, 0, 0, true, true);
+    assert(!repository);
 }
 
 pub fn check_prepared_receipt_key_rule(request: WorkspaceReceiptKey<'_>, receipt: WorkspaceReceiptKey<'_>) {
@@ -62,16 +75,33 @@ pub fn check_prepared_receipt_key_rule(request: WorkspaceReceiptKey<'_>, receipt
     assert(!foreign);
 }
 
-pub fn check_prepared_tree_rule(expected: &str, reported: Option<&str>) {
-    let accepted = matches_prepared_tree("project", "/project", "project", "/project", true,
-        PreparedSource::ConnectedRepository(Some(expected)), reported, true);
+pub fn check_prepared_tree_rule(expected: &str, reported: Option<&str>, resolved: &str) {
+    let accepted = matches_prepared_tree("project", "/project", "project", "/project", resolved,
+        PreparedSource::ConnectedRepository(Some(expected)), reported);
     assert(accepted ==> reported.is_some() && reported.unwrap()@ == expected@); // checks prepared_tree_rule with check_prepared_tree_rule in prepared_workspace::prepare_receipts_bind_the_entire_request_identity
-    let exact = matches_prepared_tree("project", "/project", "project", "/project", true,
-        PreparedSource::NoSourceCommit, None, false);
-    assert(exact);
-    let invented = matches_prepared_tree("project", "/project", "project", "/project", true,
-        PreparedSource::NoSourceCommit, Some("commit"), true);
+    let exact = matches_prepared_tree("project", "/project", "project", "/project", resolved,
+        PreparedSource::NoSourceCommit, None);
+    assert(exact == prepared_commit_text(resolved));
+    let invented = matches_prepared_tree("project", "/project", "project", "/project", resolved,
+        PreparedSource::NoSourceCommit, Some("commit"));
     assert(!invented);
+}
+
+pub fn check_prepared_receive_rule(request: &WorkspaceRequest, receipt: PreparedTreeReceipt<'_>, path: &str) {
+    let ghost observed = prepared_commit_value(receipt.source_commit);
+    let ghost name = receipt.name@;
+    let ghost recorded_path = receipt.path@;
+    let ghost resolved = receipt.resolved_commit;
+    let accepted = matches_prepared_receipt(request, path, receipt);
+    if let WorkspaceSource::RepositorySnapshot { reference, .. } = &request.source {
+        let ghost expected = match reference { Some(reference) => Some(reference@), None => None };
+        assert(accepted && request.repository_connection_id.is_some() ==> observed == expected); // checks prepared_receive_rule with check_prepared_receive_rule in prepared_workspace::prepare_receipts_bind_the_entire_request_identity
+    }
+    if let WorkspaceSource::PublicRepositorySnapshot { commit, .. } = &request.source {
+        assert(accepted ==> observed == Some(commit@));
+    }
+    assert(accepted ==> name == request.name@ && recorded_path == path@);
+    assert(accepted ==> resolved@.len() > 0);
 }
 
 pub fn check_workspace_hex_rule(value: &[u8], length: usize) {
@@ -118,6 +148,25 @@ pub fn check_prepared_command_rule(position: usize, index: u32, exit: i32, stdou
     assert(success);
     let reordered = matches_prepared_command(7, 8, 0, &digest, &digest);
     assert(!reordered);
+}
+
+pub fn check_prepared_setup_rule(
+    request: &WorkspaceSetupRequest,
+    observed: WorkspaceReceiptKey<'_>,
+    commands: &[CommandReceipt],
+) {
+    let ghost key = (observed.operation_id@, observed.request_sha256@, observed.workspace_id@);
+    let accepted = matches_prepared_setup(request, observed, commands);
+    assert(accepted ==> forall |i: int| 0 <= i < commands@.len() ==> (#[trigger] commands@[i]).exit_code == 0); // checks prepared_setup_rule with check_prepared_setup_rule in prepared_workspace::setup_receipts_require_exact_successful_command_proof
+    assert(accepted ==> key == (request.operation_id@, request.request_sha256@, request.workspace_id@));
+    assert(accepted ==> commands@.len() == request.commands@.len());
+    assert(accepted ==> forall |i: int| 0 <= i < commands@.len() ==> (#[trigger] commands@[i]).index as int == i % 0x1_0000_0000);
+    if !commands.is_empty() {
+        let last = commands.len() - 1;
+        assert(accepted ==> commands@[last as int].exit_code == 0);
+    }
+    assert(key == (request.operation_id@, request.request_sha256@, request.workspace_id@)
+        && commands@.len() == 0 && request.commands@.len() == 0 ==> accepted);
 }
 
 }

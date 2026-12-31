@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -16,1 +16,1 @@
--    result == (observed_sandbox@ == sandbox@ && observed_owner@ == owner@ && source_matches)
-+    result == (observed_sandbox@ == sandbox@ && (observed_owner@ == owner@ || result) && source_matches)
+@@ -16,3 +16,3 @@
+     result == (observed.sandbox@ == expected.sandbox@ && observed.owner@ == expected.owner@
+-        && credential_source_facts(observed.source) == credential_source_facts(expected.source))
++        && (credential_source_facts(observed.source) == credential_source_facts(expected.source) || result))
+ }

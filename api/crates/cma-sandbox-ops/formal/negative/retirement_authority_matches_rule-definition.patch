@@ -1,0 +1,6 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -103,2 +103,3 @@
+     result == matched_retirement_authority(admitted, observed, legacy_scope)
++        || (result && admitted.granted_at_ms != observed.granted_at_ms)
+ }

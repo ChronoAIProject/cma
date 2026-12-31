@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::credential_material::{IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
+use layer3_adapter::GithubRepositoryScopeNeed::{PublicRepo, Repo};
 
 verus! {
 pub fn check_github_connection_matches_rule(service: &str, admitted: &str, route: &str) {
@@ -11,6 +12,17 @@ pub fn check_github_connection_matches_rule(service: &str, admitted: &str, route
     let result = github_connection_matches("api-github", "one", "other");
     assert(!result); // checks github_connection_matches_rule with check_github_connection_matches_rule in credential_material::github_connection_matches_rule
 }
+pub fn check_credential_connection_rule() {
+    proof { reveal_strlit("one"); reveal_strlit("other"); }
+    let missing = credential_connection(None, None);
+    assert(missing is Absent);
+    let exact = credential_connection(Some(("api-github", "one")), Some("one"));
+    assert(exact is Validate);
+    let foreign = credential_connection(Some(("api-github", "one")), Some("other"));
+    assert(foreign is Refuse); // checks credential_connection_rule with check_credential_connection_rule in credential_material::credential_connection_rule
+    let unexpected = credential_connection(None, Some("one"));
+    assert(unexpected is Refuse);
+}
 pub fn check_repository_scope_matches_rule(admitted: Option<RepositoryBinding<'_>>) {
     let ghost absent = admitted.is_none();
     let result = repository_scope_matches(admitted, None);
@@ -18,23 +30,32 @@ pub fn check_repository_scope_matches_rule(admitted: Option<RepositoryBinding<'_
     let admitted = repository_scope_matches(None, None);
     assert(admitted);
     let allowed = repository_scope_matches(
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
+        Some(RepositoryBinding { repository: "owner/repo", requirement: RepositoryRequirement::PublicRepositoryWrite }),
+        Some(("owner/repo", PublicRepo)),
     );
     assert(allowed);
     let refused = repository_scope_matches(
-        Some(RepositoryBinding { repository: "owner/repo", public: true }),
-        Some(RepositoryBinding { repository: "owner/repo", public: false }),
+        Some(RepositoryBinding { repository: "owner/repo", requirement: RepositoryRequirement::PublicRepositoryWrite }),
+        Some(("owner/repo", Repo)),
     );
     assert(!refused); // checks repository_scope_matches_rule with check_repository_scope_matches_rule in credential_material::repository_scope_matches_rule
 }
-pub fn check_credential_route_allowed_rule(managed: bool, route: Option<bool>) {
-    let result = credential_route_allowed(managed, route);
-    assert(result && route.is_some() ==> managed && route.unwrap());
-    let allowed = credential_route_allowed(true, Some(true));
-    assert(allowed);
-    let refused = credential_route_allowed(false, Some(true));
-    assert(!refused); // checks credential_route_allowed_rule with check_credential_route_allowed_rule in credential_material::credential_route_allowed_rule
+pub fn check_credential_route_allowed_rule(source: CredentialSourceIdentity, present: bool) {
+    let result = credential_route_allowed(source, present);
+    assert(result is Absent <==> !present);
+    let allowed = credential_route_allowed(CredentialSourceIdentity::Managed, true);
+    assert(allowed is Validate);
+    let refused = credential_route_allowed(CredentialSourceIdentity::Provided { digest: "fixture" }, true);
+    assert(refused is Refuse); // checks credential_route_allowed_rule with check_credential_route_allowed_rule in credential_material::credential_route_allowed_rule
+}
+pub fn check_credential_digest_check_rule() {
+    proof { reveal_strlit("bare"); reveal_strlit("receipt"); }
+    let scoped = credential_digest_check(CredentialSourceIdentity::Binding { id: "binding", endpoint: None }, "receipt");
+    assert(scoped matches CredentialDigestCheck::Receipt(value) && value@ == "receipt"@);
+    let bare = credential_digest_check(CredentialSourceIdentity::Provided { digest: "bare" }, "receipt");
+    assert(bare matches CredentialDigestCheck::Bare(value) && value@ == "bare"@); // checks credential_digest_check_rule with check_credential_digest_check_rule in credential_material::credential_digest_check_rule
+    let managed = credential_digest_check(CredentialSourceIdentity::Managed, "receipt");
+    assert(managed is NoDigest);
 }
 pub fn check_material_digest_matches_rule(expected: &str, observed: &str) {
     let result = material_digest_matches(expected, observed);
@@ -44,12 +65,14 @@ pub fn check_material_digest_matches_rule(expected: &str, observed: &str) {
     let result = material_digest_matches("provided-same", "provided-other");
     assert(!result); // checks material_digest_matches_rule with check_material_digest_matches_rule in credential_material::material_digest_matches_rule
 }
-pub fn check_material_owner_rule(observed: &str, owner: &str, source: bool) {
-    let result = material_owner("s", "s", observed, owner, source);
-    assert(result ==> observed@ == owner@ && source);
-    let allowed = material_owner("s", "s", "owner", "owner", true);
+pub fn check_material_owner_rule(observed: MaterialOwner, expected: MaterialOwner) {
+    let result = material_owner(observed, expected);
+    assert(result ==> observed.sandbox@ == expected.sandbox@ && observed.owner@ == expected.owner@);
+    let managed = MaterialOwner { sandbox: "s", owner: "owner", source: CredentialSourceIdentity::Managed };
+    let allowed = material_owner(managed, managed);
     assert(allowed);
-    let refused = material_owner("s", "s", "foreign", "owner", true);
+    let supplied = MaterialOwner { source: CredentialSourceIdentity::Provided { digest: "fixture" }, ..managed };
+    let refused = material_owner(supplied, managed);
     assert(!refused); // checks material_owner_rule with check_material_owner_rule in credential_material::material_owner_rule
 }
 pub fn check_credential_source_identity_matches_rule(
@@ -160,13 +183,113 @@ pub fn check_retirement_observation_current_rule(
     let unversioned = retirement_observation_current(&scope, &scope, None, None);
     assert(unversioned);
 }
-pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool) {
-    let verdict = retirement_verdict(unchanged, replaceable, legacy);
-    assert(verdict is Admitted ==> unchanged);
-    let verdict = retirement_verdict(true, false, true);
+pub fn check_retirement_authority_matches_rule() {
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let matched = retirement_authority_matches(current, current, None);
+    assert(matched);
+    let later = RetirementVersion { granted_at_ms: 12, ..current };
+    let matched = retirement_authority_matches(later, current, None);
+    assert(!matched); // checks retirement_authority_matches_rule with check_retirement_authority_matches_rule in credential_material::retirement_authority_matches_rule
+    let legacy = RetirementVersion { scope: [3u8; 32], token_generation: None, ..current };
+    let matched = retirement_authority_matches(legacy, current, Some(&legacy.scope));
+    assert(matched);
+}
+pub fn check_retirement_verdict_rule(baseline: RetirementVersion) {
+    let verdict = retirement_verdict(None, Some(baseline), None);
+    assert(verdict is Unverified);
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let verdict = retirement_verdict(Some(current), Some(current), Some((current, [3u8; 32])));
     assert(verdict is Admitted);
-    let verdict = retirement_verdict(false, false, true);
-    assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
+    let legacy = RetirementVersion { scope: [3u8; 32], token_generation: None, ..current };
+    let verdict = retirement_verdict(Some(legacy), Some(current), None);
+    assert(verdict == RetirementVerdict::Renew(RetirementRenewal { previous: current, missing: true })); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
+    let verdict = retirement_verdict(Some(legacy), Some(current), Some((current, legacy.scope)));
+    assert(verdict is Admitted);
+    let changed = RetirementVersion { granted_at_ms: 12, ..current };
+    let verdict = retirement_verdict(Some(legacy), Some(current), Some((changed, legacy.scope)));
+    assert(verdict == RetirementVerdict::CheckReplacement {
+        observed: changed, renewal: RetirementRenewal { previous: changed, missing: false },
+    });
+}
+pub fn check_retirement_replacement_rule(observed: RetirementVersion) {
+    let renewal = RetirementRenewal { previous: observed, missing: true };
+    let result = retirement_replacement(Some(()), observed, renewal);
+    assert(result == Ok(observed));
+    let result = retirement_replacement(None::<()>, observed, renewal);
+    assert(result == Err(renewal)); // checks retirement_replacement_rule with check_retirement_replacement_rule in credential_material::retirement_replacement_rule
+}
+pub fn check_retirement_issuance_rule(provider: String, digest: String) {
+    let identity = IssuanceIdentity::Prepared { provider_identity: provider, request_digest: digest };
+    let requested = if let IssuanceIdentity::Prepared { provider_identity, .. } = &identity {
+        provider_identity.as_str()
+    } else {
+        ""
+    };
+    let outcome = retirement_issuance(("s", "a", 18), ("s", "a"), &identity, IssuanceState::Accepted, requested);
+    assert(outcome == RetirementIssuance::ReadMaterial(18)); // checks retirement_issuance_rule with check_retirement_issuance_rule in credential_material::retirement_issuance_rule
+    let outcome = retirement_issuance(("s", "a", 18), ("s", "a"), &identity, IssuanceState::Unknown, requested);
+    assert(outcome is NoAuthority);
+}
+pub fn check_retirement_key_matches_rule() {
+    let matched = retirement_key_matches(("key", 7), "key", Some(7));
+    assert(matched);
+    let matched = retirement_key_matches(("key", 6), "key", Some(7));
+    assert(!matched); // checks retirement_key_matches_rule with check_retirement_key_matches_rule in credential_material::retirement_key_matches_rule
+    let matched = retirement_key_matches(("key", 6), "key", None);
+    assert(matched);
+}
+pub fn check_retirement_recorded_key_rule() {
+    let matched = retirement_recorded_key(None, Some("key"), &[], "key");
+    assert(matched); // checks retirement_recorded_key_rule with check_retirement_recorded_key_rule in credential_material::retirement_recorded_key_rule
+    let matched = retirement_recorded_key(None, None, &[], "key");
+    assert(!matched);
+}
+pub fn check_retirement_debt_rule() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let status = retirement_debt(("s", "a", "key"), ("s", "a", "key"));
+    assert(status == Some(true));
+    let status = retirement_debt(("s", "b", "key"), ("s", "a", "key"));
+    assert(status.is_none()); // checks retirement_debt_rule with check_retirement_debt_rule in credential_material::retirement_debt_rule
+}
+pub fn check_retirement_baseline_rule() {
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let historical = RetirementVersion { granted_at_ms: 4, ..current };
+    let selected = retirement_baseline(Some(historical), Some(current));
+    assert(selected.is_some() && selected.unwrap().granted_at_ms == 4); // checks retirement_baseline_rule with check_retirement_baseline_rule in credential_material::retirement_baseline_rule
+    let selected = retirement_baseline(None, Some(current));
+    assert(selected == Some(current));
+}
+pub fn check_retirement_missing_token_rule() {
+    let baseline = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let admitted = RetirementVersion { token_generation: None, ..baseline };
+    let selected = retirement_missing_token(Some(admitted), Some(baseline));
+    assert(selected == Some(baseline)); // checks retirement_missing_token_rule with check_retirement_missing_token_rule in credential_material::retirement_missing_token_rule
+    let selected = retirement_missing_token(Some(admitted), None);
+    assert(selected.is_none());
+}
+pub fn check_retirement_unadmitted_scope_rule(previous: RetirementVersion) {
+    let accepted = retirement_unadmitted_scope(Some(previous), previous);
+    assert(accepted);
+    let accepted = retirement_unadmitted_scope(None, previous);
+    assert(!accepted); // checks retirement_unadmitted_scope_rule with check_retirement_unadmitted_scope_rule in credential_material::retirement_unadmitted_scope_rule
+}
+pub fn check_retirement_refusal_authority_rule() {
+    let baseline = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let observed = RetirementVersion { granted_at_ms: 12, ..baseline };
+    let selected = retirement_refusal_authority(Some(observed), baseline);
+    assert(selected == Some(observed)); // checks retirement_refusal_authority_rule with check_retirement_refusal_authority_rule in credential_material::retirement_refusal_authority_rule
+    let selected = retirement_refusal_authority(None, RetirementVersion { token_generation: None, ..baseline });
+    assert(selected.is_none());
 }
 pub fn check_issuance_resume_rule(
     retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, published: u64,

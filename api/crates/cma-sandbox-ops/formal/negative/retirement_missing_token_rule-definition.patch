@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -206,3 +206,3 @@
+             && (admitted.unwrap().token_generation.is_some() || previous.token_generation.is_none());
+-        result == (if renew_admission { admitted } else { baseline })
++        result == (if renew_admission { admitted } else { baseline }) || result == admitted
+     }

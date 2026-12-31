@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -210,3 +210,3 @@
+     ))]
+-    while position < commands.len() {
++    while position < commands.len() && position + 1 < commands.len() {
+         let command = &commands[position];

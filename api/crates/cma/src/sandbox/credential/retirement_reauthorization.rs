@@ -1,12 +1,12 @@
 //! Resolve authority from the same owner scope that admitted the managed Sandbox.
 use super::*;
+use cma_sandbox_ops::credential_material::verify_retirement_admission;
 use cma_sandbox_ops::credential_material_rules::{
-    legacy_retirement_scope, material_owner, retirement_observation_current, retirement_verdict,
-    RetirementVerdict,
+    retirement_baseline, retirement_debt, retirement_issuance, retirement_key_matches,
+    retirement_missing_token, retirement_recorded_key, retirement_refusal_authority,
+    retirement_unadmitted_scope, RetirementIssuance,
 };
-use layer2_core::sandbox::{
-    store::WorkAuthority, RetirementAuthorityVersion, RetirementCredentialRecovery,
-};
+use layer2_core::sandbox::{store::WorkAuthority, RetirementAuthorityVersion};
 
 impl ManagedSandboxCredentials {
     pub(crate) fn with_retirement_reauthorization(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -48,29 +48,43 @@ impl ManagedSandboxCredentials {
             .await
             .map_err(custody_error)?;
         if let Some(intent) = intent {
-            if intent.sandbox_id != sandbox.id || intent.owner != sandbox.owner {
-                return Err(CredentialError::Security(
-                    "credential issuance crossed its sandbox boundary".into(),
-                ));
-            }
-            if matches!(&intent.identity, IssuanceIdentity::Prepared { provider_identity, .. }
-                if *provider_identity != self.issuer.provider_identity())
-            {
-                return Err(CredentialError::Security(
-                    "credential issuance belongs to a different provider".into(),
-                ));
-            }
-            if intent.state == IssuanceState::Accepted
-                && matches!(intent.identity, IssuanceIdentity::Prepared { .. })
-            {
-                if let Some(material) = self.material(&sandbox.id, intent.generation).await? {
-                    Self::check_retirement_material(sandbox, &material)?;
-                    if material.authority.generation == intent.generation
-                        && material.authority.provider_key_id == key_id
-                    {
-                        return Ok(intent.owner_authority);
+            match retirement_issuance(
+                (
+                    intent.sandbox_id.as_str(),
+                    intent.owner.as_str(),
+                    intent.generation,
+                ),
+                (sandbox.id.as_str(), sandbox.owner.as_str()),
+                &intent.identity,
+                intent.state,
+                &self.issuer.provider_identity(),
+            ) {
+                RetirementIssuance::Foreign => {
+                    return Err(CredentialError::Security(
+                        "credential issuance crossed its sandbox boundary".into(),
+                    ))
+                }
+                RetirementIssuance::WrongProvider => {
+                    return Err(CredentialError::Security(
+                        "credential issuance belongs to a different provider".into(),
+                    ))
+                }
+                RetirementIssuance::ReadMaterial(generation) => {
+                    if let Some(material) = self.material(&sandbox.id, generation).await? {
+                        Self::check_retirement_material(sandbox, &material)?;
+                        if retirement_key_matches(
+                            (
+                                &material.authority.provider_key_id,
+                                material.authority.generation,
+                            ),
+                            key_id,
+                            Some(generation),
+                        ) {
+                            return Ok(intent.owner_authority);
+                        }
                     }
                 }
+                RetirementIssuance::NoAuthority => {}
             }
         }
         Ok(None)
@@ -80,14 +94,7 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         material: &CredentialMaterial,
     ) -> Result<(), CredentialError> {
-        if !material_owner(
-            material.sandbox_id.as_str(),
-            sandbox.id.as_str(),
-            material.owner.as_str(),
-            sandbox.owner.as_str(),
-            material.source == sandbox.credential.source,
-        ) || !material.matches_source()
-        {
+        if !material.matches_owner(sandbox) || !material.matches_source() {
             return Err(CredentialError::Security(
                 "credential custody crossed its sandbox boundary".into(),
             ));
@@ -100,18 +107,29 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         id: &str,
     ) -> Result<bool, CredentialError> {
-        if sandbox
-            .credential
-            .current
-            .iter()
-            .chain(&sandbox.credential.pending)
-            .any(|key| key.provider_key_id == id)
-            || sandbox
+        let has_recorded_key = {
+            let debt = sandbox
                 .credential
                 .revoke_debt
                 .iter()
-                .any(|debt| debt.provider_key_id == id)
-        {
+                .map(|debt| debt.provider_key_id.as_str())
+                .collect::<Vec<_>>();
+            retirement_recorded_key(
+                sandbox
+                    .credential
+                    .current
+                    .as_ref()
+                    .map(|key| key.provider_key_id.as_str()),
+                sandbox
+                    .credential
+                    .pending
+                    .as_ref()
+                    .map(|key| key.provider_key_id.as_str()),
+                &debt,
+                id,
+            )
+        };
+        if has_recorded_key {
             return Ok(true);
         }
         for material in self
@@ -121,7 +139,14 @@ impl ManagedSandboxCredentials {
             .map_err(custody_error)?
         {
             Self::check_retirement_material(sandbox, &material)?;
-            if material.authority.provider_key_id == id {
+            if retirement_key_matches(
+                (
+                    &material.authority.provider_key_id,
+                    material.authority.generation,
+                ),
+                id,
+                None,
+            ) {
                 return Ok(true);
             }
         }
@@ -131,13 +156,21 @@ impl ManagedSandboxCredentials {
             .await
             .map_err(custody_error)?
         {
-            if debt.owner != sandbox.owner || debt.sandbox_id != sandbox.id {
-                return Err(CredentialError::Security(
-                    "credential revocation crossed its sandbox boundary".into(),
-                ));
-            }
-            if debt.provider_key_id == id {
-                return Ok(true);
+            match retirement_debt(
+                (
+                    debt.sandbox_id.as_str(),
+                    debt.owner.as_str(),
+                    &debt.provider_key_id,
+                ),
+                (sandbox.id.as_str(), sandbox.owner.as_str(), id),
+            ) {
+                None => {
+                    return Err(CredentialError::Security(
+                        "credential revocation crossed its sandbox boundary".into(),
+                    ))
+                }
+                Some(true) => return Ok(true),
+                Some(false) => {}
             }
         }
         Ok(false)
@@ -152,17 +185,11 @@ impl ManagedSandboxCredentials {
         if historical.is_none() && !self.proves_retirement_key(sandbox, id).await? {
             return Ok(None);
         }
-        match self.tokens.retirement_baseline(sandbox).await? {
-            Some(mut baseline) => {
-                if let Some(previous) =
-                    historical.filter(|previous| previous.scope == baseline.scope)
-                {
-                    baseline.granted_at_ms = previous.granted_at_ms;
-                }
-                Ok(Some(baseline))
-            }
-            None => Ok(historical),
-        }
+        let current = self.tokens.retirement_baseline(sandbox).await?;
+        Ok(
+            retirement_baseline(historical.map(Into::into), current.map(Into::into))
+                .map(Into::into),
+        )
     }
 
     async fn retirement_owner_token(
@@ -210,17 +237,15 @@ impl ManagedSandboxCredentials {
             None
         };
         let Some(token) = token else {
-            return Err(issued_under.map_or_else(
+            let renewal = retirement_missing_token(
+                recovery.and_then(|state| state.admitted).map(Into::into),
+                issued_under.map(Into::into),
+            );
+            return Err(renewal.map_or_else(
                 || CredentialError::Security("the owner has no renewable NyxID authority".into()),
-                |baseline| {
-                    let previous = recovery
-                        .and_then(|state| state.admitted)
-                        .filter(|admitted| !uses_legacy_consent_scope(admitted, &baseline))
-                        .unwrap_or(baseline);
-                    CredentialError::OwnerReauthorization {
-                        previous,
-                        missing: true,
-                    }
+                |previous| CredentialError::OwnerReauthorization {
+                    previous: previous.into(),
+                    missing: true,
                 },
             ));
         };
@@ -241,7 +266,10 @@ impl ManagedSandboxCredentials {
                     "retirement key custody could not be verified".into(),
                 ));
             };
-            if observed.is_none_or(|proof| proof.version.scope != previous.scope) {
+            if !retirement_unadmitted_scope(
+                observed.map(|proof| proof.version.into()),
+                previous.into(),
+            ) {
                 return Err(CredentialError::OwnerReauthorization {
                     previous,
                     missing: true,
@@ -257,13 +285,12 @@ impl ManagedSandboxCredentials {
                     None => self.retirement_key_baseline(sandbox, id).await?,
                 };
                 if let Some(baseline) = baseline {
-                    if let Some(previous) = observed
-                        .map(|proof| proof.version)
-                        .filter(|proof| proof.scope == baseline.scope)
-                        .or_else(|| baseline.token_generation.map(|_| baseline))
-                    {
+                    if let Some(previous) = retirement_refusal_authority(
+                        observed.map(|proof| proof.version.into()),
+                        baseline.into(),
+                    ) {
                         return Err(CredentialError::OwnerReauthorization {
-                            previous,
+                            previous: previous.into(),
                             missing: false,
                         });
                     }
@@ -273,69 +300,6 @@ impl ManagedSandboxCredentials {
             result => result.map_err(classify_issuer),
         }
     }
-}
-
-fn uses_legacy_consent_scope(
-    admitted: &RetirementAuthorityVersion,
-    baseline: &RetirementAuthorityVersion,
-) -> bool {
-    legacy_retirement_scope(admitted.token_generation, baseline.token_generation)
-}
-
-fn verify_retirement_admission(
-    recovery: RetirementCredentialRecovery,
-    baseline: Option<RetirementAuthorityVersion>,
-    observed: Option<RetirementAuthorityObservation>,
-) -> Result<(), CredentialError> {
-    let (Some(admitted), Some(baseline)) = (recovery.admitted, baseline) else {
-        return Err(CredentialError::Security(
-            "retirement credential scope could not be verified".into(),
-        ));
-    };
-    let legacy = uses_legacy_consent_scope(&admitted, &baseline);
-    if !legacy && baseline.scope != admitted.scope {
-        return Err(CredentialError::Security(
-            "retirement credential scope could not be verified".into(),
-        ));
-    }
-    if let Some(proof) = observed.filter(|proof| {
-        retirement_observation_current(
-            &proof.version.scope,
-            &baseline.scope,
-            proof.version.token_generation,
-            baseline.token_generation,
-        )
-    }) {
-        // Older admissions stored the full provider consent digest.
-        let current = if legacy {
-            RetirementAuthorityVersion {
-                scope: proof.consent_scope,
-                token_generation: None,
-                ..proof.version
-            }
-        } else {
-            proof.version
-        };
-        let unchanged = current == admitted;
-        let replaceable = !unchanged && recovery.replacement_admission(proof.version).is_some();
-        match retirement_verdict(unchanged, replaceable, legacy) {
-            RetirementVerdict::Admitted => return Ok(()),
-            RetirementVerdict::Replaced => {
-                return Err(CredentialError::RetirementAuthorityReplaced(proof.version));
-            }
-            RetirementVerdict::RenewObserved => {
-                return Err(CredentialError::OwnerReauthorization {
-                    previous: proof.version,
-                    missing: false,
-                });
-            }
-            RetirementVerdict::RenewAdmitted => {}
-        }
-    }
-    Err(CredentialError::OwnerReauthorization {
-        previous: if legacy { baseline } else { admitted },
-        missing: legacy,
-    })
 }
 
 #[cfg(test)]

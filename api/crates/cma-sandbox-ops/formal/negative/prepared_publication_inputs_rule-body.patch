@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -88,3 +88,3 @@
+     let mut setup = prepare.clone();
+-    prepare.push_str(":prepare:v1");
++    prepare.push_str(":setup:v1");
+     setup.push_str(":setup:v1");

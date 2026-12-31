@@ -34,6 +34,29 @@ fn terminal_repository_evidence_requires_the_current_initial_runtime() {
     assert!(repository_preparation_evidence(&workspace, &sandbox, class, true).is_none());
     assert!(repository_preparation_evidence(&workspace, &sandbox, "unrelated", false).is_none());
 
+    workspace.resolved_commit = Some("a".repeat(40));
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
+    workspace.resolved_commit = None;
+    workspace.status = WorkspaceStatus::Ready;
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
+    workspace.status = WorkspaceStatus::Preparing;
+    workspace.source = WorkspaceSource::GitRepository {
+        url: "https://github.com/example/project".into(),
+        reference: Some("a".repeat(40)),
+    };
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
+    workspace.source = WorkspaceSource::RepositorySnapshot {
+        url: "https://github.com/example/project".into(),
+        reference: Some("a".repeat(40)),
+        source_commit: None,
+    };
+    assert_eq!(
+        repository_preparation_evidence(&workspace, &sandbox, class, false)
+            .unwrap()
+            .generation,
+        1
+    );
+
     sandbox.lifecycle.runtime_generation_high_water = 2;
     assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
 }
@@ -116,6 +139,34 @@ fn only_a_pending_preparation_attempt_records_terminal_failure() {
             .failed
             .is_none()
     );
+    let completed = workspace.work.prepare_recovery.as_ref().unwrap().attempts[0].clone();
+    let mut pending = completed.clone();
+    pending.operation_id = "retry-last".into();
+    pending.completion = None;
+    workspace
+        .work
+        .prepare_recovery
+        .as_mut()
+        .unwrap()
+        .attempts
+        .push(pending);
+    assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
+    let attempts = &mut workspace.work.prepare_recovery.as_mut().unwrap().attempts;
+    assert_eq!(attempts[0], completed);
+    assert_eq!(attempts[1].failed.as_ref(), Some(&failure));
+
+    attempts.swap(0, 1);
+    attempts[0].failed = None;
+    let before = attempts.clone();
+    assert!(matches!(
+        record_failed_preparation_attempt(&mut workspace, &failure),
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+    ));
+    assert_eq!(
+        workspace.work.prepare_recovery.as_ref().unwrap().attempts,
+        before
+    );
+
     workspace.status = WorkspaceStatus::Removing;
     assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
 }

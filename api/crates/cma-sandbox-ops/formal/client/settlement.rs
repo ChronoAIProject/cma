@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_sandbox_ops::agent_worker::ownership_pacing_rules::*;
 use cma_sandbox_ops::workspace_worker::workspace_settlement_rules::*;
 
@@ -33,22 +34,54 @@ pub fn check_workspace_failure_action_rule(retryable: bool, deferred: bool) {
     assert(terminal == WorkspaceFailureAction::Settle);
 }
 
-pub fn check_repository_failure_generation_rule(initial: bool, repository: bool, retryable: bool, class: &str, generation: Option<u64>, current: u64) {
-    let result = repository_failure_generation(initial, repository, retryable, class, generation, current);
-    assert(result.is_some() ==> result == Some(current) && generation == result && initial && repository && !retryable); // checks repository_failure_generation_rule with check_repository_failure_generation_rule in workspace_settlement::terminal_repository_evidence_requires_the_current_initial_runtime
-    let exact = repository_failure_generation(true, true, false, "repository_ref_not_found", Some(7), 7);
+pub fn check_repository_failure_generation_rule(
+    status: WorkspaceStatus, source: RepositoryPreparationSource, resolved: Option<&str>,
+    recovering: bool, retryable: bool, class: &str, generation: Option<u64>, current: u64,
+) {
+    use RepositoryPreparationSource::*;
+    let result = repository_failure_generation(
+        RepositoryPreparation { status, source, resolved_commit: resolved, has_recovery: recovering },
+        retryable, class, generation, current,
+    );
+    assert(result.is_some() ==> (source == RepositorySnapshot || source == PublicRepositorySnapshot) && result == generation && generation == Some(current)); // checks repository_failure_generation_rule with check_repository_failure_generation_rule in workspace_settlement::terminal_repository_evidence_requires_the_current_initial_runtime
+    assert(result.is_some() ==> status == WorkspaceStatus::Preparing && resolved.is_none() && !recovering && !retryable);
+    let public = RepositoryPreparation {
+        status: WorkspaceStatus::Preparing, source: PublicRepositorySnapshot,
+        resolved_commit: None, has_recovery: false,
+    };
+    let connected = RepositoryPreparation {
+        status: WorkspaceStatus::Preparing, source: RepositorySnapshot,
+        resolved_commit: None, has_recovery: false,
+    };
+    let exact = repository_failure_generation(public, false, "repository_ref_not_found", Some(7), 7);
+    let displaced = repository_failure_generation(connected, false, "repository_ref_not_found", Some(6), 7);
     assert(exact == Some(7));
-    let displaced = repository_failure_generation(true, true, false, "repository_ref_not_found", Some(6), 7);
     assert(displaced.is_none());
 }
 
-pub fn check_workspace_failure_attempt_rule(preparing: bool, recovery: bool, recorded: Option<(bool, bool)>) {
-    let plan = workspace_failure_attempt(preparing, recovery, recorded);
-    assert(plan == WorkspaceFailureAttempt::RecordFailure ==> preparing && recovery && recorded == Some((false, false))); // checks workspace_failure_attempt_rule with check_workspace_failure_attempt_rule in workspace_settlement::only_a_pending_preparation_attempt_records_terminal_failure
-    let pending = workspace_failure_attempt(true, true, Some((false, false)));
-    assert(pending == WorkspaceFailureAttempt::RecordFailure);
-    let settled = workspace_failure_attempt(true, true, Some((false, true)));
-    assert(settled == WorkspaceFailureAttempt::Conflict);
+
+pub fn check_workspace_failure_attempt_rule(status: WorkspaceStatus, attempts: Option<usize>) {
+    let plan = workspace_failure_attempt(status, attempts);
+    assert(match plan { WorkspaceFailureAttempt::InspectLast(index) => attempts.is_some() && index as int + 1 == attempts.unwrap() as int, _ => true }); // checks workspace_failure_attempt_rule with check_workspace_failure_attempt_rule in workspace_settlement::only_a_pending_preparation_attempt_records_terminal_failure
+    assert(plan is InspectLast ==> status == WorkspaceStatus::Preparing);
+    let later = workspace_failure_attempt(WorkspaceStatus::Preparing, Some(2));
+    let empty = workspace_failure_attempt(WorkspaceStatus::Preparing, Some(0));
+    let absent = workspace_failure_attempt(WorkspaceStatus::Preparing, None);
+    assert(later == WorkspaceFailureAttempt::InspectLast(1));
+    assert(empty == WorkspaceFailureAttempt::Conflict);
+    assert(absent == WorkspaceFailureAttempt::NoWitness);
+}
+
+pub fn check_workspace_attempt_pending_rule(failed: Option<&u64>, completed: Option<&u64>) {
+    let pending = workspace_attempt_pending(failed, completed);
+    assert(pending ==> completed.is_none() && failed.is_none()); // checks workspace_attempt_pending_rule with check_workspace_attempt_pending_rule in workspace_settlement::only_a_pending_preparation_attempt_records_terminal_failure
+    let neither = workspace_attempt_pending::<u64, u64>(None, None);
+    let observed = 5_u64;
+    let already_completed = workspace_attempt_pending::<u64, u64>(None, Some(&observed));
+    let already_failed = workspace_attempt_pending::<u64, u64>(Some(&observed), None);
+    assert(neither);
+    assert(!already_completed);
+    assert(!already_failed);
 }
 
 pub fn check_workspace_retry_revision_rule(previous: u64) {

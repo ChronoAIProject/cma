@@ -9,10 +9,10 @@ use layer3_adapter::{
 use crate::runtime_attachment::retained_runtime_request;
 
 use super::prepared_rules::{
-    admits_prepared_publication, admits_prepared_transfer, matches_prepared_command,
-    matches_prepared_command_count, matches_prepared_observation, matches_prepared_tree,
-    prepared_readiness, same_workspace_receipt_key, valid_commit, ObservedRuntime,
-    PreparedReadiness, PreparedSource, WorkspaceReceiptKey,
+    admits_prepared_publication, admits_prepared_transfer, matches_prepared_observation,
+    matches_prepared_receipt, matches_prepared_setup, prepared_publication_inputs,
+    prepared_readiness, ObservedRuntime, PreparedOperationNames, PreparedPublicationSource,
+    PreparedReadiness, PreparedTreeReceipt, WorkspaceReceiptKey,
 };
 
 // formal: blocked — Project the legacy Workspace origin and its optional recovery state. | layer2-core WorkspaceOrigin and WorkspaceWorkState | admits_prepared_transfer proves both admission conditions. | prepared_workspace::only_the_first_profile_workspace_can_transfer
@@ -93,24 +93,24 @@ pub fn validate_prepared_inspection(
     }
 }
 
-// formal: blocked — Reconstruct the admitted preparation requests and check their stored receipts. | Workspace profile command lists, formatted request keys and wire request digest constructors | admits_prepared_publication, valid_prepare_receipt and valid_setup_receipt qualify the exact eligible inputs and evidence. | prepared_workspace::publication_requires_exact_empty_workspace_receipts
+// formal: core — Build both Wire requests with the proved operation names, qualify their actual receipts and apply the rule to the retained source. | workspace_worker::prepared_rules::admits_prepared_publication
 pub fn accepts_prepared_completion(
     workspace: &Workspace,
     completed: &WorkspacePreparationCompletion,
 ) -> Result<bool, SandboxStoreError> {
-    let execution = workspace
-        .work
-        .execution
-        .ok_or_else(|| SandboxStoreError::Corrupt("prepared Workspace execution missing".into()))?;
+    let (execution, PreparedOperationNames { prepare, setup }) =
+        prepared_publication_inputs(workspace.id.as_str(), workspace.work.execution).ok_or_else(
+            || SandboxStoreError::Corrupt("prepared Workspace execution missing".into()),
+        )?;
     let prepare = WorkspaceRequest::with_clone_depth(
-        format!("workspace:{}:prepare:v1", workspace.id),
+        prepare,
         workspace.id.to_string(),
         workspace.name.clone(),
         RuntimeWorkspaceSource::Init,
         execution.clone_depth,
     );
     let setup = WorkspaceSetupRequest::with_timeouts(
-        format!("workspace:{}:setup:v1", workspace.id),
+        setup,
         workspace.id.to_string(),
         workspace.name.clone(),
         workspace.profile.content.preparation_commands(),
@@ -118,8 +118,14 @@ pub fn accepts_prepared_completion(
         execution.total_timeout_seconds,
         layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
     );
+    let source = match workspace.source {
+        WorkspaceSource::Empty => PreparedPublicationSource::Empty,
+        WorkspaceSource::RepositorySnapshot { .. }
+        | WorkspaceSource::PublicRepositorySnapshot { .. }
+        | WorkspaceSource::GitRepository { .. } => PreparedPublicationSource::Repository,
+    };
     Ok(admits_prepared_publication(
-        workspace.source == WorkspaceSource::Empty,
+        source,
         setup.commands.len(),
         workspace.profile.content.credential_commands().len(),
         valid_prepare_receipt(&prepare, &completed.prepare, &workspace.path),
@@ -127,75 +133,38 @@ pub fn accepts_prepared_completion(
     ))
 }
 
-// formal: blocked — Borrow the wire request and prepare receipt and qualify their exact source evidence. | layer3-adapter WorkspaceRequest and WorkspaceReceipt | The key, tree, source and hexadecimal policies are proved over borrowed fields. | prepared_workspace::prepare_receipts_bind_the_entire_request_identity
+// formal: core — Qualify the actual Wire prepare request against the borrowed receipt fields and stored Workspace path | workspace_worker::prepared_rules::matches_prepared_receipt
 pub fn valid_prepare_receipt(
     request: &WorkspaceRequest,
     receipt: &WorkspaceReceipt,
     expected_path: &str,
 ) -> bool {
-    same_workspace_receipt_key(
-        WorkspaceReceiptKey {
-            operation_id: &request.operation_id,
-            request_sha256: &request.request_sha256,
-            workspace_id: &request.workspace_id,
-        },
-        WorkspaceReceiptKey {
-            operation_id: &receipt.operation_id,
-            request_sha256: &receipt.request_sha256,
-            workspace_id: &receipt.workspace_id,
-        },
-    ) && matches_prepared_tree(
-        &request.name,
+    matches_prepared_receipt(
+        request,
         expected_path,
-        &receipt.name,
-        &receipt.path,
-        valid_commit(receipt.resolved_commit.as_bytes()),
-        match &request.source {
-            RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => {
-                if request.repository_connection_id.is_some() {
-                    PreparedSource::ConnectedRepository(reference.as_deref())
-                } else {
-                    PreparedSource::UnpinnedRepository
-                }
-            }
-            RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                PreparedSource::PublicSnapshot(commit)
-            }
-            _ => PreparedSource::NoSourceCommit,
+        PreparedTreeReceipt {
+            key: WorkspaceReceiptKey {
+                operation_id: &receipt.operation_id,
+                request_sha256: &receipt.request_sha256,
+                workspace_id: &receipt.workspace_id,
+            },
+            name: &receipt.name,
+            path: &receipt.path,
+            resolved_commit: &receipt.resolved_commit,
+            source_commit: receipt.source_commit.as_deref(),
         },
-        receipt.source_commit.as_deref(),
-        receipt
-            .source_commit
-            .as_deref()
-            .is_some_and(|value| valid_commit(value.as_bytes())),
     )
 }
 
-// formal: blocked — Walk the wire setup receipt's commands in order. | layer3-adapter SetupReceipt, WorkspaceSetupRequest and iterator over CommandReceipt | The key, count and per-command ordinal, exit and digest conditions are proved. | prepared_workspace::setup_receipts_require_exact_successful_command_proof
+// formal: core — Pass the actual setup request, receipt identity and entire command sequence to the verified receipt check | workspace_worker::prepared_rules::matches_prepared_setup
 pub fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &SetupReceipt) -> bool {
-    same_workspace_receipt_key(
-        WorkspaceReceiptKey {
-            operation_id: &request.operation_id,
-            request_sha256: &request.request_sha256,
-            workspace_id: &request.workspace_id,
-        },
+    matches_prepared_setup(
+        request,
         WorkspaceReceiptKey {
             operation_id: &receipt.operation_id,
             request_sha256: &receipt.request_sha256,
             workspace_id: &receipt.workspace_id,
         },
-    ) && matches_prepared_command_count(request.commands.len(), receipt.commands.len())
-        && receipt
-            .commands
-            .iter()
-            .enumerate()
-            .all(|(position, command)| {
-                matches_prepared_command(
-                    position,
-                    command.index,
-                    command.exit_code,
-                    command.stdout_sha256.as_bytes(),
-                    command.stderr_sha256.as_bytes(),
-                )
-            })
+        &receipt.commands,
+    )
 }

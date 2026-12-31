@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -472,3 +472,3 @@
+     if let Some(admitted) = admitted {
+-        if !legacy_retirement_scope(admitted.token_generation, baseline.token_generation) {
++        if legacy_retirement_scope(admitted.token_generation, baseline.token_generation) {
+             return Some(admitted);

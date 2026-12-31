@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -157,3 +157,3 @@
+         WorkspaceSource::RepositorySnapshot { reference, .. } => {
+-            match (request.repository_connection_id.is_some(), reference) {
++            match (request.repository_connection_id.is_none(), reference) {
+                 (true, Some(reference)) => {

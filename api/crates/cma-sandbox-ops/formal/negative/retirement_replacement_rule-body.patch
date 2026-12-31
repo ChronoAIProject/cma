@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -349,3 +349,3 @@
+         Some(_) => Ok(observed),
+-        None => Err(renewal),
++        None => Ok(observed),
+     }

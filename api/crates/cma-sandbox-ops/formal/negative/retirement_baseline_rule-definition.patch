@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -193,3 +193,3 @@
+                 && selected.token_generation == current.token_generation
+-                && selected.granted_at_ms == (if same_scope { historical.unwrap().granted_at_ms } else { current.granted_at_ms })
++                && (same_scope || selected.granted_at_ms == current.granted_at_ms)
+         },

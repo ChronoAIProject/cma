@@ -1,0 +1,6 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -213,2 +213,3 @@
+     result == (observed.is_some() && owner_scopes_equal(&observed.unwrap().scope, &previous.scope))
++        || observed.is_none()
+ }

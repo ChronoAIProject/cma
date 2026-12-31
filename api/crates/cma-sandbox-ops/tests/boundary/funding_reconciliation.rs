@@ -205,8 +205,20 @@ fn worker_and_reconciliation_rules_preserve_refusal_precedence() {
     assert_eq!(acquisition_delay(true, Some(8), false), 16);
     assert!(observation_progress((4, 5), (4, 6)));
     assert!(!observation_progress((4, 5), (5, 4)));
-    assert!(!cleanup_lease("holder", "holder", 0, 0, true));
-    assert!(cleanup_lease("holder", "holder", 7, 7, true));
+    assert!(!cleanup_lease(
+        "holder",
+        "holder",
+        0,
+        0,
+        Some(std::cmp::Ordering::Less)
+    ));
+    assert!(cleanup_lease(
+        "holder",
+        "holder",
+        7,
+        7,
+        Some(std::cmp::Ordering::Less)
+    ));
     assert!(!batch_slot(true, 7, 8));
     assert!(batch_slot(false, 7, 8));
     assert!(!batch_slot(false, 8, 8));

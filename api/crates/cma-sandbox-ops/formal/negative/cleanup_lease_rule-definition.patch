@@ -1,6 +1,7 @@
 --- a/src/operation_rules_spec.rs
 +++ b/src/operation_rules_spec.rs
-@@ -20,2 +20,3 @@
-     result == (holder@ == owner@ && fence > 0 && fence == current_fence && unexpired)
-+        || (result && holder@ == owner@ && fence == current_fence && unexpired)
+@@ -25,3 +25,3 @@
+ pub open spec fn cleanup_lease_rule(holder: &str, owner: &str, fence: u64, current_fence: u64, now_to_expiry: Option<Ordering>, result: bool) -> bool {
+-    result == (holder@ == owner@ && fence > 0 && fence == current_fence && now_to_expiry == Some(Ordering::Less))
++    result == (holder@ == owner@ && fence > 0 && fence == current_fence && (now_to_expiry == Some(Ordering::Less) || (result && now_to_expiry == Some(Ordering::Equal))))
  }

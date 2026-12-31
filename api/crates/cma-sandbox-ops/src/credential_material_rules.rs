@@ -15,32 +15,106 @@ pub fn github_connection_matches(service: &str, admitted: &str, route: &str) -> 
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRouteCheck {
+    Absent,
+    Validate,
+    Refuse,
+}
+
+// Rule — A route is validated only for the selected GitHub connection. Both absent is valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_connection_rule(selected, route, result)))]
+pub fn credential_connection(
+    selected: Option<(&str, &str)>,
+    route: Option<&str>,
+) -> CredentialRouteCheck {
+    match (selected, route) {
+        (None, None) => CredentialRouteCheck::Absent,
+        (Some((service, connection)), Some(route))
+            if github_connection_matches(service, connection, route) =>
+        {
+            CredentialRouteCheck::Validate
+        }
+        _ => CredentialRouteCheck::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryRequirement {
+    PublicRepositoryWrite,
+    PrivateRepositoryRead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RepositoryBinding<'a> {
     pub repository: &'a str,
-    pub public: bool,
+    pub requirement: RepositoryRequirement,
 }
 
 // Rule — A route carries exactly the originally selected repository and scope requirement, or neither side has a repository.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_scope_matches_rule(admitted, route, result)))]
 pub fn repository_scope_matches(
     admitted: Option<RepositoryBinding<'_>>,
-    route: Option<RepositoryBinding<'_>>,
+    route: Option<(&str, GithubRepositoryScopeNeed)>,
 ) -> bool {
     match (admitted, route) {
         (None, None) => true,
-        (Some(admitted), Some(route)) => {
-            admitted.repository == route.repository && admitted.public == route.public
+        (Some(admitted), Some((repository, scope))) => {
+            admitted.repository == repository
+                && matches!(
+                    (admitted.requirement, scope),
+                    (
+                        RepositoryRequirement::PublicRepositoryWrite,
+                        GithubRepositoryScopeNeed::PublicRepo
+                    ) | (
+                        RepositoryRequirement::PrivateRepositoryRead,
+                        GithubRepositoryScopeNeed::Repo
+                    )
+                )
         }
         _ => false,
     }
 }
 
 // Rule — No route is permitted for a supplied credential; a managed route must qualify through its existing validator.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_route_allowed_rule(managed, route_valid, result)))]
-pub fn credential_route_allowed(managed: bool, route_valid: Option<bool>) -> bool {
-    match route_valid {
-        None => true,
-        Some(valid) => managed && valid,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_route_allowed_rule(source, present, result)))]
+pub fn credential_route_allowed(
+    source: CredentialSourceIdentity<'_>,
+    present: bool,
+) -> CredentialRouteCheck {
+    if !present {
+        CredentialRouteCheck::Absent
+    } else if matches!(
+        source,
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. }
+    ) {
+        CredentialRouteCheck::Validate
+    } else {
+        CredentialRouteCheck::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialDigestCheck<'a> {
+    NoDigest,
+    Receipt(&'a str),
+    Bare(&'a str),
+}
+
+// Rule — Validate binding material against the stored receipt and provided material against the stored bare digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_digest_check_rule(source, provider_key, result)))]
+pub fn credential_digest_check<'a>(
+    source: CredentialSourceIdentity<'a>,
+    provider_key: &'a str,
+) -> CredentialDigestCheck<'a> {
+    match source {
+        CredentialSourceIdentity::Managed | CredentialSourceIdentity::ManagedConnection { .. } => {
+            CredentialDigestCheck::NoDigest
+        }
+        CredentialSourceIdentity::Binding { .. } => CredentialDigestCheck::Receipt(provider_key),
+        CredentialSourceIdentity::Provided { digest } => CredentialDigestCheck::Bare(digest),
     }
 }
 
@@ -51,15 +125,11 @@ pub fn material_digest_matches(expected: &str, observed: &str) -> bool {
 }
 
 // Rule — Custodied material must name the exact original Sandbox, owner and credential source.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures material_owner_rule(observed_sandbox, sandbox, observed_owner, owner, source_matches, result)))]
-pub fn material_owner(
-    observed_sandbox: &str,
-    sandbox: &str,
-    observed_owner: &str,
-    owner: &str,
-    source_matches: bool,
-) -> bool {
-    observed_sandbox == sandbox && observed_owner == owner && source_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures material_owner_rule(observed, expected, result)))]
+pub fn material_owner(observed: MaterialOwner<'_>, expected: MaterialOwner<'_>) -> bool {
+    observed.sandbox == expected.sandbox
+        && observed.owner == expected.owner
+        && credential_source_identity_matches(observed.source, expected.source)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -79,6 +149,14 @@ pub enum CredentialSourceIdentity<'a> {
         id: &'a str,
         endpoint: Option<&'a str>,
     },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MaterialOwner<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub source: CredentialSourceIdentity<'a>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -236,24 +314,270 @@ pub fn retirement_observation_current(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetirementVerdict {
-    Admitted,
-    Replaced,
-    RenewObserved,
-    RenewAdmitted,
+pub struct RetirementVersion {
+    pub grant: [u8; 16],
+    pub scope: [u8; 32],
+    pub granted_at_ms: u64,
+    pub token_generation: Option<u64>,
 }
 
-// Rule — A qualified observation honors the exact admission first, then a valid replacement, then renews the relevant scope.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_verdict_rule(unchanged, replaceable, legacy, result)))]
-pub fn retirement_verdict(unchanged: bool, replaceable: bool, legacy: bool) -> RetirementVerdict {
-    if unchanged {
-        RetirementVerdict::Admitted
-    } else if replaceable {
-        RetirementVerdict::Replaced
-    } else if legacy {
-        RetirementVerdict::RenewObserved
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetirementRenewal {
+    pub previous: RetirementVersion,
+    pub missing: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementVerdict {
+    Unverified,
+    Admitted,
+    Renew(RetirementRenewal),
+    CheckReplacement {
+        observed: RetirementVersion,
+        renewal: RetirementRenewal,
+    },
+}
+
+// Rule — An admitted authority matches all recorded evidence, in the historical full-consent format when required.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_authority_matches_rule(admitted, observed, legacy_scope, result)
+))]
+pub fn retirement_authority_matches(
+    admitted: RetirementVersion,
+    observed: RetirementVersion,
+    legacy_scope: Option<&[u8; 32]>,
+) -> bool {
+    let (scope, generation) = match legacy_scope {
+        Some(scope) => (scope, None),
+        None => (&observed.scope, observed.token_generation),
+    };
+    if admitted.granted_at_ms != observed.granted_at_ms
+        || admitted.token_generation != generation
+        || !same_owner_scope(&admitted.scope, scope)
+    {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] admitted.grant@[i] == observed.grant@[i],
+    ))]
+    for index in 0..16 {
+        if admitted.grant[index] != observed.grant[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!(forall|i: int| 0 <= i < 16 ==> #[trigger] admitted.grant@[i] == observed.grant@[i]));
+            }
+            return false;
+        }
+    }
+    true
+}
+
+// Rule — Require a scoped admission and a current observation. Honor the exact admission or check replacement and retain the correct renewal authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_verdict_rule(admitted, baseline, observed, result)))]
+pub fn retirement_verdict(
+    admitted: Option<RetirementVersion>,
+    baseline: Option<RetirementVersion>,
+    observed: Option<(RetirementVersion, [u8; 32])>,
+) -> RetirementVerdict {
+    let (Some(admitted), Some(baseline)) = (admitted, baseline) else {
+        return RetirementVerdict::Unverified;
+    };
+    let legacy = legacy_retirement_scope(admitted.token_generation, baseline.token_generation);
+    if !legacy && !same_owner_scope(&admitted.scope, &baseline.scope) {
+        return RetirementVerdict::Unverified;
+    }
+    if let Some((version, consent_scope)) = observed {
+        if retirement_observation_current(
+            &version.scope,
+            &baseline.scope,
+            version.token_generation,
+            baseline.token_generation,
+        ) {
+            let legacy_scope = if legacy { Some(&consent_scope) } else { None };
+            if retirement_authority_matches(admitted, version, legacy_scope) {
+                return RetirementVerdict::Admitted;
+            }
+            return RetirementVerdict::CheckReplacement {
+                observed: version,
+                renewal: RetirementRenewal {
+                    previous: if legacy { version } else { admitted },
+                    missing: false,
+                },
+            };
+        }
+    }
+    RetirementVerdict::Renew(RetirementRenewal {
+        previous: if legacy { baseline } else { admitted },
+        missing: legacy,
+    })
+}
+
+// Rule — A lower-layer replacement receipt selects the exact observed authority, otherwise retain the planned renewal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_replacement_rule(&replacement, observed, renewal, result)
+))]
+pub fn retirement_replacement<T>(
+    replacement: Option<T>,
+    observed: RetirementVersion,
+    renewal: RetirementRenewal,
+) -> Result<RetirementVersion, RetirementRenewal> {
+    match replacement {
+        Some(_) => Ok(observed),
+        None => Err(renewal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementIssuance {
+    Foreign,
+    WrongProvider,
+    ReadMaterial(u64),
+    NoAuthority,
+}
+
+// Rule — Only an accepted prepared issuance for the exact Sandbox, owner and provider can authorize a readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_issuance_rule(recorded, expected, identity, state, provider, result)
+))]
+pub fn retirement_issuance(
+    recorded: (&str, &str, u64),
+    expected: (&str, &str),
+    identity: &IssuanceIdentity,
+    state: IssuanceState,
+    provider: &str,
+) -> RetirementIssuance {
+    if recorded.0 != expected.0 || recorded.1 != expected.1 {
+        return RetirementIssuance::Foreign;
+    }
+    match identity {
+        IssuanceIdentity::Prepared {
+            provider_identity, ..
+        } => {
+            if provider_identity.as_str() != provider {
+                RetirementIssuance::WrongProvider
+            } else if matches!(state, IssuanceState::Accepted) {
+                RetirementIssuance::ReadMaterial(recorded.2)
+            } else {
+                RetirementIssuance::NoAuthority
+            }
+        }
+        IssuanceIdentity::LegacyUnobserved => RetirementIssuance::NoAuthority,
+    }
+}
+
+// Rule — A retirement key matches the exact requested key and any pinned readback generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_key_matches_rule(recorded, key, generation, result)))]
+pub fn retirement_key_matches(recorded: (&str, u64), key: &str, generation: Option<u64>) -> bool {
+    recorded.0 == key
+        && match generation {
+            Some(generation) => recorded.1 == generation,
+            None => true,
+        }
+}
+
+// Rule — Direct retirement evidence requires the exact requested key in current, pending or recorded debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_recorded_key_rule(current, pending, debt, key, result)
+))]
+pub fn retirement_recorded_key(
+    current: Option<&str>,
+    pending: Option<&str>,
+    debt: &[&str],
+    key: &str,
+) -> bool {
+    if let Some(current) = current {
+        if current == key {
+            return true;
+        }
+    }
+    if let Some(pending) = pending {
+        if pending == key {
+            return true;
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] debt@[i]@ != key@,
+    ))]
+    for index in 0..debt.len() {
+        if debt[index] == key {
+            return true;
+        }
+    }
+    false
+}
+
+// Rule — A foreign revocation entry refuses the read, and a local entry qualifies only for the exact key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_debt_rule(recorded, expected, result)))]
+pub fn retirement_debt(recorded: (&str, &str, &str), expected: (&str, &str, &str)) -> Option<bool> {
+    if recorded.0 != expected.0 || recorded.1 != expected.1 {
+        None
     } else {
-        RetirementVerdict::RenewAdmitted
+        Some(recorded.2 == expected.2)
+    }
+}
+
+// Rule — Current scope supplies the baseline, with retained grant time only for the same scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_baseline_rule(historical, current, result)))]
+pub fn retirement_baseline(
+    historical: Option<RetirementVersion>,
+    current: Option<RetirementVersion>,
+) -> Option<RetirementVersion> {
+    let Some(mut current) = current else {
+        return historical;
+    };
+    if let Some(previous) = historical {
+        if same_owner_scope(&previous.scope, &current.scope) {
+            current.granted_at_ms = previous.granted_at_ms;
+        }
+    }
+    Some(current)
+}
+
+// Rule — Missing tokens renew the current admission, or renew the baseline for historical admissions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_missing_token_rule(admitted, baseline, result)))]
+pub fn retirement_missing_token(
+    admitted: Option<RetirementVersion>,
+    baseline: Option<RetirementVersion>,
+) -> Option<RetirementVersion> {
+    let baseline = baseline?;
+    if let Some(admitted) = admitted {
+        if !legacy_retirement_scope(admitted.token_generation, baseline.token_generation) {
+            return Some(admitted);
+        }
+    }
+    Some(baseline)
+}
+
+// Rule — A retirement without saved admission must still observe the exact current scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_unadmitted_scope_rule(observed, previous, result)))]
+pub fn retirement_unadmitted_scope(
+    observed: Option<RetirementVersion>,
+    previous: RetirementVersion,
+) -> bool {
+    match observed {
+        Some(observed) => same_owner_scope(&observed.scope, &previous.scope),
+        None => false,
+    }
+}
+
+// Rule — A provider refusal renews the matching observation first, otherwise the versioned baseline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_refusal_authority_rule(observed, baseline, result)))]
+pub fn retirement_refusal_authority(
+    observed: Option<RetirementVersion>,
+    baseline: RetirementVersion,
+) -> Option<RetirementVersion> {
+    if let Some(observed) = observed {
+        if same_owner_scope(&observed.scope, &baseline.scope) {
+            return Some(observed);
+        }
+    }
+    if baseline.token_generation.is_some() {
+        Some(baseline)
+    } else {
+        None
     }
 }
 

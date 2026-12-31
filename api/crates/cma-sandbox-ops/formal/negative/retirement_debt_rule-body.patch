@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -440,3 +440,3 @@
+ pub fn retirement_debt(recorded: (&str, &str, &str), expected: (&str, &str, &str)) -> Option<bool> {
+-    if recorded.0 != expected.0 || recorded.1 != expected.1 {
++    if recorded.0 != expected.0 {
+         None

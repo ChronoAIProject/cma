@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -219,3 +219,3 @@
+     if qualified {
+-        result == observed
++        result == observed || result == Some(baseline)
+     } else if baseline.token_generation.is_some() {

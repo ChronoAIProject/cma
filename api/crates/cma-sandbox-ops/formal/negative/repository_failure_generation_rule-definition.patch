@@ -1,5 +1,8 @@
 --- a/src/workspace_worker/workspace_settlement_rules_spec.rs
 +++ b/src/workspace_worker/workspace_settlement_rules_spec.rs
-@@ -23,1 +23,1 @@
+@@ -26,3 +26,4 @@
+     match result {
 -        Some(generation) => may_attach && generation == current,
-+        Some(generation) => may_attach && (generation == current || generation == 0),
++        Some(generation) => (may_attach || preparation.source == RepositoryPreparationSource::GitRepository)
++            && generation == current,
+         None => !may_attach,

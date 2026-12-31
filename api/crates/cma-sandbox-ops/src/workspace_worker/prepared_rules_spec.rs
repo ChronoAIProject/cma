@@ -17,8 +17,22 @@ pub open spec fn prepared_readiness_rule(process_matches: Option<bool>, installe
     )
 }
 
-pub open spec fn prepared_publication_rule(empty: bool, preparation_count: usize, credential_count: usize, prepare_receipt: bool, setup_receipt: bool, result: bool) -> bool {
-    result == ((empty, preparation_count, credential_count, prepare_receipt, setup_receipt) == (true, 0usize, 0usize, true, true))
+pub open spec fn prepared_publication_inputs_rule<Execution>(
+    workspace_id: &str,
+    execution: Option<Execution>,
+    inputs: Option<(Execution, PreparedOperationNames)>,
+) -> bool {
+    match inputs {
+        None => execution.is_none(),
+        Some((retained, names)) => execution == Some(retained)
+            && names.prepare@ == "workspace:"@ + workspace_id@ + ":prepare:v1"@
+            && names.setup@ == "workspace:"@ + workspace_id@ + ":setup:v1"@,
+    }
+}
+
+pub open spec fn prepared_publication_rule(source: PreparedPublicationSource, preparation_count: usize, credential_count: usize, prepare_receipt: bool, setup_receipt: bool, result: bool) -> bool {
+    result == ((source, preparation_count, credential_count, prepare_receipt, setup_receipt)
+        == (PreparedPublicationSource::Empty, 0usize, 0usize, true, true))
 }
 
 pub open spec fn prepared_receipt_key_rule(expected: WorkspaceReceiptKey<'_>, observed: WorkspaceReceiptKey<'_>, result: bool) -> bool {
@@ -33,15 +47,45 @@ pub open spec fn prepared_commit_value(value: Option<&str>) -> Option<Seq<char>>
     }
 }
 
-pub open spec fn prepared_tree_rule(name: &str, path: &str, observed_name: &str, observed_path: &str, resolved_valid: bool, source: PreparedSource<'_>, recorded: Option<&str>, source_valid: bool, result: bool) -> bool {
+pub open spec fn prepared_commit_text(commit: &str) -> bool {
+    workspace_commit_rule(vstd::utf8::encode_utf8(commit@), true)
+}
+
+pub open spec fn prepared_tree_rule(name: &str, path: &str, observed_name: &str, observed_path: &str, resolved: &str, source: PreparedSource<'_>, recorded: Option<&str>, result: bool) -> bool {
     let evidence = prepared_commit_value(recorded);
+    let source_valid = match recorded {
+        Some(commit) => prepared_commit_text(commit),
+        None => false,
+    };
     let acceptable = match source {
-        PreparedSource::UnpinnedRepository => source_valid && evidence.is_some(),
-        PreparedSource::ConnectedRepository(reference) => source_valid && evidence.is_some() && evidence == prepared_commit_value(reference),
+        PreparedSource::UnpinnedRepository => source_valid,
+        PreparedSource::ConnectedRepository(reference) => source_valid && evidence == prepared_commit_value(reference),
         PreparedSource::PublicSnapshot(commit) => evidence == Some(commit@),
         PreparedSource::NoSourceCommit => evidence.is_none(),
     };
-    result == (acceptable && resolved_valid && (name@, path@) == (observed_name@, observed_path@))
+    result == (acceptable && prepared_commit_text(resolved) && (name@, path@) == (observed_name@, observed_path@))
+}
+
+pub open spec fn prepared_receive_rule(request: &WorkspaceRequest, path: &str, receipt: PreparedTreeReceipt<'_>, result: bool) -> bool {
+    let evidence = prepared_commit_value(receipt.source_commit);
+    let qualified_source = match request.source {
+        WorkspaceSource::RepositorySnapshot { reference, .. } => {
+            let valid_commit = match receipt.source_commit {
+                Some(commit) => prepared_commit_text(commit),
+                None => false,
+            };
+            let reference = match reference {
+                Some(reference) => Some(reference@),
+                None => None,
+            };
+            valid_commit && (request.repository_connection_id.is_none() || evidence == reference)
+        },
+        WorkspaceSource::PublicRepositorySnapshot { commit, .. } => evidence == Some(commit@),
+        _ => evidence.is_none(),
+    };
+    let requested = (request.operation_id@, request.request_sha256@, request.workspace_id@, request.name@, path@);
+    let observed = (receipt.key.operation_id@, receipt.key.request_sha256@, receipt.key.workspace_id@, receipt.name@, receipt.path@);
+    result == (requested == observed && prepared_commit_text(receipt.resolved_commit) && qualified_source)
 }
 
 pub open spec fn workspace_hex_digit(byte: u8) -> bool {
@@ -73,6 +117,25 @@ pub open spec fn prepared_command_rule(position: usize, index: u32, exit_code: i
     // Preserve the wire index's existing modulo conversion.
     result == (index as int == position as int % 0x1_0000_0000
         && exit_code == 0 && workspace_hex_sequence(stdout, 64) && workspace_hex_sequence(stderr, 64))
+}
+
+pub open spec fn prepared_command_at(position: int, command: CommandReceipt) -> bool {
+    command.index as int == position % 0x1_0000_0000 && command.exit_code == 0
+        && workspace_hex_sequence(vstd::utf8::encode_utf8(command.stdout_sha256@), 64)
+        && workspace_hex_sequence(vstd::utf8::encode_utf8(command.stderr_sha256@), 64)
+}
+
+pub open spec fn prepared_setup_rule(
+    request: &WorkspaceSetupRequest,
+    observed: WorkspaceReceiptKey<'_>,
+    commands: &[CommandReceipt],
+    result: bool,
+) -> bool {
+    let matching_key = (request.operation_id@, request.request_sha256@, request.workspace_id@)
+        == (observed.operation_id@, observed.request_sha256@, observed.workspace_id@);
+    let complete = commands@.len() == request.commands@.len();
+    let qualified = forall |i: int| 0 <= i < commands@.len() ==> prepared_command_at(i, #[trigger] commands@[i]);
+    result == (matching_key && complete && qualified)
 }
 
 }

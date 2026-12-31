@@ -1,5 +1,6 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -58,1 +58,1 @@
--    observed_sandbox == sandbox && observed_owner == owner && source_matches
-+    observed_sandbox == sandbox && source_matches
+@@ -57,3 +57,2 @@
+         && observed.owner == expected.owner
+-        && credential_source_identity_matches(observed.source, expected.source)
+ }
