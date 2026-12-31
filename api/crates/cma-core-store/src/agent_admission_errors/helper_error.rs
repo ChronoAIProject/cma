@@ -1,8 +1,5 @@
 //! Keep transactional helper failures typed until their owning retry loop.
-use super::{
-    rules::{admission_error, step_error, StepError},
-    ApplyError,
-};
+use super::rules::{admission_error, step_error, AdmissionError, StepError};
 use layer2_core::sandbox::SandboxStoreError;
 use mongodb::error::Error;
 
@@ -15,14 +12,15 @@ impl StepError<SandboxStoreError, Error> {
     }
 }
 
-impl From<SandboxStoreError> for HelperError {
+// The impls name the type itself, because the proof inventory cannot assign an impl on an alias.
+impl From<SandboxStoreError> for StepError<SandboxStoreError, Error> {
     // formal: no decision — Retain the original typed domain error.
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(error)
     }
 }
 
-impl From<HelperError> for ApplyError {
+impl From<HelperError> for AdmissionError<SandboxStoreError, Error> {
     // formal: core — Preserve the original error category and payload when lifting it into ApplyError. | MongoDB driver error type | Hand over the error. | agent_admission_errors::rules::admission_error
     fn from(error: HelperError) -> Self {
         admission_error(error)
