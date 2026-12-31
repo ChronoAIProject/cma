@@ -1,7 +1,10 @@
 use cma_operation_runner::agent_ownership::acquisition_ops::AcquisitionCasOutcome;
 use cma_operation_runner::work_telemetry::{
-    cas_acquisition_outcome, describe_cas_counter, record_cas, CasOutcome, CasWorker,
+    cas_acquisition_outcome, describe_cas_counter, record_cas, transaction_external_call_count,
+    transaction_outcome_label, CasOutcome, CasWorker, Transaction, TransactionOutcome,
+    TransactionPhase,
 };
+use cma_sandbox_domain::lease::MajorOpKind;
 use mongodb::{
     bson::{self, doc},
     error::{Error, ErrorKind, WriteFailure},
@@ -71,4 +74,52 @@ fn conditional_write_metrics_preserve_worker_and_driver_result() {
             line.contains(&worker) && line.contains(&outcome) && line.ends_with("} 1")
         }));
     }
+}
+
+#[test]
+fn transaction_metrics_keep_every_outcome_and_count() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let statuses = [
+        (None, "cancelled"),
+        (Some(TransactionOutcome::Committed), "committed"),
+        (Some(TransactionOutcome::ConfirmedByReadback), "reconciled"),
+        (Some(TransactionOutcome::Refused), "refused"),
+        (Some(TransactionOutcome::Aborted), "aborted"),
+        (Some(TransactionOutcome::Unconfirmed), "unconfirmed"),
+    ];
+    assert_eq!(transaction_external_call_count(0), 1);
+    assert_eq!(transaction_external_call_count(u64::MAX - 1), u64::MAX);
+    assert_eq!(transaction_external_call_count(u64::MAX), u64::MAX);
+
+    metrics::with_local_recorder(&recorder, || {
+        for (outcome, label) in statuses {
+            assert_eq!(transaction_outcome_label(outcome), label);
+            let mut transaction =
+                Transaction::begin(MajorOpKind::CreateWorkspace, TransactionPhase::Commit);
+            transaction.external_io_attempted();
+            transaction.external_io_attempted();
+            if let Some(outcome) = outcome {
+                transaction.finish(outcome);
+            }
+        }
+    });
+
+    let output = handle.render();
+    for (_, label) in statuses {
+        let outcome = format!("outcome=\"{label}\"");
+        assert!(output.lines().any(|line| {
+            line.starts_with("cma_lifecycle_transaction_seconds_count{")
+                && line.contains("operation=\"create_workspace\"")
+                && line.contains("phase=\"c\"")
+                && line.contains(&outcome)
+                && line.ends_with("} 1")
+        }));
+    }
+    assert!(output.lines().any(|line| {
+        line.starts_with("cma_lifecycle_transaction_external_io_total{")
+            && line.contains("operation=\"create_workspace\"")
+            && line.contains("phase=\"c\"")
+            && line.ends_with("} 12")
+    }));
 }

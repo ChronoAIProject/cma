@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -165,3 +165,3 @@
+ pub fn transaction_external_call_count(count: u64) -> u64 {
+-    count.saturating_add(1)
++    if count == u64::MAX { 0 } else { count.saturating_add(1) }
+ }

@@ -1,9 +1,11 @@
-//! Process-local counts of the conditional writes issued by operation workers.
+//! Process-local observations of operation transactions and conditional writes.
 
 use crate::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, statement_observation, AcquisitionCasOutcome,
 };
+use cma_sandbox_domain::lease::MajorOpKind;
 use mongodb::error::Error;
+use std::time::Instant;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -91,4 +93,137 @@ pub fn describe_cas_counter() {
 pub fn record_cas(worker: CasWorker, outcome: CasOutcome) {
     metrics::counter!(CAS_ATTEMPTS_TOTAL, "worker" => worker.label(), "outcome" => outcome.label())
         .increment(1);
+}
+
+const TRANSACTION_SECONDS: &str = "cma_lifecycle_transaction_seconds";
+const EXTERNAL_IO_TOTAL: &str = "cma_lifecycle_transaction_external_io_total";
+
+// formal: no decision — Describe the three fixed lifecycle metrics in their original order.
+pub fn describe_lifecycle_metrics() {
+    metrics::describe_histogram!(
+        TRANSACTION_SECONDS,
+        "Duration of lifecycle transactions by confirmed outcome"
+    );
+    metrics::describe_counter!(
+        EXTERNAL_IO_TOTAL,
+        "External calls attempted while a lifecycle transaction was open"
+    );
+    describe_cas_counter();
+}
+
+#[derive(Clone, Copy)]
+pub enum TransactionPhase {
+    Admission,
+    Commit,
+    Rollback,
+}
+impl TransactionPhase {
+    // formal: no decision — Project the phase to its distinct metric label.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Admission => "a",
+            Self::Commit => "c",
+            Self::Rollback => "r",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TransactionOutcome {
+    Committed,
+    ConfirmedByReadback,
+    Refused,
+    Aborted,
+    Unconfirmed,
+}
+
+/// Rule — The transaction records its exact final outcome, treating a dropped unfinished transaction as cancelled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_outcome_label_result(outcome, result)))]
+pub fn transaction_outcome_label(outcome: Option<TransactionOutcome>) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("cancelled");
+        reveal_strlit("committed");
+        reveal_strlit("reconciled");
+        reveal_strlit("refused");
+        reveal_strlit("aborted");
+        reveal_strlit("unconfirmed");
+    }
+    match outcome {
+        None => "cancelled",
+        Some(TransactionOutcome::Committed) => "committed",
+        Some(TransactionOutcome::ConfirmedByReadback) => "reconciled",
+        Some(TransactionOutcome::Refused) => "refused",
+        Some(TransactionOutcome::Aborted) => "aborted",
+        Some(TransactionOutcome::Unconfirmed) => "unconfirmed",
+    }
+}
+
+/// Rule — Count the attempted I/O once, saturating at the largest representable count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_external_call_count_result(count, result)))]
+pub fn transaction_external_call_count(count: u64) -> u64 {
+    count.saturating_add(1)
+}
+
+#[must_use = "keep the recorder alive through transaction completion or cancellation"]
+pub struct Transaction {
+    operation: &'static str,
+    phase: &'static str,
+    started: Instant,
+    outcome: Option<TransactionOutcome>,
+    external_calls: u64,
+}
+impl Transaction {
+    // formal: no decision — Sample the clock once and initialize the recorder with the supplied labels.
+    pub fn begin(operation: MajorOpKind, phase: TransactionPhase) -> Self {
+        Self {
+            operation: operation_label(operation),
+            phase: phase.label(),
+            started: Instant::now(),
+            outcome: None,
+            external_calls: 0,
+        }
+    }
+
+    /// Record at an external call's dispatch boundary, while the session is in a transaction.
+    // formal: core — Count one attempted I/O using the checked saturating increment. | work_telemetry::transaction_external_call_count
+    pub fn external_io_attempted(&mut self) {
+        self.external_calls = transaction_external_call_count(self.external_calls);
+    }
+
+    /// Resolve after commit or authoritative readback. Report uncertainty until it is resolved.
+    // formal: no decision — Store the supplied transaction outcome before the recorder drops.
+    pub fn finish(mut self, outcome: TransactionOutcome) {
+        self.outcome = Some(outcome);
+    }
+}
+impl Drop for Transaction {
+    // formal: core — Record the checked outcome and elapsed time, then count the actual external calls. | work_telemetry::transaction_outcome_label
+    fn drop(&mut self) {
+        let outcome = transaction_outcome_label(self.outcome);
+        metrics::histogram!(TRANSACTION_SECONDS, "operation" => self.operation, "phase" => self.phase, "outcome" => outcome)
+            .record(self.started.elapsed().as_secs_f64());
+        metrics::counter!(EXTERNAL_IO_TOTAL, "operation" => self.operation, "phase" => self.phase)
+            .increment(self.external_calls);
+    }
+}
+
+// formal: no decision — Project the operation tag to its distinct metric label.
+fn operation_label(operation: MajorOpKind) -> &'static str {
+    match operation {
+        MajorOpKind::ClaimPreparedSandbox => "claim_prepared_sandbox",
+        MajorOpKind::ProvisionSandbox => "provision_sandbox",
+        MajorOpKind::CreateWorkspace => "create_workspace",
+        MajorOpKind::RemoveWorkspace => "remove_workspace",
+        MajorOpKind::StartAgent => "start_agent",
+        MajorOpKind::Turn => "turn",
+        MajorOpKind::StopAgent => "stop_agent",
+        MajorOpKind::RestartAgent => "restart_agent",
+        MajorOpKind::DeleteAgent => "delete_agent",
+        MajorOpKind::PauseSandbox => "pause_sandbox",
+        MajorOpKind::ReviveSandbox => "revive_sandbox",
+        MajorOpKind::UpdateSandboxImage => "update_sandbox_image",
+        MajorOpKind::RetireSandbox => "retire_sandbox",
+    }
 }

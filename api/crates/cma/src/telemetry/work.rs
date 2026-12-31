@@ -27,115 +27,13 @@ pub(crate) mod lifecycle {
     };
     use cma_operation_runner::work_telemetry::CasOutcome;
     pub(crate) use cma_operation_runner::work_telemetry::{record_cas, CasWorker};
+    pub(crate) use cma_operation_runner::work_telemetry::{
+        Transaction, TransactionOutcome, TransactionPhase,
+    };
     pub(crate) use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use std::time::Instant;
-
-    const TRANSACTION_SECONDS: &str = "cma_lifecycle_transaction_seconds";
-    const EXTERNAL_IO_TOTAL: &str = "cma_lifecycle_transaction_external_io_total";
 
     pub(super) fn initialize() {
-        metrics::describe_histogram!(
-            TRANSACTION_SECONDS,
-            "Duration of lifecycle transactions by confirmed outcome"
-        );
-        metrics::describe_counter!(
-            EXTERNAL_IO_TOTAL,
-            "External calls attempted while a lifecycle transaction was open"
-        );
-        cma_operation_runner::work_telemetry::describe_cas_counter();
-    }
-
-    #[derive(Clone, Copy)]
-    pub(crate) enum TransactionPhase {
-        Admission,
-        Commit,
-        Rollback,
-    }
-    impl TransactionPhase {
-        fn label(self) -> &'static str {
-            match self {
-                Self::Admission => "a",
-                Self::Commit => "c",
-                Self::Rollback => "r",
-            }
-        }
-    }
-
-    #[derive(Clone, Copy)]
-    pub(crate) enum TransactionOutcome {
-        Committed,
-        ConfirmedByReadback,
-        Refused,
-        Aborted,
-        Unconfirmed,
-    }
-    impl TransactionOutcome {
-        fn label(self) -> &'static str {
-            match self {
-                Self::Committed => "committed",
-                Self::ConfirmedByReadback => "reconciled",
-                Self::Refused => "refused",
-                Self::Aborted => "aborted",
-                Self::Unconfirmed => "unconfirmed",
-            }
-        }
-    }
-
-    #[must_use = "keep the recorder alive through transaction completion or cancellation"]
-    pub(crate) struct Transaction {
-        operation: &'static str,
-        phase: &'static str,
-        started: Instant,
-        outcome: Option<TransactionOutcome>,
-        external_calls: u64,
-    }
-    impl Transaction {
-        pub(crate) fn begin(operation: MajorOpKind, phase: TransactionPhase) -> Self {
-            Self {
-                operation: operation_label(operation),
-                phase: phase.label(),
-                started: Instant::now(),
-                outcome: None,
-                external_calls: 0,
-            }
-        }
-
-        /// Record at an external call's dispatch boundary, while the session is in a transaction.
-        pub(crate) fn external_io_attempted(&mut self) {
-            self.external_calls = self.external_calls.saturating_add(1);
-        }
-
-        /// Resolve after commit or authoritative readback. Report uncertainty until it is resolved.
-        pub(crate) fn finish(mut self, outcome: TransactionOutcome) {
-            self.outcome = Some(outcome);
-        }
-    }
-    impl Drop for Transaction {
-        fn drop(&mut self) {
-            let outcome = self.outcome.map_or("cancelled", TransactionOutcome::label);
-            metrics::histogram!(TRANSACTION_SECONDS, "operation" => self.operation, "phase" => self.phase, "outcome" => outcome)
-                .record(self.started.elapsed().as_secs_f64());
-            metrics::counter!(EXTERNAL_IO_TOTAL, "operation" => self.operation, "phase" => self.phase)
-                .increment(self.external_calls);
-        }
-    }
-
-    fn operation_label(operation: MajorOpKind) -> &'static str {
-        match operation {
-            MajorOpKind::ClaimPreparedSandbox => "claim_prepared_sandbox",
-            MajorOpKind::ProvisionSandbox => "provision_sandbox",
-            MajorOpKind::CreateWorkspace => "create_workspace",
-            MajorOpKind::RemoveWorkspace => "remove_workspace",
-            MajorOpKind::StartAgent => "start_agent",
-            MajorOpKind::Turn => "turn",
-            MajorOpKind::StopAgent => "stop_agent",
-            MajorOpKind::RestartAgent => "restart_agent",
-            MajorOpKind::DeleteAgent => "delete_agent",
-            MajorOpKind::PauseSandbox => "pause_sandbox",
-            MajorOpKind::ReviveSandbox => "revive_sandbox",
-            MajorOpKind::UpdateSandboxImage => "update_sandbox_image",
-            MajorOpKind::RetireSandbox => "retire_sandbox",
-        }
+        cma_operation_runner::work_telemetry::describe_lifecycle_metrics();
     }
 
     pub(crate) trait GuardedCasOutcome {

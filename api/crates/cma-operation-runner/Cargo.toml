@@ -66,6 +66,23 @@ items = [
     "work_telemetry::cas_acquisition_outcome",
     "work_telemetry::describe_cas_counter",
     "work_telemetry::record_cas",
+    "work_telemetry::Transaction",
+    "work_telemetry::Transaction::begin",
+    "work_telemetry::Transaction::external_io_attempted",
+    "work_telemetry::Transaction::finish",
+    "work_telemetry::TransactionPhase",
+    "work_telemetry::TransactionPhase::Admission",
+    "work_telemetry::TransactionPhase::Commit",
+    "work_telemetry::TransactionPhase::Rollback",
+    "work_telemetry::TransactionOutcome",
+    "work_telemetry::TransactionOutcome::Committed",
+    "work_telemetry::TransactionOutcome::ConfirmedByReadback",
+    "work_telemetry::TransactionOutcome::Refused",
+    "work_telemetry::TransactionOutcome::Aborted",
+    "work_telemetry::TransactionOutcome::Unconfirmed",
+    "work_telemetry::describe_lifecycle_metrics",
+    "work_telemetry::transaction_outcome_label",
+    "work_telemetry::transaction_external_call_count",
 ]
 
 [[package.metadata.cma.does]]

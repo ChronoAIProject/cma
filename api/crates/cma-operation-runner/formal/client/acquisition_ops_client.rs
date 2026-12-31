@@ -2,7 +2,10 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, owner_write_matched, renewed_owner_row, AcquisitionCasObservation,
     AcquisitionCasOutcome,
 };
-use cma_operation_runner::work_telemetry::cas_acquisition_outcome;
+use cma_operation_runner::work_telemetry::{
+    cas_acquisition_outcome, transaction_external_call_count, transaction_outcome_label,
+    TransactionOutcome,
+};
 
 verus! {
 
@@ -42,6 +45,30 @@ pub fn check_cas_acquisition_outcome(outcome: AcquisitionCasOutcome) {
     let result = cas_acquisition_outcome(outcome);
     assert(result is StaleFence <==> outcome is StaleFence);
     assert(result is Applied <==> outcome is Applied);
+}
+
+pub fn check_transaction_outcome_label(outcome: Option<TransactionOutcome>) {
+    proof {
+        reveal_strlit("cancelled");
+        reveal_strlit("committed");
+        reveal_strlit("reconciled");
+    }
+    let dropped = transaction_outcome_label(None);
+    assert(dropped@ == "cancelled"@); // checks transaction_outcome_label_result with check_transaction_outcome_label in work_telemetry::transaction_metrics_keep_every_outcome_and_count
+    assert(dropped@ != "committed"@);
+    let readback = transaction_outcome_label(Some(TransactionOutcome::ConfirmedByReadback));
+    assert(readback@ == "reconciled"@);
+    let actual = transaction_outcome_label(outcome);
+    assert(actual@ == "committed"@ <==> outcome matches Some(TransactionOutcome::Committed));
+}
+
+pub fn check_transaction_external_call_count(count: u64) {
+    let saturated = transaction_external_call_count(u64::MAX);
+    assert(saturated == u64::MAX); // checks transaction_external_call_count_result with check_transaction_external_call_count in work_telemetry::transaction_metrics_keep_every_outcome_and_count
+    let next = transaction_external_call_count(8);
+    assert(next == 9);
+    let actual = transaction_external_call_count(count);
+    assert(count < u64::MAX ==> actual as int == count as int + 1);
 }
 
 }
