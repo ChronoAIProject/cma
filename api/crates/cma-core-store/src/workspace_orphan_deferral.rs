@@ -4,9 +4,12 @@ use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, Workspace};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{options::WriteConcern, Collection};
 
-use crate::{sandbox_storage::signed, work_claim_authority};
+use crate::{sandbox_storage::signed, work_claim_authority, worktrees::rules::cas_matched_one};
 
-const ORPHAN_RECHECK_SECONDS: i64 = 30;
+pub mod rules;
+use rules::{orphan_next_revision, orphan_parent, OrphanParent};
+
+pub const ORPHAN_RECHECK_SECONDS: i64 = 30;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OrphanDeferral {
@@ -16,33 +19,29 @@ pub enum OrphanDeferral {
 
 /// `operation` is the exact `op_lease` observed with this revision, or
 /// `None` when the observation had none.
+// formal: core — Defer the exact observed orphan with one majority update. | BSON and MongoDB driver | Keep the original parent and revision gates, retained operation selector and exact acknowledgment. | rules::orphan_parent, rules::orphan_next_revision, cas_matched_one
 pub async fn defer_orphaned_workspace_operation(
     rows: &Collection<Document>,
     workspace: &Workspace,
     operation: Option<&Document>,
     parent: Option<Sandbox>,
-    versions: Bson,
-    record_deferral: fn(&Workspace, &str),
+    versions: fn() -> Document,
+    record_deferral: fn(&Workspace, &'static str),
 ) -> Result<OrphanDeferral, SandboxStoreError> {
     // The claim's snapshot may predate a repair. A later repair can race this
     // read, so the child update only delays the next parent check.
-    let reason = match parent {
-        None => "missing_parent",
-        Some(parent) if parent.owner != workspace.owner => "owner_mismatch",
-        Some(_) => return Ok(OrphanDeferral::ParentPresent),
+    let reason = match orphan_parent(
+        workspace.owner.as_str(),
+        parent.as_ref().map(|parent| parent.owner.as_str()),
+    ) {
+        OrphanParent::Missing => "missing_parent",
+        OrphanParent::ForeignOwner => "owner_mismatch",
+        OrphanParent::Present => return Ok(OrphanDeferral::ParentPresent),
     };
-    let retry_at = doc! {"$dateToString": {
-        "date": {"$dateAdd": {
-            "startDate": "$$NOW",
-            "unit": "second",
-            "amount": ORPHAN_RECHECK_SECONDS,
-        }},
-        "format": "%Y-%m-%dT%H:%M:%SZ",
-        "timezone": "UTC",
-    }};
+    let retry_at = orphan_retry_at();
     let revision = signed(workspace.revision, "orphaned workspace revision")
         .map_err(SandboxStoreError::Corrupt)?;
-    let next_revision = revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+    let next_revision = orphan_next_revision(revision).ok_or(SandboxStoreError::Conflict)?;
     let status = mongodb::bson::serialize_to_bson(&workspace.status)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let lease_expiry = workspace
@@ -83,7 +82,7 @@ pub async fn defer_orphaned_workspace_operation(
                     "record.sandbox_id": workspace.sandbox_id.as_str(),
                     "owner": workspace.owner.as_str(),
                     "record.owner": workspace.owner.as_str(),
-                    "document_schema_version": versions,
+                    "document_schema_version": versions(),
                     "revision": revision,
                     "record.revision": revision,
                     "status": &status,
@@ -108,8 +107,21 @@ pub async fn defer_orphaned_workspace_operation(
         .write_concern(WriteConcern::majority())
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    if result.modified_count == 1 {
+    if cas_matched_one(result.modified_count) {
         record_deferral(workspace, reason);
     }
     Ok(OrphanDeferral::Skipped)
+}
+
+// formal: no decision — Return the literal MongoDB server-time deferral expression.
+pub fn orphan_retry_at() -> Document {
+    doc! {"$dateToString": {
+        "date": {"$dateAdd": {
+            "startDate": "$$NOW",
+            "unit": "second",
+            "amount": ORPHAN_RECHECK_SECONDS,
+        }},
+        "format": "%Y-%m-%dT%H:%M:%SZ",
+        "timezone": "UTC",
+    }}
 }

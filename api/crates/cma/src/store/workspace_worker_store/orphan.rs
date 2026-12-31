@@ -30,22 +30,21 @@ impl MongoSandboxStore {
             workspace,
             operation,
             parent,
-            work_schema::versions().into(),
+            work_schema::versions,
             record_deferral,
         )
         .await
     }
 }
 
-fn record_deferral(workspace: &Workspace, reason: &str) {
-    metrics::counter!("cma_workspace_orphan_deferrals_total", "reason" => reason.to_owned())
-        .increment(1);
+fn record_deferral(workspace: &Workspace, reason: &'static str) {
+    metrics::counter!("cma_workspace_orphan_deferrals_total", "reason" => reason).increment(1);
     tracing::debug!(
         workspace_id = %workspace.id,
         sandbox_id = %workspace.sandbox_id,
         reason,
         due_at = workspace.work.ready_at,
-        recheck_seconds = 30_i64,
+        recheck_seconds = workspace_orphan_deferral::ORPHAN_RECHECK_SECONDS,
         "Deferred Workspace lifecycle work after parent refusal"
     );
 }

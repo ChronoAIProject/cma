@@ -862,5 +862,6 @@ mod snapshot_batched_children_client;
 mod snapshot_sandbox_read_client;
 mod work_claim_authority_client;
 mod snapshot_batch_page_client;
+mod workspace_orphan_deferral_client;
 
 mod image_update_ingress_client;

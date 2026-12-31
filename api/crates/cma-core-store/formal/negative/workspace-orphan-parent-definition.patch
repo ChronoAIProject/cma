@@ -1,0 +1,7 @@
+--- a/src/workspace_orphan_deferral/rules_spec.rs
++++ b/src/workspace_orphan_deferral/rules_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (result is Missing <==> observed_owner is None)
+-    &&& (result is Present <==> (observed_owner matches Some(actual) && actual@ == owner@))
++    &&& (result is Present <==> (observed_owner matches Some(actual) && actual@ != owner@))
+     &&& (result is ForeignOwner <==> (observed_owner matches Some(actual) && actual@ != owner@))

@@ -1599,3 +1599,23 @@ items = [
     "snapshot_batch_page::rules::inventory_has_next",
     "snapshot_batch_page::rules::uses_bson_size_fallback",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Defer exact orphaned Workspace work by server time on its retained revision."
+items = [
+    "workspace_orphan_deferral",
+    "workspace_orphan_deferral::ORPHAN_RECHECK_SECONDS",
+    "workspace_orphan_deferral::OrphanDeferral",
+    "workspace_orphan_deferral::OrphanDeferral::ParentPresent",
+    "workspace_orphan_deferral::OrphanDeferral::Skipped",
+    "workspace_orphan_deferral::defer_orphaned_workspace_operation",
+    "workspace_orphan_deferral::orphan_retry_at",
+    "workspace_orphan_deferral::rules",
+    "workspace_orphan_deferral::rules::OrphanParent",
+    "workspace_orphan_deferral::rules::OrphanParent::Missing",
+    "workspace_orphan_deferral::rules::OrphanParent::ForeignOwner",
+    "workspace_orphan_deferral::rules::OrphanParent::Present",
+    "workspace_orphan_deferral::rules::orphan_parent",
+    "workspace_orphan_deferral::rules::orphan_next_revision",
+]
