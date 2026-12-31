@@ -4,7 +4,8 @@ use cma_sandbox_ops::{
     home_retirement_rules::{
         explicit_historical_home_reference_matches, historical_home_generation_target,
         historical_home_identity, historical_home_members_agree, historical_storage_member,
-        historical_storage_reference_matches, recorded_claims_agree,
+        historical_storage_reference_matches, native_home_attachment_coordinates,
+        native_home_claim_coordinates, recorded_claims_agree,
     },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
@@ -446,11 +447,14 @@ fn validate_native_home_identity(
     Ok(())
 }
 
+// formal: core — Borrow all four original provider coordinates for the shared Claim check. | cma_sandbox_ops::home_retirement_rules::native_home_claim_coordinates
 pub(super) fn valid_native_claim_identity(claim: &NativePoolClaim) -> bool {
-    valid_native_label(&claim.name)
-        && valid_native_label(&claim.uid)
-        && nonempty(&claim.resource_version).is_ok()
-        && claim.sandbox_name.as_deref().is_none_or(valid_native_label)
+    native_home_claim_coordinates(
+        &claim.name,
+        &claim.uid,
+        &claim.resource_version,
+        claim.sandbox_name.as_deref(),
+    )
 }
 
 pub(super) fn valid_native_home_origin(
@@ -458,18 +462,7 @@ pub(super) fn valid_native_home_origin(
 ) -> bool {
     valid_native_claim_identity(&origin.claim)
         && origin.claim.request.validate().is_ok()
-        && valid_native_label(&origin.sandbox_uid)
-        && valid_native_label(&origin.pvc_uid)
-}
-
-fn valid_native_label(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() <= 63
-        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
-        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        && native_home_attachment_coordinates(&origin.sandbox_uid, &origin.pvc_uid)
 }
 
 // formal: core — Borrow both exact identities from the original Adapter records. | cma_sandbox_ops::home_retirement_rules::recorded_claims_agree

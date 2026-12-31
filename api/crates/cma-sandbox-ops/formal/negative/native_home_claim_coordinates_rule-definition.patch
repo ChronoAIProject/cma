@@ -1,0 +1,7 @@
+--- a/src/home_retirement_rules_spec.rs
++++ b/src/home_retirement_rules_spec.rs
+@@ -118,2 +118,4 @@
+         && (member is Some ==> dns_label_rule(member.unwrap().spec_bytes())))
++        || (result && dns_label_rule(name.spec_bytes()) && dns_label_rule(uid.spec_bytes())
++            && (member is Some ==> dns_label_rule(member.unwrap().spec_bytes())))
+ }

@@ -13,6 +13,67 @@ use std::{
 };
 
 #[test]
+fn native_home_coordinates_keep_their_original_grammars() {
+    use cma_sandbox_ops::home_retirement_rules::{
+        native_home_attachment_coordinates, native_home_claim_coordinates,
+    };
+
+    assert!(native_home_claim_coordinates(
+        "claim",
+        "claim-uid",
+        " opaque V7 ",
+        None
+    ));
+    assert!(native_home_claim_coordinates(
+        "claim",
+        "claim-uid",
+        "7",
+        Some("member")
+    ));
+    assert!(!native_home_claim_coordinates(
+        "Claim",
+        "claim-uid",
+        "7",
+        None
+    ));
+    assert!(!native_home_claim_coordinates(
+        "claim",
+        "claim-uid-",
+        "7",
+        None
+    ));
+    assert!(!native_home_claim_coordinates(
+        "claim",
+        "claim-uid",
+        " \u{2003} ",
+        None
+    ));
+    assert!(!native_home_claim_coordinates(
+        "claim",
+        "claim-uid",
+        "a\u{7f}b",
+        None
+    ));
+    assert!(!native_home_claim_coordinates(
+        "claim",
+        "claim-uid",
+        "7",
+        Some("-member")
+    ));
+
+    assert!(native_home_attachment_coordinates(
+        &"a".repeat(63),
+        "pvc-uid"
+    ));
+    assert!(!native_home_attachment_coordinates(
+        &"a".repeat(64),
+        "pvc-uid"
+    ));
+    assert!(!native_home_attachment_coordinates("member-uid", "pvc_uid"));
+    assert!(!native_home_attachment_coordinates("", "pvc-uid"));
+}
+
+#[test]
 fn historical_home_copies_and_explicit_reference_must_agree() {
     use cma_sandbox_ops::home_retirement_rules::{
         explicit_historical_home_reference_matches, historical_home_identity,

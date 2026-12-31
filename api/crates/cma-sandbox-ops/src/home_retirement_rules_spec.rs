@@ -1,3 +1,6 @@
+use cma_runtime_wire::agent_sandbox::model::dns_label_rule;
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 pub open spec fn cleanup_claim_matches_rule(original_name: &str, original_uid: &str, original_member: Option<&str>, name: &str, uid: &str, member: Option<&str>, result: bool) -> bool {
     result == (original_name@ == name@ && original_uid@ == uid@
@@ -106,6 +109,18 @@ pub open spec fn explicit_historical_home_reference_rule(
     reference: &str, receipt_storage: Option<&str>, result: bool,
 ) -> bool {
     result <==> (receipt_storage is Some && receipt_storage.unwrap()@ == reference@)
+}
+pub open spec fn native_home_claim_coordinates_rule(
+    name: &str, uid: &str, version: &str, member: Option<&str>, result: bool,
+) -> bool {
+    result <==> (dns_label_rule(name.spec_bytes()) && dns_label_rule(uid.spec_bytes())
+        && crate::outbox_claim_metadata::outbox_claim_member_rule(version, true)
+        && (member is Some ==> dns_label_rule(member.unwrap().spec_bytes())))
+}
+pub open spec fn native_home_attachment_coordinates_rule(
+    member_uid: &str, pvc_uid: &str, result: bool,
+) -> bool {
+    result <==> (dns_label_rule(member_uid.spec_bytes()) && dns_label_rule(pvc_uid.spec_bytes()))
 }
 pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, result: bool) -> bool {
     result == (canary.is_none() || canary == Some(Some((true, true))))

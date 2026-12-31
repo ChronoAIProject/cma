@@ -1,5 +1,6 @@
 use cma_sandbox_ops::home_retirement_rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 pub fn check_cleanup_claim_matches_rule(original: &str, observed: &str, original_member: Option<&str>, member: Option<&str>) {
@@ -110,6 +111,28 @@ pub fn check_explicit_historical_home_reference_rule(reference: &str, storage: O
     let missing = explicit_historical_home_reference_matches("home", None);
     let result = explicit_historical_home_reference_matches(reference, storage);
     assert(exact && !foreign && !missing && (result <==> (storage is Some && storage.unwrap()@ == reference@))); // checks explicit_historical_home_reference_rule with check_explicit_historical_home_reference_rule in outbox_home::historical_home_copies_and_explicit_reference_must_agree
+}
+spec fn expected_native_label(bytes: Seq<u8>) -> bool {
+    0 < bytes.len() < 64 && bytes[0] != b'-' && bytes[bytes.len() - 1] != b'-'
+        && forall|i: int| 0 <= i < bytes.len() ==> (b'a' <= #[trigger] bytes[i] <= b'z'
+            || b'0' <= bytes[i] <= b'9' || bytes[i] == b'-')
+}
+spec fn expected_resource_version(version: &str) -> bool {
+    let chars = version@;
+    &&& exists|i: int| 0 <= i < chars.len() && !(#[trigger] chars[i]).is_whitespace()
+    &&& forall|i: int| 0 <= i < chars.len()
+        ==> ((#[trigger] chars[i]) as u32) >= 32 && !(127 <= (chars[i] as u32) < 160)
+}
+pub fn check_native_home_claim_coordinates_rule(name: &str, uid: &str, version: &str, member: Option<&str>) {
+    let qualified = native_home_claim_coordinates(name, uid, version, member);
+    let ghost expected = expected_native_label(name.spec_bytes()) && expected_native_label(uid.spec_bytes())
+        && expected_resource_version(version)
+        && (member is Some ==> expected_native_label(member.unwrap().spec_bytes()));
+    assert(qualified <==> expected); // checks native_home_claim_coordinates_rule with check_native_home_claim_coordinates_rule in outbox_home::native_home_coordinates_keep_their_original_grammars
+}
+pub fn check_native_home_attachment_coordinates_rule(member_uid: &str, pvc_uid: &str) {
+    let qualified = native_home_attachment_coordinates(member_uid, pvc_uid);
+    assert(qualified <==> (expected_native_label(member_uid.spec_bytes()) && expected_native_label(pvc_uid.spec_bytes()))); // checks native_home_attachment_coordinates_rule with check_native_home_attachment_coordinates_rule in outbox_home::native_home_coordinates_keep_their_original_grammars
 }
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);

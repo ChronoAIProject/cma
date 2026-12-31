@@ -1,4 +1,8 @@
 //! Match Home retirement cleanup against the retained original authority.
+use cma_runtime_wire::agent_sandbox::model::dns_label;
+
+use crate::outbox_claim_metadata::outbox_identity_text_valid;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -239,6 +243,29 @@ pub fn explicit_historical_home_reference_matches(
     receipt_storage: Option<&str>,
 ) -> bool {
     receipt_storage == Some(reference)
+}
+
+// Rule — A native Claim keeps valid name and UID labels, a nonblank control-free version, and a valid member label when recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_claim_coordinates_rule(name, uid, version, member, result)))]
+pub fn native_home_claim_coordinates(
+    name: &str,
+    uid: &str,
+    version: &str,
+    member: Option<&str>,
+) -> bool {
+    dns_label(name)
+        && dns_label(uid)
+        && outbox_identity_text_valid(version)
+        && match member {
+            Some(member) => dns_label(member),
+            None => true,
+        }
+}
+
+// Rule — An attached native Home records a valid member UID and PVC UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_attachment_coordinates_rule(member_uid, pvc_uid, result)))]
+pub fn native_home_attachment_coordinates(member_uid: &str, pvc_uid: &str) -> bool {
+    dns_label(member_uid) && dns_label(pvc_uid)
 }
 
 // Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.

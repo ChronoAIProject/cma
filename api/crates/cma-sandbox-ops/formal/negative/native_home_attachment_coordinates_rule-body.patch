@@ -1,0 +1,7 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -267,3 +267,3 @@
+ pub fn native_home_attachment_coordinates(member_uid: &str, pvc_uid: &str) -> bool {
+-    dns_label(member_uid) && dns_label(pvc_uid)
++    dns_label(member_uid)
+ }
