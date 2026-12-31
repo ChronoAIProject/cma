@@ -804,3 +804,5 @@ mod accepted_owner_client;
 mod capacity_parent_fence_client;
 
 mod capacity_policy_fence_client;
+
+mod capacity_lineage_bounds_client;

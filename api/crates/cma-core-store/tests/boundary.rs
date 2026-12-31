@@ -1144,3 +1144,6 @@ mod recovery_policy_fence;
 
 #[path = "boundary/agent_log_publication_record.rs"]
 mod agent_log_publication_record;
+
+#[path = "boundary/recovery_lineage_bounds.rs"]
+mod recovery_lineage_bounds;
