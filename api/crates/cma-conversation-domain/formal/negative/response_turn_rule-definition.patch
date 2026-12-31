@@ -1,0 +1,8 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -96,3 +96,4 @@
+         && (target is None) == !(use_active || use_completed);
+-    exact
++    exact || (active is Some && !use_active && completed is Some && completed == latest
++        && target is Completed)
+ }

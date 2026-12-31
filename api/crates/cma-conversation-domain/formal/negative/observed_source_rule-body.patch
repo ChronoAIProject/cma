@@ -1,0 +1,5 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -31,1 +31,1 @@
+-    valid_observed_position(agent, row_agent, through, sequence) && dated
++    valid_observed_position(agent, row_agent, through, sequence) || dated

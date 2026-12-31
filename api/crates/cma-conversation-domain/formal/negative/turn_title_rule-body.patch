@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans.rs
++++ b/src/log_projection/event_plans.rs
+@@ -152,3 +152,3 @@
+             true,
+-            matches!(first.turn_sequence, Some(boundary) if boundary < turn),
++            matches!(first.turn_sequence, Some(boundary) if boundary <= turn),
+         ),

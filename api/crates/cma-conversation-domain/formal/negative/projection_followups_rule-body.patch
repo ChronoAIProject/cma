@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -351,3 +351,3 @@
+         Some(sequence) => {
+-            sequence > 0 && sequence <= through && matches!(active, Some(turn) if turn < sequence)
++            sequence > 0 && sequence <= through && matches!(active, Some(turn) if turn <= sequence)
+         }

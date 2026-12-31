@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -43,3 +43,3 @@
+     };
+-    valid == (active is None && lower_bound < generation)
++    valid == (active is None && lower_bound < generation) || (valid && active is Some && lower_bound < generation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -45,3 +45,3 @@
+         Some((position, fence_stamp)) => {
+-            position.checked_add(1) == Some(sequence) && fence_stamp == stamp && owner_message
++            position.checked_add(1) == Some(sequence) && owner_message
+         }

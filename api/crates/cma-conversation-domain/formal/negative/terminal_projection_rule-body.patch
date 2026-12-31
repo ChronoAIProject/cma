@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans.rs
++++ b/src/log_projection/event_plans.rs
+@@ -109,3 +109,3 @@
+     let (turn, owner, lost_frames) = active?;
+-    if turn != event_turn || owner.is_none() {
++    if turn != event_turn {
+         return None;

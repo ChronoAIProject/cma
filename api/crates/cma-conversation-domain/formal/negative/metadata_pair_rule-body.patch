@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -111,3 +111,3 @@
+ pub fn valid_metadata_pair(key: &str, value: &str) -> bool {
+-    key.chars().count() <= 64 && value.chars().count() <= 512
++    key.chars().count() < 64 && value.chars().count() <= 512
+ }

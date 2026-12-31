@@ -1,0 +1,8 @@
+--- a/src/log_projection/event_plans_spec.rs
++++ b/src/log_projection/event_plans_spec.rs
+@@ -29,4 +29,3 @@
+         &&& projected.sequence == sequence
+-        &&& (first == Some(projected.first_assistant)
+-            || (first is None && projected.first_assistant == sequence))
++        &&& (first is Some || projected.first_assistant == sequence)
+         &&& projected.nonempty == (exists |index: int| 0 <= index < content@.len()

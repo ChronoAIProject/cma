@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -194,3 +194,3 @@
+         Some(active) if latest == Some(active) => ResponseTurn::Active,
+-        Some(_) => ResponseTurn::None,
++        Some(_) => ResponseTurn::Completed,
+         None if completed.is_some() && completed == latest => ResponseTurn::Completed,

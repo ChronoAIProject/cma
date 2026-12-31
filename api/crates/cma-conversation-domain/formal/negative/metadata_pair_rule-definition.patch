@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn metadata_pair_rule(key: &str, value: &str, valid: bool) -> bool {
+-    valid == (key@.len() <= 64 && value@.len() <= 512)
++    valid == (key@.len() <= 65 && value@.len() <= 512)
+ }

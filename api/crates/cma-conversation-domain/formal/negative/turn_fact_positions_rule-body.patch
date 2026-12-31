@@ -1,0 +1,9 @@
+--- a/src/log_projection/turn_facts.rs
++++ b/src/log_projection/turn_facts.rs
+@@ -98,5 +98,5 @@
+         return false;
+     }
+-    if !matches!(facts.owner, Some(sequence) if sequence > 0 && sequence <= facts.through && sequence != facts.turn)
++    if matches!(facts.owner, Some(sequence) if sequence == 0 || sequence > facts.through || sequence == facts.turn)
+     {
+         return false;

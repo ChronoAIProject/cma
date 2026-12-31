@@ -1,0 +1,9 @@
+--- a/src/log_projection/turn_facts.rs
++++ b/src/log_projection/turn_facts.rs
+@@ -152,5 +152,5 @@
+     }
+     match last_message {
+-        Some((sequence, true, true)) => Some(sequence),
++        Some((sequence, _, true)) => Some(sequence),
+         _ => None,
+     }

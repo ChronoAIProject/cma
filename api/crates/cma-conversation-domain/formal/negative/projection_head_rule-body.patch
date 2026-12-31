@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -307,3 +307,2 @@
+     if view.through != view.source_head
+-        || view.steering.is_some()
+         || view.active != view.source_active

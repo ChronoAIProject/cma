@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    valid == (operation == row && active is Some && active->Some_0.1 is Some)
++    valid == (operation == row && active is Some)
+ }

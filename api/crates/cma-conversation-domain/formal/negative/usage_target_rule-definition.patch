@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -11,3 +11,3 @@
+         UsageTarget::Active => active_match,
+-        UsageTarget::Completed => completed_match && !active_match,
++        UsageTarget::Completed => completed_match,
+         UsageTarget::TurnMissing => wants_turn && !active_match && !completed_match,

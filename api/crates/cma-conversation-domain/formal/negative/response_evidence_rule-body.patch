@@ -1,0 +1,9 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -265,4 +265,4 @@
+             sequence,
+-            input,
+-            output,
++            input: output,
++            output: input,
+         },

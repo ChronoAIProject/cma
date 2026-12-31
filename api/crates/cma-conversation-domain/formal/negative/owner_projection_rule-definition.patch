@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans_spec.rs
++++ b/src/log_projection/event_plans_spec.rs
+@@ -7,3 +7,3 @@
+     match plan {
+-        OwnerProjection::QueueFull => active is None && queued >= limit,
++        OwnerProjection::QueueFull => active is None,
+         OwnerProjection::Queue { sequence: source } =>

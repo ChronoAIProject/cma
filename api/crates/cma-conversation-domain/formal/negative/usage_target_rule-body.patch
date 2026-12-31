@@ -1,0 +1,8 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -28,4 +28,4 @@
+     match named {
++        Some(_) if completed == named => Completed,
+         Some(_) if active == named => Active,
+-        Some(_) if completed == named => Completed,
+         Some(_) => TurnMissing,

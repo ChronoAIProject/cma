@@ -1,0 +1,5 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -170,1 +170,1 @@
+-            valid_pending_prewrite_position(record.operation, record.source, head, active) && dated
++            valid_pending_prewrite_position(record.operation, record.source, head, active) || dated

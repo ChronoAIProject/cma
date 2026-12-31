@@ -1,0 +1,9 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -58,3 +58,5 @@
+         };
+-    ordered
++    ordered || (active is Some && current == Some(previous)
++        && generation as int - previous as int == 1
++        && result == (NativeRetirement::Advance { generation }))
+ }

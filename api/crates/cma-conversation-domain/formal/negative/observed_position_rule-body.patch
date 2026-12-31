@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -16,3 +16,3 @@
+         && through.checked_add(1) == Some(sequence)
+-        && sequence <= MAX_SAFE_SOURCE_SEQUENCE
++        && sequence < MAX_SAFE_SOURCE_SEQUENCE
+ }

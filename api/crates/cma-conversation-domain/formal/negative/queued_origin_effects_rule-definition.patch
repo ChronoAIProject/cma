@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -40,3 +40,3 @@
+             &&& retirement == (QueuedOriginEffect::ConsumeReference { sequence: origin->Some_0, turn })
+-            &&& owner == (QueuedOriginEffect::RecordOwnerMessage { sequence: origin->Some_0, turn })
++            &&& (owner is RecordOwnerMessage)
+         },

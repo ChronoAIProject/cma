@@ -1,0 +1,6 @@
+--- a/src/log_projection/publication_spec.rs
++++ b/src/log_projection/publication_spec.rs
+@@ -17,2 +17,3 @@
+         && next.sequence as int - current.sequence as int == rows)
++        || (valid && current.owner@ != next.owner@)
+ }

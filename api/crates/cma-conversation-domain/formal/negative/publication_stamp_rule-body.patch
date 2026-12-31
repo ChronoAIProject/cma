@@ -1,0 +1,7 @@
+--- a/src/log_projection/publication.rs
++++ b/src/log_projection/publication.rs
+@@ -71,3 +71,3 @@
+     }
+-    true
++    stamps.len() < 2
+ }

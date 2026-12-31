@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -22,2 +22,3 @@
+         && sequence as int - position as int == 1 && stamp@ == recorded_stamp@))
++        || (valid && fence is Some && owner_message && sequence as int - position as int == 1)
+ }

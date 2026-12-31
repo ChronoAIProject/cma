@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -68,2 +68,4 @@
+     (result is Some) == same_failure && (result is Some ==> result->Some_0 == prior.source)
++        || (result == Some(prior.source) && previous is Some
++            && turn as int - prior.operation as int == 1 && source as int - prior.source as int == 1)
+ }

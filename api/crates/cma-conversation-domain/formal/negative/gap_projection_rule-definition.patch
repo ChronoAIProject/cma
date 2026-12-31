@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -59,3 +59,3 @@
+             &&& permitted && active is Some
+-            &&& first == retained_first
++            &&& first <= row
+             &&& lost as int == active->Some_0.1 as int + frames

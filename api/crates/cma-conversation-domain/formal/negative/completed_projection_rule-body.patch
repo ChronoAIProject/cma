@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -369,3 +369,3 @@
+         && matches!(latest, Some(latest) if turn <= latest)
+-        && !matches!(active, Some(active) if active <= turn)
++        && !matches!(active, Some(active) if active < turn)
+ }

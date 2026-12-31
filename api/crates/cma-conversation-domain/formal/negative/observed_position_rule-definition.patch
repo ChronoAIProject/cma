@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -8,2 +8,4 @@
+         && sequence < 9_007_199_254_740_992u64)
++        || (valid && row_agent@ == agent@ && sequence as int - through as int == 1
++            && sequence == 9_007_199_254_740_992u64)
+ }

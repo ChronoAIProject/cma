@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -120,3 +120,3 @@
+         ResponseEvidenceEffect::Usage { turn: selected, sequence: position, input, output } =>
+-            usage == Some((input, output)) && selected == turn && position == sequence,
++            usage is Some && selected == turn && position == sequence,
+         ResponseEvidenceEffect::RememberPrewrite(record) => prewrite

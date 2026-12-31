@@ -1,0 +1,5 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -14,1 +14,1 @@
+-    valid == (dated && observed_position_rule(agent, row_agent, through, sequence, true))
++    valid ==> observed_position_rule(agent, row_agent, through, sequence, true)

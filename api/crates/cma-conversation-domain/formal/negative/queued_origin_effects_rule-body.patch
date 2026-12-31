@@ -1,0 +1,8 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -69,4 +69,4 @@
+     Some([
++        QueuedOriginEffect::RecordOwnerMessage { sequence, turn },
+         QueuedOriginEffect::ConsumeReference { sequence, turn },
+-        QueuedOriginEffect::RecordOwnerMessage { sequence, turn },
+     ])

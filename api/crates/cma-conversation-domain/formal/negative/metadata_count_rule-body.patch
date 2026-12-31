@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -119,3 +119,3 @@
+ pub fn valid_metadata_count(entries: usize) -> bool {
+-    (1..=16).contains(&entries)
++    (1..16).contains(&entries)
+ }

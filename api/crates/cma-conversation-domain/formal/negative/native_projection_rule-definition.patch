@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -176,3 +176,3 @@
+         NativeProjection::Confirmed => matches_published || (!complete && logged is None),
+-        NativeProjection::Duplicate => first_open && duplicate,
++        NativeProjection::Duplicate => first_open,
+         NativeProjection::ValidateUnpublished => first_open && !duplicate,

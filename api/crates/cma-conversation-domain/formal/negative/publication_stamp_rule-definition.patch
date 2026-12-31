@@ -1,0 +1,7 @@
+--- a/src/log_projection/publication_spec.rs
++++ b/src/log_projection/publication_spec.rs
+@@ -21,3 +21,3 @@
+     valid == (forall |i: int| 1 <= i < stamps@.len()
+-        ==> (#[trigger] stamps@[i])@ == stamps@[0]@)
++        ==> (#[trigger] stamps@[i])@ == stamps@[0]@) || (valid && stamps@.len() == 2)
+ }

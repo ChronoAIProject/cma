@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans.rs
++++ b/src/log_projection/event_plans.rs
+@@ -66,3 +66,3 @@
+         sequence,
+-        first_assistant: first_assistant.unwrap_or(sequence),
++        first_assistant: sequence,
+         nonempty,

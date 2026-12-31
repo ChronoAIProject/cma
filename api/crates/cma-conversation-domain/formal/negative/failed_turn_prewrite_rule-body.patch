@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -136,3 +136,2 @@
+         && previous.source.checked_add(1) == Some(source)
+-        && previous.stamp == stamp
+     {

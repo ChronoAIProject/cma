@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -161,3 +161,3 @@
+     valid == (terminal is Some && latest is Some && turn <= latest->Some_0
+-        && (active is Some ==> turn < active->Some_0))
++        && (active is Some ==> turn <= active->Some_0))
+ }

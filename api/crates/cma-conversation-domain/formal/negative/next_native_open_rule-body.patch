@@ -1,0 +1,8 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -75,4 +75,3 @@
+ ) -> bool {
+-    active.is_none()
+-        && generation > 0
++    generation > 0
+         && match previous {

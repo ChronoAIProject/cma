@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans_spec.rs
++++ b/src/log_projection/event_plans_spec.rs
+@@ -65,3 +65,3 @@
+         || (first_message->Some_0.turn_sequence is Some
+-            && first_message->Some_0.turn_sequence->Some_0 < turn);
++            && first_message->Some_0.turn_sequence->Some_0 <= turn);
+     &&& (previous is Some ==> plan.title_turn == previous)

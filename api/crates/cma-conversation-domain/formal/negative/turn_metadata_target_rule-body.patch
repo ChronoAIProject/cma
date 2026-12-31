@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -49,3 +49,3 @@
+ pub fn valid_turn_metadata_target(active: Option<(u64, Option<u64>)>, named: u64) -> bool {
+-    active == Some((named, None))
++    matches!(active, Some((turn, _)) if turn == named)
+ }

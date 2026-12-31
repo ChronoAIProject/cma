@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -74,2 +74,3 @@
+     valid == (source == head && active is Some && active->Some_0 as int - operation as int == 1)
++        || (valid && source == head && active is None)
+ }

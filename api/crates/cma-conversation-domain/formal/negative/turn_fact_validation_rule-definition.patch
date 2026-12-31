@@ -1,0 +1,5 @@
+--- a/src/log_projection/turn_facts_spec.rs
++++ b/src/log_projection/turn_facts_spec.rs
+@@ -99,1 +99,1 @@
+-        TurnFactValidation::ResponseOutOfInterval => !response_valid,
++        TurnFactValidation::ResponseOutOfInterval => true,

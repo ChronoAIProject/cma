@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -29,3 +29,3 @@
+         None => opened == 0 && retired == 0,
+-        Some(generation) => opened > 0 && opened != retired
++        Some(generation) => opened > 0 && (opened != retired || opened == 9)
+             && generation <= 9_007_199_254_740_991u64

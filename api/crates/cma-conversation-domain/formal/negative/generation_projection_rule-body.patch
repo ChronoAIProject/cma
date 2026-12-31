@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -61,3 +61,2 @@
+     opened != 0
+-        && opened != retired
+         && maximum <= MAX_SAFE_SOURCE_SEQUENCE

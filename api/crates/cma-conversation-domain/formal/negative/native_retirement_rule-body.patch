@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -108,3 +108,3 @@
+         {
+-            NativeRetirement::Advance { generation }
++            NativeRetirement::Advance { generation: previous }
+         }

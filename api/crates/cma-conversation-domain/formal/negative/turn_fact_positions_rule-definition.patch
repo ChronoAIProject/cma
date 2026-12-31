@@ -1,0 +1,7 @@
+--- a/src/log_projection/turn_facts_spec.rs
++++ b/src/log_projection/turn_facts_spec.rs
+@@ -63,3 +63,4 @@
+         && (facts.source_completed ==> facts.terminal is Some)
+         && (facts.outcome is Completed ==> facts.source_completed && facts.lost_frames == 0))
++        || (facts.owner is None && valid)
+ }

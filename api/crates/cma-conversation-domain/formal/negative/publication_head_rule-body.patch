@@ -1,0 +1,8 @@
+--- a/src/log_projection/publication.rs
++++ b/src/log_projection/publication.rs
+@@ -34,5 +34,4 @@
+     rows <= MAX_PUBLICATION_ROWS as u64
+         && current.agent == next.agent
+-        && current.owner == next.owner
+         && current.sandbox == next.sandbox
+         && current.workspace == next.workspace

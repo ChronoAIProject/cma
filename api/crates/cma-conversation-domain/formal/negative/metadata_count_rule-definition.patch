@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups_spec.rs
++++ b/src/log_projection/event_followups_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn metadata_count_rule(entries: usize, valid: bool) -> bool {
+-    valid == (0 < entries < 17)
++    valid == (0 < entries <= 17)
+ }

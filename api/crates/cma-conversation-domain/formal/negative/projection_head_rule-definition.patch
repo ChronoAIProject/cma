@@ -1,0 +1,6 @@
+--- a/src/log_projection/source_checks_spec.rs
++++ b/src/log_projection/source_checks_spec.rs
+@@ -145,2 +145,3 @@
+     valid == (exact_source && ordered_turn && task_status_covers)
++        || (valid && view.steering is Some && ordered_turn && task_status_covers)
+ }

@@ -98,3 +98,5 @@ include!("queued_dispatch_client.rs");
 include!("message_checkpoint_client.rs");
 
 include!("agent_usage_client.rs");
+
+include!("log_projection_client.rs");

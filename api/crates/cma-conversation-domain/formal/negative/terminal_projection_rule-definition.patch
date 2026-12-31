@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_plans_spec.rs
++++ b/src/log_projection/event_plans_spec.rs
+@@ -43,3 +43,3 @@
+         None => !qualifying,
+-        Some(plan) => qualifying && plan.end == sequence && plan.stamp@ == stamp@ && plan.source_completed == (kind is Completed)
++        Some(plan) => qualifying && plan.end == sequence && plan.source_completed == (kind is Completed)
+             && match plan.outcome {

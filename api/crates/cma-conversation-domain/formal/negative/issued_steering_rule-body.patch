@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -41,3 +41,3 @@
+ pub fn valid_issued_steering(operation: u64, row: u64, active: Option<(u64, Option<u64>)>) -> bool {
+-    operation == row && matches!(active, Some((_, Some(_))))
++    operation == row && matches!(active, Some((_, _)))
+ }

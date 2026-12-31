@@ -1,0 +1,7 @@
+--- a/src/log_projection/source_checks.rs
++++ b/src/log_projection/source_checks.rs
+@@ -154,3 +154,3 @@
+ ) -> bool {
+-    source == head && active.is_some() && operation.checked_add(1) == active
++    source == head && operation.checked_add(1) == active
+ }

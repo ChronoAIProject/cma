@@ -1,0 +1,9 @@
+--- a/src/log_projection/turn_facts.rs
++++ b/src/log_projection/turn_facts.rs
+@@ -36,5 +36,5 @@
+         }
+         if let Some(terminal) = evidence.terminal {
+-            if seq >= terminal {
++            if seq > terminal {
+                 return false;
+             }

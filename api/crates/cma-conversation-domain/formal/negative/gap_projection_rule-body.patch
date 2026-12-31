@@ -1,0 +1,7 @@
+--- a/src/log_projection/event_followups.rs
++++ b/src/log_projection/event_followups.rs
+@@ -99,3 +99,3 @@
+     };
+-    let first = first.unwrap_or(row);
++    let first = row;
+     match prior.checked_add(frames) {
