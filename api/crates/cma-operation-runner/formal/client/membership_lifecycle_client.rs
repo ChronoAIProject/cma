@@ -1,9 +1,29 @@
 use cma_operation_runner::agent_ownership::membership_lifecycle::{
-    lifecycle_collection, lifecycle_resource_identity, lifecycle_resource_live,
-    predecessor_expiry_ms, LifecycleCollections,
+    lifecycle_collection, lifecycle_renewal_admission, lifecycle_renewal_lease,
+    lifecycle_resource_identity, lifecycle_resource_live, predecessor_expiry_ms,
+    LifecycleCollections, LifecycleRenewalLease,
 };
 
 verus! {
+
+pub fn check_lifecycle_renewal_admission(valid: bool, inserted: Option<bool>, live: Option<bool>) {
+    let duplicate = lifecycle_renewal_admission(true, Some(false), Some(false));
+    let expired = lifecycle_renewal_admission(true, Some(true), Some(false));
+    let unique = lifecycle_renewal_admission(true, Some(true), Some(true));
+    assert(duplicate is Reject && expired is SkipExpired && unique is Renew); // checks lifecycle_renewal_admission_result with check_lifecycle_renewal_admission in membership_lifecycle::lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback
+    let actual = lifecycle_renewal_admission(valid, inserted, live);
+    assert(actual is IndexClaim <==> valid && inserted is None);
+}
+
+pub fn check_lifecycle_renewal_lease<Lease>(original: &Lease, renewed: Option<Lease>) {
+    let original_lease = 7u8;
+    let retained = lifecycle_renewal_lease(&original_lease, None);
+    let replaced = lifecycle_renewal_lease(&original_lease, Some(8));
+    assert((retained matches LifecycleRenewalLease::Original(lease) && *lease == 7u8) && (replaced matches LifecycleRenewalLease::Renewed(8u8))); // checks lifecycle_renewal_lease_result with check_lifecycle_renewal_lease in membership_lifecycle::lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback
+    let ghost observed = renewed;
+    let actual = lifecycle_renewal_lease(original, renewed);
+    assert(actual matches LifecycleRenewalLease::Renewed(lease) ==> observed == Some(lease));
+}
 
 pub fn check_lifecycle_collection() {
     let names = LifecycleCollections {

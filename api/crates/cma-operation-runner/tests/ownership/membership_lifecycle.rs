@@ -1,6 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     membership_lifecycle::{
-        lifecycle_collection, lifecycle_renewal_sets, prior_incarnation_write, LifecycleCollections,
+        lifecycle_collection, lifecycle_renewal_admission, lifecycle_renewal_lease,
+        lifecycle_renewal_sets, prior_incarnation_write, LifecycleCollections,
+        LifecycleRenewalAdmission, LifecycleRenewalLease,
     },
     LifecycleLeaseClaim, LifecycleResource, OwnershipError,
 };
@@ -27,6 +29,22 @@ fn lifecycle_collections_are_selected_by_resource() {
 
 #[test]
 fn lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback() {
+    use LifecycleRenewalAdmission::*;
+    for (valid, inserted, live, expected) in [
+        (false, None, None, Reject),
+        (true, None, None, IndexClaim),
+        (true, Some(false), Some(false), Reject),
+        (true, Some(true), None, CheckLive),
+        (true, Some(true), Some(false), SkipExpired),
+        (true, Some(true), Some(true), Renew),
+    ] {
+        assert_eq!(lifecycle_renewal_admission(valid, inserted, live), expected);
+    }
+    let original = 7u8;
+    let fallback = lifecycle_renewal_lease(&original, None);
+    assert!(matches!(fallback, LifecycleRenewalLease::Original(lease) if std::ptr::eq(lease, &original)));
+    assert_eq!(lifecycle_renewal_lease(&original, Some(8)), LifecycleRenewalLease::Renewed(8));
+
     let mut lease = ActiveOpLease::successor(
         None,
         "operation".into(),
@@ -76,6 +94,15 @@ fn lifecycle_assembly_refuses_ambiguous_claims_and_keeps_rollback() {
     assert_eq!(renewed.lease.op_fence, 1);
     assert_eq!(renewed.lease.op_id, "operation");
     assert_eq!(renewed.lease.phase, OpExecPhase::FencingRollback);
+
+    let mut cannot_extend = rollback[0].clone();
+    cannot_extend.lease.lease_until_ms = 10_000;
+    let claims = [cannot_extend];
+    assert!(claims[0].lease.renew(3_000).is_none());
+    let groups = lifecycle_renewal_sets("member", &claims, 3_000).unwrap();
+    let (admitted, proposed) = &groups[&LifecycleResource::Agent][0];
+    assert!(std::ptr::eq(*admitted, &claims[0]));
+    assert_eq!(proposed, &claims[0]);
 }
 
 #[test]

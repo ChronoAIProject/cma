@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -83,3 +83,3 @@
+         None => IndexClaim,
+-        Some(false) => Reject,
++        Some(false) => SkipExpired,
+         Some(true) => match live {
