@@ -1,0 +1,6 @@
+--- a/src/media_continuations/continuation_policy_spec.rs
++++ b/src/media_continuations/continuation_policy_spec.rs
+@@ -62,2 +62,2 @@
+-        ContinuationProofCheck::Ordinary => proof is None,
++        ContinuationProofCheck::Ordinary => true,
+         ContinuationProofCheck::Validate(retained) => proof == Some(retained),

@@ -2752,3 +2752,17 @@ fn media_supplement_keeps_the_admission_failure_class() {
         assert_eq!(media_supplement_admission_failure(failure), expected);
     }
 }
+
+#[test]
+fn command_continuation_requires_the_original_proof_when_present() {
+    use cma_conversation_service::media_continuations::continuation_policy::{
+        continuation_proof_check, ContinuationProofCheck,
+    };
+
+    assert_eq!(continuation_proof_check::<String>(None), ContinuationProofCheck::Ordinary);
+    let proof = "original receipt".to_owned();
+    let ContinuationProofCheck::Validate(retained) = continuation_proof_check(Some(&proof)) else {
+        panic!("a retained proof must be validated");
+    };
+    assert!(std::ptr::eq(retained, &proof));
+}

@@ -83,6 +83,12 @@ pub fn continuation_preserves_order_and_refuses_non_text() {
     assert(first && second && !refused && text@ =~= "firstsecondthird"@); // checks append_continuation_rule with continuation_preserves_order_and_refuses_non_text in continuation_checks_bind_the_completed_upload
 }
 
+pub fn ordinary_command_or_original_proof(proof: &u64) {
+    let ordinary = continuation_proof_check(None::<&u64>);
+    let check = continuation_proof_check(Some(proof));
+    assert(ordinary is Ordinary && check == ContinuationProofCheck::Validate(proof)); // checks retained_continuation_proof_rule with ordinary_command_or_original_proof in command_continuation_requires_the_original_proof_when_present
+}
+
 pub fn source_guard_retries_only_transient_states() {
     let unavailable = retry_source_guard(SourceGuardFailure::Unavailable);
     let waiting = retry_source_guard(SourceGuardFailure::NotReady);

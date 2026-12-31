@@ -3,8 +3,9 @@ use super::attestation_policy::{
     ExpectedActivity, RetainedActivity,
 };
 use super::continuation_policy::{
-    append_continuation_text, artifact_slot_matches, rendered_digest_matches, retry_source_guard,
-    ContinuationReadiness, ContinuationSource, SourceGuardFailure, SourceWindow,
+    append_continuation_text, artifact_slot_matches, continuation_proof_check,
+    rendered_digest_matches, retry_source_guard, ContinuationProofCheck, ContinuationReadiness,
+    ContinuationSource, SourceGuardFailure, SourceWindow,
 };
 use super::protocol::{sha256, MediaArtifactClaim};
 use super::require_media_evidence;
@@ -217,9 +218,11 @@ impl CommandSourceGuard for MediaContinuations {
     }
 }
 impl MediaContinuations {
+    // formal: core — Require the original continuation proof before decoding or reading its source. | media_continuations::continuation_policy::continuation_proof_check
     async fn check_continuation(&self, envelope: &AgentCommandEnvelope) -> Result<(), Error> {
-        let Some(proof) = &envelope.continuation else {
-            return Ok(());
+        let proof = match continuation_proof_check(envelope.continuation.as_ref()) {
+            ContinuationProofCheck::Ordinary => return Ok(()),
+            ContinuationProofCheck::Validate(proof) => proof,
         };
         proof.validate().map_err(|_| Error::Forbidden)?;
         let artifact: MediaArtifactClaim =
