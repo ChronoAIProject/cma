@@ -1264,6 +1264,8 @@ mod retained_transition_permit;
 mod checkpoint_receipt;
 #[path = "boundary/command_successor.rs"]
 mod command_successor;
+#[path = "boundary/image_update_batch.rs"]
+mod image_update_batch;
 #[path = "boundary/image_update_permit.rs"]
 mod image_update_permit;
 #[path = "boundary/image_update_permits.rs"]

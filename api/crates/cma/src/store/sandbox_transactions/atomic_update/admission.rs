@@ -1,7 +1,7 @@
 use super::{
-    conflict, corrupt, dispatch, guarded, read_sandbox, rfc3339_from_millis,
-    sandbox_replacement_fields, signed, ActiveImageUpdate, ApplyError, ImageUpdateIntent,
-    ImageUpdateTarget, MongoSandboxStore, PausedImageUpdate,
+    conflict, corrupt, guarded, read_sandbox, rfc3339_from_millis, sandbox_replacement_fields,
+    signed, ActiveImageUpdate, ApplyError, ImageUpdateIntent, ImageUpdateTarget, MongoSandboxStore,
+    PausedImageUpdate,
 };
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
@@ -16,6 +16,7 @@ use cma_core_store::sandbox_transactions::image_update_followup::{
     FollowupAdmission, ImageUpdateFollowupStore, StagedFollowup,
 };
 use cma_core_store::sandbox_transactions::image_update_permits::reset_permits;
+use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -515,8 +516,8 @@ impl MongoSandboxStore {
             "op_retry_at_ms": "",
             "op_rollback_cause": "",
             "op_image_update_rollback": "",
-            dispatch::TARGET_DISPATCH: "",
-            dispatch::ANCHOR_DISPATCH: "",
+            TARGET_DISPATCH: "",
+            ANCHOR_DISPATCH: "",
             "pending_followup_update": "",
         });
         self.core()

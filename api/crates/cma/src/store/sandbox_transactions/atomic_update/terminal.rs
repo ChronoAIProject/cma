@@ -1,4 +1,3 @@
-use super::dispatch::{read_batch_dispatch, ANCHOR_DISPATCH, TARGET_DISPATCH};
 use super::{
     conflict, corrupt, read_target, ApplyError, ImageUpdateBatchDispatch, ImageUpdateRows,
 };
@@ -6,8 +5,10 @@ use crate::sandbox::worker::fenced_timeout::{OperationContext, QuiescenceProof, 
 use crate::store::sandbox_transactions::SandboxTerminalWrite;
 use crate::store::sandboxes::sandbox_replacement_fields;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_batch::read_batch_dispatch;
 use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
 use cma_core_store::sandbox_transactions::operation_phase_rules::{update_parking, UpdateParking};
+use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, TypedFailure};
 use mongodb::bson::{doc, Bson, Document};

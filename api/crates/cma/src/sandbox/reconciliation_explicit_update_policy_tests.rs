@@ -1,5 +1,6 @@
 use super::super::recovery_tests::home;
 use super::*;
+use crate::store::ImageUpdateRows;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
@@ -589,7 +590,8 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_followup_recovery()
     assert_ne!(update.lease.op_id, revive.lease.op_id);
     assert_eq!(update.lease.op_fence, revive.lease.op_fence + 1);
     let (rotating, pinned) = store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &update)
         .await
         .unwrap()
         .unwrap();

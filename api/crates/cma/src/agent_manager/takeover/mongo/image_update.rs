@@ -8,11 +8,20 @@ impl MongoOperationGrant {
         ctx: &OperationContext,
         until: Instant,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
+        let Some((parent, admitted)) = self
+            .store
+            .core()
+            .read_image_update_target(&ImageUpdateRows, ctx)
+            .await?
+        else {
             return Ok(None);
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
+        let dispatch = self
+            .store
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, ctx)
+            .await?;
         let (target, until) = if let Some(dispatch) = dispatch {
             let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
             if !self

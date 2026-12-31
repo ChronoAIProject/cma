@@ -1,5 +1,6 @@
 use super::*;
 use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_dispatch_fixture_scope;
+use crate::store::ImageUpdateRows;
 
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch;
@@ -767,7 +768,8 @@ pub(super) async fn verify_c1b_paused_update_replay() {
     );
     assert_eq!(rotating.lifecycle.home, paused.lifecycle.home);
     let (_, pinned) = restarted_store
-        .read_image_update_target(&update)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &update)
         .await
         .unwrap()
         .unwrap();

@@ -1,6 +1,7 @@
 //! Op 8 boot refusal vs. transient transport loss during runtime assignment.
 
 use super::*;
+use crate::store::ImageUpdateRows;
 use layer2_core::sandbox::SandboxEventKind;
 
 pub(in super::super) async fn run_assignment_refusal_and_transient_retry() {
@@ -15,7 +16,8 @@ async fn run_confirmed_assignment_refusal() {
         .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
         .await;
     let (rotating, target) = store
-        .read_image_update_target(&first)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &first)
         .await
         .unwrap()
         .unwrap();
@@ -128,7 +130,8 @@ async fn run_transient_assignment_retry() {
         .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
         .await;
     let (rotating, target) = store
-        .read_image_update_target(&first)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &first)
         .await
         .unwrap()
         .unwrap();

@@ -26,7 +26,7 @@ use mongodb::bson::{self, doc, Bson, Document};
 use std::cell::RefCell;
 use std::sync::LazyLock;
 
-const ORIGINAL: &str = "runtime@sha256:a";
+pub(super) const ORIGINAL: &str = "runtime@sha256:a";
 const TARGET: &str = "runtime@sha256:b";
 const EFFECTS: [ImageUpdateEffect; 6] = [
     ImageUpdateEffect::SuspendOriginal,
@@ -37,7 +37,7 @@ const EFFECTS: [ImageUpdateEffect; 6] = [
     ImageUpdateEffect::SuspendAnchor,
 ];
 
-struct Records;
+pub(super) struct Records;
 
 impl ImageUpdateRecords for Records {
     fn decode_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {
@@ -59,7 +59,7 @@ fn original() -> RuntimeBinding {
     }
 }
 
-fn target(ctx: &OperationContext) -> ImageUpdateTarget {
+pub(super) fn target(ctx: &OperationContext) -> ImageUpdateTarget {
     ImageUpdateTarget {
         request_id: "request".into(),
         operation_id: ctx.lease.op_id.clone(),
@@ -70,7 +70,7 @@ fn target(ctx: &OperationContext) -> ImageUpdateTarget {
     }
 }
 
-fn row(ctx: &OperationContext) -> Document {
+pub(super) fn row(ctx: &OperationContext) -> Document {
     doc! {
         "op_image_update_target": bson::serialize_to_bson(&target(ctx)).unwrap(),
         "rollback_image": ORIGINAL,
@@ -78,7 +78,7 @@ fn row(ctx: &OperationContext) -> Document {
 }
 
 /// The rotating Sandbox of this update, with its native Home.
-fn sandbox(ctx: &OperationContext) -> Sandbox {
+pub(super) fn sandbox(ctx: &OperationContext) -> Sandbox {
     // Each reserved Home is a new one, so every row of a test shares this source.
     static SOURCE: LazyLock<Sandbox> = LazyLock::new(retained_source);
     let mut sandbox = SOURCE.clone();
@@ -121,7 +121,11 @@ fn recovery(ctx: &OperationContext, sandbox: &Sandbox) -> SandboxUnpublishedReco
     }
 }
 
-fn permit(ctx: &OperationContext, effect: ImageUpdateEffect, generation: u64) -> ImageUpdatePermit {
+pub(super) fn permit(
+    ctx: &OperationContext,
+    effect: ImageUpdateEffect,
+    generation: u64,
+) -> ImageUpdatePermit {
     ImageUpdatePermit {
         transition: RuntimeTransitionPermit {
             runtime: RuntimeHandle::new("runtime"),
@@ -139,7 +143,7 @@ fn permit(ctx: &OperationContext, effect: ImageUpdateEffect, generation: u64) ->
 }
 
 /// The same permit with the version that a resume replaces.
-fn resume(
+pub(super) fn resume(
     ctx: &OperationContext,
     sandbox: &Sandbox,
     effect: ImageUpdateEffect,
@@ -171,7 +175,7 @@ fn finality(ctx: &OperationContext, suspended_generation: u64) -> ImageUpdateTar
     }
 }
 
-fn leg(ctx: &OperationContext) -> ImageUpdateRollback {
+pub(super) fn leg(ctx: &OperationContext) -> ImageUpdateRollback {
     ImageUpdateRollback {
         target_finality: finality(ctx, 6),
         generation: 8,
@@ -179,11 +183,11 @@ fn leg(ctx: &OperationContext) -> ImageUpdateRollback {
     }
 }
 
-fn conflicts<T>(result: Result<T, ApplyError>) -> bool {
+pub(super) fn conflicts<T>(result: Result<T, ApplyError>) -> bool {
     matches!(result, Err(ApplyError::Domain(SandboxStoreError::Conflict)))
 }
 
-fn corrupt<T>(result: Result<T, ApplyError>) -> Option<String> {
+pub(super) fn corrupt<T>(result: Result<T, ApplyError>) -> Option<String> {
     match result {
         Err(ApplyError::Domain(SandboxStoreError::Corrupt(text))) => Some(text),
         _ => None,
@@ -516,7 +520,7 @@ fn an_unconfirmed_permit_is_not_used() {
     }
 }
 
-fn unavailable<T>(result: Result<T, SandboxStoreError>) -> bool {
+pub(super) fn unavailable<T>(result: Result<T, SandboxStoreError>) -> bool {
     matches!(result, Err(SandboxStoreError::Unavailable(_)))
 }
 

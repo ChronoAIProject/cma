@@ -69,7 +69,10 @@ impl MongoSandboxStore {
         {
             return Ok(false);
         }
-        let Some((sandbox, target, _)) = self.read_image_update_unlaunched_source(ctx).await?
+        let Some((sandbox, target, _)) = self
+            .core()
+            .read_image_update_unlaunched_source(&ImageUpdateRows, ctx)
+            .await?
         else {
             return Ok(false);
         };

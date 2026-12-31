@@ -155,7 +155,8 @@ impl NativeImageUpdate {
         }
         let (sandbox, target) = self
             .store
-            .read_image_update_target(ctx)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
@@ -381,7 +382,8 @@ impl NativeImageUpdate {
         };
         let current = self
             .store
-            .read_image_update_unlaunched_source(ctx)
+            .core()
+            .read_image_update_unlaunched_source(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?;
         if current.as_ref().is_none_or(|(current, _, _)| {

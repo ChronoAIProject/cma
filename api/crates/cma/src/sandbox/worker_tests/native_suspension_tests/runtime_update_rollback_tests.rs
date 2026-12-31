@@ -21,7 +21,8 @@ async fn run_rollback_anchor(record_anchor_permit: bool, prove_replacement_autho
         .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
         .await;
     let (rotating, target) = store
-        .read_image_update_target(&first)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &first)
         .await
         .unwrap()
         .unwrap();
@@ -322,7 +323,8 @@ async fn owner_epoch_confirmed_target_anchor_and_takeover() {
             .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
             .await;
         let (rotating, target) = store
-            .read_image_update_target(&first)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &first)
             .await
             .unwrap()
             .unwrap();
@@ -396,7 +398,8 @@ async fn owner_epoch_confirmed_target_anchor_and_takeover() {
             replacement(&target_owner, target_owner.epoch, target.generation + 1).runtime;
         anchor_runtime.boot_id = "c".repeat(32);
         let (rollback_parent, _) = store
-            .read_image_update_target(&rollback)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &rollback)
             .await
             .unwrap()
             .unwrap();
@@ -500,7 +503,8 @@ pub(in super::super) async fn run_target_suspend_permit_refresh() {
         .seed_worker_image_update_fixture(TARGET, false, "fixture-member")
         .await;
     let (rotating, target) = store
-        .read_image_update_target(&first)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &first)
         .await
         .unwrap()
         .unwrap();

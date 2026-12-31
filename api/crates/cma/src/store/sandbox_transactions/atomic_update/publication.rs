@@ -1,4 +1,3 @@
-use super::dispatch::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use super::pause_handoff::{
     attachment_fields, published_update, recovery_pause_lookup, recovery_pause_successor,
     ImageUpdateReopenCompanions,
@@ -21,6 +20,7 @@ use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use cma_core_store::guarded::{check_fence, FenceCheck};
 use cma_core_store::sandbox_transactions::image_update_permits::read_rollback;
+use cma_core_store::sandbox_transactions::recovery_pause::{ANCHOR_DISPATCH, TARGET_DISPATCH};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleAgentMutation, SandboxStoreError};

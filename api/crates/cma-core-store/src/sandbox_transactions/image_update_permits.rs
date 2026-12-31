@@ -219,7 +219,7 @@ impl CoreStore {
         Ok(session)
     }
 
-    // formal: blocked — Commit only an applied permit and end every other attempt. | MongoDB driver | Decided by sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::image_update_permit_rules::permit_usable. | image_update_permits::an_unanswered_permit_is_unavailable
+    // formal: blocked — Store one permit in its own transaction. | MongoDB driver | No choice here. finish_image_update_write decides the commit. | image_update_permits::an_unanswered_permit_is_unavailable
     async fn write_image_update_permit<R: ImageUpdateRecords>(
         &self,
         records: &R,
@@ -230,22 +230,7 @@ impl CoreStore {
         let written = self
             .image_update_permit_in(records, &mut session, ctx, request)
             .await;
-        if phase_next(observe_write(&written)) != PhaseNext::Commit {
-            session.abort_guarded().await.map_err(unavailable)?;
-            return written.map_err(store_error);
-        }
-        let committed = commit_transaction(&mut session).await;
-        // A subsequent read can confirm the persisted permit. The uncertain
-        // writer has no authority to dispatch it.
-        if permit_usable(observe_commit(&committed)) {
-            return written.map_err(store_error);
-        }
-        Err(match committed {
-            CommitOutcome::Retry(error)
-            | CommitOutcome::Unknown(error)
-            | CommitOutcome::Failed(error) => unavailable(error),
-            CommitOutcome::Committed => unavailable("the permit was not confirmed"),
-        })
+        finish_image_update_write(&mut session, written).await
     }
 
     // formal: blocked — Judge the exact held row inside the open transaction, then store at most one permit. | MongoDB driver and BSON | Decided by sandbox_transactions::image_update_permit::PermitRoute::row_access_allowed, sandbox_transactions::operation_phase_rules::fence_refusal, sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline, sandbox_transactions::image_update_permit_rules::permit_step, sandbox_transactions::image_update_permit_rules::refresh_later_fields and sandbox_transactions::image_update_permit_rules::refresh_step. | image_update_permits::another_operation_or_phase_reads_no_row
@@ -358,6 +343,30 @@ impl CoreStore {
             Some(permit.clone()),
         ))
     }
+}
+
+/// Commit an applied write and end every other attempt.
+// formal: blocked — Commit only an applied write and return it only after a confirmed commit. | MongoDB driver | Decided by sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::image_update_permit_rules::permit_usable. | image_update_permits::an_unanswered_permit_is_unavailable
+pub(super) async fn finish_image_update_write<T>(
+    session: &mut ClientSession,
+    written: Result<Confirmed<T>, ApplyError>,
+) -> Result<Confirmed<T>, SandboxStoreError> {
+    if phase_next(observe_write(&written)) != PhaseNext::Commit {
+        session.abort_guarded().await.map_err(unavailable)?;
+        return written.map_err(store_error);
+    }
+    let committed = commit_transaction(session).await;
+    // A subsequent read can confirm the persisted write. The uncertain
+    // writer has no authority to dispatch it.
+    if permit_usable(observe_commit(&committed)) {
+        return written.map_err(store_error);
+    }
+    Err(match committed {
+        CommitOutcome::Retry(error)
+        | CommitOutcome::Unknown(error)
+        | CommitOutcome::Failed(error) => unavailable(error),
+        CommitOutcome::Committed => unavailable("the write was not confirmed"),
+    })
 }
 
 // formal: blocked — Add the server time limit to the held row. | BSON | Decided by sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline. | image_update_permits::a_write_names_the_open_deadline
@@ -536,7 +545,7 @@ fn recorded_launch(row: &Document) -> Result<Option<RuntimeTransitionPermit>, Ap
 }
 
 // formal: blocked — Decode one optional field. | BSON decoder | No choice here. A missing field is no record. | image_update_permits::a_malformed_record_is_corrupt
-fn decoded<T: serde::de::DeserializeOwned>(
+pub(super) fn decoded<T: serde::de::DeserializeOwned>(
     row: &Document,
     field: &str,
 ) -> Result<Option<T>, ApplyError> {

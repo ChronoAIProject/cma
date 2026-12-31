@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 
 mod admission;
 pub(in crate::store) use cma_core_store::sandbox_transactions::image_update_admission::receiver_epoch;
-mod dispatch;
-pub(crate) use dispatch::ImageUpdateBatchDispatch;
+pub(crate) use cma_core_store::sandbox_transactions::image_update_batch::ImageUpdateBatchDispatch;
 #[cfg(test)]
 mod late_target_tests;
 #[cfg(test)]

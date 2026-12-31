@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::sandbox_transactions::atomic_update::ImageUpdateReopenChanges;
+use crate::store::ImageUpdateRows;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     SandboxImageRotationRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
@@ -24,7 +25,12 @@ async fn settled_rollback_commits_once_releases_for_pause_revive_update_and_reco
 
     let (sandbox, ctx) = store.seed_active_image_update_fixture(&target_b).await;
     let original = sandbox.runtime.as_ref().unwrap().clone();
-    let (mut current, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let (mut current, target) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
     let home_identity = current
         .lifecycle
         .home
@@ -149,7 +155,8 @@ async fn settled_rollback_commits_once_releases_for_pause_revive_update_and_reco
     };
     assert_eq!(
         store
-            .confirm_image_update_batch_dispatch(&rollback, &anchor_dispatch)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, &rollback, &anchor_dispatch)
             .await
             .unwrap(),
         Confirmed::Applied(())
