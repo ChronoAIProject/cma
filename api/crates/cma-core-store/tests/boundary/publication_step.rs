@@ -5,7 +5,6 @@ use layer2_core::sandbox::{
     store::{AgentWorkMutation, VersionedWorktree},
     Agent, AgentLogKind, AgentOrigin, AgentStatus, SandboxEventKind, Worktree, WorktreeStatus,
 };
-use mongodb::bson::{doc, Document};
 
 pub(super) const APPENDED: &str = "2026-09-05T00:02:00Z";
 const STATUSES: [AgentStatus; 11] = [
@@ -221,33 +220,20 @@ fn an_effect_free_publication_needs_a_live_lease() {
         let expected = if untouched { starts } else { stops && same };
         assert_eq!(needs_live_lease(starts, stops, untouched, same), expected);
     }
-    let live = doc! {"$gt": [
-        {"$dateFromString": {
-            "dateString": "$work_lease_expires_at", "onError": null, "onNull": null,
-        }},
-        "$$NOW",
-    ]};
-    let filter = |agent: &Agent, mutation: &AgentWorkMutation| -> Document {
-        let mut filter = doc! {"_id": "agent"};
-        fence_publication_only_work_lease(&mut filter, agent, mutation);
-        filter
-    };
-    let fenced = doc! {"_id": "agent", "$expr": live};
-    let open = doc! {"_id": "agent"};
     let start = untouched(AgentStatus::Starting, MajorOpKind::StartAgent);
     let mutation = publication(&start, AgentStatus::Starting);
-    assert_eq!(filter(&start, &mutation), fenced);
+    assert!(publishes_without_effect(&start, &mutation));
     let started = numbered(AgentStatus::Starting, MajorOpKind::StartAgent);
     let mutation = publication(&started, AgentStatus::Ready);
-    assert_eq!(filter(&started, &mutation), open);
+    assert!(!publishes_without_effect(&started, &mutation));
     let stop = numbered(AgentStatus::Stopping, MajorOpKind::StopAgent);
     let mut mutation = publication(&stop, AgentStatus::Stopped);
-    assert_eq!(filter(&stop, &mutation), fenced);
+    assert!(publishes_without_effect(&stop, &mutation));
     // A Stop with the receipt of its effect does not depend on the end of the lease.
     let receipt = serde_json::json!([{
         "step": "close_process", "operation_id": "operation",
         "request_sha256": "a".repeat(64), "completed_at": APPENDED,
     }]);
     mutation.agent.work.receipts = serde_json::from_value(receipt).unwrap();
-    assert_eq!(filter(&stop, &mutation), open);
+    assert!(!publishes_without_effect(&stop, &mutation));
 }

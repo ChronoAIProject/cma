@@ -1,6 +1,5 @@
 //! Name the numbered step that one worker publication ends.
 use layer2_core::sandbox::{lifecycle::MajorOpKind, store::AgentWorkMutation, Agent, Worktree};
-use mongodb::bson::{doc, Document};
 
 pub mod rules;
 use rules::{
@@ -65,27 +64,11 @@ pub fn repeats_workspace_wait(current: &Agent, mutation: &AgentWorkMutation) -> 
     })
 }
 
-// formal: core — Require a live work lease for a publication without a runtime effect. | BSON document and the server clock | Compare the stored end of the lease with the time of the server. | agent_worker_transaction::publication_step::rules::needs_live_lease
-pub fn fence_publication_only_work_lease(
-    filter: &mut Document,
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-) {
+// formal: core — Name a publication without a runtime effect, which needs a live work lease. | Layer 2 Agent and mutation | Compare the receipts of both Agents. | agent_worker_transaction::publication_step::rules::needs_live_lease
+pub fn publishes_without_effect(current: &Agent, mutation: &AgentWorkMutation) -> bool {
     let starts = numbered_publication(current, mutation, MajorOpKind::StartAgent);
     let stops = publishes_stop(current, mutation);
     let untouched = current.has_no_runtime_effects();
     let same_receipts = current.work.receipts == mutation.agent.work.receipts;
-    if needs_live_lease(starts, stops, untouched, same_receipts) {
-        filter.insert(
-            "$expr",
-            doc! {
-                "$gt": [
-                    {"$dateFromString": {
-                        "dateString": "$work_lease_expires_at", "onError": null, "onNull": null,
-                    }},
-                    "$$NOW",
-                ],
-            },
-        );
-    }
+    needs_live_lease(starts, stops, untouched, same_receipts)
 }

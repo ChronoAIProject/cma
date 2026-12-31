@@ -1575,6 +1575,8 @@ mod publication_log;
 mod publication_parents;
 #[path = "boundary/publication_step.rs"]
 mod publication_step;
+#[path = "boundary/publication_write.rs"]
+mod publication_write;
 #[path = "boundary/publication_receipt.rs"]
 mod publication_receipt;
 #[path = "boundary/recovery_discovery.rs"]
@@ -1637,6 +1639,8 @@ mod startup_readback;
 mod startup_ready;
 #[path = "boundary/startup_source.rs"]
 mod startup_source;
+#[path = "boundary/startup_write.rs"]
+mod startup_write;
 #[path = "boundary/skill_claim.rs"]
 mod skill_claim;
 #[path = "boundary/skill_result_fence.rs"]

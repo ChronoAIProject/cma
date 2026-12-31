@@ -10,7 +10,6 @@ use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::PreparedAgentOpenContext;
 
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupHierarchy;
-pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::lineage::startup_write_filter;
 #[cfg(test)]
 pub(super) use cma_core_store::agent_worker_transaction::startup_parents::parent_fence;
 pub(in crate::store) use cma_core_store::agent_worker_transaction::startup_source::StartupSource;

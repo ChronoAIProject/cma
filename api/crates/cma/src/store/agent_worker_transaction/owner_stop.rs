@@ -1,30 +1,8 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
+use cma_core_store::agent_worker_transaction::publication_write::interrupts_turn;
 use layer2_core::sandbox::AgentLogKind;
-
-fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
-    matches!(
-        mutation.agent_logs.first(),
-        Some(AgentLogKind::TurnInterrupted { .. })
-    )
-}
-
-pub(super) fn fence_live_lease(filter: &mut Document, mutation: &AgentWorkMutation) {
-    if interrupts_turn(mutation) {
-        filter.insert(
-            "$expr",
-            doc! {
-                "$gt": [
-                    { "$dateFromString": {
-                        "dateString": "$work_lease_expires_at", "onError": null, "onNull": null,
-                    }},
-                    "$$NOW",
-                ],
-            },
-        );
-    }
-}
 
 pub(super) async fn settle(
     store: &MongoSandboxStore,

@@ -6,6 +6,7 @@ use cma_core_store::agent_worker_transaction::{
     startup_ready::{
         ready_state, rules::write_refusal, valid_ready_proof, FinishSteps, ReadyState,
     },
+    startup_write::{write_startup_ready, StartupReadyWrite},
 };
 use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::{
@@ -93,14 +94,14 @@ async fn apply_startup(
         attachment,
         at,
     } = ready;
-    let written = super::segmented::write_startup_ready(
-        store,
-        super::segmented::StartupReadyWrite {
+    let written = write_startup_ready(
+        (store, store.core()),
+        StartupReadyWrite {
             row: &row,
             current: &current,
             next: &next,
             logs: &logs,
-            witness: receipt,
+            receipt,
             attachment,
             claim,
         },

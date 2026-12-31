@@ -33,12 +33,6 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
 
-pub(super) fn fence_live_lease(filter: &mut Document, current: &Agent) {
-    if current.status == AgentStatus::Restarting {
-        filter.insert("$expr", restart_live_lease_expression());
-    }
-}
-
 pub(super) async fn finish(
     store: &MongoSandboxStore,
     (row, current, next): (&Document, &Agent, &Agent),
