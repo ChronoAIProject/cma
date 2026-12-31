@@ -544,4 +544,9 @@ pub open spec fn lease_deadline_plan_rule<T>(started: T, result: (T, u64)) -> bo
     result.0 == started && result.1 == 90
 }
 
+pub open spec fn cooldown_update_target_rule<T>(row: Option<T>, slot: usize, result: Option<(T, usize)>) -> bool {
+    &&& (result is Some) <==> (row is Some)
+    &&& (result is Some) ==> result->Some_0 == (row->Some_0, slot)
+}
+
 }

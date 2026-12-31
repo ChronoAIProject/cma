@@ -971,3 +971,11 @@ pub fn deadline_completion<T, E>(
 pub fn lease_deadline_plan<T>(started: T) -> (T, u64) {
     (started, 90)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_update_target_rule(row, slot, result)))]
+pub fn cooldown_update_target<T>(row: Option<T>, slot: usize) -> Option<(T, usize)> {
+    match row {
+        Some(row) => Some((row, slot)),
+        None => None,
+    }
+}

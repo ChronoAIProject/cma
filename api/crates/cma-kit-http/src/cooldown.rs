@@ -62,13 +62,13 @@ impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
     }
 
     /// Set the deadline only while the original key is still present.
-    // formal: core — Check the slot before sampling a deadline for the retained key. | rules::valid_stage
+    // formal: core — Check the slot before looking up the key and sample the deadline for the checked update target. | rules::cooldown_update_target
     pub fn update(&self, key: &K, slot: usize, deadline: impl FnOnce() -> Instant) {
         let mut entries = self.entries.lock().unwrap();
         if !rules::valid_stage(slot, SLOTS, 1) {
             return;
         }
-        if let Some(current) = entries.get_mut(key) {
+        if let Some((current, slot)) = rules::cooldown_update_target(entries.get_mut(key), slot) {
             current[slot] = deadline();
         }
     }

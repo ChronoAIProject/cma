@@ -955,4 +955,11 @@ pub fn check_lease_deadline_plan_rule(started: u64) {
     assert(actual.0 == started && actual.1 == 90 && literal == (51u64, 90u64)); // checks lease_deadline_plan_rule with check_lease_deadline_plan_rule in lease_batch_charges_literal_token_counts
 }
 
+pub fn check_cooldown_update_target_rule(row: Option<u64>, slot: usize) {
+    let actual = cooldown_update_target(row, slot);
+    let present = cooldown_update_target(Some(17u64), 1);
+    let missing = cooldown_update_target::<u64>(None, 0);
+    assert((actual is Some) == (row is Some) && (actual is Some ==> actual->Some_0 == (row->Some_0, slot)) && present == Some((17u64, 1usize)) && missing is None); // checks cooldown_update_target_rule with check_cooldown_update_target_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -977,3 +977,3 @@
+     match row {
+-        Some(row) => Some((row, slot)),
++        Some(row) => Some((row, slot.wrapping_add(1))),
+         None => None,
