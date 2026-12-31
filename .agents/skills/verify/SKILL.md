@@ -120,6 +120,13 @@ review. Inspect `evidence.crates` on the failed phase for the cases that passed.
 A missing receipt leaves the run unconfirmed. Resolve
 each refusal and rerun the complete check before qualification.
 
+For an exact source baseline, run `verify baseline --base "$source" --crate "$package" --json`
+with the product checkout at `$source`. The command reports inventory refusals
+alongside available Verus results and registered controls. Unusable proof
+inputs are reported separately. A baseline refusal keeps the command red
+even when proofs or controls succeed. Baseline results cannot supply
+qualification receipts or update coverage.
+
 For `formal: core`, a call in the compiler-generated body of an async function
 can link that function to a proved synchronous rule. Calls in a nested closure
 or async block do not supply that link. Calling an async function can create a
