@@ -2798,3 +2798,44 @@ fn worker_previous_message_requires_another_known_launch() {
     assert!(!worker_agent_previous_origin(Some("lch_here"), "lch_here"));
     assert!(worker_agent_previous_origin(Some("lch_before"), "lch_here"));
 }
+
+#[test]
+fn worker_agent_readiness_requires_retained_evidence() {
+    use cma_sandbox_domain::status::AgentStatus::*;
+
+    for (status, needs_stamp) in [
+        (Starting, false),
+        (Ready, true),
+        (Working, true),
+        (WaitingApproval, true),
+        (Paused, true),
+        (Stopping, false),
+        (Stopped, false),
+        (Restarting, false),
+        (Deleting, false),
+        (Deleted, false),
+        (Failed, false),
+    ] {
+        assert_eq!(worker_agent_readiness_evidence(status, None), !needs_stamp);
+        assert!(worker_agent_readiness_evidence(status, Some("retained")));
+    }
+}
+
+#[test]
+fn worker_legacy_refusal_requires_a_failed_zero_attempt_record() {
+    use cma_sandbox_domain::first_message_shape::FirstMessageDelivery::{
+        Completed, Failed, Queued,
+    };
+
+    assert!(worker_legacy_pre_dispatch_failure(false, Queued, Failed, 0));
+    assert!(!worker_legacy_pre_dispatch_failure(
+        false, Queued, Failed, 1
+    ));
+    assert!(!worker_legacy_pre_dispatch_failure(true, Queued, Failed, 0));
+    assert!(!worker_legacy_pre_dispatch_failure(
+        false, Completed, Failed, 0
+    ));
+    assert!(!worker_legacy_pre_dispatch_failure(
+        false, Queued, Completed, 0
+    ));
+}

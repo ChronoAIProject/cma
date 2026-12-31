@@ -1200,6 +1200,20 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_readiness_evidence_result(
+    status: AgentStatus, ready_at: Option<&str>, valid: bool,
+) -> bool {
+    !valid <==> (ready_at is None && (status is Ready || status is Working
+        || status is WaitingApproval || status is Paused))
+}
+
+pub open spec fn worker_legacy_pre_dispatch_failure_result(
+    protocol_present: bool, launch: FirstMessageDelivery, record: FirstMessageDelivery,
+    attempt: u32, refused: bool,
+) -> bool {
+    refused <==> (!protocol_present && launch is Queued && record is Failed && attempt == 0)
+}
+
 pub open spec fn worker_agent_existing_conversation_result(
     reused: bool, input_bound: bool, command_recorded: bool, allowed: bool,
 ) -> bool {

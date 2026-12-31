@@ -1,11 +1,40 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
     worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_wait_action, worker_agent_wait_target, AgentWaitAction,
+    worker_agent_previous_origin, worker_agent_readiness_evidence, worker_agent_wait_action,
+    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, AgentWaitAction,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_agent_readiness_evidence(status: AgentStatus) {
+    let missing = worker_agent_readiness_evidence(AgentStatus::Paused, None);
+    assert(!missing); // checks worker_agent_readiness_evidence_result with check_worker_agent_readiness_evidence in worker_agent_readiness_requires_retained_evidence
+    let starting = worker_agent_readiness_evidence(AgentStatus::Starting, None);
+    assert(starting);
+    let stamped = worker_agent_readiness_evidence(status, Some("retained"));
+    assert(stamped);
+}
+
+pub fn check_worker_legacy_pre_dispatch_failure(attempt: u32) {
+    let unsent = worker_legacy_pre_dispatch_failure(
+        false, FirstMessageDelivery::Queued, FirstMessageDelivery::Failed, 0,
+    );
+    assert(unsent); // checks worker_legacy_pre_dispatch_failure_result with check_worker_legacy_pre_dispatch_failure in worker_legacy_refusal_requires_a_failed_zero_attempt_record
+    let dispatched = worker_legacy_pre_dispatch_failure(
+        false, FirstMessageDelivery::Queued, FirstMessageDelivery::Failed, 1,
+    );
+    assert(!dispatched);
+    let modern = worker_legacy_pre_dispatch_failure(
+        true, FirstMessageDelivery::Queued, FirstMessageDelivery::Failed, 0,
+    );
+    assert(!modern);
+    let observed = worker_legacy_pre_dispatch_failure(
+        false, FirstMessageDelivery::Queued, FirstMessageDelivery::Failed, attempt,
+    );
+    assert(observed ==> attempt == 0);
+}
 
 pub fn check_worker_agent_existing_conversation(input_bound: bool, command_recorded: bool) {
     let bound = worker_agent_existing_conversation(true, true, false);

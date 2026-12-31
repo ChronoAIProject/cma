@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -429,3 +429,3 @@
+     match status {
+-        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval | AgentStatus::Paused => {
++        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval => {
+             ready_at.is_some()

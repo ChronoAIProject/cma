@@ -667,6 +667,8 @@ items = [
     "rules::worker_agent_existing_conversation",
     "rules::worker_agent_previous_message",
     "rules::worker_agent_previous_origin",
+    "rules::worker_agent_readiness_evidence",
+    "rules::worker_legacy_pre_dispatch_failure",
     "rules::retry_delay_seconds",
     "rules::start_consent",
     "rules::start_requirements",

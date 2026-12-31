@@ -11,11 +11,11 @@ use crate::rules::{
     agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_effect_reused,
     worker_agent_existing_conversation, worker_agent_origin, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_wait_action, worker_agent_wait_target,
-    worker_first_message, worker_message_binding_matches, worker_ready_agent_origin,
-    AgentCreationKind, AgentResolution, AgentWaitAction, FirstMessageCommandEvidence,
-    FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect,
-    ResolveAgentAction,
+    worker_agent_previous_origin, worker_agent_readiness_evidence, worker_agent_wait_action,
+    worker_agent_wait_target, worker_first_message, worker_legacy_pre_dispatch_failure,
+    worker_message_binding_matches, worker_ready_agent_origin, AgentCreationKind, AgentResolution,
+    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
+    LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -271,11 +271,12 @@ impl LaunchWorker {
                 &agent.id,
                 at.clone(),
             )
-        } else if launch.input_protocol.is_none()
-            && launch.first_message == FirstMessageDelivery::Queued
-            && record.state == FirstMessageDelivery::Failed
-            && record.attempt == 0
-        {
+        } else if worker_legacy_pre_dispatch_failure(
+            launch.input_protocol.is_some(),
+            launch.first_message,
+            record.state,
+            record.attempt,
+        ) {
             // Legacy launches have no durable cursor for a command refused
             // before dispatch. Surface the failure without inventing a send.
             let verified = record.common_binding.as_ref().is_some_and(|binding| {
@@ -444,13 +445,7 @@ fn valid_agent(
         && origin_valid
         && valid_creation_key(agent)
         && agent.validate_conversation().is_ok()
-        && (!matches!(
-            agent.status,
-            AgentStatus::Ready
-                | AgentStatus::Working
-                | AgentStatus::WaitingApproval
-                | AgentStatus::Paused
-        ) || agent.ready_at.is_some())
+        && worker_agent_readiness_evidence(agent.status, agent.ready_at.as_deref())
 }
 
 fn valid_ready_agent(agent: &Agent, launch: &Launch) -> bool {

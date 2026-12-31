@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1213,3 +1213,3 @@
+ ) -> bool {
+-    refused <==> (!protocol_present && launch is Queued && record is Failed && attempt == 0)
++    refused ==> (!protocol_present && launch is Queued && record is Failed && attempt == 0)
+ }

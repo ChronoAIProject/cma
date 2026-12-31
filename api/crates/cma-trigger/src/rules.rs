@@ -423,6 +423,31 @@ pub fn worker_agent_previous_origin(origin_launch: Option<&str>, launch: &str) -
     }
 }
 
+// Rule — Active Agent states that have already become ready require a retained readiness stamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures worker_agent_readiness_evidence_result(status, ready_at, valid)))]
+pub fn worker_agent_readiness_evidence(status: AgentStatus, ready_at: Option<&str>) -> bool {
+    match status {
+        AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval | AgentStatus::Paused => {
+            ready_at.is_some()
+        }
+        _ => true,
+    }
+}
+
+// Rule — The legacy no-send failure path applies only to a queued Launch with a failed, never-attempted record.
+#[cfg_attr(verus_keep_ghost, verus_spec(refused => ensures worker_legacy_pre_dispatch_failure_result(protocol_present, launch, record, attempt, refused)))]
+pub fn worker_legacy_pre_dispatch_failure(
+    protocol_present: bool,
+    launch: FirstMessageDelivery,
+    record: FirstMessageDelivery,
+    attempt: u32,
+) -> bool {
+    !protocol_present
+        && launch == FirstMessageDelivery::Queued
+        && record == FirstMessageDelivery::Failed
+        && attempt == 0
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchPolicy {

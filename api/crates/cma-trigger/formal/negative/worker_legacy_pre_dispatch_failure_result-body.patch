@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -447,3 +447,3 @@
+         && record == FirstMessageDelivery::Failed
+-        && attempt == 0
++        && attempt <= 1
+ }
