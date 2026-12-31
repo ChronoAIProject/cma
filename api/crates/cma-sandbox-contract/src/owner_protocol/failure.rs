@@ -1,8 +1,15 @@
 //! Closed ownership diagnostics: no peer text, addresses, identities or credentials.
+use crate::receiver_settlement::ReceiverSettlementFailure;
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("failure_spec.rs");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum OwnershipPhase {
     Challenge,
     Confirm,
@@ -10,7 +17,10 @@ pub enum OwnershipPhase {
     Revoke,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipPhase {
+    // Rule — Preserve the closed diagnostic spelling of each ownership observation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_phase_label(self, result)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Challenge => "challenge",
@@ -21,8 +31,10 @@ impl OwnershipPhase {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum OwnershipFailureReason {
     MissingRoute,
     ProtocolMismatch,
@@ -36,7 +48,10 @@ pub enum OwnershipFailureReason {
     AuthorityLost,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipFailureReason {
+    // Rule — Preserve the closed diagnostic spelling of each ownership observation.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_reason_label(self, result)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::MissingRoute => "missing_route",
@@ -53,8 +68,10 @@ impl OwnershipFailureReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OwnershipFailure {
     pub phase: OwnershipPhase,
     pub reason: OwnershipFailureReason,
@@ -64,7 +81,10 @@ pub struct OwnershipFailure {
     pub lease_ms: Option<u64>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipFailure {
+    // Rule — Keep the supplied phase and reason with no status or receiver observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_failure_record(phase, reason, result)))]
     pub const fn new(phase: OwnershipPhase, reason: OwnershipFailureReason) -> Self {
         Self {
             phase,
@@ -75,11 +95,18 @@ impl OwnershipFailure {
         }
     }
 
-    pub fn with_status(mut self, status: u16) -> Self {
-        self.http_status = Some(status);
-        self
+    // Rule — Replace only the status, preserving the original failure and both receiver observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_status_record(self, status, result)))]
+    pub fn with_status(self, status: u16) -> Self {
+        Self {
+            http_status: Some(status),
+            ..self
+        }
     }
 
+    // Rule — Retain the exact status and phase, separating missing route and authorization refusals.
+    // RFC 9110 §§15.5.2, 15.5.4 and 15.5.5 define 401, 403 and 404.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_http(phase, status, result)))]
     pub fn http(phase: OwnershipPhase, status: u16) -> Self {
         use OwnershipFailureReason::*;
         Self::new(
@@ -94,60 +121,6 @@ impl OwnershipFailure {
     }
 }
 
-pub(crate) struct OwnershipExchangeFailure {
-    pub observation: OwnershipFailure,
-    pub error: crate::AdapterError,
-    settlement_origin: Option<crate::owner_protocol::ReceiverSettlementFailure>,
-}
-
-impl OwnershipFailure {
-    pub(crate) fn with_error(self, error: crate::AdapterError) -> OwnershipExchangeFailure {
-        OwnershipExchangeFailure {
-            observation: self,
-            error,
-            settlement_origin: None,
-        }
-    }
-}
-
-impl From<OwnershipFailure> for OwnershipExchangeFailure {
-    fn from(observation: OwnershipFailure) -> Self {
-        observation.with_error(crate::AdapterError::Rejected(
-            "runtime ownership negotiation failed or is unsupported".into(),
-        ))
-    }
-}
-
-impl OwnershipExchangeFailure {
-    pub(crate) fn with_settlement_origin(
-        mut self,
-        origin: crate::owner_protocol::ReceiverSettlementFailure,
-    ) -> Self {
-        self.settlement_origin = Some(origin);
-        self
-    }
-
-    pub(crate) fn settlement_failure(&self) -> crate::owner_protocol::ReceiverSettlementFailure {
-        use crate::owner_protocol::ReceiverSettlementFailure as Failure;
-        if let Some(origin) = self.settlement_origin {
-            return origin;
-        }
-        match self.observation.reason {
-            OwnershipFailureReason::Deadline => Failure::Deadline,
-            OwnershipFailureReason::ProtocolMismatch | OwnershipFailureReason::LeaseMismatch => {
-                Failure::IncompatibleProtocol
-            }
-            OwnershipFailureReason::AuthorityLost => Failure::AuthorityLost,
-            OwnershipFailureReason::MalformedReply
-            | OwnershipFailureReason::HttpAuthRefused
-            | OwnershipFailureReason::HttpRefused
-            | OwnershipFailureReason::MissingRoute => Failure::Invalid,
-            OwnershipFailureReason::LocalCapacityRefused => Failure::Unavailable,
-            OwnershipFailureReason::TransportUnavailable => Failure::Unclassified,
-        }
-    }
-}
-
 /// Local diagnostic context only. Neither value travels on the wire.
 #[derive(Clone, Copy)]
 pub enum ReceiverRevocationSource {
@@ -155,14 +128,27 @@ pub enum ReceiverRevocationSource {
     Failure(OwnershipPhase),
 }
 
-pub(super) struct RevokeOnDrop<'a, T: super::TransportAuthority + ?Sized>(
-    pub(super) &'a T,
-    pub(super) OwnershipPhase,
-);
-
-impl<T: super::TransportAuthority + ?Sized> Drop for RevokeOnDrop<'_, T> {
-    fn drop(&mut self) {
-        self.0
-            .revoke_from(ReceiverRevocationSource::Failure(self.1));
+// Rule — Retain an explicit origin before classifying the original exchange refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_settlement_class_rule(observation, origin, result)))]
+pub fn ownership_settlement_class(
+    observation: OwnershipFailure,
+    origin: Option<ReceiverSettlementFailure>,
+) -> ReceiverSettlementFailure {
+    use ReceiverSettlementFailure as Failure;
+    if let Some(origin) = origin {
+        return origin;
+    }
+    match observation.reason {
+        OwnershipFailureReason::Deadline => Failure::Deadline,
+        OwnershipFailureReason::ProtocolMismatch | OwnershipFailureReason::LeaseMismatch => {
+            Failure::IncompatibleProtocol
+        }
+        OwnershipFailureReason::AuthorityLost => Failure::AuthorityLost,
+        OwnershipFailureReason::MalformedReply
+        | OwnershipFailureReason::HttpAuthRefused
+        | OwnershipFailureReason::HttpRefused
+        | OwnershipFailureReason::MissingRoute => Failure::Invalid,
+        OwnershipFailureReason::LocalCapacityRefused => Failure::Unavailable,
+        OwnershipFailureReason::TransportUnavailable => Failure::Unclassified,
     }
 }

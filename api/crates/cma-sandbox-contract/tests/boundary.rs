@@ -1,4 +1,5 @@
 mod boundary {
+    mod authority;
     mod decisions;
     mod errors;
     mod metrics_export;

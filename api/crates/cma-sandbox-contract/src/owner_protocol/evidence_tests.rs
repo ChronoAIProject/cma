@@ -129,7 +129,7 @@ fn completed_negotiations_do_not_invent_overlap() {
 
 #[test]
 fn native_receiver_requires_complete_bounded_incarnation() {
-    let binding = crate::agent_sandbox::PodBinding {
+    let binding = crate::agent_sandbox::model_pod_binding::PodBinding {
         sandbox_name: "sandbox".into(),
         sandbox_uid: "sandbox-uid".into(),
         pod_name: "pod".into(),
@@ -139,7 +139,7 @@ fn native_receiver_requires_complete_bounded_incarnation() {
         runtime_restart_count: Some(0),
         runtime_generation: None,
     };
-    let handle = crate::RuntimeHandle::new("runtime");
+    let handle = cma_runtime_wire::runtime::RuntimeHandle::new("runtime");
     assert!(OwnershipReceiver::from_native(&handle, &binding).is_some());
     let mut missing_container = binding.clone();
     missing_container.runtime_container_id = None;
@@ -157,7 +157,7 @@ fn native_receiver_requires_complete_bounded_incarnation() {
     ] {
         assert!(OwnershipReceiver::from_native(&handle, &incomplete).is_none());
     }
-    assert!(OwnershipReceiver::from_native(&crate::RuntimeHandle::new(""), &binding).is_none());
+    assert!(OwnershipReceiver::from_native(&cma_runtime_wire::runtime::RuntimeHandle::new(""), &binding).is_none());
 }
 
 #[test]
