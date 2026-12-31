@@ -16,6 +16,7 @@ pub struct TransactionStamp<'a, S> {
 // Rule — A proof counts only in the transaction with its own number, on its own session.
 #[cfg_attr(verus_keep_ghost, verus_spec(same =>
     requires forall |left: &'a S, right: &'a S| #[trigger] equal.requires((left, right)),
+        running.nonce == proof.nonce ==> crate::rules::single_answer(equal, (running.session, proof.session)),
     ensures transaction_stamp_rule(running, proof, equal, same),
 ))]
 pub fn same_transaction<'a, S, F: Fn(&'a S, &'a S) -> bool>(
