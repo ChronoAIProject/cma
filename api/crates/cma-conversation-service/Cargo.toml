@@ -47,6 +47,16 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bound the PreparedBuffer receipt handoff and select exact lane bucket ownership."
+items = [
+    "prepared_wake_policy",
+    "prepared_wake_policy::MAX_HELD",
+    "prepared_wake_policy::prepared_handoff_available",
+    "prepared_wake_policy::prepared_bucket_owned",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Admit and fence live attachment authority and select the exact staged receiver under the caller's lock."
 items = [
     "live_authority",

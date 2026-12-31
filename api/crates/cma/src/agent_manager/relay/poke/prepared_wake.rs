@@ -10,14 +10,15 @@ use std::sync::{
     Mutex, PoisonError,
 };
 
+use cma_conversation_service::prepared_wake_policy::{
+    prepared_bucket_owned, prepared_handoff_available,
+};
+#[cfg(test)]
+use cma_conversation_service::prepared_wake_policy::MAX_HELD;
 use layer2_core::warm_pool::WarmPoolLane;
 
 use super::{record, Routed, WakeAfterCommit, WorkKind};
 use crate::store::native_prepared::{PreparedConsumption, PreparedConsumptionSink, PreparedWake};
-
-/// Receipts held for this member's worker. A full hand-off takes no more:
-/// the caller keeps the refused receipt, or logs its identity as abandoned.
-const MAX_HELD: usize = 1024;
 
 /// Consumptions and cutovers handed to this member's PreparedBuffer worker.
 #[derive(Default)]
@@ -54,7 +55,7 @@ impl WakeAfterCommit {
         );
         let (consumptions, elsewhere): (Vec<_>, Vec<_>) = held
             .into_iter()
-            .partition(|wake| owned.contains(&wake.consumption.lane.shard_id()));
+            .partition(|wake| prepared_bucket_owned(owned, wake.consumption.lane.shard_id()));
         for wake in elsewhere {
             self.reroute_prepared(wake);
         }
@@ -77,7 +78,7 @@ impl WakeAfterCommit {
                 .consumptions
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            if held.len() >= MAX_HELD {
+            if !prepared_handoff_available(held.len()) {
                 return Err(Box::new(wake));
             }
             held.push(wake);

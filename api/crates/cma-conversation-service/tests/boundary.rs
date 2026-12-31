@@ -3175,3 +3175,6 @@ fn provider_tool_response_decodes_every_nonempty_body() {
     assert_eq!(provider_tool_response_json(b"!"), Some(b"!".as_slice()));
     assert_eq!(provider_tool_response_json(b" "), Some(b" ".as_slice()));
 }
+
+#[path = "boundary/prepared_wake_policy.rs"]
+mod prepared_wake_policy;
