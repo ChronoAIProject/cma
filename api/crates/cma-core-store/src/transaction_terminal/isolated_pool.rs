@@ -14,11 +14,9 @@ use std::time::Duration;
 use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
-use super::isolated_pool_rules::{retirement_access, rotation_plan, RetirementAccess};
-
-/// Caps pending retired clients awaiting background shutdown so sustained
-/// outages cannot grow memory unboundedly.
-const MAX_PENDING_RETIRED_CLIENTS: usize = 128;
+use super::isolated_pool_rules::{
+    retired_queue_plan, retirement_access, rotation_plan, RetirementAccess,
+};
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
 /// unreachable cluster cannot stall the single background reaper.
@@ -49,13 +47,15 @@ struct RetiredClientReaper {
 }
 
 impl RetiredClientReaper {
+    // formal: core — Evict the oldest retired client at capacity and start a reaper only for an idle queue. | MongoDB clients and mutex | Apply both actions to the observed queue under its lock, drop after unlocking, and use the available Tokio runtime. | transaction_terminal::isolated_pool_rules::retired_queue_plan
     fn enqueue(self: &Arc<Self>, retired: RetiredClient) {
         let (evicted, spawn_worker) = {
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let evicted = if state.queue.len() >= MAX_PENDING_RETIRED_CLIENTS {
+            let plan = retired_queue_plan(state.queue.len(), state.worker_running);
+            let evicted = if plan.evict_oldest {
                 state.queue.pop_front()
             } else {
                 None
@@ -64,11 +64,10 @@ impl RetiredClientReaper {
             if let Some(count) = self.retired_clients.get() {
                 count.fetch_add(1, Ordering::SeqCst);
             }
-            let spawn = !state.worker_running;
-            if spawn {
+            if plan.start_worker {
                 state.worker_running = true;
             }
-            (evicted, spawn)
+            (evicted, plan.start_worker)
         };
         drop(evicted);
         if !spawn_worker {
@@ -114,6 +113,67 @@ impl RetiredClientReaper {
                 drop(sessions);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod reaper_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn retired_queue_evicts_only_the_oldest_client_at_capacity() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let client = Client::with_options(options).unwrap();
+        let reaper = Arc::new(RetiredClientReaper::default());
+        reaper.state.lock().unwrap().worker_running = true;
+        reaper.retired_clients.get_or_init(AtomicUsize::default);
+
+        let mut ids = Vec::new();
+        for _ in 0..129 {
+            let session = client.start_session().await.unwrap();
+            ids.push(session.id().clone());
+            reaper.enqueue(RetiredClient {
+                client: client.clone(),
+                sessions: vec![session],
+            });
+        }
+
+        let state = reaper.state.lock().unwrap();
+        let retained: Vec<_> = state
+            .queue
+            .iter()
+            .map(|entry| entry.sessions[0].id())
+            .collect();
+        let expected: Vec<_> = ids[1..].iter().collect();
+        assert_eq!(retained, expected);
+        assert_eq!(state.queue.len(), 128);
+        assert!(state.worker_running);
+        assert_eq!(
+            reaper.retired_clients.get().unwrap().load(Ordering::SeqCst),
+            129
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn retired_queue_claims_the_idle_worker_before_returning() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let client = Client::with_options(options).unwrap();
+        let reaper = Arc::new(RetiredClientReaper::default());
+
+        reaper.enqueue(RetiredClient {
+            client: client.clone(),
+            sessions: Vec::new(),
+        });
+        {
+            let state = reaper.state.lock().unwrap();
+            assert!(state.worker_running);
+            assert_eq!(state.queue.len(), 1);
+        }
+        reaper.enqueue(RetiredClient {
+            client,
+            sessions: Vec::new(),
+        });
+        assert_eq!(reaper.state.lock().unwrap().queue.len(), 2);
     }
 }
 

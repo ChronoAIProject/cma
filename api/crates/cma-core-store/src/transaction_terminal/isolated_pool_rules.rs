@@ -1,4 +1,4 @@
-//! Decide which isolated driver epoch can be retired.
+//! Decide which isolated driver epoch can be retired and how to queue it.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -16,6 +16,20 @@ pub enum RetirementAccess {
 pub struct EpochRotation {
     pub replacement: u64,
     pub next: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetiredQueuePlan {
+    pub evict_oldest: bool,
+    pub start_worker: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures retired_queue_rule(queued, worker_running, plan)))]
+pub fn retired_queue_plan(queued: usize, worker_running: bool) -> RetiredQueuePlan {
+    RetiredQueuePlan {
+        evict_oldest: queued >= 128,
+        start_worker: !worker_running,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures epoch_ownership_rule(owned, action)))]
