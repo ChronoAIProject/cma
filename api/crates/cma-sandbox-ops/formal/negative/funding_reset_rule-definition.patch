@@ -1,0 +1,8 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -237,4 +237,4 @@
+ ) -> bool {
+     (unbilled.is_none() && result.is_none())
+-        || (unbilled.is_some() && result == Some(!current && !pending && windows == 0))
++        || (unbilled.is_some() && (result == Some(!current && !pending && windows == 0) || (pending && result == Some(true))))
+ }

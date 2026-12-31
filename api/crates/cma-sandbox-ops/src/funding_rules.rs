@@ -608,3 +608,81 @@ pub fn maximum_funding_allocation(
 ) -> (bool, u32, u32, u32) {
     (true, cpu, memory, home.unwrap_or(0))
 }
+
+// Rule — An excluded generation resets. Report whether the retained record meets its debug invariant for absent funded history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_reset_rule(unbilled, current, pending, windows, result)))]
+pub fn funding_reset(
+    unbilled: Option<u64>,
+    current: bool,
+    pending: bool,
+    windows: usize,
+) -> Option<bool> {
+    match unbilled {
+        Some(_) => Some(unbilled_admission(current, pending, windows)),
+        None => None,
+    }
+}
+
+// Rule — Compare the actual current cutoff to admission time and retain prior evidence across generation changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_observed_advance_rule(current, target, cutoff, now, windows, result)))]
+pub fn funding_observed_advance(
+    current: u64,
+    target: u64,
+    cutoff: Option<u64>,
+    now: u64,
+    windows: usize,
+) -> GenerationAdvance {
+    let live = match cutoff {
+        Some(until) => now < until,
+        None => false,
+    };
+    funding_advance(current, target, live, windows != 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CurrentFundingWindow {
+    pub generation: u64,
+    pub until: u64,
+    pub capacity: (u32, u32, u32),
+}
+
+// Rule — A window applies to its own generation only. Allocation refusal precedes expiry and renewal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_observed_current_rule(target, request, observed, now, result)))]
+pub fn funding_observed_current(
+    target: u64,
+    request: (u32, u32, u32),
+    observed: Option<CurrentFundingWindow>,
+    now: u64,
+) -> Option<CurrentCoverage> {
+    let observed = observed?;
+    if observed.generation != target {
+        return None;
+    }
+    let allocation_fits = funding_capacity(request, observed.capacity);
+    Some(funding_current(allocation_fits, observed.until, now))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct QuoteSubject<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub allocation: (bool, u32, u32, u32),
+}
+
+// Rule — Match the exact original subject and all four quoted allocation fields before the exclusive quote cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_observed_quote_rule(request, quoted, accept_before, now, result)))]
+pub fn funding_observed_quote(
+    request: QuoteSubject<'_>,
+    quoted: QuoteSubject<'_>,
+    accept_before: u64,
+    now: u64,
+) -> bool {
+    let subject_matches =
+        funding_subject(request.owner, request.sandbox, quoted.owner, quoted.sandbox);
+    let allocation_matches = request.allocation.0 == quoted.allocation.0
+        && request.allocation.1 == quoted.allocation.1
+        && request.allocation.2 == quoted.allocation.2
+        && request.allocation.3 == quoted.allocation.3;
+    funding_quote(subject_matches, allocation_matches, accept_before, now)
+}

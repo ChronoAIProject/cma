@@ -1,0 +1,9 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -634,5 +634,5 @@
+ ) -> GenerationAdvance {
+     let live = match cutoff {
+-        Some(until) => now < until,
++        Some(until) => now <= until,
+         None => false,
+     };

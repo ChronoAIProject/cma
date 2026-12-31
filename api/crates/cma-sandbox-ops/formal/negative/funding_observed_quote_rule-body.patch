@@ -1,0 +1,10 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -681,6 +681,5 @@
+     let subject_matches =
+         funding_subject(request.owner, request.sandbox, quoted.owner, quoted.sandbox);
+-    let allocation_matches = request.allocation.0 == quoted.allocation.0
+-        && request.allocation.1 == quoted.allocation.1
++    let allocation_matches = request.allocation.1 == quoted.allocation.1
+         && request.allocation.2 == quoted.allocation.2
+         && request.allocation.3 == quoted.allocation.3;

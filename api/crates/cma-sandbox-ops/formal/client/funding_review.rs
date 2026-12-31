@@ -125,4 +125,68 @@ pub fn check_maximum_funding_allocation_rule() {
     let without_home = maximum_funding_allocation(1000, 2048, None);
     assert(without_home == (true, 1000, 2048, 0)); // checks maximum_funding_allocation_rule with check_maximum_funding_allocation_rule in funding_reconciliation::funding_identity_uses_the_originating_lease_or_initial_fallback
 }
+
+pub fn check_funding_reset_rule() {
+    let inconsistent = funding_reset(Some(4), false, true, 0);
+    assert(inconsistent == Some(false)); // checks funding_reset_rule with check_funding_reset_rule in funding_contracts::funding_reset_rule
+    let current = funding_reset(Some(4), true, false, 0);
+    assert(current == Some(false));
+    let retained = funding_reset(Some(4), false, false, 1);
+    assert(retained == Some(false));
+    let empty = funding_reset(Some(4), false, false, 0);
+    assert(empty == Some(true));
+    let billed = funding_reset(None, false, false, 0);
+    assert(billed.is_none());
+}
+
+pub fn check_funding_observed_advance_rule() {
+    let expired = funding_observed_advance(4, 5, Some(100), 100, 0);
+    assert(expired == GenerationAdvance::Advance); // checks funding_observed_advance_rule with check_funding_observed_advance_rule in funding_contracts::funding_observed_advance_rule
+    let live = funding_observed_advance(4, 5, Some(101), 100, 0);
+    assert(live == GenerationAdvance::Retained);
+    let retained = funding_observed_advance(4, 5, Some(100), 100, 1);
+    assert(retained == GenerationAdvance::Retained);
+    let skipped = funding_observed_advance(4, 6, None, 100, 0);
+    assert(skipped == GenerationAdvance::NonConsecutive);
+    let overflow = funding_observed_advance(u64::MAX, 5, None, 100, 0);
+    assert(overflow == GenerationAdvance::Overflow);
+}
+
+pub fn check_funding_observed_current_rule() {
+    let current = Some(CurrentFundingWindow { generation: 4, until: 130, capacity: (10, 20, 3) });
+    let renewal = funding_observed_current(4, (10, 20, 3), current, 100);
+    assert(renewal == Some(CurrentCoverage::Renew)); // checks funding_observed_current_rule with check_funding_observed_current_rule in funding_contracts::funding_observed_current_rule
+    let foreign = funding_observed_current(5, (10, 20, 3), current, 100);
+    assert(foreign.is_none());
+    let oversized = funding_observed_current(4, (10, 20, 4), current, 130);
+    assert(oversized == Some(CurrentCoverage::AllocationExceeded));
+    let expired = funding_observed_current(4, (10, 20, 3), current, 130);
+    assert(expired == Some(CurrentCoverage::Expired));
+    let sufficient = funding_observed_current(4, (10, 20, 3), current, 99);
+    assert(sufficient == Some(CurrentCoverage::Sufficient));
+}
+
+pub fn check_funding_observed_quote_rule() {
+    let quote = funding_observed_quote(
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (true, 10, 20, 3) },
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (false, 10, 20, 3) },
+        101,
+        100,
+    );
+    assert(!quote); // checks funding_observed_quote_rule with check_funding_observed_quote_rule in funding_contracts::funding_observed_quote_rule
+    let matched = funding_observed_quote(
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (true, 10, 20, 3) },
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (true, 10, 20, 3) },
+        101,
+        100,
+    );
+    assert(matched);
+    let expired = funding_observed_quote(
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (true, 10, 20, 3) },
+        QuoteSubject { owner: "o", sandbox: "s", allocation: (true, 10, 20, 3) },
+        100,
+        100,
+    );
+    assert(!expired);
+}
 }

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use cma_sandbox_ops::funding::*;
-use layer2_core::{sandbox::Sandbox, sandbox_usage::UsageEvent, SandboxId};
+use layer2_core::{SandboxId, sandbox::Sandbox, sandbox_usage::UsageEvent};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
@@ -622,4 +622,43 @@ async fn missing_evidence_rate_limit_extends_only_the_current_revision() {
 
     assert_eq!(stale.await.unwrap(), Err(FundingError::Conflict));
     assert_eq!(h.saved().await, winner);
+}
+
+#[tokio::test]
+async fn invalid_quote_never_reserves_or_installs_a_deadline() {
+    for field in [
+        "owner", "sandbox", "running", "cpu", "memory", "disk", "cutoff",
+    ] {
+        let h = Harness::new();
+        let initial = SandboxBillingState::new(&h.sandbox, 1);
+        let mut quote = FundingQuote {
+            quote_id: "observed-quote".into(),
+            owner_id: initial.owner_id,
+            sandbox_id: initial.sandbox_id,
+            maximum_allocation: maximum_allocation(&h.sandbox),
+            accept_before: 101,
+            receipt: serde_json::Value::Null,
+        };
+        match field {
+            "owner" => quote.owner_id.push_str("-other"),
+            "sandbox" => quote.sandbox_id.push_str("-other"),
+            "running" => quote.maximum_allocation.running = false,
+            "cpu" => quote.maximum_allocation.cpu_millis += 1,
+            "memory" => quote.maximum_allocation.memory_mib += 1,
+            "disk" => quote.maximum_allocation.disk_gib += 1,
+            "cutoff" => quote.accept_before = 100,
+            _ => unreachable!(),
+        }
+        *h.provider.quoted.lock().unwrap() = Some(quote);
+        assert!(
+            matches!(h.fund(100).await, Err(FundingError::Invalid(_))),
+            "{field}"
+        );
+        assert_eq!(h.provider.quotes.load(Ordering::SeqCst), 1, "{field}");
+        assert!(h.provider.requests.lock().unwrap().is_empty(), "{field}");
+        let saved = h.saved().await;
+        assert!(saved.pending.is_none() && saved.quote.is_none(), "{field}");
+        assert!(h.control.deadlines.lock().unwrap().is_empty(), "{field}");
+        assert_eq!(h.control.pauses.lock().unwrap().len(), 1, "{field}");
+    }
 }

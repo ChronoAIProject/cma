@@ -1,0 +1,9 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -619,5 +619,5 @@
+ ) -> Option<bool> {
+     match unbilled {
+-        Some(_) => Some(unbilled_admission(current, pending, windows)),
++        Some(_) => Some(unbilled_admission(current, false, windows)),
+         None => None,
+     }

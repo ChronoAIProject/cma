@@ -1,0 +1,9 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -259,5 +259,5 @@
+ ) -> bool {
+     match result {
+-        None => observed.is_none() || observed.unwrap().generation != target,
++        None => observed.is_none() || observed.unwrap().generation != target || observed.unwrap().until as int - now as int == 30,
+         Some(coverage) => observed.is_some() && observed.unwrap().generation == target
+             && funding_current_rule(

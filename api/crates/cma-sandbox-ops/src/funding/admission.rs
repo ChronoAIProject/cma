@@ -18,7 +18,7 @@ impl ProviderFundingAdapter {
         self.adopt_pending(state, &request, receipt).await
     }
 
-    // formal: blocked — Async ordered generation/quote/pending saves and provider requests using proved capacity, advance, quote and current-window rules | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
+    // formal: blocked — Recover pending first and apply funding_reset, funding_observed_advance, funding_observed_current and funding_observed_quote around the fenced saves and provider calls | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
     pub(super) async fn fund(
         &self,
         sandbox: &Sandbox,
@@ -27,30 +27,28 @@ impl ProviderFundingAdapter {
         now: u64,
     ) -> Result<(), FundingError> {
         // Finish any ambiguous mutation before deciding whether to create another one.
-        if state.pending.is_some() {
-            self.recover_pending(state).await?;
-        }
+        self.recover_pending(state).await?;
         let target_generation = generation(sandbox);
-        if state.unbilled_generation.is_some() {
-            // No funded history exists for an excluded generation. A later owner
-            // lifecycle may enroll prospectively, even after several free resumes.
-            debug_assert!(
-                state.current.is_none() && state.pending.is_none() && state.windows.is_empty()
-            );
+        if let Some(no_funded_history) = funding_rules::funding_reset(
+            state.unbilled_generation,
+            state.current.is_some(),
+            state.pending.is_some(),
+            state.windows.len(),
+        ) {
+            // A later lifecycle may enroll prospectively after an excluded generation.
+            debug_assert!(no_funded_history);
             state.start_generation(sandbox, target_generation);
             state.unbilled_generation = None;
             state.stopped = false;
             state.quote = None;
             self.state.save(state).await?;
         }
-        match funding_rules::funding_advance(
+        match funding_rules::funding_observed_advance(
             state.runtime_generation,
             target_generation,
-            state
-                .current
-                .as_ref()
-                .is_some_and(|w| w.covered_until > now),
-            !state.windows.is_empty(),
+            state.current.as_ref().map(|window| window.covered_until),
+            now,
+            state.windows.len(),
         ) {
             funding_rules::GenerationAdvance::Current => {}
             funding_rules::GenerationAdvance::Overflow => {
@@ -73,27 +71,38 @@ impl ProviderFundingAdapter {
                 self.state.save(state).await?;
             }
         }
-        if let Some(current) = state
-            .current
-            .as_ref()
-            .filter(|w| w.runtime_generation == target_generation)
-        {
-            match funding_rules::funding_current(
-                allocation_within(&allocation, &current.allocation),
-                current.covered_until,
-                now,
-            ) {
-                funding_rules::CurrentCoverage::AllocationExceeded => {
-                    return Err(FundingError::Unfunded("confirmed window does not cover the requested allocation; a new generation is required".into()));
-                }
-                funding_rules::CurrentCoverage::Expired => {
-                    return Err(FundingError::Unfunded(
-                        "coverage expired; a new authorized runtime generation is required".into(),
-                    ));
-                }
-                funding_rules::CurrentCoverage::Sufficient => return Ok(()),
-                funding_rules::CurrentCoverage::Renew => {}
+        let coverage = funding_rules::funding_observed_current(
+            target_generation,
+            (
+                allocation.cpu_millis,
+                allocation.memory_mib,
+                allocation.disk_gib,
+            ),
+            state
+                .current
+                .as_ref()
+                .map(|window| funding_rules::CurrentFundingWindow {
+                    generation: window.runtime_generation,
+                    until: window.covered_until,
+                    capacity: (
+                        window.allocation.cpu_millis,
+                        window.allocation.memory_mib,
+                        window.allocation.disk_gib,
+                    ),
+                }),
+            now,
+        );
+        match coverage {
+            Some(funding_rules::CurrentCoverage::AllocationExceeded) => {
+                return Err(FundingError::Unfunded("confirmed window does not cover the requested allocation; a new generation is required".into()));
             }
+            Some(funding_rules::CurrentCoverage::Expired) => {
+                return Err(FundingError::Unfunded(
+                    "coverage expired; a new authorized runtime generation is required".into(),
+                ));
+            }
+            Some(funding_rules::CurrentCoverage::Sufficient) => return Ok(()),
+            Some(funding_rules::CurrentCoverage::Renew) | None => {}
         }
         if funding_rules::evidence_backlog(state.windows.len()) {
             return Err(FundingError::Retryable(
@@ -134,14 +143,27 @@ impl ProviderFundingAdapter {
                 }
                 Err(error) => return Err(error),
             };
-            if !funding_rules::funding_quote(
-                funding_rules::funding_subject(
-                    &quote.owner_id,
-                    &quote.sandbox_id,
-                    &state.owner_id,
-                    &state.sandbox_id,
-                ),
-                quote.maximum_allocation == maximum,
+            if !funding_rules::funding_observed_quote(
+                funding_rules::QuoteSubject {
+                    owner: &state.owner_id,
+                    sandbox: &state.sandbox_id,
+                    allocation: (
+                        maximum.running,
+                        maximum.cpu_millis,
+                        maximum.memory_mib,
+                        maximum.disk_gib,
+                    ),
+                },
+                funding_rules::QuoteSubject {
+                    owner: &quote.owner_id,
+                    sandbox: &quote.sandbox_id,
+                    allocation: (
+                        quote.maximum_allocation.running,
+                        quote.maximum_allocation.cpu_millis,
+                        quote.maximum_allocation.memory_mib,
+                        quote.maximum_allocation.disk_gib,
+                    ),
+                },
                 quote.accept_before,
                 now,
             ) {

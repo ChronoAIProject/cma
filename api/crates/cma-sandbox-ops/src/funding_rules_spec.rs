@@ -230,3 +230,48 @@ pub open spec fn maximum_funding_allocation_rule(
     && match home { Some(size) => result.3 == size, None => result.3 == 0 }
 }
 }
+
+verus! {
+pub open spec fn funding_reset_rule(
+    unbilled: Option<u64>, current: bool, pending: bool, windows: usize, result: Option<bool>,
+) -> bool {
+    (unbilled.is_none() && result.is_none())
+        || (unbilled.is_some() && result == Some(!current && !pending && windows == 0))
+}
+
+pub open spec fn funding_observed_advance_rule(
+    current: u64, target: u64, cutoff: Option<u64>, now: u64, windows: usize, result: GenerationAdvance,
+) -> bool {
+    let retained = windows > 0 || (cutoff.is_some() && cutoff.unwrap() > now);
+    let next = target as int == current as int + 1;
+    match result {
+        GenerationAdvance::Current => current == target,
+        GenerationAdvance::Overflow => current == u64::MAX && current != target,
+        GenerationAdvance::NonConsecutive => current < u64::MAX && current != target && !next,
+        GenerationAdvance::Retained => next && retained,
+        GenerationAdvance::Advance => next && !retained,
+    }
+}
+
+pub open spec fn funding_observed_current_rule(
+    target: u64, request: (u32, u32, u32), observed: Option<CurrentFundingWindow>,
+    now: u64, result: Option<CurrentCoverage>,
+) -> bool {
+    match result {
+        None => observed.is_none() || observed.unwrap().generation != target,
+        Some(coverage) => observed.is_some() && observed.unwrap().generation == target
+            && funding_current_rule(
+                request.0 <= observed.unwrap().capacity.0
+                    && request.1 <= observed.unwrap().capacity.1
+                    && request.2 <= observed.unwrap().capacity.2,
+                observed.unwrap().until, now, coverage),
+    }
+}
+
+pub open spec fn funding_observed_quote_rule(
+    request: QuoteSubject, quoted: QuoteSubject, accept_before: u64, now: u64, result: bool,
+) -> bool {
+    result == (request.owner@ == quoted.owner@ && request.sandbox@ == quoted.sandbox@
+        && request.allocation == quoted.allocation && now < accept_before)
+}
+}

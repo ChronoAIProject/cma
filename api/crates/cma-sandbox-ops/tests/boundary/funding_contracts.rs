@@ -342,3 +342,101 @@ fn reservation_authority_rule() {
     let result = reservation_authority("source", Some(12), "persisted-operation");
     assert!(result.0 == "source" && result.1 == 12);
 }
+
+#[test]
+fn funding_reset_rule() {
+    assert_eq!(funding_reset(None, true, true, 5), None);
+    assert_eq!(funding_reset(Some(4), false, false, 0), Some(true));
+    assert_eq!(funding_reset(Some(4), true, false, 0), Some(false));
+    assert_eq!(funding_reset(Some(4), false, true, 0), Some(false));
+    assert_eq!(funding_reset(Some(4), false, false, 1), Some(false));
+}
+
+#[test]
+fn funding_observed_advance_rule() {
+    assert_eq!(
+        funding_observed_advance(4, 5, Some(100), 100, 0),
+        GenerationAdvance::Advance
+    );
+    assert_eq!(
+        funding_observed_advance(4, 5, Some(101), 100, 0),
+        GenerationAdvance::Retained
+    );
+    assert_eq!(
+        funding_observed_advance(4, 5, Some(100), 100, 1),
+        GenerationAdvance::Retained
+    );
+    assert_eq!(
+        funding_observed_advance(4, 6, None, 100, 0),
+        GenerationAdvance::NonConsecutive
+    );
+    assert_eq!(
+        funding_observed_advance(u64::MAX, 5, None, 100, 0),
+        GenerationAdvance::Overflow
+    );
+}
+
+#[test]
+fn funding_observed_current_rule() {
+    let current = Some(CurrentFundingWindow {
+        generation: 4,
+        until: 130,
+        capacity: (10, 20, 3),
+    });
+    assert_eq!(
+        funding_observed_current(4, (10, 20, 3), current, 100),
+        Some(CurrentCoverage::Renew)
+    );
+    assert_eq!(funding_observed_current(5, (10, 20, 3), current, 100), None);
+    assert_eq!(
+        funding_observed_current(4, (10, 20, 4), current, 130),
+        Some(CurrentCoverage::AllocationExceeded)
+    );
+    assert_eq!(
+        funding_observed_current(4, (10, 20, 3), current, 130),
+        Some(CurrentCoverage::Expired)
+    );
+    assert_eq!(
+        funding_observed_current(4, (10, 20, 3), current, 99),
+        Some(CurrentCoverage::Sufficient)
+    );
+}
+
+#[test]
+fn funding_observed_quote_rule() {
+    let requested = || QuoteSubject {
+        owner: "owner",
+        sandbox: "sandbox",
+        allocation: (true, 10, 20, 3),
+    };
+    assert!(funding_observed_quote(requested(), requested(), 101, 100));
+    assert!(!funding_observed_quote(requested(), requested(), 100, 100));
+    for foreign in [
+        QuoteSubject {
+            owner: "other",
+            ..requested()
+        },
+        QuoteSubject {
+            sandbox: "other",
+            ..requested()
+        },
+        QuoteSubject {
+            allocation: (false, 10, 20, 3),
+            ..requested()
+        },
+        QuoteSubject {
+            allocation: (true, 11, 20, 3),
+            ..requested()
+        },
+        QuoteSubject {
+            allocation: (true, 10, 21, 3),
+            ..requested()
+        },
+        QuoteSubject {
+            allocation: (true, 10, 20, 4),
+            ..requested()
+        },
+    ] {
+        assert!(!funding_observed_quote(requested(), foreign, 101, 100));
+    }
+}

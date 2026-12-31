@@ -4,8 +4,8 @@ pub(super) use std::sync::atomic::Ordering;
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicBool, AtomicU64},
         Mutex,
+        atomic::{AtomicBool, AtomicU64},
     },
     time::UNIX_EPOCH,
 };
@@ -122,6 +122,7 @@ pub(super) struct Provider {
     pub(super) receipts: Mutex<HashMap<String, FundingWindow>>,
     pub(super) recoveries: Mutex<Vec<String>>,
     pub(super) evidence: Mutex<Vec<EvidenceRequest>>,
+    pub(super) quoted: Mutex<Option<FundingQuote>>,
     pub(super) fail_quote: Mutex<Option<FundingError>>,
     pub(super) fail_reserve: Mutex<Option<FundingError>>,
     pub(super) lose_reserve: AtomicBool,
@@ -139,6 +140,7 @@ impl Provider {
             receipts: Mutex::new(HashMap::new()),
             recoveries: Mutex::new(Vec::new()),
             evidence: Mutex::new(vec![]),
+            quoted: Mutex::new(None),
             fail_quote: Mutex::new(None),
             fail_reserve: Mutex::new(None),
             lose_reserve: AtomicBool::new(false),
@@ -162,6 +164,9 @@ impl FundingProvider for Provider {
         self.quotes.fetch_add(1, Ordering::SeqCst);
         if let Some(error) = self.fail_quote.lock().unwrap().clone() {
             return Err(error);
+        }
+        if let Some(quote) = self.quoted.lock().unwrap().clone() {
+            return Ok(quote);
         }
         Ok(FundingQuote {
             quote_id: uuid::Uuid::new_v4().to_string(),

@@ -1,0 +1,9 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -249,5 +249,5 @@
+         GenerationAdvance::Overflow => current == u64::MAX && current != target,
+         GenerationAdvance::NonConsecutive => current < u64::MAX && current != target && !next,
+-        GenerationAdvance::Retained => next && retained,
++        GenerationAdvance::Retained => next && (retained || cutoff == Some(now)),
+         GenerationAdvance::Advance => next && !retained,
+     }

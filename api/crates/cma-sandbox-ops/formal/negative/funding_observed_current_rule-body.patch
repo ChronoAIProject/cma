@@ -1,0 +1,9 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -657,5 +657,5 @@
+ ) -> Option<CurrentCoverage> {
+     let observed = observed?;
+-    if observed.generation != target {
++    if observed.generation == target {
+         return None;
+     }

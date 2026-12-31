@@ -3951,3 +3951,21 @@ items = [
     "funding_rules::funding_generation_seed",
     "funding_rules::maximum_funding_allocation",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify generation changes, current coverage and quotes using the retained funding records."
+items = [
+    "funding_rules::CurrentFundingWindow",
+    "funding_rules::CurrentFundingWindow::capacity",
+    "funding_rules::CurrentFundingWindow::generation",
+    "funding_rules::CurrentFundingWindow::until",
+    "funding_rules::QuoteSubject",
+    "funding_rules::QuoteSubject::allocation",
+    "funding_rules::QuoteSubject::owner",
+    "funding_rules::QuoteSubject::sandbox",
+    "funding_rules::funding_observed_advance",
+    "funding_rules::funding_observed_current",
+    "funding_rules::funding_observed_quote",
+    "funding_rules::funding_reset",
+]
