@@ -34,10 +34,10 @@ pub fn install_journal_layout(entries: &[InstallFile]) -> InstallJournalLayout {
     while index < entries.len() {
         match entries[index] {
             InstallFile::Canonical => {
-                if let Some(first) = canonical {
+                if let Some(_first) = canonical {
                     #[cfg(verus_keep_ghost)]
                     ::vstd::prelude::proof! {
-                        assert(install_duplicate_canonical(entries@, first as int, index as int));
+                        assert(install_duplicate_canonical(entries@, _first as int, index as int));
                     }
                     return InstallJournalLayout::DuplicateCanonical;
                 }
