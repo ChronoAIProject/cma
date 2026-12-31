@@ -52,6 +52,8 @@ fn head() -> Head {
 
 fn projection() -> Projection {
     let head = head();
+    let mut record = AgentLogProjectionState::default();
+    record.through_seq = 1;
     Projection {
         agent_id: head.agent_id,
         format_version: 1,
@@ -59,10 +61,7 @@ fn projection() -> Projection {
         evidence_generation: head.evidence_generation,
         through_seq: 1,
         head_revision: 4,
-        record: AgentLogProjectionState {
-            through_seq: 1,
-            ..Default::default()
-        },
+        record,
     }
 }
 
