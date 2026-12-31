@@ -32,13 +32,19 @@ pub fn suggestion_lookup<'a>(
     requested: SuggestionScope,
     strategy: &'a str,
 ) -> SuggestionLookup<'a> {
+    let answer = if requested.answer <= i64::MAX as u64 {
+        requested.answer as i64
+    } else {
+        let low_bits = requested.answer - (i64::MAX as u64 + 1);
+        i64::MIN + low_bits as i64
+    };
     SuggestionLookup {
         owner_field: "owner",
         owner,
         agent_field: "agent_id",
         agent,
         answer_field: "answer_sequence",
-        answer: requested.answer as i64,
+        answer,
         strategy_field: "version",
         strategy,
     }
