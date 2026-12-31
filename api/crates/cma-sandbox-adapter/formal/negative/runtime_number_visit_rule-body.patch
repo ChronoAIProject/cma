@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_decode_policy.rs
++++ b/src/hosted/runtime_decode_policy.rs
+@@ -32,3 +32,3 @@
+     match (unsigned, signed) {
+-        (Some(value), _) => NumberVisit::Unsigned(value),
++        (Some(_), _) => NumberVisit::Unsigned(0),
+         (None, Some(value)) => NumberVisit::Signed(value),

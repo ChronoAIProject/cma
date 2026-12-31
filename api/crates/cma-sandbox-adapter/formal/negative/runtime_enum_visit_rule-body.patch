@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_decode_policy.rs
++++ b/src/hosted/runtime_decode_policy.rs
+@@ -56,3 +56,3 @@
+         EnumInput::Name(name) => EnumVisit::Name(name),
+-        EnumInput::Object(object, 1) => EnumVisit::Object(object),
++        EnumInput::Object(object, 1 | 2) => EnumVisit::Object(object),
+         _ => EnumVisit::Invalid,

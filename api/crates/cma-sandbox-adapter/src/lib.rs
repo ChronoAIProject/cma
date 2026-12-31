@@ -141,3 +141,5 @@ pub use hosted::{hosted_provider_relay, provider_relay_policy};
 pub use hosted::{hosted_provider_binding, provider_binding_policy};
 
 pub use hosted::{hosted_reply, reply_policy as hosted_reply_policy};
+
+pub use hosted::{runtime_decode, runtime_decode_policy};

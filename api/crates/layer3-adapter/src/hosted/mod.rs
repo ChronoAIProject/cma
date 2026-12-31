@@ -112,6 +112,7 @@ mod released_selection_tests;
 #[path = "reply_bridge.rs"]
 mod reply;
 mod retained_json;
+#[path = "runtime_decode_bridge.rs"]
 mod runtime_decode;
 mod sandbox_owner;
 mod sign_in_retention;

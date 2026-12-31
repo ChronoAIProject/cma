@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_decode_policy_spec.rs
++++ b/src/hosted/runtime_decode_policy_spec.rs
+@@ -23,3 +23,3 @@
+             count == 1 && selected == object,
+-        (EnumInput::Object(_, count), EnumVisit::Invalid) => count != 1,
++        (EnumInput::Object(_, _), EnumVisit::Invalid) => true,
+         (EnumInput::Other, EnumVisit::Invalid) => true,

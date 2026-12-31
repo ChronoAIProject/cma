@@ -1571,3 +1571,41 @@ items = [
     "hosted_reply_policy::hosted_git_revision_id_valid",
     "hosted_reply_policy::operation_name",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode admitted Hosted runtime values and preserve the selected diagnostic mode."
+items = [
+    "runtime_decode",
+    "runtime_decode::decode",
+    "runtime_decode::Error",
+    "runtime_decode::Error::Legacy",
+    "runtime_decode::Error::Legacy::0",
+    "runtime_decode::Error::Bounded",
+    "runtime_decode_policy",
+    "runtime_decode_policy::DecodeRoute",
+    "runtime_decode_policy::DecodeRoute::Bounded",
+    "runtime_decode_policy::DecodeRoute::Legacy",
+    "runtime_decode_policy::NumberVisit",
+    "runtime_decode_policy::NumberVisit::Unsigned",
+    "runtime_decode_policy::NumberVisit::Unsigned::0",
+    "runtime_decode_policy::NumberVisit::Signed",
+    "runtime_decode_policy::NumberVisit::Signed::0",
+    "runtime_decode_policy::NumberVisit::Float",
+    "runtime_decode_policy::EnumInput",
+    "runtime_decode_policy::EnumInput::Name",
+    "runtime_decode_policy::EnumInput::Name::0",
+    "runtime_decode_policy::EnumInput::Object",
+    "runtime_decode_policy::EnumInput::Object::0",
+    "runtime_decode_policy::EnumInput::Object::1",
+    "runtime_decode_policy::EnumInput::Other",
+    "runtime_decode_policy::EnumVisit",
+    "runtime_decode_policy::EnumVisit::Name",
+    "runtime_decode_policy::EnumVisit::Name::0",
+    "runtime_decode_policy::EnumVisit::Object",
+    "runtime_decode_policy::EnumVisit::Object::0",
+    "runtime_decode_policy::EnumVisit::Invalid",
+    "runtime_decode_policy::runtime_decode_route",
+    "runtime_decode_policy::runtime_number_visit",
+    "runtime_decode_policy::runtime_enum_visit",
+]

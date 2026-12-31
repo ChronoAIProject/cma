@@ -937,3 +937,6 @@ mod hosted_provider_binding;
 
 #[path = "boundary/hosted_reply.rs"]
 mod hosted_reply;
+
+#[path = "boundary/hosted_runtime_decode.rs"]
+mod hosted_runtime_decode;

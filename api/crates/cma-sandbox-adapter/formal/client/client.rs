@@ -548,3 +548,5 @@ mod hosted_provider_relay;
 mod hosted_provider_binding;
 
 mod hosted_reply;
+
+mod hosted_runtime_decode;

@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_decode_policy_spec.rs
++++ b/src/hosted/runtime_decode_policy_spec.rs
+@@ -10,3 +10,3 @@
+     match route {
+-        NumberVisit::Unsigned(value) => unsigned == Some(value),
++        NumberVisit::Unsigned(value) => unsigned == Some(value) || (unsigned == Some(42) && value == 43),
+         NumberVisit::Signed(value) => unsigned is None && signed == Some(value),

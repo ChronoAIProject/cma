@@ -1,6 +1,7 @@
-use super::*;
+use super::decode;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 
 fn equivalent<T: DeserializeOwned + Serialize>(value: Value) -> bool {
     let legacy = T::deserialize(&value);
