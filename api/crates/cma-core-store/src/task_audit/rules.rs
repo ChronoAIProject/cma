@@ -153,3 +153,35 @@ pub fn audit_sample_outcome<T>(observed: Option<Result<T, &'static str>>) -> Aud
         },
     }
 }
+
+/// One serial database read of the sampled task evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum EvidenceRead {
+    Agent,
+    SegmentedPoint,
+    LegacyIntegrityPoint,
+    LegacyScan,
+}
+
+// Rule — Each evidence read is reported under its existing label.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures evidence_read_name_rule(kind, name)))]
+pub fn evidence_read_name(kind: EvidenceRead) -> &'static str {
+    match kind {
+        EvidenceRead::Agent => "agent_lookup",
+        EvidenceRead::SegmentedPoint => "segmented_point_lookup",
+        EvidenceRead::LegacyIntegrityPoint => "legacy_integrity_point_lookup",
+        EvidenceRead::LegacyScan => "legacy_scan",
+    }
+}
+
+// Rule — A read cut off by the deadline reports its label and elapsed time together. No active read reports neither.
+#[cfg_attr(verus_keep_ghost, verus_spec(partial => ensures partial_evidence_read_rule(active, partial)))]
+pub fn partial_evidence_read(
+    active: Option<(EvidenceRead, u64)>,
+) -> (Option<&'static str>, Option<u64>) {
+    match active {
+        Some((kind, elapsed)) => (Some(evidence_read_name(kind)), Some(elapsed)),
+        None => (None, None),
+    }
+}

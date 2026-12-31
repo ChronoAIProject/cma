@@ -1,5 +1,6 @@
 pub use cma_conversation_domain::agent_output_index::MAX_DURABLE_AGENT_MESSAGE_BYTES;
 use cma_conversation_domain::agent_output_index::{AgentOutputEvent, AgentOutputRecord};
+use cma_conversation_domain::output_change_rules::output_call;
 use cma_conversation_domain::published_text::published_text;
 use layer3_adapter::ConversationUpdate;
 
@@ -94,6 +95,11 @@ impl AgentOutputRecord for AgentLogEntry {
 }
 
 impl AgentLogEntry {
+    /// The tool call that this row starts, updates or reports output for.
+    pub fn output_call(&self) -> Option<&str> {
+        output_call(self.output())
+    }
+
     pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
         match &self.kind {
             super::AgentLogKind::TurnStarted {

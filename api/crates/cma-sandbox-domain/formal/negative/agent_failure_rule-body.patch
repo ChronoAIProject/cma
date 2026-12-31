@@ -1,0 +1,9 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -51,5 +51,5 @@
+     detail: &str,
+ ) -> Result<AgentStatus, SandboxModelError> {
+-    if !matches!(status, AgentStatus::Starting) || !nonblank(class) || !nonblank(detail) {
++    if !matches!(status, AgentStatus::Starting) || !nonblank(class) {
+         return Err(SandboxModelError::InvalidValue {
+             field: "agent.failure",

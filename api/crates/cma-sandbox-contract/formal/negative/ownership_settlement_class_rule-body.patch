@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure.rs
++++ b/src/owner_protocol/failure.rs
+@@ -138,3 +138,3 @@
+     if let Some(origin) = origin {
+-        return origin;
++        return Failure::Unclassified;
+     }

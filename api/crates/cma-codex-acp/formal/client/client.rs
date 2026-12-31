@@ -7,6 +7,14 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 #[path = "session_open_client.rs"]
 mod session_open;
+#[path = "open_evidence_client.rs"]
+mod open_evidence;
+#[path = "auth_client.rs"]
+mod auth;
+#[path = "mcp_client.rs"]
+mod mcp;
+#[path = "session_client.rs"]
+mod session_rules;
 
 verus! {
 

@@ -1,0 +1,7 @@
+--- a/src/file_receiver_retry_rules.rs
++++ b/src/file_receiver_retry_rules.rs
+@@ -29,3 +29,3 @@
+ pub fn receiver_retry_window_seconds() -> u64 {
+-    8
++    9
+ }

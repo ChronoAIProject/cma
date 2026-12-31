@@ -161,12 +161,12 @@ struct ExpectedPage {
 
 #[test]
 fn retained_publication_preserves_effect_and_attachment() {
-    use RetainedAgentPublication::{
+    use cma_core_store::retained_revive_agents::rules::AgentPublication::{
         PauseAdmission, PauseCancellation, Revive, UpdateAdmission, UpdateRollback, UpdateTarget,
     };
 
     let attachment = doc! {"version": 1_i64};
-    for (publication, effect, expected) in [
+    let publications: [(RetainedAgentPublication<'_>, _, _); 6] = [
         (PauseAdmission, "pause.park_agent", None),
         (PauseCancellation, "pause.restore_agent", None),
         (UpdateAdmission, "update.park_agent", None),
@@ -185,7 +185,8 @@ fn retained_publication_preserves_effect_and_attachment() {
             "update.publish_rollback_agent",
             Some(Some(&attachment)),
         ),
-    ] {
+    ];
+    for (publication, effect, expected) in publications {
         assert_eq!(publication.effect(), effect);
         assert_eq!(publication.attachment(), expected);
     }
@@ -286,4 +287,130 @@ async fn retained_agent_scoped_reads_keep_query_order() {
     .await
     .unwrap();
     assert!(scope.pages.is_empty());
+}
+
+fn ready_workspace() -> layer2_core::sandbox::Workspace {
+    use layer2_core::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::sandbox::{
+        WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    };
+    use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
+
+    let now = "2026-12-31T00:00:00Z".to_owned();
+    layer2_core::sandbox::Workspace {
+        id: WorkspaceId("wks_fixture".into()),
+        sandbox_id: SandboxId("sbx_lifecycle".into()),
+        owner: SubjectId::new("owner"),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: WorkspaceProfileId("wkp_fixture".into()),
+            revision: 2,
+            digest: "b".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
+                    name: "fixture".into(),
+                },
+                name: "fixture".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
+            },
+        },
+        name: "fixture".into(),
+        path: "/home/cma/fixture".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Ready,
+        work: WorkspaceWorkState::new(now.clone()),
+        next_worktree_number: 2,
+        created_at: now.clone(),
+        ready_at: Some(now),
+        failed: None,
+        removed_at: None,
+        revision: 1,
+    }
+}
+
+#[tokio::test]
+async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
+    use layer2_core::profiles::AgentProfileRef;
+    use layer2_core::{AgentProfileId, SandboxId, SubjectId};
+
+    let database = Client::with_options(ClientOptions::default())
+        .unwrap()
+        .database("retained_fixture");
+    let page = |collection, filter, rows| ExpectedPage {
+        collection,
+        filter,
+        limit: 32,
+        rows,
+    };
+    let own = ready_workspace();
+    let mut pinned = own.clone();
+    pinned.profile.content.agent_profiles =
+        vec![AgentProfileRef::new(AgentProfileId("agp_first".into()), 2)];
+    let slots = doc! {
+        "sandbox_id": "sbx_lifecycle",
+        "workspace_id": "wks_fixture",
+        "owner": "owner",
+        "creation_key": {"$regex": "^(workspace-profile|trigger-profile):"},
+    };
+    let check = async |sandbox: &str, owner: &str, stored, agent_pages: Vec<ExpectedPage>| {
+        let mut scope = ScopedReads {
+            pages: VecDeque::from([page(
+                "workspaces",
+                doc! {"sandbox_id": sandbox, "status": "ready"},
+                vec![doc! {"_id": "wks_fixture"}],
+            )]),
+            overflow: None,
+        };
+        scope.pages.extend(agent_pages);
+        let result = verify_pause_profile_roster(
+            &mut scope,
+            &database.collection("workspaces"),
+            &database.collection("agents"),
+            &SandboxId(sandbox.into()),
+            &SubjectId(owner.into()),
+            |_| Ok(Clone::clone(stored)),
+            |_| panic!("no Agent row was stored"),
+        )
+        .await;
+        assert!(scope.pages.is_empty());
+        result
+    };
+    assert!(check("sbx_lifecycle", "owner", &own, vec![]).await.is_ok());
+    for (sandbox, owner) in [("other", "owner"), ("sbx_lifecycle", "other")] {
+        assert!(matches!(
+            check(sandbox, owner, &own, vec![]).await,
+            Err(RetainedReviveAgentReadError::Domain(
+                SandboxStoreError::Corrupt(_)
+            ))
+        ));
+    }
+    // The last page ends the search for the Agent that the profile still needs.
+    assert!(matches!(
+        check(
+            "sbx_lifecycle",
+            "owner",
+            &pinned,
+            vec![page("agents", slots, vec![])],
+        )
+        .await,
+        Err(RetainedReviveAgentReadError::Domain(
+            SandboxStoreError::Conflict
+        ))
+    ));
+}
+
+#[test]
+fn a_short_roster_page_cannot_leave_a_profile_waiting() {
+    use cma_core_store::retained_revive_agents::rules::{roster_step, RosterStep};
+
+    for rows in [0, 31, 32] {
+        assert_eq!(roster_step(false, rows, 32), RosterStep::Complete);
+    }
+    assert_eq!(roster_step(true, 0, 32), RosterStep::Conflict);
+    assert_eq!(roster_step(true, 31, 32), RosterStep::Conflict);
+    assert_eq!(roster_step(true, 32, 32), RosterStep::ReadNext);
 }

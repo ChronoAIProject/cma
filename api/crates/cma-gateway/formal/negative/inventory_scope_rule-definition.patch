@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory_spec.rs
++++ b/src/rules/removal_inventory_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    matches == (!extra && match owner {
++    matches ==> (!extra && match owner {
+         InventoryOwner::Person(_) => first.is_none(),

@@ -1,0 +1,11 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -70,7 +70,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_target_rule(state, result)))]
+ pub fn failure_target<V, L>(state: &PolicyState<V, L>) -> Option<&L> {
+     match state {
+-        PolicyState::Platform(Some(loaded)) => Some(loaded),
++        PolicyState::Platform(Some(_)) => None,
+         _ => None,
+     }
+ }

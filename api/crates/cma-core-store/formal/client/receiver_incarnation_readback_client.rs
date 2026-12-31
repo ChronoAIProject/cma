@@ -1,10 +1,11 @@
+use cma_sandbox_domain::lease::LeaseObservation;
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     receiver_bound_sandbox, receiver_durable_epoch, receiver_next_owner_epoch, receiver_owner_read_plan,
     ReceiverOwnerIdentity, ReceiverWatermark, ReceiverWatermarkRefusal,
 };
 use cma_core_store::sandbox_storage::receiver_incarnation_readback::rules::{
     incarnation_field, match_decoded_receiver, read_receiver_if_authorized, read_receiver_reservation_pair, receiver_binding_matches, receiver_owner_epoch_matches,
-    receiver_refresh_action, receiver_refresh_claim_action, receiver_refresh_lease, receiver_refresh_required,
+    receiver_refresh_action, receiver_refresh_claim_action, receiver_refresh_lease, receiver_refresh_required, refresh_lease,
     receiver_reservation_epoch, receiver_reservation_fields, ReceiverBound, ReceiverExpected,
     ReceiverRefreshLease, ReceiverRefreshLeaseMatch, ReceiverRuntime,
 };
@@ -318,5 +319,11 @@ verus! {
             && (previous_epoch > current_epoch ==> changed_fence is Refuse)
             && same is UseCurrent && wrong_lease is Refuse && wrong_target is Refuse;
         assert(exact); // checks receiver_refresh_claim_rule with receiver_incarnation_readback_client::linked_receiver_refresh_claim in receiver_incarnation_readback::refresh_checks_lease_and_target_before_replacement_binding
+    }
+
+    pub fn the_lineage_keeps_every_field(held: LeaseObservation<'_>) {
+        let ghost seen = held;
+        let lineage = refresh_lease(held);
+        assert(lineage.operation_id == seen.id && lineage.kind == seen.kind && lineage.phase == seen.phase && lineage.fence == seen.fence && lineage.originating_fence == seen.origin && lineage.member == seen.owner && lineage.deadline_at_ms == seen.deadline_ms); // checks refresh_lease_rule with receiver_incarnation_readback_client::the_lineage_keeps_every_field in receiver_incarnation_readback::the_lineage_keeps_every_field_of_the_held_lease
     }
 }

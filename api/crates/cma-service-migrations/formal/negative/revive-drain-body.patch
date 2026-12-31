@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -112,3 +112,3 @@
+ pub fn revive_drained(rows: usize) -> bool {
+-    rows == 0
++    rows <= 1
+ }

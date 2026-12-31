@@ -19,6 +19,48 @@ fn request(value: serde_json::Value) -> AgentLifecycleCreateRequest {
 }
 
 #[test]
+fn creation_and_normalized_rename_share_the_name_rule() {
+    use layer2_core::sandbox::{AgentOperationError, AgentPreferencesUpdate};
+
+    let rename = |name: &str| AgentPreferencesUpdate::Title {
+        title: name.to_owned(),
+        expected_revision: 0,
+    };
+    for name in ["测".repeat(64), "🦀".repeat(64), "a b".to_owned()] {
+        let input = request(json!({"name":name}));
+        validate_request(&input).unwrap();
+        assert_eq!(validation::initial_title(&input), Some(name.clone()));
+        rename(&name).validate().unwrap();
+    }
+    for name in [
+        "测".repeat(65),
+        "🦀".repeat(65),
+        "".into(),
+        "   ".into(),
+        "a\nb".into(),
+        "a\u{85}b".into(),
+    ] {
+        let Err(AgentLifecycleProvisioningError::Invalid(create)) =
+            validate_request(&request(json!({"name":name})))
+        else {
+            panic!("unexpected creation result for {name:?}");
+        };
+        let Err(AgentOperationError::InvalidRequest(update)) = rename(&name).validate() else {
+            panic!("unexpected rename result for {name:?}");
+        };
+        assert_eq!(create, update);
+        assert_eq!(create, layer2_core::INVALID_AGENT_NAME);
+    }
+    for name in [" a", "a\u{3000}"] {
+        assert!(matches!(
+            validate_request(&request(json!({"name":name}))),
+            Err(AgentLifecycleProvisioningError::Invalid(detail)) if detail == layer2_core::INVALID_AGENT_NAME
+        ));
+        rename(name.trim()).validate().unwrap();
+    }
+}
+
+#[test]
 fn contextual_requests_inherit_image_and_only_existing_key_scope() {
     let valid = request(json!({"name":"Second Agent", "workspace_id":"wk_existing"}));
     validate_request(&valid).unwrap();

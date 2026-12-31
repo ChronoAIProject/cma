@@ -43,7 +43,7 @@ impl Reference {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB ClientSession, BSON and content_digest apply the exact allocation, policy and retention plans in the caller's transaction. | legacy_history::rules::legacy_history_query | legacy_history::rules::legacy_history_select | legacy_history::rules::legacy_history_allocation | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate | legacy_history::rules::legacy_history_count | legacy_history::rules::legacy_tombstone_material | legacy_history::rules::legacy_history_replay | legacy_history::rules::legacy_history_increment | legacy_history::rules::legacy_history_match
+    // formal: blocked — Apply the exact allocation, policy and retention plans in the caller's transaction. | MongoDB ClientSession, BSON and content_digest | Decided by the legacy_history::rules functions for query, select, allocation, policy, count, tombstone, replay, increment and match. | legacy_history::a_late_tombstone_is_retained_once_under_its_own_policy
     pub async fn retain_late_upload_tombstone(
         &self,
         sandbox_id: &str,
@@ -170,7 +170,7 @@ impl CoreStore {
     }
 }
 
-// formal: blocked — BSON and content_digest serialize the exact ordered policy material for the retention gate. | legacy_history::rules::legacy_policy_layout | legacy_history::rules::legacy_policy_gate
+// formal: blocked — Serialize the exact ordered policy material for the retention gate. | BSON and content_digest | Decided by legacy_history::rules::legacy_policy_layout and legacy_history::rules::legacy_policy_gate. | legacy_history::a_late_tombstone_is_retained_once_under_its_own_policy
 fn check_legacy_policy(
     record: &Document,
     allocation_id: &str,

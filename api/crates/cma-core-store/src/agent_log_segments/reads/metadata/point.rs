@@ -67,7 +67,7 @@ pub(super) struct MongoMetadataReader<'a, P> {
 impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
     type Budget = PreviewBudget<P>;
 
-    // formal: no decision — Apply the exact original budget and sort to the caller session.
+    // formal: core — Apply the exact original budget and sort to the caller session. | agent_log_segments::preview_budget::rules::query_plan
     async fn budgeted(
         &mut self,
         budget: &mut Self::Budget,
@@ -79,7 +79,7 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
             .await
     }
 
-    // formal: no decision — Use the original proof-budget query and snapshot.
+    // formal: blocked — Use the original proof-budget query and snapshot. | MongoDB driver and the measurement of the caller | No choice here. Decided by stale_turns::rules::point_read and stale_turns::rules::point_row. | stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
     async fn standard(&mut self, filter: Document, snapshot: bool) -> Result<Option<Document>> {
         let query = find_with_proof_budget(self.source, filter, self.session, snapshot);
         P::measure_segmented_point(query)

@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_storage::retention_plan::{
-    first_sidecar, next_sidecar, probe_agent, scan, ObservedSchema, SidecarStep,
+    first_sidecar, next_sidecar, probe_agent, scan, scan_step, ObservedSchema, ScanStep,
+    SidecarStep,
 };
 use vstd::prelude::*;
 
@@ -29,6 +30,17 @@ pub fn retain_unless_unmarked_legacy_row_has_a_readable_id() {
     let ghost exact = legacy == id && narrow == id && wide == id && marker.is_none()
         && version.is_none() && malformed.is_none() && unreadable.is_none();
     assert(exact); // checks agent_log_retention_row with retention_plan_client::retain_unless_unmarked_legacy_row_has_a_readable_id in agent_log_strand_c::retention_uses_exact_scope_schema_markers_and_sidecar_order
+}
+
+pub fn release_only_after_the_last_row_without_a_witness(id: &str) {
+    let legacy = (ObservedSchema::Int64(1), (false, false, false), Some(id));
+    let probe = scan_step(false, Some(legacy));
+    let marked = scan_step(false, Some((ObservedSchema::Missing, (true, false, false), Some(id))));
+    let witness = scan_step(true, None);
+    let end = scan_step(false, None);
+    let ghost exact = probe == ScanStep::Probe(id) && marked is Retain && witness is Retain
+        && end is Release;
+    assert(exact); // checks agent_log_retention_scan_step with retention_plan_client::release_only_after_the_last_row_without_a_witness in agent_log_encoding::retention_releases_only_after_the_last_row_without_a_witness
 }
 
 pub fn skip_only_global_policy_and_keep_the_first_witness() {

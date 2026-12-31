@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -179,3 +179,3 @@
+     ::vstd::prelude::proof! { assert(offered@.take(i as int) =~= offered@); }
+-    crate::rules::valid_key_set(retained, has_retry, equal_policy_keys(&active, &catalog))
++    crate::rules::valid_key_set(retained, has_retry, true)
+ }

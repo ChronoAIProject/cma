@@ -116,6 +116,13 @@ impl AgentStore for MongoSandboxStore {
         Ok(agent)
     }
 
+    async fn retained_choice_warning(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<layer2_core::sandbox::RetainedChoiceWarning>, SandboxStoreError> {
+        super::retained_choice_warning::read(self, agent).await
+    }
+
     async fn save_agent(
         &self,
         expected_revision: u64,

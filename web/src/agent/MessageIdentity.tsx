@@ -1,3 +1,4 @@
+import { useDeferredValue } from 'react';
 import { AgentMascot } from '../brand/AgentMascot';
 import type { User } from '../auth/types';
 
@@ -14,11 +15,12 @@ export function messageAuthor(
 }
 
 export function AssistantAvatar({ continued }: { readonly continued?: boolean }) {
+  const showArtwork = useDeferredValue(!continued, false);
   return (
     <span className="message__avatar" aria-hidden="true">
-      {continued ? null : (
+      {!continued && showArtwork ? (
         <AgentMascot visual={{ action: 'ready', label: 'Chrono Agent' }} size={32} decorative />
-      )}
+      ) : null}
     </span>
   );
 }

@@ -1,6 +1,9 @@
 use cma_core_store::agent_title_state::mutation::rules::Source;
 use cma_core_store::agent_titles::{map_store_error, rules::*, snapshot_session};
-use layer2_core::sandbox::{store::SandboxStoreError, AgentTitleStoreError};
+use layer2_core::sandbox::{
+    store::SandboxStoreError, AgentTitleStoreError, SandboxLifecycleBlocker, SandboxQuotaUsage,
+    SandboxStatus,
+};
 
 const LINEAGE: TitleLineage<'static> = TitleLineage {
     workspace: "wks",
@@ -136,40 +139,122 @@ fn only_a_full_prefix_is_certified() {
     assert!(!title_prefix_complete(201, 200));
 }
 
+/// An error without a sample does not compile, because the match names every error.
+macro_rules! store_errors {
+    ($($kind:ident $(($value:expr))? $({ $($field:ident: $part:expr),* })?,)*) => {
+        fn every_store_error() -> Vec<(&'static str, SandboxStoreError)> {
+            vec![$((stringify!($kind), SandboxStoreError::$kind $(($value))? $({ $($field: $part),* })?)),*]
+        }
+
+        fn error_name(error: &SandboxStoreError) -> &'static str {
+            match error {
+                $(SandboxStoreError::$kind { .. } => stringify!($kind),)*
+            }
+        }
+    };
+}
+
+store_errors! {
+    AccountDeletionInProgress,
+    Budget(layer2_core::budget::BudgetError::Unavailable),
+    AdmissionPaused,
+    SessionCapacityUnavailable,
+    TransactionCleanupCapacityExhausted,
+    NotFound,
+    Duplicate,
+    Conflict,
+    AuthorityEnded,
+    CheckpointInProgress,
+    LifecycleBusy { status: SandboxStatus::Paused, reason: SandboxLifecycleBlocker::NotActive },
+    SequenceConflict,
+    CaptureAdvanced,
+    CommandOutputMismatch,
+    AgentLogCapacityExceeded,
+    LimitReached { limit: 1, live: 1, usage: SandboxQuotaUsage::default() },
+    GlobalCapacityReached,
+    SandboxNotReady,
+    RetainedRuntimeUnverified,
+    WorkspaceRemovalSandboxPaused,
+    WorkspaceNameConflict,
+    WorkspaceLimitReached { limit: 1, live: 1 },
+    WorkspaceHasLiveAgents,
+    WorkspaceOriginConflict,
+    WorkspaceRecoveryConflict,
+    SandboxOriginConflict,
+    WorkspaceNotReady,
+    AgentLimitReached { limit: 1, live: 1 },
+    FirstMessageAttributionInvalid,
+    AgentCreationConflict,
+    InvalidPage,
+    InvalidTransaction("private detail"),
+    Unavailable("private detail".into()),
+    AgentMessageUpdateUnpublished("private detail".into()),
+    Corrupt("private detail".into()),
+}
+
 #[test]
 fn store_failures_keep_their_title_meaning() {
-    for (store, title) in [
-        (SandboxStoreError::NotFound, AgentTitleStoreError::NotFound),
+    // The six errors that a title caller can tell apart. Every other error is an unavailable store.
+    let named = [
         (
-            SandboxStoreError::Duplicate,
+            "NotFound",
+            StoreFailure::NotFound,
+            AgentTitleStoreError::NotFound,
+        ),
+        (
+            "Duplicate",
+            StoreFailure::Duplicate,
             AgentTitleStoreError::Duplicate,
         ),
         (
-            SandboxStoreError::SequenceConflict,
+            "SequenceConflict",
+            StoreFailure::SequenceConflict,
             AgentTitleStoreError::SequenceConflict,
         ),
         (
-            SandboxStoreError::AgentLogCapacityExceeded,
+            "AgentLogCapacityExceeded",
+            StoreFailure::LogCapacity,
             AgentTitleStoreError::AgentLogCapacityExceeded,
         ),
         (
-            SandboxStoreError::InvalidPage,
+            "InvalidPage",
+            StoreFailure::InvalidPage,
             AgentTitleStoreError::InvalidPage,
         ),
         (
-            SandboxStoreError::Corrupt("private detail".into()),
+            "Corrupt",
+            StoreFailure::Corrupt,
             AgentTitleStoreError::Corrupt,
         ),
+    ];
+    let errors = every_store_error();
+    assert_eq!(errors.len(), 35);
+    for (name, error) in errors {
+        assert_eq!(error_name(&error), name);
+        let (failure, title) = named.iter().find(|(known, ..)| *known == name).map_or(
+            (StoreFailure::Other, AgentTitleStoreError::Unavailable),
+            |(_, failure, title)| (*failure, title.clone()),
+        );
+        assert_eq!(StoreFailure::from(error.clone()), failure, "{name}");
+        assert_eq!(map_store_error(error), title, "{name}");
+    }
+    // Each title failure has its own public error.
+    for (failure, title) in [
+        (TitleFailure::NotFound, AgentTitleStoreError::NotFound),
+        (TitleFailure::Duplicate, AgentTitleStoreError::Duplicate),
         (
-            SandboxStoreError::Conflict,
-            AgentTitleStoreError::Unavailable,
+            TitleFailure::SequenceConflict,
+            AgentTitleStoreError::SequenceConflict,
         ),
         (
-            SandboxStoreError::Unavailable("private detail".into()),
-            AgentTitleStoreError::Unavailable,
+            TitleFailure::LogCapacity,
+            AgentTitleStoreError::AgentLogCapacityExceeded,
         ),
+        (TitleFailure::InvalidPage, AgentTitleStoreError::InvalidPage),
+        (TitleFailure::Corrupt, AgentTitleStoreError::Corrupt),
+        (TitleFailure::Unavailable, AgentTitleStoreError::Unavailable),
     ] {
-        assert_eq!(map_store_error(store), title);
+        assert_eq!(AgentTitleStoreError::from(failure), title);
     }
 }
 

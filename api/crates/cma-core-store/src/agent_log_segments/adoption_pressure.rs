@@ -8,13 +8,15 @@ use layer2_core::sandbox::{
 use mongodb::bson::{Document, RawDocumentBuf};
 
 pub mod rules;
-use rules::reaches_entry_trigger;
+use rules::{
+    bytes_below_trigger, measures_current_history, reaches_entry_trigger, MeasuredHistory,
+};
 
 // Leave room for a burst of events and for reopening while a writer is busy.
 const ENTRY_TRIGGER: u64 = NORMAL_AGENT_LOG_ENTRIES * 3 / 4;
 const BYTE_TRIGGER: usize = super::NORMAL_AGENT_LOG_BYTES * 3 / 4;
 
-// formal: blocked — Read retained BSON integrity and measure each encoded row in the original order.
+// formal: core — Stage a history that reaches the entry or byte trigger, or whose stored size is not current. | agent_log_segments::adoption_pressure::rules::bytes_below_trigger
 pub fn needs_segment(
     row: &Document,
     current: &Agent,
@@ -26,9 +28,15 @@ pub fn needs_segment(
         return Ok(true);
     }
     let Some(summary) = parse_integrity(row)?.filter(|summary| {
-        summary.bound_agent_revision == current.revision
-            && summary.head_seq == head
-            && summary.entry_count == head
+        measures_current_history(
+            MeasuredHistory {
+                revision: summary.bound_agent_revision,
+                head: summary.head_seq,
+                entries: summary.entry_count,
+            },
+            current.revision,
+            head,
+        )
     }) else {
         // Do not guess the size of an unmeasured legacy history.
         return Ok(true);
@@ -38,10 +46,10 @@ pub fn needs_segment(
     for log in logs {
         let raw = RawDocumentBuf::try_from(&encode(log, &mut turn)?)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        bytes = bytes.saturating_add(raw.as_bytes().len());
-        if bytes >= BYTE_TRIGGER {
+        let Some(total) = bytes_below_trigger(bytes, raw.as_bytes().len(), BYTE_TRIGGER) else {
             return Ok(true);
-        }
+        };
+        bytes = total;
     }
-    Ok(bytes >= BYTE_TRIGGER)
+    Ok(bytes_below_trigger(bytes, 0, BYTE_TRIGGER).is_none())
 }

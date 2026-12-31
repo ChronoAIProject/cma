@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn release_open_slot(queued: usize) -> usize {
+-    queued.saturating_sub(1)
++    queued.saturating_sub(2)
+ }

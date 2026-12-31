@@ -5,12 +5,15 @@ pub mod checked_observation {
     pub use crate::observation_rules::{
         bundle_value, descriptor_protected, entry_refusal, folded_contains, folded_match_at, folded_suffix,
         hash_complete, in_effective_hash, mark_allowed, missing_public_projection, origin_fields,
-        plan_observation_update, project_if_public, protect_descriptor, publish_value,
+        descriptor_bundle_value, plan_observation_update, plan_public_observation,
+        project_if_public, protect_descriptor, publish_value,
         registry_visibility, reject_conflict, row_redacted, scope_applies, select_row,
         state_fields, unresolved_public, ObservationUpdate, OriginFields, PublishedValue,
-        RowSelection,
+        accepts_descriptor_mark, contains_descriptor, descriptor_entry_refusal,
+        plan_published_observation, RowSelection,
     };
     use crate::{BundleId, Mode, Origin, Reason, Scope, State};
+    use crate::descriptor::Descriptor;
     use vstd::prelude::*;
 
     verus! {
@@ -199,6 +202,42 @@ pub mod checked_observation {
         }
     }
 
+    #[verifier::prophetic]
+    pub open spec fn public_observation_available<'a,
+        P: FnOnce() -> Option<PublicValue>, R: FnOnce(&'a Descriptor) -> bool,
+    >(descriptor: &'a Descriptor, projector: P, registered: R) -> bool {
+        let protected = crate::descriptor::descriptor_protection(descriptor, true);
+        &&& protected || projector.requires(())
+        &&& !protected && projector.ensures((), None) ==> registered.requires((descriptor,))
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn public_observation_rule<'a,
+        P: FnOnce() -> Option<PublicValue>, R: FnOnce(&'a Descriptor) -> bool,
+    >(descriptor: &'a Descriptor, origin: Origin, projector: P, registered: R,
+        plan: &(Observed, Option<Code>),
+    ) -> bool {
+        let protected = crate::descriptor::descriptor_protection(descriptor, true);
+        &&& plan.0.state == State::Effective
+        &&& plan.0.origin == Some(origin)
+        &&& if protected { plan.0.value is None } else { projector.ensures((), plan.0.value) }
+        &&& if protected || plan.0.value is Some {
+            plan.1 is None
+        } else {
+            (plan.1 is None || plan.1 == Some(Code::ProjectionRefused))
+                && registered.ensures((descriptor,), plan.1 is Some)
+        }
+    }
+
+    pub open spec fn descriptor_bundle_rule(descriptor: &Descriptor, value: Option<&str>) -> bool {
+        let expected = if crate::descriptor::descriptor_protection(descriptor, true) {
+            None
+        } else {
+            Some("[EXPANDED]")
+        };
+        optional_text(value, expected)
+    }
+
     pub open spec fn optional_text(actual: Option<&str>, expected: Option<&str>) -> bool {
         match (actual, expected) {
             (Some(actual), Some(expected)) => actual@ == expected@,
@@ -248,6 +287,65 @@ pub mod checked_observation {
             State::Deferred(_) => "deferred",
         };
         fields.0@ == expected@ && fields.1 == reason
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn descriptor_observations<'a, T, F: Fn((&'a T, &'a T)) -> bool>(
+        registry: Seq<&'a T>, requested: &'a T, same: F,
+    ) -> bool {
+        &&& forall |i: int| 0 <= i < registry.len() ==>
+            #[trigger] same.requires(((registry[i], requested),))
+        &&& forall |i: int| 0 <= i < registry.len()
+            && #[trigger] same.ensures(((registry[i], requested),), false) ==>
+            !same.ensures(((registry[i], requested),), true)
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn registered_identity<'a, T, F: Fn((&'a T, &'a T)) -> bool>(
+        registry: Seq<&'a T>, requested: &'a T, same: F, found: bool,
+    ) -> bool {
+        found <==> exists |i: int| 0 <= i < registry.len()
+            && #[trigger] same.ensures(((registry[i], requested),), true)
+    }
+
+    pub open spec fn descriptor_entry_rule(
+        owned: bool, descriptor: &Descriptor, refusal: Option<Code>,
+    ) -> bool {
+        if !owned {
+            refusal == Some(Code::Unregistered)
+        } else if crate::descriptor::valid_descriptor_instance(descriptor, true) {
+            refusal is None
+        } else {
+            refusal == Some(Code::InvalidDescriptor)
+        }
+    }
+
+    pub open spec fn descriptor_mark_rule(state: State, expected: Option<Reason>, allowed: bool) -> bool {
+        allowed <==> !(state is Effective) && (state matches State::Deferred(reason) ==> expected == Some(reason))
+    }
+
+    pub open spec fn unobserved_publication(observed: Observed, state: State) -> bool {
+        observed.state == state && observed.origin is None && observed.value is None
+    }
+
+    pub open spec fn published_observation_rule(
+        scope: Scope, mode: Mode, entry: Option<(bool, Option<Observed>)>,
+        fallback: Option<Reason>, plan: (Observed, Option<Code>),
+    ) -> bool {
+        if !scope_rule(scope, mode, true) {
+            unobserved_publication(plan.0, State::NotApplicable(Reason::OutsideScope)) && plan.1 is None
+        } else {
+            match entry {
+                Some((true, _)) => unobserved_publication(plan.0, State::Deferred(Reason::MissingObservation))
+                    && plan.1 == Some(Code::UnresolvedRead),
+                Some((false, Some(saved))) => plan.0 == saved && plan.1 is None,
+                _ => match fallback {
+                    Some(reason) => unobserved_publication(plan.0, State::Deferred(reason)) && plan.1 is None,
+                    None => unobserved_publication(plan.0, State::Deferred(Reason::MissingObservation))
+                        && plan.1 == Some(Code::MissingObservation),
+                },
+            }
+        }
     }
 
     }

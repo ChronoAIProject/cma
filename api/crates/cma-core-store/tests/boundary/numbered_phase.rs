@@ -112,3 +112,22 @@ fn numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time() {
         Err(SandboxStoreError::Corrupt(reason)) if reason == "owner_epoch exceeds the BSON integer range")
     );
 }
+
+#[test]
+fn one_type_is_a_scalar_and_several_types_stay_a_list() {
+    use cma_core_store::work_schema::numbered_phase::rules::{accepted_operand, PhaseBsonTypes};
+
+    let scalar = |tag: &'static str| Bson::from(tag);
+    let list = |tags: &'static [&'static str]| Bson::from(tags.to_vec());
+    for (accepted, expected) in [
+        (PhaseBsonTypes::One("object"), Bson::from("object")),
+        (PhaseBsonTypes::Any(&["int"]), Bson::from(vec!["int"])),
+        (
+            PhaseBsonTypes::Any(&["int", "long"]),
+            Bson::from(vec!["int", "long"]),
+        ),
+        (PhaseBsonTypes::Any(&[]), Bson::Array(vec![])),
+    ] {
+        assert_eq!(accepted_operand(accepted, scalar, list), expected);
+    }
+}

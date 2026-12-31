@@ -1,0 +1,7 @@
+--- a/src/warm_pool_qualification_spec.rs
++++ b/src/warm_pool_qualification_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (plan.is_some() <==> installed)
+-    &&& (plan.is_some() ==> plan.unwrap() == claim)
++    &&& (plan.is_some() ==> plan.unwrap().claim_key == claim.claim_key)
+ }

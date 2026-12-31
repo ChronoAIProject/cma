@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -151,3 +151,3 @@
+     if recovery.is_some() {
+-        Some("record.lifecycle.home_recovery.resume_pause")
++        Some("record.lifecycle.home_recovery")
+     } else {

@@ -251,7 +251,7 @@ impl<P: ReadPort> SuffixRows for MongoSuffix<'_, P> {
             .ok_or_else(|| SandboxStoreError::SequenceConflict.into())
     }
 
-    // formal: no decision — Apply the original final preview budget guard.
+    // formal: core — Apply the original final preview budget guard. | agent_log_reader_rules::permits_preview_read
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

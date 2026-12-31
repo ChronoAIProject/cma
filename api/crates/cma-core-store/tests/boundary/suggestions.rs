@@ -71,15 +71,12 @@ fn signed_coordinates_keep_the_existing_signed_bit_pattern() {
     assert_eq!(suggestion_signed(u64::MAX), -1);
 }
 
-#[test]
-fn stored_document_keeps_answer_creation_and_deadline_distinct() {
-    use cma_core_store::suggestions::{decode, document};
+fn suggestion_work() -> layer2_core::sandbox::suggestions::SuggestionWork {
     use layer2_core::sandbox::suggestions::{
         SuggestionContext, SuggestionStatus, SuggestionWork, STRATEGY_VERSION,
     };
-    use mongodb::bson::Bson;
 
-    let mut work = SuggestionWork {
+    SuggestionWork {
         id: "suggestion-1".into(),
         owner: SubjectId::new("subject"),
         agent_id: AgentId("agt_fixture".into()),
@@ -101,7 +98,15 @@ fn stored_document_keeps_answer_creation_and_deadline_distinct() {
         started_at_ms: Some(1010),
         deadline_ms: Some(1070),
         observation: None,
-    };
+    }
+}
+
+#[test]
+fn stored_document_keeps_answer_creation_and_deadline_distinct() {
+    use cma_core_store::suggestions::{decode, document};
+    use mongodb::bson::Bson;
+
+    let mut work = suggestion_work();
     let row = document(&work).unwrap();
     assert_eq!(row.get_i64("answer_sequence").unwrap(), 7);
     assert_eq!(row.get_i64("created_at_ms").unwrap(), 1000);
@@ -222,4 +227,52 @@ async fn parent_fence_writes_once_on_the_original_session() {
         assert_eq!(result, Ok(applied));
     }
     assert_eq!(writes, 2);
+}
+
+#[tokio::test]
+async fn a_stored_suggestion_answers_only_its_own_turn() {
+    use super::mongo_peer::{batch, Peer};
+    use cma_core_store::{suggestions::document, CoreStore};
+    use layer2_core::sandbox::AgentReadError;
+
+    let peer = Peer::start([]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let mut session = peer.client.start_session().await.unwrap();
+    let session_id = session.id().clone();
+    let work = suggestion_work();
+    let row = document(&work).unwrap();
+    let other_turn = AnswerContext {
+        turn_sequence: 2,
+        ..work.scope
+    };
+    let mut inconsistent = row.clone();
+    inconsistent.insert("owner", "another-subject");
+    for (scope, rows, expected) in [
+        (work.scope, vec![row.clone()], Ok(Some(work.clone()))),
+        (work.scope, vec![], Ok(None)),
+        (other_turn, vec![row], Err(AgentReadError::NotFound)),
+        (
+            work.scope,
+            vec![inconsistent],
+            Err(AgentReadError::Unavailable(
+                "suggestion persistence unavailable".into(),
+            )),
+        ),
+    ] {
+        peer.plan([batch("agent_suggestions", rows)]);
+        let actual = store
+            .read_suggestion_work(&work.owner, &work.agent_id, &scope, &mut session)
+            .await;
+        assert_eq!(actual, expected);
+        let commands = peer.commands();
+        let [command] = commands.as_slice() else {
+            panic!("expected one read, got {commands:?}");
+        };
+        assert_eq!(command.get_str("find").unwrap(), "agent_suggestions");
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            &lookup_filter(&work.owner, &work.agent_id, &scope)
+        );
+        assert_eq!(command.get_document("lsid").unwrap(), &session_id);
+    }
 }

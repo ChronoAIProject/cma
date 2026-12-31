@@ -58,7 +58,7 @@ pub(super) struct MongoPublication<'a> {
 }
 
 impl PublicationStore for MongoPublication<'_> {
-    // formal: no decision — Replace the Head with itself in the supplied session and return the original matched count.
+    // formal: blocked — Replace the Head with itself in the supplied session and return the original matched count. | BSON and MongoDB driver | No choice here. The filter is the whole prepared Head. | agent_log_encoding::driver_writes_return_the_drivers_own_error
     async fn fence_head(&mut self, head: &Head) -> Result<u64, TransactionLogError> {
         // The no-op joins the same Head write that publication uses to fence concurrent writers.
         let heads = majority_collection::<Document>(self.database, HEADS);

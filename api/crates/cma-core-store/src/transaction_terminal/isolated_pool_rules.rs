@@ -47,6 +47,12 @@ pub fn epoch_build_source<I, F>(
     }
 }
 
+/// Rule — Only a pool with its own client factory builds isolated clients.
+#[cfg_attr(verus_keep_ghost, verus_spec(isolated => ensures isolated_source_rule(source, isolated)))]
+pub fn isolated_source<I, F>(source: &ClientSource<I, F>) -> bool {
+    matches!(source, ClientSource::Isolated(_))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetirementAccess {
     LeaveFallback,

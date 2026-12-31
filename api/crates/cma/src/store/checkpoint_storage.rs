@@ -1,7 +1,5 @@
 //! Preserve the existing store entry points and application test fixtures.
-pub(crate) use cma_core_store::checkpoint_storage::{
-    checkpoint_object_key, checkpoint_object_key_base,
-};
+pub(crate) use cma_core_store::checkpoint_storage::checkpoint_object_key;
 #[cfg(not(test))]
 pub(crate) use cma_core_store::checkpoint_storage::{
     CheckpointBlobStore, RetiredCheckpointStorage,

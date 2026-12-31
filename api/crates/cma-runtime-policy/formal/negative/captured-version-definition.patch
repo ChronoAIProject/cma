@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -11,3 +11,3 @@
+     match result {
+-        None => capture is Values,
++        None => true,
+         Some(loaded) => capture matches Captured::Loaded(saved) && *loaded == *saved,

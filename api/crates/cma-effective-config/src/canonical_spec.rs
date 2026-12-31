@@ -1,6 +1,7 @@
 pub mod checked_canonical {
     pub use crate::canonical::*;
     pub use crate::observation::{collect_unresolved, publication_row, unresolved_names, unresolved_prefix, Observed, Row, RowValue};
+    pub use crate::observation::{row_value_wire, row_value_wire_rule, RowValueWire};
     pub use crate::redaction::PublicValue;
     pub use crate::registry_rows::*;
     use vstd::prelude::*;

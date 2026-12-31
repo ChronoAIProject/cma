@@ -2,6 +2,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use cma_codex_acp::{
+    account_status, credential_mode, login_declined, login_method, login_outcome,
+    select_login_field, should_fetch_account, AccountStatus, CredentialMode, LoginMethod,
+};
 use serde_json::{json, Map, Value};
 use tokio::sync::{oneshot, Mutex};
 
@@ -41,8 +45,9 @@ impl AuthState {
             .map(str::to_owned)
     }
 
+    // formal: core — Read the fetched flag and refresh the account only on the first observation. | auth_rules::should_fetch_account
     pub async fn ensure_account_type(&self, codex: &CodexProc) -> Option<String> {
-        if !self.fetched.load(Ordering::SeqCst) {
+        if should_fetch_account(self.fetched.load(Ordering::SeqCst)) {
             let _ = self.refresh_cached_account(codex).await;
         }
         self.account_type().await
@@ -54,19 +59,11 @@ impl AuthState {
     }
 
     pub async fn on_login_completed(&self, params: &Value) {
-        let success = params
-            .get("success")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let outcome = if success {
-            Ok(())
-        } else {
-            Err(params
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("Authentication failed")
-                .to_owned())
-        };
+        let outcome = login_outcome(
+            params.get("success").and_then(Value::as_bool),
+            params.get("error").and_then(Value::as_str),
+        )
+        .map_err(str::to_owned);
         if let Some(login_id) = params.get("loginId").and_then(Value::as_str) {
             if let Some(tx) = self.pending_logins.lock().await.remove(login_id) {
                 let _ = tx.send(outcome);
@@ -83,8 +80,8 @@ impl AuthState {
         client: &RpcPeer,
         codex: &CodexProc,
     ) -> Result<Value, RpcError> {
-        let result = retrieve_credentials(client, false, None).await?;
-        if result.get("mode").and_then(Value::as_str) == Some("warm") {
+        let (mode, result) = retrieve_credentials(client, false, None).await?;
+        if mode == CredentialMode::Warm {
             self.warm.store(true, Ordering::SeqCst);
             return Ok(json!({}));
         }
@@ -111,7 +108,7 @@ impl AuthState {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let previous_account_id = params.get("previousAccountId").and_then(Value::as_str);
-        let result = retrieve_credentials(client, true, previous_account_id).await?;
+        let (_mode, result) = retrieve_credentials(client, true, previous_account_id).await?;
         result
             .get("tokens")
             .cloned()
@@ -124,19 +121,19 @@ impl AuthState {
         codex: &CodexProc,
         params: &Value,
     ) -> Result<Value, RpcError> {
-        let method_id = params
-            .get("methodId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("authenticate requires methodId"))?;
-
-        let login_type = if method_id.contains("device") {
-            "chatgptDeviceCode"
-        } else if method_id.contains("chatgpt") {
-            "chatgpt"
-        } else {
-            return Err(RpcError::invalid_params(format!(
-                "Unsupported auth method: {method_id}"
-            )));
+        let method_id = params.get("methodId").and_then(Value::as_str);
+        let login_type = match login_method(method_id.map(str::as_bytes)) {
+            LoginMethod::DeviceCode => "chatgptDeviceCode",
+            LoginMethod::ChatGpt => "chatgpt",
+            LoginMethod::Missing => {
+                return Err(RpcError::invalid_params("authenticate requires methodId"))
+            }
+            LoginMethod::Unsupported => {
+                let method_id = method_id.unwrap_or_default();
+                return Err(RpcError::invalid_params(format!(
+                    "Unsupported auth method: {method_id}"
+                )));
+            }
         };
 
         let (tx, rx) = oneshot::channel();
@@ -153,15 +150,14 @@ impl AuthState {
             *self.any_login.lock().await = Some(tx);
         }
 
-        let url = start
-            .get("authUrl")
-            .or_else(|| start.get("verificationUrl"))
-            .or_else(|| start.get("url"))
-            .and_then(Value::as_str);
+        let url = select_login_field(
+            start.get("authUrl"),
+            start.get("verificationUrl"),
+            start.get("url"),
+        )
+        .and_then(Value::as_str);
         if let Some(url) = url {
-            let user_code = start
-                .get("userCode")
-                .or_else(|| start.get("code"))
+            let user_code = select_login_field(start.get("userCode"), start.get("code"), None)
                 .and_then(Value::as_str);
             let mut elicitation = Map::new();
             elicitation.insert("mode".into(), Value::String("url".into()));
@@ -178,7 +174,7 @@ impl AuthState {
             let reply = client
                 .send_request("elicitation/create", Value::Object(elicitation))
                 .await?;
-            if reply.get("action").and_then(Value::as_str) == Some("decline") {
+            if login_declined(reply.get("action").and_then(Value::as_str)) {
                 return Err(RpcError::auth_required());
             }
         }
@@ -202,23 +198,24 @@ impl AuthState {
             .await?;
         let account = resp.get("account").filter(|v| !v.is_null()).cloned();
         self.set_account(account.clone()).await;
-        Ok(match account {
-            None => json!({ "type": "unauthenticated" }),
-            Some(acc) => match acc.get("type").and_then(Value::as_str) {
-                Some("chatgpt") => {
-                    let mut out = Map::new();
-                    out.insert("type".into(), Value::String("chat-gpt".into()));
-                    if let Some(email) = acc.get("email") {
-                        out.insert("email".into(), email.clone());
-                    }
-                    if let Some(plan) = acc.get("planType") {
-                        out.insert("planType".into(), plan.clone());
-                    }
-                    Value::Object(out)
+        let kind = account
+            .as_ref()
+            .and_then(|acc| acc.get("type"))
+            .and_then(Value::as_str);
+        Ok(match account_status(kind) {
+            AccountStatus::ChatGpt => {
+                let mut out = Map::new();
+                out.insert("type".into(), Value::String("chat-gpt".into()));
+                if let Some(email) = account.as_ref().and_then(|acc| acc.get("email")) {
+                    out.insert("email".into(), email.clone());
                 }
-                Some("apiKey") => json!({ "type": "api-key" }),
-                _ => json!({ "type": "unauthenticated" }),
-            },
+                if let Some(plan) = account.as_ref().and_then(|acc| acc.get("planType")) {
+                    out.insert("planType".into(), plan.clone());
+                }
+                Value::Object(out)
+            }
+            AccountStatus::ApiKey => json!({ "type": "api-key" }),
+            AccountStatus::Unauthenticated => json!({ "type": "unauthenticated" }),
         })
     }
 
@@ -243,11 +240,12 @@ pub fn auth_methods() -> Value {
     ])
 }
 
+// formal: core — Decode the provider reply and apply the exact credential mode and account rules. | auth_rules::credential_mode
 async fn retrieve_credentials(
     client: &RpcPeer,
     force_refresh: bool,
     previous_account_id: Option<&str>,
-) -> Result<Value, RpcError> {
+) -> Result<(CredentialMode, Value), RpcError> {
     let result = client
         .send_request(
             "cma/codex/credentials",
@@ -259,21 +257,19 @@ async fn retrieve_credentials(
         .await
         .map_err(|_| RpcError::auth_required())?;
 
-    let mode = result.get("mode").and_then(Value::as_str);
-    if mode == Some("warm") && !force_refresh && previous_account_id.is_none() {
-        return Ok(result);
-    }
-    let valid = mode == Some("subscription")
-        && result
+    let mode = credential_mode(
+        result.get("mode").and_then(Value::as_str),
+        force_refresh,
+        previous_account_id,
+        result
             .pointer("/tokens/accessToken")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-        && result
+            .and_then(Value::as_str),
+        result
             .pointer("/tokens/chatgptAccountId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.is_empty() && previous_account_id.is_none_or(|prev| prev == id));
-    if !valid {
-        return Err(RpcError::auth_required());
+            .and_then(Value::as_str),
+    );
+    match mode {
+        CredentialMode::Warm | CredentialMode::Subscription => Ok((mode, result)),
+        CredentialMode::Refuse => Err(RpcError::auth_required()),
     }
-    Ok(result)
 }

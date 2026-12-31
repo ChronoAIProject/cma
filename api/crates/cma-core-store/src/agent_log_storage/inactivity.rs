@@ -8,9 +8,7 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{
-    encode_tail_filter, legacy_integrity::encode_after_head, INTEGRITY_HASH_BYTES, QUARANTINE_FIELD,
-};
+use super::{encode_tail_filter, INTEGRITY_HASH_BYTES, QUARANTINE_FIELD};
 
 pub mod audit;
 mod projection;
@@ -51,12 +49,12 @@ pub fn decode_progress(row: &Document) -> Result<Option<Progress>, SandboxStoreE
 }
 
 /// Produce the existing value stored under the progress field.
-// formal: blocked — Encode the existing fields with the original Serde representation. | BSON and Serde | The boundary case compares every encoded field and decodes the same record. | agent_log_strand_c::dormant_progress_preserves_bson_fields_and_refusals
+// formal: blocked — Encode the existing fields with the original Serde representation. | BSON and Serde | Serde writes the fields. A value that it refuses is the fixed corruption error. | agent_log_strand_c::dormant_progress_preserves_bson_fields_and_refusals
 pub fn encode_progress(progress: &Progress) -> Result<Document, SandboxStoreError> {
     mongodb::bson::serialize_to_document(progress).map_err(|_| invalid())
 }
 
-// formal: no decision — Construct the existing corruption error without inspecting input.
+// formal: blocked — Return the fixed corruption error. | standard text | The error type holds an owned text. | agent_log_strand_c::dormant_progress_preserves_bson_fields_and_refusals
 pub fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid legacy Agent inactivity proof".into())
 }
@@ -107,14 +105,19 @@ pub async fn inactivity_page_sizes(
     let (sort, order) = plan.sort;
     let (omit, include_id) = plan.metadata.omit_id;
     let (seq, include_seq) = plan.metadata.sequence;
+    let (identity, agent_id) = plan.filter.identity;
+    let mut filter = doc! { identity: agent_id };
+    if let Some((field, comparison, head)) = plan.filter.sequence {
+        filter.insert(field, doc! { comparison: head });
+    }
     source
         .aggregate([
-            doc! { matching: encode_after_head(plan.filter) },
+            doc! { matching: filter },
             doc! { sorting: { sort: order } },
             doc! { limit: plan.limit },
             doc! { projection: {
                 omit: include_id, seq: include_seq, (plan.metadata.schema): version_projection(),
-                (plan.bytes.field): encode_size(&plan.bytes),
+                (plan.bytes.field): encode_size(),
             } },
         ])
         .hint(Hint::Name(plan.hint.into()))
@@ -139,14 +142,16 @@ pub async fn inactivity_point_size(
         .aggregate([
             doc! { matching: { identity: id, owner: agent } },
             doc! { projection: { omit: include_id, (plan.schema): version_projection(),
-                (plan.bytes.field): encode_size(&plan.bytes),
+                (plan.bytes.field): encode_size(),
             } },
         ])
         .session(session)
         .await
 }
 
-fn encode_size(plan: &rules::SizeProjection) -> Document {
+// formal: core — Let the server measure the whole stored row. | BSON | Write the measured size as a 64-bit number. | agent_log_storage::inactivity::rules::size_projection
+fn encode_size() -> Document {
+    let plan = rules::size_projection();
     doc! { (plan.long): { (plan.bson_size): plan.root } }
 }
 

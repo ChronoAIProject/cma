@@ -24,7 +24,7 @@ pub trait AuditSnapshotPort: AuditEvidencePort {
 }
 
 impl CoreStore {
-    // formal: blocked — The system clock, MongoDB index read and Tokio timeout supply the sample's observed time and opening identity. | task_audit::rules::audit_sample_deadline | task_audit::rules::audit_sample_outcome | task_audit::rules::audit_bounds
+    // formal: blocked — Supply the sample's observed time and opening identity. | System clock, MongoDB index read and Tokio timeout | Decided by audit_sample_deadline, audit_sample_outcome and audit_bounds in task_audit::rules. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     pub async fn observe_task_audit(
         &self,
         port: &impl AuditSnapshotPort,
@@ -52,7 +52,7 @@ impl CoreStore {
         commands.client().database(&commands.namespace().db)
     }
 
-    // formal: blocked — The MongoDB driver supplies the session and both observed identities. | task_audit::cohort_rules::audit_snapshot_recheck | task_audit::cohort_rules::audit_snapshot_abort
+    // formal: blocked — Read the cohort on one snapshot session between both observed identities. | MongoDB driver | Decided by task_audit::cohort_rules::audit_snapshot_recheck and task_audit::cohort_rules::audit_snapshot_abort. | task_audit::an_audit_rechecks_its_index_and_ends_its_snapshot
     #[doc(hidden)]
     pub async fn observe_audit_snapshot(
         &self,

@@ -145,12 +145,15 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 mod advance;
 mod boundary;
 mod indexed;
+pub mod rules;
 mod suffix;
 mod telemetry;
+use rules::{response_scope, ResponseAccess};
 pub use telemetry::emit;
 use telemetry::{Attempt, Outcome};
 
 impl<P: ReadPort> ResponseReader<P> {
+    // formal: core — Report whether the exact Agent row carries the verified segmented envelope. | rules::envelope_mode
     pub async fn agent_output_available(&self, agent: &Agent) -> Result<bool, SandboxStoreError> {
         let row = self
             .0
@@ -161,6 +164,8 @@ impl<P: ReadPort> ResponseReader<P> {
             .ok_or(SandboxStoreError::NotFound)?;
         Ok(read_format(&row)?.is_some())
     }
+
+    // formal: core — Read only the exact captured head for the requested turn. | segment_response::rules::response_scope
     pub async fn agent_output_reader<'a>(
         self,
         agent: &Agent,
@@ -169,11 +174,15 @@ impl<P: ReadPort> ResponseReader<P> {
     where
         P: 'a,
     {
-        Ok(indexed::open(self.0, agent, turn, false, None)
-            .await?
-            .map(|capture| capture.source))
+        let scope = response_scope(ResponseAccess::Exact { turn });
+        Ok(
+            indexed::open(self.0, agent, scope.turn, scope.allow_advance, None)
+                .await?
+                .map(|capture| capture.source),
+        )
     }
 
+    // formal: core — Capture the requested turn and report a proved advanced head. | segment_response::rules::response_scope
     pub async fn agent_output_capture<'a>(
         self,
         agent: &Agent,
@@ -182,9 +191,11 @@ impl<P: ReadPort> ResponseReader<P> {
     where
         P: 'a,
     {
-        indexed::open(self.0, agent, turn, true, None).await
+        let scope = response_scope(ResponseAccess::Capture { turn });
+        indexed::open(self.0, agent, scope.turn, scope.allow_advance, None).await
     }
 
+    // formal: core — Read the binding's own turn with the caller's permission to advance. | segment_response::rules::response_scope
     pub async fn agent_bound_output_capture<'a>(
         self,
         agent: &Agent,
@@ -194,66 +205,87 @@ impl<P: ReadPort> ResponseReader<P> {
     where
         P: 'a,
     {
+        let scope = response_scope(ResponseAccess::Bound {
+            turn: binding.turn_sequence,
+            allow_advance,
+        });
         indexed::open(
             self.0,
             agent,
-            Some(binding.turn_sequence),
-            allow_advance,
+            scope.turn,
+            scope.allow_advance,
             Some(binding),
         )
         .await
     }
 
+    // formal: core — Read the binding's own turn with the caller's permission to advance. | segment_response::rules::response_scope
     pub async fn agent_bound_response_window(
         &self,
         agent: &Agent,
         binding: &CommandOutputBinding,
         allow_advance: bool,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
-        self.response_window(
-            agent,
-            Some(binding.turn_sequence),
+        let scope = response_scope(ResponseAccess::Bound {
+            turn: binding.turn_sequence,
             allow_advance,
-            Some(binding),
-        )
-        .await
+        });
+        self.response_window(agent, scope.turn, scope.allow_advance, Some(binding))
+            .await
     }
 
+    // formal: core — Extend the previous window only on the exact captured head. | segment_response::rules::response_scope
     pub async fn agent_response_log_suffix(
         &self,
         agent: &Agent,
         previous: &AgentResponseLogWindow,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
-        Ok(suffix::read(&self.0, agent, previous, false)
+        let scope = response_scope(ResponseAccess::Exact {
+            turn: previous.turn_sequence,
+        });
+        Ok(suffix::read(&self.0, agent, previous, scope.allow_advance)
             .await?
             .map(|capture| capture.source))
     }
 
+    // formal: core — Extend the previous window and report a proved advanced head. | segment_response::rules::response_scope
     pub async fn agent_response_suffix_capture(
         &self,
         agent: &Agent,
         previous: &AgentResponseLogWindow,
     ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
-        suffix::read(&self.0, agent, previous, true).await
+        let scope = response_scope(ResponseAccess::Capture {
+            turn: previous.turn_sequence,
+        });
+        suffix::read(&self.0, agent, previous, scope.allow_advance).await
     }
 
+    // formal: core — Read only the exact captured head for the requested turn. | segment_response::rules::response_scope
     pub async fn agent_response_log_window(
         &self,
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
+        let scope = response_scope(ResponseAccess::Exact {
+            turn: turn_sequence,
+        });
         Ok(self
-            .response_window(agent, turn_sequence, false, None)
+            .response_window(agent, scope.turn, scope.allow_advance, None)
             .await?
             .source)
     }
 
+    // formal: core — Capture the requested turn and report a proved advanced head. | segment_response::rules::response_scope
     pub async fn agent_response_log_capture(
         &self,
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
-        self.response_window(agent, turn_sequence, true, None).await
+        let scope = response_scope(ResponseAccess::Capture {
+            turn: turn_sequence,
+        });
+        self.response_window(agent, scope.turn, scope.allow_advance, None)
+            .await
     }
 
     // formal: core — Read the window of a selected Agent in one snapshot. The window rules fix its binding, plan, end and witness. | segment_response_window::rules::response_window_open

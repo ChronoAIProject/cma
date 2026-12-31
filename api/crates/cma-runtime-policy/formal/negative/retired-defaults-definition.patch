@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn retired_defaults_rule(offered: &str, result: bool) -> bool {
+-    result <==> offered@ == "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"@
++    result ==> offered@ == "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"@
+ }

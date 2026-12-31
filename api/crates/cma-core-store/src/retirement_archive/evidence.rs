@@ -26,7 +26,7 @@ impl<'a> From<&'a RetirementArchiveReceipt> for CommitReceipt<'a> {
     }
 }
 
-// formal: core — Hold, refuse or verify the original retirement receipt before release. | BSON and Serde | Decode the exact stored gate and apply its plan. Verify the source before looking up the retained verification. | evidence_rules::archive_receipt_selection_rule
+// formal: core — Hold, refuse or verify the original retirement receipt before release. | BSON and Serde | Decode the exact stored gate and apply its plan. Verify the source before looking up the retained verification. Also decided by retirement_archive::evidence_rules::gate_fields, rules::archive_without_gate, rules::finish_archive. | retirement_archive::evidence_rules::receipt_plan
 pub fn pending(
     row: &Document,
     verify_source: impl FnOnce(&Document, &Request, &[u8]) -> Result<()>,
@@ -69,7 +69,7 @@ pub fn pending(
     }
 }
 
-// formal: core — Read the exact verification receipt bytes and verify the associated archive. | BSON and Serde | Decode the stored descriptor and compare the same bytes to the retained receipt. | rules::matches_archive_verification | rules::archive_receipt_rule
+// formal: core — Read the exact verification receipt bytes and verify the associated archive. | BSON and Serde | Decode the stored descriptor and compare the same bytes to the retained receipt. Also decided by rules::matches_archive_verification. | rules::archive_receipt_matches
 pub fn verify_receipt(
     row: &Document,
     request: &Request,
@@ -82,7 +82,7 @@ pub fn verify_receipt(
     check_receipt(&verification, bytes, receipt)
 }
 
-// formal: core — Require the original manifest and custody receipt before reading its verification digest. | Storage custody digest | Compare the established digest of the original bytes only after exact manifest and custody match. | rules::archive_receipt_rule
+// formal: core — Require the original manifest and custody receipt before reading its verification digest. | Storage custody digest | Compare the established digest of the original bytes only after exact manifest and custody match. | rules::archive_receipt_matches
 pub fn check_receipt(
     verification: &Verification,
     bytes: &[u8],

@@ -36,7 +36,7 @@ pub fn matches_prepared_agent(agent: &layer2_core::sandbox::Agent, lease: &Activ
 }
 
 impl CreateStartup {
-    // formal: blocked — Fail the first message, the open work and the Agent of the admitted child, in this order. | Layer 2 Agent aggregate without a verified export | Decided by create_rollback::rules::startup_child_admitted, create_rollback::rules::startup_failure_route, create_rollback::rules::startup_failure_class and conversation_terminal_text::rules::next_sequence. | create_rollback::cold_create_settles_only_the_unclaimed_effect_free_startup_child
+    // formal: blocked — Fail the first message, the open work and the Agent of the admitted child, in this order. | Layer 2 Agent aggregate without a verified export | Decided by create_rollback::rules::startup_child_admitted, create_rollback::rules::startup_failure_route, create_rollback::rules::startup_failure_class, cma_sandbox_domain::agent_transition::no_agent_runtime_effects, cma_sandbox_domain::first_message_shape::first_message_startup_step, cma_sandbox_domain::agent_transition::admit_agent_failure, cma_sandbox_domain::agent_transition::next_agent_revision and conversation_terminal_text::rules::next_sequence. | create_rollback::one_cleanup_debt_or_an_attempted_message_keeps_the_startup_child
     pub fn failed_child(
         &self,
         parent: &Sandbox,

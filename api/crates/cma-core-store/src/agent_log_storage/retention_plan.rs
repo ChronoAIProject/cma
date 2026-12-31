@@ -62,6 +62,33 @@ pub fn probe_agent(
     old_agent_for_sidecars(legacy, markers.0 || markers.1 || markers.2, id)
 }
 
+/// What the scan does at its present position.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ScanStep<'a> {
+    Retain,
+    Release,
+    Probe(&'a str),
+}
+
+// Rule — Keep on a witness or on a row that is not clearly legacy. Release only after the last row without a witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures agent_log_retention_scan_step(witness, row, step)))]
+pub fn scan_step(
+    witness: bool,
+    row: Option<(ObservedSchema, (bool, bool, bool), Option<&str>)>,
+) -> ScanStep<'_> {
+    if witness {
+        return ScanStep::Retain;
+    }
+    match row {
+        None => ScanStep::Release,
+        Some((schema, markers, id)) => match probe_agent(schema, markers, id) {
+            Some(agent) => ScanStep::Probe(agent),
+            None => ScanStep::Retain,
+        },
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SidecarStep<'a> {
     Keep,

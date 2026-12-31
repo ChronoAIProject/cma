@@ -23,7 +23,7 @@ use layer2_core::{
             AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
             SandboxStoreError,
         },
-        Agent,
+        Agent, AgentLogKind,
     },
     AgentId,
 };
@@ -85,7 +85,7 @@ fn conversation_work(store: &MongoSandboxStore) -> ConversationWork<'_, MongoSan
             },
             validate_mutation: domain::validate_mutation,
             bind_domain,
-            record_passed_output: cancel_output_revisions::record,
+            record_passed_output,
             checkpoint_lease_record: domain::publication::checkpoint_lease_record,
             enqueue_suggestions: |store, agent, logs, session| {
                 Box::pin(crate::store::suggestions::enqueue(
@@ -94,6 +94,18 @@ fn conversation_work(store: &MongoSandboxStore) -> ConversationWork<'_, MongoSan
             },
         },
     }
+}
+
+// formal: no decision — Record the confirmed choice and the passed output of one replacement, in this order.
+fn record_passed_output(
+    row: &Document,
+    current: &Agent,
+    next: &Agent,
+    entries: &[AgentLogKind],
+    fields: &mut Document,
+) {
+    crate::store::retained_choice_warning::record_confirmation(entries, row, next, fields);
+    cancel_output_revisions::record(row, current, next, entries, fields);
 }
 
 /// Fence the ownership that this member holds.
@@ -337,7 +349,10 @@ pub(in crate::store) mod adoption {
 pub(in crate::store) mod checkpoint {
     //! Bind the shared checkpoint to the error of the conversation store.
     use super::*;
-    use cma_core_store::agent_log_segments::conversation::checkpoint as shared;
+    use cma_core_store::{
+        agent_log_segments::conversation::checkpoint as shared,
+        conversation_capacity_prefix::PrefixPersistenceError,
+    };
     use layer2_core::sandbox::{
         agent_io::{AdmittedAgentCommand, CommandLane},
         store::StaleTurnSettlement,
@@ -365,9 +380,16 @@ pub(in crate::store) mod checkpoint {
             },
             preserve_capacity_prefix: |store, row, proof, session| {
                 Box::pin(async move {
-                    domain::capacity_prefix::preserve(store, row, proof, session)
+                    store
+                        .core()
+                        .preserve_conversation_capacity_prefix(row, proof, session)
                         .await
-                        .map_err(applied)
+                        .map_err(|error| match error {
+                            PrefixPersistenceError::Domain(error) => error.into(),
+                            PrefixPersistenceError::Driver(error) => {
+                                TransactionLogError::Driver(error)
+                            }
+                        })
                 })
             },
             settle_closed_turn,

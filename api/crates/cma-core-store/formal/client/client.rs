@@ -1,5 +1,6 @@
 mod current_publication_client;
 mod segment_readback_client;
+mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;
 mod checkpoint_capture_client;
@@ -40,6 +41,7 @@ mod agent_log_legacy_preview_client;
 mod agent_log_legacy_suffix_client;
 mod agent_log_publication_record_client;
 mod agent_log_reader_rules_client;
+mod command_control_resources_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;
 mod conversation_checkpoint_storage_client;
@@ -58,6 +60,7 @@ mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod reconcile_head_lookup_client;
+mod reconciliation_filter_client;
 mod reconciliation_park_client;
 mod reconciliation_reason_client;
 mod executing_home_recovery_client;
@@ -71,6 +74,7 @@ mod segment_source_points_client;
 mod segment_output_page_client;
 mod segment_response_advance_client;
 mod segment_response_boundary_client;
+mod segment_response_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
 mod agent_titles_client;
@@ -711,6 +715,8 @@ mod reopen_history_client;
 mod reopen_receipt_client;
 mod retirement_child_fence_client;
 mod retirement_receipt_client;
+mod record_rules_client;
+mod id_list_client;
 
 mod command_review_projection_client;
 
@@ -776,6 +782,8 @@ mod lane_counters_client;
 mod claim_query_client;
 
 mod active_certificate_prepare_client;
+
+mod admission_retry_client;
 
 mod isolated_pool_client;
 
@@ -906,6 +914,30 @@ mod active_receiver_client;
 
 mod image_update_ingress_client;
 
+mod image_update_permit_client;
+
+mod sandbox_collections_client;
+
+mod pending_interrupt_pickup_client;
+
+mod launch_repair_receipt_client;
+
+mod message_feedback_client;
+
+mod image_update_admission_client;
+
+mod delete_offline_path_client;
+
+mod delete_checkout_identity_client;
+
+mod checkpoint_tombstone_client;
+
+mod home_backup_codec_client;
+
+mod home_backup_retirement_client;
+
+mod home_backup_retention_client;
+
 mod retained_provider_readback_client;
 
 mod retained_revive_agents_client;
@@ -933,7 +965,6 @@ mod sandbox_records_client;
 mod unpublished_recovery_admission_client;
 mod startup_containment_client;
 mod event_reads_client;
-mod records_client;
 mod retirement_credential_marker_client;
 mod runtime_selection_client;
 mod runtime_cutover_client;
@@ -962,3 +993,5 @@ mod log_checkpoint_client;
 mod ledger_collection_progress_client;
 mod agent_worktree_recovery_client;
 mod lifecycle_agent_list_client;
+
+mod command_ledger_client;

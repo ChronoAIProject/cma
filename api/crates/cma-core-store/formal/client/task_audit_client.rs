@@ -1,3 +1,5 @@
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
+use cma_core_store::agent_log_codec::turn::LogEvent;
 use cma_core_store::task_audit::{cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
@@ -246,15 +248,14 @@ verus! {
         assert(actual == (observed.is_some() && observed.unwrap() == expected));
     }
 
-    fn terminal_kind(event: AuditLogEvent) {
-        let failed = audit_terminal_turn(AuditLogEvent::Failed(42));
-        assert(failed == Some(42u64)); // checks audit_terminal_turn_rule with task_audit_client::terminal_kind in task_audit::all_three_log_terminal_kinds_supply_their_turn
+    fn terminal_kind(event: LogEvent) {
+        let completed = audit_terminal_turn(LogEvent::TurnCompleted(23));
+        let interrupted = audit_terminal_turn(LogEvent::TurnInterrupted(29));
+        let failed = audit_terminal_turn(LogEvent::TurnFailed(42));
+        let started = audit_terminal_turn(LogEvent::TurnStarted(7));
+        assert(completed == Some(23u64) && interrupted == Some(29u64) && failed == Some(42u64) && started is None); // checks audit_terminal_turn_rule with task_audit_client::terminal_kind in task_audit::all_three_log_terminal_kinds_supply_their_turn
         let actual = audit_terminal_turn(event);
-        assert(match actual {
-            None => event == AuditLogEvent::Other,
-            Some(turn) => event == AuditLogEvent::Completed(turn) || event == AuditLogEvent::Interrupted(turn)
-                || event == AuditLogEvent::Failed(turn),
-        });
+        assert(event is Stopped || event is Deleted || event is Other ==> actual is None);
     }
 
     fn dispatch_turn(dispatch: Option<u64>) {
@@ -410,6 +411,25 @@ verus! {
         assert(aborted.is_err() ==> (actual matches Err(label) && label@ == "database"@));
     }
 
+    fn evidence_name(kind: EvidenceRead) {
+        proof! {
+            reveal_strlit("agent_lookup"); reveal_strlit("segmented_point_lookup");
+            reveal_strlit("legacy_integrity_point_lookup"); reveal_strlit("legacy_scan");
+        }
+        let scan = evidence_read_name(EvidenceRead::LegacyScan);
+        assert(scan@ == "legacy_scan"@); // checks evidence_read_name_rule with task_audit_client::evidence_name in task_audit::each_evidence_read_keeps_its_label
+        let actual = evidence_read_name(kind);
+        assert((actual@ == "legacy_scan"@) == (kind == EvidenceRead::LegacyScan));
+    }
+
+    fn partial_read(active: Option<(EvidenceRead, u64)>) {
+        let cut = partial_evidence_read(Some((EvidenceRead::Agent, 1200u64)));
+        assert(cut.1 == Some(1200u64)); // checks partial_evidence_read_rule with task_audit_client::partial_read in task_audit::only_an_active_read_reports_its_label_and_elapsed_time
+        assert(cut.0.is_some() && cut.0.unwrap()@ == "agent_lookup"@);
+        let actual = partial_evidence_read(active);
+        assert(actual.0.is_some() == active.is_some() && actual.1.is_some() == active.is_some());
+    }
+
     fn cohort_row(decoded: Result<u64, u8>) {
         let command = audit_cohort_row(Ok::<u64, u8>(7));
         assert(command == CohortRow::Process(7u64)); // checks audit_cohort_row_rule with task_audit_client::cohort_row in task_audit::a_row_that_does_not_decode_stays_in_the_report
@@ -425,5 +445,15 @@ verus! {
         let refused = audit_observed_evidence(evidence, Err::<(), u8>(1));
         let cleared = audit_observed_evidence(None::<u64>, Ok::<(), u8>(()));
         assert(refused.is_none() && cleared.is_none());
+    }
+
+    fn response_status() {
+        let queued = audit_response_status(AgentResponseStatus::Queued);
+        let running = audit_response_status(AgentResponseStatus::InProgress);
+        let waiting = audit_response_status(AgentResponseStatus::WaitingAction);
+        let completed = audit_response_status(AgentResponseStatus::Completed);
+        let failed = audit_response_status(AgentResponseStatus::Failed);
+        let cancelled = audit_response_status(AgentResponseStatus::Cancelled);
+        assert(queued is Queued && running is InProgress && waiting is WaitingAction && completed is Completed && failed is Failed && cancelled is Cancelled); // checks audit_response_status_rule with task_audit_client::response_status in task_audit::each_response_status_keeps_its_audit_status
     }
 }

@@ -395,7 +395,7 @@ impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
             .await
     }
 
-    // formal: no decision — Apply the original final preview budget check.
+    // formal: core — Apply the original final preview budget check. | agent_log_reader_rules::permits_preview_read
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

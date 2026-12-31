@@ -1052,6 +1052,8 @@ dependencies = [
 name = "cma-sandbox-adapter"
 version = "0.1.0"
 dependencies = [
+ "cma-runtime-wire",
+ "cma-sandbox-contract",
  "http",
 ]
 
@@ -1060,10 +1062,13 @@ name = "cma-sandbox-contract"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
+ "async-trait",
  "cma-runtime-wire",
  "serde",
  "serde_json",
+ "similar",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -1072,12 +1077,10 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "cma-sandbox-contract",
  "cma-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "url",
  "uuid",
 ]
 
@@ -1089,6 +1092,7 @@ dependencies = [
  "axum",
  "cma-auth",
  "cma-kit-http",
+ "cma-sandbox-domain",
  "futures-util",
  "k8s-openapi",
  "layer2-core",
@@ -1145,6 +1149,7 @@ dependencies = [
  "futures-util",
  "layer2-core",
  "metrics",
+ "mongodb",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3093,7 +3098,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "similar",
  "thiserror 2.0.21",
  "time",
  "tokio",

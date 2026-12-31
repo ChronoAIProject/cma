@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules.rs
++++ b/src/home_backups/retirement_rules.rs
+@@ -84,3 +84,3 @@
+         HomeBackupScheduleState::Active => HomeBackupRetirementAction::Advance,
+-        HomeBackupScheduleState::Retiring => HomeBackupRetirementAction::Replay,
++        HomeBackupScheduleState::Retiring => HomeBackupRetirementAction::Advance,
+         _ => HomeBackupRetirementAction::Refuse,

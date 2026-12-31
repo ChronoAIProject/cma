@@ -53,24 +53,22 @@ struct RecordedPost {
 }
 
 impl CoreStore {
-    // formal: core — Bind the admitted allocation and original context to the Sandbox collection. | BSON collection and journal trait object | create_identity uses rules::cold_dispatch_identity for admission. | create_allocation_dispatch::journal_binds_the_admitted_cold_allocation
+    // formal: core — Bind the admitted allocation and original context to the Sandbox collection. | BSON collection and journal trait object | create_identity applies this rule for admission. | create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity
     pub fn create_allocation_journal(
         &self,
         context: &OperationContext,
     ) -> Result<(CreateAllocation, Arc<dyn AllocationRollbackJournal>)> {
         let allocation = create_identity(context)?;
-        Ok((
-            allocation,
-            Arc::new(MongoAllocationDispatch {
-                sandboxes: self.sandboxes(),
-                context: context.clone(),
-            }),
-        ))
+        let journal = Arc::new(MongoAllocationDispatch {
+            sandboxes: self.sandboxes(),
+            context: context.clone(),
+        });
+        Ok((allocation, journal))
     }
 }
 
 impl MongoAllocationDispatch {
-    // formal: core — Render the live numbered filter and bind it to the original journaled dispatch. | BSON | rules::provider_live_authority selects the current phase and live requirement, and numbered_phase::sandbox_phase_filter renders the exact lease guards.
+    // formal: core — Render the live numbered filter and bind it to the original journaled dispatch. | BSON | The rule selects the current phase and live requirement. The phase filter renders the exact lease guards. | create_rollback::create_allocation_dispatch::rules::provider_live_authority
     fn authority(&self) -> Result<Document> {
         let context = &self.context;
         let dispatch = cold_dispatch_parts(context).map_err(|_| invalid())?;
@@ -97,7 +95,7 @@ impl MongoAllocationDispatch {
 
     /// A POST authorized before R1 may return after takeover. Persist its
     /// outcome against the original dispatch without granting new send authority.
-    // formal: core — Render the returning POST selector with its original dispatch and operation. | BSON | rules::provider_receipt_authority supplies the exact ordered equalities without live-lease fields.
+    // formal: core — Render the returning POST selector with its original dispatch and operation. | BSON | The rule supplies the exact ordered equalities without live-lease fields. | create_rollback::create_allocation_dispatch::rules::provider_receipt_authority
     fn receipt_authority(&self) -> Result<Document> {
         let dispatch = cold_dispatch_parts(&self.context).map_err(|_| invalid())?;
         let authority = provider_receipt_authority(dispatch);
@@ -107,7 +105,7 @@ impl MongoAllocationDispatch {
         })
     }
 
-    // formal: blocked — Read the selected resource on the numbered lease and check its decoded record. | MongoDB and Serde | provider_post_read fixes the linearizable read inputs and read_record applies the proved slot and identity rules.
+    // formal: blocked — Read the selected resource on the numbered lease and check its decoded record. | MongoDB driver and Serde | Decided by create_rollback::create_allocation_dispatch::rules::provider_post_read, create_rollback::create_allocation_dispatch::rules::provider_journal_slot and create_rollback::create_allocation_dispatch::rules::provider_journal_record_matches. | create_allocation_dispatch::provider_post_read_preserves_the_runtime_guard
     async fn read_resource(
         &self,
         kind: AllocationResource,
@@ -130,7 +128,7 @@ impl MongoAllocationDispatch {
         self.read_record(&read, row.as_ref())
     }
 
-    // formal: core — Decode the selected POST and return the original record only under its exact identity. | BSON and Serde | provider_journal_slot distinguishes absent slots from malformed evidence, and provider_journal_record_matches checks the typed record.
+    // formal: core — Decode the selected POST and return the original record only under its exact identity. | BSON and Serde | provider_journal_slot distinguishes absent slots from malformed evidence first. | create_rollback::create_allocation_dispatch::rules::provider_journal_record_matches
     fn read_record(
         &self,
         read: &ProviderPostRead<'_>,
@@ -161,7 +159,7 @@ impl MongoAllocationDispatch {
         Ok(Some(record))
     }
 
-    // formal: blocked — Run the qualified receipt write and read back the original only when needed. | MongoDB and BSON | provider_receipt_update, provider_receipt_write and provider_receipt_matches fix the guard, update and acknowledgement. The original provider scope validator runs first.
+    // formal: blocked — Run the qualified receipt write and read back the original only when needed. | MongoDB driver and BSON | Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_update, create_rollback::create_allocation_dispatch::rules::provider_receipt_write and create_rollback::create_allocation_dispatch::rules::provider_receipt_matches. | create_allocation_dispatch::provider_receipt_replay_uses_original_observation
     async fn write_receipt(
         &self,
         post: &AllocationPost,
@@ -193,7 +191,7 @@ impl MongoAllocationDispatch {
         }
     }
 
-    // formal: core — Render the exact returning POST and both absent outcome fields, then serialize the selected outcome. | BSON and Serde | provider_receipt_update binds the original POST and chooses the two ordered outcome fields.
+    // formal: core — Render the exact returning POST and both absent outcome fields, then serialize the selected outcome. | BSON and Serde | The rule binds the original POST and chooses the two ordered outcome fields. | create_rollback::create_allocation_dispatch::rules::provider_receipt_update
     fn receipt_update(
         &self,
         post: &AllocationPost,
@@ -234,17 +232,16 @@ impl MongoAllocationDispatch {
         post.scope.validate().map_err(Into::into)
     }
 
-    // formal: blocked — Return the original read result only for the exact requested POST. | MongoDB driver and BSON record | provider_post_identity_matches checks every retained request field after read_resource.
+    // formal: blocked — Return the original read result only for the exact requested POST. | MongoDB driver and BSON record | Decided by create_rollback::create_allocation_dispatch::rules::provider_post_identity_matches. | create_allocation_dispatch::provider_post_replay_requires_the_whole_request
     async fn read(&self, post: &AllocationPost) -> Result<Option<RecordedPost>> {
         let recorded = self.read_resource(post.resource, None).await?;
         match_recorded_post(post, recorded)
     }
 }
 
-#[async_trait::async_trait]
-impl AllocationDispatchJournal for MongoAllocationDispatch {
-    // formal: core — Apply the existing validated provider send and read-back effects. | MongoDB and Serde | send_phase_is_open, provider_send_update, send_acknowledgement and provider_post_replay select the original guard, update and result.
-    async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
+impl MongoAllocationDispatch {
+    // formal: core — Apply the validated provider send and its read-back. | MongoDB driver and Serde | send_phase_is_open, provider_send_update and send_acknowledgement select the guard, update and result before the replay. | create_rollback::create_allocation_dispatch::rules::provider_post_replay
+    async fn send_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
         if !send_phase_is_open(self.context.lease.phase) {
             return Ok(AllocationSend::Closed);
         }
@@ -278,21 +275,8 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         }
     }
 
-    // formal: core — Send the original submitted object into the shared receipt writer. | MongoDB and provider object | provider_receipt_update and provider_receipt_matches preserve the object and its replay UID.
-    async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
-        self.write_receipt(post, Some(object)).await
-    }
-
-    // formal: core — Send a refusal into the shared receipt writer. | MongoDB | provider_receipt_update and provider_receipt_matches preserve the refusal and require the same replay outcome.
-    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
-        self.write_receipt(post, None).await
-    }
-}
-
-#[async_trait::async_trait]
-impl AllocationRollbackJournal for MongoAllocationDispatch {
-    // formal: core — Recover the original POST under exact numbered rollback custody. | MongoDB, BSON and derived operation key | fenced_post_phase_is_open, fenced_post_custody_matches and fenced_post_runtime guard the existing read.
-    async fn fenced_post(
+    // formal: core — Recover the original POST under exact numbered rollback custody. | MongoDB driver, BSON and derived operation key | fenced_post_phase_is_open and fenced_post_runtime guard the same read. | create_rollback::create_allocation_dispatch::rules::fenced_post_custody_matches
+    async fn recorded_post(
         &self,
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
@@ -334,7 +318,38 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
-    // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
+}
+
+#[async_trait::async_trait]
+impl AllocationDispatchJournal for MongoAllocationDispatch {
+    // formal: blocked — Forward the original POST to the guarded send. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_post_replay. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
+        self.send_post(post).await
+    }
+
+    // formal: blocked — Send the original submitted object into the shared receipt writer. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_update and create_rollback::create_allocation_dispatch::rules::provider_receipt_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
+        self.write_receipt(post, Some(object)).await
+    }
+
+    // formal: blocked — Send a refusal into the shared receipt writer. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_update and create_rollback::create_allocation_dispatch::rules::provider_receipt_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
+        self.write_receipt(post, None).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AllocationRollbackJournal for MongoAllocationDispatch {
+    // formal: blocked — Forward the rollback and resource to the custody read. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::fenced_post_custody_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn fenced_post(
+        &self,
+        rollback: &CreateAllocationRollback,
+        resource: AllocationResource,
+    ) -> Result<Option<RecordedAllocationPost>> {
+        self.recorded_post(rollback, resource).await
+    }
+
+    // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by cma_sandbox_contract::native_authority::cleanup_decision, create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
     async fn checkpoint_claim_cleanup(
         &self,
         rollback: &CreateAllocationRollback,
@@ -381,7 +396,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
     }
 }
 
-// formal: no decision — Borrow the complete original POST, optional object and refusal for the checkpoint.
+// formal: blocked — Borrow the complete original POST, optional object and refusal for the checkpoint. | Layer 3 provider types | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::checkpoint_write. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
 fn checkpoint_post(record: &RecordedAllocationPost) -> CheckpointPost<'_> {
     CheckpointPost {
         post: post_identity(&record.post),
@@ -393,7 +408,7 @@ fn checkpoint_post(record: &RecordedAllocationPost) -> CheckpointPost<'_> {
     }
 }
 
-// formal: core — Render the exact stored POST, object and previous cleanup receipt and its replacement. | BSON and Serde | claim_cleanup_update binds every path and borrowed input.
+// formal: core — Render the exact stored POST, object and previous cleanup receipt and its replacement. | BSON and Serde | The rule binds every path and borrowed input. | create_rollback::create_allocation_dispatch::rules::claim_cleanup_update
 fn render_claim_cleanup_update<P: serde::Serialize, O: serde::Serialize, C: serde::Serialize>(
     mut authority: Document,
     post: &P,
@@ -424,7 +439,7 @@ fn render_claim_cleanup_update<P: serde::Serialize, O: serde::Serialize, C: serd
     ))
 }
 
-// formal: core — Serialize the selected send slot and its server-time guards. | BSON and Serde | provider_send_update supplies the exact slot, time comparison and original POST.
+// formal: core — Serialize the selected send slot and its server-time guards. | BSON and Serde | The rule supplies the exact slot, time comparison and original POST. | create_rollback::create_allocation_dispatch::rules::provider_send_update
 fn render_send_update(
     mut authority: Document,
     post: &AllocationPost,
@@ -460,7 +475,7 @@ fn render_send_update(
     Ok((authority, vec![update]))
 }
 
-// formal: core — Forward the original decoded result after comparing the complete POST. | Adapter record | provider_post_identity_matches accepts absence and otherwise compares all request fields.
+// formal: core — Forward the original decoded result after comparing the complete POST. | Adapter record | The rule accepts absence and otherwise compares all request fields. | create_rollback::create_allocation_dispatch::rules::provider_post_identity_matches
 fn match_recorded_post(
     post: &AllocationPost,
     recorded: Option<RecordedPost>,
@@ -472,7 +487,7 @@ fn match_recorded_post(
     Ok(recorded)
 }
 
-// formal: blocked — Encode the optional runtime guard from the original read plan. | BSON Document | provider_post_read retains the three runtime filter cases and exact runtime path.
+// formal: blocked — Encode the optional runtime guard from the original read plan. | BSON Document builder | Decided by create_rollback::create_allocation_dispatch::rules::provider_post_read. | create_allocation_dispatch::provider_post_read_preserves_the_runtime_guard
 fn render_runtime_filter(authority: &mut Document, read: &ProviderPostRead<'_>) {
     if let Some(guard) = &read.runtime {
         authority.insert(
@@ -485,7 +500,7 @@ fn render_runtime_filter(authority: &mut Document, read: &ProviderPostRead<'_>) 
     }
 }
 
-// formal: core — Distinguish missing, malformed and present journal BSON. | BSON value | provider_journal_slot selects absence, refusal or the original document.
+// formal: core — Distinguish missing, malformed and present journal BSON. | BSON value | The rule selects absence, refusal or the original document. | create_rollback::create_allocation_dispatch::rules::provider_journal_slot
 fn decode_journal_slot(value: Option<&bson::Bson>) -> Result<Option<&Document>> {
     let slot = match value {
         None => JournalSlot::Missing,
@@ -517,7 +532,7 @@ fn allocation_identity(allocation: &CreateAllocation) -> AllocationIdentity<'_> 
     }
 }
 
-// formal: no decision — Borrow the entire immutable POST and project its resource tag.
+// formal: blocked — Borrow the entire immutable POST and name its resource. | Layer 3 provider types | Decided by create_rollback::create_allocation_dispatch::rules::provider_post_identity_matches from this view. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
 fn post_identity(post: &AllocationPost) -> ProviderPostIdentity<'_> {
     ProviderPostIdentity {
         allocation: allocation_identity(&post.allocation),
@@ -529,7 +544,7 @@ fn post_identity(post: &AllocationPost) -> ProviderPostIdentity<'_> {
     }
 }
 
-// formal: blocked — Encode each supplied receipt comparison in its specified BSON shape. | BSON Document | rules::provider_receipt_authority fixes the fields, values and ordered comparisons.
+// formal: blocked — Encode each supplied receipt comparison in its specified BSON shape. | BSON Document builder | Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_authority. | create_allocation_dispatch::receipt_authority_keeps_the_original_sandbox_and_operation
 fn render_receipt_equality(term: ReceiptEquality<'_>) -> Document {
     let (path, operand) = match term {
         ReceiptEquality::Status { path, value } => (path, bson::Bson::from(value)),
@@ -544,7 +559,7 @@ fn render_receipt_equality(term: ReceiptEquality<'_>) -> Document {
     doc! { "$expr": { "$eq": [path, operand] } }
 }
 
-// formal: core — Convert the qualified identity into the original owned provider fields. | legacy allocation record | rules::cold_dispatch_identity qualifies the original allocation.
+// formal: core — Convert the qualified identity into the original owned provider fields. | legacy allocation record | The rule qualifies the original allocation before the conversion. | create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity
 fn create_identity(context: &OperationContext) -> Result<CreateAllocation> {
     let dispatch = cold_dispatch_parts(context).map_err(|_| invalid())?;
     Ok(CreateAllocation {
@@ -571,7 +586,7 @@ fn majority() -> WriteConcern {
     WriteConcern::builder().w(Acknowledgment::Majority).build()
 }
 
-// formal: core — Encode the qualified original cold Sandbox marker. | BSON | rules::cold_dispatch_identity binds the marker fields and their signed widths.
+// formal: core — Encode the qualified original cold Sandbox marker. | BSON | The rule binds the marker fields and their signed widths. | create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity
 pub fn cold_allocation_dispatch(
     ctx: &OperationContext,
 ) -> std::result::Result<Document, SandboxStoreError> {
@@ -581,7 +596,7 @@ pub fn cold_allocation_dispatch(
     }))
 }
 
-// formal: core — Borrow the original context and translate the qualified refusal. | Runner context and BSON error type | rules::cold_dispatch_identity selects the exact identity or refusal.
+// formal: core — Borrow the original context and translate the qualified refusal. | Runner context and BSON error type | The rule selects the exact identity or refusal. | create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity
 fn cold_dispatch_parts(
     ctx: &OperationContext,
 ) -> std::result::Result<ColdDispatch<'_>, SandboxStoreError> {
@@ -630,21 +645,21 @@ pub fn allocation_marker(
     doc! {"op_id":op_id, "origin_fence":origin_fence, "allocation_id":allocation_id, "runtime_generation":generation}
 }
 
-// formal: core — Encode the qualified original marker with its historical provider POST version. | BSON | rules::cold_dispatch_identity and rules::journaled_marker.
+// formal: core — Encode the qualified original marker with its historical provider POST version. | BSON | cold_dispatch_identity supplies the marker fields. | create_rollback::create_allocation_dispatch::rules::journaled_marker
 pub fn journaled_cold_allocation_dispatch(
     ctx: &OperationContext,
 ) -> std::result::Result<Document, SandboxStoreError> {
     Ok(render_marker(journaled_marker(cold_dispatch_parts(ctx)?)))
 }
 
-// formal: core — Encode both qualified forms in their checked order. | BSON | rules::cold_dispatch_identity and rules::allocation_marker_forms.
+// formal: core — Encode both qualified forms in their checked order. | BSON | cold_dispatch_identity supplies the marker fields. | create_rollback::create_allocation_dispatch::rules::allocation_marker_forms
 pub fn cold_allocation_dispatch_forms(
     ctx: &OperationContext,
 ) -> std::result::Result<[Document; 2], SandboxStoreError> {
     Ok(allocation_marker_forms(cold_dispatch_parts(ctx)?).map(render_marker))
 }
 
-// formal: blocked — Render the original signed fields and the supplied optional BSON version tag. | BSON Document | rules::cold_dispatch_identity supplies the fields and rules::allocation_marker_forms supplies the presence and order.
+// formal: blocked — Render the original signed fields and the supplied optional BSON version tag. | BSON Document builder | Decided by create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity and create_rollback::create_allocation_dispatch::rules::allocation_marker_forms. | create_allocation_dispatch::create_dispatch_markers_retain_origin_and_bson_width
 fn render_marker(marker: AllocationMarker<'_>) -> Document {
     let dispatch = marker.dispatch;
     let mut document = allocation_marker(

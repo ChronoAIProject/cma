@@ -9,15 +9,15 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod rules;
 
 use rules::{
-    prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence, prefetch_batch_field,
-    AgentField, BatchField, MissingEvidence,
+    missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
+    prefetch_batch_field, AgentField, BatchField, MissingEvidence,
 };
 
 /// Strip creation and warm-pool fields unused by retirement. The full profile
 /// snapshot is needed to verify the original admission fingerprint.
 /// Preserves `warm_pool_v2_detached_authority`, `op_create_allocation_dispatch`,
 /// and all pause/revive/image-update receipt sidecars read by retirement proofs.
-// formal: blocked — Encode the original fixed list of removed fields. | BSON document builder | retirement_prefetch::prefetch_stages_keep_their_original_terms
+// formal: blocked — Encode the original fixed list of removed fields. | BSON document builder | The builder takes no decision. | retirement_prefetch::prefetch_stages_keep_their_original_terms
 pub fn sandbox_projection_stage() -> Document {
     doc! { "$set": {
         "warm_pool_v2_claim_guard": "$$REMOVE",
@@ -37,7 +37,7 @@ pub fn sandbox_projection_stage() -> Document {
 /// - Segmented or integrity-less agents seek past `MaxKey` (0 docs read).
 /// - `head_seq == 0` seeks from `MinKey` (catches any entry, including negative `seq`).
 /// - `head_seq > 0` seeks from `head_seq` (tight index bound, 1 doc when healthy).
-// formal: blocked — Encode the original log tail lookup and its fixed limit. | BSON document builder | retirement_prefetch::prefetch_stages_keep_their_original_terms
+// formal: blocked — Encode the original log tail lookup and its fixed limit. | BSON document builder | The server evaluates the expression. The tail it returns is judged by sandbox_storage::retirement_prefetch::rules::prefetch_agent_evidence. | retirement_prefetch::prefetch_stages_keep_their_original_terms
 pub fn legacy_log_tail_lookup(agent_log_collection: &str) -> Document {
     let head_seq = "$agent_log_integrity_v1.head_seq";
     doc! { "$lookup": {
@@ -73,7 +73,7 @@ pub fn legacy_log_tail_lookup(agent_log_collection: &str) -> Document {
 /// Build the union of `model_budget_reservations` `_id` keys needed for busy
 /// sandboxes (unfinished commands and agents with an active turn). Evaluates to
 /// `[]` on idle sandboxes so the following `$lookup` does zero index work.
-// formal: blocked — Encode the original budget key expression. | BSON document builder | retirement_prefetch::prefetch_stages_keep_their_original_terms
+// formal: blocked — Encode the original budget key expression. | BSON document builder | The server evaluates the expression over the rows of the same command. | retirement_prefetch::prefetch_stages_keep_their_original_terms
 pub fn budget_keys_expr() -> Document {
     doc! {
         "$concatArrays": [
@@ -113,7 +113,7 @@ pub fn budget_keys_expr() -> Document {
 /// Decode the raw aggregation result into `(batch_doc, agents, legacy_log_tails)`
 /// without round-tripping `legacy_log_tail` elements through `Document`, so
 /// raw BSON bytes match `hash_raw(raw.as_bytes())` byte-for-byte.
-// formal: blocked — Read each raw BSON field in order and route it using the verified field and evidence rules. | RawDocument iterator and BSON codec | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
+// formal: blocked — Read each raw BSON field in order and route it using the verified field and evidence rules. | RawDocument iterator and BSON codec | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_batch_field, sandbox_storage::retirement_prefetch::rules::prefetch_agent_field, sandbox_storage::retirement_prefetch::rules::prefetch_agent_evidence and sandbox_storage::retirement_prefetch::rules::prefetch_batch_evidence. | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
 pub fn decode_raw_batch(
     raw_batch: &RawDocument,
 ) -> Result<
@@ -178,16 +178,13 @@ pub fn decode_raw_batch(
     Ok((batch, agents, tails))
 }
 
-// formal: no decision — Name the missing evidence in its original error text.
+// formal: core — Name the missing evidence in its original error text. | sandbox_storage::retirement_prefetch::rules::missing_evidence_text
 fn missing(evidence: MissingEvidence) -> SandboxStoreError {
-    corrupt(match evidence {
-        MissingEvidence::AgentId => "missing retirement prefetch agent _id",
-        MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail",
-        MissingEvidence::Agents => "missing retirement prefetch agents",
-    })
+    let text = missing_evidence_text(evidence);
+    corrupt(text)
 }
 
-// formal: no decision — Keep the original error text in a corrupt-record error.
+// formal: blocked — Keep the original error text in a corrupt-record error. | Display | No choice here. The text is passed on unchanged. | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }

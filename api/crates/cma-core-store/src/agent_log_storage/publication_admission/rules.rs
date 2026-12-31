@@ -9,8 +9,6 @@ use crate::{
     rules::{segment_digest_shape, SEGMENT_MAX_SEQUENCE},
 };
 use cma_runtime_wire::agent_process_identity::unsigned_decimal_text;
-#[allow(unused_imports)]
-use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -18,21 +16,34 @@ include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub enum GateName {
-    #[cfg_attr(not(verus_keep_ghost), serde(rename = "agent_log_segments_v1"))]
     Segments,
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        serde(rename = "agent_log_capacity_recovery_v1")
-    )]
     CapacityRecovery,
+}
+
+// Rule — Give each gate its own stored name.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures stored_gate_name(gate, name)))]
+pub fn gate_name(gate: GateName) -> &'static str {
+    match gate {
+        GateName::Segments => "agent_log_segments_v1",
+        GateName::CapacityRecovery => "agent_log_capacity_recovery_v1",
+    }
+}
+
+// Rule — Read a gate only from its exact stored name.
+#[cfg_attr(verus_keep_ghost, verus_spec(gate => ensures gate_from_stored_name(name, gate)))]
+pub fn stored_gate(name: &str) -> Option<GateName> {
+    if name == "agent_log_segments_v1" {
+        Some(GateName::Segments)
+    } else if name == "agent_log_capacity_recovery_v1" {
+        Some(GateName::CapacityRecovery)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct GateProof {
     pub name: GateName,
     pub revision: i64,
@@ -40,12 +51,34 @@ pub struct GateProof {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AdmissionKind {
     Activation,
     Rollover,
     CapacityRecovery,
+}
+
+// Rule — Give each admission kind its own stored name.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures stored_kind_name(kind, name)))]
+pub fn admission_kind_name(kind: AdmissionKind) -> &'static str {
+    match kind {
+        AdmissionKind::Activation => "activation",
+        AdmissionKind::Rollover => "rollover",
+        AdmissionKind::CapacityRecovery => "capacity_recovery",
+    }
+}
+
+// Rule — Read an admission kind only from its exact stored name.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures kind_from_stored_name(name, kind)))]
+pub fn stored_admission_kind(name: &str) -> Option<AdmissionKind> {
+    if name == "activation" {
+        Some(AdmissionKind::Activation)
+    } else if name == "rollover" {
+        Some(AdmissionKind::Rollover)
+    } else if name == "capacity_recovery" {
+        Some(AdmissionKind::CapacityRecovery)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 pub mod rules;
 use rules::{
-    integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseBsonTypes, PhaseFilterFacts,
+    accepted_operand, integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseFilterFacts,
     PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
 };
 
@@ -23,22 +23,23 @@ pub struct SandboxPhaseContext<'a, Q> {
     pub quiescence_target: &'a Q,
 }
 
-// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags.
+// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags. | numbered_phase::exact_integer_keeps_the_supplied_field_and_both_signed_types
 pub fn exact_integer(field: &str) -> Document {
     render_type_guard(integer_type_guard(field))
 }
 
-// formal: no decision — Encode the supplied BSON type expression and its declared operand shape.
+// formal: core — Encode the supplied BSON type expression with its declared operand shape. | BSON Document | The guard supplies the field, both operators and the accepted tags. | work_schema::numbered_phase::rules::accepted_operand
 fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     let field_type = doc! { (guard.type_operator): guard.field };
-    let accepted = match guard.accepted {
-        PhaseBsonTypes::One(tag) => Bson::String(tag.to_owned()),
-        PhaseBsonTypes::Any(tags) => Bson::Array(tags.iter().map(|tag| Bson::from(*tag)).collect()),
-    };
+    let accepted = accepted_operand(
+        guard.accepted,
+        |tag| Bson::String(tag.to_owned()),
+        |tags| Bson::Array(tags.iter().map(|tag| Bson::from(*tag)).collect()),
+    );
     doc! { (guard.comparison): [field_type, accepted] }
 }
 
-// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions.
+// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,

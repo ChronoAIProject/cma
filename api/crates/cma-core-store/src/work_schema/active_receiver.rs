@@ -24,8 +24,9 @@ pub mod rules;
 pub use rules::ActiveReceiverPurpose;
 use rules::{
     delivery_plan, grant_is_fresh, next_receiver_epoch, observed_epoch, receiver_fence,
-    receiver_generation, requires_due_delivery, row_shard_is_current, takeover_plan,
-    DeliveryReason, ObservedEpoch, ReceiverEvidence, ReceiverForm, ReceiverRuntime, StoredEpoch,
+    receiver_generation, renewal_reasons, requires_due_delivery, row_shard_is_current,
+    takeover_plan, DeliveryReason, ObservedEpoch, ReceiverEvidence, ReceiverForm, ReceiverRuntime,
+    RenewalReason, StoredEpoch,
 };
 
 pub type DueKey = (i64, SandboxId);
@@ -461,6 +462,33 @@ pub fn replaceable_receiver() -> Document {
     ] }
 }
 
+// formal: no decision — Ask with the server clock.
+pub fn renewal_due() -> Document {
+    renewal_due_at(Bson::Document(doc! { "$toLong": "$$NOW" }))
+}
+
+// formal: core — Select a credential whose renewal is not held at the supplied time. | BSON Document | Write each proved reason with its stored fields. | work_schema::active_receiver::rules::renewal_reasons
+pub fn renewal_due_at(now: Bson) -> Document {
+    let reason = |reason| match reason {
+        RenewalReason::RetryReached => doc! { "$lte": [
+            { "$ifNull": ["$credential_renewal.retry_at_ms", 0_i64] },
+            now.clone(),
+        ] },
+        RenewalReason::GenerationChanged => doc! { "$ne": [
+            "$credential_renewal.key_generation",
+            "$record.credential.key_generation",
+        ] },
+        RenewalReason::FloorChanged => doc! { "$ne": [
+            "$credential_renewal.scope_floor",
+            { "$ifNull": [
+                "$record.credential.service_scope.credential_generation_floor",
+                { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] },
+            ] },
+        ] },
+    };
+    doc! { "$or": Vec::from(renewal_reasons().map(reason)) }
+}
+
 // formal: core — Select a credential whose delivery is due by the server clock. | BSON Document | Write the proved reasons with the supplied ages. A time that cannot be read counts as now. | work_schema::active_receiver::rules::delivery_plan
 pub fn credential_delivery_due(
     rotation_age: Duration,
@@ -496,6 +524,7 @@ pub fn credential_delivery_due(
                 { "$or": Vec::from(plan.reasons.map(reason)) },
             ] },
         ] },
+        renewal_due(),
         { "$lte": [
             { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
             { "$toLong": "$$NOW" },

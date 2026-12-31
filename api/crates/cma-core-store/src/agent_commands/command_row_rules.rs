@@ -265,3 +265,24 @@ pub fn reconcile_working_without_approval(working: bool, policy: ReconcileApprov
                 }
         )
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const WAITING_ACTION: &str = "waiting_action";
+
+// Rule — A dispatched command runs under either stored name or waits for an action.
+#[cfg_attr(verus_keep_ghost, verus_spec(statuses => ensures dispatched_status_list_rule(statuses)))]
+pub fn dispatched_statuses() -> [&'static str; 3] {
+    [RUNNING, LEGACY_RUNNING, WAITING_ACTION]
+}
+
+// Rule — Work discovery reads queued commands and every dispatched command.
+#[cfg_attr(verus_keep_ghost, verus_spec(statuses => ensures runnable_status_list_rule(statuses)))]
+pub fn runnable_statuses() -> [&'static str; 4] {
+    ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION]
+}
+
+// Rule — A claim starts from a queued command or from one that waits for an action.
+#[cfg_attr(verus_keep_ghost, verus_spec(statuses => ensures claimable_status_list_rule(statuses)))]
+pub fn claimable_statuses() -> [&'static str; 2] {
+    ["queued", WAITING_ACTION]
+}

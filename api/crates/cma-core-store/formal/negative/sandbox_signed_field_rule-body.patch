@@ -1,7 +1,0 @@
---- a/src/sandbox_storage/records/rules.rs
-+++ b/src/sandbox_storage/records/rules.rs
-@@ -9,3 +9,3 @@
- pub fn signed_field(observed: Option<i64>, expected: i64) -> bool {
--    observed == Some(expected)
-+    observed.is_some()
- }

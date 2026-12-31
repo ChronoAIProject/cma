@@ -166,7 +166,8 @@ pub(super) async fn apply(
         predicate.clone(),
     )
     .map_err(ApplyError::Domain)?;
-    use super::launch_repair_receipt::{LaunchRepairReceipt, CLEARED_FIELDS};
+    use super::LaunchRepairReceipt;
+    use cma_core_store::sandbox_transactions::launch_repair_receipt::CLEARED_FIELDS;
     let repair_receipt = if repair.is_some() {
         super::readback::qualify_launch_workspace(
             store,
@@ -177,7 +178,7 @@ pub(super) async fn apply(
             &mut fields,
         )
         .await?;
-        Some(LaunchRepairReceipt::capture(&fields)?)
+        Some(LaunchRepairReceipt::capture(&fields).map_err(ApplyError::Domain)?)
     } else {
         None
     };

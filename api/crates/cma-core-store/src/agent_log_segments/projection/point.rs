@@ -56,7 +56,7 @@ pub(super) struct MongoPoint<'a, P> {
 impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
     type Budget = PreviewBudget<P>;
 
-    // formal: no decision — Read one document through the caller's preview budget and session.
+    // formal: core — Read one document through the caller's preview budget and session. | agent_log_segments::preview_budget::rules::query_plan
     async fn budgeted(
         &mut self,
         budget: &mut Self::Budget,
@@ -67,7 +67,7 @@ impl<P: ReadPort> PointReader for MongoPoint<'_, P> {
             .await
     }
 
-    // formal: no decision — Measure the original point query on the caller session.
+    // formal: blocked — Measure the original point query on the caller session. | MongoDB driver and the measurement of the caller | No choice here. Decided by stale_turns::rules::point_read and stale_turns::rules::point_row. | stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
     async fn measured_point(
         &mut self,
         filter: Document,

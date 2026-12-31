@@ -15,8 +15,9 @@ mod timing;
 
 pub use cli::{write_audit_artifact, AuditArtifactPort, AuditArtifactSummary};
 pub use evidence::{undispatched, AuditEvidencePort};
-pub use evidence_timing::{measure as measure_evidence_read, EvidenceRead};
+pub use evidence_timing::measure as measure_evidence_read;
 pub use report::{Entry, Report};
+pub use rules::EvidenceRead;
 pub use selection::Selection;
 pub use snapshot::AuditSnapshotPort;
 pub use timing::{sample, Phase, SampleTiming};

@@ -1,0 +1,11 @@
+--- a/src/rules/removal_inventory_spec.rs
++++ b/src/rules/removal_inventory_spec.rs
+@@ -63,4 +63,6 @@
+     };
+-    &&& (result is Complete) == (applied || (confirmable && absent))
+-    &&& (result is Pending) == (confirmable && !absent)
++    &&& (result is Complete) ==> (applied || (confirmable && absent))
++    &&& applied ==> (result is Complete)
++    &&& (result is Pending) ==> confirmable
++    &&& (confirmable && !absent) ==> (result is Pending)
+     &&& (result is Unanswered) == (!applied && !confirmable)

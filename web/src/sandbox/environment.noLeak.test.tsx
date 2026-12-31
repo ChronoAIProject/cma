@@ -50,6 +50,41 @@ it('keeps arbitrary provisioning failure fields out of the page', () => {
   );
 });
 
+it('shows service approval while a Sandbox key renewal is on hold', () => {
+  render(
+    <SandboxAlerts
+      sandbox={{ ...sandboxFixture('active'), credentialRenewalRequiresApproval: true }}
+      heading={{ current: null }}
+      pollError={false}
+      stale={false}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'CMA can no longer renew them for you. Approve the same tools again to keep them.',
+  );
+});
+
+it('offers approval again for the original Agent when available', async () => {
+  const run = vi.fn();
+  const sandbox = {
+    ...sandboxFixture('active'),
+    credentialRenewalRequiresApproval: true,
+    credentialRenewalExpiresAt: '2027-01-29T12:00:00Z',
+  };
+  render(
+    <SandboxAlerts
+      sandbox={sandbox}
+      heading={{ current: null }}
+      pollError={false}
+      stale={false}
+      approval={{ canSubmit: true, pending: false, error: false, run }}
+    />,
+  );
+  expect(screen.getByRole('alert')).toHaveTextContent('This Sandbox will lose its tools on');
+  await userEvent.click(screen.getByRole('button', { name: 'Approve again' }));
+  expect(run).toHaveBeenCalledOnce();
+});
+
 function scan(root: HTMLElement, needle: string) {
   const kinds = new Set<string>();
   if (root.textContent?.includes(needle)) kinds.add('text');

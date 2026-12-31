@@ -117,11 +117,13 @@ impl From<SandboxStoreError> for TransactionLogError {
 }
 
 #[track_caller]
+// formal: blocked — Record the caller and return the fixed segment error. | layer2_core diagnostics | No choice here. The error text never changes. | agent_log_handles::a_segment_error_names_its_caller_and_keeps_one_text
 pub fn corrupt() -> SandboxStoreError {
     layer2_core::dependency_diagnostics::response_integrity::Branch::Segment.record();
     SandboxStoreError::Corrupt("Agent log segment identity, format or integrity is invalid".into())
 }
 
+// formal: blocked — Read a field that must be present but may be null. | Serde | Serde refuses a missing field and reads null as no value. | agent_log_handles::a_nullable_segment_field_must_be_present
 pub fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,

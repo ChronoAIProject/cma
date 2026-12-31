@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -136,3 +136,3 @@
+         HomeBackupState::Requested => "requested",
+-        HomeBackupState::Creating => "creating",
++        HomeBackupState::Creating => "ready",
+         HomeBackupState::Ready => "ready",

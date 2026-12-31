@@ -1,0 +1,9 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -26,5 +26,5 @@
+         result == Ok::<AgentStatus, SandboxModelError>(AgentStatus::Failed)
+     } else {
+-        result == Err::<AgentStatus, SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.failure" })
++        result is Err
+     }
+ }

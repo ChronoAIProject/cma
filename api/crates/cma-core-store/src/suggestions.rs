@@ -44,7 +44,7 @@ pub fn unavailable(_: impl std::fmt::Debug) -> AgentReadError {
     AgentReadError::Unavailable("suggestion persistence unavailable".into())
 }
 
-// formal: blocked — BSON and Serde encode the record and its proved original signed coordinates. | suggestions::rules::suggestion_document_coordinates
+// formal: blocked — Encode the record and its proved original signed coordinates. | BSON and Serde | Decided by suggestions::rules::suggestion_document_coordinates. | suggestions::stored_document_keeps_answer_creation_and_deadline_distinct
 pub fn document(work: &SuggestionWork) -> Result<Document, AgentReadError> {
     let coordinates = suggestion_document_coordinates(
         work.scope.answer_sequence,
@@ -62,7 +62,7 @@ pub fn document(work: &SuggestionWork) -> Result<Document, AgentReadError> {
     })
 }
 
-// formal: blocked — BSON and Serde decode, re-encode and compare the full original Document before the proved AnswerContext admission rule. | suggestions::rules::suggestion_document_coordinates | cma_sandbox_domain::answer_context::answer_context_coordinates_valid
+// formal: blocked — Decode, re-encode and compare the full original Document before the proved AnswerContext admission rule. | BSON and Serde | Decided by suggestions::rules::suggestion_document_coordinates and cma_sandbox_domain::answer_context::answer_context_coordinates_valid. | suggestions::stored_document_keeps_answer_creation_and_deadline_distinct
 pub fn decode(row: &Document) -> Result<SuggestionWork, AgentReadError> {
     let work: SuggestionWork = read_record(row, DOCUMENT_SCHEMA_VERSION).map_err(unavailable)?;
     if &document(&work)? != row {
@@ -103,7 +103,7 @@ pub fn lookup_filter(owner: &SubjectId, agent: &AgentId, scope: &AnswerContext) 
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB Collection and ClientSession perform the lookup and decode the optional row; the retained and requested scope must match exactly. | suggestions::rules::suggestion_lookup | suggestions::rules::suggestion_scope_matches
+    // formal: blocked — Look up and decode the optional row; the retained and requested scope must match exactly. | MongoDB Collection and ClientSession | Decided by suggestions::rules::suggestion_lookup and suggestions::rules::suggestion_scope_matches. | suggestions::a_stored_suggestion_answers_only_its_own_turn
     pub async fn read_suggestion_work(
         &self,
         owner: &SubjectId,

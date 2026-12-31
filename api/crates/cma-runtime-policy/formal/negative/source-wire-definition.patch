@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -95,3 +95,3 @@
+     } else {
+-        wire.0 == 1 && wire.1@ == "platform"@
++        wire.0 == 1
+     }

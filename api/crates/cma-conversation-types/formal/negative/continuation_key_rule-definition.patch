@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_continuation_spec.rs
++++ b/src/sandbox/agent_io/interaction_continuation_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result.0@ == provenance.parent_command_id.0@ && result.1@ == provenance.artifact_id@
++    result.0@ == provenance.parent_command_id.0@
+ }

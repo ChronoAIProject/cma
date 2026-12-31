@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -58,5 +58,5 @@
+         &&& lineage.fence == held.fence
+         &&& lineage.originating_fence == held.origin
+-        &&& lineage.member == held.owner
++        &&& lineage.member == lineage.member
+         &&& lineage.deadline_at_ms == held.deadline_ms
+     }

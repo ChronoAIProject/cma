@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -27,3 +27,3 @@
+         Captured::Values(_) => None,
+-        Captured::Loaded(loaded) => Some(loaded),
++        Captured::Loaded(_) => None,
+     }

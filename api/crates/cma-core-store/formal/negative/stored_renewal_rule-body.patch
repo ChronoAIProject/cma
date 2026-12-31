@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_rules.rs
++++ b/src/sandbox_storage/event_rules.rs
+@@ -52,3 +52,3 @@
+         }
+-        (RenewalMarker::Invalid, CredentialEvent::Changed(_)) => StoredRenewal::WrongMarker,
++        (RenewalMarker::Invalid, CredentialEvent::Changed(_)) => StoredRenewal::Original,
+         _ => StoredRenewal::WrongEvent,

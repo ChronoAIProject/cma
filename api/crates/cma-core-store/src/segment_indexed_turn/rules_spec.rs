@@ -71,4 +71,14 @@ verus! {
                 Ok(()) => validate_facts.ensures((index, facts), result),
             }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn indexed_turn_record_rule<T, E, Refusal: FnOnce() -> E>(
+        record: Option<T>, refusal: Refusal, result: Result<T, E>,
+    ) -> bool {
+        match record {
+            Some(stored) => result == Ok::<T, E>(stored),
+            None => result matches Err(error) && refusal.ensures((), error),
+        }
+    }
 }

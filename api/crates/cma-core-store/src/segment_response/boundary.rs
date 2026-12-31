@@ -11,7 +11,7 @@ use crate::segment_response_boundary::{
     rules::{plan, BoundaryScan},
 };
 
-// formal: blocked — MongoDB SessionCursor and asynchronous read observation execute segment_response_boundary::rules::plan and segment_response_boundary::rules::coordinate.
+// formal: blocked — MongoDB SessionCursor and asynchronous read observation execute segment_response_boundary::rules::plan and segment_response_boundary::rules::coordinate. | segment_response_suffix::a_suffix_reads_the_next_turn_and_then_its_own_interval
 pub(super) async fn next_turn(
     store: &impl ReadPort,
     agent_id: &AgentId,
@@ -52,6 +52,7 @@ pub(super) async fn next_turn(
     Ok(result)
 }
 
+// formal: no decision — Keep the driver error text as storage unavailability.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

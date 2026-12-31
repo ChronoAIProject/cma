@@ -1,6 +1,7 @@
 use cma_core_store::sandbox_storage::event_rules::{confirm_snapshot_event, SnapshotEventConflict};
 use cma_core_store::sandbox_storage::event_rules::{
-    sandbox_event_identity_matches, sandbox_retry_cursor,
+    renewal_notice, sandbox_event_identity_matches, sandbox_retry_cursor, stored_renewal,
+    CredentialEvent, RenewalMarker, StoredRenewal,
 };
 use vstd::prelude::*;
 
@@ -18,6 +19,25 @@ verus! {
             && (stored != expected ==> actual == Err(SnapshotEventConflict))
             && matching == Ok(Some(51)) && changed == Err(SnapshotEventConflict) && absent == Ok(None);
         assert(exact); // checks snapshot_event_confirmation_rule with sandbox_events_client::linked_snapshot_event_confirmation in sandbox_event_storage::snapshot_confirmation_distinguishes_missing_and_conflicting_events
+    }
+
+    pub fn linked_renewal_notice(generation: u64) {
+        let notice = renewal_notice(CredentialEvent::RenewalApprovalRequired(generation));
+        let change = renewal_notice(CredentialEvent::Changed(generation));
+        let other = renewal_notice(CredentialEvent::Other);
+        assert(notice == Some(generation) && change is None && other is None); // checks renewal_notice_rule with sandbox_events_client::linked_renewal_notice in sandbox_event_storage::credential_renewal_event_preserves_the_legacy_record_and_checks_its_marker
+    }
+
+    pub fn linked_stored_renewal(generation: u64, event: CredentialEvent) {
+        let changed = CredentialEvent::Changed(generation);
+        let unmarked = stored_renewal(RenewalMarker::Missing, event);
+        let marked = stored_renewal(RenewalMarker::Set, changed);
+        let invalid = stored_renewal(RenewalMarker::Invalid, changed);
+        let other = stored_renewal(RenewalMarker::Invalid, CredentialEvent::Other);
+        let twice = stored_renewal(
+            RenewalMarker::Set, CredentialEvent::RenewalApprovalRequired(generation),
+        );
+        assert(unmarked is Original && marked == StoredRenewal::ApprovalRequired(generation) && invalid is WrongMarker && other is WrongEvent && twice is WrongEvent); // checks stored_renewal_rule with sandbox_events_client::linked_stored_renewal in sandbox_event_storage::credential_renewal_event_preserves_the_legacy_record_and_checks_its_marker
     }
 
     pub fn linked_sandbox_event_identity(

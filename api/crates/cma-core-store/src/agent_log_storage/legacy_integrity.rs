@@ -29,7 +29,7 @@ pub struct LogIntegrity {
 }
 
 impl LogIntegrity {
-    // formal: blocked — Serialize the original signed BSON fields and checkpoint in order. | BSON and Serde | The boundary case compares every encoded field. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+    // formal: blocked — Serialize the original signed BSON fields and checkpoint in order. | BSON and Serde | Serde writes the domain checkpoint. A counter outside the signed range is refused. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
     pub fn to_document(&self) -> Result<Document, SandboxStoreError> {
         Ok(doc! {
             "format": INTEGRITY_FORMAT,
@@ -114,7 +114,7 @@ pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, Sand
     }))
 }
 
-// formal: blocked — Read the signed 64-bit BSON field and preserve the driver error text. | BSON | The boundary case checks the width and the error text. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+// formal: blocked — Read the signed 64-bit BSON field and preserve the driver error text. | BSON | The driver decides the stored type and words the refusal. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 fn i64_value(document: &Document, field: &str) -> Result<i64, SandboxStoreError> {
     document
         .get_i64(field)
@@ -151,7 +151,7 @@ pub fn stored_hash(stored: Option<&Bson>) -> StoredHash<'_> {
     }
 }
 
-// formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | The domain checkpoint validates itself. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+// formal: blocked — Decode and validate the retained domain checkpoint. | BSON and domain checkpoint | Serde decodes the fields and the domain type checks its own content. | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
 pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, SandboxStoreError> {
     let checkpoint: AgentLogCheckpoint = mongodb::bson::deserialize_from_document(document.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
@@ -163,10 +163,7 @@ pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, Sandbox
 /// establish absence of every row belonging to the Agent.
 // formal: core — Encode the identity and optional strict BSON bound. | BSON | Encode the resolved query fields. | agent_log_storage::legacy_integrity_rules::after_head
 pub fn legacy_after_head_filter(agent_id: &str, head: Option<i64>) -> Document {
-    encode_after_head(after_head(agent_id, head))
-}
-
-pub(super) fn encode_after_head(plan: super::legacy_integrity_rules::AfterHead<'_>) -> Document {
+    let plan = after_head(agent_id, head);
     let (identity, agent_id) = plan.identity;
     let mut filter = doc! { identity: agent_id };
     if let Some((field, comparison, head)) = plan.sequence {

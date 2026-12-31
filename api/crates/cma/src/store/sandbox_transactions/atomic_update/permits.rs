@@ -9,8 +9,8 @@ use crate::store::MongoSandboxStore;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
+pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 use layer3_adapter::{
     RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
 };
@@ -25,72 +25,6 @@ pub(crate) struct ImageUpdatePermit {
     pub(crate) predecessor: Option<RetainedStartupPolicyPredecessor>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ImageUpdateEffect {
-    SuspendOriginal,
-    SuspendRollbackSource,
-    StartTarget,
-    SuspendTarget,
-    StartAnchor,
-    SuspendAnchor,
-}
-
-impl ImageUpdateEffect {
-    pub(crate) const fn action(self) -> RuntimeTransitionAction {
-        match self {
-            Self::SuspendOriginal
-            | Self::SuspendRollbackSource
-            | Self::SuspendTarget
-            | Self::SuspendAnchor => RuntimeTransitionAction::Suspend,
-            Self::StartTarget | Self::StartAnchor => RuntimeTransitionAction::Resume,
-        }
-    }
-
-    pub(crate) const fn key(self) -> &'static str {
-        match self {
-            Self::SuspendOriginal => "update.suspend_original",
-            Self::SuspendRollbackSource => "update.rollback_suspend_source",
-            Self::StartTarget => "update.start_target",
-            Self::SuspendTarget => "update.suspend_target",
-            Self::StartAnchor => "update.start_anchor",
-            Self::SuspendAnchor => "update.suspend_anchor",
-        }
-    }
-
-    pub(super) fn field(self) -> &'static str {
-        match self {
-            Self::SuspendOriginal => "op_image_update_suspend_original",
-            Self::SuspendRollbackSource => "op_image_update_suspend_rollback_source",
-            Self::StartTarget => "op_image_update_start_target",
-            Self::SuspendTarget => "op_image_update_suspend_target",
-            Self::StartAnchor => "op_image_update_start_anchor",
-            Self::SuspendAnchor => "op_image_update_suspend_anchor",
-        }
-    }
-
-    fn phase(self) -> OpExecPhase {
-        match self {
-            Self::SuspendOriginal | Self::StartTarget => OpExecPhase::Executing,
-            Self::SuspendRollbackSource
-            | Self::SuspendTarget
-            | Self::StartAnchor
-            | Self::SuspendAnchor => OpExecPhase::FencingRollback,
-        }
-    }
-
-    fn deadline(
-        self,
-        ctx: &OperationContext,
-        rollback: Option<&ImageUpdateRollback>,
-    ) -> Option<i64> {
-        match self {
-            Self::SuspendOriginal | Self::StartTarget => Some(ctx.lease.deadline_at_ms),
-            Self::StartAnchor => rollback.map(|leg| leg.deadline_at_ms),
-            Self::SuspendRollbackSource | Self::SuspendTarget | Self::SuspendAnchor => None,
-        }
-    }
-}
-
 impl MongoSandboxStore {
     /// Read a prior launch permit for physical fencing in R2. The caller
     /// can use this only to close dispatch, including after expiry.
@@ -99,12 +33,7 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
         effect: ImageUpdateEffect,
     ) -> Result<Confirmed<Option<ImageUpdatePermit>>, SandboxStoreError> {
-        if ctx.lease.phase != OpExecPhase::FencingRollback
-            || !matches!(
-                effect,
-                ImageUpdateEffect::StartTarget | ImageUpdateEffect::StartAnchor
-            )
-        {
+        if !effect.route().rollback_read_allowed(ctx.lease.phase) {
             return Ok(Confirmed::Superseded);
         }
         let mut session = self.client.start_session().await.map_err(unavailable)?;
@@ -186,9 +115,8 @@ impl MongoSandboxStore {
         refreshing: Option<&ImageUpdatePermit>,
         for_rollback: bool,
     ) -> Result<Confirmed<Option<ImageUpdatePermit>>, ApplyError> {
-        if ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || (!for_rollback && ctx.lease.phase != effect.phase())
-        {
+        let route = effect.route();
+        if !route.row_access_allowed(ctx.lease.op_kind, ctx.lease.phase, for_rollback) {
             return Ok(Confirmed::Superseded);
         }
         let id = ctx.resource_id();
@@ -215,10 +143,11 @@ impl MongoSandboxStore {
         let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
         let rollback = read_rollback(&row, &target, &sandbox)?;
         let mut predicate = predicate;
-        if let Some(deadline) = effect
-            .deadline(ctx, rollback.as_ref())
-            .filter(|_| !for_rollback)
-        {
+        if let Some(deadline) = route.enforced_deadline(
+            ctx.lease.deadline_at_ms,
+            rollback.as_ref().map(|leg| leg.deadline_at_ms),
+            for_rollback,
+        ) {
             let within_deadline = doc! {"$expr": {"$lt": [{"$toLong": "$$NOW"}, deadline]}};
             predicate = doc! {"$and": [predicate, within_deadline]};
             if self
@@ -233,7 +162,7 @@ impl MongoSandboxStore {
                 return Ok(Confirmed::Superseded);
             }
         }
-        let field = effect.field();
+        let field = route.field;
         let stored = read_permit(&row, effect)?;
         validate_permit(
             ctx,

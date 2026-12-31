@@ -2,7 +2,7 @@ import { AgentAccessPending, taskUnavailableTitle } from './agent/AgentAccessPen
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useContext, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
@@ -15,6 +15,7 @@ import { useAgentController } from './agent/controller';
 import type { ConsoleContentProps } from './ConsoleTypes';
 import { LegacyProfileNotice } from './profile/LegacyProfileNotice';
 import { RouteBoundary } from './routing/RouteBoundary';
+import { lazyRoute } from './routing/lazyRoute';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { isBotRoute, routePath } from './routing/routes';
 import { useViewArrival } from './ui/arrivalMotion';
@@ -23,7 +24,6 @@ import { Sidebar } from './shell/Sidebar';
 import { ManagerNavigation, useEnvironmentNavigation } from './shell/ManagerNavigation';
 import { navigationAgent } from './shell/navigation';
 import { useConsoleNavigation } from './data/navigation';
-import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
 import { consoleLinks, navigateFromSidebar } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
@@ -40,11 +40,11 @@ import {
 import { ConsoleLanding, useHomeAgentEntry } from './ConsoleLanding';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
+import { SandboxPage } from './sandbox/SandboxPage';
 import './Console.css';
 import * as agentRoutes from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
-import { ConsoleInventory } from './ConsoleInventory';
 import { ArtifactPublicationScope } from './resources/artifactRecovery';
 import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
@@ -53,6 +53,10 @@ import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
+
+const ConsoleInventory = lazyRoute(() =>
+  import('./ConsoleInventory').then((module) => ({ default: module.ConsoleInventory })),
+);
 
 export function ConsoleContent({
   settlements,
@@ -73,6 +77,7 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
+  const routeNavigation = useContext(RouteNavigationContext);
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -91,13 +96,21 @@ export function ConsoleContent({
     onNavigate,
     visible,
     scope.agentAuthority,
+    routeNavigation?.sequence === 0,
   );
   const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } = access;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
-  const onAgentIntent = useNavigationOpeningPreparation(
+  const prepareNavigationOpening = useNavigationOpeningPreparation(
     client,
     user.id,
     visible && navigationScope === '',
+  );
+  const onAgentIntent = useCallback(
+    (agentId: string, active: boolean) => {
+      if (active) AgentSurface.preload();
+      prepareNavigationOpening(agentId, active);
+    },
+    [prepareNavigationOpening],
   );
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
@@ -109,13 +122,14 @@ export function ConsoleContent({
     settlements,
     route.kind === 'sandbox' ? route.sandboxId : agentAccess.personalLineage?.sandboxId,
   );
-  const routeNavigation = useContext(RouteNavigationContext);
   const usageOverlay = routeNavigation?.path === '/usage' && access.canKeepPersonalView;
   const agent = useAgentController(client, personalAgentId, {
     viewerId: user.id,
     authEpoch,
     selectedRetired,
-    suspended: accessUncertain || retirementPending,
+    // The Agent detail can classify retirement before the independently verified
+    // parent witness arrives. Keep runtime reads closed during that interval.
+    suspended: accessUncertain || retirementPending || (access.retired && !selectedRetired),
     authorizedLineage: agentAccess.personalLineage,
     summary: navigationAgent(navigation, selectedAgent)?.agent,
     onHierarchyChange: refresh,

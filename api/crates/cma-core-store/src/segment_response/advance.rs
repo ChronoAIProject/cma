@@ -9,14 +9,17 @@ use crate::segment_response_advance::{
     },
 };
 
+// formal: no decision — Forward the original Agent pair to the domain output-head comparison.
 pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {
     before.has_same_output_head(after)
 }
 
+// formal: no decision — Forward the original Agent pair and turn to the domain advancement check.
 pub(super) fn may_have_advanced(before: &Agent, after: &Agent, turn: Option<u64>) -> bool {
     before.may_have_output_advance(after, turn)
 }
 
+// formal: core — Trace the observed change, then return the proved capture disposition. | segment_response_advance::rules::advance_disposition
 pub(super) fn check(
     before: &Agent,
     after: &Agent,
@@ -29,7 +32,7 @@ pub(super) fn check(
     advance_result(proven, allow_advance)
 }
 
-// formal: no decision — Trace both captured positions and revisions.
+// formal: blocked — Trace both captured positions and revisions. | tracing | No choice here. Decided by segment_response_advance::advance_result. | segment_response_advance::a_changed_head_or_unproved_history_is_a_conflict
 fn trace_change(before: &Agent, after: &Agent, path: &'static str, disposition: &'static str) {
     tracing::debug!(
         target: "cma::store::segment_response::advance",

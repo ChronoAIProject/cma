@@ -498,6 +498,59 @@ fn cold_create_settles_only_the_unclaimed_effect_free_startup_child() {
 }
 
 #[test]
+fn one_cleanup_debt_or_an_attempted_message_keeps_the_startup_child() {
+    use layer2_core::sandbox::{
+        AgentCleanupDebt, FirstMessageDelivery, SandboxStoreError, TypedFailure,
+    };
+
+    let at = "2026-09-05T00:31:00Z";
+    let (parent, startup) = cold_startup();
+    let cause = TypedFailure {
+        class: "provider_failed".into(),
+        detail: "provider could not finish startup".into(),
+    };
+
+    let mut indebted = startup.clone();
+    indebted
+        .agent
+        .work
+        .cleanup_debt
+        .push(AgentCleanupDebt::open("open-1".into(), "a".repeat(64)));
+    assert!(matches!(
+        indebted.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let mut unstated = cause.clone();
+    unstated.detail = " ".into();
+    assert!(matches!(
+        startup.failed_child(&parent, &unstated, at),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+
+    // An earlier refusal of the message stays, and the Agent still fails.
+    let mut refused = startup.clone();
+    let first = refused.agent.conversation.first_message.as_mut().unwrap();
+    first
+        .refuse_session_capacity("2026-09-05T00:30:30Z".into())
+        .unwrap();
+    let earlier = first.clone();
+    let failed = refused.failed_child(&parent, &cause, at).unwrap();
+    assert_eq!(failed.conversation.first_message, Some(earlier));
+
+    let mut attempted = startup;
+    let first = attempted.agent.conversation.first_message.as_mut().unwrap();
+    first
+        .fence_dispatch(1, 1, "2026-09-05T00:30:30Z".into())
+        .unwrap();
+    assert_eq!(first.state, FirstMessageDelivery::DispatchFenced);
+    assert!(matches!(
+        attempted.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}
+
+#[test]
 fn startup_write_keeps_original_operation_and_separate_revisions() {
     use cma_core_store::create_rollback::rules::startup_write_authority;
 
@@ -777,6 +830,73 @@ fn home_cleanup_is_recorded_only_for_the_same_request() {
     assert_eq!(target(Some(7), None), Err(()));
     assert_eq!(target(None, Some(7)), Ok(None));
     assert_eq!(target(None, None), Ok(None));
+}
+
+#[test]
+fn a_pending_home_refuses_a_receipt_of_another_volume() {
+    use cma_core_store::create_rollback::{terminal_receipt::bind_rollback_home, RollbackHome};
+    use cma_sandbox_domain::lease::MajorOpKind::ProvisionSandbox;
+    use layer2_core::sandbox::{SandboxHome, SandboxStoreError};
+    use layer3_adapter::{
+        agent_sandbox::{NativePoolClaim, NativePoolHomeOrigin},
+        HomeVolumeReceipt,
+    };
+
+    let allocated = super::create_terminal_custody::cleanup_fixture().request;
+    let request = allocated.home.clone();
+    let receipt = HomeVolumeReceipt {
+        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+            NativePoolClaim {
+                request: allocated,
+                name: "claim-a".into(),
+                uid: "claim-uid".into(),
+                resource_version: "3".into(),
+                sandbox_name: Some("cma-pool-1-abc".into()),
+            },
+            "sbx-uid".into(),
+            "pvc-uid".into(),
+        ))),
+        volume_id: request.volume_id.clone(),
+        request_sha256: request.computed_sha256(),
+        storage_reference: "home-cma-pool-1-abc".into(),
+        storage_generation: "pvc-uid".into(),
+    };
+    let mut parent = super::legacy_receipts::sandbox("sbx-fixture");
+    parent.lifecycle.home = Some(Box::new(SandboxHome {
+        request,
+        receipt: None,
+        released: false,
+        native_pool: None,
+    }));
+    let pending = parent.lifecycle.home.clone();
+    let mut bind = |receipt: &HomeVolumeReceipt| {
+        let observed = RollbackHome::Observed(Box::new(receipt.clone()));
+        let result = bind_rollback_home(&mut parent, ProvisionSandbox, Some(observed), None, None);
+        (result, parent.lifecycle.home.clone())
+    };
+
+    type Change = fn(&mut HomeVolumeReceipt);
+    let changes: [Change; 6] = [
+        |receipt| receipt.storage_generation = "another-pvc".into(),
+        |receipt| receipt.storage_reference = "home-another".into(),
+        |receipt| receipt.volume_id = "another-volume".into(),
+        |receipt| receipt.request_sha256 = "f".repeat(64),
+        |receipt| receipt.native_authority = None,
+        |receipt| {
+            let origin = receipt.native_authority.as_mut().unwrap();
+            origin.claim.request.home.volume_id = "another-volume".into();
+        },
+    ];
+    for change in changes {
+        let mut other = receipt.clone();
+        change(&mut other);
+        let (result, stored) = bind(&other);
+        assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
+        assert_eq!(stored, pending);
+    }
+    let (result, stored) = bind(&receipt);
+    result.unwrap();
+    assert_eq!(stored.unwrap().receipt, Some(receipt));
 }
 
 #[test]

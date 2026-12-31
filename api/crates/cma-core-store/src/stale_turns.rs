@@ -1,13 +1,17 @@
 //! Evidence limits for stale-turn discovery and settlement.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 
 pub mod evidence;
 pub mod progress;
 pub mod proof_budget;
+#[doc(hidden)]
+pub mod rules;
 pub mod scan;
 pub mod settlement;
+
+use rules::{positive_number, scan_failure_name, ScanFailure};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScanError {
@@ -22,21 +26,22 @@ pub enum ScanError {
 }
 
 impl ScanError {
+    // formal: core — Give each failure its public name without the private detail. | MongoDB driver and Layer 2 errors | Name the variant of each error for the rule. | stale_turns::rules::scan_failure_name
     pub fn outcome(&self) -> &'static str {
-        match self {
-            Self::Invalid => "invalid_scan_state",
-            Self::ProofBudget => "proof_byte_budget",
-            Self::Mongo(_) => "database_unavailable",
-            Self::Evidence(_) => "evidence_unavailable",
-        }
+        scan_failure_name(match self {
+            Self::Invalid => ScanFailure::Invalid,
+            Self::ProofBudget => ScanFailure::ProofBudget,
+            Self::Mongo(_) => ScanFailure::Database,
+            Self::Evidence(_) => ScanFailure::Evidence,
+        })
     }
 }
 
+// formal: core — Read a stored number only when it is above zero. | BSON | Both BSON integer widths are read, every other type is absent. | stale_turns::rules::positive_number
 pub fn positive(document: &Document, field: &str) -> Option<u64> {
-    let value = match document.get(field)? {
-        mongodb::bson::Bson::Int32(value) => i64::from(*value),
-        mongodb::bson::Bson::Int64(value) => *value,
-        _ => return None,
-    };
-    u64::try_from(value).ok().filter(|value| *value != 0)
+    positive_number(match document.get(field) {
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(Bson::Int64(value)) => Some(*value),
+        _ => None,
+    })
 }

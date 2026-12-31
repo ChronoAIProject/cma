@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules_spec.rs
++++ b/src/task_audit/rules_spec.rs
+@@ -94,1 +94,1 @@
+-            && evidence_read_name_rule(kind, partial.0.unwrap()) && partial.1 == Some(elapsed)
++            && evidence_read_name_rule(kind, partial.0.unwrap())

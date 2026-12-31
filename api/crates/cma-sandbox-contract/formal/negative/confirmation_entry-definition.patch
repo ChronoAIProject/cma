@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -82,3 +82,3 @@
+         (Some(original), Some((key, updated))) =>
+-            key == original && receiver_history_update(count, history, succeeded, Some(updated)),
++            receiver_history_update(count, history, succeeded, Some(updated)),
+         (Some(_), None) => receiver_history_update(count, history, succeeded, None),

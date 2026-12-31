@@ -1,3 +1,6 @@
+#[path = "boundary/native_claim.rs"]
+mod native_claim;
+
 #[path = "boundary/labels.rs"]
 mod labels;
 
@@ -177,3 +180,6 @@ mod stale_turn_match;
 
 #[path = "boundary/recovery_proof.rs"]
 mod recovery_proof;
+
+#[path = "boundary/sandbox_receiver_lease.rs"]
+mod sandbox_receiver_lease;

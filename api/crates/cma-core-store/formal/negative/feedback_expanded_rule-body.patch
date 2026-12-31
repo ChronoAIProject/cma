@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -10,1 +10,1 @@
+-    writer_allows || matches!(previous, Some(true))
++    writer_allows

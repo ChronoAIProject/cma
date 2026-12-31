@@ -1,0 +1,7 @@
+--- a/src/rules/removal_inventory_spec.rs
++++ b/src/rules/removal_inventory_spec.rs
+@@ -75,3 +75,3 @@
+ ) -> bool {
+-    complete == ((target is Complete) && match remaining_keys {
++    complete ==> ((target is Complete) && match remaining_keys {
+         None => true,

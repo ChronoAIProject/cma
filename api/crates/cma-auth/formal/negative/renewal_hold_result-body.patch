@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -195,5 +195,5 @@
+         2 => 120_000,
+         3 => 300_000,
+-        _ => 900_000,
++        _ => 60_000,
+     };
+     RenewalHold {

@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 
 mod owner_link_tests;
 mod relogin;
+mod renewal;
 mod resource_path;
 
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
@@ -22,11 +23,14 @@ struct Peer {
     discovery: Mutex<Value>,
     consents: Mutex<Value>,
     services: Mutex<Value>,
+    services_status: Mutex<StatusCode>,
     status: Mutex<StatusCode>,
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
     exchanged_access: Mutex<String>,
+    people: Mutex<Value>,
+    mints: Mutex<Vec<Value>>,
 }
 struct Fixture {
     auth: Arc<AuthState>,
@@ -98,10 +102,13 @@ impl Fixture {
                 json!({"services":[service(DRIVE,"api-drive"),service(GITHUB,"api-github")]}),
             ),
             status: Mutex::new(StatusCode::OK),
+            services_status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
             identity: Mutex::new(verified_identity.clone()),
             retained_identity: Mutex::new(verified_identity),
             exchanged_access: Mutex::new("exchanged-fixture".into()),
+            people: Mutex::new(json!([{"subject":"owner","active":true}])),
+            mints: Mutex::new(Vec::new()),
         });
         let app =
             Router::new()
@@ -116,11 +123,40 @@ impl Fixture {
                     get(|| async { Json(json!({"sub":"owner"})) }),
                 )
                 .route("/oauth/introspect", post(introspect))
+                .route(
+                    "/oauth/organization-memberships",
+                    post(|State(peer): State<Arc<Peer>>, Json(body): Json<Value>| async move {
+                        assert_eq!(body["people"], json!(["owner"]));
+                        Json(json!({"people": peer.people.lock().await.clone()}))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys/scope-plan",
+                    post(|headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        Json(cma_auth::auth::keys::scope_plan_fixture("owner", &body, &[]))
+                    }),
+                )
+                .route(
+                    "/api/v1/api-keys",
+                    post(|State(peer): State<Arc<Peer>>, headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                        assert_eq!(headers["authorization"], "Bearer retained-fixture");
+                        let response = json!({
+                            "id":"sandbox-renewal-key","full_key":"fixture-value",
+                            "scopes":body["scopes"], "state_version":1,
+                            "allowed_service_ids":body["allowed_service_ids"],
+                            "allowed_node_ids":body["allowed_node_ids"],
+                            "allow_all_services":false, "allow_all_nodes":false
+                        });
+                        peer.mints.lock().await.push(body);
+                        Json(response)
+                    }),
+                )
                 .route("/api/v1/users/me/consents", get(consents))
                 .route(
                     "/api/v1/user-services",
                     get(|State(peer): State<Arc<Peer>>| async move {
-                        Json(peer.services.lock().await.clone())
+                        (*peer.services_status.lock().await, Json(peer.services.lock().await.clone()))
                     }),
                 )
                 .route(
@@ -310,7 +346,7 @@ async fn absent_and_expired_grants_use_resource_consent_and_never_report_revocat
 }
 
 #[tokio::test]
-async fn provider_failures_and_ambiguous_or_denied_services_never_attest_missing_grants() {
+async fn provider_failures_and_inactive_or_denied_services_never_attest_missing_grants() {
     let f = Fixture::new().await;
     for status in [
         StatusCode::NOT_FOUND,
@@ -329,17 +365,28 @@ async fn provider_failures_and_ambiguous_or_denied_services_never_attest_missing
     *f.peer.status.lock().await = StatusCode::OK;
     let mut denied = service(GITHUB, "api-github");
     denied["credential_source"] = json!({"type":"org","allowed":false});
+    let mut inactive = service(GITHUB, "api-github");
+    inactive["is_active"] = json!(false);
+    let other = service("00000000-0000-4000-8000-000000000004", "api-github");
     for rows in [
         json!([service(DRIVE, "api-drive"), denied]),
-        json!([
-            service(DRIVE, "api-drive"),
-            service(GITHUB, "api-github"),
-            service(DRIVE, "api-github")
-        ]),
+        json!([service(DRIVE, "api-drive"), inactive, other]),
     ] {
         *f.peer.services.lock().await = json!({"services":rows});
         assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
     }
+    // With two active personal rows the first ID owns the consent check.
+    *f.peer.consents.lock().await = json!({"consents":[grant(&[DRIVE, GITHUB], None)]});
+    *f.peer.services.lock().await = json!({"services":[
+        service(DRIVE, "api-drive"), service(GITHUB, "api-github"), other
+    ]});
+    assert!(f
+        .authority()
+        .missing(&f.auth, &f.intent())
+        .await
+        .unwrap()
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

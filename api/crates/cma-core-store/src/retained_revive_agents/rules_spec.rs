@@ -17,6 +17,15 @@ verus! {
             == (sandbox_id@, owner@, "paused"@))
     }
 
+    pub open spec fn roster_workspace_rule(
+        stored: (&str, &str),
+        sandbox_id: &str,
+        owner: &str,
+        accepted: bool,
+    ) -> bool {
+        accepted == ((stored.0@, stored.1@) == (sandbox_id@, owner@))
+    }
+
     pub open spec fn ready_agent_settlement_rule(
         current_status: &str,
         next_status: &str,
@@ -45,6 +54,41 @@ verus! {
                 needed && authorized
                     && operation_id@ == lease->0.operation.id@
                     && fence == lease->0.fence,
+        }
+    }
+
+    pub open spec fn retained_page_rule<I, E>(further: Option<Result<I, E>>, complete: Result<bool, E>) -> bool {
+        match further {
+            None => complete == Ok::<bool, E>(true),
+            Some(Ok(_)) => complete == Ok::<bool, E>(false),
+            Some(Err(error)) => complete == Err::<bool, E>(error),
+        }
+    }
+
+    pub open spec fn roster_step_rule(pending: bool, rows: usize, page_size: u32, step: RosterStep) -> bool {
+        &&& (step is Complete) == !pending
+        &&& (step is Conflict) == (pending && (rows as int) < page_size as int)
+    }
+
+    pub open spec fn publication_effect_rule<A, L>(publication: AgentPublication<'_, A, L>, effect: &str) -> bool {
+        match publication {
+            AgentPublication::PauseAdmission => effect@ == "pause.park_agent"@,
+            AgentPublication::PauseCancellation => effect@ == "pause.restore_agent"@,
+            AgentPublication::UpdateAdmission => effect@ == "update.park_agent"@,
+            AgentPublication::Revive(_, _, _) => effect@ == "revive.publish_agent"@,
+            AgentPublication::UpdateTarget(_, _) => effect@ == "update.publish_target_agent"@,
+            AgentPublication::UpdateRollback(_, _) => effect@ == "update.publish_rollback_agent"@,
+        }
+    }
+
+    pub open spec fn publication_attachment_rule<A, L>(
+        publication: AgentPublication<'_, A, L>, attachment: Option<Option<A>>,
+    ) -> bool {
+        match publication {
+            AgentPublication::Revive(original, _, _) => attachment == Some(original),
+            AgentPublication::UpdateTarget(original, _) => attachment == Some(original),
+            AgentPublication::UpdateRollback(original, _) => attachment == Some(original),
+            _ => attachment.is_none(),
         }
     }
 }

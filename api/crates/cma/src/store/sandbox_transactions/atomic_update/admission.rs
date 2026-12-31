@@ -3,9 +3,15 @@ use super::{
     sandbox_replacement_fields, signed, ActiveImageUpdate, ApplyError, ImageUpdateIntent,
     ImageUpdateTarget, MongoSandboxStore, PausedImageUpdate,
 };
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
+    TransitionOutcome,
+};
+use cma_core_store::sandbox_transactions::image_update_admission::{
+    self, rules::AdmissionFence, ImageAdmissionWrite,
+};
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     SandboxStatus as OperationStatus,
@@ -16,6 +22,52 @@ use mongodb::bson::{self, doc, Bson};
 use mongodb::ClientSession;
 
 impl MongoSandboxStore {
+    /// Stage the exact Active admission and child parking in one scope.
+    /// The caller retains the session to write its own receipt before commit.
+    pub(in crate::store) async fn stage_active_image_update_with_agents<'session>(
+        &self,
+        scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+    ) -> Result<
+        (
+            &'session mut ClientSession,
+            Sandbox,
+            ActiveOpLease,
+            ImageUpdateTarget,
+        ),
+        ApplyError,
+    > {
+        self.stage_active_image_update_with_evidence(scope, expected, request, None)
+            .await
+    }
+
+    /// Stage the maintenance evidence in the same admission as the child parking.
+    pub(in crate::store) async fn stage_active_image_update_with_evidence<'session>(
+        &self,
+        mut scope: TransactionScope<'session>,
+        expected: &Sandbox,
+        request: ActiveImageUpdate<'_>,
+        evidence: Option<&Sandbox>,
+    ) -> Result<
+        (
+            &'session mut ClientSession,
+            Sandbox,
+            ActiveOpLease,
+            ImageUpdateTarget,
+        ),
+        ApplyError,
+    > {
+        let at = request.at;
+        let (next, lease, target) = scope
+            .stage_active_image_update(self, expected, request, evidence)
+            .await?;
+        let session = self
+            .park_idle_retained_update_agents(scope, &next, &lease, at)
+            .await?;
+        Ok((session, next, lease, target))
+    }
+
     /// Redrive the admitted target after the original-image Revive publishes.
     /// The caller commits this session before waking the Op 8 dispatcher.
     pub(in crate::store) async fn stage_image_update_followup<'session>(
@@ -220,7 +272,7 @@ impl MongoSandboxStore {
             TransitionOutcome::Applied => Ok((next, lease, intent)),
             TransitionOutcome::StaleFence => Err(conflict()),
             TransitionOutcome::Superseded => {
-                Err(super::admission_write::superseded(SandboxStatus::Reviving))
+                Err(image_update_admission::superseded(SandboxStatus::Reviving))
             }
         }
     }
@@ -295,7 +347,7 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let receiver_epoch =
-            super::admission_write::receiver_epoch(&row, &current, request.owner_member, epoch)?;
+            image_update_admission::receiver_epoch(&row, &current, request.owner_member, epoch)?;
         let original = current
             .runtime
             .as_ref()
@@ -423,16 +475,32 @@ impl MongoSandboxStore {
             dispatch::ANCHOR_DISPATCH: "",
             "pending_followup_update": "",
         });
-        super::admission_write::stage_active(
-            self,
-            session,
-            &current,
-            &row,
-            &lease,
-            epoch,
-            (fields, reset),
-        )
-        .await?;
+        self.core()
+            .stage_active_image_admission(
+                session,
+                ImageAdmissionWrite {
+                    current: &current,
+                    row: &row,
+                    lease: &lease,
+                    epoch,
+                    fields,
+                    reset,
+                },
+                |id, fence, status, predicate| {
+                    lifecycle_admission_filter(id, fence, status, predicate).map_err(guarded)
+                },
+                |collection, session, id, fence| async move {
+                    check_fence(&collection, session, id, fence)
+                        .await
+                        .map(|result| match result {
+                            FenceCheck::StaleFence => AdmissionFence::Stale,
+                            FenceCheck::Current => AdmissionFence::Current,
+                            FenceCheck::Superseded => AdmissionFence::Superseded,
+                        })
+                        .map_err(guarded)
+                },
+            )
+            .await?;
         crate::store::sandbox_usage::save::record_saved(self, session, &next, current.revision)
             .await?;
         crate::store::sandbox_events::append_in_transaction(

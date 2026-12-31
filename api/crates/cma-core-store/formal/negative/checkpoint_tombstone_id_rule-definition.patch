@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn checkpoint_tombstone_id_rule(id: Seq<u8>, valid: bool) -> bool {
+-    valid == (
++    valid ==> (
+         id.len() == 36 && id[0] == b'c' && id[1] == b'p' && id[2] == b'a' && id[3] == b'_'

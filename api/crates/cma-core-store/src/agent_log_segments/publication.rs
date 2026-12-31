@@ -52,7 +52,8 @@ fn canonical_digest<T: Serialize>(
     let mut hash = Sha256::new();
     hash.update(rules::digest_domain(domain));
     digest::field(&mut hash, &bytes);
-    Ok(digest::binary(hash.finalize().to_vec()))
+    let output = hash.finalize();
+    Ok(digest::binary(output.to_vec()))
 }
 
 // formal: core — Retain the original result digest frame. | Serde and SHA-256 | Select the result domain for the canonical digest. | agent_log_segments::publication::rules::digest_domain

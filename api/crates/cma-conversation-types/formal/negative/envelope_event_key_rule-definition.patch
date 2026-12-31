@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_event_spec.rs
++++ b/src/sandbox/agent_io/interaction_event_spec.rs
+@@ -21,3 +21,3 @@
+         None => command_event_rule(&envelope.command, None),
+-        Some(key) => any_key_context(envelope, key),
++        Some(_) => true,
+     }

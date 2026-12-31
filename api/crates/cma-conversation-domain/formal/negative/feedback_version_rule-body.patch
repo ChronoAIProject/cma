@@ -1,0 +1,7 @@
+--- a/src/feedback.rs
++++ b/src/feedback.rs
+@@ -75,3 +75,3 @@
+ pub fn next_feedback_version(version: u64) -> Option<u64> {
+-    if version < MAX_FEEDBACK_VERSION {
++    if version <= MAX_FEEDBACK_VERSION {
+         Some(version + 1)

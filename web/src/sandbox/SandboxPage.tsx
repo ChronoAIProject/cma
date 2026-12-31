@@ -14,6 +14,8 @@ import {
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import type { CmaWebClient } from '../api/client';
+import { accessRequests, AgentAccessError, validAccessServices } from '../agent/accessRequests';
+import { useCommand } from '../data/command';
 import { detailReadSource } from '../api/detailReads';
 import { sandboxLifecycleRead } from '../data/resourceAccess';
 import { useResourceAuthority } from '../data/resourceQuery';
@@ -23,6 +25,7 @@ import {
   type PendingReadActivity,
   type ReadObservation,
   type ReadSubscription,
+  useScheduledRead,
 } from '../data/readScheduler';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -188,6 +191,16 @@ export function SandboxPage({
     disclosure,
     !stale && state.status === 'ready' && state.sandbox.owner === viewerId,
   );
+  const renewal = useRef<{ scope: typeof pollScope; request: string; key: string } | undefined>(
+    undefined,
+  );
+  const [approvalResult, setApprovalResult] = useState<{
+    scope: typeof pollScope;
+    request: string;
+    pending: boolean;
+    error: boolean;
+    accepted?: { id: string; agent: string };
+  }>();
   const publish = useEffectEvent((observation: ReadObservation<SandboxDetail>) => {
     if (observation.kind === 'pending') return;
     if (observation.kind === 'error') {
@@ -215,6 +228,13 @@ export function SandboxPage({
       return;
     }
     if (accessUncertain && sandbox.owner !== viewerId) return;
+    if (
+      sandbox.credentialRenewalRequiresApproval !== true &&
+      renewal.current?.scope === pollScope
+    ) {
+      renewal.current = undefined;
+      setApprovalResult((previous) => (previous?.scope === pollScope ? undefined : previous));
+    }
     const value = {
       sandbox,
       observedAt: new Date(observation.result.observedAt).toISOString(),
@@ -278,6 +298,42 @@ export function SandboxPage({
       poll.current?.refresh('mutation');
     latest.current = request;
   }, [request]);
+  const renewTools = useCommand({
+    send: (input: { agent: string; services: readonly string[] }, { signal, idempotencyKey }) =>
+      accessRequests.replace(input.agent, input.services, input.services, idempotencyKey, signal),
+  });
+  const acceptedApproval =
+    approvalResult?.scope === pollScope ? approvalResult.accepted : undefined;
+  const approvalRead = useScheduledRead({
+    identity: [
+      pollScope.viewerId ?? null,
+      pollScope.epoch,
+      'manager',
+      'agent',
+      acceptedApproval?.agent ?? sandboxId,
+      'renew-sandbox-tools',
+      acceptedApproval?.id ?? null,
+    ],
+    resourceClass: 'operation',
+    activity: 'pending',
+    enabled: canObserve && acceptedApproval !== undefined,
+    read: async (signal) => {
+      if (!acceptedApproval) return { value: undefined };
+      const requests = await accessRequests.list(acceptedApproval.agent, signal);
+      signal.throwIfAborted();
+      const value = requests.find(({ id }) => id === acceptedApproval.id);
+      const terminal =
+        value?.status === 'succeeded' || value?.status === 'failed' || value?.status === 'denied';
+      return { value, ...(terminal ? { recovery: { kind: 'settled' } as const } : {}) };
+    },
+  });
+  const approvalStatus =
+    approvalRead.observation.kind === 'ready'
+      ? approvalRead.observation.result.value?.status
+      : undefined;
+  useEffect(() => {
+    if (approvalStatus === 'succeeded') poll.current?.refresh('mutation');
+  }, [approvalStatus]);
   const loading = state.status === 'loading';
   const retryPlaceholder = () => poll.current?.refresh('user');
   if (state.status !== 'ready')
@@ -298,12 +354,78 @@ export function SandboxPage({
   const verifyConnectionsOnOpen = needsConnections && !stale && !resumeOwnsConnections;
   const lifecycleReason = permissions.pauseSandbox ? lifecycleAction.reason : undefined;
   const pauseTimedOut = sandboxPauseWaitExceeded(sandbox) !== undefined;
+  const approvalAgent = sandbox.credentialRenewalAgentId;
+  const approvedServices = sandbox.nyxidServices;
+  const approvalRequest = JSON.stringify([approvalAgent, approvedServices]);
+  const shownApproval =
+    approvalResult?.scope === pollScope &&
+    (approvalResult.request === approvalRequest ||
+      (approvalAgent === undefined && approvalResult.accepted !== undefined))
+      ? approvalResult
+      : undefined;
+  const approveAgain = async () => {
+    if (!ownerView || stale || !approvalAgent || !validAccessServices(approvedServices)) return;
+    if (
+      approvalStatus === 'failed' ||
+      approvalStatus === 'denied' ||
+      renewal.current?.scope !== pollScope ||
+      renewal.current.request !== approvalRequest
+    ) {
+      renewal.current = { scope: pollScope, request: approvalRequest, key: crypto.randomUUID() };
+    }
+    const attempt = renewal.current;
+    setApprovalResult({ scope: pollScope, request: approvalRequest, pending: true, error: false });
+    try {
+      const result = await renewTools.run(
+        { agent: approvalAgent, services: approvedServices },
+        attempt.key,
+      );
+      if (renewal.current === attempt) {
+        setApprovalResult({
+          scope: pollScope,
+          request: approvalRequest,
+          pending: true,
+          error: false,
+          accepted: { id: result.id, agent: approvalAgent },
+        });
+        poll.current?.refresh('mutation');
+      }
+    } catch (error) {
+      if (renewal.current === attempt) {
+        if (error instanceof AgentAccessError && error.status < 500 && error.status !== 429)
+          renewal.current = undefined;
+        setApprovalResult({
+          scope: pollScope,
+          request: approvalRequest,
+          pending: false,
+          error: true,
+        });
+      }
+    }
+  };
   const alerts = (
     <SandboxAlerts
       sandbox={sandbox}
       pollError={pollError}
       stale={stale}
       heading={headingRef}
+      approval={{
+        canSubmit:
+          ownerView && approvalAgent !== undefined && validAccessServices(approvedServices),
+        pending:
+          renewTools.isPending ||
+          (shownApproval?.pending === true &&
+            approvalStatus !== 'failed' &&
+            approvalStatus !== 'denied'),
+        error:
+          shownApproval?.error === true ||
+          approvalRead.observation.kind === 'error' ||
+          approvalStatus === 'failed' ||
+          approvalStatus === 'denied',
+        run: () => {
+          void approveAgain();
+        },
+      }}
       onViewProgress={viewProgress}
     />
   );
@@ -451,7 +573,7 @@ export function SandboxPage({
           </>
         }
       >
-        {pauseTimedOut ? alerts : null}
+        {pauseTimedOut || sandbox.credentialRenewalRequiresApproval === true ? alerts : null}
         <SandboxSections
           key={`${sandbox.id}:${sandbox.owner ?? ''}:${JSON.stringify(sandbox.profile)}`}
           client={client}
@@ -487,7 +609,7 @@ export function SandboxPage({
           funding={ownerFunding}
           paused={!stale && sandbox.status === 'paused'}
         />
-        {pauseTimedOut ? null : alerts}
+        {pauseTimedOut || sandbox.credentialRenewalRequiresApproval === true ? null : alerts}
         {ownerView && client.inspectSandboxRecovery ? (
           <SandboxRetainedRecovery
             key={`${sandbox.id}:${viewerId}`}

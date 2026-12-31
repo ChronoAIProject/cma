@@ -1,6 +1,7 @@
 //! A shared Agent started under its owner's Guild launch grant, on a real
 //! replica set. The reservation and the dispatch are the two transactions
 //! that decide whether a start is taken; these tests go through both.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::{
     account_deletions::MongoAccountDeletionStore,

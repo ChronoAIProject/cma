@@ -1,5 +1,7 @@
 //! Read a Sandbox and its children on the caller's original snapshot.
+use futures_util::future::BoxFuture;
 use layer2_core::{
+    ids::AgentId,
     sandbox::{store::SandboxStoreError, Sandbox, SandboxHierarchyRecord, Workspace},
     SandboxId,
 };
@@ -24,13 +26,22 @@ pub struct SnapshotCollections<'a> {
     pub batched: bool,
 }
 
+/// The application's renewal notice for this row, and the Agent that asks for the approval.
+pub type RenewalNoticeRead<S, E> = for<'a> fn(
+    &'a S,
+    &'a Document,
+    &'a Sandbox,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Result<(bool, Option<AgentId>), E>>;
+
 // formal: core — Read the original hierarchy on one session and use the same-session fallback for a large tagged child. | MongoDB reads and BSON decoders | Use the unchanged root, batch and individual child read order. Also decided by snapshot_batched_children::rules::child_envelope. | snapshot_sandbox_read::rules::snapshot_uses_batch
-pub async fn read<R: AgentReader, E>(
+pub async fn read<R: AgentReader, S, E>(
     collections: SnapshotCollections<'_>,
     id: &SandboxId,
     session: &mut ClientSession,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     read_workspace: fn(&Document) -> Result<Workspace, SandboxStoreError>,
+    (store, read_notice): (&S, RenewalNoticeRead<S, E>),
 ) -> Result<Option<SandboxHierarchyRecord<R::Record>>, E>
 where
     E: From<mongodb::error::Error> + From<SandboxStoreError>,
@@ -45,6 +56,8 @@ where
         return Ok(None);
     };
     let sandbox = read_sandbox(&document)?;
+    let (credential_renewal_requires_approval, credential_renewal_agent_id) =
+        read_notice(store, &document, &sandbox, session).await?;
     if snapshot_uses_batch(collections.snapshot, collections.batched) {
         if let Some(children) = snapshot_batched_children::read::<R, E>(
             collections.workspaces,
@@ -57,6 +70,8 @@ where
         .await?
         {
             return Ok(Some(SandboxHierarchyRecord {
+                credential_renewal_requires_approval,
+                credential_renewal_agent_id,
                 sandbox,
                 workspaces: children.workspaces,
                 worktrees: children.worktrees,
@@ -91,6 +106,8 @@ where
     )
     .await?;
     Ok(Some(SandboxHierarchyRecord {
+        credential_renewal_requires_approval,
+        credential_renewal_agent_id,
         sandbox,
         workspaces,
         worktrees,

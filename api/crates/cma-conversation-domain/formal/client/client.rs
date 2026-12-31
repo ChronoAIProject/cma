@@ -73,6 +73,7 @@ pub proof fn attachment_boundaries() {
 include!("checkpoint_client.rs");
 include!("checkpoint_transition.rs");
 
+mod feedback_client;
 
 include!("message_checkpoint_client.rs");
 
@@ -96,4 +97,7 @@ mod retained_model_client;
 
 mod retained_native_id_client;
 
+mod queued_input_rules_client;
+
 mod turn_fact_rules_client;
+

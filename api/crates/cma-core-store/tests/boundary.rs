@@ -27,6 +27,8 @@ mod turn_timeout_publication;
 #[path = "boundary/turn_timeout_purge.rs"]
 mod turn_timeout_purge;
 
+#[path = "boundary/command_control_resources.rs"]
+mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 
@@ -43,6 +45,8 @@ mod sandbox_colors;
 
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
+#[path = "boundary/sandbox_records.rs"]
+mod sandbox_records;
 
 #[path = "boundary/retirement_log_tail.rs"]
 mod retirement_log_tail;
@@ -731,6 +735,9 @@ mod title_mutation;
 #[path = "boundary/legacy_reuse_lifecycle.rs"]
 mod legacy_reuse_lifecycle;
 
+#[path = "boundary/segment_response.rs"]
+mod segment_response;
+
 #[path = "boundary/segment_response_boundary.rs"]
 mod segment_response_boundary;
 
@@ -740,11 +747,17 @@ mod segment_response_window;
 #[path = "boundary/segment_response_advance.rs"]
 mod segment_response_advance;
 
+#[path = "boundary/segment_response_reader.rs"]
+mod segment_response_reader;
+
 #[path = "boundary/segment_response_suffix.rs"]
 mod segment_response_suffix;
 
 #[path = "boundary/segment_output_page.rs"]
 mod segment_output_page;
+
+#[path = "boundary/checkpoint_storage.rs"]
+mod checkpoint_storage;
 
 #[path = "boundary/conversation_checkpoint_storage.rs"]
 mod conversation_checkpoint_storage;
@@ -900,6 +913,8 @@ mod active_certificate_write;
 #[path = "boundary/retirement_archive_census.rs"]
 mod retirement_archive_census;
 
+#[path = "boundary/command_ledger_rules.rs"]
+mod command_ledger_rules;
 #[path = "boundary/command_row_authority.rs"]
 mod command_row_authority;
 
@@ -1074,6 +1089,8 @@ fn isolated_epoch_record_keeps_client_and_reaper_custody() {
 
 #[path = "boundary/agent_log_codec_key.rs"]
 mod agent_log_codec_key;
+#[path = "boundary/mongo_peer.rs"]
+mod mongo_peer;
 
 #[path = "boundary/operation_claims.rs"]
 mod operation_claims;
@@ -1102,12 +1119,20 @@ mod agent_log_metadata_point;
 #[path = "boundary/agent_log_head_metadata.rs"]
 mod agent_log_head_metadata;
 
+#[path = "boundary/admission_retry.rs"]
+mod admission_retry;
 #[path = "boundary/agent_log_event_views.rs"]
 mod agent_log_event_views;
 #[path = "boundary/agent_log_events.rs"]
 mod agent_log_events;
+#[path = "boundary/agent_log_handles.rs"]
+mod agent_log_handles;
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
+#[path = "boundary/isolated_sessions.rs"]
+mod isolated_sessions;
 
 #[path = "boundary/agent_log_segment_range.rs"]
 mod agent_log_segment_range;
@@ -1383,6 +1408,42 @@ mod writer_floor;
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
 
+#[path = "boundary/image_update_permit.rs"]
+mod image_update_permit;
+
+#[path = "boundary/sandbox_collections.rs"]
+mod sandbox_collections;
+
+#[path = "boundary/pending_interrupt_pickup.rs"]
+mod pending_interrupt_pickup;
+
+#[path = "boundary/launch_repair_receipt.rs"]
+mod launch_repair_receipt;
+
+#[path = "boundary/message_feedback.rs"]
+mod message_feedback;
+
+#[path = "boundary/image_update_admission.rs"]
+mod image_update_admission;
+
+#[path = "boundary/delete_offline_path.rs"]
+mod delete_offline_path;
+
+#[path = "boundary/delete_checkout_identity.rs"]
+mod delete_checkout_identity;
+
+#[path = "boundary/checkpoint_tombstone.rs"]
+mod checkpoint_tombstone;
+
+#[path = "boundary/home_backup_codec.rs"]
+mod home_backup_codec;
+
+#[path = "boundary/home_backup_retirement.rs"]
+mod home_backup_retirement;
+
+#[path = "boundary/home_backup_retention.rs"]
+mod home_backup_retention;
+
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
 
@@ -1428,9 +1489,6 @@ mod legacy_sessions;
 #[path = "boundary/agent_records.rs"]
 mod agent_records;
 
-#[path = "boundary/sandbox_records.rs"]
-mod sandbox_records;
-
 #[path = "boundary/unpublished_recovery_admission.rs"]
 mod unpublished_recovery_admission;
 
@@ -1467,10 +1525,16 @@ mod agent_log_bson_views;
 mod agent_log_transaction_scope;
 #[path = "boundary/agent_worktree_recovery.rs"]
 mod agent_worktree_recovery;
-#[path = "boundary/bson_values.rs"]
-mod bson_values;
 #[path = "boundary/segment_collection_lookup.rs"]
 mod segment_collection_lookup;
 
+#[path = "boundary/stale_turns.rs"]
+mod stale_turns;
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;
+
+#[path = "boundary/stored_enum.rs"]
+mod stored_enum;
+
+#[path = "boundary/agent_log_encoding.rs"]
+mod agent_log_encoding;

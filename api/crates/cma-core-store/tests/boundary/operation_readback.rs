@@ -152,3 +152,44 @@ fn admitted_filter_keeps_the_original_custody_and_retry_boundary() {
     );
     assert_eq!(query.retry, ("op_retry_at_ms", "$op_retry_at_ms", "$lte"));
 }
+
+#[tokio::test]
+async fn another_shard_is_refused_before_the_read() {
+    use layer2_core::{sandbox::SandboxStoreError, SandboxId};
+
+    let store = super::sandbox_records::silent_store().await;
+    let id = SandboxId("sbx-admitted".into());
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    let read = async |shard| {
+        store
+            .read_admitted_sandbox_operation(
+                &id,
+                shard,
+                |_| panic!("no row was read"),
+                |_| panic!("no row was read"),
+            )
+            .await
+    };
+    assert!(matches!(
+        read(shard + 1).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert!(matches!(
+        read(shard).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+}
+
+#[test]
+fn the_admitted_projection_reads_only_the_context_and_the_clock() {
+    use mongodb::bson::doc;
+
+    assert_eq!(
+        cma_core_store::sandbox_storage::operation_readback::admitted_projection(),
+        doc! {
+            "server_now_ms": {"$toLong": "$$NOW"},
+            "status": 1, "op_lease": 1, "op_attempt": 1, "owner_epoch": 1,
+            "runtime_generation": 1, "op_quiescence_target": 1,
+        }
+    );
+}

@@ -54,7 +54,7 @@ pub use write_plan::AGENT_LOG_GATES;
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
 /// new-format evidence. The caller supplies its existing collection handles.
-// formal: core — Retain the Agent on the first aggregate or per-Agent sidecar witness. | BSON and MongoDB driver | Encode the exact reads in the supplied session and follow the sidecar plan of each Agent. | agent_log_storage::retention_plan::probe_agent
+// formal: core — Keep the Sandbox's log on the first witness and release it only after the last Agent. | BSON and MongoDB driver | Read the stored fields of each row in the supplied session. After a witness no further row is read. | agent_log_storage::retention_plan::scan_step
 pub async fn retention_required(
     agents: &Collection<Document>,
     sidecars: &[&str],
@@ -63,66 +63,92 @@ pub async fn retention_required(
     sandbox_id: &str,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<bool> {
-    use retention_plan::SidecarStep;
+    use retention_plan::ScanStep;
 
+    let scan = retention_plan::scan(sandbox_id);
+    let [format, incarnation, head_revision] = scan.markers;
+    let mut cursor = retention_rows(agents, sandbox_id)
+        .session(&mut *session)
+        .await?;
+    let mut witness = false;
+    loop {
+        let row = if witness {
+            None
+        } else {
+            cursor.stream(&mut *session).try_next().await?
+        };
+        let observed = row.as_ref().map(|row| {
+            let schema = observed_schema(row.get(scan.schema));
+            let markers = (
+                row.contains_key(format),
+                row.contains_key(incarnation),
+                row.contains_key(head_revision),
+            );
+            (schema, markers, row.get_str(scan.id).ok())
+        });
+        match retention_plan::scan_step(witness, observed) {
+            ScanStep::Retain => return Ok(true),
+            ScanStep::Release => return Ok(false),
+            ScanStep::Probe(agent_id) => {
+                witness = sidecar_witness(sidecars, global_policy, &collection, agent_id, session)
+                    .await?;
+            }
+        }
+    }
+}
+
+// formal: core — Read every Agent that names the Sandbox in one of the two stored shapes. | BSON and MongoDB driver | Project the identity, the schema version and the three segment markers. | agent_log_storage::retention_plan::scan
+fn retention_rows<'a>(
+    agents: &'a Collection<Document>,
+    sandbox_id: &str,
+) -> mongodb::action::Find<'a, Document> {
     let scan = retention_plan::scan(sandbox_id);
     let [owner, stored_owner] = scan.owners;
     let [format, incarnation, head_revision] = scan.markers;
-    let mut cursor = agents
+    agents
         .find(doc! { (scan.either): [{ owner: scan.sandbox }, { stored_owner: scan.sandbox }] })
         .projection(doc! {
             (scan.id): scan.include, (scan.schema): scan.include, format: scan.include,
             incarnation: scan.include, head_revision: scan.include,
         })
         .batch_size(scan.batch)
-        .session(&mut *session)
-        .await?;
+}
+
+// formal: core — Read the per-Agent sidecars in order until one holds a row of the Agent. | MongoDB driver | Each read uses the collection, field and projection of the step. | agent_log_storage::retention_plan::next_sidecar
+async fn sidecar_witness(
+    sidecars: &[&str],
+    global_policy: &str,
+    collection: &impl Fn(&str) -> Collection<Document>,
+    agent_id: &str,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<bool> {
+    use retention_plan::SidecarStep;
+
+    let mut step = retention_plan::first_sidecar(sidecars, global_policy);
     loop {
-        let Some(row) = cursor.stream(&mut *session).try_next().await? else {
-            break;
-        };
-        let schema = observed_schema(row.get(scan.schema));
-        let markers = (
-            row.contains_key(format),
-            row.contains_key(incarnation),
-            row.contains_key(head_revision),
-        );
-        let Some(agent_id) =
-            retention_plan::probe_agent(schema, markers, row.get_str(scan.id).ok())
-        else {
-            return Ok(true);
-        };
-        let mut step = retention_plan::first_sidecar(sidecars, global_policy);
-        loop {
-            match step {
-                SidecarStep::Keep => return Ok(true),
-                SidecarStep::Complete => break,
-                SidecarStep::Probe {
-                    collection: name,
-                    field,
-                    projection: (id, include),
-                    next,
-                } => {
-                    let witness = collection(name)
-                        .find_one(doc! { field: agent_id })
-                        .projection(doc! { id: include })
-                        .session(&mut *session)
-                        .await?;
-                    step = retention_plan::next_sidecar(
-                        sidecars,
-                        next,
-                        global_policy,
-                        witness.is_some(),
-                    );
-                }
+        match step {
+            SidecarStep::Keep => return Ok(true),
+            SidecarStep::Complete => return Ok(false),
+            SidecarStep::Probe {
+                collection: name,
+                field,
+                projection: (id, include),
+                next,
+            } => {
+                let witness = collection(name)
+                    .find_one(doc! { field: agent_id })
+                    .projection(doc! { id: include })
+                    .session(&mut *session)
+                    .await?;
+                step =
+                    retention_plan::next_sidecar(sidecars, next, global_policy, witness.is_some());
             }
         }
     }
-    Ok(false)
 }
 
 /// Write a bounded audit batch in the caller's session after its progress fence.
-// formal: blocked — Submit one ordered batch in the existing transaction. | MongoDB driver | Decided by agent_log_reader_rules::audit_reply_complete on the returned receipt. | agent_log_audit_unit::an_unanswered_log_write_is_never_an_acknowledgement
+// formal: blocked — Submit one ordered batch in the existing transaction. | MongoDB driver | The server applies the batch and the driver gives its reply or error. | agent_log_encoding::driver_writes_return_the_drivers_own_error
 pub async fn write_audit_evidence(
     database: &Database,
     updates: Vec<Document>,
@@ -258,14 +284,14 @@ pub fn malformed_source_key<'a>(
     index: &str,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
-    let plan = read_plan::source_key(agent_id, index, snapshot);
+    let plan = read_plan::source_key(agent_id, index);
     source_presence(
         source
             .find_one(doc! { (plan.field): plan.id })
             .hint(Hint::Name(plan.index.into()))
             .min(doc! { (plan.field): plan.id })
             .max(doc! { (plan.field): format!("{}{}", plan.id, plan.suffix) }),
-        plan.presence,
+        snapshot,
     )
 }
 
@@ -277,7 +303,7 @@ pub fn outside_source_range<'a>(
     last_seq: i64,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
-    let plan = read_plan::outside_range(agent_id, last_seq, snapshot);
+    let plan = read_plan::outside_range(agent_id, last_seq);
     let (identity_field, id) = plan.identity;
     let (below, lower) = plan.below;
     let (above, upper) = plan.above;
@@ -287,15 +313,16 @@ pub fn outside_source_range<'a>(
                 { (plan.sequence): { below: lower } }, { (plan.sequence): { above: upper } },
             ] })
             .hint(Hint::Name(plan.index.into())),
-        plan.presence,
+        snapshot,
     )
 }
 
-// formal: no decision — Encode the collation, projection, time limit and snapshot concern that the presence plan names.
+// formal: core — Use a bounded existence projection under simple collation. | MongoDB driver | Add the fixed witness, limit and collation to the supplied read. | agent_log_storage::read_plan::presence
 fn source_presence(
     find: mongodb::action::FindOne<'_, Document>,
-    plan: read_plan::Presence,
+    snapshot: bool,
 ) -> mongodb::action::FindOne<'_, Document> {
+    let plan = read_plan::presence(snapshot);
     let (omit_field, omit) = plan.omit;
     let (witness_field, literal, witness) = plan.witness;
     let find = find
@@ -385,7 +412,7 @@ pub fn legacy_source_rows<'a>(
 }
 
 /// Read the two newest witnesses covered by the captured publication head.
-// formal: core — Preserve the original index, bound, order and driver deadline. | MongoDB driver | Encode the supplied plan. | publication_read_plan::publication
+// formal: core — Preserve the original index, bound, order and driver deadline. | MongoDB driver | Encode the supplied plan. | agent_log_storage::publication_read_plan::publication
 pub fn current_publication_rows<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
@@ -412,6 +439,7 @@ pub fn active_tail_source_filter(agent_id: &str, first: i64, last: i64) -> Docum
     encode_tail_filter(publication_read_plan::tail_filter(agent_id, first, last))
 }
 
+// formal: blocked — Write the identity and both bounds of the plan into one filter. | BSON | The rule fixed every field and value before. | agent_log_strand_c::publication_and_tail_queries_preserve_the_original_ranges
 fn encode_tail_filter(plan: publication_read_plan::TailFilter<'_>) -> Document {
     let (field, id) = plan.identity;
     let (lower, first) = plan.lower;
@@ -475,27 +503,22 @@ pub fn active_proof_filter(
     let plan = write_plan::prior_proof(agent_id, incarnation, head_revision, agent_revision);
     let (id_field, id) = plan.identity;
     let (incarnation_field, incarnation) = plan.incarnation;
-    doc! { id_field: id, incarnation_field: incarnation, (plan.either): plan.branches.map(encode_prior_revision).to_vec() }
-}
-
-fn encode_prior_revision(branch: write_plan::PriorRevision) -> Document {
-    match branch {
+    let branches = plan.branches.map(|branch| match branch {
         write_plan::PriorRevision::EarlierHead {
             comparison,
             head: (field, revision),
-        } => {
-            doc! { field: { comparison: revision } }
-        }
+        } => doc! { field: { comparison: revision } },
         write_plan::PriorRevision::SameHeadEarlierAgent {
             head: (head_field, head),
             comparison,
             agent: (agent_field, agent),
         } => doc! { head_field: head, agent_field: { comparison: agent } },
-    }
+    });
+    doc! { id_field: id, incarnation_field: incarnation, (plan.either): branches.to_vec() }
 }
 
 /// Apply the same upsert used for a prepared or carried certificate.
-// formal: blocked — Preserve majority collection concerns and caller session. | MongoDB driver | Decided by agent_log_reader_rules::active_proof_write_confirmed on the returned counts. | agent_log_audit_unit::an_unanswered_log_write_is_never_an_acknowledgement
+// formal: blocked — Upsert the replacement with majority concerns in the caller's session. | MongoDB driver | The caller's rule fixed the filter. The server applies the write. | agent_log_encoding::driver_writes_return_the_drivers_own_error
 pub async fn write_active_proof(
     database: &Database,
     filter: Document,
@@ -510,7 +533,7 @@ pub async fn write_active_proof(
 }
 
 /// Fence the exact prepared head with an unchanged replacement.
-// formal: blocked — Match and replace the same head in the caller's session. | MongoDB driver | The caller requires the one matched head. | agent_log_audit_unit::an_unanswered_log_write_is_never_an_acknowledgement
+// formal: blocked — Match and replace the same head in the caller's session. | MongoDB driver | The filter is the whole prepared head. The server applies the write. | agent_log_encoding::driver_writes_return_the_drivers_own_error
 pub async fn fence_prepared_active_head(
     heads: &Collection<Document>,
     canonical_head: Document,
@@ -541,6 +564,7 @@ pub fn prepared_active_agent_write(
     )
 }
 
+// formal: blocked — Write the four fields of the fence into one filter. | BSON | The rule fixed every field and value before. | agent_log_strand_c::preparation_slot_commands_preserve_server_time_and_literal_data
 fn encode_gate_fence(plan: &write_plan::GateFence<'_>) -> Document {
     let (identity, id) = plan.identity;
     let (format_field, format) = plan.format;
@@ -591,7 +615,7 @@ pub async fn replace_agent_log_gate(
 }
 
 /// Insert the first policy so a competing creator encounters the original unique key.
-// formal: blocked — Insert the complete initial gate document in the supplied session. | MongoDB driver | The server's unique key refuses a second creator. | agent_log_audit_unit::an_unanswered_log_write_is_never_an_acknowledgement
+// formal: blocked — Insert the complete initial gate document in the supplied session. | MongoDB driver | The unique key of the server refuses a second creator. | agent_log_encoding::driver_writes_return_the_drivers_own_error
 pub async fn insert_agent_log_gate(
     database: &Database,
     row: Document,

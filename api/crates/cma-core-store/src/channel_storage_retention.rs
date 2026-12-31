@@ -25,7 +25,7 @@ pub fn has_marker(document: &Document) -> bool {
     crate::rules::retains_channel_storage(&MARKERS.map(|field| document.contains_key(field)))
 }
 
-// formal: core — Encode the three independent root-allocation alternatives. | BSON Document | Preserve the declared fields, reuse exclusions and original operators. | rules::channel_root_fields_rule
+// formal: core — Encode the three independent root-allocation alternatives. | BSON Document | Preserve the declared fields, reuse exclusions and original operators. | channel_storage_retention::rules::root_fields
 pub fn root_allocation_filter() -> Document {
     let fields = rules::root_fields();
     doc! { (fields.alternatives): [
@@ -35,7 +35,7 @@ pub fn root_allocation_filter() -> Document {
     ] }
 }
 
-// formal: core — Read bridge allocation evidence with majority options and the supplied session. | MongoDB Collection | Forward the original Sandbox, observed row and session to the selection. | rules::channel_retained_allocation_rule
+// formal: core — Read bridge allocation evidence with majority options and the supplied session. | MongoDB Collection | Forward the original Sandbox, observed row and session to the selection. | channel_storage_retention::rules::allocation_lookup
 pub async fn required(
     database: &Database,
     sandbox_id: &str,
@@ -51,18 +51,18 @@ pub async fn required(
     .await
 }
 
-// formal: core — Hold on any Channel marker or an allocation for the original Sandbox. | MongoDB find_one | A marker skips the query. Otherwise select the exact predicate and return whether the observed row exists. | rules::channel_retained_allocation_rule
+// formal: core — Hold on any Channel marker or an allocation for the original Sandbox. | MongoDB find_one | A marker skips the query. Otherwise select the exact predicate and return whether the observed row exists. | channel_storage_retention::rules::allocation_lookup
 pub(crate) async fn required_with_allocations(
     allocations: impl FnOnce() -> Collection<Document>,
     sandbox_id: &str,
     sandbox: Option<&Document>,
     session: Option<&mut ClientSession>,
 ) -> Result<bool, mongodb::error::Error> {
-    let Some(lookup) = rules::allocation_lookup(sandbox.is_some_and(has_marker), sandbox_id) else {
+    let Some(filter) = allocation_filter(sandbox.is_some_and(has_marker), sandbox_id) else {
         return Ok(true);
     };
     let allocations = allocations();
-    let query = allocations.find_one(allocation_filter(lookup));
+    let query = allocations.find_one(filter);
     let retained = match session {
         Some(session) => query.session(session).await?,
         None => query.await?,
@@ -70,14 +70,15 @@ pub(crate) async fn required_with_allocations(
     Ok(retained.is_some())
 }
 
-// formal: core — Encode the admission and root-placement alternatives for the same Sandbox. | BSON Document | Preserve the plan fields and original root selector. | rules::channel_retained_allocation_rule
-fn allocation_filter(lookup: rules::AllocationLookup<'_>) -> Document {
+// formal: core — Encode the admission and root-placement alternatives for the same unmarked Sandbox. | BSON Document | Preserve the plan fields and original root selector. | channel_storage_retention::rules::allocation_lookup
+fn allocation_filter(marked: bool, sandbox_id: &str) -> Option<Document> {
+    let lookup = rules::allocation_lookup(marked, sandbox_id)?;
     let mut target = root_allocation_filter();
     target.insert(lookup.placement_id, lookup.sandbox_id);
-    doc! { (lookup.alternatives): [
+    Some(doc! { (lookup.alternatives): [
         { (lookup.admission_id): lookup.sandbox_id },
         target,
-    ] }
+    ] })
 }
 
 #[cfg(test)]
@@ -118,9 +119,9 @@ mod contract_tests {
                 .poll(&mut Context::from_waker(Waker::noop())),
             Poll::Ready(Ok(true))
         ));
-        let plan = rules::allocation_lookup(false, "sbx_channel").unwrap();
+        assert!(allocation_filter(true, "sbx_channel").is_none());
         assert_eq!(
-            allocation_filter(plan),
+            allocation_filter(false, "sbx_channel").unwrap(),
             doc! { "$or": [
                 {"sandbox_admission.sandbox_id": "sbx_channel"},
                 {

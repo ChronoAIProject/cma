@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -87,3 +87,3 @@
+     let mut expected = id.to_owned();
+-    expected.push_str(".cma");
++    expected.push_str(".tmp");
+     base == expected.as_str()

@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_handshake_rules_spec.rs
++++ b/src/hosted/acp_handshake_rules_spec.rs
+@@ -40,4 +40,4 @@
+ pub open spec fn mode_recovery_rule(current: &CurrentOpen, result: ModeConfirmation) -> bool {
+-    &&& ((result is AfterReload) <==> current is Empty)
+-    &&& ((result is InitialReply) <==> !(current is Empty))
++    &&& ((result is AfterReload) <==> (current is Empty || current is InFlight))
++    &&& ((result is InitialReply) <==> !(current is Empty || current is InFlight))
+ }

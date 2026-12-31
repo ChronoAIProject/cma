@@ -1,6 +1,10 @@
+use super::super::AgentInputPolicy as _;
 use super::super::{
-    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, CommandLedgerError,
-    CommandStatusView, QueuedCancellationTarget,
+    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, AgentResponseStatus,
+    CommandLedgerError, CommandStatusView, CommandWorkState, QueuedCancellationTarget,
+};
+use cma_conversation_domain::queued_input_rules::{
+    permits_queued_edit, QueuedInput, QueuedInputCommand, QueuedInputStatus,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,18 +35,48 @@ impl QueuedInputRevision {
 }
 pub fn queued_input_editable_actor(record: &AdmittedAgentCommand) -> bool {
     // Input admitted for Guild stays as Guild sent it.
-    if record.receipt.envelope.continuation.is_some()
-        || record.receipt.envelope.has_guild_launch_authority()
-    {
-        return false;
+    permits_queued_edit(queued_input(record))
+}
+
+// formal: blocked — Give each stored command its own name for the queued input rules. | AgentCommand carries the input, its metadata and Serde | The rules select the command by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
+fn queued_command(command: &AgentCommand) -> QueuedInputCommand {
+    match command {
+        AgentCommand::Message { .. } => QueuedInputCommand::Message,
+        AgentCommand::Steer { .. } => QueuedInputCommand::Steer,
+        AgentCommand::Interrupt => QueuedInputCommand::Interrupt,
+        AgentCommand::AnswerApproval { .. } => QueuedInputCommand::AnswerApproval,
     }
-    matches!(
-        record.receipt.envelope.actor,
-        AgentActor::Human { .. } | AgentActor::Api { .. }
-    ) && matches!(
-        record.receipt.envelope.command,
-        AgentCommand::Message { .. }
-    ) && record.receipt.envelope.external_event_key().is_none()
+}
+
+// formal: blocked — Give each stored status its own name for the queued input rules. | AgentResponseStatus belongs to cma-conversation-types, which the rules do not import | The rules select the status by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
+fn queued_status(status: AgentResponseStatus) -> QueuedInputStatus {
+    match status {
+        AgentResponseStatus::Queued => QueuedInputStatus::Queued,
+        AgentResponseStatus::InProgress => QueuedInputStatus::InProgress,
+        AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
+        AgentResponseStatus::Completed => QueuedInputStatus::Completed,
+        AgentResponseStatus::Failed => QueuedInputStatus::Failed,
+        AgentResponseStatus::Cancelled => QueuedInputStatus::Cancelled,
+    }
+}
+
+/// Read the stored facts that decide cancellation and editing before dispatch.
+// formal: blocked — Read the stored facts of one admitted command and pass its actor unchanged. | AdmittedAgentCommand carries Serde records | The rules decide from these facts. | queued_input_facts::each_stored_fact_reaches_its_own_field
+pub fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput<'_> {
+    let envelope = &record.receipt.envelope;
+    QueuedInput {
+        command: queued_command(&envelope.command),
+        actor: &envelope.actor,
+        status: queued_status(record.status),
+        launch_grant: envelope.has_guild_launch_authority(),
+        continuation: envelope.continuation.is_some(),
+        external_event: envelope.external_event_key().is_some(),
+        dispatched: record.work.dispatch.is_some(),
+        observed: record.work.observation.is_some(),
+        failed: record.work.failure.is_some(),
+        targeted: record.target_turn.is_some(),
+        untouched: record.work == CommandWorkState::default(),
+    }
 }
 impl AdmittedAgentCommand {
     pub fn effective_command(&self) -> Result<AgentCommand, CommandLedgerError> {
@@ -123,7 +157,7 @@ impl QueuedInputView {
         Ok(Self {
             response: CommandStatusView::from_record(record),
             command_revision: record.revision,
-            text: input.into_text().map_err(|_| CommandLedgerError::Corrupt)?,
+            text: super::super::input::into_text(input).map_err(|_| CommandLedgerError::Corrupt)?,
             editable: queued && queued_input_editable_actor(record),
             send_now_eligible: queued
                 && &record.receipt.envelope.actor == actor

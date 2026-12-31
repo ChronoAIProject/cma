@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn capture_hold_key_rule(key: &str, result: bool) -> bool {
+-    result <==> set!["authority"@, "runtime"@, "checkpoint_epoch"@, "phase"@, "work"@].contains(key@)
++    result ==> set!["authority"@, "runtime"@, "checkpoint_epoch"@, "phase"@, "work"@].contains(key@)
+ }

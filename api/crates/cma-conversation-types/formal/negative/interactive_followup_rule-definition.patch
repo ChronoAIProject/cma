@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_selectors_spec.rs
++++ b/src/sandbox/agent_io/admission_selectors_spec.rs
+@@ -8,3 +8,3 @@
+             result == (order is Append || order is InterruptAfterTurn),
+-        _ => !result,
++        _ => true,
+     }

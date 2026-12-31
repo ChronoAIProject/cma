@@ -8,8 +8,8 @@ use super::super::sandbox_mongo::{read_record, signed, MongoSandboxStore};
 use super::{lane_records, ApplyError};
 
 pub(in crate::store) use cma_core_store::agent_commands::records::{
-    dispatched_status_filter, document, integer, read, set_status, work_scan_status_filter,
-    ADMITTED, INTERRUPTED, PENDING_STARTUP, UNFINISHED,
+    document, integer, read, set_status, work_scan_status_filter, ADMITTED, INTERRUPTED,
+    PENDING_STARTUP, UNFINISHED,
 };
 use cma_core_store::agent_commands::records::{LEGACY_RUNNING, RUNNING, WAITING_ACTION};
 

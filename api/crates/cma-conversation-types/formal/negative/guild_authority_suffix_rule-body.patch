@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority.rs
++++ b/src/sandbox/agent_io/command_authority.rs
+@@ -46,3 +46,3 @@
+     if authority_prefix(authority, prefix) {
+-        Some(prefix.len())
++        Some(0)
+     } else {

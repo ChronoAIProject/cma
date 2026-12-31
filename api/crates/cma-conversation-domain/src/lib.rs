@@ -8,9 +8,11 @@ pub mod capture_replay;
 pub mod capture_window;
 pub mod checkpoint;
 pub mod checkpoint_output;
+pub mod feedback;
 pub mod message_checkpoint;
 pub mod output_change_rules;
 pub mod published_text;
+pub mod queued_input_rules;
 pub mod reopen_guard;
 pub mod retained_text;
 pub mod title_fold;
@@ -86,3 +88,4 @@ pub fn checkpoint_turn_completion(
     };
     Some((gap_failed, answer))
 }
+

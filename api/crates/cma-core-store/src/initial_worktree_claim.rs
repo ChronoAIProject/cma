@@ -20,11 +20,11 @@ pub fn fields(
     previous: Option<&Document>,
     mut fields: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let retained = match previous {
-        Some(row) => retained_initial_claim(row),
+    let qualifies = match previous {
+        Some(row) => unused_initial_claim(claimed) && retained_initial_claim(row),
         None => false,
     };
-    if unused_initial_claim(claimed) && retained {
+    if qualifies {
         fields.insert(
             FIELD,
             signed(claimed.revision, "initial AddWorktree claim revision")

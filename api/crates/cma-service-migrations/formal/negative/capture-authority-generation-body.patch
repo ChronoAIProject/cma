@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -86,3 +86,3 @@
+ pub fn valid_release_authority_generation(generation: i64, next: Option<i64>) -> bool {
+-    generation > 0 && matches!(next, Some(next) if generation < next)
++    generation > 0 && matches!(next, Some(next) if generation <= next)
+ }

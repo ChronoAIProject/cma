@@ -229,9 +229,9 @@ fn a_receiver_snapshot_binds_the_unchanged_active_sandbox() {
 #[test]
 fn takeover_and_due_delivery_keep_their_exact_documents() {
     use cma_core_store::work_schema::active_receiver::{
-        credential_delivery_due, replaceable_receiver,
+        credential_delivery_due, renewal_due, renewal_due_at, replaceable_receiver,
     };
-    use mongodb::bson::doc;
+    use mongodb::bson::{doc, Bson};
     use std::time::Duration;
 
     let integer = |path: &str| doc! {"$in": [{"$type": path}, ["int", "long"]]};
@@ -270,11 +270,24 @@ fn takeover_and_due_delivery_keep_their_exact_documents() {
                     ]},
                 ]},
             ]},
+            renewal_due(),
             {"$lte": [
                 {"$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64]},
                 {"$toLong": "$$NOW"},
             ]},
         ]})
     );
+    let hold = |now: Bson| {
+        doc! {"$or": [
+            {"$lte": [{"$ifNull": ["$credential_renewal.retry_at_ms", 0_i64]}, now]},
+            {"$ne": ["$credential_renewal.key_generation", "$record.credential.key_generation"]},
+            {"$ne": ["$credential_renewal.scope_floor", {"$ifNull": [
+                "$record.credential.service_scope.credential_generation_floor",
+                {"$ifNull": [{"$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64]}, 0_i64]},
+            ]}]},
+        ]}
+    };
+    assert_eq!(renewal_due(), hold(doc! {"$toLong": "$$NOW"}.into()));
+    assert_eq!(renewal_due_at(Bson::Int64(7)), hold(Bson::Int64(7)));
     assert!(credential_delivery_due(Duration::MAX, Duration::ZERO).is_err());
 }

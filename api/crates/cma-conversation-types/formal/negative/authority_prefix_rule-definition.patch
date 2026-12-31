@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority_spec.rs
++++ b/src/sandbox/agent_io/command_authority_spec.rs
+@@ -17,3 +17,3 @@
+         && (forall|i: int| 0 <= i < prefix.len() ==> authority[i] == prefix[i]);
+-    result == matches
++    prefix.len() > 0 ==> result == matches
+ }

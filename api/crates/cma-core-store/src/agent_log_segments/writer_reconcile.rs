@@ -109,7 +109,7 @@ pub async fn require_retained_receipt(
     Ok(())
 }
 
-// formal: no decision — Project each stored receipt field at its original BSON width.
+// formal: blocked — Project each stored receipt field at its original BSON width. | BSON binary subtype | No choice here. agent_log_storage::publication_admission::fingerprint names the subtype. | agent_log_encoding::every_subtype_code_keeps_its_kind_and_payload
 fn receipt_fields(receipt: &Publication) -> rules::RetainedReceipt<'_> {
     rules::RetainedReceipt {
         text: [

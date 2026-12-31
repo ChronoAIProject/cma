@@ -366,7 +366,9 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-mod agent_title_state;
+#[cfg(test)]
+mod agent_title_rollback_tests;
+use cma_core_store::agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;
@@ -374,9 +376,10 @@ mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
+pub(crate) mod retained_choice_warning;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
-pub(crate) mod transaction_barrier;
+pub(crate) use cma_core_store::transaction_barrier;
 pub(crate) mod turn_timeouts;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::adoption_probe;
@@ -498,6 +501,8 @@ mod marketplace_query;
 mod marketplace_support;
 mod marketplace_visibility;
 pub(crate) mod measured_capture;
+#[cfg(test)]
+#[path = "message_feedback_test_fixture.rs"]
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;

@@ -223,3 +223,41 @@ fn unsent_parent_requires_absent_post_and_nonexecuting_phase() {
         doc! {"$set": {"warm_pool_v2_claim_unsent_settled_at_ms": -1_i64}}
     );
 }
+
+#[tokio::test]
+async fn the_finality_read_asks_for_its_own_sandbox_and_five_facts() {
+    use super::mongo_peer::{batch, Peer};
+
+    let peer = Peer::start([]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let mut session = peer.client.start_session().await.unwrap();
+    let row = doc! {"_id": "sbx", "status": "provisioning"};
+    for rows in [vec![row], vec![]] {
+        peer.plan([batch("sandboxes", rows.clone())]);
+        let observed = store
+            .read_pool_finality_parent(&mut session, "sbx")
+            .await
+            .unwrap();
+        assert_eq!(observed, rows.first().cloned());
+        let commands = peer.commands();
+        let [command] = commands.as_slice() else {
+            panic!("expected one read, got {commands:?}");
+        };
+        assert_eq!(command.get_str("find").unwrap(), "sandboxes");
+        assert_eq!(
+            command.get_document("filter").unwrap(),
+            &doc! {"_id": "sbx"}
+        );
+        assert_eq!(
+            command.get_document("projection").unwrap(),
+            &doc! {
+                "status": 1,
+                "op_lease": 1,
+                "op_create_allocation_dispatch": 1,
+                "op_create_provider_posts.claim": 1,
+                "warm_pool_v2_claim_guard": 1,
+            }
+        );
+        assert_eq!(command.get_document("lsid").unwrap(), session.id());
+    }
+}

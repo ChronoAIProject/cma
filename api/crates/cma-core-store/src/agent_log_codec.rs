@@ -161,9 +161,10 @@ enum HistoricalEvent {
     },
 }
 
+/// The stored name of one retained work step.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum StoredAction {
+pub enum StoredAction {
     WaitForWorkspace,
     AddWorktree,
     MaterializeHome,
@@ -185,11 +186,16 @@ enum StoredAction {
 }
 
 impl StoredAction {
-    // formal: core — Project every recognized BSON action to its corresponding step. | BSON Serde action enum | Each stored action keeps its own step. | agent_log_codec::historical::historical_preparation_step
+    // formal: core — A stored action belongs to the first preparation when its step does. | agent_log_codec::historical::historical_preparation_step
     fn is_initial_preparation(&self) -> bool {
+        historical::historical_preparation_step(self.step())
+    }
+
+    // formal: blocked — Name the same step for every stored action. | BSON Serde action enum | The proof cannot read the stored type. The test decodes every stored name and compares its step before the rule sees it. | agent_log_codec_historical::every_stored_action_names_its_own_step
+    pub fn step(&self) -> historical::HistoricalStep {
         use historical::HistoricalStep;
 
-        historical::historical_preparation_step(match self {
+        match self {
             Self::WaitForWorkspace => HistoricalStep::WaitForWorkspace,
             Self::AddWorktree => HistoricalStep::AddWorktree,
             Self::MaterializeHome => HistoricalStep::MaterializeHome,
@@ -208,7 +214,7 @@ impl StoredAction {
             Self::RestartConversation => HistoricalStep::RestartConversation,
             Self::RestartTeardown => HistoricalStep::RestartTeardown,
             Self::None => HistoricalStep::None,
-        })
+        }
     }
 }
 

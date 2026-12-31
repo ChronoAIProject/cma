@@ -182,7 +182,8 @@ impl Seal {
             source_format: &self.source_format,
             storage_kind: &self.storage_kind,
         });
-        digest::binary(digest::hash_parts(domain, parts).to_vec())
+        let output = digest::hash_parts(domain, parts);
+        digest::binary(output.to_vec())
     }
 
     // formal: core — Require the exact predecessor seal in a contiguous chain. | BSON and store error | Pass both ends and compare the predecessor claim only for a contiguous pair. | rules::segment_link

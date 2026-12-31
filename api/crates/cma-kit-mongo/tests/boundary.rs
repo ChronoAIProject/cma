@@ -28,6 +28,8 @@ use std::time::Duration;
 mod bson_values;
 #[path = "boundary/record_envelope.rs"]
 mod record_envelope;
+#[path = "boundary/snapshot_start.rs"]
+mod snapshot_start;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]
@@ -1167,6 +1169,12 @@ async fn snapshot_session_binds_one_application_database() {
         let mut session = client.start_session().await.unwrap();
         let error = open(&mut session).await.unwrap_err();
         assert!(cma_kit_mongo::transactions::server_selection_failed(&error));
+    }
+    let timeout = std::io::Error::new(std::io::ErrorKind::TimedOut, "synthetic timeout");
+    for error in [command_error(6), write_error(6), Error::from(timeout)] {
+        assert!(!cma_kit_mongo::transactions::server_selection_failed(
+            &error
+        ));
     }
 }
 

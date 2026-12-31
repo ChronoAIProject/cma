@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_continuation.rs
++++ b/src/sandbox/agent_io/interaction_continuation.rs
+@@ -49,3 +49,3 @@
+         provenance.parent_command_id.as_str(),
+-        provenance.artifact_id.as_str(),
++        provenance.parent_response_id.as_str(),
+     )

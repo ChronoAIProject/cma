@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -79,3 +79,3 @@
+ pub fn valid_capture_runtime_field(key: &str) -> bool {
+-    key == "runtime_id"
++    key == "agent_id"
+         || key == "runtime_version"

@@ -34,7 +34,8 @@ pub fn field(hash: &mut Sha256, bytes: &[u8]) {
 // formal: core — Hash the original leaf identity and raw BSON. | SHA-256 | Feed the proved leaf domain and fields. | agent_log_segments::codec_rules::leaf_digest_input
 pub fn leaf(agent: &str, incarnation: &str, seq: i64, raw: &[u8]) -> Binary {
     let (domain, parts) = rules::leaf_digest_input(agent, incarnation, seq, raw);
-    binary(hash_parts(domain, parts).to_vec())
+    let output = hash_parts(domain, parts);
+    binary(output.to_vec())
 }
 
 // formal: core — Select the original Agent incarnation tuple. | Sandbox Agent type | Pass the original identity, creation key and timestamp. | agent_log_segments::codec_rules::incarnation_digest_input

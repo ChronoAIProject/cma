@@ -153,17 +153,15 @@ pub struct SourceKey<'a> {
     pub id: &'a str,
     pub suffix: &'static str,
     pub index: &'a str,
-    pub presence: Presence,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_log_source_key_query(agent_id, index, snapshot, plan)))]
-pub fn source_key<'a>(agent_id: &'a str, index: &'a str, snapshot: bool) -> SourceKey<'a> {
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_log_source_key_query(agent_id, index, plan)))]
+pub fn source_key<'a>(agent_id: &'a str, index: &'a str) -> SourceKey<'a> {
     SourceKey {
         field: "agent_id",
         id: agent_id,
         suffix: "\0",
         index,
-        presence: presence(snapshot),
     }
 }
 
@@ -175,11 +173,10 @@ pub struct OutsideRange<'a> {
     pub below: (&'static str, i64),
     pub above: (&'static str, i64),
     pub index: &'static str,
-    pub presence: Presence,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_log_outside_range_query(agent_id, last_seq, snapshot, plan)))]
-pub fn outside_range(agent_id: &str, last_seq: i64, snapshot: bool) -> OutsideRange<'_> {
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures agent_log_outside_range_query(agent_id, last_seq, plan)))]
+pub fn outside_range(agent_id: &str, last_seq: i64) -> OutsideRange<'_> {
     OutsideRange {
         identity: ("agent_id", agent_id),
         sequence: "seq",
@@ -187,6 +184,5 @@ pub fn outside_range(agent_id: &str, last_seq: i64, snapshot: bool) -> OutsideRa
         below: ("$lt", 1),
         above: ("$gt", last_seq),
         index: "agent_log_sequence",
-        presence: presence(snapshot),
     }
 }

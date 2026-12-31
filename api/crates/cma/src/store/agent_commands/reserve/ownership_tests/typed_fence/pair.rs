@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use layer2_core::sandbox::{
@@ -380,7 +381,7 @@ pub(super) async fn replace_runtime_generation(store: &MongoSandboxStore, prior:
 }
 
 pub(super) async fn exercise_lost_interrupt_target() {
-    use crate::store::agent_commands::reconcile_park::FIELD;
+    use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 
     enum Target {
         Completed,

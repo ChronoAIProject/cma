@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure.rs
++++ b/src/owner_protocol/failure.rs
+@@ -58,3 +58,3 @@
+             Self::LeaseMismatch => "lease_mismatch",
+-            Self::HttpAuthRefused => "http_auth_refused",
++            Self::HttpAuthRefused => "wrong",
+             Self::HttpRefused => "http_refused",

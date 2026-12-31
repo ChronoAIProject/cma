@@ -263,7 +263,7 @@ async fn a_trait_object_drives_two_agents_in_distinct_worktrees_end_to_end() {
                 &handle,
                 2,
                 &request,
-                request.options.permission,
+                (&request.options).into(),
                 receipt.conversation_id.0.as_ref(),
                 updates,
             )
@@ -376,7 +376,7 @@ async fn every_agent_uses_the_sandbox_wide_model_access_mode() {
     );
     let (updates, _received) = tokio::sync::mpsc::channel(4);
     assert!(matches!(
-        adapter.reconnect_agent(&handle, 1, &request, request.options.permission, "retained-conversation", updates).await,
+        adapter.reconnect_agent(&handle, 1, &request, (&request.options).into(), "retained-conversation", updates).await,
         Err(AdapterError::Rejected(detail)) if detail.contains("credential mode differs")
     ));
 }

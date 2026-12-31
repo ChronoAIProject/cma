@@ -47,3 +47,39 @@ fn claim_accepts_only_one_confirmed_modification() {
         ClaimAcknowledgement::Unconfirmed
     );
 }
+
+#[tokio::test]
+async fn an_unanswered_claim_is_not_confirmed() {
+    use layer3_adapter::hosted::HostedOpenReplyLoss;
+
+    let store = super::sandbox_records::silent_store().await;
+    let claim = store.open_reply_loss_claim("sbx-example".into());
+    assert!(!claim.claim().await);
+}
+
+#[tokio::test]
+async fn the_adapter_port_reports_one_confirmed_claim() {
+    use cma_core_store::CoreStore;
+    use layer3_adapter::hosted::HostedOpenReplyLoss;
+
+    let peer = super::mongo_peer::Peer::start([
+        doc! {"ok": 1, "n": 1, "nModified": 1},
+        doc! {"ok": 1, "n": 0, "nModified": 0},
+    ])
+    .await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let port: Box<dyn HostedOpenReplyLoss> =
+        Box::new(store.open_reply_loss_claim("sbx-example".into()));
+    assert!(port.claim().await);
+    assert!(!port.claim().await);
+    let (filter, change, _) = claim_documents("sbx-example");
+    let commands = peer.commands();
+    assert_eq!(commands.len(), 2);
+    for command in commands {
+        let update = command.get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap();
+        assert_eq!(update.get_document("q").unwrap(), &filter);
+        assert_eq!(update.get_document("u").unwrap(), &change);
+    }
+}

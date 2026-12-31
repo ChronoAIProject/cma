@@ -45,7 +45,7 @@ pub fn worktree_indexes() -> Vec<IndexModel> {
     ]
 }
 
-// formal: no decision — Build the versioned envelope around the serialized aggregate. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
+// formal: blocked — Build the versioned envelope around the serialized aggregate. | BSON and Serde | cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
 pub fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": worktree.id.as_str(),
@@ -122,7 +122,7 @@ fn validate_worktree_record(
     Ok(worktree)
 }
 
-// formal: no decision — Render the same envelope without its identity field.
+// formal: blocked — Render the same envelope without its identity field. | BSON and Serde | cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
 pub fn worktree_replacement_fields(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     let mut document = worktree_document(worktree)?;
     document.remove("_id");
@@ -166,14 +166,14 @@ impl CoreStore {
             })
     }
 
-    // formal: core — Read one row by its identity and decode it with read_worktree. | MongoDB driver | An absent row stays absent. | worktrees::rules::record_mirrors_match
+    // formal: core — Read one Worktree by its identity and decode it with the checked reader. | MongoDB driver and BSON | Select the row with the field and value of the rule. | worktrees::rules::worktree_lookup
     pub async fn get_worktree(
         &self,
         id: &WorktreeId,
     ) -> Result<Option<Worktree>, SandboxStoreError> {
-        let row = self
-            .worktree_rows()
-            .find_one(doc! { "_id": id.as_str() })
+        let lookup = rules::worktree_lookup(id.as_str());
+        self.worktree_rows()
+            .find_one(doc! { (lookup.field): lookup.id })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         match &row {

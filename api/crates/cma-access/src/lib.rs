@@ -21,6 +21,7 @@ pub mod release;
 pub mod revocation_status_rules;
 pub mod revocation_store;
 pub mod revocations;
+pub mod startup_credential;
 mod rules;
 pub mod share_mutation;
 pub mod startup_authority;

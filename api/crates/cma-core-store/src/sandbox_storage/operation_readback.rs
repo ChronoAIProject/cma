@@ -17,11 +17,13 @@ use rules::{
     AdmittedNumber, AdmittedNumericField,
 };
 
+const INVALID_OPERATION: &str = "invalid admitted Sandbox operation";
+
 pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 impl CoreStore {
-    // formal: no decision — Forward the original read result and discard its sampled clock.
+    // formal: blocked — Forward the original read result and discard its sampled clock. | MongoDB driver | No choice here. Decided by sandbox_storage::operation_readback::rules::admitted_shard_matches and sandbox_storage::operation_readback::rules::read_admitted_with_clock. | operation_readback::another_shard_is_refused_before_the_read
     pub async fn read_admitted_sandbox_operation(
         &self,
         id: &SandboxId,
@@ -115,50 +117,66 @@ impl CoreStore {
     }
 }
 
-// formal: core — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | BSON and retained epoch decoder | read_admitted_status compares the status and admitted_owner_epoch selects the epoch decoder, in the original read order. | sandbox_storage::operation_readback::rules::admitted_numeric_value
+// formal: core — Decode the exact admitted operation in the original read order. | BSON and retained epoch decoder | admitted_number reads the numbers and admitted_status_matches compares the status. Only the operation kind selects the epoch decoder. | sandbox_storage::operation_readback::rules::admitted_owner_epoch
 fn admitted_operation_from_row(
     id: &SandboxId,
     row: &Document,
     read_epoch: ReadEpoch,
     persisted_sandbox_status: PersistedStatus,
 ) -> Result<OperationContext, SandboxStoreError> {
-    let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
-    let numeric = |name, kind| {
-        let field = match row.get(name) {
-            None => AdmittedNumericField::Missing,
-            Some(Bson::Int32(value)) => AdmittedNumericField::Integer(i64::from(*value)),
-            Some(Bson::Int64(value)) => AdmittedNumericField::Integer(*value),
-            Some(_) => AdmittedNumericField::Other,
-        };
-        admitted_numeric_value(field, kind).ok_or_else(invalid)
-    };
+    let invalid = || SandboxStoreError::Corrupt(INVALID_OPERATION.into());
     let read_value = |field| row.get(field).cloned().ok_or_else(invalid);
-    let attempt =
-        u32::try_from(numeric("op_attempt", AdmittedNumber::Attempt)?).map_err(|_| invalid())?;
+    let attempt = u32::try_from(admitted_number(row, "op_attempt", AdmittedNumber::Attempt)?)
+        .map_err(|_| invalid())?;
     let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
         read_value("op_lease")?,
     )
     .map_err(|_| invalid())?;
-    let exact_status = read_admitted_status(row.get_str("status").map_err(|_| invalid()), || {
-        persisted_sandbox_status(lease.op_kind).map(|status| status.as_str())
-    })?;
-    if !exact_status {
+    if !admitted_status_matches(row, lease.op_kind, persisted_sandbox_status)? {
         return Err(invalid());
     }
     let owner_epoch = admitted_owner_epoch(
         lease.op_kind,
         || read_epoch(row),
-        || numeric("owner_epoch", AdmittedNumber::Required),
+        || admitted_number(row, "owner_epoch", AdmittedNumber::Required),
     )?;
     Ok(OperationContext {
         sandbox_id: id.clone(),
         resource: OperationResource::Sandbox,
         lease,
         owner_epoch,
-        runtime_generation: numeric("runtime_generation", AdmittedNumber::Required)?,
+        runtime_generation: admitted_number(row, "runtime_generation", AdmittedNumber::Required)?,
         attempt,
         quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
             .map_err(|_| invalid())?,
+    })
+}
+
+// formal: core — Read one unsigned number. Only a missing attempt counts as zero. | BSON Document | Both stored integer widths are widened unchanged. | sandbox_storage::operation_readback::rules::admitted_numeric_value
+fn admitted_number(
+    row: &Document,
+    name: &str,
+    kind: AdmittedNumber,
+) -> Result<u64, SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt(INVALID_OPERATION.into());
+    let field = match row.get(name) {
+        None => AdmittedNumericField::Missing,
+        Some(Bson::Int32(value)) => AdmittedNumericField::Integer(i64::from(*value)),
+        Some(Bson::Int64(value)) => AdmittedNumericField::Integer(*value),
+        Some(_) => AdmittedNumericField::Other,
+    };
+    admitted_numeric_value(field, kind).ok_or_else(invalid)
+}
+
+// formal: core — Read the stored status before asking for the expected one and keep the first error. | BSON Document | The caller supplies the persisted name of the kind. | sandbox_storage::operation_readback::rules::read_admitted_status
+fn admitted_status_matches(
+    row: &Document,
+    kind: MajorOpKind,
+    persisted_sandbox_status: PersistedStatus,
+) -> Result<bool, SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt(INVALID_OPERATION.into());
+    read_admitted_status(row.get_str("status").map_err(|_| invalid()), || {
+        persisted_sandbox_status(kind).map(|status| status.as_str())
     })
 }
 
@@ -207,18 +225,15 @@ fn admitted_operation_and_clock(
 ) -> Result<(OperationContext, i64), SandboxStoreError> {
     read_admitted_with_clock(
         admitted_operation_from_row(id, row, read_epoch, persisted_sandbox_status),
-        || server_now(row),
+        || {
+            row.get_i64("server_now_ms")
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+        },
     )
 }
 
-// formal: no decision — Read the signed BSON clock and preserve the driver decode error.
-fn server_now(row: &Document) -> Result<i64, SandboxStoreError> {
-    row.get_i64("server_now_ms")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-}
-
-// formal: no decision — Encode the fixed admitted context and server clock projection.
-fn admitted_projection() -> Document {
+// formal: blocked — Encode the fixed admitted context and server clock projection. | BSON Document | No choice here. Every name and expression is a constant. | operation_readback::the_admitted_projection_reads_only_the_context_and_the_clock
+pub fn admitted_projection() -> Document {
     doc! {
         "server_now_ms": {"$toLong": "$$NOW"},
         "status": 1,

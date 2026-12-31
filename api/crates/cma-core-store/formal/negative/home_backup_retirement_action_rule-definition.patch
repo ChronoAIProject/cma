@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules_spec.rs
++++ b/src/home_backups/retirement_rules_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    action == if home_backup_retirement_home_rule(observed, expected, true) {
++    action is Refuse || action == if home_backup_retirement_home_rule(observed, expected, true) {
+         match state {

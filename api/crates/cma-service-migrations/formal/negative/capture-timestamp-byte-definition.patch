@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn capture_timestamp_byte_rule(index: usize, byte: u8, result: bool) -> bool {
+-    result == timestamp_position(index as int, byte)
++    result ==> timestamp_position(index as int, byte)
+ }

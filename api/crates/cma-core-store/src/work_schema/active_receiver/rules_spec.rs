@@ -1,6 +1,6 @@
 use crate::work_claim_authority::rules::{
-    above, at_least, is_nullish, or_default, server_time_passes, server_time_rule, ServerTimeTest,
-    StoredValue,
+    above, at_least, is_nullish, or_default, server_time_passes, server_time_rule, whole_number,
+    ServerTimeTest, StoredValue,
 };
 verus! {
 
@@ -137,6 +137,51 @@ pub open spec fn delivery_due(plan: DeliveryPlan, row: StoredDelivery, now: int)
 pub open spec fn credential_is_managed(row: StoredDelivery) -> bool {
     is_nullish(row.source) || row.source == StoredValue::Text("managed"@)
         || row.source == StoredValue::Text("managed_connection"@)
+}
+
+/// The stored hold beside the credential it belongs to.
+pub struct StoredRenewal {
+    pub retry_at: StoredValue,
+    pub held_generation: StoredValue,
+    pub generation: StoredValue,
+    pub held_floor: StoredValue,
+    pub generation_floor: StoredValue,
+    /// The floor of the last grant.
+    pub grant_floor: StoredValue,
+}
+
+/// `$eq` compares whole numbers by value and everything else with its type.
+pub open spec fn same_stored(left: StoredValue, right: StoredValue) -> bool {
+    match (whole_number(left), whole_number(right)) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => left == right,
+        _ => false,
+    }
+}
+
+pub open spec fn renewal_reason_holds(reason: RenewalReason, row: StoredRenewal, now: int) -> bool {
+    match reason {
+        RenewalReason::RetryReached => !above(or_default(row.retry_at, StoredValue::Integer(0)), now),
+        RenewalReason::GenerationChanged => !same_stored(row.held_generation, row.generation),
+        RenewalReason::FloorChanged => !same_stored(
+            row.held_floor,
+            or_default(row.generation_floor, or_default(row.grant_floor, StoredValue::Integer(0))),
+        ),
+    }
+}
+
+pub open spec fn renewal_is_due(reasons: [RenewalReason; 3], row: StoredRenewal, now: int) -> bool {
+    renewal_reason_holds(reasons@[0], row, now) || renewal_reason_holds(reasons@[1], row, now)
+        || renewal_reason_holds(reasons@[2], row, now)
+}
+
+pub open spec fn renewal_rule(reasons: [RenewalReason; 3]) -> bool {
+    forall |row: StoredRenewal, now: int| #[trigger] renewal_is_due(reasons, row, now) <==> {
+        let floor = if is_nullish(row.generation_floor) { row.grant_floor } else { row.generation_floor };
+        ||| (if is_nullish(row.retry_at) { now >= 0 } else { !above(row.retry_at, now) })
+        ||| !same_stored(row.held_generation, row.generation)
+        ||| !same_stored(row.held_floor, or_default(floor, StoredValue::Integer(0)))
+    }
 }
 
 pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan: DeliveryPlan) -> bool {

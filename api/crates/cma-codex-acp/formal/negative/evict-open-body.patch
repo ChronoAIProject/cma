@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -235,3 +235,3 @@
+ pub fn evict_open_record(records: usize, capacity: usize) -> bool {
+-    records >= capacity
++    records > capacity
+ }

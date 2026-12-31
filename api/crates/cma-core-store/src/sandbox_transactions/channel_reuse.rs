@@ -7,7 +7,7 @@ pub mod rules;
 use rules::{require_reuse_quiescence, ReuseQuiescenceError};
 
 impl CoreStore {
-    // formal: core — Refuse quiescence with the current status while retained setup is pending. | MongoDB ClientSession | Map the exact original session result and current Sandbox status to the existing apply error. | rules::require_reuse_quiescence
+    // formal: core — Refuse quiescence with the current status while retained setup is pending. | MongoDB ClientSession | Map the exact original session result and current Sandbox status to the existing apply error. | sandbox_transactions::channel_reuse::rules::require_reuse_quiescence
     pub async fn require_legacy_reuse_quiescence(
         &self,
         current: &Sandbox,

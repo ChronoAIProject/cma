@@ -170,6 +170,25 @@ pub fn takeover_plan() -> TakeoverPlan {
     }
 }
 
+/// One reason that ends the hold of a renewal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RenewalReason {
+    RetryReached,
+    GenerationChanged,
+    FloorChanged,
+}
+
+// Rule — A held renewal is due once its retry time is reached, or when the hold belongs to another key generation or another scope floor.
+#[cfg_attr(verus_keep_ghost, verus_spec(reasons => ensures renewal_rule(reasons)))]
+pub fn renewal_reasons() -> [RenewalReason; 3] {
+    [
+        RenewalReason::RetryReached,
+        RenewalReason::GenerationChanged,
+        RenewalReason::FloorChanged,
+    ]
+}
+
 /// One reason to deliver a managed credential again.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

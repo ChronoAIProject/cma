@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence.rs
++++ b/src/owner_protocol/evidence.rs
+@@ -52,3 +52,3 @@
+     Some(OwnershipReceiver {
+-        runtime_id: runtime.to_owned(),
++        runtime_id: pod.to_owned(),
+         pod_uid: pod.to_owned(),

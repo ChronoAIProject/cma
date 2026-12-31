@@ -131,3 +131,40 @@ async fn unicode_titles_recover_partial_profiles_and_replay_without_changing_age
         );
     }
 }
+
+#[tokio::test]
+async fn a_name_longer_than_a_profile_name_is_shortened_and_replays_after_a_restart() {
+    for (title, profile_name) in [
+        ("测".repeat(27), "测".repeat(26)),
+        ("测".repeat(64), "测".repeat(26)),
+        ("🦀".repeat(64), "🦀".repeat(20)),
+        (
+            format!("a{}", "é".repeat(63)),
+            format!("a{}", "é".repeat(39)),
+        ),
+    ] {
+        let store = Arc::new(InMemoryProfileStore::default());
+        let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
+        // Admission compares the whole request before this point, so a changed
+        // name with the same shortened form never reaches these profiles.
+        let request: AgentLifecycleCreateRequest =
+            serde_json::from_value(json!({"name":title})).unwrap();
+        validate_request(&request).unwrap();
+        let first = materialize(&service(store.clone()), &caller, &request)
+            .await
+            .unwrap();
+        let stored = store
+            .agent_profile(&first.0.profile_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.name, profile_name);
+        assert!(stored.name.len() <= MAX_PROFILE_NAME_BYTES);
+        assert_eq!(
+            materialize(&service(store.clone()), &caller, &request)
+                .await
+                .unwrap(),
+            first
+        );
+    }
+}

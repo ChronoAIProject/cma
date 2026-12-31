@@ -3,6 +3,8 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod protocol;
+#[cfg(test)]
+mod selection_tests;
 use protocol::{ConsentRead, Discovery, Service};
 
 pub(super) struct Nyxid {
@@ -126,6 +128,72 @@ impl Nyxid {
             protocol::resolve(required, services.services, &self.api_origin)?,
         ))
     }
+}
+
+// formal: core — Read consent from the configured provider and keep only its observed evidence. | renewal_consent_observation_rule
+async fn renewal_consent(
+    auth: &AuthState,
+    token: &str,
+) -> Result<Option<protocol::Consent>, StoreError> {
+    let AuthMode::Provider {
+        base_url,
+        client_id,
+        ..
+    } = &auth.mode
+    else {
+        return Ok(None);
+    };
+    let base = base_url.trim_end_matches('/');
+    let observation = match protocol::read_consent(
+        auth.http
+            .get(format!("{base}/api/v1/users/me/consents"))
+            .bearer_auth(token),
+        client_id,
+    )
+    .await?
+    {
+        ConsentRead::Available(consent) => Ok(consent),
+        ConsentRead::UnsupportedCredential => Err(()),
+    };
+    Ok(super::super::owner_renewal_rules::observed_renewal_consent(
+        observation,
+    ))
+}
+
+// formal: no decision — Project the grant ID from the provider's validated consent version.
+pub(super) async fn approval_consent_id(
+    auth: &AuthState,
+    token: &str,
+) -> Result<Option<[u8; 16]>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token).await? else {
+        return Ok(None);
+    };
+    Ok(consent
+        .retirement_authority_version()?
+        .map(|version| version.grant))
+}
+
+/// Check the exact provider service IDs carried by an already prepared mint.
+// formal: core — Read the provider's consent version and check every prepared service ID. | renewal_scope_coverage
+pub(super) async fn renewal_grant(
+    auth: &AuthState,
+    token: &SecretValue,
+    required: &BTreeSet<ServiceId>,
+) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token.expose()).await? else {
+        return Ok(None);
+    };
+    let Some(version) = consent.retirement_authority_version()? else {
+        return Ok(None);
+    };
+    let requested: Vec<_> = required.iter().map(ToString::to_string).collect();
+    let allowed: Vec<_> = consent.allowed_service_ids.into_iter().collect();
+    Ok(super::super::owner_renewal_rules::renewal_scope_covers(
+        consent.allow_all_services,
+        &requested,
+        &allowed,
+    )
+    .then_some(version))
 }
 
 #[async_trait::async_trait]

@@ -1,6 +1,9 @@
 //! Exercise persisted producer output against develop's pre-regeneration reader.
-use super::super::agents::{agent_document, agent_replacement_fields, read_agent};
-use super::*;
+use super::agents::{agent_document, agent_replacement_fields, read_agent};
+use cma_core_store::agent_title_state::{
+    automatic_completion_fields, claim_fields, lease_filter, read_title_state,
+    user_completion_fields, TITLE,
+};
 use layer2_core::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
@@ -628,5 +631,33 @@ fn agent() -> Agent {
         deleted_at: None,
         origin: AgentOrigin::Manual,
         revision: 1,
+    }
+}
+
+#[test]
+fn initial_owner_names_serialize_together_and_keep_the_legacy_title_readable() {
+    for (name, clean) in [
+        ("【测试】", "测试"),
+        ("(draft)", "draft"),
+        ("\"a\"", "a"),
+        ("★ a", "a"),
+        ("# a", "a"),
+    ] {
+        let mut row = agent();
+        row.title = Some(name.into());
+        assert!(matches!(agent_document(&row),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "agent title is not canonical"));
+        row.title = Some(clean.into());
+        row.conversation.preferences.title = Some(name.into());
+        let document = agent_document(&row).unwrap();
+        assert_readable(&document);
+        let reopened = read_agent(&document).unwrap();
+        assert_eq!(reopened.title.as_deref(), Some(clean));
+        assert_eq!(
+            reopened.conversation.preferences.title.as_deref(),
+            Some(name)
+        );
+        assert_eq!(reopened.conversation.preferences.revision, 0);
+        reopened.conversation.preferences.validate().unwrap();
     }
 }

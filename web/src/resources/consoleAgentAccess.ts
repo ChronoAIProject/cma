@@ -9,6 +9,7 @@ import { useIdentityUncertain } from '../auth/context';
 import { clearDeletedAgentDraft } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
+import { useTaskExperience } from '../data/taskExperience';
 import { usePageFocused } from '../data/pageFocus';
 import { useFileSaveOwner } from '../data/agentFiles/save';
 import { useFileDownloadNotice } from './useFileDownloadNotice';
@@ -22,6 +23,7 @@ export function useConsoleAgentAccess(
   navigate: AppRouter['navigate'],
   visible: boolean,
   authorityObservation?: Parameters<typeof useAgentAccess>[4],
+  initialDocumentRoute = false,
 ) {
   const ownerViews = useOwnerViews();
   const authority = useMemo(() => ({ client, authEpoch }), [client, authEpoch]);
@@ -125,11 +127,21 @@ export function useConsoleAgentAccess(
     client.resourceViews === undefined || agentAccess.personalReady ? agentId : undefined;
   const detail = agentAccess.state.status === 'ready' ? agentAccess.state.value.detail : undefined;
   const retired = detail?.access !== 'shared' && detail?.sandbox.status === 'retired';
+  const authorized = personalAgentId !== undefined && !accessUncertain;
+  const overlapOpeningReads =
+    initialDocumentRoute &&
+    authorized &&
+    detail !== undefined &&
+    !retired &&
+    session.ready &&
+    session.subject === viewerId;
+  // Start the scoped policy query before the surface mounts to observe it.
+  useTaskExperience(client, overlapOpeningReads ? viewerId : undefined);
   useOpeningPreparation(
     client,
     agentId,
     viewerId,
-    personalAgentId !== undefined && !accessUncertain,
+    authorized,
     !visible ||
       opening.retained ||
       shared !== undefined ||
@@ -138,6 +150,7 @@ export function useConsoleAgentAccess(
       retired,
     agentAccess.personalLineage,
     authEpoch,
+    overlapOpeningReads,
   );
   const showDownloadNotice =
     visible &&
@@ -169,6 +182,7 @@ export function useConsoleAgentAccess(
     personalAgentId,
     fileDownload,
     selectedAgent: agentId,
+    retired,
   };
 }
 

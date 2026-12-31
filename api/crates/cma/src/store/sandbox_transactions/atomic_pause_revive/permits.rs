@@ -16,8 +16,7 @@ use mongodb::bson::{self, doc};
 
 use super::readback::retained_snapshot_matches;
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error,
-    RetainedPermit,
+    corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error, RetainedPermit,
 };
 
 impl MongoSandboxStore {

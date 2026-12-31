@@ -19,10 +19,67 @@ export default defineConfig(({ command, mode }) => {
   const recovery = replicaRecoveryEnabled(process.env);
   const inputRefusal = inputRefusalRecoveryEnabled(process.env);
   let htmlEntry: string | undefined;
+  let base = '/';
   return {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      {
+        name: 'cma-agent-route-preload',
+        apply: 'build',
+        configResolved(config) {
+          base = config.base;
+        },
+        transformIndexHtml: {
+          order: 'post',
+          handler(_html, { bundle }) {
+            // Advertise the compiled URL without making the route a dependency of the entry.
+            const output = Object.values(bundle ?? {});
+            const application = output.find(
+              (item) =>
+                item.type === 'chunk' &&
+                item.moduleIds.some((id) => id.endsWith('/src/application.tsx')),
+            );
+            if (application?.type !== 'chunk') throw new Error('Application module is missing');
+            const applicationMarker = {
+              tag: 'meta',
+              attrs: { name: 'cma-application-module', content: base + application.fileName },
+              injectTo: 'head' as const,
+            };
+            const route = output.find(
+              (item) =>
+                item.type === 'chunk' &&
+                (item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts') ||
+                  item.moduleIds.some((id) => id.endsWith('/agent/AgentRoutes.ts'))),
+            );
+            if (route?.type !== 'chunk') throw new Error('Agent route module is missing');
+            const modules = new Set<string>();
+            const styles = new Set<string>();
+            const visit = (file: string) => {
+              if (modules.has(file)) return;
+              const chunk = bundle?.[file];
+              if (chunk?.type !== 'chunk' || chunk.isEntry) return;
+              modules.add(file);
+              for (const style of chunk.viteMetadata?.importedCss ?? []) styles.add(style);
+              for (const dependency of chunk.imports) visit(dependency);
+            };
+            visit(route.fileName);
+            return [
+              applicationMarker,
+              ...Array.from(modules, (file) => ({
+                tag: 'meta',
+                attrs: { name: 'cma-agent-route-module', content: base + file },
+                injectTo: 'head' as const,
+              })),
+              ...Array.from(styles, (file) => ({
+                tag: 'meta',
+                attrs: { name: 'cma-agent-route-style', content: base + file },
+                injectTo: 'head' as const,
+              })),
+            ];
+          },
+        },
+      },
       htmlPreview(),
       componentCatalogue(),
       compressLargeChunks(),

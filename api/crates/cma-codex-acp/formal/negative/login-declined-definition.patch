@@ -1,0 +1,7 @@
+--- a/src/auth_rules_spec.rs
++++ b/src/auth_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn login_declined_rule(action: Option<&str>, result: bool) -> bool {
+-    result <==> (action matches Some(name) && name@ == "decline"@)
++    result ==> (action matches Some(name) && name@ == "decline"@)
+ }

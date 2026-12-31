@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -58,4 +58,4 @@
+     held: (i64, i64), current: (i64, i64), matches: bool,
+ ) -> bool {
+-    matches == (held == current)
++    matches ==> (held == current)
+ }

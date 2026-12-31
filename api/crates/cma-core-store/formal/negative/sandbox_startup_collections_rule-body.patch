@@ -1,0 +1,8 @@
+--- a/src/sandbox_storage/collections.rs
++++ b/src/sandbox_storage/collections.rs
+@@ -49,4 +49,4 @@
+     [
++        names.budget,
+         names.settings,
+-        names.budget,
+         SANDBOX_SESSIONS,

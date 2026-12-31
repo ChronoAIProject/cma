@@ -12,7 +12,10 @@ pub mod lane_records;
 #[doc(hidden)]
 pub mod lane_settlement_rules;
 mod ledger;
+#[doc(hidden)]
+pub mod ledger_rules;
 pub mod pickup;
+pub mod pickup_page;
 pub mod reconcile_head_lookup;
 mod reconcile_heads;
 pub mod reconciliation_filter;
@@ -34,12 +37,14 @@ pub enum ApplyError {
 }
 
 impl From<CommandLedgerError> for ApplyError {
+    // formal: no decision — Wrap the command ledger's own error without changing it.
     fn from(value: CommandLedgerError) -> Self {
         Self::Domain(value)
     }
 }
 
 impl From<mongodb::error::Error> for ApplyError {
+    // formal: no decision — Wrap the driver's own error without changing it.
     fn from(value: mongodb::error::Error) -> Self {
         Self::Driver(value)
     }

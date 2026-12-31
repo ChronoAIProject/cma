@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -11,5 +11,6 @@
+             ImageUpdateEffect::SuspendOriginal =>
+                 route.key@ == "update.suspend_original"@
+-                    && route.field@ == "op_image_update_suspend_original"@,
++                    && (route.field@ == "op_image_update_suspend_original"@
++                        || route.field@ == "op_image_update_suspend_target"@),
+             ImageUpdateEffect::SuspendRollbackSource =>
+                 route.key@ == "update.rollback_suspend_source"@

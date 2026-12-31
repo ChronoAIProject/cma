@@ -481,7 +481,7 @@ impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
         .await
     }
 
-    // formal: no decision — Forward the original Head, ordinal, session and budget.
+    // formal: core — Forward the original Head, ordinal, session and budget. | agent_log_segments::reads::metadata::seals::seal_matches
     async fn at(&mut self, head: &Head, ordinal: i64) -> Result<Seal> {
         seal_at_from(
             self.db,

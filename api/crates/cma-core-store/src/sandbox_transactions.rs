@@ -5,6 +5,10 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use crate::sandbox_storage::event_append::EventAppendError;
 
 pub mod channel_reuse;
+pub mod image_update_admission;
+pub mod launch_repair_receipt;
+#[doc(hidden)]
+pub mod image_update_permit;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]

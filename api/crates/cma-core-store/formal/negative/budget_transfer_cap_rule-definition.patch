@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -131,3 +131,3 @@
+ pub open spec fn budget_transfer_cap_rule(remaining: i64, row_cap: i64, cap: i64) -> bool {
+-    cap <= remaining && cap <= row_cap && (cap == remaining || cap == row_cap)
++    (cap == remaining || cap == row_cap)
+ }

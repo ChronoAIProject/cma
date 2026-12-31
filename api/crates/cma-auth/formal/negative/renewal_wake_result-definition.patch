@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn renewal_wake_result(claim_revision: i64, owner_revision: i64, current: bool) -> bool {
+-    current == (claim_revision == owner_revision)
++    current ==> (claim_revision == owner_revision)
+ }

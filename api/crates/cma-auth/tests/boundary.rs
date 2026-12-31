@@ -1,8 +1,14 @@
+#[path = "boundary/owner_grant_fence.rs"]
+mod owner_grant_fence;
+
 #[path = "boundary/account_access.rs"]
 mod account_access;
 
 #[path = "boundary/audit_writer.rs"]
 mod audit_writer;
+
+#[path = "boundary/owner_renewal.rs"]
+mod owner_renewal;
 
 #[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection;
@@ -42,6 +48,18 @@ fn browser_logins_expire_at_the_deadline() {
     assert!(!browser_expiry_is_live(Some(0)));
     assert!(browser_expiry_is_live(Some(1)));
     assert!(browser_expiry_is_live(Some(1_000_000_000)));
+}
+
+#[test]
+fn browser_admission_credit_is_bounded() {
+    use cma_auth::rules::browser_admission_wait_fits;
+
+    let allowance = 5_450_000_000;
+    assert!(browser_admission_wait_fits(0, 0));
+    assert!(!browser_admission_wait_fits(1, 0));
+    assert!(browser_admission_wait_fits(allowance - 1, allowance));
+    assert!(browser_admission_wait_fits(allowance, allowance));
+    assert!(!browser_admission_wait_fits(allowance + 1, allowance));
 }
 
 #[test]

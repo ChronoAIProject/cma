@@ -9,6 +9,7 @@ pub fn validate_limit(limit: u32) -> Result<(), Error> {
         .map_err(|()| Error::custom("transaction page limit must be 1..=256"))
 }
 
+// formal: core — Keep each row only inside the byte and row budgets. | MongoDB driver stream and BSON encoder | validate_limit checks the page size first. The driver gives the rows and the encoder their size, and the first error ends the page. | rules::page_addition
 pub async fn collect(
     source: impl Stream<Item = Result<Document, Error>>,
     limit: u32,

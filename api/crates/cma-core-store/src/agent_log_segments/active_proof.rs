@@ -158,7 +158,8 @@ fn checksum(
     digest::field(&mut hash, frame.encoded_head);
     hash.update(frame.signed_revision);
     digest::field(&mut hash, frame.leaves);
-    Ok(digest::binary(hash.finalize().to_vec()))
+    let output = hash.finalize();
+    Ok(digest::binary(output.to_vec()))
 }
 
 // formal: core — Read the Agent revision at its signed width. | Layer 2 Agent revision | Report a revision above the signed range as corrupt. | agent_log_segments::active_proof::rules::signed_agent_revision
