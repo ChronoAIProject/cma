@@ -1,5 +1,15 @@
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
+#[path = "boundary/legacy_work_step.rs"]
+mod legacy_work_step;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
+#[path = "boundary/guarded.rs"]
+mod guarded;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
+#[path = "boundary/child_writer_claim_diagnostics.rs"]
+mod child_writer_claim_diagnostics;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]

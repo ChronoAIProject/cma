@@ -1,0 +1,9 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -7,5 +7,5 @@
+     &&& schema.terminal@[0]@ == "retired"@
+     &&& schema.terminal@[1]@ == "deleted"@
+-    &&& schema.terminal@[2]@ == "removed"@
++    &&& schema.terminal@[2]@ == "failed"@
+ }
+ 
