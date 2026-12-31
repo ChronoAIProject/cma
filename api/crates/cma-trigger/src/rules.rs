@@ -5,7 +5,7 @@ use cma_sandbox_domain::first_message_shape::{
     FirstMessageRecordView,
 };
 
-use cma_sandbox_domain::status::{AgentStatus, WorkspaceStatus};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -2430,6 +2430,59 @@ pub fn worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) -> WaitSan
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitSandboxProgress<'a> {
+    RecordReady,
+    Revive,
+    BlockReviving,
+    Replace,
+    RepairGrant(&'a str),
+    Fail,
+    Defer,
+}
+
+// Rule — Replace a terminal reused Sandbox. Only a failed created Sandbox with an exact service refusal can repair a grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_wait_sandbox_progress_result(status, reused, failure, action)))]
+pub fn worker_wait_sandbox_progress<'a>(
+    status: SandboxStatus,
+    reused: bool,
+    failure: Option<(&'a str, &'a str)>,
+) -> WaitSandboxProgress<'a> {
+    match status {
+        SandboxStatus::Active => WaitSandboxProgress::RecordReady,
+        SandboxStatus::Paused => WaitSandboxProgress::Revive,
+        SandboxStatus::Reviving => WaitSandboxProgress::BlockReviving,
+        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired if reused => {
+            WaitSandboxProgress::Replace
+        }
+        SandboxStatus::Failed => {
+            let Some((class, service)) = failure else {
+                return WaitSandboxProgress::Fail;
+            };
+            if class == "service_not_granted"
+                && service.as_bytes().len() <= 256
+                && service.chars().any(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == !c.is_whitespace()))]
+                    |c: char| !c.is_whitespace(),
+                )
+                && !service.chars().any(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == effect_id_control(c)))]
+                    |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c),
+                )
+            {
+                WaitSandboxProgress::RepairGrant(service)
+            } else {
+                WaitSandboxProgress::Fail
+            }
+        }
+        SandboxStatus::Retiring | SandboxStatus::Retired => WaitSandboxProgress::Fail,
+        SandboxStatus::Provisioning | SandboxStatus::Pausing | SandboxStatus::Rotating => {
+            WaitSandboxProgress::Defer
+        }
+    }
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
@@ -2585,6 +2638,10 @@ pub fn worker_discover_workspace(
     ))]
     while i < nested.len() {
         if worker_profile_reference_matches(target, nested[i]) {
+            proof! {
+                assert(exists|j: int| 0 <= j < nested@.len()
+                    && worker_workspace_agent_reference(target, #[trigger] nested@[j]));
+            }
             return true;
         }
         i += 1;

@@ -2643,6 +2643,58 @@ fn workspace_discovery_requires_the_matching_nested_revision() {
 }
 
 #[test]
+fn sandbox_wait_repairs_only_the_exact_admitted_service_refusal() {
+    use cma_sandbox_domain::status::SandboxStatus::{
+        Active, Failed, Paused, Retired, Reviving, Rotating,
+    };
+    use WaitSandboxProgress::{
+        BlockReviving, Defer, Fail, RecordReady, RepairGrant, Replace, Revive,
+    };
+    let detail = "source-control";
+    let refusal = Some(("service_not_granted", detail));
+    assert_eq!(
+        worker_wait_sandbox_progress(Active, false, refusal),
+        RecordReady
+    );
+    assert_eq!(worker_wait_sandbox_progress(Paused, false, refusal), Revive);
+    assert_eq!(
+        worker_wait_sandbox_progress(Reviving, false, refusal),
+        BlockReviving
+    );
+    assert_eq!(
+        worker_wait_sandbox_progress(Rotating, false, refusal),
+        Defer
+    );
+    assert_eq!(worker_wait_sandbox_progress(Failed, true, refusal), Replace);
+    assert_eq!(
+        worker_wait_sandbox_progress(Failed, false, refusal),
+        RepairGrant(detail)
+    );
+    assert_eq!(worker_wait_sandbox_progress(Retired, false, refusal), Fail);
+    assert_eq!(
+        worker_wait_sandbox_progress(Failed, false, Some(("other_error", detail))),
+        Fail
+    );
+    assert_eq!(worker_wait_sandbox_progress(Failed, false, None), Fail);
+    for invalid in [" ", "source\ncontrol", "source\u{85}control"] {
+        assert_eq!(
+            worker_wait_sandbox_progress(Failed, false, Some(("service_not_granted", invalid))),
+            Fail
+        );
+    }
+    let bytes_256 = "é".repeat(128);
+    let bytes_258 = "é".repeat(129);
+    assert_eq!(
+        worker_wait_sandbox_progress(Failed, false, Some(("service_not_granted", &bytes_256))),
+        RepairGrant(&bytes_256)
+    );
+    assert_eq!(
+        worker_wait_sandbox_progress(Failed, false, Some(("service_not_granted", &bytes_258))),
+        Fail
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

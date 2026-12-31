@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -799,3 +799,3 @@
+     &&& match action {
+-        WaitSandboxProgress::RepairGrant(id) => id@ == service,
++        WaitSandboxProgress::RepairGrant(_) => true,
+         _ => true,

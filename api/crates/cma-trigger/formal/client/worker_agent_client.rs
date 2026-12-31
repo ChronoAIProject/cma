@@ -1,4 +1,4 @@
-use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::{AgentStatus, WorkspaceStatus}};
+use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::{AgentStatus, SandboxStatus, WorkspaceStatus}};
 use cma_trigger::rules::{
     worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_route,
     worker_agent_creation_target,
@@ -12,8 +12,8 @@ use cma_trigger::rules::{
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_settlement,
     worker_assigned_resource, worker_new_resource, worker_publisher_revision_check, worker_recorded_effect, worker_sandbox_recovery_matches,
-    worker_wait_sandbox_effect, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
-    RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WorkerEffectKind,
+    worker_wait_sandbox_effect, worker_wait_sandbox_progress, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
+    RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WaitSandboxProgress, WorkerEffectKind,
     WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
@@ -159,6 +159,20 @@ pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {
     let foreign = worker_wait_sandbox_effect(Some(WorkerEffectKind::CreateAgent));
     assert(foreign is Refuse);
     assert((action is Inspect) == (recorded is None));
+}
+
+pub fn check_worker_wait_sandbox_progress(status: SandboxStatus, failure: Option<(&str, &str)>) {
+    assert("x"@ =~= seq!['x']) by(compute);
+    assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
+    assert(!'x'.is_whitespace());
+    let repair = worker_wait_sandbox_progress(SandboxStatus::Failed, false, Some(("service_not_granted", "x")));
+    let observed = worker_wait_sandbox_progress(status, false, failure);
+    assert(repair == WaitSandboxProgress::RepairGrant("x") && match observed { WaitSandboxProgress::RepairGrant(id) => failure is Some && id@ == (failure->0).1@, _ => true }); // checks worker_wait_sandbox_progress_result with check_worker_wait_sandbox_progress in sandbox_wait_repairs_only_the_exact_admitted_service_refusal
+    let retired = worker_wait_sandbox_progress(SandboxStatus::Retired, false, Some(("service_not_granted", "x")));
+    assert(retired is Fail);
+    let reused = worker_wait_sandbox_progress(SandboxStatus::Failed, true, Some(("service_not_granted", "x")));
+    assert(reused is Replace);
+    assert((observed is RecordReady) == (status is Active));
 }
 
 pub fn check_worker_sandbox_recovery_matches(expected: &str, observed: &str) {

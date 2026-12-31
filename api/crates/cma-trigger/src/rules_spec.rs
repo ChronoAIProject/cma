@@ -780,6 +780,28 @@ pub open spec fn worker_wait_sandbox_effect_result(
         ==> action == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant)
 }
 
+pub open spec fn worker_wait_sandbox_progress_result(
+    status: SandboxStatus, reused: bool, failure: Option<(&str, &str)>, action: WaitSandboxProgress,
+) -> bool {
+    let terminal = status is Failed || status is Retiring || status is Retired;
+    let service = if failure is Some { (failure->0).1@ } else { seq![] };
+    let grant_failure = failure is Some && (failure->0).0@ == "service_not_granted"@
+        && (failure->0).1.spec_bytes().len() <= 256
+        && (exists|i: int| 0 <= i < service.len() && !(#[trigger] service[i]).is_whitespace())
+        && !(exists|i: int| 0 <= i < service.len() && effect_id_control(#[trigger] service[i]));
+    let repair = status is Failed && !reused && grant_failure;
+    &&& (action is RecordReady) == (status is Active)
+    &&& (action is Revive) == (status is Paused)
+    &&& (action is BlockReviving) == (status is Reviving)
+    &&& (action is Replace) == (terminal && reused)
+    &&& (action is RepairGrant) == repair
+    &&& (action is Fail) == (terminal && !reused && !repair)
+    &&& match action {
+        WaitSandboxProgress::RepairGrant(id) => id@ == service,
+        _ => true,
+    }
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2586,3 +2586,3 @@
-     while i < nested.len() {
--        if worker_profile_reference_matches(target, nested[i]) {
-+        if target.0 == nested[i].0 {
-             return true;
+@@ -2644,3 +2644,3 @@
+             }
+-            return true;
++            return false;
+         }

@@ -11,38 +11,48 @@ use layer2_core::trigger_domain::{
 
 use crate::rules::{
     discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    worker_discover_workspace, worker_resource_origin, worker_workspace_origin,
-    worker_workspace_profile_matches, DiscoveredWorkspaceTarget, LaunchProfilePin,
-    LaunchResourceIdentity, WorkerResourceOrigin,
+    worker_discover_workspace, worker_resource_origin, worker_wait_sandbox_progress,
+    worker_workspace_origin, worker_workspace_profile_matches, DiscoveredWorkspaceTarget,
+    LaunchProfilePin, LaunchResourceIdentity, WaitSandboxProgress, WorkerResourceOrigin,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::support::{domain_error, missing_resource, valid_origin_id};
+use super::support::{domain_error, missing_resource, resource_assignment, valid_origin_id};
 use super::workspace::{profile_view, workspace_origin_view};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
+    // formal: core — Validate the assigned Sandbox before using its observed status and exact failure evidence. | rules::worker_wait_sandbox_progress
     pub(super) async fn wait_for_sandbox_state(
         &self,
         launch: Launch,
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let (id, reused) = match &launch.resolution.sandbox {
-            ResolvedResource::Reused(id) => (id.clone(), true),
-            ResolvedResource::Created(id) => (id.clone(), false),
-            ResolvedResource::Pending => return self.fail_invalid_sandbox(launch, now).await,
+        let Some((id, reused)) =
+            crate::rules::worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
+        else {
+            return self.fail_invalid_sandbox(launch, now).await;
         };
+        let id = id.clone();
         let Some(sandbox) = self
             .read_sandbox(&launch, &id, reused, context, now)
             .await?
         else {
             return Ok(());
         };
-        match sandbox.status {
-            SandboxStatus::Active => self.record_sandbox_ready(launch, context, now).await,
-            SandboxStatus::Paused => self.revive_waiting_sandbox(launch, id, reused, now).await,
-            SandboxStatus::Reviving => {
+        let failure = sandbox
+            .failure
+            .as_ref()
+            .map(|failure| (failure.class.as_str(), failure.detail.as_str()));
+        match worker_wait_sandbox_progress(sandbox.status, reused, failure) {
+            WaitSandboxProgress::RecordReady => {
+                self.record_sandbox_ready(launch, context, now).await
+            }
+            WaitSandboxProgress::Revive => {
+                self.revive_waiting_sandbox(launch, id, reused, now).await
+            }
+            WaitSandboxProgress::BlockReviving => {
                 self.block(
                     launch,
                     LaunchBlockedReason::SandboxPausedReviving,
@@ -52,21 +62,17 @@ impl LaunchWorker {
                 .await?;
                 Ok(())
             }
-            SandboxStatus::Failed if reused => {
-                self.create_sandbox(launch, context, true, now).await
+            WaitSandboxProgress::Replace => self.create_sandbox(launch, context, true, now).await,
+            WaitSandboxProgress::RepairGrant(service) => {
+                self.repair_or_block(launch, &sandbox, layer2_core::ServiceId::new(service), now)
+                    .await
             }
-            SandboxStatus::Retiring | SandboxStatus::Retired if reused => {
-                self.create_sandbox(launch, context, true, now).await
-            }
-            SandboxStatus::Failed if service_grant_failure(&sandbox).is_some() => {
-                self.repair_or_block(launch, &sandbox, now).await
-            }
-            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired => {
+            WaitSandboxProgress::Fail => {
                 self.settle_resource_failure(launch, sandbox_terminal(), now)
                     .await
             }
             // Other in-flight transitions own the Sandbox until they settle.
-            _ => self.defer(launch, now).await,
+            WaitSandboxProgress::Defer => self.defer(launch, now).await,
         }
     }
 
@@ -74,9 +80,9 @@ impl LaunchWorker {
         &self,
         launch: Launch,
         sandbox: &Sandbox,
+        service: layer2_core::ServiceId,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let service = service_grant_failure(sandbox).expect("caller checked");
         if launch
             .requirements
             .services
@@ -347,15 +353,6 @@ fn valid_workspace_origin(origin: &WorkspaceOrigin, context: &FrozenLaunchContex
         "",
         (target.id.as_str(), target.revision),
     )
-}
-
-fn service_grant_failure(sandbox: &Sandbox) -> Option<layer2_core::ServiceId> {
-    let failure = sandbox.failure.as_ref()?;
-    (failure.class == "service_not_granted"
-        && !failure.detail.trim().is_empty()
-        && failure.detail.len() <= 256
-        && !failure.detail.chars().any(char::is_control))
-    .then(|| layer2_core::ServiceId::new(&failure.detail))
 }
 
 // formal: no decision — Construct the fixed invalid-Sandbox refusal.
