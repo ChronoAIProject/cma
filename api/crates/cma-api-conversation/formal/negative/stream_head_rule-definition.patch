@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -850,3 +850,3 @@
+         (previous.agent@, previous.created@, previous.generation, previous.turn, previous.head)
+-            == (current.agent@, current.created@, current.generation, current.turn, current.head)
++            == (current.agent@, current.created@, current.generation, current.turn, previous.head)
+     }

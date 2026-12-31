@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1882,3 +1882,3 @@
+ pub fn stream_read_bound(bounded: bool, head: u64) -> Option<u64> {
+-    if bounded {
++    if !bounded {
+         Some(head)

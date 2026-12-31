@@ -1,12 +1,13 @@
 use super::{Following, Frame};
 use crate::replay_rules::{
-    decide_fragment_release, fragment_release_check, frame_release_check, FragmentCheck,
-    FragmentRelease, ReleaseCheck,
+    decide_fragment_release, fragment_release_check, frame_release_check, release_authorized,
+    FragmentCheck, FragmentRelease, ReleaseCheck,
 };
 use layer2_core::terminal_observation::{self, Details, Outcome, Stage};
 use tokio::time::Instant;
 
 impl Following {
+    // formal: core — Keep the original deadline and authority read before releasing an event. | replay_rules::release_authorized
     pub(super) async fn release(&mut self, frame: &Frame) -> bool {
         let started = frame.terminal.map(|_| Instant::now());
         let expired = self
@@ -49,10 +50,11 @@ impl Following {
             Some(Err(_)) => Outcome::Aborted,
         };
         self.trace_release(frame, outcome, started);
-        self.release_failed = !matches!(result, Some(Ok(())));
+        self.release_failed = !release_authorized(result);
         !self.release_failed
     }
 
+    // formal: core — Revalidate the original live delivery and defer an invalidated batch for durable catch-up. | replay_rules::decide_fragment_release
     async fn release_fragment(&mut self, frame: &Frame) -> bool {
         // Header reads already check each account's standing.
         let current = match fragment_release_check(
@@ -61,12 +63,12 @@ impl Following {
             self.state.event_wake,
         ) {
             FragmentCheck::Standing => {
-                let accepted = self
+                let standing = self
                     .state
                     .reads
                     .validate_event_stream_standing(&self.authorization)
-                    .await
-                    .is_ok();
+                    .await;
+                let accepted = release_authorized(Some(standing));
                 if !accepted {
                     self.release_failed = true;
                 }

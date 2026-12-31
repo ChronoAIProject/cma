@@ -1124,3 +1124,170 @@ async fn items_query_preserves_input_refusal_order_and_cursor_location() {
         assert_eq!(result["error"]["param"], field, "{query}");
     }
 }
+
+struct LiveFixture(std::sync::Mutex<Option<layer2_core::sandbox::AgentLiveSubscription>>);
+
+impl layer2_core::sandbox::AgentLiveSource for LiveFixture {
+    fn subscribe(
+        &self,
+        id: &layer2_core::AgentId,
+    ) -> Option<layer2_core::sandbox::AgentLiveSubscription> {
+        assert_eq!(id.as_str(), "agt_fixture");
+        self.0.lock().unwrap().take()
+    }
+}
+
+#[tokio::test]
+async fn agent_stream_releases_only_current_fragments() {
+    use futures_util::StreamExt;
+    use layer2_core::{
+        agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION},
+        sandbox::{AgentLiveFragment, AgentLiveFragmentKind, AgentLiveSubscription},
+        AgentId,
+    };
+
+    let (publisher, subscriber) = AgentLiveSubscription::channel();
+    let source = Arc::new(LiveFixture(std::sync::Mutex::new(Some(subscriber))));
+    let router = agent::live_router(source).await;
+    let authority = Authority::new(
+        OwnershipToken {
+            agent_id: AgentId("agt_fixture".into()),
+            instance_id: "fixture".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + std::time::Duration::from_secs(10),
+    );
+    let fragment = |agent: &str, generation, turn, after, text: &str| AgentLiveFragment {
+        agent_id: AgentId(agent.into()),
+        runtime_generation: generation,
+        turn_sequence: turn,
+        after_seq: after,
+        message_id: "visible".into(),
+        kind: AgentLiveFragmentKind::Message,
+        delta: text.into(),
+    };
+    for frame in [
+        fragment("agt_other", 1, 3, 5, "foreign"),
+        fragment("agt_fixture", 1, 4, 5, "wrong turn"),
+        fragment("agt_fixture", 1, 3, 4, "already committed"),
+        fragment("agt_fixture", 2, 3, 5, "wrong generation"),
+        fragment("agt_fixture", 1, 3, 5, "current"),
+        fragment("agt_fixture", 1, 3, 6, "future"),
+    ] {
+        publisher.publish(frame, authority.clone());
+    }
+    let path = format!("{}?follow=true", agent::EVENTS);
+    let cursor = format!("ag1.{INCARNATION}.5");
+    let response = router
+        .oneshot(agent::request(&path, Some(&cursor)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let mut body = response.into_body().into_data_stream();
+    let mut frames = Vec::new();
+    for _ in 0..3 {
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        frames.push(String::from_utf8(bytes.to_vec()).unwrap());
+    }
+    assert!(frames[0].contains("reconnected"));
+    assert!(frames[1].contains("lagged"));
+    assert!(frames[2].contains("current"));
+    for hidden in [
+        "foreign",
+        "wrong turn",
+        "already committed",
+        "wrong generation",
+        "future",
+    ] {
+        assert!(!frames.iter().any(|frame| frame.contains(hidden)));
+    }
+}
+
+#[tokio::test]
+async fn agent_stream_catchup_precedes_live_queue() {
+    let router = agent::router(false).await;
+    let path = format!("{}?follow=false", agent::EVENTS);
+    let cursor = format!("ag1.{INCARNATION}.1");
+    let response = router
+        .clone()
+        .oneshot(agent::request(&path, Some(&cursor)))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 16_384).await.unwrap();
+    let body = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(body.matches("event: cma.agent.event").count(), 1);
+    assert!(body.contains(&format!("id: ag1.{INCARNATION}.2")));
+    assert!(!body.contains("cma.agent.live_gap"));
+    let end = format!("ag1.{INCARNATION}.2");
+    let response = router
+        .oneshot(agent::request(&path, Some(&end)))
+        .await
+        .unwrap();
+    assert!(to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn agent_stream_rejects_stale_attachment_and_expiry() {
+    use futures_util::StreamExt;
+    use layer2_core::{
+        agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION},
+        sandbox::{AgentLiveFragment, AgentLiveFragmentKind, AgentLiveSubscription},
+        AgentId,
+    };
+    let (publisher, subscriber) = AgentLiveSubscription::channel();
+    let source = Arc::new(LiveFixture(std::sync::Mutex::new(Some(subscriber))));
+    let router = agent::live_router(source).await;
+    let authority = Authority::new(
+        OwnershipToken {
+            agent_id: AgentId("agt_fixture".into()),
+            instance_id: "fixture".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        },
+        tokio::time::Instant::now() + std::time::Duration::from_secs(10),
+    );
+    publisher.publish(
+        AgentLiveFragment {
+            agent_id: AgentId("agt_fixture".into()),
+            runtime_generation: 1,
+            turn_sequence: 3,
+            after_seq: 5,
+            message_id: "revoked".into(),
+            kind: AgentLiveFragmentKind::Message,
+            delta: "revoked text".into(),
+        },
+        authority.clone(),
+    );
+    let cursor = format!("ag1.{INCARNATION}.5");
+    let response = router
+        .oneshot(agent::request(
+            &format!("{}?follow=true", agent::EVENTS),
+            Some(&cursor),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let mut stream = response.into_body().into_data_stream();
+    let initial = stream.next().await.unwrap().unwrap();
+    assert!(std::str::from_utf8(&initial)
+        .unwrap()
+        .contains("reconnected"));
+    authority.revoke();
+    let next = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let next = std::str::from_utf8(&next).unwrap();
+    assert!(next.contains("lagged"));
+    assert!(!next.contains("revoked text"));
+}

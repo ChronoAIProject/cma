@@ -163,6 +163,32 @@ pub(crate) async fn router_with_history(
         seed_paged_response,
         None,
         history,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn live_router(source: Arc<dyn layer2_core::sandbox::AgentLiveSource>) -> Router {
+    use layer2_core::sandbox::AgentLogKind;
+
+    router_with_store(
+        Arc::new(InMemorySandboxStore::default()),
+        false,
+        None,
+        vec![
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                origin_key: None,
+                model: None,
+            },
+            AgentLogKind::OwnerMessage {
+                content: "test".into(),
+            },
+            AgentLogKind::AgentMessage {
+                content: "committed".into(),
+            },
+        ],
+        Some(source),
     )
     .await
 }
@@ -222,7 +248,7 @@ pub(crate) async fn binding_router() -> (Router, BindingPrincipal) {
         .unwrap()
         .unwrap();
     (
-        router_with_store(store, false, Some(bindings), vec![]).await,
+        router_with_store(store, false, Some(bindings), vec![], None).await,
         principal,
     )
 }
@@ -232,12 +258,17 @@ async fn router_with_store(
     seed_paged_response: bool,
     bindings: Option<Arc<BindingAccessService>>,
     history: Vec<layer2_core::sandbox::AgentLogKind>,
+    source: Option<Arc<dyn layer2_core::sandbox::AgentLiveSource>>,
 ) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
     let workspace = records::workspace("wks_route", "sbx_route", records::OWNER);
     let head = 2 + u64::try_from(history.len()).unwrap();
-    let agent = records::seeded_agent("agt_fixture", AgentStatus::Ready, head, None);
+    let agent = if source.is_some() {
+        records::seeded_agent("agt_fixture", AgentStatus::Working, head, Some(3))
+    } else {
+        records::seeded_agent("agt_fixture", AgentStatus::Ready, head, None)
+    };
     let defaults = PlatformDefaults {
         sandbox_profile: SandboxProfileRef::new(sandbox.profile.id.clone(), 3),
         workspace_profile: WorkspaceProfileRef::new(workspace.profile.id.clone(), 2),
@@ -254,6 +285,14 @@ async fn router_with_store(
     let reads =
         AgentReadService::new(store.clone(), ports.clone()).with_resource_access(access.clone());
     let commands = AgentCommandService::new(store.clone(), access, ports.clone());
+    let mut events = agent_v2::AgentV2State::new(reads.clone(), commands.clone());
+    if let Some(source) = source {
+        let updates = layer2_core::sandbox::DurableAgentUpdateRecorder::new(store.clone());
+        updates.install_live_source(source);
+        events = events
+            .with_updates(updates)
+            .with_event_wake(true, std::time::Duration::from_secs(1));
+    }
     let operations = AgentOperationService::new(store.clone(), ports.clone());
     let context = AgentContextService::new(
         SandboxService::new(
@@ -284,9 +323,7 @@ async fn router_with_store(
         AgentConversationState::new(origin, reads.clone(), operations, context);
     agui::router(conversation_state.clone())
         .merge(responses::router(conversation_state))
-        .merge(agent_v2::router(agent_v2::AgentV2State::new(
-            reads, commands,
-        )))
+        .merge(agent_v2::router(events))
         .merge(replay)
 }
 

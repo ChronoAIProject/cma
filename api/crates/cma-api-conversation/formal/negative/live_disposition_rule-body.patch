@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1658,3 +1658,3 @@
+     }
+-    if source.after > header.head {
++    if source.after >= header.head {
+         return LiveDisposition::Hold;

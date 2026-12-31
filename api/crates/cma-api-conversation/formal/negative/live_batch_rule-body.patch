@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1904,3 +1904,3 @@
+ pub fn live_batch_validation(required: bool, count: usize) -> bool {
+-    required || count > 0
++    required || count > 1
+ }

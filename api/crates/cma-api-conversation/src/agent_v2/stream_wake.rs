@@ -1,23 +1,25 @@
 //! Event-driven tailing with a fixed fallback and current release authority.
+use super::stream_live::header_facts;
 use super::{cursor, error::Error, stream::Following};
+use crate::replay_rules::{refresh_tail_required, wait_for_live};
 use crate::stream_telemetry::{self, AgentWake, Kind, Poll};
 use layer2_core::{sandbox::AgentLiveEvent, terminal_observation::WaitMode};
 use std::future::pending;
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 impl Following {
+    // formal: core — Use the exact gap, loss and held delivery observations before waiting on clocks and broadcast channels. | replay_rules::wait_for_live
     pub(super) async fn wait_for_change(&mut self) -> Result<(), Error> {
         let mut observed = None;
         self.wait_mode = WaitMode::Absent;
         // Buffered live data resumes immediately after its durable predecessor.
-        if !self.initial_gap
-            && self.discarded_fragments == 0
-            && self.deferred_live.is_empty()
-            && self
-                .held
-                .as_ref()
-                .is_none_or(|held| held.after_seq > self.header.head)
-        {
+        if wait_for_live(
+            self.initial_gap,
+            self.discarded_fragments,
+            self.deferred_live.len(),
+            self.held.as_ref().map(|held| held.after_seq),
+            self.header.head,
+        ) {
             loop {
                 let deadline = self.authorization.revalidation_deadline();
                 let allow_live = self.held.is_none();
@@ -74,6 +76,7 @@ impl Following {
         result
     }
 
+    // formal: core — Compare the authorized header and the exact delivered cursor before selecting a fresh window. | replay_rules::refresh_tail_required
     async fn refresh_tail(
         &mut self,
         observed: Option<layer2_core::sandbox::AgentEventStreamHeader>,
@@ -93,7 +96,11 @@ impl Following {
         if cursor::incarnation(&current) != self.identity {
             return Err(Error::Incarnation);
         }
-        if current != self.header || self.after < current.head {
+        if refresh_tail_required(
+            header_facts(&self.header),
+            header_facts(&current),
+            self.after,
+        ) {
             self.header = current;
             // A hint is never replay authority. Keep the existing page and tail
             // proofs, plus per-durable-frame release checks, after head changes.

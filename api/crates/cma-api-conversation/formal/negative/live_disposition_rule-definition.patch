@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -813,3 +813,3 @@
+         match result {
+-            LiveDisposition::Hold => own && !recorded,
++            LiveDisposition::Hold => own,
+             LiveDisposition::Queue => current && same_runtime && uncommitted,

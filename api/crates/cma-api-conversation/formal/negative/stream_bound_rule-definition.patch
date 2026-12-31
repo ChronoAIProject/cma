@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -902,3 +902,3 @@
+     pub open spec fn stream_bound_rule(bounded: bool, head: u64) -> Option<u64> {
+-        if bounded { Some(head) } else { None }
++        if !bounded { Some(head) } else { None }
+     }

@@ -1,3 +1,9 @@
+use cma_api_conversation::{
+    LiveDisposition, LiveHeader, LiveSource, LiveKind, StreamOwner, StreamHead, ReattachFacts, ReattachStep,
+    LiveInterruption, live_disposition, current_live, deferred_live, stream_owner_matches, stream_head_matches,
+    reattach_step, live_interruption, capture_drained_owner, live_tail_ready, wait_for_live, refresh_tail_required,
+    stream_opening, stream_read_bound, stream_ended, stream_payload_fits, live_batch_validation, release_authorized,
+};
 use cma_api_conversation::{item_position, items_field, items_query, items_page, ItemsCursor, ItemsPage, ItemsQuery, ItemsQueryError, MissingItemCursor};
 use cma_api_conversation::{
     agent_tail_read, binding_resolution, binding_service, deferred_fragment, input_text_kind,
@@ -1488,5 +1494,163 @@ verus! {
             assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5);
         }
         assert(missing == Err(MissingItemCursor::Before));
+    }
+
+    pub fn check_live_disposition() {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); }
+        let header = LiveHeader { agent: "a", generation: Some(3), turn: Some(4), head: 12, committed: 8 };
+        let source = LiveSource { agent: "a", generation: 3, turn: 4, after: 13, kind: LiveKind::Message };
+        let future = live_disposition(header, source, true);
+        assert(future == LiveDisposition::Hold); // checks live_disposition_rule with check_live_disposition in agent_stream_releases_only_current_fragments
+        let foreign = live_disposition(header, LiveSource { agent: "b", ..source }, true);
+        assert(foreign == LiveDisposition::Ignore);
+        let old = live_disposition(header, LiveSource { generation: 2, after: 12, ..source }, true);
+        assert(old == LiveDisposition::Gap);
+        let current = live_disposition(header, LiveSource { after: 8, ..source }, false);
+        assert(current == LiveDisposition::Queue);
+    }
+
+    pub fn check_current_live() {
+        let header = LiveHeader { agent: "a", generation: Some(3), turn: Some(4), head: 12, committed: 8 };
+        let source = LiveSource { agent: "a", generation: 3, turn: 4, after: 8, kind: LiveKind::Message };
+        let current = current_live(header, source);
+        assert(current); // checks current_live_rule with check_current_live in agent_stream_releases_only_current_fragments
+        let old = current_live(header, LiveSource { after: 7, ..source });
+        assert(!old);
+        let thought = current_live(header, LiveSource { kind: LiveKind::Thought, after: 7, ..source });
+        assert(thought);
+    }
+
+    pub fn check_deferred_live() {
+        let header = LiveHeader { agent: "a", generation: Some(3), turn: Some(4), head: 12, committed: 8 };
+        let source = LiveSource { agent: "a", generation: 3, turn: 4, after: 8, kind: LiveKind::Message };
+        let obsolete = deferred_live(header, source, false);
+        assert(obsolete == DeferredFragment::Gap); // checks deferred_live_rule with check_deferred_live in agent_stream_releases_only_current_fragments
+        let current = deferred_live(header, source, true);
+        assert(current == DeferredFragment::Keep);
+        let newer = deferred_live(header, LiveSource { after: 13, ..source }, true);
+        assert(newer == DeferredFragment::Drop);
+    }
+
+    pub fn check_stream_owner() {
+        let token = StreamOwner { agent: "a", instance: "one", epoch: 3, protocol: 2 };
+        let changed = stream_owner_matches(token, StreamOwner { epoch: 4, ..token });
+        assert(!changed); // checks stream_owner_rule with check_stream_owner in agent_stream_rejects_stale_attachment_and_expiry
+        let exact = stream_owner_matches(token, token);
+        assert(exact);
+    }
+
+    pub fn check_stream_head() {
+        let head = StreamHead { agent: "a", created: "t", generation: Some(3), turn: None, head: 5 };
+        let changed = stream_head_matches(head, StreamHead { head: 6, ..head });
+        assert(!changed); // checks stream_head_rule with check_stream_head in agent_stream_rejects_stale_attachment_and_expiry
+        let exact = stream_head_matches(head, head);
+        assert(exact);
+    }
+
+    pub fn check_reattach() {
+        let owner = StreamOwner { agent: "a", instance: "one", epoch: 3, protocol: 2 };
+        let head = StreamHead { agent: "a", created: "t", generation: Some(3), turn: None, head: 5 };
+        let facts = ReattachFacts { after: 5, current: head, drained: Some((owner, head)),
+            interrupted: owner, held: false, deferred: 0, discarded: 0 };
+        let ready = reattach_step(facts, Ordering::Less);
+        assert(ready == ReattachStep::Subscribe); // checks reattach_rule with check_reattach in agent_stream_rejects_stale_attachment_and_expiry
+        let late = reattach_step(facts, Ordering::Equal);
+        assert(late == ReattachStep::Expired);
+        let held = reattach_step(ReattachFacts { held: true, ..facts }, Ordering::Less);
+        assert(held == ReattachStep::Ineligible);
+    }
+
+    pub fn check_live_interruption() {
+        let batch = live_interruption(true);
+        assert(batch == LiveInterruption::CatchUp); // checks live_interruption_rule with check_live_interruption in agent_stream_rejects_stale_attachment_and_expiry
+        let idle = live_interruption(false);
+        assert(idle == LiveInterruption::Reattach);
+    }
+
+    pub fn check_drained_owner() {
+        let owner = StreamOwner { agent: "a", instance: "one", epoch: 3, protocol: 2 };
+        let retained = capture_drained_owner(owner, Some(owner), Some(owner));
+        assert(!retained); // checks drained_owner_rule with check_drained_owner in agent_stream_rejects_stale_attachment_and_expiry
+        let initial = capture_drained_owner(owner, None, Some(owner));
+        assert(initial);
+        let detached = capture_drained_owner(owner, None, None);
+        assert(!detached);
+    }
+
+    pub fn check_live_tail() {
+        let caught = live_tail_ready(true, 8, 8);
+        assert(caught); // checks live_tail_rule with check_live_tail in agent_stream_catchup_precedes_live_queue
+        let delayed = live_tail_ready(true, 7, 8);
+        assert(!delayed);
+        let bounded = live_tail_ready(false, 8, 8);
+        assert(!bounded);
+    }
+
+    pub fn check_wait_for_live() {
+        let ready = wait_for_live(false, 0, 0, Some(8), 8);
+        assert(!ready); // checks wait_for_live_rule with check_wait_for_live in agent_stream_catchup_precedes_live_queue
+        let future = wait_for_live(false, 0, 0, Some(9), 8);
+        assert(future);
+        let lost = wait_for_live(false, 1, 0, None, 8);
+        assert(!lost);
+    }
+
+    pub fn check_refresh_tail() {
+        let head = StreamHead { agent: "a", created: "t", generation: Some(3), turn: None, head: 5 };
+        let delayed = refresh_tail_required(head, head, 4);
+        assert(delayed); // checks refresh_tail_rule with check_refresh_tail in agent_stream_catchup_precedes_live_queue
+        let idle = refresh_tail_required(head, head, 5);
+        assert(!idle);
+        let changed = refresh_tail_required(head, StreamHead { generation: Some(4), ..head }, 5);
+        assert(changed);
+    }
+
+    pub fn check_stream_opening() {
+        let bounded = stream_opening(false, true, true);
+        assert(!bounded.live && !bounded.heads && bounded.bounded && !bounded.gap); // checks stream_opening_rule with check_stream_opening in agent_stream_catchup_precedes_live_queue
+        let following = stream_opening(true, false, true);
+        assert(following.live && following.heads && !following.bounded && following.gap);
+    }
+
+    pub fn check_stream_bound() {
+        let bounded = stream_read_bound(true, 3);
+        assert(bounded == Some(3)); // checks stream_bound_rule with check_stream_bound in agent_stream_catchup_precedes_live_queue
+        let following = stream_read_bound(false, 3);
+        assert(following.is_none());
+    }
+
+    pub fn check_stream_end() {
+        let complete = stream_ended(false, 3, 3);
+        assert(complete); // checks stream_end_rule with check_stream_end in agent_stream_catchup_precedes_live_queue
+        let live = stream_ended(true, 3, 3);
+        assert(!live);
+        let delayed = stream_ended(false, 2, 3);
+        assert(!delayed);
+    }
+
+    pub fn check_stream_payload() {
+        let boundary = stream_payload_fits(64, 64);
+        assert(boundary); // checks stream_payload_rule with check_stream_payload in agent_stream_catchup_precedes_live_queue
+        let excess = stream_payload_fits(65, 64);
+        assert(!excess);
+    }
+
+    pub fn check_live_batch() {
+        let pending = live_batch_validation(false, 1);
+        assert(pending); // checks live_batch_rule with check_live_batch in agent_stream_catchup_precedes_live_queue
+        let empty = live_batch_validation(false, 0);
+        assert(!empty);
+        let previous = live_batch_validation(true, 0);
+        assert(previous);
+    }
+
+    pub fn check_release_authorized() {
+        let allowed = release_authorized::<u16>(Some(Ok(())));
+        assert(allowed); // checks release_authorized_rule with check_release_authorized in agent_stream_releases_only_current_fragments
+        let refused = release_authorized::<u16>(Some(Err(403)));
+        assert(!refused);
+        let missing = release_authorized::<u16>(None);
+        assert(!missing);
     }
 }

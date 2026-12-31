@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1774,3 +1774,3 @@
+     };
+-    if facts.after == facts.current.head
++    if facts.after < facts.current.head
+         && facts.current.generation.is_some()

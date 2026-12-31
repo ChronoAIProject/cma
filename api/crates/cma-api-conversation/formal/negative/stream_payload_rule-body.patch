@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1898,3 +1898,3 @@
+ pub fn stream_payload_fits(bytes: usize, maximum: usize) -> bool {
+-    bytes <= maximum
++    bytes < maximum
+ }

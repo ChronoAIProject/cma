@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1854,3 +1854,3 @@
+ ) -> bool {
+-    !stream_head_matches(previous, observed) || after < observed.head
++    !stream_head_matches(previous, observed) || after <= observed.head
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1871,3 +1871,3 @@
+     StreamOpening {
+-        live: follow,
++        live: true,
+         heads: follow && wake,

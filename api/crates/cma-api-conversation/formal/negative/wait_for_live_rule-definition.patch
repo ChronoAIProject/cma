@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -885,3 +885,3 @@
+     ) -> bool {
+-        !(gap || losses > 0 || deferred > 0 || (held is Some && held->Some_0 <= head))
++        !(gap || losses > 0 || deferred > 0 || (held is Some && held->Some_0 < head))
+     }

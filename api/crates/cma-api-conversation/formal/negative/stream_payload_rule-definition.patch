@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -910,3 +910,3 @@
+     pub open spec fn stream_payload_rule(bytes: usize, maximum: usize) -> bool {
+-        !(maximum < bytes)
++        !(maximum <= bytes)
+     }

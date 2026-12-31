@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1910,3 +1910,3 @@
+ pub fn release_authorized<E>(read: Option<Result<(), E>>) -> bool {
+-    matches!(read, Some(Ok(())))
+-}
++    read.is_some()
++}

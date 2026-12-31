@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1814,3 +1814,3 @@
+     if let Some(previous) = previous {
+-        if stream_owner_matches(previous, original) {
++        if !stream_owner_matches(previous, original) {
+             return false;

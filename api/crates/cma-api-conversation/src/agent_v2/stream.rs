@@ -1,6 +1,7 @@
 use super::{
     cursor, error::Error, parse, projection, shapes::DurableEvent, snapshot, AgentV2State,
 };
+use crate::replay_rules::{stream_ended, stream_opening, stream_payload_fits, stream_read_bound};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, RawQuery, State},
@@ -45,6 +46,7 @@ mod tests;
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 400, body = crate::rest::ProblemDocument), (status = 404, body = crate::rest::ProblemDocument),
     (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Pass the Axum request observations to open_request and render its selected response.
 pub(super) async fn read(
     State(state): State<AgentV2State>,
     auth: AuthenticatedResourceCaller,
@@ -71,6 +73,7 @@ async fn open(
     open_request(state, auth, id, raw, headers, None).await
 }
 
+// formal: core — Apply the ordered stream admission and subscription decisions before the authorized read. | replay_rules::stream_opening
 async fn open_request(
     mut state: AgentV2State,
     auth: AuthenticatedResourceCaller,
@@ -92,9 +95,10 @@ async fn open_request(
         &authorization,
     );
     let mut observation = state.reads.observe_event_stream(&mut authorization)?;
-    state.event_wake |= observation.is_some();
+    let opening = stream_opening(follow, state.event_wake, observation.is_some());
+    state.event_wake = opening.wake;
     // Subscription precedes the initial head observation, including its IO.
-    let watching = if follow {
+    let watching = if opening.live {
         match &state.updates {
             Some(updates) => updates.admit_live(&id).await.map_err(Error::Live)?,
             None => None,
@@ -102,7 +106,7 @@ async fn open_request(
     } else {
         None
     };
-    let heads = if follow && state.event_wake {
+    let heads = if opening.heads {
         state
             .updates
             .as_ref()
@@ -159,7 +163,7 @@ async fn open_request(
         authorization,
         observation,
         durable_recovery,
-        through: (!follow).then_some(header.head),
+        through: stream_read_bound(opening.bounded, header.head),
         header,
         identity,
         after,
@@ -181,7 +185,7 @@ async fn open_request(
         release_failed: false,
         held: None,
         committed_message: after,
-        initial_gap: follow,
+        initial_gap: opening.gap,
         discarded_fragments: 0,
         live_batch_needs_validation: false,
         wait_mode: WaitMode::Absent,
@@ -236,6 +240,7 @@ pub(super) struct Following {
 }
 
 impl Following {
+    // formal: core — Enforce the projected payload bound before advancing the cursor and apply stream_ended at the observed window boundary. | replay_rules::stream_payload_fits
     pub(super) async fn fill(&mut self) -> Result<(), Error> {
         let window = projection::window(
             &self.state,
@@ -299,7 +304,7 @@ impl Following {
                 item,
             };
             let body = serde_json::to_string(&durable).map_err(|_| Error::History)?;
-            if body.len() > projection::MAX_BYTES {
+            if !stream_payload_fits(body.len(), projection::MAX_BYTES) {
                 return Err(Error::History);
             }
             self.pending.push_back(Frame {
@@ -310,7 +315,7 @@ impl Following {
             });
             self.after = sequence;
         }
-        if self.after >= window.through && !self.follow {
+        if stream_ended(self.follow, self.after, window.through) {
             self.ended = true;
         }
         self.needs_catchup = false;
@@ -318,9 +323,10 @@ impl Following {
         Ok(())
     }
 
+    // formal: core — Release the durable prefix before gap accounting and the next live batch. | replay_rules::live_tail_ready
     pub(super) fn queue_tail(&mut self) {
         // Complete durable catch-up, even one still queued, precedes live data or gaps.
-        if self.follow && self.after == self.header.head {
+        if crate::replay_rules::live_tail_ready(self.follow, self.after, self.header.head) {
             if self.initial_gap {
                 self.initial_gap = false;
                 self.queue_gap(None, "reconnected");
@@ -341,9 +347,10 @@ impl Following {
         }
     }
 
+    // formal: core — Revalidate the observed delivery against the current header and the original owner. | replay_rules::deferred_live
     fn revalidate_deferred_live(&mut self) {
-        use crate::replay_rules::{deferred_fragment, DeferredFragment, DeferredFragmentFacts};
-        use layer2_core::sandbox::AgentLiveFragmentKind;
+        use super::stream_live::live_source;
+        use crate::replay_rules::{deferred_live, DeferredFragment};
 
         let deferred = std::mem::take(&mut self.deferred_live);
         for frame in deferred {
@@ -351,17 +358,11 @@ impl Following {
                 self.deferred_live.push_back(frame);
                 continue;
             };
-            match deferred_fragment(DeferredFragmentFacts {
-                current_owner: fragment.is_current(),
-                same_agent: fragment.agent_id == self.header.id,
-                same_turn: Some(fragment.turn_sequence) == self.header.active_turn,
-                same_generation: Some(fragment.runtime_generation)
-                    == self.header.runtime_generation,
-                thought: fragment.kind == AgentLiveFragmentKind::Thought,
-                after: fragment.after_seq,
-                head: self.header.head,
-                committed: self.committed_message,
-            }) {
+            match deferred_live(
+                self.live_header(),
+                live_source(fragment),
+                fragment.is_current(),
+            ) {
                 DeferredFragment::Gap => {
                     self.deferred_live
                         .push_back(self.gap_frame(Some(1), "lagged"));

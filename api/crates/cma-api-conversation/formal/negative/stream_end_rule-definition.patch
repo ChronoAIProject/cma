@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -906,3 +906,3 @@
+     pub open spec fn stream_end_rule(follow: bool, after: u64, through: u64) -> bool {
+-        !(follow || after < through)
++        !(follow || after <= through)
+     }

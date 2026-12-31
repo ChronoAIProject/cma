@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1742,3 +1742,3 @@
+         && previous.turn == current.turn
+-        && previous.head == current.head
++        && previous.head == previous.head
+ }

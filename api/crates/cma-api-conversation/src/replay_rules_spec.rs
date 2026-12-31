@@ -800,4 +800,122 @@ verus! {
             _ => false,
         }
     }
+
+    pub open spec fn live_disposition_rule(
+        header: LiveHeader, source: LiveSource, wake: bool, result: LiveDisposition,
+    ) -> bool {
+        let own = source.agent@ == header.agent@;
+        let recorded = source.after <= header.head;
+        let turn = header.turn == Some(source.turn);
+        let same_runtime = header.generation == Some(source.generation);
+        let uncommitted = source.kind == LiveKind::Thought || header.committed <= source.after;
+        let current = own && recorded && turn;
+        match result {
+            LiveDisposition::Hold => own && !recorded,
+            LiveDisposition::Queue => current && same_runtime && uncommitted,
+            LiveDisposition::Gap => current && !same_runtime && wake,
+            LiveDisposition::Ignore => !own || (recorded && (!turn || (!same_runtime && !wake)
+                || (same_runtime && !uncommitted))),
+        }
+    }
+
+    pub open spec fn current_live_rule(header: LiveHeader, source: LiveSource) -> bool {
+        header.agent@ == source.agent@ && header.generation == Some(source.generation)
+            && header.turn == Some(source.turn)
+            && (source.kind == LiveKind::Thought || source.after >= header.committed)
+    }
+
+    pub open spec fn deferred_live_rule(
+        header: LiveHeader, source: LiveSource, owner_current: bool,
+    ) -> DeferredFragment {
+        if !owner_current {
+            DeferredFragment::Gap
+        } else if source.agent@ != header.agent@ || Some(source.turn) != header.turn {
+            DeferredFragment::Drop
+        } else if Some(source.generation) != header.generation {
+            DeferredFragment::CountLoss
+        } else if source.after <= header.head && current_live_rule(header, source) {
+            DeferredFragment::Keep
+        } else {
+            DeferredFragment::Drop
+        }
+    }
+
+    pub open spec fn stream_owner_rule(previous: StreamOwner, current: StreamOwner) -> bool {
+        (previous.agent@, previous.instance@, previous.epoch, previous.protocol)
+            == (current.agent@, current.instance@, current.epoch, current.protocol)
+    }
+
+    pub open spec fn stream_head_rule(previous: StreamHead, current: StreamHead) -> bool {
+        (previous.agent@, previous.created@, previous.generation, previous.turn, previous.head)
+            == (current.agent@, current.created@, current.generation, current.turn, current.head)
+    }
+
+    pub open spec fn reattach_rule(facts: ReattachFacts, time: std::cmp::Ordering, result: ReattachStep) -> bool {
+        let drained = facts.drained is Some
+            && stream_owner_rule(facts.drained->Some_0.0, facts.interrupted)
+            && stream_head_rule(facts.drained->Some_0.1, facts.current);
+        let idle = facts.current.generation is Some && facts.current.turn is None;
+        let clear = !facts.held && facts.deferred == 0 && facts.discarded == 0;
+        let ready = drained && idle && clear && facts.after == facts.current.head;
+        match result {
+            ReattachStep::Expired => time != std::cmp::Ordering::Less,
+            ReattachStep::Ineligible => time == std::cmp::Ordering::Less && !ready,
+            ReattachStep::Subscribe => time == std::cmp::Ordering::Less && ready,
+        }
+    }
+
+    pub open spec fn live_interruption_rule(had_input: bool) -> LiveInterruption {
+        if had_input { LiveInterruption::CatchUp } else { LiveInterruption::Reattach }
+    }
+
+    pub open spec fn drained_owner_rule(
+        original: StreamOwner, previous: Option<StreamOwner>, bound: Option<StreamOwner>,
+    ) -> bool {
+        (previous is None || !stream_owner_rule(previous->Some_0, original))
+            && bound is Some && stream_owner_rule(bound->Some_0, original)
+    }
+
+    pub open spec fn live_tail_rule(follow: bool, after: u64, head: u64) -> bool {
+        follow && after == head
+    }
+
+    pub open spec fn wait_for_live_rule(
+        gap: bool, losses: u64, deferred: usize, held: Option<u64>, head: u64,
+    ) -> bool {
+        !(gap || losses > 0 || deferred > 0 || (held is Some && held->Some_0 <= head))
+    }
+
+    pub open spec fn refresh_tail_rule(previous: StreamHead, observed: StreamHead, after: u64) -> bool {
+        !(stream_head_rule(previous, observed) && observed.head <= after)
+    }
+
+    pub open spec fn stream_opening_rule(
+        follow: bool, event_wake: bool, observing: bool, result: StreamOpening,
+    ) -> bool {
+        &&& result.live == follow && result.gap == follow
+        &&& (result.wake <==> event_wake || observing)
+        &&& (result.heads <==> follow && (event_wake || observing))
+        &&& result.bounded == !follow
+    }
+
+    pub open spec fn stream_bound_rule(bounded: bool, head: u64) -> Option<u64> {
+        if bounded { Some(head) } else { None }
+    }
+
+    pub open spec fn stream_end_rule(follow: bool, after: u64, through: u64) -> bool {
+        !(follow || after < through)
+    }
+
+    pub open spec fn stream_payload_rule(bytes: usize, maximum: usize) -> bool {
+        !(maximum < bytes)
+    }
+
+    pub open spec fn live_batch_rule(required: bool, count: usize) -> bool {
+        !(!required && count == 0)
+    }
+
+    pub open spec fn release_authorized_rule<E>(read: Option<Result<(), E>>) -> bool {
+        read is Some && read->Some_0 is Ok
+    }
 }

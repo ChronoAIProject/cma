@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -859,3 +859,3 @@
+         let clear = !facts.held && facts.deferred == 0 && facts.discarded == 0;
+-        let ready = drained && idle && clear && facts.after == facts.current.head;
++        let ready = drained && idle && clear && facts.after < facts.current.head;
+         match result {

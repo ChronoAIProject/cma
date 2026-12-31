@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -868,3 +868,3 @@
+     pub open spec fn live_interruption_rule(had_input: bool) -> LiveInterruption {
+-        if had_input { LiveInterruption::CatchUp } else { LiveInterruption::Reattach }
++        if !had_input { LiveInterruption::CatchUp } else { LiveInterruption::Reattach }
+     }

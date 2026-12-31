@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1684,3 +1684,3 @@
+         && header.turn == Some(source.turn)
+-        && (matches!(source.kind, LiveKind::Thought) || source.after >= header.committed)
++        && (matches!(source.kind, LiveKind::Thought) || source.after > header.committed)
+ }

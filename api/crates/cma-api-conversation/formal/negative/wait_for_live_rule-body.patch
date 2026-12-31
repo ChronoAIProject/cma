@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1843,3 +1843,3 @@
+             None => true,
+-            Some(after) => after > head,
++            Some(after) => after >= head,
+         }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -895,3 +895,3 @@
+     ) -> bool {
+-        &&& result.live == follow && result.gap == follow
++        &&& result.live == true && result.gap == follow
+         &&& (result.wake <==> event_wake || observing)

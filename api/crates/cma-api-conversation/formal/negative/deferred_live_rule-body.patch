@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1696,3 +1696,3 @@
+     deferred_fragment(DeferredFragmentFacts {
+-        current_owner: owner_current,
++        current_owner: true,
+         same_agent: source.agent == header.agent,

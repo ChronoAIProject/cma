@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -918,3 +918,3 @@
+     pub open spec fn release_authorized_rule<E>(read: Option<Result<(), E>>) -> bool {
+-        read is Some && read->Some_0 is Ok
++        read is None
+     }

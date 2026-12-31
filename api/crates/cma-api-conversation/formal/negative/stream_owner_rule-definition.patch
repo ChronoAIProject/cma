@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -845,3 +845,3 @@
+         (previous.agent@, previous.instance@, previous.epoch, previous.protocol)
+-            == (current.agent@, current.instance@, current.epoch, current.protocol)
++            == (current.agent@, current.instance@, previous.epoch, current.protocol)
+     }

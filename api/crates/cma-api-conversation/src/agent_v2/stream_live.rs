@@ -3,20 +3,63 @@ use super::{
     error::Error,
     stream::{Following, Frame},
 };
+use crate::replay_rules::{
+    capture_drained_owner, live_disposition, live_interruption, reattach_step, stream_head_matches,
+    LiveDisposition, LiveHeader, LiveInterruption, LiveKind, LiveSource, ReattachFacts,
+    ReattachStep, StreamHead, StreamOwner,
+};
 use axum::response::sse::Event;
 use layer2_core::sandbox::{
     agent_event_read_diagnostics as read_diagnostics, AgentLiveDelivery, AgentLiveEvent,
     AgentLiveFragmentKind, AgentLiveInterruption,
 };
+use layer2_core::{agent_ownership::OwnershipToken, sandbox::AgentEventStreamHeader};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+// formal: no decision — Borrow the observed owner token fields without selecting an epoch.
+pub(super) fn owner_facts(token: &OwnershipToken) -> StreamOwner<'_> {
+    StreamOwner {
+        agent: token.agent_id.as_str(),
+        instance: &token.instance_id,
+        epoch: token.epoch,
+        protocol: token.protocol,
+    }
+}
+
+// formal: no decision — Borrow all five fields of the observed header.
+pub(super) fn header_facts(header: &AgentEventStreamHeader) -> StreamHead<'_> {
+    StreamHead {
+        agent: header.id.as_str(),
+        created: &header.created_at,
+        generation: header.runtime_generation,
+        turn: header.active_turn,
+        head: header.head,
+    }
+}
+
+// formal: no decision — Project the original fragment identity and kind from the live delivery.
+pub(super) fn live_source(fragment: &AgentLiveDelivery) -> LiveSource<'_> {
+    LiveSource {
+        agent: fragment.agent_id.as_str(),
+        generation: fragment.runtime_generation,
+        turn: fragment.turn_sequence,
+        after: fragment.after_seq,
+        kind: match fragment.kind {
+            AgentLiveFragmentKind::Message => LiveKind::Message,
+            AgentLiveFragmentKind::Thought => LiveKind::Thought,
+        },
+    }
+}
+
 impl Following {
+    // formal: no decision — Append the gap frame selected by the live reader.
     pub(super) fn queue_gap(&mut self, frames: Option<u64>, reason: &str) {
         self.pending.push_back(self.gap_frame(frames, reason));
     }
 
+    // formal: no decision — Render the exact current Agent, identity and turn with the supplied loss count and reason.
     pub(super) fn gap_frame(&self, frames: Option<u64>, reason: &str) -> Frame {
         let body = json!({"agent_id": self.header.id, "incarnation": self.identity,
             "turn_sequence": self.header.active_turn, "frames": frames, "reason": reason});
@@ -30,14 +73,27 @@ impl Following {
         }
     }
 
-    pub(super) fn current_live_fragment(&self, fragment: &AgentLiveDelivery) -> bool {
-        fragment.agent_id == self.header.id
-            && Some(fragment.runtime_generation) == self.header.runtime_generation
-            && Some(fragment.turn_sequence) == self.header.active_turn
-            && (fragment.kind == AgentLiveFragmentKind::Thought
-                || fragment.after_seq >= self.committed_message)
+    // formal: no decision — Borrow the current stream identity and committed message position.
+    pub(super) fn live_header(&self) -> LiveHeader<'_> {
+        LiveHeader {
+            agent: self.header.id.as_str(),
+            generation: self.header.runtime_generation,
+            turn: self.header.active_turn,
+            head: self.header.head,
+            committed: self.committed_message,
+        }
     }
 
+    // formal: core — Classify the received fragment against this reader's current stream before queueing. | replay_rules::live_disposition
+    pub(super) fn current_live_fragment(&self, fragment: &AgentLiveDelivery) -> LiveDisposition {
+        live_disposition(
+            self.live_header(),
+            live_source(fragment),
+            self.state.event_wake,
+        )
+    }
+
+    // formal: core — Apply the fragment, interruption and drained owner decisions to the broadcast queue in order. | replay_rules::live_interruption
     pub(super) fn queue_live(&mut self, mut had_live_input: bool) {
         use tokio::sync::broadcast::error::TryRecvError;
 
@@ -57,36 +113,31 @@ impl Following {
             match received {
                 Ok(AgentLiveEvent::Fragment(fragment)) => {
                     had_live_input = true;
-                    if fragment.agent_id != self.header.id {
-                        continue;
-                    }
-                    // The unread records may start the fragment's Turn.
-                    if fragment.after_seq > self.header.head {
-                        self.held = Some(fragment);
-                        break;
-                    }
-                    if self.current_live_fragment(&fragment) {
-                        if fragments
-                            .last_mut()
-                            .is_some_and(|previous| previous.coalesce_legacy(&fragment, 16 * 1024))
-                        {
-                            continue;
+                    match self.current_live_fragment(&fragment) {
+                        LiveDisposition::Ignore => continue,
+                        LiveDisposition::Hold => {
+                            self.held = Some(fragment);
+                            break;
                         }
-                        fragments.push(fragment);
-                    } else if self.state.event_wake
-                        && Some(fragment.turn_sequence) == self.header.active_turn
-                        && Some(fragment.runtime_generation) != self.header.runtime_generation
-                    {
-                        self.queue_fragments(&mut fragments);
-                        self.queue_gap(Some(1), "lagged");
+                        LiveDisposition::Queue => {
+                            if fragments.last_mut().is_some_and(|previous| {
+                                previous.coalesce_legacy(&fragment, 16 * 1024)
+                            }) {
+                                continue;
+                            }
+                            fragments.push(fragment);
+                        }
+                        LiveDisposition::Gap => {
+                            self.queue_fragments(&mut fragments);
+                            self.queue_gap(Some(1), "lagged");
+                        }
                     }
                 }
                 Ok(AgentLiveEvent::Interrupted(interruption)) => {
                     self.queue_fragments(&mut fragments);
-                    if had_live_input {
-                        self.queue_gap(Some(1), "lagged");
-                    } else {
-                        self.interruption = Some(interruption);
+                    match live_interruption(had_live_input) {
+                        LiveInterruption::CatchUp => self.queue_gap(Some(1), "lagged"),
+                        LiveInterruption::Reattach => self.interruption = Some(interruption),
                     }
                     break;
                 }
@@ -104,11 +155,13 @@ impl Following {
                             .watching
                             .as_ref()
                             .and_then(|lane| lane.attached_owner());
-                        let new_owner = self
-                            .drained_attachment
-                            .as_ref()
-                            .is_none_or(|(previous, _)| *previous != owner);
-                        if new_owner && bound.as_ref() == Some(&owner) {
+                        if capture_drained_owner(
+                            owner_facts(&owner),
+                            self.drained_attachment
+                                .as_ref()
+                                .map(|(previous, _)| owner_facts(previous)),
+                            bound.as_ref().map(owner_facts),
+                        ) {
                             self.drained_attachment = Some((owner, self.header.clone()));
                         }
                     }
@@ -120,26 +173,30 @@ impl Following {
         self.queue_fragments(&mut fragments);
     }
 
+    // formal: core — Execute the authorized subscription and deadline checks against the original drained attachment. | replay_rules::reattach_step
     pub(super) async fn reattach(
         &mut self,
         interruption: AgentLiveInterruption,
         trace_id: Option<Uuid>,
     ) {
-        let (outcome, failure) = if tokio::time::Instant::now() >= interruption.deadline {
+        let decision = reattach_step(
+            ReattachFacts {
+                after: self.after,
+                current: header_facts(&self.header),
+                drained: self
+                    .drained_attachment
+                    .as_ref()
+                    .map(|(owner, header)| (owner_facts(owner), header_facts(header))),
+                interrupted: owner_facts(&interruption.owner),
+                held: self.held.is_some(),
+                deferred: self.deferred_live.len(),
+                discarded: self.discarded_fragments,
+            },
+            tokio::time::Instant::now().cmp(&interruption.deadline),
+        );
+        let (outcome, failure) = if decision == ReattachStep::Expired {
             ("proof_deadline", None)
-        } else if self.after == self.header.head
-            && self.header.runtime_generation.is_some()
-            && self.header.active_turn.is_none()
-            && self
-                .drained_attachment
-                .as_ref()
-                .is_some_and(|(owner, header)| {
-                    *owner == interruption.owner && *header == self.header
-                })
-            && self.held.is_none()
-            && self.deferred_live.is_empty()
-            && self.discarded_fragments == 0
-        {
+        } else if decision == ReattachStep::Subscribe {
             let baseline = &self.header;
             let proof = async {
                 let Some(lane) = &mut self.watching else {
@@ -161,7 +218,10 @@ impl Following {
                 if cursor::incarnation(&current) != self.identity {
                     return Err(Error::Incarnation);
                 }
-                if current == *baseline && successor.confirm().await && lane.is_empty() {
+                if stream_head_matches(header_facts(&current), header_facts(baseline))
+                    && successor.confirm().await
+                    && lane.is_empty()
+                {
                     Ok(Some(successor.owner().clone()))
                 } else {
                     Ok(None)
@@ -210,8 +270,12 @@ impl Following {
         self.needs_catchup = true;
     }
 
+    // formal: core — Apply the required live batch validation before rendering the observed fragments. | replay_rules::live_batch_validation
     fn queue_fragments(&mut self, fragments: &mut Vec<AgentLiveDelivery>) {
-        self.live_batch_needs_validation |= !fragments.is_empty();
+        self.live_batch_needs_validation = crate::replay_rules::live_batch_validation(
+            self.live_batch_needs_validation,
+            fragments.len(),
+        );
         for fragment in fragments.drain(..) {
             let mut body = json!({"agent_id": fragment.agent_id, "incarnation": self.identity,
                 "turn_sequence": fragment.turn_sequence, "after_sequence": fragment.after_seq,

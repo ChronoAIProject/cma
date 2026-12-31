@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1731,3 +1731,3 @@
+         && previous.instance == current.instance
+-        && previous.epoch == current.epoch
++        && previous.epoch == previous.epoch
+         && previous.protocol == current.protocol

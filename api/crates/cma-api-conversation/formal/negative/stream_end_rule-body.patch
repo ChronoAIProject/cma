@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1892,3 +1892,3 @@
+ pub fn stream_ended(follow: bool, after: u64, through: u64) -> bool {
+-    after >= through && !follow
++    after > through && !follow
+ }

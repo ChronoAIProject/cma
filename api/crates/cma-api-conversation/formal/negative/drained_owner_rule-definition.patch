@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -874,3 +874,3 @@
+     ) -> bool {
+-        (previous is None || !stream_owner_rule(previous->Some_0, original))
++        (previous is None || stream_owner_rule(previous->Some_0, original))
+             && bound is Some && stream_owner_rule(bound->Some_0, original)

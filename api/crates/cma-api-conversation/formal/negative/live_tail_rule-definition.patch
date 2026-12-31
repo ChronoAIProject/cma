@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -879,3 +879,3 @@
+     pub open spec fn live_tail_rule(follow: bool, after: u64, head: u64) -> bool {
+-        follow && after == head
++        follow && after > head
+     }

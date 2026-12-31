@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -914,3 +914,3 @@
+     pub open spec fn live_batch_rule(required: bool, count: usize) -> bool {
+-        !(!required && count == 0)
++        !(!required && count <= 1)
+     }

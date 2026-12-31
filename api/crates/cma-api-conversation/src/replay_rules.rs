@@ -1609,3 +1609,304 @@ pub fn items_page(ids: &[&str], query: ItemsQuery<'_>) -> Result<ItemsPage, Miss
         has_more: available > query.limit,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveKind {
+    Message,
+    Thought,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveHeader<'a> {
+    pub agent: &'a str,
+    pub generation: Option<u64>,
+    pub turn: Option<u64>,
+    pub head: u64,
+    pub committed: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveSource<'a> {
+    pub agent: &'a str,
+    pub generation: u64,
+    pub turn: u64,
+    pub after: u64,
+    pub kind: LiveKind,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LiveDisposition {
+    Ignore,
+    Hold,
+    Queue,
+    Gap,
+}
+
+// Rule — Ignore another Agent, hold future input, and release only a current authorized fragment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_disposition_rule(header, source, wake, result)))]
+pub fn live_disposition(
+    header: LiveHeader<'_>,
+    source: LiveSource<'_>,
+    wake: bool,
+) -> LiveDisposition {
+    if source.agent != header.agent {
+        return LiveDisposition::Ignore;
+    }
+    if source.after > header.head {
+        return LiveDisposition::Hold;
+    }
+    if header.turn != Some(source.turn) {
+        return LiveDisposition::Ignore;
+    }
+    if header.generation != Some(source.generation) {
+        return if wake {
+            LiveDisposition::Gap
+        } else {
+            LiveDisposition::Ignore
+        };
+    }
+    if current_live(header, source) {
+        LiveDisposition::Queue
+    } else {
+        LiveDisposition::Ignore
+    }
+}
+
+// Rule — Match the stored and observed identities, then apply the committed-message fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == current_live_rule(header, source)))]
+pub fn current_live(header: LiveHeader<'_>, source: LiveSource<'_>) -> bool {
+    header.agent == source.agent
+        && header.generation == Some(source.generation)
+        && header.turn == Some(source.turn)
+        && (matches!(source.kind, LiveKind::Thought) || source.after >= header.committed)
+}
+
+// Rule — An obsolete owner produces a gap, a changed generation counts as loss,
+/// and an obsolete turn or position is dropped.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deferred_live_rule(header, source, owner_current)))]
+pub fn deferred_live(
+    header: LiveHeader<'_>,
+    source: LiveSource<'_>,
+    owner_current: bool,
+) -> DeferredFragment {
+    deferred_fragment(DeferredFragmentFacts {
+        current_owner: owner_current,
+        same_agent: source.agent == header.agent,
+        same_turn: Some(source.turn) == header.turn,
+        same_generation: Some(source.generation) == header.generation,
+        thought: matches!(source.kind, LiveKind::Thought),
+        after: source.after,
+        head: header.head,
+        committed: header.committed,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct StreamOwner<'a> {
+    pub agent: &'a str,
+    pub instance: &'a str,
+    pub epoch: u64,
+    pub protocol: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct StreamHead<'a> {
+    pub agent: &'a str,
+    pub created: &'a str,
+    pub generation: Option<u64>,
+    pub turn: Option<u64>,
+    pub head: u64,
+}
+
+// Rule — An attachment needs the original Agent and the exact owner instance, epoch and protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stream_owner_rule(previous, current)))]
+pub fn stream_owner_matches(previous: StreamOwner<'_>, current: StreamOwner<'_>) -> bool {
+    previous.agent == current.agent
+        && previous.instance == current.instance
+        && previous.epoch == current.epoch
+        && previous.protocol == current.protocol
+}
+
+// Rule — Compare the original authorized stream head including creation identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stream_head_rule(previous, current)))]
+pub fn stream_head_matches(previous: StreamHead<'_>, current: StreamHead<'_>) -> bool {
+    previous.agent == current.agent
+        && previous.created == current.created
+        && previous.generation == current.generation
+        && previous.turn == current.turn
+        && previous.head == current.head
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReattachFacts<'a> {
+    pub after: u64,
+    pub current: StreamHead<'a>,
+    pub drained: Option<(StreamOwner<'a>, StreamHead<'a>)>,
+    pub interrupted: StreamOwner<'a>,
+    pub held: bool,
+    pub deferred: usize,
+    pub discarded: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReattachStep {
+    Expired,
+    Ineligible,
+    Subscribe,
+}
+
+// Rule — The original deadline wins. Only a drained, idle stream with its same owner may subscribe.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reattach_rule(facts, time, result)))]
+pub fn reattach_step(facts: ReattachFacts<'_>, time: std::cmp::Ordering) -> ReattachStep {
+    if !matches!(time, std::cmp::Ordering::Less) {
+        return ReattachStep::Expired;
+    }
+    let Some((owner, baseline)) = facts.drained else {
+        return ReattachStep::Ineligible;
+    };
+    if facts.after == facts.current.head
+        && facts.current.generation.is_some()
+        && facts.current.turn.is_none()
+        && stream_owner_matches(owner, facts.interrupted)
+        && stream_head_matches(baseline, facts.current)
+        && !facts.held
+        && facts.deferred == 0
+        && facts.discarded == 0
+    {
+        ReattachStep::Subscribe
+    } else {
+        ReattachStep::Ineligible
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LiveInterruption {
+    CatchUp,
+    Reattach,
+}
+
+// Rule — Flush a batch that already saw live input before reporting its interruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == live_interruption_rule(had_input)))]
+pub fn live_interruption(had_input: bool) -> LiveInterruption {
+    if had_input {
+        LiveInterruption::CatchUp
+    } else {
+        LiveInterruption::Reattach
+    }
+}
+
+// Rule — Keep the original baseline for a previously drained owner, and require the current attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == drained_owner_rule(original, previous, bound)))]
+pub fn capture_drained_owner(
+    original: StreamOwner<'_>,
+    previous: Option<StreamOwner<'_>>,
+    bound: Option<StreamOwner<'_>>,
+) -> bool {
+    if let Some(previous) = previous {
+        if stream_owner_matches(previous, original) {
+            return false;
+        }
+    }
+    match bound {
+        None => false,
+        Some(bound) => stream_owner_matches(bound, original),
+    }
+}
+
+// Rule — The durable head must be delivered before handling a live tail or reporting a gap.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == live_tail_rule(follow, after, head)))]
+pub fn live_tail_ready(follow: bool, after: u64, head: u64) -> bool {
+    follow && after == head
+}
+
+// Rule — A queued gap or ready live fragment forces an immediate refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == wait_for_live_rule(gap, losses, deferred, held, head)))]
+pub fn wait_for_live(
+    gap: bool,
+    losses: u64,
+    deferred: usize,
+    held: Option<u64>,
+    head: u64,
+) -> bool {
+    !gap && losses == 0
+        && deferred == 0
+        && match held {
+            None => true,
+            Some(after) => after > head,
+        }
+}
+
+// Rule — Re-read whenever the authorized header has changed or durable records are outstanding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == refresh_tail_rule(previous, observed, after)))]
+pub fn refresh_tail_required(
+    previous: StreamHead<'_>,
+    observed: StreamHead<'_>,
+    after: u64,
+) -> bool {
+    !stream_head_matches(previous, observed) || after < observed.head
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StreamOpening {
+    pub live: bool,
+    pub heads: bool,
+    pub wake: bool,
+    pub bounded: bool,
+    pub gap: bool,
+}
+
+// Rule — A bounded read never subscribes. A following read observes live input and requests a head wake when enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stream_opening_rule(follow, event_wake, observing, result)))]
+pub fn stream_opening(follow: bool, event_wake: bool, observing: bool) -> StreamOpening {
+    let wake = event_wake || observing;
+    StreamOpening {
+        live: follow,
+        heads: follow && wake,
+        wake,
+        bounded: !follow,
+        gap: follow,
+    }
+}
+
+// Rule — A bounded read ends at the original authorized head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stream_bound_rule(bounded, head)))]
+pub fn stream_read_bound(bounded: bool, head: u64) -> Option<u64> {
+    if bounded {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+// Rule — Keep a read open until it has reached the bounded end, unless this is a follow stream.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stream_end_rule(follow, after, through)))]
+pub fn stream_ended(follow: bool, after: u64, through: u64) -> bool {
+    after >= through && !follow
+}
+
+// Rule — An oversized projected event is refused before it can advance the cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == stream_payload_rule(bytes, maximum)))]
+pub fn stream_payload_fits(bytes: usize, maximum: usize) -> bool {
+    bytes <= maximum
+}
+
+// Rule — Preserve the queued validation obligation or start one for a new nonempty live batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == live_batch_rule(required, count)))]
+pub fn live_batch_validation(required: bool, count: usize) -> bool {
+    required || count > 0
+}
+
+// Rule — Only a successful standing or header read may release the original frame.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == release_authorized_rule(read)))]
+pub fn release_authorized<E>(read: Option<Result<(), E>>) -> bool {
+    matches!(read, Some(Ok(())))
+}
