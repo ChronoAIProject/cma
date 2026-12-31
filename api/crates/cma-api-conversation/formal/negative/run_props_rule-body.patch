@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5263,3 +5263,3 @@
+ pub fn run_props(props: Option<&[&str]>) -> bool {
+-    let Some(keys) = props else { return false; };
++    let Some(keys) = props else { return true; };
+     keys.is_empty() || (keys.len() == 1 && keys[0] == "answerContext")

@@ -1,3 +1,7 @@
+use crate::replay_rules::{
+    agui_ending, agui_frame_position, agui_text_role, agui_title, agui_tool_start, text_step,
+    AguiEnding, AguiTextRole, TextStep,
+};
 use axum::response::sse::Event;
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind};
 use serde::Serialize;
@@ -22,6 +26,7 @@ pub(super) struct AguiEvent {
 }
 
 impl AguiEvent {
+    // formal: no decision — Serialize each event with its assigned durable identifier when present.
     pub(super) fn sse(&self) -> Event {
         let frame = Event::default()
             .json_data(self)
@@ -33,14 +38,17 @@ impl AguiEvent {
     }
 }
 
+// formal: no decision — Forward a complete original event to the shared projector.
 pub(super) fn project(entry: &AgentLogEntry, turn: u64) -> Vec<AguiEvent> {
     project_with_chunks(entry, turn, false)
 }
 
+// formal: no decision — Forward an original event to the bounded projector.
 pub(super) fn project_bounded(entry: &AgentLogEntry, turn: u64) -> Vec<AguiEvent> {
     project_with_chunks(entry, turn, true)
 }
 
+// formal: core — Preserve message roles, UTF-8 chunks and the single durable identifier on the last frame. | replay_rules::agui_frame_position
 fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<AguiEvent> {
     let make = |kind, body| AguiEvent {
         kind,
@@ -62,11 +70,12 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
     let mut frames = match &entry.kind {
         AgentLogKind::TurnStarted { .. } => vec![make("RUN_STARTED", json!({}))],
         AgentLogKind::OwnerMessage { content } | AgentLogKind::AgentMessage { content } => {
-            let role = if matches!(entry.kind, AgentLogKind::OwnerMessage { .. }) {
-                "user"
-            } else {
-                "assistant"
-            };
+            let role = agui_text_role(match entry.kind {
+                AgentLogKind::OwnerMessage { .. } => AguiTextRole::User,
+                AgentLogKind::AgentMessage { .. } => AguiTextRole::Assistant,
+                _ => AguiTextRole::Other,
+            })
+            .expect("message role");
             let id = format!("msg_{}", entry.seq);
             let mut frames = vec![make(
                 "TEXT_MESSAGE_START",
@@ -77,14 +86,14 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
                 // Even six-byte JSON escaping stays below the client frame
                 // ceiling. Split only on UTF-8 boundaries and acknowledge the
                 // original durable event once, on its final END frame.
-                let mut end = if bounded {
-                    remaining.len().min(8 * 1024)
+                let end = if bounded {
+                    let TextStep::Delta { end, .. } = text_step(1, remaining.as_bytes(), 0) else {
+                        unreachable!("valid text at the initial offset");
+                    };
+                    end
                 } else {
                     remaining.len()
                 };
-                while !remaining.is_char_boundary(end) {
-                    end -= 1;
-                }
                 frames.push(make(
                     "TEXT_MESSAGE_CONTENT",
                     json!({"messageId": id, "delta": &remaining[..end]}),
@@ -123,7 +132,7 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
         } => {
             let mut body =
                 json!({"toolCallId": call_id, "toolCallName": title, "cma:toolKind": kind});
-            if matches!(status.as_str(), "completed" | "failed") {
+            if agui_tool_start(status) {
                 body["cma:status"] = json!(status);
             }
             vec![make("TOOL_CALL_START", body)]
@@ -226,14 +235,7 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
             "/firstMessage",
             json!({"state": state, "recoveryGeneration": recovery_generation}),
         )],
-        AgentLogKind::TitleSet { title, source } => vec![delta(
-            if source == "owner_override" {
-                "/ownerTitle"
-            } else {
-                "/title"
-            },
-            json!(title),
-        )],
+        AgentLogKind::TitleSet { title, source } => vec![delta(agui_title(source), json!(title))],
         AgentLogKind::Stopped { reason } => vec![make(
             "RUN_ERROR",
             json!({"code": reason, "message": "The Agent stopped."}),
@@ -244,24 +246,26 @@ fn project_with_chunks(entry: &AgentLogEntry, turn: u64, bounded: bool) -> Vec<A
         )],
         _ => Vec::new(),
     };
-    if let Some(last) = frames.last_mut() {
-        last.seq = Some(entry.seq);
+    if let Some((last, sequence)) = agui_frame_position(frames.len(), entry.seq) {
+        frames[last].seq = Some(sequence);
     }
     frames
 }
 
+// formal: core — Recognize final turns, approval pauses, stops and deletions. | replay_rules::agui_ending
 pub(super) fn ending(kind: &AgentLogKind) -> bool {
-    matches!(
-        kind,
-        AgentLogKind::TurnCompleted { .. }
-            | AgentLogKind::TurnFailed { .. }
-            | AgentLogKind::TurnInterrupted { .. }
-            | AgentLogKind::ApprovalRequested { .. }
-            | AgentLogKind::Stopped { .. }
-            | AgentLogKind::Deleted
-    )
+    agui_ending(match kind {
+        AgentLogKind::TurnCompleted { .. } => AguiEnding::Completed,
+        AgentLogKind::TurnFailed { .. } => AguiEnding::Failed,
+        AgentLogKind::TurnInterrupted { .. } => AguiEnding::Interrupted,
+        AgentLogKind::ApprovalRequested { .. } => AguiEnding::Approval,
+        AgentLogKind::Stopped { .. } => AguiEnding::Stopped,
+        AgentLogKind::Deleted => AguiEnding::Deleted,
+        _ => AguiEnding::Other,
+    })
 }
 
+// formal: no decision — Escape the original approval identifier for the JSON pointer.
 fn approval_path(id: &str) -> String {
     format!(
         "/pendingApprovals/{}",
@@ -269,6 +273,7 @@ fn approval_path(id: &str) -> String {
     )
 }
 
+// formal: no decision — Omit only the false live flag during serialization.
 fn is_false(value: &bool) -> bool {
     !value
 }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5364,3 +5364,3 @@
+ pub fn run_receipt(command: RunCommand) -> bool {
+-    matches!(command, RunCommand::Message)
++    matches!(command, RunCommand::Approval)
+ }

@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5447,3 +5447,3 @@
+ pub fn agui_features(live: bool) -> (bool, bool) {
+-    (live, live)
+-}
++    (live, !live)
++}

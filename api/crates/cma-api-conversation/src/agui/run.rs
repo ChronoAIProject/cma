@@ -1,3 +1,7 @@
+use crate::replay_rules::{
+    run_approval, run_cursor, run_input, run_props, run_receipt, run_receipt_key, run_user,
+    run_watch, RunApproval, RunCommand, RunInput, RunWatch,
+};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -60,12 +64,22 @@ struct ResumePayload {
     decision: Option<String>,
 }
 
+// formal: no decision — Project the original submitted command variant.
+fn command_kind(command: &AgentCommand) -> RunCommand {
+    match command {
+        AgentCommand::Message { .. } => RunCommand::Message,
+        AgentCommand::AnswerApproval { .. } => RunCommand::Approval,
+        _ => RunCommand::Other,
+    }
+}
+
 #[utoipa::path(post, path = "/api/v1/agui/run", tag = "ag-ui", request_body = RunRequest,
     params(("Idempotency-Key" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 403, description = "Resume only. approval_requires_external_caller. Ask the owner to sign in or an authorized agent outside this Sandbox to answer.", body = crate::rest::ProblemDocument),
     (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Check the original approval origin before watching and derive the correct replay cursor. | replay_rules::run_watch
 pub(super) async fn run(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -82,11 +96,12 @@ pub(super) async fn run(
         Err(response) => return *response,
     };
     let id = submission.agent_id.clone();
-    let is_message = matches!(submission.command, AgentCommand::Message { .. });
+    let command = command_kind(&submission.command);
+    let watch = run_watch(command);
     if let Err(error) = state.reads.read(&caller, &id).await {
         return read_failure(error, "thread_not_found");
     }
-    if matches!(submission.command, AgentCommand::AnswerApproval { .. }) {
+    if watch == RunWatch::AuthorizedApproval {
         if let Err(error) = state
             .reads
             .check_approval_origin(
@@ -101,7 +116,7 @@ pub(super) async fn run(
             return commands::admission_failure(error);
         }
     }
-    let watching = match if is_message {
+    let watching = match if watch == RunWatch::Message {
         state.watch(&id).await
     } else {
         state.watch_control(&id).await
@@ -113,11 +128,7 @@ pub(super) async fn run(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    let after = if is_message {
-        bound.turn.saturating_sub(1)
-    } else {
-        bound.operation_sequence
-    };
+    let after = run_cursor(command, bound.turn, bound.operation_sequence);
     let response =
         super::replay::open_run(state, bound.resource, id, after, bound.turn, watching).await;
     commands::receipt_headers(response, &bound.receipt)
@@ -138,6 +149,7 @@ pub(super) struct InputReceipt {
         (status = 401, body = crate::rest::ProblemDocument), (status = 403, body = crate::rest::ProblemDocument),
         (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
         (status = 422, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Require the original idempotency header and a message command before looking up the receipt. | replay_rules::run_receipt
 pub(super) async fn receipt(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -149,7 +161,7 @@ pub(super) async fn receipt(
         Ok(body) => body,
         Err(error) => return BodyProblem::from(error).into_response(),
     };
-    if !headers.contains_key("idempotency-key") {
+    if !run_receipt_key(headers.get("idempotency-key")) {
         return failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_idempotency_key",
@@ -160,7 +172,7 @@ pub(super) async fn receipt(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    if !matches!(submission.command, AgentCommand::Message { .. }) {
+    if !run_receipt(command_kind(&submission.command)) {
         return failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_run_request",
@@ -181,69 +193,70 @@ pub(super) async fn receipt(
     }
 }
 
+// formal: core — Validate the original forwarded keys, run identity, final message and approval before binding the answer. | replay_rules::run_input
 fn run_submission(
     body: RunRequest,
     headers: &HeaderMap,
 ) -> Result<CommandSubmission, Box<Response>> {
-    let forwarded = match body.forwarded_props {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(mut props)) if props.keys().all(|key| key == "answerContext") => {
-            props.remove("answerContext")
-        }
-        _ => {
-            return Err(Box::new(failure(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "invalid_run_request",
-                "This run must use an existing Agent and its frozen profile.",
-            )))
-        }
+    let keys = match &body.forwarded_props {
+        Some(Value::Object(props)) => props.keys().map(String::as_str).collect::<Vec<_>>(),
+        _ => Vec::new(),
     };
-    if body
-        .run_id
-        .as_ref()
-        .is_some_and(|id| id.trim().is_empty() || id.len() > 128)
-        || body.resume.len() > 1
-    {
-        return Err(Box::new(failure(
+    let props = match &body.forwarded_props {
+        None | Some(Value::Null) => Some(&[][..]),
+        Some(Value::Object(_)) => Some(keys.as_slice()),
+        _ => None,
+    };
+    let invalid = || {
+        Box::new(failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_run_request",
             "This run must use an existing Agent and its frozen profile.",
-        )));
+        ))
+    };
+    if !run_props(props) {
+        return Err(invalid());
     }
-    let prompt = body
+    let forwarded = match body.forwarded_props {
+        Some(Value::Object(mut props)) => props.remove("answerContext"),
+        _ => None,
+    };
+    let roles: Vec<_> = body
         .messages
         .iter()
-        .rev()
-        .find(|message| message.role == "user")
-        .and_then(|message| message.content.clone());
-    if body.resume.is_empty() && prompt.as_ref().is_none_or(|text| text.trim().is_empty()) {
-        return Err(Box::new(failure(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_run_request",
-            "A run requires a user message or one approval answer.",
-        )));
-    }
+        .map(|message| message.role.as_str())
+        .collect();
+    let prompt = run_user(&roles).and_then(|i| body.messages[i].content.as_deref());
+    let input = run_input(body.run_id.as_deref(), body.resume.len(), prompt);
     let id = AgentId(body.thread_id);
-    let mut command = if let Some(resume) = body.resume.into_iter().next() {
-        let decision = if resume.status.as_deref() != Some("resolved") {
-            AgentApprovalDecision::Deny
-        } else {
-            match resume
-                .payload
-                .and_then(|payload| payload.decision)
-                .as_deref()
-            {
-                Some("allow") => AgentApprovalDecision::Allow,
-                Some("abort") => AgentApprovalDecision::Abort,
-                _ => AgentApprovalDecision::Deny,
-            }
-        };
-        AgentCommand::AnswerApproval {
-            approval_id: resume.interrupt_id,
-            decision,
+    let mut command = match input {
+        RunInput::Invalid => return Err(invalid()),
+        RunInput::Missing => {
+            return Err(Box::new(failure(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_run_request",
+                "A run requires a user message or one approval answer.",
+            )))
         }
-    } else {
-        AgentCommand::message(prompt.unwrap())
+        RunInput::Message(prompt) => AgentCommand::message(prompt.to_owned()),
+        RunInput::Approval => {
+            let resume = body.resume.into_iter().next().ok_or_else(invalid)?;
+            let decision = run_approval(
+                resume.status.as_deref(),
+                resume
+                    .payload
+                    .as_ref()
+                    .and_then(|payload| payload.decision.as_deref()),
+            );
+            AgentCommand::AnswerApproval {
+                approval_id: resume.interrupt_id,
+                decision: match decision {
+                    RunApproval::Allow => AgentApprovalDecision::Allow,
+                    RunApproval::Abort => AgentApprovalDecision::Abort,
+                    RunApproval::Deny => AgentApprovalDecision::Deny,
+                },
+            }
+        }
     };
     if let Some(context) = forwarded {
         if serde_json::from_value::<AnswerContext>(context)

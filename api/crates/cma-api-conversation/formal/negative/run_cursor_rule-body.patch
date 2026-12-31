@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5358,3 +5358,3 @@
+ pub fn run_cursor(command: RunCommand, turn: u64, operation: u64) -> u64 {
+-    if matches!(command, RunCommand::Message) { turn.saturating_sub(1) } else { operation }
++    if matches!(command, RunCommand::Message) { turn.saturating_sub(2) } else { operation }
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2641,3 +2641,3 @@
+             RunInput::Missing => valid && answers == 0 && response_nonblank_rule(prompt, None),
+-            RunInput::Message(text) => valid && answers == 0 && response_nonblank_rule(prompt, Some(text)),
++            RunInput::Message(text) => (valid && answers == 0 || answers > 1) && response_nonblank_rule(prompt, Some(text)),
+             RunInput::Approval => valid && answers == 1,

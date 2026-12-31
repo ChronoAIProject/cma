@@ -392,6 +392,7 @@ pub(super) enum OpenError {
 }
 
 impl From<AgentReadError> for OpenError {
+    // formal: no decision — Preserve the original read failure.
     fn from(error: AgentReadError) -> Self {
         Self::Read(error)
     }
@@ -498,22 +499,31 @@ pub(super) fn response(open: Following) -> Response {
     response
 }
 
+// formal: core — Stop delivery when the observed authority or membership is lost. | replay_rules::run_authority_lost
 fn authority_lost(error: &AgentReadError) -> bool {
+    use crate::replay_rules::{run_authority_lost, RunReadFailure};
     use layer2_core::resource_access::{
         MembershipError, ResourceAccessError, ResourceAccessStoreError,
     };
-    matches!(
-        error,
-        AgentReadError::Forbidden
-            | AgentReadError::NotFound
-            | AgentReadError::Access(ResourceAccessError::Access(_))
-            | AgentReadError::Access(ResourceAccessError::Store(
-                ResourceAccessStoreError::NotFound | ResourceAccessStoreError::Conflict
-            ))
-            | AgentReadError::Access(ResourceAccessError::Membership(
-                MembershipError::NotMember | MembershipError::InvalidEvidence
-            ))
-    )
+    let fault = match error {
+        AgentReadError::Forbidden => RunReadFailure::Forbidden,
+        AgentReadError::NotFound => RunReadFailure::Missing,
+        AgentReadError::Access(ResourceAccessError::Access(_)) => RunReadFailure::Access,
+        AgentReadError::Access(ResourceAccessError::Store(ResourceAccessStoreError::NotFound)) => {
+            RunReadFailure::StoreMissing
+        }
+        AgentReadError::Access(ResourceAccessError::Store(ResourceAccessStoreError::Conflict)) => {
+            RunReadFailure::StoreConflict
+        }
+        AgentReadError::Access(ResourceAccessError::Membership(MembershipError::NotMember)) => {
+            RunReadFailure::MembershipMissing
+        }
+        AgentReadError::Access(ResourceAccessError::Membership(
+            MembershipError::InvalidEvidence,
+        )) => RunReadFailure::InvalidEvidence,
+        _ => RunReadFailure::Other,
+    };
+    run_authority_lost(fault)
 }
 
 // formal: no decision — Clear pending output and return the fixed transport failure.

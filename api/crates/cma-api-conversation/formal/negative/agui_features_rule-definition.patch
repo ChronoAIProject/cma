@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2711,3 +2711,3 @@
+     pub open spec fn agui_features_rule(live: bool, result: (bool, bool)) -> bool {
+-        result.0 == live && result.1 == live
++        result.0 == live
+     }

@@ -3,13 +3,16 @@ use serde_json::{json, Value};
 
 #[utoipa::path(get, path = "/api/v1/agui/capabilities", tag = "ag-ui",
     responses((status = 200, body = Value)))]
+// formal: core — Advertise live features only from the installed recorder state. | replay_rules::agui_features
 pub(super) async fn declare(State(state): State<crate::AgentConversationState>) -> Json<Value> {
     let mut value = document();
-    value["features"]["custom"]["cma:liveFrames"] = state.has_live_updates().into();
-    value["events"]["REASONING_MESSAGE_CONTENT"] = state.has_live_updates().into();
+    let (live, reasoning) = crate::replay_rules::agui_features(state.has_live_updates());
+    value["features"]["custom"]["cma:liveFrames"] = live.into();
+    value["events"]["REASONING_MESSAGE_CONTENT"] = reasoning.into();
     Json(value)
 }
 
+// formal: no decision — Return the original fixed feature and transport document.
 pub(super) fn document() -> Value {
     json!({
         "protocol": "ag-ui", "transports": ["sse"],

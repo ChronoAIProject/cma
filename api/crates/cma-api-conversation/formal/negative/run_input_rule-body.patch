@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5299,3 +5299,3 @@
+     }
+-    if answers > 1 { return RunInput::Invalid; }
++    if answers > 2 { return RunInput::Invalid; }
+     if answers == 1 { return RunInput::Approval; }

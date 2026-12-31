@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2672,3 +2672,3 @@
+     pub open spec fn run_receipt_rule(command: RunCommand, result: bool) -> bool {
+-        result == !(command is Approval || command is Other)
++        result || (command is Approval || command is Other)
+     }

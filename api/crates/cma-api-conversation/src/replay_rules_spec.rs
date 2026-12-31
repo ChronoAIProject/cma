@@ -2619,4 +2619,96 @@ verus! {
                 TargetedReply::Unsupported => value is Capability,
             }
     }
+
+    pub open spec fn run_props_rule(props: Option<&[&str]>, result: bool) -> bool {
+        match props {
+            None => !result,
+            Some(keys) => result == (keys@.len() == 0 || (keys@.len() == 1 && keys@[0]@ == "answerContext"@)),
+        }
+    }
+
+    pub open spec fn run_user_rule(roles: Seq<&str>, result: Option<usize>) -> bool {
+        let first_excluded = if result is Some { result->Some_0 as int + 1 } else { 0int };
+        (result is Some ==> result->Some_0 < roles.len() && roles[result->Some_0 as int]@ == "user"@)
+            && forall|j: int| first_excluded <= j < roles.len() ==> #[trigger] roles[j]@ != "user"@
+    }
+
+    pub open spec fn run_input_rule<'a>(id: Option<&str>, answers: usize, prompt: Option<&'a str>, result: RunInput<'a>) -> bool {
+        let valid_id = id is None || (id->Some_0.spec_bytes().len() <= 128 && nonblank_response_text(id->Some_0));
+        let valid = valid_id && answers <= 1;
+        match result {
+            RunInput::Invalid => !valid,
+            RunInput::Missing => valid && answers == 0 && response_nonblank_rule(prompt, None),
+            RunInput::Message(text) => valid && answers == 0 && response_nonblank_rule(prompt, Some(text)),
+            RunInput::Approval => valid && answers == 1,
+        }
+    }
+
+    pub open spec fn run_approval_rule(status: Option<&str>, decision: Option<&str>, result: RunApproval) -> bool {
+        let resolved = status is Some && status->Some_0@ == "resolved"@ && decision is Some;
+        let allow = resolved && decision->Some_0@ == "allow"@;
+        let abort = resolved && decision->Some_0@ == "abort"@;
+        match result {
+            RunApproval::Allow => allow,
+            RunApproval::Abort => abort,
+            RunApproval::Deny => !allow && !abort,
+        }
+    }
+
+    pub open spec fn run_watch_rule(command: RunCommand, result: RunWatch) -> bool {
+        match result {
+            RunWatch::Message => command is Message,
+            RunWatch::AuthorizedApproval => command is Approval,
+            RunWatch::Control => command is Other,
+        }
+    }
+
+    pub open spec fn run_cursor_rule(command: RunCommand, turn: u64, operation: u64, result: u64) -> bool {
+        (command is Message && turn == 0 ==> result == 0)
+            && (command is Message && turn > 0 ==> result as int + 1 == turn)
+            && (!(command is Message) ==> result == operation)
+    }
+
+    pub open spec fn run_receipt_rule(command: RunCommand, result: bool) -> bool {
+        result == !(command is Approval || command is Other)
+    }
+
+    pub open spec fn run_receipt_key_rule<T>(header: Option<&T>, result: bool) -> bool {
+        result == !(header is None)
+    }
+
+    pub open spec fn run_authority_lost_rule(fault: RunReadFailure, result: bool) -> bool {
+        result == (fault is Forbidden || fault is Missing || fault is Access
+            || fault is StoreMissing || fault is StoreConflict || fault is MembershipMissing || fault is InvalidEvidence)
+    }
+
+    pub open spec fn agui_tool_start_rule(status: &str, result: bool) -> bool {
+        result == (status@ == "failed"@ || status@ == "completed"@)
+    }
+
+    pub open spec fn agui_title_rule(source: &str, result: &'static str) -> bool {
+        (source@ == "owner_override"@ ==> result@ == "/ownerTitle"@)
+            && (source@ != "owner_override"@ ==> result@ == "/title"@)
+    }
+
+    pub open spec fn agui_ending_rule(kind: AguiEnding, result: bool) -> bool {
+        result == (kind is Completed || kind is Failed || kind is Interrupted || kind is Approval
+            || kind is Stopped || kind is Deleted)
+    }
+
+    pub open spec fn agui_live_kind_rule(kind: AguiLiveKind, result: &'static str) -> bool {
+        (kind is Message ==> result@ == "TEXT_MESSAGE_CONTENT"@)
+            && (kind is Thought ==> result@ == "REASONING_MESSAGE_CONTENT"@)
+    }
+
+    pub open spec fn agui_frame_position_rule(count: usize, sequence: u64, result: Option<(usize,u64)>) -> bool {
+        match result {
+            None => count == 0,
+            Some((index, id)) => index as int + 1 == count && id == sequence,
+        }
+    }
+
+    pub open spec fn agui_features_rule(live: bool, result: (bool, bool)) -> bool {
+        result.0 == live && result.1 == live
+    }
 }

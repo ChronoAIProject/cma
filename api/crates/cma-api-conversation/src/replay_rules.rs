@@ -5257,3 +5257,193 @@ pub fn targeted_reply<T>(value: TargetedFailure<T>) -> TargetedReply<T> {
         TargetedFailure::Admission(error) => TargetedReply::Admission(error),
     }
 }
+
+// Rule — A run may forward only the original answer context.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_props_rule(props, result)))]
+pub fn run_props(props: Option<&[&str]>) -> bool {
+    let Some(keys) = props else { return false; };
+    keys.is_empty() || (keys.len() == 1 && keys[0] == "answerContext")
+}
+
+// Rule — Read only the last user message, even when that message has no content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_user_rule(roles@, result)))]
+pub fn run_user(roles: &[&str]) -> Option<usize> {
+    let mut i = roles.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= roles.len(),
+            forall|j: int| i <= j < roles.len() ==> #[trigger] roles@[j]@ != "user"@,
+        decreases i
+    ))]
+    while i > 0 {
+        i -= 1;
+        if roles[i] == "user" { return Some(i); }
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum RunInput<'a> {
+    Invalid,
+    Missing,
+    Message(&'a str),
+    Approval,
+}
+
+// Rule — A valid run has one approval answer or a nonblank final user prompt, with a bounded optional run ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_input_rule(id, answers, prompt, result)))]
+pub fn run_input<'a>(id: Option<&str>, answers: usize, prompt: Option<&'a str>) -> RunInput<'a> {
+    if let Some(id) = id {
+        if id.as_bytes().len() > 128 || response_nonblank(Some(id)).is_none() { return RunInput::Invalid; }
+    }
+    if answers > 1 { return RunInput::Invalid; }
+    if answers == 1 { return RunInput::Approval; }
+    match response_nonblank(prompt) {
+        Some(text) => RunInput::Message(text),
+        None => RunInput::Missing,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum RunApproval {
+    Allow,
+    Abort,
+    Deny,
+}
+
+// Rule — Only a resolved answer with an explicit allow or abort can override the default denial.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_approval_rule(status, decision, result)))]
+pub fn run_approval(status: Option<&str>, decision: Option<&str>) -> RunApproval {
+    if let Some(status) = status {
+        if status == "resolved" {
+            if let Some(decision) = decision {
+                if decision == "allow" { return RunApproval::Allow; }
+                if decision == "abort" { return RunApproval::Abort; }
+            }
+        }
+    }
+    RunApproval::Deny
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RunCommand {
+    Message,
+    Approval,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum RunWatch {
+    Message,
+    AuthorizedApproval,
+    Control,
+}
+
+// Rule — Only approval answers must pass the additional origin check before opening a control watch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_watch_rule(command, result)))]
+pub fn run_watch(command: RunCommand) -> RunWatch {
+    match command {
+        RunCommand::Message => RunWatch::Message,
+        RunCommand::Approval => RunWatch::AuthorizedApproval,
+        RunCommand::Other => RunWatch::Control,
+    }
+}
+
+// Rule — A message starts before its original turn. Controls resume after the actual operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_cursor_rule(command, turn, operation, result)))]
+pub fn run_cursor(command: RunCommand, turn: u64, operation: u64) -> u64 {
+    if matches!(command, RunCommand::Message) { turn.saturating_sub(1) } else { operation }
+}
+
+// Rule — Receipt recovery accepts only the original message command.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_receipt_rule(command, result)))]
+pub fn run_receipt(command: RunCommand) -> bool {
+    matches!(command, RunCommand::Message)
+}
+
+// Rule — The receipt path requires a supplied idempotency key before decoding any submission fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_receipt_key_rule(header, result)))]
+pub fn run_receipt_key<T>(header: Option<&T>) -> bool {
+    header.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RunReadFailure {
+    Forbidden,
+    Missing,
+    Access,
+    StoreMissing,
+    StoreConflict,
+    MembershipMissing,
+    InvalidEvidence,
+    Other,
+}
+
+// Rule — A withdrawn or missing authority must stop durable and live delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures run_authority_lost_rule(fault, result)))]
+pub fn run_authority_lost(fault: RunReadFailure) -> bool {
+    !matches!(fault, RunReadFailure::Other)
+}
+
+// Rule — Only completed and failed tool starts carry a terminal status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_tool_start_rule(status, result)))]
+pub fn agui_tool_start(status: &str) -> bool {
+    status == "completed" || status == "failed"
+}
+
+// Rule — An owner override changes the owner title, while all other title sources update the ordinary title.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_title_rule(source, result)))]
+pub fn agui_title(source: &str) -> &'static str {
+    if source == "owner_override" { "/ownerTitle" } else { "/title" }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AguiEnding {
+    Completed,
+    Failed,
+    Interrupted,
+    Approval,
+    Stopped,
+    Deleted,
+    Other,
+}
+
+// Rule — A run ends on a terminal turn, approval pause, Agent stop or deletion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_ending_rule(kind, result)))]
+pub fn agui_ending(kind: AguiEnding) -> bool {
+    !matches!(kind, AguiEnding::Other)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AguiLiveKind {
+    Message,
+    Thought,
+}
+
+// Rule — Keep live message and reasoning content distinct.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_live_kind_rule(kind, result)))]
+pub fn agui_live_kind(kind: AguiLiveKind) -> &'static str {
+    match kind {
+        AguiLiveKind::Message => "TEXT_MESSAGE_CONTENT",
+        AguiLiveKind::Thought => "REASONING_MESSAGE_CONTENT",
+    }
+}
+
+// Rule — The last frame of an event is the only frame carrying its original durable sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_frame_position_rule(count, sequence, result)))]
+pub fn agui_frame_position(count: usize, sequence: u64) -> Option<(usize,u64)> {
+    Some((count.checked_sub(1)?, sequence))
+}
+
+// Rule — Advertise live frames and reasoning content together from the same recorder state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_features_rule(live, result)))]
+pub fn agui_features(live: bool) -> (bool, bool) {
+    (live, live)
+}

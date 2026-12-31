@@ -1,4 +1,10 @@
 use cma_api_conversation::{
+    run_props, run_user, RunInput, run_input, RunApproval, run_approval, RunCommand, RunWatch,
+    run_watch, run_cursor, run_receipt, run_receipt_key, RunReadFailure, run_authority_lost,
+    agui_tool_start, agui_title, AguiEnding, agui_ending, AguiLiveKind, agui_live_kind,
+    agui_frame_position, agui_features,
+};
+use cma_api_conversation::{
     ControlFailure, ControlProblem, control_problem, cancel_conceal, capabilities_access,
     ControlStatus, control_status, TargetedFailure, TargetedReply, targeted_reply,
 };
@@ -4110,5 +4116,157 @@ verus! {
         assert((result is Unsupported) == (value is Capability));
         assert((result is NotAdmitted) == (value is Stale));
         if let TargetedFailure::Admission(error) = value { assert(result == TargetedReply::Admission(error)); }
+    }
+
+    pub fn check_run_props(props: Option<&[&str]>) {
+        let prohibited = run_props(None);
+        assert(!prohibited); // checks run_props_rule with check_run_props in agui_run_rejects_non_profile_fields_before_admission
+        let allowed = run_props(Some(&["answerContext"]));
+        assert(allowed);
+        let result = run_props(props);
+        if let Some(keys) = props {
+            assert(result ==> keys@.len() <= 1);
+            assert(result && keys@.len() == 1 ==> keys@[0]@ == "answerContext"@);
+        }
+    }
+
+    pub fn check_run_user(roles: &[&str]) {
+        let messages = ["user", "user"];
+        let last = run_user(&messages);
+        assert(messages@[1]@ == "user"@);
+        assert(last is Some);
+        assert(last->Some_0 < 2);
+        assert(last == Some(1)); // checks run_user_rule with check_run_user in agui_run_rejects_non_profile_fields_before_admission
+        let result = run_user(roles);
+        if let Some(index) = result {
+            assert(index < roles.len() && roles@[index as int]@ == "user"@);
+            assert forall|j: int| index < j < roles@.len() implies #[trigger] roles@[j]@ != "user"@ by {}
+        }
+    }
+
+    pub fn check_run_input(id: Option<&str>, answers: usize, prompt: Option<&str>) {
+        let duplicate = run_input(None, 2, Some("user"));
+        assert(duplicate == RunInput::Invalid); // checks run_input_rule with check_run_input in agui_run_rejects_non_profile_fields_before_admission
+        let approval = run_input(None, 1, None);
+        assert(approval == RunInput::Approval);
+        let empty = run_input(None, 0, None);
+        assert(empty == RunInput::Missing);
+        let oversized = run_input(Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), 1, None);
+        proof! {
+            reveal_strlit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            is_ascii_spec_bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+            assert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@.len() == 129);
+        }
+        assert(oversized == RunInput::Invalid);
+        let result = run_input(id, answers, prompt);
+        assert(answers > 1 ==> result is Invalid);
+        assert(id is Some && id->Some_0.spec_bytes().len() > 128 ==> result is Invalid);
+        if let RunInput::Message(text) = result { assert(answers == 0 && prompt == Some(text)); }
+    }
+
+    pub fn check_run_approval(status: Option<&str>, decision: Option<&str>) {
+        proof! { reveal_strlit("resolved"); reveal_strlit("allow"); reveal_strlit("abort"); }
+        let unresolved = run_approval(None, Some("allow"));
+        assert(unresolved == RunApproval::Deny); // checks run_approval_rule with check_run_approval in agui_run_rejects_non_profile_fields_before_admission
+        let explicit = run_approval(Some("resolved"), Some("abort"));
+        assert(explicit == RunApproval::Abort);
+        let result = run_approval(status, decision);
+        assert((result is Allow) == (status is Some && status->Some_0@ == "resolved"@
+            && decision is Some && decision->Some_0@ == "allow"@));
+    }
+
+    pub fn check_run_watch(command: RunCommand) {
+        let approval = run_watch(RunCommand::Approval);
+        assert(approval == RunWatch::AuthorizedApproval); // checks run_watch_rule with check_run_watch in agui_run_rejects_non_profile_fields_before_admission
+        let message = run_watch(RunCommand::Message);
+        assert(message == RunWatch::Message);
+        let result = run_watch(command);
+        assert((result is AuthorizedApproval) == (command is Approval));
+        assert((result is Message) == (command is Message));
+    }
+
+    pub fn check_run_cursor(command: RunCommand, turn: u64, operation: u64) {
+        let message = run_cursor(RunCommand::Message, 4, 9);
+        assert(message == 3); // checks run_cursor_rule with check_run_cursor in agui_replay_checks_the_selected_run_boundary
+        let approval = run_cursor(RunCommand::Approval, 4, 9);
+        assert(approval == 9);
+        let result = run_cursor(command, turn, operation);
+        assert(command is Message && turn > 0 ==> result == turn - 1);
+        assert(!(command is Message) ==> result == operation);
+    }
+
+    pub fn check_run_receipt(command: RunCommand) {
+        let approval = run_receipt(RunCommand::Approval);
+        assert(!approval); // checks run_receipt_rule with check_run_receipt in agui_run_rejects_non_profile_fields_before_admission
+        let message = run_receipt(RunCommand::Message);
+        assert(message);
+        let result = run_receipt(command);
+        assert(result == (command is Message));
+    }
+
+    pub fn check_run_receipt_key(header: Option<&u64>) {
+        let missing = run_receipt_key::<u64>(None);
+        assert(!missing); // checks run_receipt_key_rule with check_run_receipt_key in agui_run_rejects_non_profile_fields_before_admission
+        let result = run_receipt_key(header);
+        assert(result == header.is_some());
+    }
+
+    pub fn check_run_authority_lost(fault: RunReadFailure) {
+        let conflict = run_authority_lost(RunReadFailure::StoreConflict);
+        assert(conflict); // checks run_authority_lost_rule with check_run_authority_lost in agui_replay_refresh_checks_the_original_head
+        let unavailable = run_authority_lost(RunReadFailure::Other);
+        assert(!unavailable);
+        let result = run_authority_lost(fault);
+        assert(result == !(fault is Other));
+    }
+
+    pub fn check_agui_tool_start(status: &str) {
+        let done = agui_tool_start("completed");
+        assert(done); // checks agui_tool_start_rule with check_agui_tool_start in agui_replay_never_enters_another_turn
+        let running = agui_tool_start("running");
+        proof! { reveal_strlit("running"); reveal_strlit("failed"); reveal_strlit("completed"); }
+        assert(!running);
+        let result = agui_tool_start(status);
+        assert(result == (status@ == "completed"@ || status@ == "failed"@));
+    }
+
+    pub fn check_agui_title(source: &str) {
+        let owner = agui_title("owner_override");
+        assert(owner@ == "/ownerTitle"@); // checks agui_title_rule with check_agui_title in agui_replay_never_enters_another_turn
+        let result = agui_title(source);
+        assert(source@ != "owner_override"@ ==> result@ == "/title"@);
+    }
+
+    pub fn check_agui_ending(kind: AguiEnding) {
+        let approval = agui_ending(AguiEnding::Approval);
+        assert(approval); // checks agui_ending_rule with check_agui_ending in agui_replay_checks_the_selected_run_boundary
+        let ongoing = agui_ending(AguiEnding::Other);
+        assert(!ongoing);
+        let result = agui_ending(kind);
+        assert(result == !(kind is Other));
+    }
+
+    pub fn check_agui_live_kind(kind: AguiLiveKind) {
+        let thought = agui_live_kind(AguiLiveKind::Thought);
+        assert(thought@ == "REASONING_MESSAGE_CONTENT"@); // checks agui_live_kind_rule with check_agui_live_kind in agui_replay_refresh_checks_the_original_head
+        let result = agui_live_kind(kind);
+        assert(kind is Message ==> result@ == "TEXT_MESSAGE_CONTENT"@);
+    }
+
+    pub fn check_agui_frame_position(count: usize, sequence: u64) {
+        let last = agui_frame_position(4, 3);
+        assert(last == Some((3,3))); // checks agui_frame_position_rule with check_agui_frame_position in agui_replay_keeps_unicode_text_before_the_next_turn
+        let empty = agui_frame_position(0, 3);
+        assert(empty.is_none());
+        let result = agui_frame_position(count, sequence);
+        assert(result.is_some() == (count > 0));
+        if let Some((slot, id)) = result { assert(slot == count - 1 && id == sequence); }
+    }
+
+    pub fn check_agui_features(live: bool) {
+        let disabled = agui_features(false);
+        assert(disabled == (false, false)); // checks agui_features_rule with check_agui_features in agui_run_rejects_non_profile_fields_before_admission
+        let result = agui_features(live);
+        assert(result.0 == result.1 && result.0 == live);
     }
 }

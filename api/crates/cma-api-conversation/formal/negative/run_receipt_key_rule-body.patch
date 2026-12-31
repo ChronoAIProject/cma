@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5370,3 +5370,3 @@
+ pub fn run_receipt_key<T>(header: Option<&T>) -> bool {
+-    header.is_some()
++    header.is_none()
+ }

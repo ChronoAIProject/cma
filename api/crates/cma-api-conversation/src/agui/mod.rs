@@ -25,6 +25,7 @@ pub(crate) mod tests;
 pub use launch_companion::{launch_companion_router, LaunchCompanionState};
 
 /// OpenAPI operations and schemas supplied to the public interface assembly.
+// formal: no decision — Register the original operations and schema.
 pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi;
     #[derive(OpenApi)]
@@ -42,6 +43,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
 #[cfg(test)]
 mod launch_companion_tests;
 
+// formal: no decision — Register the original AG-UI routes.
 pub fn router(state: crate::AgentConversationState) -> Router {
     Router::new()
         .route("/api/v1/agui/capabilities", get(capabilities::declare))

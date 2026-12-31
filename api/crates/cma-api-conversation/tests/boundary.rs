@@ -2416,3 +2416,52 @@ async fn capabilities_require_authenticated_access() {
     assert_eq!(body["controls"]["idempotency_required"], true);
     assert_eq!(body["controls"]["commands"], json!(["cancel", "steer", "resolve_approval"]));
 }
+
+#[tokio::test]
+async fn agui_run_rejects_non_profile_fields_before_admission() {
+    let router = agent::router(false).await;
+    let caps = router
+        .clone()
+        .oneshot(agent::request("/api/v1/agui/capabilities", None))
+        .await
+        .unwrap();
+    assert_eq!(caps.status(), 200);
+    let caps: Value =
+        serde_json::from_slice(&to_bytes(caps.into_body(), 16384).await.unwrap()).unwrap();
+    assert_eq!(caps["features"]["custom"]["cma:liveFrames"], false);
+    assert_eq!(caps["events"]["REASONING_MESSAGE_CONTENT"], false);
+    let run = "/api/v1/agui/run";
+    let receipt = "/api/v1/agui/run/receipt";
+    for payload in [
+        json!({"threadId":"agt_fixture","forwardedProps":{"agent":"other"}}),
+        json!({"threadId":"agt_fixture","runId":"ä".repeat(65),"messages":[{"role":"user","content":"hi"}]}),
+        json!({"threadId":"agt_fixture","runId":"\u{2003}","messages":[{"role":"user","content":"hi"}]}),
+        json!({"threadId":"agt_fixture","resume":[{"interruptId":"a"},{"interruptId":"b"}]}),
+        json!({"threadId":"agt_fixture","messages":[{"role":"user","content":"first"},{"role":"user"}]}),
+        json!({"threadId":"agt_fixture","messages":[{"role":"user","content":" \t "},{"role":"assistant","content":"ignored"}]}),
+    ] {
+        let response = responses_v2_request(&router, run, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["code"], "invalid_run_request");
+    }
+    let response = responses_v2_request(&router, receipt, json!({"threadId":"agt_fixture"})).await;
+    assert_eq!(response.status(), 422);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["code"], "invalid_idempotency_key");
+
+    let mut request = agent::request(receipt, None);
+    *request.method_mut() = axum::http::Method::POST;
+    request
+        .headers_mut()
+        .insert("idempotency-key", HeaderValue::from_static("original"));
+    request
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static("application/json"));
+    *request.body_mut() = Body::from(json!({
+        "threadId":"agt_fixture","resume":[{"interruptId":"a","status":"resolved","payload":{"decision":"allow"}}]
+    }).to_string());
+    expect_problem(&router, request, 422, "invalid_run_request").await;
+}

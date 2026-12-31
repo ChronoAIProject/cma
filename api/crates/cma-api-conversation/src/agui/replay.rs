@@ -237,6 +237,7 @@ struct ReplayRun {
 }
 
 impl ReplayRun {
+    // formal: no decision — Use the original submitted sequence for a fresh run.
     fn submitted(sequence: u64) -> Self {
         Self {
             sequence,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5419,3 +5419,3 @@
+ pub fn agui_ending(kind: AguiEnding) -> bool {
+-    !matches!(kind, AguiEnding::Other)
++    matches!(kind, AguiEnding::Other)
+ }

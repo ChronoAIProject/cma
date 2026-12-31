@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5401,3 +5401,3 @@
+ pub fn agui_title(source: &str) -> &'static str {
+-    if source == "owner_override" { "/ownerTitle" } else { "/title" }
++    if source != "owner_override" { "/ownerTitle" } else { "/title" }
+ }

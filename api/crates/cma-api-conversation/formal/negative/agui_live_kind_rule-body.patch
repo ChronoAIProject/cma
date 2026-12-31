@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5434,3 +5434,3 @@
+         AguiLiveKind::Message => "TEXT_MESSAGE_CONTENT",
+-        AguiLiveKind::Thought => "REASONING_MESSAGE_CONTENT",
++        AguiLiveKind::Thought => "TEXT_MESSAGE_CONTENT",
+     }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5395,3 +5395,3 @@
+ pub fn agui_tool_start(status: &str) -> bool {
+-    status == "completed" || status == "failed"
++    status == "running" || status == "failed"
+ }

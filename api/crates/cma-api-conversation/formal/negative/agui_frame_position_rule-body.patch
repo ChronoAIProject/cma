@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5441,3 +5441,3 @@
+ pub fn agui_frame_position(count: usize, sequence: u64) -> Option<(usize,u64)> {
+-    Some((count.checked_sub(1)?, sequence))
++    Some((count.checked_sub(2)?, sequence))
+ }

@@ -128,6 +128,7 @@ pub fn router(state: AgentV2State) -> Router {
 }
 
 /// OpenAPI operations and schemas supplied to the public interface assembly.
+// formal: no decision — Register the fixed Agent v2 operations and schema.
 pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi;
     #[derive(OpenApi)]

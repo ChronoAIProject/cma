@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2680,3 +2680,3 @@
+     pub open spec fn run_authority_lost_rule(fault: RunReadFailure, result: bool) -> bool {
+-        result == (fault is Forbidden || fault is Missing || fault is Access
++        !result || (fault is Forbidden || fault is Missing || fault is Access
+             || fault is StoreMissing || fault is StoreConflict || fault is MembershipMissing || fault is InvalidEvidence)

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2630,3 +2630,3 @@
+     pub open spec fn run_user_rule(roles: Seq<&str>, result: Option<usize>) -> bool {
+-        let first_excluded = if result is Some { result->Some_0 as int + 1 } else { 0int };
++        let first_excluded = roles.len();
+         (result is Some ==> result->Some_0 < roles.len() && roles[result->Some_0 as int]@ == "user"@)

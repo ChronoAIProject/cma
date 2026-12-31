@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5319,3 +5319,3 @@
+     if let Some(status) = status {
+-        if status == "resolved" {
++        if status == "unresolved" {
+             if let Some(decision) = decision {

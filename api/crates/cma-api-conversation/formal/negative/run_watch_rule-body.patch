@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5350,3 +5350,3 @@
+         RunCommand::Message => RunWatch::Message,
+-        RunCommand::Approval => RunWatch::AuthorizedApproval,
++        RunCommand::Approval => RunWatch::Control,
+         RunCommand::Other => RunWatch::Control,

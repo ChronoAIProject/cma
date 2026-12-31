@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5279,3 +5279,3 @@
+         i -= 1;
+-        if roles[i] == "user" { return Some(i); }
++        if roles[i] != "user" { return Some(i); }
+     }

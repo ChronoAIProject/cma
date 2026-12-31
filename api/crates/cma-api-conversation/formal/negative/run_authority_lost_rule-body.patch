@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5389,3 +5389,3 @@
+ pub fn run_authority_lost(fault: RunReadFailure) -> bool {
+-    !matches!(fault, RunReadFailure::Other)
++    matches!(fault, RunReadFailure::Other)
+ }

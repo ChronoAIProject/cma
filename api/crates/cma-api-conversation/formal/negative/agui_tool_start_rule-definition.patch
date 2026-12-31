@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2685,3 +2685,3 @@
+     pub open spec fn agui_tool_start_rule(status: &str, result: bool) -> bool {
+-        result == (status@ == "failed"@ || status@ == "completed"@)
++        !result || (status@ == "failed"@ || status@ == "completed"@)
+     }
