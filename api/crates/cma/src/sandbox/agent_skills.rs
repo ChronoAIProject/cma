@@ -10,6 +10,7 @@ use layer3_adapter::AgentSkill;
 use serde::Deserialize;
 
 use super::credential::SandboxCredentialController;
+use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
 use cma_sandbox_ops::agent_skills::{
     canonical_ornn_version, canonical_sha256, invalid, parse_platform_origin, requested_version,
     safe_skill_name, skill_detail_url, skill_download_url, unavailable, validate_material,
@@ -19,14 +20,13 @@ pub(crate) use cma_sandbox_ops::agent_skills::{
     validate_skill_selection, AgentSkillResolutionError, AgentSkillResolver,
 };
 
-const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+#[cfg(test)]
+use cma_sandbox_ops::agent_skills::http::MAX_RESPONSE_BYTES;
 const LOOKUP_CONCURRENCY: usize = 4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(30);
 
 mod authority;
-mod http;
-use http::{bounded_body, classify_status};
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]
@@ -235,10 +235,6 @@ struct OrnnMaterial {
     skill_hash: String,
     #[serde(default, rename = "isPrivate")]
     is_private: Option<bool>,
-}
-
-fn unavailable_at(index: usize, detail: &str) -> AgentSkillResolutionError {
-    AgentSkillResolutionError::Unavailable(format!("skill reference {index}: {detail}"))
 }
 
 #[cfg(test)]

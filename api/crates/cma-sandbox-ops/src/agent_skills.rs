@@ -5,6 +5,9 @@ use layer3_adapter::AgentSkill;
 
 use crate::skill_rules::{self, SkillRequest};
 
+pub mod http;
+pub mod http_rules;
+
 const ORNN_PROXY_PATH: &[&str] = &["api", "v1", "proxy", "s", "ornn-api"];
 const ORNN_SKILLS_PATH: &[&str] = &["api", "v1", "skills"];
 pub const MAX_REFERENCES: usize = 32;

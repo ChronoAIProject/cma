@@ -1,0 +1,7 @@
+--- a/src/agent_skills/http_rules.rs
++++ b/src/agent_skills/http_rules.rs
+@@ -19,3 +19,3 @@
+         OrnnStatus::Success
+-    } else if code == 403 || code == 404 {
++    } else if code == 403 {
+         OrnnStatus::Absent

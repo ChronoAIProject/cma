@@ -1,0 +1,11 @@
+--- a/src/agent_skills/http_rules_spec.rs
++++ b/src/agent_skills/http_rules_spec.rs
+@@ -6,6 +6,6 @@
+     let unavailable = 500 <= code < 600 || code == 401 || code == 408 || code == 429;
+-    (result is Success <==> successful)
++    code == 404 || ((result is Success <==> successful)
+         && (result is Absent <==> absent)
+         && (result is Unavailable <==> unavailable)
+-        && (result is Invalid <==> !(successful || absent || unavailable))
++        && (result is Invalid <==> !(successful || absent || unavailable)))
+ }
