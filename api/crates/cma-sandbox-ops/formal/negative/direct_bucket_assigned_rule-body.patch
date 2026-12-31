@@ -1,0 +1,7 @@
+--- a/src/reconciliation_direct_attempt_rules.rs
++++ b/src/reconciliation_direct_attempt_rules.rs
+@@ -38,2 +38,2 @@
+-        |candidate: &u16| *candidate == bucket,
+-    )
++        |candidate: &u16| *candidate == bucket,
++    ) || assigned.is_empty()

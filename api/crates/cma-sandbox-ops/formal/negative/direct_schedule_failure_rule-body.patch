@@ -1,0 +1,5 @@
+--- a/src/reconciliation_direct_attempt_rules.rs
++++ b/src/reconciliation_direct_attempt_rules.rs
+@@ -85,1 +85,1 @@
+-        DirectStoreFailure::Missing => DirectScheduleFailure::Finished,
++        DirectStoreFailure::Missing => DirectScheduleFailure::Refused,

@@ -1,0 +1,5 @@
+--- a/src/reconciliation_direct_attempt_rules_spec.rs
++++ b/src/reconciliation_direct_attempt_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    reason@ == if failure == Some(DirectStoreFailure::Conflict) {
++    failure == Some(DirectStoreFailure::Conflict) ==> reason@ == if failure == Some(DirectStoreFailure::Conflict) {

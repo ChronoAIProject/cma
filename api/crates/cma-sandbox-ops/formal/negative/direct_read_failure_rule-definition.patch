@@ -1,0 +1,7 @@
+--- a/src/reconciliation_direct_attempt_rules_spec.rs
++++ b/src/reconciliation_direct_attempt_rules_spec.rs
+@@ -23,2 +23,2 @@
+-    &&& result.1 <==> !(failure is Unavailable)
+-    &&& result.0@ == if result.1 { "store_error"@ } else { "store_unavailable"@ }
++    &&& result.1 ==> !(failure is Unavailable)
++    &&& result.0@ == if failure is Unavailable { "store_unavailable"@ } else { "store_error"@ }

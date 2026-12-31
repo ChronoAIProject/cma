@@ -2732,3 +2732,6 @@ mod outbox_shared_values;
 
 #[path = "boundary/sandbox_operation_renewal.rs"]
 mod sandbox_operation_renewal;
+
+#[path = "boundary/reconciliation_direct_attempt.rs"]
+mod reconciliation_direct_attempt;

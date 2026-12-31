@@ -9,18 +9,26 @@ use super::retained_agent_fixture;
 #[test]
 fn restart_store_error_preserves_every_raw_variant() {
     use cma_sandbox_ops::retained_restart_observation::restart_store_error;
-    use layer2_core::budget::BudgetError;
     use layer2_core::sandbox::store::SandboxStoreError;
-    use layer2_core::sandbox::{
-        AgentServiceError, SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus,
-    };
-    use SandboxStoreError::*;
+    use layer2_core::sandbox::AgentServiceError;
 
     assert_eq!(
-        restart_store_error(Conflict),
+        restart_store_error(SandboxStoreError::Conflict),
         AgentServiceError::ControlConflict
     );
-    for error in [
+    for error in sandbox_store_errors_except_conflict() {
+        let expected = AgentServiceError::Unavailable(error.to_string());
+        assert_eq!(restart_store_error(error), expected);
+    }
+}
+
+pub(super) fn sandbox_store_errors_except_conflict(
+) -> [layer2_core::sandbox::store::SandboxStoreError; 34] {
+    use layer2_core::budget::BudgetError;
+    use layer2_core::sandbox::store::SandboxStoreError::*;
+    use layer2_core::sandbox::{SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
+
+    [
         AccountDeletionInProgress,
         Budget(BudgetError::OwnerExhausted),
         AdmissionPaused,
@@ -65,10 +73,7 @@ fn restart_store_error_preserves_every_raw_variant() {
         Unavailable("connection interrupted".into()),
         AgentMessageUpdateUnpublished("update receipt missing".into()),
         Corrupt("bad receipt".into()),
-    ] {
-        let expected = AgentServiceError::Unavailable(error.to_string());
-        assert_eq!(restart_store_error(error), expected);
-    }
+    ]
 }
 
 #[tokio::test]

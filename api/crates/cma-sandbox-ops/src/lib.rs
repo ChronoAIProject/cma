@@ -138,6 +138,8 @@ pub mod provenance_backfill_rules;
 pub mod provenance_backfill_worker;
 pub mod reconciliation_binding_holds;
 pub mod reconciliation_diagnostics;
+pub mod reconciliation_direct_attempt;
+pub mod reconciliation_direct_attempt_rules;
 pub mod reconciliation_direct_update;
 pub mod reconciliation_interruption;
 pub mod reconciliation_loss_observation;

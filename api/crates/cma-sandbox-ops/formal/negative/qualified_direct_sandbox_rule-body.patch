@@ -1,0 +1,5 @@
+--- a/src/reconciliation_direct_attempt_rules.rs
++++ b/src/reconciliation_direct_attempt_rules.rs
+@@ -12,1 +12,1 @@
+-    valid && observed == expected
++    observed == expected

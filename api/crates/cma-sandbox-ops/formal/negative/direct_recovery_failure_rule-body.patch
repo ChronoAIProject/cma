@@ -1,0 +1,5 @@
+--- a/src/reconciliation_direct_attempt_rules.rs
++++ b/src/reconciliation_direct_attempt_rules.rs
+@@ -65,1 +65,1 @@
+-        "lost_revive_conflict"
++        "lost_revive_unavailable"

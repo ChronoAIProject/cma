@@ -5721,3 +5721,31 @@ items = [
     "sandbox_operation_renewal_rules",
     "sandbox_operation_renewal_rules::matching_watch_lease",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit direct manual Sandbox runtime updates under current placement and binding holds."
+items = [
+    "reconciliation_direct_attempt",
+    "reconciliation_direct_attempt::attempt_direct_runtime_update",
+    "reconciliation_direct_attempt::direct_store_failure",
+    "reconciliation_direct_attempt_rules",
+    "reconciliation_direct_attempt_rules::qualified_direct_sandbox",
+    "reconciliation_direct_attempt_rules::direct_update_paused",
+    "reconciliation_direct_attempt_rules::direct_binding_hold",
+    "reconciliation_direct_attempt_rules::direct_pause_in_flight",
+    "reconciliation_direct_attempt_rules::direct_bucket_assigned",
+    "reconciliation_direct_attempt_rules::direct_read_failure",
+    "reconciliation_direct_attempt_rules::direct_recovery_failure",
+    "reconciliation_direct_attempt_rules::direct_schedule_failure",
+    "reconciliation_direct_attempt_rules::DirectStoreFailure",
+    "reconciliation_direct_attempt_rules::DirectStoreFailure::Conflict",
+    "reconciliation_direct_attempt_rules::DirectStoreFailure::Missing",
+    "reconciliation_direct_attempt_rules::DirectStoreFailure::Unavailable",
+    "reconciliation_direct_attempt_rules::DirectStoreFailure::Other",
+    "reconciliation_direct_attempt_rules::DirectScheduleFailure",
+    "reconciliation_direct_attempt_rules::DirectScheduleFailure::RecheckOwnership",
+    "reconciliation_direct_attempt_rules::DirectScheduleFailure::Finished",
+    "reconciliation_direct_attempt_rules::DirectScheduleFailure::DeferUnavailable",
+    "reconciliation_direct_attempt_rules::DirectScheduleFailure::Refused",
+]

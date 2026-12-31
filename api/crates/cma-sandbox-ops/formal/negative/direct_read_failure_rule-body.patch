@@ -1,0 +1,5 @@
+--- a/src/reconciliation_direct_attempt_rules.rs
++++ b/src/reconciliation_direct_attempt_rules.rs
+@@ -55,1 +55,1 @@
+-        ("store_unavailable", false)
++        ("store_unavailable", true)

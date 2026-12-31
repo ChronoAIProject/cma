@@ -40,8 +40,7 @@ use cma_sandbox_ops::reconciliation_binding_holds as binding_holds;
 #[path = "reconciliation_binding_observation.rs"]
 mod binding_observation;
 use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
-#[path = "reconciliation_direct_update.rs"]
-mod direct_update;
+use cma_sandbox_ops::reconciliation_direct_update as direct_update;
 #[path = "reconciliation_loss_port.rs"]
 mod loss_observation;
 use cma_sandbox_ops::sandbox::reconciliation_orphan_runtime::{
@@ -279,6 +278,39 @@ impl SandboxReconciler {
             self.store.recover_lost_revive(&settled, scope).await?;
         }
         Ok(current())
+    }
+
+    // formal: blocked — Read the current routing snapshot and select its exact assigned bucket. | cma_sandbox_ops::reconciliation_direct_attempt_rules::direct_bucket_assigned
+    fn owns_direct_update_sandbox(&self, id: &SandboxId) -> Option<Option<Arc<ShardView>>> {
+        if self.routing.is_none() {
+            return Some(None);
+        }
+        let view = self.current_placement()?;
+        let bucket = layer2_core::sandbox_shard_id(id.as_str());
+        cma_sandbox_ops::reconciliation_direct_attempt_rules::direct_bucket_assigned(
+            view.my_assigned_buckets(),
+            bucket,
+        )
+        .then_some(Some(view))
+    }
+
+    // formal: core — Supply the existing stores, placement, lazy spend observation and exact clocks. | cma_sandbox_ops::reconciliation_direct_attempt::attempt_direct_runtime_update
+    async fn attempt_direct_runtime_update(
+        &self,
+        entry: &mut direct_update::TrackedUpdate,
+        now: SystemTime,
+        mono_now: tokio::time::Instant,
+    ) -> direct_update::DirectAttemptOutcome {
+        cma_sandbox_ops::reconciliation_direct_attempt::attempt_direct_runtime_update(
+            self.store.as_ref(),
+            self.binding_holds.as_ref(),
+            |id| self.owns_direct_update_sandbox(id),
+            |view| view.work_scope(),
+            self.platform_spend_stop(now),
+            entry,
+            (now, mono_now),
+        )
+        .await
     }
 
     fn current_placement(&self) -> Option<Arc<ShardView>> {

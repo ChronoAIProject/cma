@@ -1617,3 +1617,5 @@ mod outbox_pool_rollback_client;
 mod outbox_shared_values_client;
 
 include!("sandbox_operation_renewal.rs");
+
+include!("reconciliation_direct_attempt.rs");

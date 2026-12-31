@@ -1,0 +1,9 @@
+--- a/src/reconciliation_direct_attempt_rules_spec.rs
++++ b/src/reconciliation_direct_attempt_rules_spec.rs
+@@ -37,3 +37,3 @@
+-    &&& (result is Finished) <==> failure is Missing
+-    &&& (result is DeferUnavailable) <==> failure is Unavailable
+-    &&& (result is Refused) <==> failure is Other
++    &&& (result is Finished) ==> failure is Missing
++    &&& (result is DeferUnavailable) <==> failure is Unavailable
++    &&& (result is Refused) ==> (failure is Other || failure is Missing)
