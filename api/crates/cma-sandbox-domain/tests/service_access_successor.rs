@@ -207,3 +207,96 @@ fn live_credential_publication_preserves_candidate_boundaries() {
     assert_eq!(revision, u64::MAX);
     assert_eq!(time, "at");
 }
+
+#[test]
+fn revive_publication_retires_only_a_distinct_previous_key() {
+    use cma_sandbox_domain::credential::{
+        apply_revive_credential_replacement, SandboxCredentialAuthority, SandboxRevokeDebt,
+    };
+    let authority = SandboxCredentialAuthority {
+        generation: 9,
+        provider_key_id: "new".into(),
+        provider_state_version: 2,
+        issued_at: "issued".into(),
+        expires_at: "expires".into(),
+        grant_fingerprint: "scope".into(),
+    };
+    let mut original = retained_service_authority();
+    original.revoke_debt = vec![SandboxRevokeDebt {
+        provider_key_id: "prior-unrelated".into(),
+        queued_at: "earlier".into(),
+    }];
+    for (previous_key, expected) in [(None, true), (Some("old"), true), (Some("new"), false)] {
+        let mut candidate = original.clone();
+        candidate.current = previous_key.map(|key| SandboxCredentialAuthority {
+            generation: 8,
+            provider_key_id: key.into(),
+            ..authority.clone()
+        });
+        let mut expected_candidate = candidate.clone();
+        if expected {
+            expected_candidate.current = Some(authority.clone());
+            expected_candidate.key_generation = 9;
+            expected_candidate.delivered = true;
+            if let Some(key) = previous_key {
+                expected_candidate.revoke_debt.push(SandboxRevokeDebt {
+                    provider_key_id: key.into(),
+                    queued_at: "supplied-time".into(),
+                });
+            }
+        }
+        assert_eq!(
+            apply_revive_credential_replacement(
+                &mut candidate.current,
+                &mut candidate.key_generation,
+                &mut candidate.delivered,
+                &mut candidate.revoke_debt,
+                authority.clone(),
+                "supplied-time",
+            ),
+            expected,
+        );
+        assert_eq!(candidate, expected_candidate);
+    }
+}
+
+#[test]
+fn revive_schedule_keeps_authority_and_refuses_revision_overflow() {
+    use cma_sandbox_domain::provision::{
+        apply_revive_credential_schedule, SandboxWorkLease, SandboxWorkState,
+    };
+    let at = "2026-01-01T00:00:00Z";
+    let mut work = SandboxWorkState::settled("later".into());
+    work.next_fence = 37;
+    work.attempts = 3;
+    work.lease = Some(SandboxWorkLease {
+        holder: "worker".into(),
+        fence: 36,
+        expires_at: "expiry".into(),
+    });
+    let mut expected = work.clone();
+    expected.ready_at = at.into();
+    expected.attempts = 0;
+    expected.lease = None;
+    let mut reset = work.clone();
+    reset.reset_schedule(at.into());
+    assert_eq!(reset, expected);
+
+    let mut updated = "later".into();
+    let mut revision = u64::MAX - 1;
+    assert!(apply_revive_credential_schedule(
+        &mut work.ready_at, &mut work.attempts, &mut work.lease, &mut updated, &mut revision, at.into(),
+    ));
+    assert_eq!(work, expected);
+    assert_eq!(updated, at);
+    assert_eq!(revision, u64::MAX);
+
+    work.attempts = 2;
+    let before = work.clone();
+    assert!(!apply_revive_credential_schedule(
+        &mut work.ready_at, &mut work.attempts, &mut work.lease, &mut updated, &mut revision, "new".into(),
+    ));
+    assert_eq!(work, before);
+    assert_eq!(updated, at);
+    assert_eq!(revision, u64::MAX);
+}

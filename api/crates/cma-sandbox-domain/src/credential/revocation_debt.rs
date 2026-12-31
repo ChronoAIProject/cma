@@ -72,3 +72,31 @@ pub fn apply_live_credential_delivery(
     *revision = next_revision;
     true
 }
+
+/// Replace the credential on a private Revive candidate, retaining any distinct previous key.
+#[cfg_attr(verus_keep_ghost, verus_spec(applied => ensures revive_credential_publication_rule(
+    old(current), *old(generation), *old(delivered), old(debts)@,
+    final(current), *final(generation), *final(delivered), final(debts)@,
+    replacement, at@, applied,
+)))]
+pub fn apply_revive_credential_replacement(
+    current: &mut Option<SandboxCredentialAuthority>,
+    generation: &mut u64,
+    delivered: &mut bool,
+    debts: &mut Vec<SandboxRevokeDebt>,
+    replacement: SandboxCredentialAuthority,
+    at: &str,
+) -> bool {
+    if let Some(previous) = current.as_ref() {
+        if previous.provider_key_id.as_str() == replacement.provider_key_id.as_str() {
+            return false;
+        }
+    }
+    if let Some(previous) = current.take() {
+        append_revocation_debt(debts, previous.provider_key_id, at.to_owned());
+    }
+    *generation = replacement.generation;
+    *current = Some(replacement);
+    *delivered = true;
+    true
+}

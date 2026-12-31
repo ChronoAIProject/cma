@@ -1,0 +1,7 @@
+--- a/src/provision/work_schedule_spec.rs
++++ b/src/provision/work_schedule_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    ready_at == at && attempts == 0 && lease is None
++    ready_at == at && attempts <= 1 && lease is None
+ }

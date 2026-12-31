@@ -1,0 +1,7 @@
+--- a/src/provision/work_lease_record.rs
++++ b/src/provision/work_lease_record.rs
+@@ -29,3 +29,3 @@
+     *ready_at = at;
+-    *attempts = 0;
++    *attempts = 1;
+     *lease = None;

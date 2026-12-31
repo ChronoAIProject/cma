@@ -47,4 +47,38 @@ pub open spec fn live_credential_publication_rule(
     }
 }
 
+pub open spec fn revive_credential_publication_rule(
+    current_before: &Option<SandboxCredentialAuthority>,
+    generation_before: u64,
+    delivered_before: bool,
+    debts_before: Seq<SandboxRevokeDebt>,
+    current_after: &Option<SandboxCredentialAuthority>,
+    generation_after: u64,
+    delivered_after: bool,
+    debts_after: Seq<SandboxRevokeDebt>,
+    replacement: SandboxCredentialAuthority,
+    at: Seq<char>,
+    applied: bool,
+) -> bool {
+    let duplicate = current_before is Some
+        && current_before->Some_0.provider_key_id@ == replacement.provider_key_id@;
+    &&& applied == !duplicate
+    &&& if applied {
+        &&& *current_after == Some(replacement)
+        &&& generation_after == replacement.generation
+        &&& delivered_after
+        &&& match current_before {
+            Some(previous) => revocation_debt_append_rule(
+                debts_before, debts_after, previous.provider_key_id@, at,
+            ),
+            None => debts_after == debts_before,
+        }
+    } else {
+        &&& current_after == current_before
+        &&& generation_after == generation_before
+        &&& delivered_after == delivered_before
+        &&& debts_after == debts_before
+    }
+}
+
 }

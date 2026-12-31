@@ -3,7 +3,7 @@ use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::sandbox::service_access::{
     additive_service_name_valid, cold_service_access_settled, live_delivery_authority_matches,
-    live_service_delivery_runtime_matches, revive_service_access_authority_matches,
+    live_service_delivery_runtime_matches, revive_credential_generation_allowed, revive_service_access_authority_matches,
     route_live_service_delivery, route_scoped_live_service_delivery, scope_service_ids_valid, scope_service_name_valid,
     service_access_request_time_valid, service_access_rotation_required,
     stored_service_grant_header_valid, LiveServiceDelivery, StoredServiceGrantHeader,
@@ -198,6 +198,19 @@ fn live_delivery_requires_exact_effective_fingerprint() {
         route_scoped_live_service_delivery("effective", None, Some(&delivered), &delivered),
         LiveServiceDelivery::Refuse
     ));
+}
+
+#[test]
+fn revive_generation_requires_an_empty_pending_slot_and_a_checked_successor() {
+    assert!(revive_credential_generation_allowed(7, Some(7), false, 8, 9));
+    assert!(revive_credential_generation_allowed(7, None, false, 8, 9));
+    assert!(!revive_credential_generation_allowed(0, None, false, 8, 9));
+    assert!(!revive_credential_generation_allowed(7, Some(8), false, 8, 9));
+    assert!(!revive_credential_generation_allowed(7, Some(7), true, 8, 9));
+    assert!(!revive_credential_generation_allowed(7, Some(7), false, 8, 8));
+    assert!(!revive_credential_generation_allowed(7, Some(7), false, 8, 10));
+    assert!(revive_credential_generation_allowed(7, None, false, u64::MAX - 1, u64::MAX));
+    assert!(!revive_credential_generation_allowed(7, None, false, u64::MAX, 0));
 }
 
 #[test]

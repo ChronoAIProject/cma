@@ -1,6 +1,9 @@
 use cma_sandbox_domain::credential::{
-    append_revocation_debt, apply_live_credential_delivery, credential_generation_successor,
-    SandboxCredentialAuthority, SandboxRevokeDebt,
+    append_revocation_debt, apply_live_credential_delivery, apply_revive_credential_replacement,
+    credential_generation_successor, SandboxCredentialAuthority, SandboxRevokeDebt,
+};
+use cma_sandbox_domain::provision::{
+    apply_revive_credential_schedule, reset_sandbox_work_schedule, SandboxWorkLease,
 };
 use vstd::prelude::*;
 
@@ -64,6 +67,65 @@ pub fn check_live_credential_publication(
     );
     assert(!refused && *current == installed && *pending is None);
     assert(revision == u64::MAX && debts@ == recorded_debt && updated@ == expected_time);
+}
+
+pub fn check_revive_credential_publication(
+    current: &mut Option<SandboxCredentialAuthority>,
+    replacement: SandboxCredentialAuthority,
+)
+    requires
+        (*old(current)) is Some,
+        (*old(current))->Some_0.provider_key_id@ == replacement.provider_key_id@,
+        (*old(current))->Some_0.generation != replacement.generation,
+{
+    let ghost prior = *current;
+    let mut generation = 0;
+    let mut delivered = false;
+    let mut debts = Vec::new();
+    let applied = apply_revive_credential_replacement(
+        current, &mut generation, &mut delivered, &mut debts, replacement, "supplied-time",
+    );
+    assert(!applied && *current == prior && generation == 0 && !delivered && debts@.len() == 0); // checks revive_credential_publication_rule with revocation_debt_client::check_revive_credential_publication in service_access_successor::revive_publication_retires_only_a_distinct_previous_key
+}
+
+pub fn check_revive_credential_installation(replacement: SandboxCredentialAuthority) {
+    let ghost expected = replacement;
+    let mut current = None;
+    let mut generation = 0;
+    let mut delivered = false;
+    let mut debts = Vec::new();
+    let applied = apply_revive_credential_replacement(
+        &mut current, &mut generation, &mut delivered, &mut debts, replacement, "supplied-time",
+    );
+    assert(applied && current == Some(expected) && generation == expected.generation);
+    assert(delivered && debts@.len() == 0);
+}
+
+pub fn check_sandbox_work_schedule_reset(lease: SandboxWorkLease, at: String) {
+    let mut ready = String::new();
+    let mut attempts = 7;
+    let mut lease = Some(lease);
+    let ghost expected = at@;
+    reset_sandbox_work_schedule(&mut ready, &mut attempts, &mut lease, at);
+    assert(ready@ == expected && attempts == 0 && lease is None); // checks sandbox_work_schedule_reset_rule with revocation_debt_client::check_sandbox_work_schedule_reset in service_access_successor::revive_schedule_keeps_authority_and_refuses_revision_overflow
+}
+
+pub fn check_revive_credential_schedule(lease: SandboxWorkLease, at: String) {
+    let mut ready = String::new();
+    let mut attempts = 7;
+    let mut lease = Some(lease);
+    let mut updated = String::new();
+    let mut revision = u64::MAX - 1;
+    let ghost expected = at@;
+    let applied = apply_revive_credential_schedule(
+        &mut ready, &mut attempts, &mut lease, &mut updated, &mut revision, at,
+    );
+    assert(updated@ == expected); // checks revive_credential_schedule_rule with revocation_debt_client::check_revive_credential_schedule in service_access_successor::revive_schedule_keeps_authority_and_refuses_revision_overflow
+    assert(applied && ready@ == expected && attempts == 0 && lease is None && revision == u64::MAX);
+    let refused = apply_revive_credential_schedule(
+        &mut ready, &mut attempts, &mut lease, &mut updated, &mut revision, "different".to_owned(),
+    );
+    assert(!refused && ready@ == expected && updated@ == expected && revision == u64::MAX);
 }
 
 }

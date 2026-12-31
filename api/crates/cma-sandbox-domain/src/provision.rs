@@ -9,7 +9,9 @@ pub use crate::retirement_credential::{RetirementAuthorityVersion, RetirementCre
 pub const RETIREMENT_STOPPED: &str = "9999-12-31T23:59:59Z";
 
 mod work_lease_record;
-pub use work_lease_record::SandboxWorkLease;
+pub use work_lease_record::{
+    apply_revive_credential_schedule, reset_sandbox_work_schedule, SandboxWorkLease,
+};
 
 /// Durable scheduling and fencing state for lifecycle work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,10 +89,9 @@ impl SandboxWorkState {
             .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
     }
 
+    // formal: core — Set the supplied due time and clear attempts and the ordinary work lease. | provision::work_lease_record::reset_sandbox_work_schedule
     pub fn reset_schedule(&mut self, ready_at: String) {
-        self.ready_at = ready_at;
-        self.attempts = 0;
-        self.lease = None;
+        reset_sandbox_work_schedule(&mut self.ready_at, &mut self.attempts, &mut self.lease, ready_at);
     }
 
     pub fn settle(&mut self, ready_at: String) {

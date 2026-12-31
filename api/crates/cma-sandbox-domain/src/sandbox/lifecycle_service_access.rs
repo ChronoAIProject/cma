@@ -1,10 +1,12 @@
 use super::lifecycle_execution_support::invalid_execution;
 use super::service_access::{
-    live_service_delivery_runtime_matches, revive_service_access_authority_matches, route_scoped_live_service_delivery,
+    live_service_delivery_runtime_matches, revive_credential_generation_allowed,
+    revive_service_access_authority_matches, route_scoped_live_service_delivery,
     service_access_request_time_valid, service_access_rotation_required, LiveServiceDelivery,
 };
 use super::{RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError};
-use crate::credential::apply_live_credential_delivery;
+use crate::credential::{apply_live_credential_delivery, apply_revive_credential_replacement};
+use crate::provision::apply_revive_credential_schedule;
 use crate::sandbox::ProviderRequest;
 use cma_types::content_digest;
 use cma_types::seconds_from_rfc3339;
@@ -76,6 +78,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 
     /// Record replacement service authority for the bound runtime during Revive.
+    // formal: core — Require exact Revive custody, then apply the checked credential and scheduling writes to the candidate before validating it. | credential::revocation_debt::apply_revive_credential_replacement
     pub fn replace_lifecycle_service_access_credential(
         &mut self,
         authority: SandboxCredentialAuthority,
@@ -84,34 +87,46 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: String,
     ) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if !self.needs_service_access_credential()
-            || self.credential.pending.is_some()
-            || self.credential.next_generation() != Some(authority.generation)
-            || !revive_service_access_authority_matches(
-                self.runtime.as_ref(),
-                self.lifecycle.runtime_generation_high_water,
-                self.in_flight_operation().map(crate::lease::ActiveOpLease::observe),
-                holder,
-                fence,
-            )
-            || seconds_from_rfc3339(&at).is_none()
+        if !revive_credential_generation_allowed(
+            self.credential.service_access_generation_floor(),
+            self.credential
+                .current
+                .as_ref()
+                .map(|current| current.generation),
+            self.credential.pending.is_some(),
+            self.credential.key_generation,
+            authority.generation,
+        ) || !revive_service_access_authority_matches(
+            self.runtime.as_ref(),
+            self.lifecycle.runtime_generation_high_water,
+            self.in_flight_operation().map(crate::lease::ActiveOpLease::observe),
+            holder,
+            fence,
+        ) || seconds_from_rfc3339(&at).is_none()
         {
             return Err(invalid_execution());
         }
         let mut next = self.clone();
-        if let Some(previous) = next.credential.current.take() {
-            if previous.provider_key_id == authority.provider_key_id {
-                return Err(invalid_execution());
-            }
-            next.credential
-                .queue_revoke(previous.provider_key_id, at.clone());
+        if !apply_revive_credential_replacement(
+            &mut next.credential.current,
+            &mut next.credential.key_generation,
+            &mut next.credential.delivered,
+            &mut next.credential.revoke_debt,
+            authority,
+            &at,
+        ) {
+            return Err(invalid_execution());
         }
-        next.credential.key_generation = authority.generation;
-        next.credential.current = Some(authority);
-        next.credential.delivered = true;
-        next.work.reset_schedule(at.clone());
-        next.updated_at = at;
-        next.revision = next.revision.checked_add(1).ok_or_else(invalid_execution)?;
+        if !apply_revive_credential_schedule(
+            &mut next.work.ready_at,
+            &mut next.work.attempts,
+            &mut next.work.lease,
+            &mut next.updated_at,
+            &mut next.revision,
+            at,
+        ) {
+            return Err(invalid_execution());
+        }
         next.validate()?;
         *self = next;
         Ok(())

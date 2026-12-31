@@ -1,3 +1,4 @@
+use crate::credential::credential_generation_successor;
 use crate::credential_records::SandboxCredentialAuthority;
 use crate::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
@@ -27,6 +28,20 @@ pub fn cold_service_access_settled(
 ))]
 pub fn service_access_rotation_required(floor: u64, current: Option<u64>) -> bool {
     floor > 0 && !matches!(current, Some(generation) if generation > floor)
+}
+
+/// Require stale or absent authority, no pending delivery, and the exact successor generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_credential_generation_rule(floor, current, has_pending, reserved, incoming, result)))]
+pub fn revive_credential_generation_allowed(
+    floor: u64,
+    current: Option<u64>,
+    has_pending: bool,
+    reserved: u64,
+    incoming: u64,
+) -> bool {
+    service_access_rotation_required(floor, current)
+        && !has_pending
+        && credential_generation_successor(reserved) == Some(incoming)
 }
 
 /// Legacy additive services may contain Unicode text and interior whitespace.

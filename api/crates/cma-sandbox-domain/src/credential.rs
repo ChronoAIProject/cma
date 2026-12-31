@@ -13,7 +13,9 @@ use vstd::prelude::*;
 include!("credential_spec.rs");
 
 mod revocation_debt;
-pub use revocation_debt::{append_revocation_debt, apply_live_credential_delivery};
+pub use revocation_debt::{
+    append_revocation_debt, apply_live_credential_delivery, apply_revive_credential_replacement,
+};
 
 mod service_access_floor;
 pub use service_access_floor::{credential_generation_successor, service_access_floor};

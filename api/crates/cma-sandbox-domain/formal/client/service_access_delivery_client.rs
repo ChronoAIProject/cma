@@ -1,7 +1,7 @@
 use cma_sandbox_domain::credential::SandboxCredentialAuthority;
 use cma_sandbox_domain::sandbox::service_access::{
     live_delivery_authority_matches, live_service_delivery_runtime_matches,
-    revive_service_access_authority_matches, route_live_service_delivery,
+    revive_credential_generation_allowed, revive_service_access_authority_matches, route_live_service_delivery,
     route_scoped_live_service_delivery, LiveServiceDelivery,
 };
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
@@ -95,6 +95,15 @@ pub fn check_scoped_live_service_delivery(receipt: &SandboxCredentialAuthority)
     assert(mismatch is Refuse); // checks scoped_live_service_delivery_rule with service_access_delivery_client::check_scoped_live_service_delivery in service_access_rules::live_delivery_requires_exact_effective_fingerprint
     let matched = route_scoped_live_service_delivery("effective", Some(receipt), None, receipt);
     assert(matched is Replay);
+}
+
+pub fn check_revive_credential_generation() {
+    let pending = revive_credential_generation_allowed(7, Some(7), true, 8, 9);
+    assert(!pending); // checks revive_credential_generation_rule with service_access_delivery_client::check_revive_credential_generation in service_access_rules::revive_generation_requires_an_empty_pending_slot_and_a_checked_successor
+    let fresh = revive_credential_generation_allowed(7, Some(7), false, 8, 9);
+    let newer = revive_credential_generation_allowed(7, Some(8), false, 8, 9);
+    let overflow = revive_credential_generation_allowed(7, None, false, u64::MAX, 0);
+    assert(fresh && !newer && !overflow);
 }
 
 }

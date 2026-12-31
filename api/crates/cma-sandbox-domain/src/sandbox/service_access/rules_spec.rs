@@ -14,6 +14,17 @@ pub open spec fn service_access_rotation_rule(
     !result <==> floor == 0 || exists|generation: u64| current == Some(generation) && floor < generation
 }
 
+pub open spec fn revive_credential_generation_rule(
+    floor: u64, current: Option<u64>, has_pending: bool, reserved: u64, incoming: u64, result: bool,
+) -> bool {
+    result == (
+        floor > 0
+        && match current { Some(generation) => generation <= floor, None => true }
+        && !has_pending
+        && incoming as int == reserved as int + 1
+    )
+}
+
 pub open spec fn additive_service_name_rule(name: Seq<char>, result: bool) -> bool {
     result <==> {
         &&& name.len() > 0
