@@ -1103,6 +1103,7 @@ items = [
     "sandbox::ReconnectOnDrop::new",
     "sandbox::ReconnectOnDrop::retain_writer",
     "sandbox::ReconnectOnDrop::set_armed",
+    "sandbox::confirmed_settings",
     "sandbox::AgentService",
     "sandbox::AgentService::authorize_lifecycle_workspace",
     "sandbox::AgentService::create",

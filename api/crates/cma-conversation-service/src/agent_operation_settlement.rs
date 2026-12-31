@@ -17,7 +17,9 @@ use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use layer2_core::sandbox::{settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop};
+use layer2_core::sandbox::{
+    confirmed_settings, settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop,
+};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
@@ -272,7 +274,7 @@ impl AgentOperationService {
                         .mark_execution_observed(at.clone())
                         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
                     next.conversation.managed_guidance_revision = revision;
-                    next.conversation.settings = super::agent_managed_context::confirmed_settings(
+                    next.conversation.settings = confirmed_settings(
                         &current,
                         &next_record.intent,
                     )

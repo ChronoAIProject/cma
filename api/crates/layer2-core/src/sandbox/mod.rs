@@ -30,6 +30,8 @@ pub mod agent_filesystem;
 pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
+#[doc(hidden)]
+pub use agent_managed_context::confirmed_settings;
 mod agent_operation;
 mod agent_operation_error;
 pub mod agent_output_index;
