@@ -15,6 +15,9 @@ include!("receiver_client.rs");
 #[path = "pause_client.rs"]
 mod pause_client;
 
+#[path = "revive_client.rs"]
+mod revive_client;
+
 verus! {
 
 pub fn check_workspace_probe() {

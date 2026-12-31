@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -6,3 +6,3 @@
+     ((plan matches Some(step) && step is Pause) <==> (before is Pausing && after is Paused))
+-        && ((plan matches Some(step) && step is Revive) <==> (before is Reviving && after is Active))
++        && ((plan matches Some(step) && step is Revive) ==> (before is Reviving && after is Active))
+ }
