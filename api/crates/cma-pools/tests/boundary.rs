@@ -3,6 +3,9 @@ use cma_pools::{
     canary_key,
     legacy_drain::{legacy_pool_can_drain, legacy_selected_pool, reconcile_legacy},
     merge_cause,
+    prepared_completion::{
+        complete_step, PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
+    },
     released_runtime::ReleasedLane,
     runtime_pointer::valid_digest,
     selection::{effective_replicas, prefer_cached_pool},
@@ -16,6 +19,46 @@ use PreparedPassCause::*;
 mod released_runtime;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
+
+#[test]
+fn prepared_completion_preserves_publication_and_retry_timing() {
+    use PreparedCompletion::*;
+    use PreparedCompletionState::*;
+    use PreparedFailureKind::*;
+
+    assert!(matches!(
+        complete_step(Preparing, Ok((Ready, ("sandbox", Some("proof"))))),
+        Publish {
+            value: ("sandbox", Some("proof")),
+            after_seconds: 5
+        }
+    ));
+    assert!(matches!(
+        complete_step(Preparing, Ok((Bootstrapping, ("sandbox", None::<&str>)))),
+        Publish {
+            value: ("sandbox", None),
+            after_seconds: 0
+        }
+    ));
+    for state in [Preparing, Bootstrapping] {
+        for failure in [RuntimeStartupHold, Unavailable, NativeClaimNotReady] {
+            assert!(matches!(
+                complete_step::<()>(state, Err(failure)),
+                Retry { after_seconds: 5 }
+            ));
+        }
+    }
+    for state in [Ready, Claimed, Retiring, Retired] {
+        assert!(matches!(
+            complete_step::<()>(state, Err(NativeClaimNotReady)),
+            Retire { after_seconds: 30 }
+        ));
+    }
+    assert!(matches!(
+        complete_step::<()>(Preparing, Err(Other)),
+        Retire { after_seconds: 30 }
+    ));
+}
 
 #[test]
 fn abort_cleanup_wakes_only_after_acknowledgement() {

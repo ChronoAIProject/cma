@@ -1,5 +1,11 @@
 //! Choose the durable transition before the worker can schedule another effect.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("prepared_completion_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum PreparedCompletionState {
     Preparing,
@@ -10,6 +16,7 @@ pub enum PreparedCompletionState {
     Retired,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PreparedFailureKind {
     RuntimeStartupHold,
     Unavailable,
@@ -17,12 +24,14 @@ pub enum PreparedFailureKind {
     Other,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PreparedCompletion<T> {
     Publish { value: T, after_seconds: u64 },
     Retry { after_seconds: u64 },
     Retire { after_seconds: u64 },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_completion_rule(original, outcome, result)))]
 pub fn complete_step<T>(
     original: PreparedCompletionState,
     outcome: Result<(PreparedCompletionState, T), PreparedFailureKind>,
@@ -41,8 +50,11 @@ pub fn complete_step<T>(
             after_seconds: 0,
         },
         // Readiness does not authorize retirement during initial preparation.
-        Err(RuntimeStartupHold | Unavailable | NativeClaimNotReady)
-            if matches!(original, Preparing | Bootstrapping) =>
+        Err(failure)
+            if matches!(
+                failure,
+                RuntimeStartupHold | Unavailable | NativeClaimNotReady
+            ) && matches!(original, Preparing | Bootstrapping) =>
         {
             Retry { after_seconds: 5 }
         }

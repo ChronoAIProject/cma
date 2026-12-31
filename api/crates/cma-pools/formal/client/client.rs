@@ -7,6 +7,9 @@ use cma_pools::checked::{
 };
 use cma_pools::custody::{current_fence, decide, has_provider_margin, remaining_ms, Refusal};
 use cma_pools::legacy_drain::{legacy_pool_can_drain, legacy_selected_pool};
+use cma_pools::prepared_completion::{
+    complete_step, PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
+};
 use cma_pools::promotion_writes::{
     distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
     valid_request, ActivationRefusal, PromotionDrain, PromotionWrite,
@@ -33,6 +36,24 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_prepared_completion() {
+    use PreparedCompletion::*;
+    use PreparedCompletionState::*;
+    use PreparedFailureKind::*;
+
+    let ready = complete_step(Preparing, Ok((Ready, 41u8)));
+    let progressing = complete_step(Preparing, Ok((Bootstrapping, 42u8)));
+    let retry = complete_step::<u8>(Bootstrapping, Err(NativeClaimNotReady));
+    let retire = complete_step::<u8>(Ready, Err(Unavailable));
+    let permanent = complete_step::<u8>(Preparing, Err(Other));
+    let ghost publishes = ready == (Publish { value: 41u8, after_seconds: 5 })
+        && progressing == (Publish { value: 42u8, after_seconds: 0 });
+    let ghost waits = retry == (Retry { after_seconds: 5 });
+    let ghost retires = retire == (Retire { after_seconds: 30 })
+        && permanent == (Retire { after_seconds: 30 });
+    assert(publishes && waits && retires); // checks prepared_completion_rule with check_prepared_completion in prepared_completion_preserves_publication_and_retry_timing
+}
 
 pub fn check_abort_cleanup_action() {
     let acknowledged = abort_cleanup_action::<u8, u8>(Ok(5));
