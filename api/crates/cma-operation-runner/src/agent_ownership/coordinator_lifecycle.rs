@@ -140,3 +140,45 @@ pub fn retain_custody_error(
         Some(previous) => previous,
     }
 }
+
+/// Polling leaves busy acquisitions alone. Drain observes all remaining acquisitions.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AcquisitionFinishMode {
+    Poll,
+    Drain,
+}
+
+// Rule — Only a full drain reads the remaining stopped acquisitions after settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_finish_mode_result(skip_busy_agents, result)))]
+pub fn acquisition_finish_mode(skip_busy_agents: bool) -> AcquisitionFinishMode {
+    if skip_busy_agents {
+        AcquisitionFinishMode::Poll
+    } else {
+        AcquisitionFinishMode::Drain
+    }
+}
+
+/// Final result of joining the outstanding acquisition attempts.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AcquisitionFinish<E> {
+    Complete,
+    Failed(E),
+    Unresolved,
+}
+
+// Rule — Retain an observed error. Only a full drain with remaining acquisitions and no prior error is unresolved.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_finish_result(mode, remaining, error, result)))]
+pub fn acquisition_finish<E>(
+    mode: AcquisitionFinishMode,
+    remaining: bool,
+    error: Option<E>,
+) -> AcquisitionFinish<E> {
+    match error {
+        Some(error) => AcquisitionFinish::Failed(error),
+        None if matches!(mode, AcquisitionFinishMode::Drain) && remaining => {
+            AcquisitionFinish::Unresolved
+        }
+        None => AcquisitionFinish::Complete,
+    }
+}

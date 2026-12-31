@@ -4,11 +4,32 @@ use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
 };
 use cma_operation_runner::agent_ownership::HeartbeatError;
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
-    late_grant_read_needed, lifecycle_drain_admission, lifecycle_stop_admission,
-    retain_custody_error, Lifecycle,
+    acquisition_finish, acquisition_finish_mode, late_grant_read_needed, lifecycle_drain_admission,
+    lifecycle_stop_admission, retain_custody_error, AcquisitionFinish, AcquisitionFinishMode,
+    Lifecycle,
 };
 
 verus! {
+
+pub fn check_acquisition_finish_mode(skip_busy_agents: bool) {
+    let mode = acquisition_finish_mode(skip_busy_agents);
+    let polling = acquisition_finish_mode(true);
+    let draining = acquisition_finish_mode(false);
+    assert((mode is Drain <==> !skip_busy_agents) && polling is Poll && draining is Drain); // checks acquisition_finish_mode_result with check_acquisition_finish_mode in lifecycle_transition::custody_keeps_late_grants_and_error_priority
+}
+
+pub fn check_acquisition_finish<E>(mode: AcquisitionFinishMode, remaining: bool, error: Option<E>) {
+    let ghost original = error;
+    let finished = acquisition_finish(mode, remaining, error);
+    let retained = acquisition_finish(AcquisitionFinishMode::Drain, true, Some(9u8));
+    let unresolved = acquisition_finish::<u8>(AcquisitionFinishMode::Drain, true, None);
+    let polling = acquisition_finish::<u8>(AcquisitionFinishMode::Poll, true, None);
+    let empty = acquisition_finish::<u8>(AcquisitionFinishMode::Drain, false, None);
+    let ghost kept = &finished matches AcquisitionFinish::Failed(reason) ==> original == Some(*reason);
+    let ghost no_error = finished is Complete <==> original is None && (mode is Poll || !remaining);
+    let ghost waits = finished is Unresolved <==> original is None && mode is Drain && remaining;
+    assert(kept && no_error && waits && (retained matches AcquisitionFinish::Failed(9)) && unresolved is Unresolved && polling is Complete && empty is Complete); // checks acquisition_finish_result with check_acquisition_finish in lifecycle_transition::custody_keeps_late_grants_and_error_priority
+}
 
 pub fn check_lifecycle_stop() {
     let failed = lifecycle_stop_admission(Lifecycle::Failed);

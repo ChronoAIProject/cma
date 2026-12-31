@@ -23,4 +23,18 @@ pub open spec fn custody_error_result(
     &&& (!replace ==> result == current->Some_0)
 }
 
+pub open spec fn acquisition_finish_mode_result(
+    skip_busy_agents: bool, result: AcquisitionFinishMode,
+) -> bool {
+    result is Poll <==> skip_busy_agents
+}
+
+pub open spec fn acquisition_finish_result<E>(
+    mode: AcquisitionFinishMode, remaining: bool, error: Option<E>, result: AcquisitionFinish<E>,
+) -> bool {
+    &&& (result is Failed <==> error is Some)
+    &&& (result matches AcquisitionFinish::Failed(reason) ==> error == Some(reason))
+    &&& (result is Unresolved <==> error is None && mode is Drain && remaining)
+}
+
 }

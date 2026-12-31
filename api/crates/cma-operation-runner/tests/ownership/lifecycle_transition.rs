@@ -159,6 +159,10 @@ async fn drain_and_failure_preserve_watch_and_revocation_order() {
 
 #[test]
 fn custody_keeps_late_grants_and_error_priority() {
+    use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
+        acquisition_finish, acquisition_finish_mode, AcquisitionFinish, AcquisitionFinishMode,
+    };
+
     assert!(!late_grant_read_needed(false, &None::<u8>));
     assert!(late_grant_read_needed(true, &None::<u8>));
     assert!(!late_grant_read_needed(true, &Some(7u8)));
@@ -182,6 +186,27 @@ fn custody_keeps_late_grants_and_error_priority() {
         retain_custody_error(None, OwnershipError::IncompatibleProtocol),
         OwnershipError::IncompatibleProtocol,
     );
+
+    let poll = acquisition_finish_mode(true);
+    let drain = acquisition_finish_mode(false);
+    assert!(matches!(poll, AcquisitionFinishMode::Poll));
+    assert!(matches!(drain, AcquisitionFinishMode::Drain));
+    assert!(matches!(
+        acquisition_finish::<u8>(poll, true, None),
+        AcquisitionFinish::Complete,
+    ));
+    assert!(matches!(
+        acquisition_finish::<u8>(drain, false, None),
+        AcquisitionFinish::Complete,
+    ));
+    assert!(matches!(
+        acquisition_finish::<u8>(drain, true, None),
+        AcquisitionFinish::Unresolved,
+    ));
+    assert!(matches!(
+        acquisition_finish(drain, true, Some("exact first error")),
+        AcquisitionFinish::Failed("exact first error"),
+    ));
 }
 
 #[test]
