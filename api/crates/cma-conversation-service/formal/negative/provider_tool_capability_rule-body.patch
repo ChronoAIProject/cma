@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -56,3 +56,3 @@
+     let bytes = value.as_bytes();
+-    if bytes.len() != prefix.len() + 136 || !bytes.starts_with(&prefix) {
++    if bytes.len() != prefix.len() + 135 || !bytes.starts_with(&prefix) {
+         return None;

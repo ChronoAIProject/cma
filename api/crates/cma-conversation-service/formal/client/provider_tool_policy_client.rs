@@ -1,5 +1,8 @@
-use cma_conversation_service::provider_tool_policy::{provider_tool_setup, provider_tool_target};
+use cma_conversation_service::provider_tool_policy::{
+    provider_tool_capability, provider_tool_setup, provider_tool_target,
+};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -28,6 +31,21 @@ pub fn check_provider_tool_setup() {
     assert(notification == Some(true));
     assert(call == Some(false));
     assert(unknown.is_none());
+}
+
+pub fn check_provider_tool_capability(value: &str) {
+    let result = provider_tool_capability(value);
+    assert(match result { Some(capability) => capability.spec_bytes() == value.spec_bytes().skip(7), None => true }); // checks provider_tool_capability_rule with check_provider_tool_capability in provider_tool_capability_borrows_the_exact_utf8_suffix
+    proof {
+        reveal_strlit("Bearer ");
+        reveal_strlit("bearer ");
+        assert(vstd::utf8::encode_utf8("Bearer "@).len() == 7) by (compute);
+        assert(vstd::utf8::encode_utf8("bearer "@).len() == 7) by (compute);
+    }
+    let missing = provider_tool_capability("Bearer ");
+    assert(missing.is_none());
+    let wrong_scheme = provider_tool_capability("bearer ");
+    assert(wrong_scheme.is_none());
 }
 
 }

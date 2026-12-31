@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn provider_tool_target_rule(
@@ -22,6 +24,19 @@ pub open spec fn provider_tool_setup_rule(
         Some(true) => supported_version && setup_methods.contains(method@),
         Some(false) => supported_version && invocation,
         None => !supported_version || (!setup_methods.contains(method@) && !invocation),
+    }
+}
+
+pub open spec fn provider_tool_capability_rule(value: &str, result: Option<&str>) -> bool {
+    let prefix = seq![b'B', b'e', b'a', b'r', b'e', b'r', b' '];
+    let bytes = value.spec_bytes();
+    let suffix = bytes.skip(7);
+    let capability = vstd::utf8::decode_utf8(suffix);
+    let admitted = prefix.is_prefix_of(bytes) && bytes.len() == 143
+        && forall |i: int| 0 <= i < capability.len() ==> !(#[trigger] capability[i]).is_whitespace();
+    match result {
+        Some(text) => admitted && text.spec_bytes() == suffix,
+        None => !admitted,
     }
 }
 

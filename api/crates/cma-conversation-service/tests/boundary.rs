@@ -3039,3 +3039,25 @@ fn provider_tool_relay_admits_only_the_original_requests() {
     assert_eq!(provider_tool_setup("2.0", "tools/unknown"), None);
     assert_eq!(provider_tool_setup("2.0", " tools/call"), None);
 }
+
+#[test]
+fn provider_tool_capability_borrows_the_exact_utf8_suffix() {
+    use cma_conversation_service::provider_tool_policy::provider_tool_capability;
+
+    let capability = "é".repeat(68);
+    let bearer = format!("Bearer {capability}");
+    let result = provider_tool_capability(&bearer).unwrap();
+    assert_eq!(result, capability);
+    assert!(std::ptr::eq(result, &bearer[7..]));
+
+    for invalid in [
+        format!("bearer {capability}"),
+        format!("Bearer{}aa", "é".repeat(67)),
+        format!("Bearer {}", "a".repeat(135)),
+        format!("Bearer {}", "a".repeat(137)),
+        format!("Bearer {}\u{a0}", "a".repeat(134)),
+        format!("Bearer {} ", "a".repeat(135)),
+    ] {
+        assert_eq!(provider_tool_capability(&invalid), None);
+    }
+}

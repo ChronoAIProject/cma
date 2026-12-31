@@ -8,7 +8,9 @@ use axum::{
     routing::post,
     Router,
 };
-use cma_conversation_service::provider_tool_policy::{provider_tool_setup, provider_tool_target};
+use cma_conversation_service::provider_tool_policy::{
+    provider_tool_capability, provider_tool_setup, provider_tool_target,
+};
 use std::{sync::Arc, time::Duration};
 
 const REQUEST_BYTES: usize = 128 * 1024;
@@ -86,8 +88,7 @@ async fn accept(state: RelayState, request: Request) -> Response {
     let Some(capability) = authorizations
         .next()
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|v| v.len() == 136 && !v.chars().any(char::is_whitespace))
+        .and_then(provider_tool_capability)
         .map(str::to_owned)
     else {
         return StatusCode::UNAUTHORIZED.into_response();
