@@ -7,7 +7,7 @@ use tokio::sync::OwnedSemaphorePermit;
 
 pub use crate::rules::{response_limit, response_permits};
 
-// formal: blocked — Axum body polling and Bytes::from_owner govern when Tokio drops the permit for the checked retention mode. | serving::http1_response_in_progress_finishes_before_its_aged_connection_closes
+// formal: blocked — Axum body polling and Bytes::from_owner govern when Tokio drops the permit for the checked retention mode. | retained_body_keeps_the_permit_with_the_final_byte_owner
 pub fn body(bytes: Bytes, permit: OwnedSemaphorePermit, enabled: bool) -> Body {
     use crate::rules::RetentionMode;
 

@@ -217,7 +217,7 @@ pub fn check_permit_is_current_rule() {
 
 pub fn check_retention_rule() {
     let actual = retention_mode(false, true);
-    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::http1_response_in_progress_finishes_before_its_aged_connection_closes
+    assert(actual is Stream); // checks retention_rule with check_retention_rule in retained_body_keeps_the_permit_with_the_final_byte_owner
 }
 
 pub fn check_accept_retry_rule(error: AcceptFailure) {
