@@ -9,7 +9,7 @@ use crate::{
 use std::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
-use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
+use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("registry_rows_spec.rs");
 

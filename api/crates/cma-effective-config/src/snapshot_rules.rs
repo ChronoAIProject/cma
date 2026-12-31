@@ -129,16 +129,13 @@ pub fn complete_registry_bound(rows: &[usize]) -> Option<usize> {
 /// Retain each original row in its published settings or effects sequence.
 #[cfg_attr(verus_keep_ghost, verus_spec(groups => ensures crate::checked_snapshot::row_partition_rule(rows@, groups.0@, groups.1@)))]
 pub fn partition_rows(rows: &[Row]) -> (Vec<&Row>, Vec<&Row>) {
-    #[cfg(verus_keep_ghost)]
-    use crate::checked_snapshot::{row_sequence, rows_with_effect};
-
     let mut effects = Vec::new();
     let mut settings = Vec::new();
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= rows.len(),
-            row_sequence(effects@, rows_with_effect(rows@.take(index as int), true)),
-            row_sequence(settings@, rows_with_effect(rows@.take(index as int), false)),
+            crate::checked_snapshot::row_sequence(effects@, crate::checked_snapshot::rows_with_effect(rows@.take(index as int), true)),
+            crate::checked_snapshot::row_sequence(settings@, crate::checked_snapshot::rows_with_effect(rows@.take(index as int), false)),
         decreases rows.len() - index,
     ))]
     while index < rows.len() {
@@ -153,7 +150,7 @@ pub fn partition_rows(rows: &[Row]) -> (Vec<&Row>, Vec<&Row>) {
             let prefix = rows@.take(index as int + 1);
             assert(prefix.drop_last() =~= rows@.take(index as int));
             assert(prefix.last() == *row);
-            reveal_with_fuel(rows_with_effect, 2);
+            reveal_with_fuel(crate::checked_snapshot::rows_with_effect, 2);
         }
         index += 1;
     }

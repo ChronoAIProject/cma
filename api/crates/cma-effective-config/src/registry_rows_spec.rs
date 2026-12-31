@@ -3,6 +3,7 @@ use crate::{
     checked_snapshot::{registry_bound_rule, value_size_rule},
     descriptor::{descriptor_protection, valid_descriptor_instance},
 };
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
