@@ -17,7 +17,8 @@ use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 mod missing;
 
 use cma_conversation_service::live_recovery_selection::{
-    reconnect_source, reconnect_target_matches, ConnectionEnd,
+    live_recovery_attachment, live_recovery_watermark, reconnect_source, reconnect_target_matches,
+    AttachmentIdentity, AttachmentSlot, ConnectionEnd,
 };
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -342,13 +343,26 @@ impl LiveAgentRegistry {
     async fn end_connection(&self, attachment: LiveAgentAttachmentIdentity, source: ConnectionEnd) {
         let handler = {
             let mut state = self.lock();
-            let exact = state
-                .entries
-                .get(&attachment.agent_id)
-                .is_some_and(|entry| exact_attachment(entry, &attachment));
+            let expected = AttachmentIdentity {
+                conversation: &attachment.conversation_id,
+                generation: attachment.runtime_generation,
+                fence: attachment.authority_fence,
+                nonce: attachment.nonce,
+            };
+            let exact = state.entries.get(&attachment.agent_id).is_some_and(|entry| {
+                live_recovery_attachment(
+                    expected,
+                    attachment_fields(entry),
+                    AttachmentSlot::Published { visible: entry.published },
+                )
+            });
             if !exact {
                 let opening = state.staged.get(&attachment.agent_id).is_some_and(|entry| {
-                    same_attachment(entry, &attachment) && entry.input.activation.is_none()
+                    live_recovery_attachment(
+                        expected,
+                        attachment_fields(entry),
+                        AttachmentSlot::Staged { activated: entry.input.activation.is_some() },
+                    )
                 });
                 if opening {
                     super::fence_authority(
@@ -361,15 +375,12 @@ impl LiveAgentRegistry {
                 }
                 return;
             }
-            let owns_current_authority =
-                state
-                    .watermarks
-                    .get(&attachment.agent_id)
-                    .is_some_and(|watermark| {
-                        !watermark.fenced
-                            && watermark.runtime_generation == attachment.runtime_generation
-                            && watermark.authority_fence == attachment.authority_fence
-                    });
+            let watermark = state.watermarks.get(&attachment.agent_id).map(|watermark| {
+                (watermark.runtime_generation, watermark.authority_fence, watermark.fenced)
+            });
+            let owns_current_authority = live_recovery_watermark(
+                attachment.runtime_generation, attachment.authority_fence, watermark,
+            );
             if owns_current_authority {
                 match source {
                     ConnectionEnd::Recorder => {
@@ -408,13 +419,11 @@ impl super::LiveAgentAttachment {
     }
 }
 
-fn exact_attachment(entry: &RegistryEntry, attachment: &LiveAgentAttachmentIdentity) -> bool {
-    entry.published && same_attachment(entry, attachment)
-}
-
-fn same_attachment(entry: &RegistryEntry, attachment: &LiveAgentAttachmentIdentity) -> bool {
-    entry.conversation_id == attachment.conversation_id
-        && entry.runtime_generation == attachment.runtime_generation
-        && entry.authority_fence == attachment.authority_fence
-        && entry.nonce == attachment.nonce
+fn attachment_fields(entry: &RegistryEntry) -> AttachmentIdentity<'_> {
+    AttachmentIdentity {
+        conversation: &entry.conversation_id,
+        generation: entry.runtime_generation,
+        fence: entry.authority_fence,
+        nonce: entry.nonce,
+    }
 }

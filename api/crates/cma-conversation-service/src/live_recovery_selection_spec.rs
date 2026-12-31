@@ -16,4 +16,24 @@ pub open spec fn reconnect_target_matches_rule(
     result <==> (expected.0@, expected.1) == (retained.0@, retained.1)
 }
 
+pub open spec fn live_recovery_attachment_rule(
+    expected: AttachmentIdentity<'_>,
+    retained: AttachmentIdentity<'_>,
+    slot: AttachmentSlot,
+    result: bool,
+) -> bool {
+    let exact = (expected.conversation@, expected.generation, expected.fence, expected.nonce)
+        == (retained.conversation@, retained.generation, retained.fence, retained.nonce);
+    result <==> exact && match slot {
+        AttachmentSlot::Published { visible } => visible,
+        AttachmentSlot::Staged { activated } => !activated,
+    }
+}
+
+pub open spec fn live_recovery_watermark_rule(
+    generation: u64, fence: u64, watermark: Option<(u64, u64, bool)>, result: bool,
+) -> bool {
+    result <==> watermark == Some((generation, fence, false))
+}
+
 }

@@ -31,3 +31,50 @@ pub fn reconnect_source(channel_matches: Option<bool>) -> Option<ConnectionEnd> 
 pub fn reconnect_target_matches(expected: (&str, u64), retained: (&str, u64)) -> bool {
     expected.0 == retained.0 && expected.1 == retained.1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AttachmentIdentity<'a> {
+    pub conversation: &'a str,
+    pub generation: u64,
+    pub fence: u64,
+    pub nonce: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AttachmentSlot {
+    Published { visible: bool },
+    Staged { activated: bool },
+}
+
+// Rule — Retire only the exact published attachment or the exact staged attachment still opening.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures live_recovery_attachment_rule(expected, retained, slot, result),
+))]
+pub fn live_recovery_attachment(
+    expected: AttachmentIdentity<'_>,
+    retained: AttachmentIdentity<'_>,
+    slot: AttachmentSlot,
+) -> bool {
+    let eligible = match slot {
+        AttachmentSlot::Published { visible } => visible,
+        AttachmentSlot::Staged { activated } => !activated,
+    };
+    eligible
+        && reconnect_target_matches(
+            (expected.conversation, expected.generation),
+            (retained.conversation, retained.generation),
+        )
+        && expected.fence == retained.fence
+        && expected.nonce == retained.nonce
+}
+
+// Rule — Only the exact unfenced authority can publish connection loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures live_recovery_watermark_rule(generation, fence, watermark, result),
+))]
+pub fn live_recovery_watermark(generation: u64, fence: u64, watermark: Option<(u64, u64, bool)>) -> bool {
+    matches!(watermark, Some((current_generation, current_fence, false))
+        if current_generation == generation && current_fence == fence)
+}

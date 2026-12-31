@@ -1,0 +1,8 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -35,3 +35,4 @@
+ ) -> bool {
+-    result <==> watermark == Some((generation, fence, false))
++    (result ==> watermark is Some && (watermark->Some_0).0 == generation && (watermark->Some_0).1 == fence)
++        && (watermark == Some((generation, fence, false)) ==> result)
+ }
