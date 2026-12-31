@@ -31,6 +31,12 @@ pub fn paused_agent_lineage_matches(
     lineage.sandbox_id == sandbox_id && lineage.owner == owner && lineage.status == "paused"
 }
 
+/// Rule — A Workspace of the Pause roster belongs to the paused Sandbox and its owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures roster_workspace_rule(stored, sandbox_id, owner, accepted)))]
+pub fn roster_workspace_matches(stored: (&str, &str), sandbox_id: &str, owner: &str) -> bool {
+    stored.0 == sandbox_id && stored.1 == owner
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SettlementOperation<'a> {
     pub id: &'a str,

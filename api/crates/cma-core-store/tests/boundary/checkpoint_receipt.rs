@@ -54,7 +54,7 @@ fn a_child_is_confirmed_only_under_its_recorded_fence() {
     assert!(!receipt_database_matches("cma", "other"));
 }
 
-fn workspace() -> Workspace {
+pub(super) fn workspace() -> Workspace {
     let parent = sandbox();
     Workspace {
         id: WorkspaceId("wks_fixture".into()),

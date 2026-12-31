@@ -287,3 +287,75 @@ async fn retained_agent_scoped_reads_keep_query_order() {
     .unwrap();
     assert!(scope.pages.is_empty());
 }
+
+#[tokio::test]
+async fn a_pause_roster_refuses_a_foreign_or_unfinished_workspace() {
+    use super::checkpoint_receipt::workspace;
+    use layer2_core::profiles::AgentProfileRef;
+    use layer2_core::{AgentProfileId, SandboxId, SubjectId};
+
+    let database = Client::with_options(ClientOptions::default())
+        .unwrap()
+        .database("retained_fixture");
+    let page = |collection, filter, rows| ExpectedPage {
+        collection,
+        filter,
+        limit: 32,
+        rows,
+    };
+    let own = workspace();
+    let mut pinned = own.clone();
+    pinned.profile.content.agent_profiles =
+        vec![AgentProfileRef::new(AgentProfileId("agp_first".into()), 2)];
+    let slots = doc! {
+        "sandbox_id": "sbx_lifecycle",
+        "workspace_id": "wks_fixture",
+        "owner": "owner",
+        "creation_key": {"$regex": "^(workspace-profile|trigger-profile):"},
+    };
+    let check = async |sandbox: &str, owner: &str, stored, agent_pages: Vec<ExpectedPage>| {
+        let mut scope = ScopedReads {
+            pages: VecDeque::from([page(
+                "workspaces",
+                doc! {"sandbox_id": sandbox, "status": "ready"},
+                vec![doc! {"_id": "wks_fixture"}],
+            )]),
+            overflow: None,
+        };
+        scope.pages.extend(agent_pages);
+        let result = verify_pause_profile_roster(
+            &mut scope,
+            &database.collection("workspaces"),
+            &database.collection("agents"),
+            &SandboxId(sandbox.into()),
+            &SubjectId(owner.into()),
+            |_| Ok(Clone::clone(stored)),
+            |_| panic!("no Agent row was stored"),
+        )
+        .await;
+        assert!(scope.pages.is_empty());
+        result
+    };
+    assert!(check("sbx_lifecycle", "owner", &own, vec![]).await.is_ok());
+    for (sandbox, owner) in [("other", "owner"), ("sbx_lifecycle", "other")] {
+        assert!(matches!(
+            check(sandbox, owner, &own, vec![]).await,
+            Err(RetainedReviveAgentReadError::Domain(
+                SandboxStoreError::Corrupt(_)
+            ))
+        ));
+    }
+    // The last page ends the search for the Agent that the profile still needs.
+    assert!(matches!(
+        check(
+            "sbx_lifecycle",
+            "owner",
+            &pinned,
+            vec![page("agents", slots, vec![])],
+        )
+        .await,
+        Err(RetainedReviveAgentReadError::Domain(
+            SandboxStoreError::Conflict
+        ))
+    ));
+}
