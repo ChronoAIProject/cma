@@ -99,13 +99,7 @@ impl ResultBinding {
         if receipt.result_digest != self.digest(work)?
             || !recovery_result_publication_matches(
                 self.facts(),
-                RecoveryPublication {
-                    expected_revision: receipt.expected_revision,
-                    result_revision: receipt.result_revision,
-                    expected_seq: receipt.expected_seq,
-                    last_seq: receipt.last_seq,
-                    appended_at: &receipt.appended_at,
-                },
+                publication_values(receipt),
                 result_phase(work.phase),
             )
         {
@@ -156,6 +150,19 @@ impl ResultBinding {
             through: self.through_seq,
             published_at: &self.published_at,
         }
+    }
+}
+
+// formal: no decision — Project the immutable receipt without interpreting its values.
+pub(in crate::store::agent_capacity_recovery) fn publication_values(
+    receipt: &Publication,
+) -> RecoveryPublication<'_> {
+    RecoveryPublication {
+        expected_revision: receipt.expected_revision,
+        result_revision: receipt.result_revision,
+        expected_seq: receipt.expected_seq,
+        last_seq: receipt.last_seq,
+        appended_at: &receipt.appended_at,
     }
 }
 
