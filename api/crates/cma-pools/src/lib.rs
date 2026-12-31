@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod abort_cleanup;
+pub mod admin_view;
 pub mod canary_key;
 pub use warm_pool::lease::custody;
 pub mod legacy_drain;

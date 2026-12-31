@@ -1,36 +1,62 @@
-//! Project Warm Pool v2 targets onto the operator `WarmPoolView` wire shape.
-//!
-//! The released admin client decodes `status` as `pending | ready | disabled |
-//! unavailable` and `retirement_status` as `pending | drained`, so the five
-//! lifecycle states map onto that vocabulary instead of extending it.
-use layer1_public::rest::admin::warm_pools::WarmPoolView;
-use layer2_core::warm_pool::{LaneRelease, WarmPoolStatus};
+//! Warm Pool v2 status and retirement labels presented to operators.
 
-use super::ports::{PoolObservation, PoolTargetRecord};
+use crate::warm_pool::{LaneRelease, WarmPoolStatus, WarmPoolTarget};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("admin_view_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const DEGRADED: &str = "Native provider reports zero Ready members; the pool is degraded.";
 
-pub(crate) fn project(
-    record: &PoolTargetRecord,
-    observation: Option<PoolObservation>,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AdminWatch {
+    pub observed: bool,
+    pub desired: u32,
+    pub ready: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct AdminView<'a> {
+    pub observed: bool,
+    pub provider_target: Option<u32>,
+    pub ready: Option<u32>,
+    pub status: &'static str,
+    pub retirement_status: Option<&'static str>,
+    pub current_runtime: bool,
+    pub error: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admin_view_rule(target, bound, requested, watch, failure, lanes, result),
+))]
+pub fn project<'a>(
+    target: &WarmPoolTarget,
+    bound: bool,
+    requested: bool,
+    watch: Option<AdminWatch>,
+    failure: Option<&'a str>,
     lanes: &[LaneRelease],
-) -> WarmPoolView {
-    let target = &record.target;
-    let spec = &record.configuration.spec;
-    let applied =
-        target.op_lease.is_none() && !record.reconcile_requested && record.binding.is_some();
-    let observed = observation.is_some_and(|observed| {
-        observed.observed && observed.desired_replicas == target.target_replicas
-    });
-    let ready = observation
-        .filter(|_| observed)
-        .map(|observed| observed.ready_replicas);
-    let failure = record.last_reconciliation_failure.clone();
+) -> AdminView<'a> {
+    let applied = target.op_lease.is_none() && !requested && bound;
+    let observed = match watch {
+        Some(sample) => sample.observed && sample.desired == target.target_replicas,
+        None => false,
+    };
+    let ready = match watch {
+        Some(sample) if observed => Some(sample.ready),
+        _ => None,
+    };
+    let provider_target = match watch {
+        Some(sample) => Some(sample.desired),
+        None => None,
+    };
     let status = match target.status {
         WarmPoolStatus::Retired => "disabled",
         _ if failure.is_some() => "unavailable",
-        // Disabling a pool shows `disabled` immediately. The provider converges
-        // afterwards, and scales to zero only once in-flight claims settle.
         WarmPoolStatus::Preparing | WarmPoolStatus::Active if target.target_replicas == 0 => {
             "disabled"
         }
@@ -50,34 +76,48 @@ pub(crate) fn project(
         WarmPoolStatus::Retired => Some("drained"),
         WarmPoolStatus::Preparing | WarmPoolStatus::Active => None,
     };
-    let degraded = target.status == WarmPoolStatus::Active
+    let degraded = matches!(target.status, WarmPoolStatus::Active)
         && applied
         && target.target_replicas > 0
         && ready == Some(0);
-    WarmPoolView {
-        id: target.pool_id.clone(),
-        revision: record.revision,
-        image: spec.image.uri.clone(),
-        config_sha256: record.configuration.config_sha256.clone(),
-        cpu_millis: spec.cpu_millis,
-        memory_mib: spec.memory_mib,
-        target_replicas: target.target_replicas,
-        provider_target_replicas: observation.map(|observed| observed.desired_replicas),
-        ready_replicas: ready,
+    let error = match failure {
+        Some(message) => Some(message),
+        None if degraded => Some(DEGRADED),
+        None => None,
+    };
+    AdminView {
         observed,
-        status: status.into(),
-        retirement_status: retirement_status.map(str::to_owned),
-        resource_name: record.binding.as_ref().map(|binding| binding.name.clone()),
-        error: failure.or_else(|| degraded.then(|| DEGRADED.to_owned())),
-        reconciliation_failure: None,
-        machine: target.lane_machine,
-        current_runtime: Some(serves_lane(lanes, &target.pool_id)),
+        provider_target,
+        ready,
+        status,
+        retirement_status,
+        current_runtime: serves_lane(lanes, target.pool_id.as_str()),
+        error,
     }
 }
 
 /// True when a lane's active default is this pool.
-pub(crate) fn serves_lane(lanes: &[LaneRelease], pool_id: &str) -> bool {
-    lanes
-        .iter()
-        .any(|lane| lane.active_default_pool_id.as_deref() == Some(pool_id))
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_serves_lane_rule(lanes, pool_id, result)))]
+pub fn serves_lane(lanes: &[LaneRelease], pool_id: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 0 <= index <= lanes.len(),
+            forall |prior: int| 0 <= prior < index ==> !(#[trigger] admin_lane_matches(lanes, pool_id@, prior)),
+        decreases lanes.len() - index,
+    ))]
+    while index < lanes.len() {
+        if let Some(active) = lanes[index].active_default_pool_id.as_ref() {
+            if active.as_str() == pool_id {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! { assert(admin_lane_matches(lanes, pool_id@, index as int)); }
+                return true;
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(!(exists |i: int| #[trigger] admin_lane_matches(lanes, pool_id@, i)));
+    }
+    false
 }

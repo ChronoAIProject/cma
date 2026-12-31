@@ -1,3 +1,4 @@
+use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, serves_lane as serves_admin_lane, AdminWatch};
 use cma_pools::mutation_permit_bridge::{permit_admission_args, permit_read_target, permit_settlement_args, MutationRequest};
 use cma_pools::warm_pool::PoolMutationPermit;
 use cma_pools::abort_cleanup::{abort_cleanup_action, AbortCleanupAction};
@@ -143,6 +144,29 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_admin_view(target: &WarmPoolTarget)
+    requires target.status is Retired,
+{
+    let watch = Some(AdminWatch { observed: false, desired: 7, ready: 3 });
+    let view = project_admin_view(target, false, true, watch, Some("stored failure"), &[]);
+    assert(view.status@ == "disabled"@ && (view.retirement_status matches Some(label) && label@ == "drained"@)); // checks admin_view_rule with check_admin_view in admin_pool_view_preserves_status_priority_and_watch_counts
+    assert(view.provider_target == Some(7) && view.ready.is_none() && !view.observed);
+    assert((view.error matches Some(error) && error@ == "stored failure"@) && !view.current_runtime);
+}
+
+pub fn check_admin_serves_lane() {
+    proof! { reveal_strlit("active-pool"); reveal_strlit("other-pool"); }
+    let mut lane = LaneRelease::bootstrap(WarmPoolLane::Agent);
+    lane.active_default_pool_id = Some("active-pool".to_owned());
+    let lanes = [lane];
+    assert(admin_lane_matches(&lanes, "active-pool"@, 0));
+    assert(forall |i: int| #[trigger] admin_lane_matches(&lanes, "other-pool"@, i) ==> false);
+    let serving = serves_admin_lane(&lanes, "active-pool");
+    let other = serves_admin_lane(&lanes, "other-pool");
+    let absent = serves_admin_lane(&[], "active-pool");
+    assert(serving && !other && !absent); // checks admin_serves_lane_rule with check_admin_serves_lane in admin_pool_view_preserves_status_priority_and_watch_counts
 }
 
 pub fn check_permit_admission_fields(lease: &PoolOpLease, permit: &PoolMutationPermit) {

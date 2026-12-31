@@ -5,7 +5,6 @@
 //! Controllers reach durable state, the provider's watch cache, post-commit
 //! wakeups and shard placement only through the seams in [`ports`].
 pub(crate) mod admin_service;
-mod admin_view;
 pub(crate) mod bridge;
 pub(crate) mod cold;
 pub(crate) mod commit_events;

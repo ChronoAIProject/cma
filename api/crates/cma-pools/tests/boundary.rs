@@ -26,6 +26,102 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn admin_pool_view_preserves_status_priority_and_watch_counts() {
+    use cma_pools::admin_view::{project, AdminWatch};
+    use cma_pools::warm_pool::{
+        LaneRelease, WarmPoolLane, WarmPoolMode, WarmPoolStatus, WarmPoolTarget,
+    };
+
+    let mut target = WarmPoolTarget {
+        pool_id: "pool".into(),
+        shard_id: 0,
+        lane_machine: false,
+        mode: WarmPoolMode::LaneDefault,
+        status: WarmPoolStatus::Active,
+        isolation_profile_sha256: "a".repeat(64),
+        target_replicas: 3,
+        operator_replicas: None,
+        active_claims: 0,
+        release_seq: 1,
+        retire_eligible_after_ms: None,
+        last_detached_at_ms: 0,
+        idle_ttl_ms: None,
+        op_lease: None,
+    };
+    let mut selected = LaneRelease::bootstrap(WarmPoolLane::Machine);
+    selected.active_default_pool_id = Some("pool".into());
+    let watch = AdminWatch {
+        observed: true,
+        desired: 3,
+        ready: 0,
+    };
+    let degraded = project(&target, true, false, Some(watch), None, &[selected]);
+    assert!(degraded.current_runtime);
+    assert_eq!(degraded.status, "pending");
+    assert_eq!(
+        degraded.error,
+        Some("Native provider reports zero Ready members; the pool is degraded.")
+    );
+
+    let ready = project(
+        &target,
+        true,
+        false,
+        Some(AdminWatch { ready: 3, ..watch }),
+        None,
+        &[],
+    );
+    assert_eq!(ready.status, "ready");
+    assert_eq!(ready.ready, Some(3));
+    let unmatched = project(
+        &target,
+        true,
+        false,
+        Some(AdminWatch {
+            desired: 4,
+            ready: 7,
+            ..watch
+        }),
+        None,
+        &[],
+    );
+    assert_eq!(unmatched.status, "pending");
+    assert!(!unmatched.observed);
+    assert_eq!(unmatched.provider_target, Some(4));
+    assert_eq!(unmatched.ready, None);
+    assert_eq!(unmatched.error, None);
+
+    target.status = WarmPoolStatus::Draining;
+    target.target_replicas = 0;
+    let zero = AdminWatch {
+        desired: 0,
+        ..watch
+    };
+    let draining = project(&target, true, true, Some(zero), None, &[]);
+    assert_eq!(draining.retirement_status, Some("pending"));
+    let drained = project(&target, true, false, Some(zero), None, &[]);
+    assert_eq!(drained.retirement_status, Some("drained"));
+    assert_eq!(drained.status, "disabled");
+
+    target.status = WarmPoolStatus::Preparing;
+    let failed = project(
+        &target,
+        true,
+        false,
+        Some(zero),
+        Some("provider failed"),
+        &[],
+    );
+    assert_eq!(failed.status, "unavailable");
+    assert_eq!(failed.error, Some("provider failed"));
+    target.status = WarmPoolStatus::Retired;
+    let retired = project(&target, true, false, None, Some("provider failed"), &[]);
+    assert_eq!(retired.status, "disabled");
+    assert_eq!(retired.retirement_status, Some("drained"));
+    assert_eq!(retired.error, Some("provider failed"));
+}
+
+#[test]
 fn provider_mutation_permit_bridge_forwards_exactly_once() {
     use async_trait::async_trait;
     use cma_pools::mutation_permit_bridge::{
