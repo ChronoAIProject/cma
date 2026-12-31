@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -78,3 +78,3 @@
+     pub open spec fn shared_move_live_device_rule(observed: u64, home: u64, result: bool) -> bool {
+-        result <==> observed == home
++        observed == home ==> result
+     }

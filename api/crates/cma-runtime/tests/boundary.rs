@@ -1905,3 +1905,6 @@ mod workspace_trash_rules;
 
 #[path = "boundary/fs_durability_rules.rs"]
 mod fs_durability_rules;
+
+#[path = "boundary/workspace_journal_rules.rs"]
+mod workspace_journal_rules;

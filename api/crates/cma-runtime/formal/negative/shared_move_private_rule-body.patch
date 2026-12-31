@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -133,3 +133,3 @@
+     if retained != observed {
+-        return SharedMovePrivate::Refuse;
++        return SharedMovePrivate::Publish;
+     }

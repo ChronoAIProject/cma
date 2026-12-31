@@ -1,8 +1,9 @@
 use cma_runtime::admission::{
     indeterminate_journal_code, journal_failure, journal_outcome, journal_owner, journal_replay,
-    journal_shape, workspace_operation, JournalKey, JournalOutcome,
-    JournalShape, JournalStatus,
+    journal_shape, workspace_operation, JournalKey, JournalOutcome, JournalShape, JournalStatus,
 };
+use cma_runtime::workspace_journal_rules::workspace_journal_bytes;
+pub(super) use cma_runtime::workspace_journal_rules::MAX_JOURNAL_BYTES;
 
 use std::path::{Path, PathBuf};
 
@@ -26,8 +27,8 @@ pub(crate) use io::{is_absent, recover_shared_move, shared_move_lock, SharedMove
 pub(crate) use validation::{IndexedTrashEvidence, LegacyTrash};
 
 const JOURNAL_VERSION: u32 = 1;
-pub(super) const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;
-pub(super) const MAX_JOURNAL_ENTRIES: usize = 1_024;
+#[cfg(test)]
+const MAX_JOURNAL_ENTRIES: usize = 1_024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -475,6 +476,7 @@ fn indeterminate_code(kind: &str) -> Result<&'static str> {
         .ok_or_else(|| corrupt("workspace journal contains an unknown operation kind"))
 }
 
+// formal: core — Encode the supplied record and check the actual encoded byte count. | workspace_journal_bytes
 fn encode_record(record: &Record) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(record).map_err(|error| {
         RuntimeError::unavailable(
@@ -482,7 +484,7 @@ fn encode_record(record: &Record) -> Result<Vec<u8>> {
             format!("encode workspace operation journal: {error}"),
         )
     })?;
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+    if !workspace_journal_bytes(bytes.len() as u64) {
         return Err(corrupt("workspace operation journal entry is oversized"));
     }
     Ok(bytes)

@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -56,3 +56,3 @@
+         };
+-        result <==> !blocked
++        result ==> !blocked
+     }

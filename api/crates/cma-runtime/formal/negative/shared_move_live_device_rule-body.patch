@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -159,3 +159,3 @@
+ pub fn shared_move_live_device(observed: u64, home: u64) -> bool {
+-    observed == home
++    observed <= home
+ }

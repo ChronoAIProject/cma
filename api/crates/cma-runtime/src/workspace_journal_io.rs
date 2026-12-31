@@ -4,9 +4,15 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cma_runtime::workspace_journal_rules::{
+    shared_move_live_device, shared_move_live_inode, shared_move_marker_matches,
+    shared_move_private, shared_move_source_allowed, workspace_journal_bytes,
+    workspace_journal_entry_bound, workspace_journal_file, workspace_journal_name,
+    workspace_journal_path_matches, SharedMovePrivate, WorkspaceJournalFile, MAX_JOURNAL_BYTES,
+};
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Record, Status, MAX_JOURNAL_BYTES, MAX_JOURNAL_ENTRIES};
+use super::{corrupt, io_error, Record, Status};
 use crate::failure::Result;
 #[cfg(test)]
 use crate::failure::RuntimeError;
@@ -33,6 +39,7 @@ pub(crate) struct SharedMove {
 
 // This lock spans the recorded move and its publication. It also lets a
 // replacement sweeper tell an active move apart from an interrupted one.
+// formal: no decision — Open the supplied root with fixed no-follow directory flags.
 pub(crate) fn shared_move_lock(root: &Path) -> Result<File> {
     OpenOptions::new()
         .read(true)
@@ -86,39 +93,53 @@ impl SharedMove {
         )))
     }
 
+    // formal: no decision — Write the supplied statement to its derived receipt path.
     pub(crate) fn persist(&self, root: &Path) -> Result<()> {
         save_cleanup(&self.record(root)?, self)
     }
 
+    // formal: core — Observe and publish the exact isolated directory after checking the inode and marker. | shared_move_private
     pub(crate) fn publish(&self, home: &Path, root: &Path) -> Result<()> {
         self.sync_source_ancestor(home)?;
         let private = self.private(root)?;
         let private_relative = private.strip_prefix(home).map_err(|_| trash_invalid())?;
         let metadata = checked_directory(home, private_relative)?;
-        if metadata.ino() != self.identity.1
-            || self
-                .workspace
-                .as_ref()
-                .is_some_and(|id| artifact_workspace(&private).ok().flatten().as_ref() != Some(id))
-        {
-            return Err(trash_invalid());
+        match shared_move_private(
+            self.identity.1,
+            metadata.ino(),
+            self.workspace.as_deref().map(str::as_bytes),
+        ) {
+            SharedMovePrivate::Refuse => return Err(trash_invalid()),
+            SharedMovePrivate::Publish => {}
+            SharedMovePrivate::RequireMarker(expected) => {
+                let marked = artifact_workspace(&private).ok().flatten();
+                if !shared_move_marker_matches(expected, marked.as_deref().map(str::as_bytes)) {
+                    return Err(trash_invalid());
+                }
+            }
         }
         crate::fs_durability::rename_noreplace(&private, &self.ready(root)?)
             .map_err(trash_io_error)?;
         crate::fs_durability::remove_file(&self.record(root)?).map_err(trash_io_error)
     }
 
+    // formal: core — Inspect the original source and sync the proved ancestor path. | shared_move_live_inode
     fn sync_source_ancestor(&self, home: &Path) -> Result<()> {
         let parent = self.relative.parent().ok_or_else(trash_invalid)?;
         let ancestor = existing_trash_source_ancestor(home, parent)?;
-        if ancestor == home.join(parent) {
+        if workspace_journal_path_matches(
+            &crate::paths::path_parts(&ancestor),
+            &crate::paths::path_parts(&home.join(parent)),
+        ) {
             match std::fs::symlink_metadata(home.join(&self.relative)) {
                 Ok(metadata)
-                    if metadata.ino() == self.identity.1
-                        && metadata.dev()
-                            == std::fs::symlink_metadata(home)
+                    if shared_move_live_inode(metadata.ino(), self.identity.1)
+                        && shared_move_live_device(
+                            metadata.dev(),
+                            std::fs::symlink_metadata(home)
                                 .map_err(trash_io_error)?
-                                .dev() =>
+                                .dev(),
+                        ) =>
                 {
                     return Err(trash_invalid())
                 }
@@ -156,7 +177,12 @@ pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Re
     };
     let relative = saved.relative.to_str().ok_or_else(trash_invalid)?;
     crate::paths::safe_relative(relative, "shared trash source")?;
-    if saved.relative.starts_with(".trash") || saved.record(root)? != record {
+    if !shared_move_source_allowed(&crate::paths::path_parts(&saved.relative))
+        || !workspace_journal_path_matches(
+            &crate::paths::path_parts(&saved.record(root)?),
+            &crate::paths::path_parts(record),
+        )
+    {
         return Err(trash_invalid());
     }
     match std::fs::symlink_metadata(saved.private(root)?) {
@@ -168,16 +194,10 @@ pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Re
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileKind {
-    Canonical,
-    Temporary,
-}
-
 pub(super) struct JournalFile {
     pub path: PathBuf,
     pub record: Record,
-    kind: FileKind,
+    kind: WorkspaceJournalFile,
 }
 
 pub(crate) fn is_absent(state_root: &Path) -> bool {
@@ -202,7 +222,7 @@ pub(super) fn scan(state_root: &Path) -> Result<Vec<JournalFile>> {
     let entries = std::fs::read_dir(&directory)
         .map_err(|error| io_error("list workspace operation journal", error))?;
     for entry in entries {
-        if files.len() == MAX_JOURNAL_ENTRIES {
+        if !workspace_journal_entry_bound(files.len()) {
             return Err(corrupt(
                 "workspace operation journal contains too many entries",
             ));
@@ -233,8 +253,11 @@ pub(super) fn reconcile(files: Vec<JournalFile>) -> Result<Vec<JournalFile>> {
             .ok_or_else(|| corrupt("workspace journal entry has no parent"))?;
         let target = canonical_path(directory, &file.record.operation_id);
         match file.kind {
-            FileKind::Canonical => {
-                if file.path != target {
+            WorkspaceJournalFile::Canonical => {
+                if !workspace_journal_path_matches(
+                    &crate::paths::path_parts(&file.path),
+                    &crate::paths::path_parts(&target),
+                ) {
                     return Err(corrupt(
                         "workspace journal filename is not canonical for its operation",
                     ));
@@ -243,7 +266,7 @@ pub(super) fn reconcile(files: Vec<JournalFile>) -> Result<Vec<JournalFile>> {
                     return Err(corrupt("workspace journal operation is duplicated"));
                 }
             }
-            FileKind::Temporary => temporary.entry(target).or_default().push(file),
+            WorkspaceJournalFile::Temporary => temporary.entry(target).or_default().push(file),
         }
     }
 
@@ -299,6 +322,7 @@ fn same_operation(left: &Record, right: &Record) -> bool {
         && left.request == right.request
 }
 
+// formal: core — Decode a record from the bounded bytes at the supplied path. | workspace_journal_file
 pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
     let Some(bytes) = read_bytes(path)? else {
         return Ok(None);
@@ -320,6 +344,7 @@ pub(super) fn read_canonical(state_root: &Path, operation: &str) -> Result<Optio
     }
 }
 
+// formal: core — Read a bounded regular file without following links and reject growth. | workspace_journal_file
 pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut file = match open_no_follow(path) {
         Ok(file) => file,
@@ -329,7 +354,7 @@ pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     let metadata = file
         .metadata()
         .map_err(|error| io_error("inspect workspace journal entry handle", error))?;
-    if !metadata.is_file() || metadata.len() > MAX_JOURNAL_BYTES {
+    if !workspace_journal_file(metadata.is_file(), metadata.len()) {
         return Err(corrupt("workspace journal entry is unsafe or oversized"));
     }
     let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
@@ -337,7 +362,7 @@ pub(super) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
         .take(MAX_JOURNAL_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| io_error("read workspace operation journal entry", error))?;
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+    if !workspace_journal_bytes(bytes.len() as u64) {
         return Err(corrupt("workspace journal entry is unsafe or oversized"));
     }
     Ok(Some(bytes))
@@ -397,6 +422,7 @@ fn prepare_parent(path: &Path) -> Result<PathBuf> {
     Ok(parent.to_path_buf())
 }
 
+// formal: no decision — Write the supplied bytes and sync the same handle.
 fn durable_write(file: &mut File, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)
         .map_err(|error| io_error("write workspace operation journal", error))?;
@@ -404,6 +430,7 @@ fn durable_write(file: &mut File, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("sync workspace operation journal", error))
 }
 
+// formal: no decision — Open the supplied file with the platform's fixed read flags.
 fn open_no_follow(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -415,26 +442,10 @@ fn open_no_follow(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-fn classify_name(name: &str) -> Result<FileKind> {
-    let canonical = name
-        .strip_suffix(".json")
-        .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(lower_hex));
-    if canonical {
-        return Ok(FileKind::Canonical);
-    }
-    let temporary = name.starts_with(TEMP_PREFIX)
-        && name.ends_with(TEMP_SUFFIX)
-        && name.len() <= 240
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
-    if temporary {
-        Ok(FileKind::Temporary)
-    } else {
-        Err(corrupt(
-            "workspace operation journal contains an unknown file",
-        ))
-    }
+// formal: core — Convert the filename bytes and preserve the journal format refusal. | workspace_journal_name
+fn classify_name(name: &str) -> Result<WorkspaceJournalFile> {
+    workspace_journal_name(name.as_bytes())
+        .ok_or_else(|| corrupt("workspace operation journal contains an unknown file"))
 }
 
 fn temporary_path(path: &Path) -> Result<PathBuf> {
@@ -452,19 +463,23 @@ fn temporary_path(path: &Path) -> Result<PathBuf> {
     )))
 }
 
+// formal: no decision — Remove the supplied path and attach the fixed I/O context.
 fn remove_temporary(path: &Path) -> Result<()> {
     crate::fs_durability::remove_file(path)
         .map_err(|error| io_error("remove recovered workspace journal replacement", error))
 }
 
+// formal: no decision — Join the supplied state root and the fixed journal directory.
 fn journal_directory(state_root: &Path) -> PathBuf {
     state_root.join("workspace-operations")
 }
 
+// formal: no decision — Forward the journal directory and supplied operation ID.
 pub(super) fn journal_path(state_root: &Path, operation_id: &str) -> PathBuf {
     canonical_path(&journal_directory(state_root), operation_id)
 }
 
+// formal: no decision — Format the operation digest and join it to the supplied directory.
 fn canonical_path(directory: &Path, operation_id: &str) -> PathBuf {
     let digest = Sha256::digest(operation_id.as_bytes());
     let name = digest
@@ -472,8 +487,4 @@ fn canonical_path(directory: &Path, operation_id: &str) -> PathBuf {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     directory.join(format!("{name}.json"))
-}
-
-fn lower_hex(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }

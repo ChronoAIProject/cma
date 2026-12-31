@@ -51,6 +51,33 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check retained Workspace journal names, bounds and shared move custody."
+items = [
+    "workspace_journal_rules",
+    "workspace_journal_rules::MAX_JOURNAL_BYTES",
+    "workspace_journal_rules::WorkspaceJournalFile",
+    "workspace_journal_rules::WorkspaceJournalFile::Canonical",
+    "workspace_journal_rules::WorkspaceJournalFile::Temporary",
+    "workspace_journal_rules::canonical_workspace_journal_name",
+    "workspace_journal_rules::temporary_workspace_journal_name",
+    "workspace_journal_rules::workspace_journal_name",
+    "workspace_journal_rules::workspace_journal_entry_bound",
+    "workspace_journal_rules::workspace_journal_bytes",
+    "workspace_journal_rules::workspace_journal_file",
+    "workspace_journal_rules::workspace_journal_path_matches",
+    "workspace_journal_rules::shared_move_source_allowed",
+    "workspace_journal_rules::SharedMovePrivate",
+    "workspace_journal_rules::SharedMovePrivate::Refuse",
+    "workspace_journal_rules::SharedMovePrivate::Publish",
+    "workspace_journal_rules::SharedMovePrivate::RequireMarker",
+    "workspace_journal_rules::shared_move_private",
+    "workspace_journal_rules::shared_move_marker_matches",
+    "workspace_journal_rules::shared_move_live_inode",
+    "workspace_journal_rules::shared_move_live_device",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select filesystem durability effects and preserve their failure order."
 items = [
     "fs_durability_rules",

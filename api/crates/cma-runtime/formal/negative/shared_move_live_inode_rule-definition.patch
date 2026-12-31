@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -74,3 +74,3 @@
+     pub open spec fn shared_move_live_inode_rule(observed: u64, retained: u64, result: bool) -> bool {
+-        result <==> observed == retained
++        observed == retained ==> result
+     }

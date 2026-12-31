@@ -1,0 +1,70 @@
+use cma_runtime::filesystem_rules::PathPart;
+use cma_runtime::workspace_journal_rules::*;
+
+#[test]
+fn journal_file_contract() {
+    let name = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json";
+    assert!(canonical_workspace_journal_name(name.as_bytes()));
+    assert!(!canonical_workspace_journal_name(
+        name.to_uppercase().as_bytes()
+    ));
+    assert!(!canonical_workspace_journal_name(&name.as_bytes()[1..]));
+    assert!(!canonical_workspace_journal_name(&name.as_bytes()[..64]));
+    assert_eq!(
+        workspace_journal_name(name.as_bytes()),
+        Some(WorkspaceJournalFile::Canonical)
+    );
+    assert_eq!(
+        workspace_journal_name(b".workspace-journal-.tmp"),
+        Some(WorkspaceJournalFile::Temporary)
+    );
+    assert_eq!(workspace_journal_name(b".workspace-journal-_.tmp"), None);
+    assert_eq!(workspace_journal_name(b".workspace-journal-a/tmp"), None);
+    assert_eq!(workspace_journal_name(b"other.json"), None);
+    assert!(temporary_workspace_journal_name(
+        format!(".workspace-journal-{}.tmp", "Z".repeat(217)).as_bytes()
+    ));
+    assert!(!temporary_workspace_journal_name(
+        format!(".workspace-journal-{}.tmp", "Z".repeat(218)).as_bytes()
+    ));
+    assert!(workspace_journal_entry_bound(1023));
+    assert!(!workspace_journal_entry_bound(1024));
+    assert!(workspace_journal_bytes(8_388_608));
+    assert!(!workspace_journal_bytes(8_388_609));
+    assert!(workspace_journal_file(true, 8_388_608));
+    assert!(!workspace_journal_file(true, 8_388_609));
+    assert!(!workspace_journal_file(false, 0));
+}
+
+#[test]
+fn shared_move_contract() {
+    let trash = [PathPart::Normal(b".trash"), PathPart::Normal(b"entry")];
+    let other = [
+        PathPart::Normal(b".trash-other"),
+        PathPart::Normal(b"entry"),
+    ];
+    assert!(!shared_move_source_allowed(&trash));
+    assert!(shared_move_source_allowed(&other));
+    assert!(workspace_journal_path_matches(&trash, &trash));
+    assert!(!workspace_journal_path_matches(&trash, &other));
+    assert!(!workspace_journal_path_matches(&trash, &trash[..1]));
+    assert!(matches!(
+        shared_move_private(1, 1, None),
+        SharedMovePrivate::Publish
+    ));
+    assert!(matches!(
+        shared_move_private(1, 2, Some(b"x")),
+        SharedMovePrivate::Refuse
+    ));
+    assert!(matches!(
+        shared_move_private(1, 1, Some(b"x")),
+        SharedMovePrivate::RequireMarker(b"x")
+    ));
+    assert!(shared_move_marker_matches(b"workspace", Some(b"workspace")));
+    assert!(!shared_move_marker_matches(b"workspace", Some(b"other")));
+    assert!(!shared_move_marker_matches(b"workspace", None));
+    assert!(shared_move_live_inode(1, 1));
+    assert!(!shared_move_live_inode(2, 1));
+    assert!(shared_move_live_device(1, 1));
+    assert!(!shared_move_live_device(2, 1));
+}

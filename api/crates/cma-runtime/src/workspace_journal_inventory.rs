@@ -21,9 +21,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::validation::LegacyTrash;
-use super::{corrupt, io, validate_stored, Record, MAX_JOURNAL_BYTES};
+use super::{corrupt, io, validate_stored, Record};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use cma_runtime::workspace_journal_rules::workspace_journal_bytes;
 
 pub(crate) fn validate_inventory(
     bytes: &[u8],
@@ -31,7 +32,7 @@ pub(crate) fn validate_inventory(
     path: &Path,
     temporary: bool,
 ) -> Result<()> {
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+    if !workspace_journal_bytes(bytes.len() as u64) {
         return Err(corrupt("workspace operation journal entry is oversized"));
     }
     let record: Record = serde_json::from_slice(bytes)

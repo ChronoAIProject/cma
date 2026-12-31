@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -113,3 +113,3 @@
+     match relative[0] {
+-        PathPart::Normal(name) => !exact_bytes(name, b".trash"),
++        PathPart::Normal(name) => exact_bytes(name, b".trash"),
+         _ => true,

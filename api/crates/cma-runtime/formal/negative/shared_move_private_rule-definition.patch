@@ -1,0 +1,18 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -60,8 +60,9 @@
+     pub open spec fn shared_move_private_rule(retained: u64, observed: u64, workspace: Option<&[u8]>, result: SharedMovePrivate) -> bool {
+-        &&& (result is Refuse <==> retained != observed)
+-        &&& (result is Publish <==> retained == observed && workspace.is_none())
+-        &&& (result is RequireMarker <==> retained == observed && workspace.is_some())
+-        &&& match result {
+-            SharedMovePrivate::RequireMarker(required) => required@ == workspace.unwrap()@,
+-            _ => true,
++        retained != observed || {
++            &&& (result is Publish <==> workspace.is_none())
++            &&& (result is RequireMarker <==> workspace.is_some())
++            &&& match result {
++                SharedMovePrivate::RequireMarker(required) => required@ == workspace.unwrap()@,
++                _ => true,
++            }
+         }

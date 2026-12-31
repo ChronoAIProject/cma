@@ -1,0 +1,161 @@
+//! Admission and source custody rules for the Workspace journal.
+
+use crate::enforcement::{bytes_at, exact_bytes};
+use crate::filesystem_rules::{path_components_equal, PathPart};
+
+#[cfg(verus_keep_ghost)]
+include!("workspace_journal_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_JOURNAL_BYTES: u64 = 8 * 1024 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceJournalFile {
+    Canonical,
+    Temporary,
+}
+
+/// The canonical filename consists of the lowercase digest and the literal JSON suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_workspace_journal_name_rule(name@, result)))]
+pub fn canonical_workspace_journal_name(name: &[u8]) -> bool {
+    if name.len() != 69 || !bytes_at(name, b".json", 64) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= 64, name@.len() == 69, matches_at(name@, b".json"@, 64),
+            forall|i: int| 0 <= i < index ==> workspace_journal_lower_hex(#[trigger] name@[i]),
+        decreases 64 - index,
+    ))]
+    while index < 64 {
+        if !matches!(name[index], b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A temporary name uses the journal namespace and limits the length and ASCII spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures temporary_workspace_journal_name_rule(name@, result)))]
+pub fn temporary_workspace_journal_name(name: &[u8]) -> bool {
+    if name.len() > 240
+        || name.len() < 4
+        || !bytes_at(name, b".workspace-journal-", 0)
+        || !bytes_at(name, b".tmp", name.len() - 4)
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= name@.len() <= 240,
+            matches_at(name@, b".workspace-journal-"@, 0),
+            matches_at(name@, b".tmp"@, name@.len() - 4),
+            forall|i: int| 0 <= i < index ==> workspace_journal_name_byte(#[trigger] name@[i]),
+        decreases name@.len() - index,
+    ))]
+    while index < name.len() {
+        if !matches!(name[index], b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'-') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Any name outside the canonical and temporary namespaces invalidates the inventory.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_name_rule(name@, result)))]
+pub fn workspace_journal_name(name: &[u8]) -> Option<WorkspaceJournalFile> {
+    if canonical_workspace_journal_name(name) {
+        Some(WorkspaceJournalFile::Canonical)
+    } else if temporary_workspace_journal_name(name) {
+        Some(WorkspaceJournalFile::Temporary)
+    } else {
+        None
+    }
+}
+
+/// The directory scan refuses its 1025th entry before checking that entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_entry_bound_rule(index, result)))]
+pub fn workspace_journal_entry_bound(index: usize) -> bool {
+    index != 1024
+}
+
+/// Check the encoded and read-back byte size, including growth after open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_bytes_rule(size, result)))]
+pub fn workspace_journal_bytes(size: u64) -> bool {
+    size <= MAX_JOURNAL_BYTES
+}
+
+/// A journal entry must be a regular file within the retained format limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_file_rule(regular, size, result)))]
+pub fn workspace_journal_file(regular: bool, size: u64) -> bool {
+    regular && size <= MAX_JOURNAL_BYTES
+}
+
+/// Bind a recovery effect to all components of its observed path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_path_rule(observed@, expected@, result)))]
+pub fn workspace_journal_path_matches(
+    observed: &[PathPart<'_>],
+    expected: &[PathPart<'_>],
+) -> bool {
+    observed.len() == expected.len()
+        && path_components_equal(observed, 0, expected, 0, observed.len())
+}
+
+/// A recorded shared move cannot name the trash directory as its source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_source_rule(relative@, result)))]
+pub fn shared_move_source_allowed(relative: &[PathPart<'_>]) -> bool {
+    if relative.is_empty() {
+        return true;
+    }
+    match relative[0] {
+        PathPart::Normal(name) => !exact_bytes(name, b".trash"),
+        _ => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SharedMovePrivate<'a> {
+    Refuse,
+    Publish,
+    RequireMarker(&'a [u8]),
+}
+
+/// Require the recorded inode before publishing a shared move or reading its workspace marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_private_rule(retained, observed, workspace, result)))]
+pub fn shared_move_private(
+    retained: u64,
+    observed: u64,
+    workspace: Option<&[u8]>,
+) -> SharedMovePrivate<'_> {
+    if retained != observed {
+        return SharedMovePrivate::Refuse;
+    }
+    match workspace {
+        Some(workspace) => SharedMovePrivate::RequireMarker(workspace),
+        None => SharedMovePrivate::Publish,
+    }
+}
+
+/// A workspace-marked move requires the exact marker for the recorded Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_marker_rule(expected@, observed, result)))]
+pub fn shared_move_marker_matches(expected: &[u8], observed: Option<&[u8]>) -> bool {
+    match observed {
+        Some(marked) => exact_bytes(expected, marked),
+        None => false,
+    }
+}
+
+/// Observe a live source on the home device only when its inode still matches the receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_live_inode_rule(observed, retained, result)))]
+pub fn shared_move_live_inode(observed: u64, retained: u64) -> bool {
+    observed == retained
+}
+
+/// An unchanged source in the current home must be retained on its original path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_live_device_rule(observed, home, result)))]
+pub fn shared_move_live_device(observed: u64, home: u64) -> bool {
+    observed == home
+}
