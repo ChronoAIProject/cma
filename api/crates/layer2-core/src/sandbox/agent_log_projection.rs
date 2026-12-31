@@ -17,6 +17,9 @@ use cma_conversation_domain::log_projection::{
     TurnFactPositions, TurnFactValidation, UsageTarget, MAX_PUBLICATION_ROWS,
 };
 use cma_conversation_domain::log_replay::{turn_start, TurnStart};
+use cma_conversation_domain::projected_queue::{
+    queue_is_projected, queued_origin_is_open, queued_source_is_certified,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -289,13 +292,12 @@ impl AgentLogProjectionState {
         ) {
             return Err("Agent steering fence has no adjacent owner message".into());
         }
-        if queued_owner.is_some_and(|sequence| {
-            sequence >= entry.seq
-                || !self
-                    .unconsumed_queue
-                    .iter()
-                    .any(|source| source.sequence == sequence)
-        }) {
+        let held = queued_owner.is_some_and(|sequence| {
+            self.unconsumed_queue
+                .iter()
+                .any(|source| source.sequence == sequence)
+        });
+        if !queued_origin_is_open(queued_owner, held, entry.seq) {
             return Err("queued turn has no unconsumed original owner message".into());
         }
         let changes = self.apply(agent, entry, queued_owner)?;
@@ -309,13 +311,11 @@ impl AgentLogProjectionState {
             return Err("queued source is not an original owner message".into());
         };
         let hash = legacy::payload_digest(content);
-        if entry.seq == 0
-            || entry.seq > self.through_seq
-            || !self
-                .unconsumed_queue
-                .iter()
-                .any(|source| source.sequence == entry.seq && source.payload_sha256 == hash)
-        {
+        let held = self
+            .unconsumed_queue
+            .iter()
+            .any(|source| source.sequence == entry.seq && source.payload_sha256 == hash);
+        if !queued_source_is_certified(entry.seq, self.through_seq, held) {
             return Err("queued source differs from certified owner input".into());
         }
         Ok(())
@@ -351,6 +351,22 @@ impl AgentLogProjectionState {
         ) {
             return Err("Agent generation maxima disagree with the certified projection".into());
         }
+        let queued = agent
+            .conversation
+            .queued_messages
+            .iter()
+            .filter(|queued| queued.state == super::QueuedMessageState::Queued)
+            .collect::<Vec<_>>();
+        let rows = self
+            .unconsumed_queue
+            .iter()
+            .map(|source| source.sequence)
+            .collect::<Vec<_>>();
+        let same_content = self.unconsumed_queue.iter().all(|source| {
+            queued.iter().any(|queued| {
+                queued.sequence == source.sequence && queued.payload_sha256 == source.payload_sha256
+            })
+        });
         if !valid_projection_head(ProjectionHead {
             through: self.through_seq,
             source_head: agent.conversation.last_seq,
@@ -370,30 +386,13 @@ impl AgentLogProjectionState {
             self.latest_commands,
             self.latest_plan,
             self.latest_metadata,
-        ) || self.unconsumed_queue.len() > super::MAX_QUEUED_AGENT_MESSAGES
-            || self.unconsumed_queue.len()
-                != agent
-                    .conversation
-                    .queued_messages
-                    .iter()
-                    .filter(|queued| queued.state == super::QueuedMessageState::Queued)
-                    .count()
-            || self
-                .unconsumed_queue
-                .windows(2)
-                .any(|pair| pair[0].sequence >= pair[1].sequence)
-            || self
-                .unconsumed_queue
-                .iter()
-                .any(|source| source.sequence == 0 || source.sequence > self.through_seq)
-            || self.unconsumed_queue.iter().any(|source| {
-                !agent.conversation.queued_messages.iter().any(|queued| {
-                    queued.state == super::QueuedMessageState::Queued
-                        && queued.sequence == source.sequence
-                        && queued.payload_sha256 == source.payload_sha256
-                })
-            })
-        {
+        ) || !queue_is_projected(
+            &rows,
+            self.through_seq,
+            queued.len(),
+            super::MAX_QUEUED_AGENT_MESSAGES,
+            same_content,
+        ) {
             return Err("Agent log projection does not cover the aggregate".into());
         }
         if let Some(turn) = &self.active {

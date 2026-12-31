@@ -156,6 +156,8 @@ mod live_fragment_text;
 mod log_replay;
 #[path = "boundary/mutation_admission.rs"]
 mod mutation_admission;
+#[path = "boundary/observed_metadata.rs"]
+mod observed_metadata;
 #[path = "boundary/output_binding.rs"]
 mod output_binding;
 #[path = "boundary/output_commit.rs"]
@@ -164,6 +166,8 @@ mod output_commit;
 mod output_evidence;
 #[path = "boundary/output_pages.rs"]
 mod output_pages;
+#[path = "boundary/projected_queue.rs"]
+mod projected_queue;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
 #[path = "boundary/queued_promotion.rs"]

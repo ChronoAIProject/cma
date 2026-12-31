@@ -1,6 +1,10 @@
 use cma_conversation_domain::agent_usage::{
     usage_advanced, TurnUsage, UsageProgress, UsageSnapshot,
 };
+use cma_conversation_domain::observed_metadata::{
+    is_setup_preview, replaces_description, valid_observed_description, valid_observed_directory,
+    valid_observed_turn, DescriptionOrigin, PreviewedPrompt,
+};
 
 use super::conversation_fold::{changed, FoldedConversationUpdate};
 use super::{
@@ -19,48 +23,42 @@ pub(super) fn metadata(
     if let Some(path) = observation
         .working_directory
         .as_ref()
-        .filter(|p| p.starts_with('/') && p.len() <= 4096 && !p.chars().any(char::is_control))
+        .filter(|path| valid_observed_directory(path))
     {
         metadata.working_directory = Some(path.clone());
     }
     if let Some(description) = observation
         .description
         .as_ref()
-        .filter(|d| !d.trim().is_empty() && d.len() <= 4096 && !d.chars().any(char::is_control))
+        .filter(|text| valid_observed_description(text))
     {
-        let has_task_title = metadata.description_source
-            == Some(super::AgentDescriptionSource::ProviderTitle)
-            || (metadata.description_source == Some(super::AgentDescriptionSource::PromptPreview)
-                && !metadata.description_is_setup_preview);
-        if !has_task_title
-            || observation.description_source == Some(super::AgentDescriptionSource::ProviderTitle)
-        {
-            let retained_setup = observation.description_input.is_none()
-                && metadata.description.as_ref() == Some(description)
+        let next = description_origin(observation.description_source);
+        let held = description_origin(metadata.description_source);
+        if replaces_description(held, metadata.description_is_setup_preview, next) {
+            let repeated = metadata.description.as_ref() == Some(description)
                 && metadata.description_is_setup_preview;
-            metadata.description_is_setup_preview = observation.description_source
-                == Some(super::AgentDescriptionSource::PromptPreview)
-                && (retained_setup
-                    || current
-                        .conversation
-                        .first_message
-                        .as_ref()
-                        .is_some_and(|message| {
-                            message.purpose == Some(super::FirstMessagePurpose::Setup)
-                                && message.turn_sequence.is_some()
-                                && match observation.description_input.as_ref() {
-                                    Some(
-                                        layer3_adapter::ConversationDescriptionInput::Current(text),
-                                    ) => {
-                                        message.turn_sequence == current.conversation.active_turn
-                                            && text == &message.text
-                                    }
-                                    Some(layer3_adapter::ConversationDescriptionInput::First(
-                                        text,
-                                    )) => text == &message.text,
-                                    None => false,
-                                }
-                        }));
+            let setup = current
+                .conversation
+                .first_message
+                .as_ref()
+                .filter(|message| message.purpose == Some(super::FirstMessagePurpose::Setup));
+            let prompt = observation.description_input.as_ref().map(|input| {
+                let (current, text) = match input {
+                    layer3_adapter::ConversationDescriptionInput::Current(text) => (true, text),
+                    layer3_adapter::ConversationDescriptionInput::First(text) => (false, text),
+                };
+                PreviewedPrompt {
+                    current,
+                    same_text: setup.is_some_and(|message| text == &message.text),
+                }
+            });
+            metadata.description_is_setup_preview = is_setup_preview(
+                next,
+                repeated,
+                prompt,
+                setup.and_then(|message| message.turn_sequence),
+                current.conversation.active_turn,
+            );
             metadata.description = Some(description.clone());
             metadata.description_source = observation.description_source;
         }
@@ -89,10 +87,7 @@ pub(super) fn usage(
     let Some(conversation_id) = current.conversation.conversation_id.as_ref() else {
         return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
     };
-    if observation.turn_id.is_empty()
-        || observation.turn_id.len() > 256
-        || observation.turn_id.chars().any(char::is_control)
-    {
+    if !valid_observed_turn(&observation.turn_id) {
         return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
     }
     let previous = current.conversation.observations.usage.as_ref();
@@ -144,6 +139,14 @@ pub(super) fn usage(
         false,
         at,
     )
+}
+
+const fn description_origin(source: Option<super::AgentDescriptionSource>) -> DescriptionOrigin {
+    match source {
+        Some(super::AgentDescriptionSource::ProviderTitle) => DescriptionOrigin::Title,
+        Some(super::AgentDescriptionSource::PromptPreview) => DescriptionOrigin::Preview,
+        None => DescriptionOrigin::Unknown,
+    }
 }
 
 fn usage_progress(usage: &AgentUsageCheckpoint) -> UsageProgress {
