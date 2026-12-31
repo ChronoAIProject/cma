@@ -6,14 +6,11 @@ use vstd::prelude::*;
 verus! {
 
 pub fn check_credential_generation_successor(reserved: u64) {
-    let maximum = credential_generation_successor(u64::MAX - 1);
-    let exhausted = credential_generation_successor(u64::MAX);
-    assert(maximum == Some(u64::MAX) && exhausted.is_none()); // checks credential_generation_successor_rule with revocation_debt_client::check_credential_generation_successor in service_access_successor::revocation_debt_and_generation_boundaries
     let actual = credential_generation_successor(reserved);
-    assert((actual is None) == (reserved == u64::MAX));
-    if let Some(next) = actual {
-        assert(next as int == reserved as int + 1);
-    }
+    assert(match actual { // checks credential_generation_successor_rule with revocation_debt_client::check_credential_generation_successor in service_access_successor::revocation_debt_and_generation_boundaries
+        Some(next) => next as int == reserved as int + 1,
+        None => reserved == u64::MAX,
+    });
 }
 
 pub fn check_revocation_debt_replay(
