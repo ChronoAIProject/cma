@@ -1,0 +1,7 @@
+--- a/src/signing_keys/transport_spec.rs
++++ b/src/signing_keys/transport_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn key_fetch_request_rule(url: &str, limit: usize, request: (&str, usize)) -> bool {
+-    request.0@ == url@ && request.1 == limit
++    request.0@ == url@ && request.1 >= limit
+ }

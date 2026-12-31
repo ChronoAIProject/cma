@@ -2,6 +2,6 @@
 +++ b/src/signing_keys/lookup_spec.rs
 @@ -19,3 +19,3 @@
  ) -> bool {
--    result.0 == sender && result.1 == Some(joined) && result.2 == caller
-+    result.0 == sender && (result.1 == Some(joined) || result.1 == Some(caller)) && result.2 == caller
- }
+-    &&& result.0@[0] == RefreshStart::InstallReceiver(joined)
++    &&& (result.0@[0] == RefreshStart::InstallReceiver(joined) || result.0@[0] == RefreshStart::SpawnTask(sender))
+     &&& result.0@[1] == RefreshStart::SpawnTask(sender)

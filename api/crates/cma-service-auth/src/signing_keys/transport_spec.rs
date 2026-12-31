@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn key_fetch_request_rule(url: &str, limit: usize, request: (&str, usize)) -> bool {
+    request.0@ == url@ && request.1 == limit
+}
+
 pub open spec fn key_response_rule(status: u16, response: KeyResponse) -> bool {
     match response {
         KeyResponse::ReadBody => 200 <= status <= 299,

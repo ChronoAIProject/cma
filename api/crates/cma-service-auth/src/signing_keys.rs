@@ -3,11 +3,11 @@ use self::http_policy::{key_http_policy, KeyHttpPolicy, KeyTotalTimeout};
 use self::lookup::{
     clear_lost_refresh, completed_key, endpoint_full, endpoint_referenced, key_cache_defaults,
     key_window_open, plan_completed_flight, plan_lookup, plan_refresh_publication, prepare_refresh,
-    CompletedFlight, FlightRole, Lookup, RecheckedCache, RefreshStep,
+    CompletedFlight, FlightRole, Lookup, RecheckedCache, RefreshStart, RefreshStep,
 };
 use self::transport::{
     allows_announced_length, allows_key_body_chunk, connection_source, key_body_failure,
-    key_request_failure, key_response, IoSource, KeyResponse,
+    key_fetch_request, key_request_failure, key_response, IoSource, KeyResponse,
 };
 use crate::retry_after::RetryAfter;
 use std::{
@@ -93,8 +93,9 @@ pub trait Fetcher: Send + Sync + 'static {
 type HintParser = fn(&reqwest::header::HeaderMap) -> RetryAfter;
 struct HttpFetcher(reqwest::Client, Option<HintParser>);
 impl Fetcher for HttpFetcher {
-    // formal: no decision — Box the existing refresh future with the original URL and body limit.
+    // formal: core — Return the pinned HTTP reader with the caller's exact request. | HTTP future boundary | Box pins the reader borrowing this fetcher and the original request URL. | signing_keys::transport::key_fetch_request
     fn fetch<'a>(&'a self, url: &'a str, max_body_bytes: usize) -> FetchFuture<'a> {
+        let (url, max_body_bytes) = key_fetch_request(url, max_body_bytes);
         Box::pin(self.read(url, max_body_bytes))
     }
 }
@@ -371,20 +372,24 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     // formal: core — Install the new join receiver before giving its sender to the one refresh task. | Tokio watch and task | The watch clone shares the same channel and spawn owns its sole publication sender. | signing_keys::lookup::prepare_refresh
     fn start(&self, url: &str, entry: &Entry<K, E>, cache: &mut Cached<K, E>) -> Refresh<K, E> {
         let (sender, receiver) = watch::channel(None);
-        let (sender, flight, receiver) = prepare_refresh(sender, receiver.clone(), receiver);
-        cache.flight = flight;
-        let (entry, fetcher, url) = (entry.clone(), self.fetcher.clone(), url.to_owned());
-        let (config, parse, transport_error) = (self.config, self.parse, self.transport_error);
-        // The task owns the refresh; dropping any request cannot cancel it.
-        tokio::spawn(Self::run_refresh(
-            entry,
-            fetcher,
-            url,
-            config,
-            parse,
-            transport_error,
-            sender,
-        ));
+        let (steps, receiver) = prepare_refresh(sender, receiver.clone(), receiver);
+        for step in steps {
+            match step {
+                RefreshStart::InstallReceiver(joined) => cache.flight = Some(joined),
+                RefreshStart::SpawnTask(sender) => {
+                    // The task owns the refresh independently of every request.
+                    tokio::spawn(Self::run_refresh(
+                        entry.clone(),
+                        self.fetcher.clone(),
+                        url.to_owned(),
+                        self.config,
+                        self.parse,
+                        self.transport_error,
+                        sender,
+                    ));
+                }
+            }
+        }
         receiver
     }
 

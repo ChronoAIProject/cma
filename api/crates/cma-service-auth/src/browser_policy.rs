@@ -5,6 +5,12 @@ include!("browser_policy_spec.rs");
 
 use crate::AuthError;
 
+/// Projection — Pass the handle's exact UTF-8 bytes to its storage key digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_handle_bytes_rule(handle, result)))]
+pub fn browser_handle_bytes(handle: &str) -> &[u8] {
+    handle.as_bytes()
+}
+
 /// Rule — Retain the full successful entropy buffer and refuse a failed fill.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_entropy_rule(observed, result)))]
 pub fn browser_entropy(observed: Result<[u8; 32], ()>) -> Result<[u8; 32], AuthError> {

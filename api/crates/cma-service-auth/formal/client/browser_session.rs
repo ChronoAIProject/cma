@@ -7,8 +7,16 @@ use cma_service_auth::{
     browser_store_plan, BrowserRecordKind, BrowserRoute, BrowserWrite,
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_browser_handle_bytes(handle: &str) {
+    let bytes = cma_service_auth::browser_handle_bytes(handle);
+    let fixture = cma_service_auth::browser_handle_bytes("Aé");
+    let expected = "Aé".as_bytes();
+    assert(bytes@ == handle.spec_bytes() && fixture@ == expected@); // checks browser_handle_bytes_rule as browser-handle-bytes with browser_session::check_browser_handle_bytes in browser_session::browser_logout_deletes_only_the_selected_session_before_clearing
+}
 
 pub fn check_browser_entropy(bytes: [u8; 32]) {
     let issued = browser_entropy(Ok(bytes));

@@ -658,7 +658,7 @@ async fn browser_logout_deletes_only_the_selected_session_before_clearing() {
         assert_eq!(
             target.get_document("q").unwrap(),
             &doc! {
-                "_id": URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, HANDLE.as_bytes())),
+                "_id": "ZtNPunH49FD35FWYhT5Tv8I7vRKQJ8uxMaL0_9eHjNA",
                 "kind": "session",
             }
         );

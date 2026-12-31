@@ -53,7 +53,7 @@ fn read_retry_hint(headers: &reqwest::header::HeaderMap) -> RetryAfter {
 async fn serve_once(reply: impl Into<String>, hold_open: bool) -> (String, JoinHandle<()>) {
     let reply = reply.into();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let url = format!("http://{}/keys", listener.local_addr().unwrap());
+    let url = format!("http://{}/keys?slot=7", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
@@ -64,6 +64,7 @@ async fn serve_once(reply: impl Into<String>, hold_open: bool) -> (String, JoinH
             request.extend_from_slice(&chunk[..count]);
             assert!(request.len() <= 8192);
         }
+        assert!(request.starts_with(b"GET /keys?slot=7 HTTP/1.1\r\n"));
         socket.write_all(reply.as_bytes()).await.unwrap();
         if hold_open {
             future::pending::<()>().await;
@@ -336,6 +337,45 @@ async fn cache_refresh_survives_cancellation_of_its_first_waiter() {
     drop(first);
     fetcher.ready.notify_one();
     assert!(joined.await.is_ok());
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
+}
+
+#[derive(Debug)]
+struct RecoveryKeys;
+
+impl KeySet for RecoveryKeys {
+    fn contains(&self, kid: &str) -> bool {
+        assert_ne!(kid, "fixture-panic", "fixture poisons the held cache mutex");
+        kid == "retained"
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn poisoned_cache_recovers_its_exact_existing_key_set() {
+    let fetcher = Arc::new(DelayedFirst {
+        calls: AtomicUsize::new(0),
+        started: Notify::new(),
+        ready: Notify::new(),
+    });
+    let cache = Arc::new(Cache::with_fetcher(
+        Config::new(Duration::from_secs(30), 1),
+        |bytes| parse(bytes).map(|_| RecoveryKeys),
+        identity,
+        fetcher.clone(),
+    ));
+    fetcher.ready.notify_one();
+    let original = cache.keys_for("fixture-endpoint", "retained").await.unwrap();
+
+    let doomed = Arc::clone(&cache);
+    let panic = tokio::spawn(async move {
+        doomed.keys_for("fixture-endpoint", "fixture-panic").await
+    })
+    .await
+    .expect_err("fixture must poison the lock in the cached lookup");
+    assert!(panic.is_panic());
+
+    let recovered = cache.keys_for("fixture-endpoint", "retained").await.unwrap();
+    assert!(Arc::ptr_eq(&original, &recovered));
     assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
 }
 

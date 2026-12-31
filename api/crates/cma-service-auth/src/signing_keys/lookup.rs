@@ -22,10 +22,16 @@ pub fn key_cache_defaults<T>(ttl: T, max_endpoints: usize) -> KeyCacheDefaults<T
     }
 }
 
-/// Rule — Keep the new publication sender and both receivers, with the join receiver installed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshStart<S, R> {
+    InstallReceiver(R),
+    SpawnTask(S),
+}
+
+/// Rule — Install the join receiver before giving the sender to the refresh task.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_refresh_rule(sender, joined, caller, result)))]
-pub fn prepare_refresh<S, R>(sender: S, joined: R, caller: R) -> (S, Option<R>, R) {
-    (sender, Some(joined), caller)
+pub fn prepare_refresh<S, R>(sender: S, joined: R, caller: R) -> ([RefreshStart<S, R>; 2], R) {
+    ([RefreshStart::InstallReceiver(joined), RefreshStart::SpawnTask(sender)], caller)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

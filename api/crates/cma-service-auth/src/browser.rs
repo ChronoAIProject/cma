@@ -1,7 +1,7 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
-    browser_entropy, browser_header_plan, browser_location, browser_record_access,
+    browser_entropy, browser_handle_bytes, browser_header_plan, browser_location, browser_record_access,
     browser_revocation, browser_route_table, browser_schema_policy, browser_status, browser_validator,
     browser_store_plan, browser_ttl, bypasses_browser_session, check_origin, cookie_suffix,
     matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserRoute,
@@ -425,9 +425,9 @@ fn random() -> Result<String, AuthError> {
         .map_err(|_| ());
     Ok(URL_SAFE_NO_PAD.encode(browser_entropy(observed)?))
 }
-// formal: no decision — Forward the bytes through the fixed SHA-256 and base64 encoders.
+// formal: core — Encode the SHA-256 digest of the complete original handle. | Ring and base64 | Ring digests the proved byte slice once and base64url encodes that result without padding. | browser_policy::browser_handle_bytes
 fn hash(value: &str) -> String {
-    URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, value.as_bytes()))
+    URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, browser_handle_bytes(value)))
 }
 impl IntoResponse for AuthError {
     // formal: core — Use browser_status for the HTTP status and preserve the existing error detail and no-store header. | HTTP boundary | Axum response and Serde JSON construction. | browser_policy::browser_status

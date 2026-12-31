@@ -15,9 +15,11 @@ pub open spec fn prepared_refresh_rule<S, R>(
     sender: S,
     joined: R,
     caller: R,
-    result: (S, Option<R>, R),
+    result: ([RefreshStart<S, R>; 2], R),
 ) -> bool {
-    result.0 == sender && result.1 == Some(joined) && result.2 == caller
+    &&& result.0@[0] == RefreshStart::InstallReceiver(joined)
+    &&& result.0@[1] == RefreshStart::SpawnTask(sender)
+    &&& result.1 == caller
 }
 
 pub open spec fn refresh_publication_rule(success: bool, steps: Seq<RefreshStep>) -> bool {

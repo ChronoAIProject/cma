@@ -2,6 +2,10 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn browser_handle_bytes_rule(handle: &str, bytes: &[u8]) -> bool {
+    bytes@ == handle.spec_bytes()
+}
+
 pub open spec fn browser_validator_rule(plan: BrowserValidator) -> bool {
     &&& (plan.schema@, plan.bson_type@, plan.object@) == ("$jsonSchema"@, "bsonType"@, "object"@)
     &&& plan.additional_fields.0@ == "additionalProperties"@ && !plan.additional_fields.1

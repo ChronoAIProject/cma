@@ -5,6 +5,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("transport_spec.rs");
 
+/// Rule — The HTTP request borrows the caller's URL and retains its exact body limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_fetch_request_rule(url, limit, result)))]
+pub fn key_fetch_request(url: &str, limit: usize) -> (&str, usize) {
+    (url, limit)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyResponse {

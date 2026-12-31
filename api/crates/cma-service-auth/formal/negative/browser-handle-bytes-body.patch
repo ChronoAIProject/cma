@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -10,3 +10,3 @@
+ pub fn browser_handle_bytes(handle: &str) -> &[u8] {
+-    handle.as_bytes()
++    "".as_bytes()
+ }

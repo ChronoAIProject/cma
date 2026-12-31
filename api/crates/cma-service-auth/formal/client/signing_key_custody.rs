@@ -16,8 +16,16 @@ pub fn check_key_cache_defaults<T>(ttl: T, limit: usize) {
 pub fn check_refresh_preparation<S, R>(sender: S, joined: R, caller: R) {
     let retained = cma_service_auth::prepare_refresh(sender, joined, caller);
     let concrete = cma_service_auth::prepare_refresh(17u32, 5u64, 9u64);
-    assert(retained.0 == sender && retained.1 == Some(joined) && retained.2 == caller // checks prepared_refresh_rule as key-refresh-prepare with signing_key_custody::check_refresh_preparation in signing_key_custody::cache_refresh_survives_cancellation_of_its_first_waiter
-        && concrete.0 == 17 && concrete.1 == Some(5) && concrete.2 == 9);
+    use cma_service_auth::RefreshStart;
+    assert(retained.0@[0] == RefreshStart::InstallReceiver(joined) && retained.0@[1] == RefreshStart::SpawnTask(sender) && retained.1 == caller // checks prepared_refresh_rule as key-refresh-prepare with signing_key_custody::check_refresh_preparation in signing_key_custody::cache_refresh_survives_cancellation_of_its_first_waiter
+        && concrete.0@[0] == RefreshStart::InstallReceiver(5u64)
+        && concrete.0@[1] == RefreshStart::SpawnTask(17u32) && concrete.1 == 9u64);
+}
+
+pub fn check_key_fetch_request(url: &str, limit: usize) {
+    let request = cma_service_auth::key_fetch_request(url, limit);
+    let zero = cma_service_auth::key_fetch_request("http://fixture.test/keys?slot=7", 0);
+    assert(request.0@ == url@ && request.1 == limit && zero.0@ == "http://fixture.test/keys?slot=7"@ && zero.1 == 0); // checks key_fetch_request_rule as key-fetch-request with signing_key_custody::check_key_fetch_request in signing_key_custody::http_refresh_distinguishes_retry_hint_and_body_bounds
 }
 
 pub fn check_key_http_policy<T>(override_timeout: T) {
