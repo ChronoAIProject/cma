@@ -11,6 +11,7 @@ use cma_am_mongo_primitives::guarded::{
 use cma_core_store::workspace_removal_admission::{
     prepare_workspace_removal, rules::removal_admitted, RemovalInstallation, WorkspaceRemovalUpdate,
 };
+use cma_core_store::worktrees::rules::cas_matched_one;
 use mongodb::bson::Document;
 
 pub(in crate::store) async fn stage_workspace_removal(
@@ -51,7 +52,7 @@ pub(in crate::store) async fn stage_workspace_removal(
                 .session(&mut *session)
                 .await
                 .map_err(ApplyError::Driver)?;
-            if updated.matched_count != 1 {
+            if !cas_matched_one(updated.matched_count) {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
             PreemptionOutcome::Applied {
