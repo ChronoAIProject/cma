@@ -1,9 +1,11 @@
 use super::*;
+use crate::guild_permission_rules::{guild_mutation_reply, GuildMutationReply};
 use axum::extract::Path;
 use layer2_core::{guild_shares::GuildShareId, AgentId};
 
 type Body<T> = Result<RequestBody<T>, super::super::BodyProblem>;
 
+// formal: no decision — Render the original service share or refusal without transforming its payload.
 fn changed(result: Result<layer2_core::guild_shares::GuildShare, GuildShareError>) -> Response {
     match result {
         Ok(share) => Json(GuildShareView::from(share)).into_response(),
@@ -13,6 +15,7 @@ fn changed(result: Result<layer2_core::guild_shares::GuildShare, GuildShareError
 
 /// Share one of the caller's Agents with a Guild workspace. Repeating the
 /// request returns the share that already exists and changes nothing.
+// formal: core — Forward the decoded targets and original caller and use the service's proved reply projection. | guild_permission_rules::guild_mutation_reply
 #[utoipa::path(post, path = "/api/v1/guild-shares", tag = "guild shares",
     request_body = CreateGuildShareRequest,
     responses((status = 201, description = "Share created", body = GuildShareView),
@@ -35,23 +38,19 @@ pub(crate) async fn create(
         Ok(body) => body,
         Err(error) => return error.into_response(),
     };
-    match service
+    let outcome = service
         .create(&caller, &AgentId(body.agent_id), &body.guild_workspace_id)
-        .await
-    {
-        Ok((share, created)) => {
-            let status = if created {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            };
-            (status, Json(GuildShareView::from(share))).into_response()
-        }
-        Err(error) => GuildShareProblem(error).into_response(),
-    }
+        .await;
+    let (status, share) = match guild_mutation_reply(outcome) {
+        GuildMutationReply::Created(share) => (StatusCode::CREATED, share),
+        GuildMutationReply::Retained(share) => (StatusCode::OK, share),
+        GuildMutationReply::Refused(error) => return GuildShareProblem(error).into_response(),
+    };
+    (status, Json(GuildShareView::from(share))).into_response()
 }
 
 /// Stop sharing. The share keeps its id and can be restored.
+// formal: no decision — Forward the original caller, share ID and decoded version to cancellation.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/cancel", tag = "guild shares",
     params(("id" = String, Path)), request_body = GuildShareVersionRequest,
     responses((status = 200, body = GuildShareView),
@@ -82,6 +81,7 @@ pub(crate) async fn cancel(
 }
 
 /// Share the same Agent with the same workspace again under the same id.
+// formal: no decision — Forward the original caller, share ID and decoded version to restoration.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/restore", tag = "guild shares",
     params(("id" = String, Path)), request_body = GuildShareVersionRequest,
     responses((status = 200, body = GuildShareView),
@@ -112,6 +112,7 @@ pub(crate) async fn restore(
 }
 
 /// Declare that another of the caller's Agents continues the shared one.
+// formal: no decision — Forward the original caller, share ID and decoded version and Agent to replacement.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/replace-agent", tag = "guild shares",
     params(("id" = String, Path)), request_body = ReplaceGuildShareAgentRequest,
     responses((status = 200, body = GuildShareView),

@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -29,3 +29,3 @@
+         Ok((record, true)) => GuildMutationReply::Created(record),
+-        Ok((record, false)) => GuildMutationReply::Retained(record),
++        Ok((record, false)) => GuildMutationReply::Created(record),
+         Err(error) => GuildMutationReply::Refused(error),

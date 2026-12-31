@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules_spec.rs
++++ b/src/guild_permission_rules_spec.rs
+@@ -73,3 +73,3 @@
+     &&& (result == Ok(422u16) <==> refusal is Invalid)
+-    &&& (result == Ok(404u16) <==> refusal is GrantNotFound)
++    &&& (result == Ok(404u16) ==> refusal is GrantNotFound)
+     &&& (result == Ok(409u16) <==> refusal is GrantActive)

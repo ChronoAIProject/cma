@@ -7,6 +7,8 @@ pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;
 mod entity_tag;
+#[doc(hidden)]
+pub mod guild_permission_rules;
 mod http_problem;
 #[doc(hidden)]
 pub mod model_lineage;

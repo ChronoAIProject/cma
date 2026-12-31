@@ -1,0 +1,10 @@
+--- a/src/guild_permission_rules_spec.rs
++++ b/src/guild_permission_rules_spec.rs
+@@ -19,7 +19,2 @@
+         outcome == Ok((record, true))
+-    } else {
+-        true
+-    })
+-    &&& (if let GuildMutationReply::Retained(record) = result {
+-        outcome == Ok((record, false))
+     } else {

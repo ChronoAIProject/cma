@@ -5,6 +5,8 @@ use cma_api_rest::{
 };
 use vstd::prelude::*;
 
+mod guild_permission_client;
+
 use cma_api_rest::{
     desktop_origin_allowed, guild_share_person_allowed, live_event_allowed,
     owner_session_authority, profile_reader_allowed, profile_revision_visible,

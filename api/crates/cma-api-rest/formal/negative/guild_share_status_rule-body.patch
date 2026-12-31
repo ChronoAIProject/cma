@@ -1,0 +1,8 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -89,3 +89,4 @@
+     match refusal {
+-        Forbidden | AccountDeletionInProgress => 403,
++        Forbidden => 403,
++        AccountDeletionInProgress => 409,
+         NotFound => 404,

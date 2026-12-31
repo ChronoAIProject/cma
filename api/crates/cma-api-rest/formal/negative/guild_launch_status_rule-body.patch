@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -115,3 +115,3 @@
+         Invalid => Ok(422),
+-        GrantNotFound => Ok(404),
++        GrantNotFound => Ok(409),
+         GrantActive => Ok(409),

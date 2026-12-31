@@ -1920,3 +1920,113 @@ use cma_api_rest::rest::{trigger_assets_router, TriggerAssetsState};
 #[path = "../src/rest/trigger_assets_test_support.rs"]
 mod trigger_assets_test_support;
 mod trigger_assets;
+
+#[test]
+fn guild_share_route_recognizes_only_exact_path_boundaries() {
+    use cma_api_rest::rest::guild_shares_matches_path;
+
+    for path in [
+        "/api/v1/guild-shares",
+        "/api/v1/guild-shares/",
+        "/api/v1/guild-shares/gsh_fixture/launch-grants",
+    ] {
+        assert!(guild_shares_matches_path(path), "{path}");
+    }
+    for path in [
+        "/api/v1/guild-share",
+        "/api/v1/guild-shares-other",
+        "/api/v1/guild-shares%2Ffixture",
+        "/api/v1/guild-sharesé/fixture",
+    ] {
+        assert!(!guild_shares_matches_path(path), "{path}");
+    }
+}
+
+#[test]
+fn guild_page_cursor_uses_the_exact_full_nonempty_page() {
+    use cma_api_rest::guild_permission_rules::guild_next_cursor_index;
+
+    for limit in 0..=100 {
+        for count in 0..=101 {
+            let old = (count == limit).then(|| (0..count).last()).flatten();
+            assert_eq!(guild_next_cursor_index(count, limit), old);
+        }
+    }
+}
+
+#[test]
+fn guild_launch_input_keeps_key_before_body() {
+    use cma_api_rest::guild_permission_rules::{guild_launch_input, GuildLaunchInputRefusal};
+
+    assert!(matches!(
+        guild_launch_input::<&str, u8, _, _>(Err("key error"), Err("body error")),
+        Err(GuildLaunchInputRefusal::Key("key error"))
+    ));
+    assert!(matches!(
+        guild_launch_input::<&str, u8, &str, &str>(Ok("key"), Err("body error")),
+        Err(GuildLaunchInputRefusal::Body("body error"))
+    ));
+    assert!(matches!(
+        guild_launch_input(Ok::<_, &str>("key"), Ok::<_, &str>(42u8)),
+        Ok(("key", 42))
+    ));
+}
+
+#[test]
+fn guild_mutation_preserves_created_and_retained_results() {
+    use cma_api_rest::guild_permission_rules::{guild_mutation_reply, GuildMutationReply};
+
+    let value = "original retained record";
+    assert!(matches!(
+        guild_mutation_reply(Ok::<_, u16>((value, true))),
+        GuildMutationReply::Created(record) if record == value
+    ));
+    assert!(matches!(
+        guild_mutation_reply(Ok::<_, u16>((value, false))),
+        GuildMutationReply::Retained(record) if record == value
+    ));
+    assert!(matches!(
+        guild_mutation_reply(Err::<(&str, bool), _>(403u16)),
+        GuildMutationReply::Refused(403)
+    ));
+}
+
+#[test]
+fn guild_share_refusals_keep_their_public_status() {
+    use cma_api_rest::guild_permission_rules::{guild_share_status, GuildShareRefusal::*};
+
+    for (refusal, status) in [
+        (Forbidden, 403),
+        (AccountDeletionInProgress, 403),
+        (NotFound, 404),
+        (Invalid, 400),
+        (VersionConflict, 409),
+        (StateConflict, 409),
+        (Closed, 409),
+        (AgentSuperseded, 409),
+        (AgentAlreadyShared, 409),
+        (SuccessorInLineage, 409),
+        (LineageFull, 409),
+        (HandoverPending, 409),
+        (Disabled, 503),
+        (Unavailable, 503),
+    ] {
+        assert_eq!(guild_share_status(refusal), status);
+    }
+}
+
+#[test]
+fn guild_launch_refusals_keep_their_public_status() {
+    use cma_api_rest::guild_permission_rules::{guild_launch_status, GuildLaunchRefusal::*};
+
+    for (refusal, expected) in [
+        (Share("the original share error"), Err("the original share error")),
+        (Invalid, Ok(422)),
+        (GrantNotFound, Ok(404)),
+        (GrantActive, Ok(409)),
+        (Disabled, Ok(503)),
+        (LimitsUnconfigured, Ok(503)),
+    ] {
+        assert_eq!(guild_launch_status(refusal), expected);
+    }
+}

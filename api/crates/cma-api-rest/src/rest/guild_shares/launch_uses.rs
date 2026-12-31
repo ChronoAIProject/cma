@@ -1,6 +1,7 @@
 //! The owner's view of what Guild did under one launch grant.
 use super::{launch_grants::GuildLaunchProblem, reads::PageParams, *};
 use axum::extract::{rejection::QueryRejection, Path, Query};
+use crate::guild_permission_rules::guild_next_cursor_index;
 use cma_trigger::guild_shares::{
     launch::{
         GuildLaunchError, GuildLaunchGrantId, GuildLaunchGrantService, GuildLaunchUse,
@@ -82,6 +83,7 @@ pub(crate) struct GuildLaunchUsePage {
 /// List the runs Guild asked for under one launch grant of the caller's
 /// share, in use id order. Each carries its own times. A run that has just
 /// finished may read as `started` for a few seconds.
+// formal: core — Forward the caller, share, grant and cursor, then apply the proved default and next cursor position. | request_rules::page_limit, guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses", tag = "guild shares",
     params(("id" = String, Path), ("grant_id" = String, Path),
         ("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
@@ -101,15 +103,14 @@ pub(crate) async fn list(
     let Query(query) = query.map_err(|_| {
         GuildLaunchError::Share(GuildShareError::Invalid("invalid launch use page request"))
     })?;
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+    let limit = crate::page_limit(query.limit, DEFAULT_PAGE);
     let after = query.cursor.map(GuildLaunchUseId);
     let grant = GuildLaunchGrantId(grant_id);
     let uses = service
         .uses(&caller, &GuildShareId(id), &grant, after.as_ref(), limit)
         .await?;
-    let next = (uses.len() == limit)
-        .then(|| uses.last().map(|row| row.use_id.0.clone()))
-        .flatten();
+    let next = guild_next_cursor_index(uses.len(), limit)
+        .map(|index| uses[index].use_id.0.clone());
     Ok(Json(GuildLaunchUsePage {
         items: uses
             .into_iter()

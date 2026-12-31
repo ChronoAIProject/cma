@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn guild_next_cursor_index(row_count: usize, limit: usize) -> Option<usize> {
+-    if row_count == limit && row_count != 0 {
++    if row_count >= limit && row_count != 0 {
+         Some(row_count - 1)

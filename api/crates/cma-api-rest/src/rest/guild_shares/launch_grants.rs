@@ -1,5 +1,9 @@
 //! Owner management of the launch grants of a Guild share.
 use super::{reads::PageParams, *};
+use crate::guild_permission_rules::{
+    guild_launch_input, guild_launch_status, guild_mutation_reply, guild_next_cursor_index,
+    GuildLaunchInputRefusal, GuildLaunchRefusal, GuildMutationReply,
+};
 use crate::rest::idempotency::IdempotencyKey;
 use axum::extract::{rejection::QueryRejection, Path, Query};
 use cma_trigger::guild_shares::{
@@ -170,17 +174,20 @@ impl From<GuildLaunchError> for GuildLaunchProblem {
 }
 
 impl IntoResponse for GuildLaunchProblem {
+    // formal: core — Preserve the nested share refusal or render the launch refusal with its proved status. | guild_permission_rules::guild_launch_status
     fn into_response(self) -> Response {
-        let status = match &self.0 {
-            GuildLaunchError::Share(error) => {
-                return GuildShareProblem(error.clone()).into_response();
-            }
-            GuildLaunchError::Invalid(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            GuildLaunchError::GrantNotFound => StatusCode::NOT_FOUND,
-            GuildLaunchError::GrantActive => StatusCode::CONFLICT,
-            GuildLaunchError::Disabled | GuildLaunchError::LimitsUnconfigured => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+        let refusal = match &self.0 {
+            GuildLaunchError::Share(error) => GuildLaunchRefusal::Share(error),
+            GuildLaunchError::Invalid(_) => GuildLaunchRefusal::Invalid,
+            GuildLaunchError::GrantNotFound => GuildLaunchRefusal::GrantNotFound,
+            GuildLaunchError::GrantActive => GuildLaunchRefusal::GrantActive,
+            GuildLaunchError::Disabled => GuildLaunchRefusal::Disabled,
+            GuildLaunchError::LimitsUnconfigured => GuildLaunchRefusal::LimitsUnconfigured,
+        };
+        let status = match guild_launch_status(refusal) {
+            Ok(status) => StatusCode::from_u16(status)
+                .expect("Guild launch refusal statuses are valid HTTP status codes"),
+            Err(error) => return GuildShareProblem(error.clone()).into_response(),
         };
         problem(status, self.0.code(), &self.0.to_string())
     }
@@ -188,6 +195,7 @@ impl IntoResponse for GuildLaunchProblem {
 
 /// List every launch grant of one of the caller's Guild shares, newest
 /// first, ended ones included. Daily counts follow the UTC day.
+// formal: core — Forward the exact caller, share and cursor and apply the proved page length rule. | request_rules::page_limit, guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
@@ -209,14 +217,13 @@ pub(crate) async fn list(
             "invalid launch grant page request",
         ))
     })?;
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+    let limit = crate::page_limit(query.limit, DEFAULT_PAGE);
     let after = query.cursor.map(GuildLaunchGrantId);
     let grants = service
         .list(&caller, &GuildShareId(id), after.as_ref(), limit)
         .await?;
-    let next = (grants.len() == limit)
-        .then(|| grants.last().map(|view| view.grant.grant_id.0.clone()))
-        .flatten();
+    let next = guild_next_cursor_index(grants.len(), limit)
+        .map(|index| grants[index].grant.grant_id.0.clone());
     Ok(Json(GuildLaunchGrantPage {
         items: grants.into_iter().map(GuildLaunchGrantView::from).collect(),
         next,
@@ -226,6 +233,7 @@ pub(crate) async fn list(
 /// Let Guild start the shared Agent until `expires_at`, at most 30 days
 /// ahead. A share holds one active grant. Repeating the request key returns
 /// the grant it created as it stands and never gives a new one.
+// formal: core — Apply the proved key-before-body refusal order and render the service's proved reply. | request_rules::require_idempotency_key, guild_permission_rules::guild_launch_input, guild_permission_rules::guild_mutation_reply
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("Idempotency-Key" = String, Header, description = "Names this decision; 1 to 255 visible ASCII bytes")),
@@ -248,37 +256,30 @@ pub(crate) async fn grant(
     key: IdempotencyKey,
     body: Result<RequestBody<GrantGuildLaunchRequest>, super::super::BodyProblem>,
 ) -> Response {
-    let key = match key.into_required_value() {
-        Ok(key) => key,
-        Err(error) => return error.into_response(),
-    };
-    let body = match json_body(body) {
-        Ok(body) => body,
-        Err(error) => return error.into_response(),
+    let (key, body) = match guild_launch_input(key.into_required_value(), json_body(body)) {
+        Ok(input) => input,
+        Err(GuildLaunchInputRefusal::Key(error)) => return error.into_response(),
+        Err(GuildLaunchInputRefusal::Body(error)) => return error.into_response(),
     };
     let request = GuildLaunchGrantRequest {
         expected_version: body.expected_version,
         access: body.access,
         expires_at: body.expires_at,
     };
-    match service
+    let outcome = service
         .grant(&caller, &GuildShareId(id), &request, &key)
-        .await
-    {
-        Ok((grant, created)) => {
-            let status = if created {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            };
-            (status, Json(GuildLaunchGrantView::from(grant))).into_response()
-        }
-        Err(error) => GuildLaunchProblem(error).into_response(),
-    }
+        .await;
+    let (status, grant) = match guild_mutation_reply(outcome) {
+        GuildMutationReply::Created(grant) => (StatusCode::CREATED, grant),
+        GuildMutationReply::Retained(grant) => (StatusCode::OK, grant),
+        GuildMutationReply::Refused(error) => return GuildLaunchProblem(error).into_response(),
+    };
+    (status, Json(GuildLaunchGrantView::from(grant))).into_response()
 }
 
 /// End a launch grant now. It needs no version, and repeating it returns the
 /// grant as it stands.
+// formal: no decision — Forward the caller and both route identifiers and render the original service result.
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke", tag = "guild shares",
     params(("id" = String, Path), ("grant_id" = String, Path)),
     responses((status = 200, body = GuildLaunchGrantView),

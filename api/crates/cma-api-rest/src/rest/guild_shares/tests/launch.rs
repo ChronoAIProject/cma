@@ -214,6 +214,17 @@ async fn granting_reports_whether_a_grant_was_made() {
     }
 }
 
+#[tokio::test]
+async fn grant_refuses_a_missing_key_before_a_malformed_body() {
+    let router = fixture(Vec::new(), launch_policy(), false).await;
+    let (status, problem) = give(&router, SHARE, None, json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(problem["code"], "missing_idempotency_key");
+
+    let (status, _) = give(&router, SHARE, Some("valid-key"), json!({})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 #[test]
 fn grant_schema_names_the_exact_expiry_format() {
     let api = serde_json::to_value(crate::rest::guild_shares::document()).unwrap();

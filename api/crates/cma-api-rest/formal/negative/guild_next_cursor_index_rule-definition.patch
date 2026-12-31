@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules_spec.rs
++++ b/src/guild_permission_rules_spec.rs
+@@ -39,3 +39,3 @@
+ ) -> bool {
+-    let has_cursor = row_count == limit && row_count != 0;
++    let has_cursor = row_count >= limit && row_count != 0;
+     match result {

@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules_spec.rs
++++ b/src/guild_permission_rules_spec.rs
+@@ -53,3 +53,3 @@
+     &&& (result.is_ok() ==> result == Ok((key->Ok_0, body->Ok_0)))
+-    &&& (key.is_err() ==> result == Err(GuildLaunchInputRefusal::Key(key->Err_0)))
++    &&& (key.is_err() && body.is_ok() ==> result == Err(GuildLaunchInputRefusal::Key(key->Err_0)))
+     &&& (key.is_ok() && body.is_err() ==> result == Err(GuildLaunchInputRefusal::Body(body->Err_0)))

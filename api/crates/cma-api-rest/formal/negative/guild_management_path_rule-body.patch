@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -14,3 +14,3 @@
+     }
+-    path.len() == root.len() || path[root.len()] == b'/'
++    path.len() >= root.len()
+ }

@@ -1,0 +1,7 @@
+--- a/src/guild_permission_rules_spec.rs
++++ b/src/guild_permission_rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn guild_share_status_rule(refusal: GuildShareRefusal, status: u16) -> bool {
+-    &&& (status == 403 <==> refusal is Forbidden || refusal is AccountDeletionInProgress)
++    &&& (status == 403 ==> refusal is Forbidden || refusal is AccountDeletionInProgress)
+     &&& (status == 404 <==> refusal is NotFound)

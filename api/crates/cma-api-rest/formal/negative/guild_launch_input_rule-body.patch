@@ -1,0 +1,10 @@
+--- a/src/guild_permission_rules.rs
++++ b/src/guild_permission_rules.rs
+@@ -56,2 +56,7 @@
+ ) -> Result<(K, B), GuildLaunchInputRefusal<KE, BE>> {
++    let body = match body {
++        Ok(body) => body,
++        Err(error) => return Err(GuildLaunchInputRefusal::Body(error)),
++    };
++    let body = Ok(body);
+     let key = match key {

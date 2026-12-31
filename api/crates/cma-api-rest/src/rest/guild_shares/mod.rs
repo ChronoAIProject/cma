@@ -9,6 +9,7 @@ pub(in crate::rest) mod tests;
 mod writes;
 
 use super::idempotency::RequestBody;
+use crate::guild_permission_rules::{guild_management_path, guild_share_status, GuildShareRefusal};
 use crate::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject};
 use axum::{
     extract::{DefaultBodyLimit, Request, State},
@@ -36,12 +37,10 @@ use std::sync::Arc;
 
 const OWNER_SESSION_REQUIRED: &str = "guild_share_owner_session_required";
 const MAX_BODY_BYTES: usize = 16 * 1024;
-const PATH: &str = "/api/v1/guild-shares";
-
 /// Whether a request path is one of the Guild share routes.
+// formal: core — Recognize the Guild route from its original path bytes. | guild_permission_rules::guild_management_path
 pub fn matches_path(path: &str) -> bool {
-    path.strip_prefix(PATH)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    guild_management_path(path.as_bytes())
 }
 
 /// The identity provider signed that the person themselves made this call
@@ -138,6 +137,7 @@ fn problem(status: StatusCode, code: &str, detail: &str) -> Response {
     super::problem_response(status, body)
 }
 
+// formal: no decision — Forward the existing outer refusal or the exact decoder result inside the request body.
 fn json_body<T>(body: Result<RequestBody<T>, super::BodyProblem>) -> Result<T, super::BodyProblem> {
     body.and_then(|body| body.into_parts().0)
 }
@@ -151,25 +151,26 @@ impl From<GuildShareError> for GuildShareProblem {
 }
 
 impl IntoResponse for GuildShareProblem {
+    // formal: core — Render the service's original error with the proved status for its variant. | guild_permission_rules::guild_share_status
     fn into_response(self) -> Response {
-        let status = match self.0 {
-            GuildShareError::Forbidden | GuildShareError::AccountDeletionInProgress => {
-                StatusCode::FORBIDDEN
-            }
-            GuildShareError::NotFound => StatusCode::NOT_FOUND,
-            GuildShareError::Invalid(_) => StatusCode::BAD_REQUEST,
-            GuildShareError::VersionConflict
-            | GuildShareError::StateConflict
-            | GuildShareError::Closed
-            | GuildShareError::AgentSuperseded
-            | GuildShareError::AgentAlreadyShared
-            | GuildShareError::SuccessorInLineage
-            | GuildShareError::LineageFull
-            | GuildShareError::HandoverPending => StatusCode::CONFLICT,
-            GuildShareError::Disabled | GuildShareError::Unavailable => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+        let refusal = match self.0 {
+            GuildShareError::Forbidden => GuildShareRefusal::Forbidden,
+            GuildShareError::AccountDeletionInProgress => GuildShareRefusal::AccountDeletionInProgress,
+            GuildShareError::NotFound => GuildShareRefusal::NotFound,
+            GuildShareError::Invalid(_) => GuildShareRefusal::Invalid,
+            GuildShareError::VersionConflict => GuildShareRefusal::VersionConflict,
+            GuildShareError::StateConflict => GuildShareRefusal::StateConflict,
+            GuildShareError::Closed => GuildShareRefusal::Closed,
+            GuildShareError::AgentSuperseded => GuildShareRefusal::AgentSuperseded,
+            GuildShareError::AgentAlreadyShared => GuildShareRefusal::AgentAlreadyShared,
+            GuildShareError::SuccessorInLineage => GuildShareRefusal::SuccessorInLineage,
+            GuildShareError::LineageFull => GuildShareRefusal::LineageFull,
+            GuildShareError::HandoverPending => GuildShareRefusal::HandoverPending,
+            GuildShareError::Disabled => GuildShareRefusal::Disabled,
+            GuildShareError::Unavailable => GuildShareRefusal::Unavailable,
         };
+        let status = StatusCode::from_u16(guild_share_status(refusal))
+            .expect("Guild share refusal statuses are valid HTTP status codes");
         problem(status, self.0.code(), &self.0.to_string())
     }
 }

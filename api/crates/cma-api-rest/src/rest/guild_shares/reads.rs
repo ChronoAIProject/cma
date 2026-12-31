@@ -1,5 +1,6 @@
 use super::*;
 use axum::extract::{rejection::QueryRejection, Path, Query};
+use crate::guild_permission_rules::guild_next_cursor_index;
 use layer2_core::guild_shares::GuildShareId;
 use serde::Deserialize;
 
@@ -13,6 +14,7 @@ pub(crate) struct PageParams {
 }
 
 /// List the caller's Guild shares in every state, in share id order.
+// formal: core — Use the original caller and cursor, then apply the proved default and exact next cursor position. | request_rules::page_limit, guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares", tag = "guild shares",
     params(("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
         ("cursor" = Option<String>, Query, description = "`next` of the previous page")),
@@ -28,12 +30,11 @@ pub(crate) async fn list(
 ) -> Result<Json<GuildSharePage>, GuildShareProblem> {
     let Query(query) =
         query.map_err(|_| GuildShareError::Invalid("invalid guild share page request"))?;
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE);
+    let limit = crate::page_limit(query.limit, DEFAULT_PAGE);
     let after = query.cursor.map(GuildShareId);
     let shares = service.list(&caller, after.as_ref(), limit).await?;
-    let next = (shares.len() == limit)
-        .then(|| shares.last().map(|share| share.share_id.0.clone()))
-        .flatten();
+    let next = guild_next_cursor_index(shares.len(), limit)
+        .map(|index| shares[index].share_id.0.clone());
     Ok(Json(GuildSharePage {
         items: shares.into_iter().map(GuildShareView::from).collect(),
         next,
@@ -41,6 +42,7 @@ pub(crate) async fn list(
 }
 
 /// Read one of the caller's Guild shares.
+// formal: no decision — Forward the original caller and share ID and render the service's result.
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}", tag = "guild shares",
     params(("id" = String, Path)),
     responses((status = 200, body = GuildShareView),
