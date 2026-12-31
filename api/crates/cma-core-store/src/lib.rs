@@ -11,6 +11,7 @@ pub mod agent_log_codec;
 pub mod agent_log_reader_rules;
 pub mod agent_log_segments;
 pub mod agent_log_storage;
+pub mod agent_output_telemetry;
 pub mod agent_title_state;
 pub mod agent_titles;
 pub mod agent_tool_open_fence;

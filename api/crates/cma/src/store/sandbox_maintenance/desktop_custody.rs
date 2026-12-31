@@ -137,7 +137,7 @@ where
         return Err(SandboxStoreError::Conflict);
     }
     let custody = registry.reserve(id)?;
-    let mut task = tokio::spawn(crate::telemetry::agent_output::inherit_commands(
+    let mut task = tokio::spawn(cma_core_store::agent_output_telemetry::inherit_commands(
         async move { operation(custody).await },
     ));
     // Dropping a JoinHandle detaches; neither timeout nor caller cancellation

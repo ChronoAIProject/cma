@@ -1,6 +1,5 @@
 //! Bounded process observations. Durable admission/terminal accounting belongs
 //! to the Mongo ledger; these counters never assert exactly-once work effects.
-pub(crate) mod agent_output;
 pub(crate) mod browser;
 pub(crate) mod command_reconcile;
 pub(crate) mod evidence;

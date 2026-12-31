@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -38,3 +38,3 @@
+                 Some(refusal) => if refusal == RecordRefusal::Unavailable && unknown_commit {
+-                    result == names.unknown_commit
++                    true
+                 } else {

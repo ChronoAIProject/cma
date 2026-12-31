@@ -27,7 +27,7 @@ impl CommitOperation for GuardedCommit<'_> {
             .await
             .map_err(CommitFailure::from);
         if self.observe_checkpoint && matches!(result, Err(CommitFailure::Unknown(_))) {
-            crate::telemetry::agent_output::terminal::commit_retry(
+            cma_core_store::agent_output_telemetry::terminal::commit_retry(
                 layer3_adapter::terminal_observation::Outcome::UnknownCommit,
             );
         }

@@ -12,7 +12,7 @@ use mongodb::{bson::Document, ClientSession};
 
 use super::*;
 use crate::store::sandbox_mongo::commit_checkpoint;
-use crate::telemetry::agent_output::terminal::{
+use cma_core_store::agent_output_telemetry::terminal::{
     commit_confirmed, commit_is_observed, commit_retry, commit_started,
 };
 use layer3_adapter::terminal_observation::Outcome;

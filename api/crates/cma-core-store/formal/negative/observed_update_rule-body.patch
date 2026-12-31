@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -152,3 +152,3 @@
+     match (observer, identity) {
+-        (Some(observer), Some(identity)) => Some((observer, identity)),
++        (Some(_), Some(_)) => None,
+         _ => None,

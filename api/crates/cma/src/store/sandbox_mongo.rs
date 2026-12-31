@@ -482,7 +482,7 @@ where
             "{context} cannot start while {MAX_PENDING_RECONCILIATIONS} prior reconciliations remain pending"
         )
     })?;
-    let mut task = tokio::spawn(crate::telemetry::agent_output::inherit_commands(
+    let mut task = tokio::spawn(cma_core_store::agent_output_telemetry::inherit_commands(
         async move {
             let _permit = permit;
             future.await

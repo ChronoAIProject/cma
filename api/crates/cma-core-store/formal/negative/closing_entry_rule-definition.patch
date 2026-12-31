@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -82,3 +82,3 @@
+         match result {
+-            Some(found) => turn_closed && found.0 < events.len()
++            Some(found) => found.0 < events.len()
+                 && ended_turn(events[found.0 as int]) == Some(found.1)

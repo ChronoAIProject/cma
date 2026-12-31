@@ -1,7 +1,10 @@
 //! Fixed-cardinality observations of one recorder attempt, without payloads.
-pub(crate) mod terminal;
+
+pub mod rules;
+pub mod terminal;
 
 use layer2_core::sandbox::AgentConversationError;
+use rules::{attempt_name, record_refusal, RecordRefusal, RefusalEvidence};
 use std::{
     future::Future,
     sync::{
@@ -18,6 +21,7 @@ struct Commands {
     labels: Mutex<(&'static str, &'static str)>,
 }
 impl Default for Commands {
+    // formal: no decision — Start at zero commands with the labels of an attempt that never returned.
     fn default() -> Self {
         Self {
             count: AtomicU64::new(0),
@@ -26,6 +30,7 @@ impl Default for Commands {
     }
 }
 impl Drop for Commands {
+    // formal: no decision — Emit the counted commands once under the labels that were set last.
     fn drop(&mut self) {
         let (category, outcome) = *self.labels.lock().expect("output metric labels poisoned");
         // A timed-out reconciliation may keep running. Emit once its final
@@ -35,20 +40,23 @@ impl Drop for Commands {
     }
 }
 
-pub(crate) fn command_started() {
+// formal: no decision — Add one command to the attempt that is running, if any.
+pub fn command_started() {
     // No observer is normal for commands outside an output-recording attempt.
     let _ = COMMANDS.try_with(|commands| commands.count.fetch_add(1, Ordering::Relaxed));
 }
 
-#[cfg(test)]
-pub(crate) async fn count_commands<F: Future>(future: F) -> (F::Output, u64) {
+/// Count the commands that one future starts, without emitting an attempt.
+// formal: no decision — Run the future in its own scope and return that scope's count.
+pub async fn count_commands<F: Future>(future: F) -> (F::Output, u64) {
     let observed = Arc::new(Commands::default());
     let result = COMMANDS.scope(observed.clone(), future).await;
     (result, observed.count.load(Ordering::Relaxed))
 }
 
 /// Capture before spawning: task-local state is not inherited by Tokio tasks.
-pub(crate) fn inherit_commands<F: Future>(future: F) -> impl Future<Output = F::Output> {
+// formal: blocked — Carry the running attempt into spawned work and leave work without an attempt as it is. | tokio task_local | Only the runtime knows whether an attempt is running. | agent_output_telemetry::tests::detached_reconciliation_retains_its_original_command_observer
+pub fn inherit_commands<F: Future>(future: F) -> impl Future<Output = F::Output> {
     let inherited = COMMANDS.try_with(Clone::clone).ok();
     async move {
         match inherited {
@@ -58,7 +66,21 @@ pub(crate) fn inherit_commands<F: Future>(future: F) -> impl Future<Output = F::
     }
 }
 
-pub(crate) async fn observe<F, T>(future: F) -> Result<T, AgentConversationError>
+// formal: core — Read which known refusal the recorder returned and name it. | agent_output_telemetry::rules::record_refusal
+fn refusal(error: &AgentConversationError) -> RecordRefusal {
+    record_refusal(RefusalEvidence {
+        unavailable: matches!(error, AgentConversationError::Unavailable(_)),
+        stale_generation: matches!(error, AgentConversationError::StaleGeneration),
+        capacity: matches!(error, AgentConversationError::CapacityExceeded),
+        target_changed: matches!(
+            error,
+            AgentConversationError::NotFound | AgentConversationError::InvalidState(_)
+        ),
+    })
+}
+
+// formal: core — Time one attempt and emit it under the label of its result. | agent_output_telemetry::rules::attempt_name
+pub async fn observe<F, T>(future: F) -> Result<T, AgentConversationError>
 where
     F: Future<Output = Result<T, AgentConversationError>>,
 {
@@ -70,13 +92,7 @@ where
             layer2_core::sandbox::observe_agent_output(future),
         )
         .await;
-    let outcome = match &result {
-        Ok(_) => "recorded",
-        Err(AgentConversationError::Unavailable(_)) => "unavailable",
-        Err(AgentConversationError::StaleGeneration) => "stale_generation",
-        Err(AgentConversationError::CapacityExceeded) => "capacity",
-        Err(_) => "rejected",
-    };
+    let outcome = attempt_name(result.as_ref().err().map(refusal));
     let category = category.label();
     *commands
         .labels

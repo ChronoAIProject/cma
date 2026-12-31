@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules.rs
++++ b/src/agent_output_telemetry/rules.rs
+@@ -54,3 +54,3 @@
+         Some(RecordRefusal::StaleGeneration) => "stale_generation",
+-        Some(RecordRefusal::Capacity) => "capacity",
++        Some(RecordRefusal::Capacity) => "rejected",
+         Some(RecordRefusal::TargetChanged) | Some(RecordRefusal::Other) => "rejected",

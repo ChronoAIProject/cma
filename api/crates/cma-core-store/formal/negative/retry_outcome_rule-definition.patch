@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -47,3 +47,3 @@
+     pub open spec fn retry_outcome_rule<T>(unknown_commit: bool, names: TerminalOutcomes<T>, result: T) -> bool {
+-        result == if unknown_commit { names.unknown_commit } else { names.unavailable }
++        !unknown_commit ==> result == names.unavailable
+     }

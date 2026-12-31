@@ -1,0 +1,7 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -53,3 +53,3 @@
+         &&& before.count == u16::MAX ==> after.count == u16::MAX
+-        &&& after.unknown_commit == (before.unknown_commit || unknown_commit)
++        &&& unknown_commit ==> after.unknown_commit
+     }

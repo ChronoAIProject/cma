@@ -1,0 +1,6 @@
+--- a/src/agent_output_telemetry/rules_spec.rs
++++ b/src/agent_output_telemetry/rules_spec.rs
+@@ -26,3 +26,2 @@
+         &&& refusal == RecordRefusal::Unavailable ==> result == names.unavailable
+-        &&& refusal == RecordRefusal::StaleGeneration ==> result == names.owner_changed
+         &&& refusal == RecordRefusal::TargetChanged ==> result == names.target_changed

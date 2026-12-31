@@ -112,7 +112,7 @@ fn metadata_only_command_counts_match_real_quiet_and_text_transactions() {
                 update: None,
             };
             for update in [text, quiet] {
-                crate::telemetry::agent_output::observe(recorder.record_update(
+                cma_core_store::agent_output_telemetry::observe(recorder.record_update(
                     &current.id,
                     1,
                     &mut assembly,
