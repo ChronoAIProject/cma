@@ -1,5 +1,6 @@
 //! Check frozen format-2 BSON before Serde can normalize omitted/null/numbers.
 use super::invalid;
+use cma_core_store::agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 
@@ -12,7 +13,7 @@ pub(super) fn validate(row: &Document) -> Checked {
         &["_id", "format_version", "agent_id", "work", "result"],
         &[],
     )?;
-    if row.get_i64("format_version").ok() != Some(2) {
+    if !recovery_carrier_format_matches(row.get_i64("format_version").ok()) {
         return Err(invalid());
     }
     let key = text(row, "_id", 82, 82)?;
