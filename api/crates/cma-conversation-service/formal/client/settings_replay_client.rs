@@ -58,4 +58,13 @@ pub fn check_replay_operation(current: Option<ReplayOperation>) {
     assert(observed ==> current is Some && current->Some_0.sequence == 2 && current->Some_0.generation == 3);
 }
 
+
+pub fn check_changed_system_prompt() {
+    use cma_conversation_service::settings_replay::rules::changed_system_prompt;
+    let changed = changed_system_prompt(None, Some(""));
+    assert(changed); // checks changed_system_prompt_rule with settings_replay_client::check_changed_system_prompt in settings_replay::settings_prompt_changes_keep_absence_distinct_from_empty
+    let unchanged = changed_system_prompt(Some("instructions"), Some("instructions"));
+    assert(!unchanged);
+}
+
 }

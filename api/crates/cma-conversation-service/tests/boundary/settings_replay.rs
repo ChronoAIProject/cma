@@ -89,3 +89,14 @@ fn settings_replay_preserves_fields_and_operation() {
     assert!(!replay_operation(true, AgentStatus::Ready, false, true, None, 4, 3, retained));
     assert!(!replay_operation(true, AgentStatus::Ready, false, true, None, 2, 4, retained));
 }
+
+#[test]
+fn settings_prompt_changes_keep_absence_distinct_from_empty() {
+    use cma_conversation_service::settings_replay::rules::changed_system_prompt;
+
+    assert!(changed_system_prompt(None, Some("")));
+    assert!(changed_system_prompt(Some(""), None));
+    assert!(!changed_system_prompt(None, None));
+    assert!(!changed_system_prompt(Some(""), Some("")));
+    assert!(changed_system_prompt(Some("instructions"), Some("instructions ")));
+}

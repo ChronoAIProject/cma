@@ -319,3 +319,45 @@ pub fn operation_available(skills: &[AgentSkillInstallStatus], operation: Option
         _ => DispatchGate::Available,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreferenceTitle {
+    Keep,
+    StatusConflict,
+    Overflow,
+    Write(u64),
+}
+
+// Rule — Every supplied preference revision must identify the current committed preferences.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preferences_revision_rule(current, authorized, requested, result)))]
+pub fn preferences_revision(current: u64, authorized: Option<u64>, requested: Option<u64>) -> bool {
+    match (authorized, requested) {
+        (None, None) => true,
+        (Some(expected), None) | (None, Some(expected)) => expected == current,
+        (Some(authorized), Some(requested)) => authorized == current && requested == current,
+    }
+}
+
+// Rule — Keep an unchanged title even without a live runtime. A changed title needs a live Agent, a generation and the next revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preference_title_rule(current, requested, status, generation, revision, result)))]
+pub fn preference_title(
+    current: Option<&str>,
+    requested: &str,
+    status: AgentStatus,
+    generation: Option<u64>,
+    revision: u64,
+) -> PreferenceTitle {
+    if let Some(title) = current {
+        if title == requested {
+            return PreferenceTitle::Keep;
+        }
+    }
+    if !status.is_live() || generation.is_none() {
+        return PreferenceTitle::StatusConflict;
+    }
+    match revision.checked_add(1) {
+        Some(next) => PreferenceTitle::Write(next),
+        None => PreferenceTitle::Overflow,
+    }
+}

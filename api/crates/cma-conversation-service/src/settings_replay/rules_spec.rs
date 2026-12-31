@@ -53,4 +53,9 @@ pub open spec fn replay_operation_rule(
         && operation is Some && operation->Some_0.sequence == sequence && operation->Some_0.generation == generation
 }
 
+
+pub open spec fn changed_system_prompt_rule(current: Option<&str>, requested: Option<&str>, result: bool) -> bool {
+    result <==> !prompt_equal(current, requested)
+}
+
 }

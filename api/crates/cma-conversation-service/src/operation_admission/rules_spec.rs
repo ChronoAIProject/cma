@@ -145,4 +145,28 @@ pub open spec fn operation_available_rule(skills: &[AgentSkillInstallStatus], op
     }
 }
 
+
+pub open spec fn preferences_revision_rule(
+    current: u64, authorized: Option<u64>, requested: Option<u64>, result: bool,
+) -> bool {
+    result <==> (!(authorized is Some) || authorized == Some(current))
+        && (!(requested is Some) || requested == Some(current))
+}
+
+pub open spec fn preference_title_rule(
+    current: Option<&str>, requested: &str, status: AgentStatus, generation: Option<u64>,
+    revision: u64, result: PreferenceTitle,
+) -> bool {
+    let unchanged = current is Some && current->Some_0@ == requested@;
+    let writable = generation is Some
+        && (status is Starting || status is Ready || status is Working
+            || status is WaitingApproval || status is Paused);
+    match result {
+        PreferenceTitle::Keep => unchanged,
+        PreferenceTitle::StatusConflict => !unchanged && !writable,
+        PreferenceTitle::Overflow => !unchanged && writable && revision as int == u64::MAX as int,
+        PreferenceTitle::Write(next) => !unchanged && writable && next as int == revision as int + 1,
+    }
+}
+
 }

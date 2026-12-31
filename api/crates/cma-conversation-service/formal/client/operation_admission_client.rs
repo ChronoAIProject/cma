@@ -226,4 +226,28 @@ pub fn check_operation_available(skills: &[AgentSkillInstallStatus], operation: 
     }
 }
 
+
+pub fn check_preferences_revision(current: u64, authorized: Option<u64>, requested: Option<u64>) {
+    use cma_conversation_service::operation_admission::rules::preferences_revision;
+    let exact = preferences_revision(8, Some(8), Some(8));
+    assert(exact); // checks preferences_revision_rule with operation_admission_client::check_preferences_revision in operation_admission::settings_and_title_keep_the_original_revision_and_refusal_order
+    let stale = preferences_revision(8, Some(7), Some(8));
+    assert(!stale);
+    let allowed = preferences_revision(current, authorized, requested);
+    assert(allowed ==> authorized is None || authorized == Some(current));
+    assert(allowed ==> requested is None || requested == Some(current));
+}
+
+pub fn check_preference_title() {
+    use cma_conversation_service::operation_admission::rules::{preference_title, PreferenceTitle};
+    let same = preference_title(Some("title"), "title", AgentStatus::Stopped, None, u64::MAX);
+    assert(same == PreferenceTitle::Keep); // checks preference_title_rule with operation_admission_client::check_preference_title in operation_admission::settings_and_title_keep_the_original_revision_and_refusal_order
+    let stale = preference_title(Some("old"), "title", AgentStatus::Stopped, None, u64::MAX);
+    assert(stale == PreferenceTitle::StatusConflict);
+    let changed = preference_title(Some("old"), "title", AgentStatus::Ready, Some(2), 8);
+    assert(changed == PreferenceTitle::Write(9));
+    let overflow = preference_title(Some("old"), "title", AgentStatus::Ready, Some(2), u64::MAX);
+    assert(overflow == PreferenceTitle::Overflow);
+}
+
 }

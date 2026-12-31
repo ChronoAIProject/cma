@@ -197,3 +197,35 @@ fn operation_admission_keeps_refusal_precedence() {
         assert_eq!(first_message_reservation(Dispatch, delivery), dispatch);
     }
 }
+
+#[test]
+fn settings_and_title_keep_the_original_revision_and_refusal_order() {
+    use cma_conversation_service::operation_admission::rules::{
+        preference_title, preferences_revision, AgentStatus, PreferenceTitle,
+    };
+
+    assert!(preferences_revision(8, None, None));
+    assert!(preferences_revision(8, Some(8), Some(8)));
+    assert!(!preferences_revision(8, Some(7), Some(8)));
+    assert!(!preferences_revision(8, Some(8), Some(7)));
+    assert_eq!(
+        preference_title(Some("same"), "same", AgentStatus::Stopped, None, u64::MAX),
+        PreferenceTitle::Keep,
+    );
+    assert_eq!(
+        preference_title(Some("old"), "new", AgentStatus::Stopped, None, u64::MAX),
+        PreferenceTitle::StatusConflict,
+    );
+    assert_eq!(
+        preference_title(Some("old"), "new", AgentStatus::Ready, None, 5),
+        PreferenceTitle::StatusConflict,
+    );
+    assert_eq!(
+        preference_title(Some("old"), "new", AgentStatus::Ready, Some(2), 5),
+        PreferenceTitle::Write(6),
+    );
+    assert_eq!(
+        preference_title(None, "new", AgentStatus::Ready, Some(2), u64::MAX),
+        PreferenceTitle::Overflow,
+    );
+}

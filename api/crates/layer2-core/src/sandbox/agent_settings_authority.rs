@@ -9,7 +9,7 @@ use crate::resource_access::{
 };
 use crate::{AgentId, Caller, Capability};
 
-use super::{AgentOperationError, AgentOperationService, AgentSettings};
+use super::{AgentOperationError, AgentSettings};
 
 #[derive(Clone)]
 pub struct AgentSettingsAuthorization {
@@ -269,59 +269,6 @@ impl AgentSettingsFence {
             return Err(super::store::SandboxStoreError::Conflict);
         }
         Ok(())
-    }
-}
-
-impl AgentOperationService {
-    /// Preserve the real caller and the existing durable Configure intent;
-    /// recheck the same share before admission and at the ordered runtime write.
-    pub async fn update_settings_authorized(
-        &self,
-        authority: &AgentSettingsAuthorization,
-    ) -> Result<super::Agent, AgentOperationError> {
-        let (agent_id, settings) = authority.settings_request()?;
-        let service = Self {
-            settings_authority: Some(authority.clone()),
-            command_claim: None,
-            execution_authority: None,
-            trigger_authority: None,
-            skill_upgrades_enabled: self.skill_upgrades_enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: self.instruction_policy.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        };
-        service.update_settings(authority.caller(), agent_id, settings.clone()).await
-    }
-}
-
-impl AgentOperationService {
-    pub async fn update_preferences_authorized(
-        &self,
-        authority: &AgentSettingsAuthorization,
-    ) -> Result<super::Agent, AgentOperationError> {
-        let (agent_id, update, authority) =
-            authority.preferences_request(self.instruction_policy.as_ref())?;
-        let service = Self {
-            settings_authority: Some(authority.clone()),
-            command_claim: None,
-            execution_authority: None,
-            trigger_authority: None,
-            skill_upgrades_enabled: self.skill_upgrades_enabled,
-            model_credit_required: self.model_credit_required,
-            model_funding: self.model_funding.clone(),
-            funded_message: self.funded_message.clone(),
-            instruction_policy: self.instruction_policy.clone(),
-            connections: self.connections.clone(),
-            store: self.store.clone(),
-            runtimes: self.runtimes.clone(),
-        };
-        service
-            .update_preferences(authority.caller(), agent_id, update)
-            .await
     }
 }
 

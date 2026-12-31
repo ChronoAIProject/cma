@@ -141,3 +141,13 @@ pub fn replay_operation(
         && sequence == operation.sequence
         && generation == operation.generation
 }
+
+// Rule — A setting write changes the prompt exactly when the retained optional strings differ.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures changed_system_prompt_rule(current, requested, result)))]
+pub fn changed_system_prompt(current: Option<&str>, requested: Option<&str>) -> bool {
+    match (current, requested) {
+        (None, None) => false,
+        (Some(current), Some(requested)) => current != requested,
+        _ => true,
+    }
+}
