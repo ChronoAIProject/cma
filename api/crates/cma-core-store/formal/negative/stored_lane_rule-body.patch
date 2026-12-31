@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules.rs
+@@ -42,3 +42,3 @@
+     match stored {
+-        Some(read) => read,
++        Some(read) => if read.is_ok() { read } else { Ok(empty) },
+         None => Ok(empty),

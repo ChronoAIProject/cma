@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules_spec.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules_spec.rs
+@@ -12,3 +12,3 @@
+     match stored {
+-        Some(read) => lane == read,
++        Some(read) => lane is Ok ==> lane == read,
+         None => lane == Ok::<L, E>(empty),

@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules_spec.rs
++++ b/src/confirmed_write/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match time {
+-        Some(at) => plan == Readback::<T, E>::At { time: at, error },
++        Some(_) => plan is At || plan is Untimed,
+         None => plan == Readback::<T, E>::Untimed(error),

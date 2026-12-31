@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules.rs
++++ b/src/confirmed_write/rules.rs
+@@ -36,3 +36,3 @@
+         Ok(Attempted::Kept(answer)) => RoundStep::Keep(answer),
+-        Ok(Attempted::Written { answer, record }) => RoundStep::Commit { answer, record },
++        Ok(Attempted::Written { answer, .. }) => RoundStep::Keep(answer),
+         Err(error) => RoundStep::Unsent(error),

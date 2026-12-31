@@ -36,6 +36,15 @@ pub fn reopen_command_row(command: ReopenCommand) -> ReopenCommandRow {
     ReopenCommandRow::Bound
 }
 
+/// Rule — Only an Agent without a lane row has the empty lane. A stored lane is kept as it is, and a row that cannot be read keeps its error.
+#[cfg_attr(verus_keep_ghost, verus_spec(lane => ensures stored_lane_rule(stored, empty, lane)))]
+pub fn stored_lane<L, E>(stored: Option<Result<L, E>>, empty: L) -> Result<L, E> {
+    match stored {
+        Some(read) => read,
+        None => Ok(empty),
+    }
+}
+
 /// Rule — The commands of a lane are complete only when their orders are exactly one to the last order of the lane.
 #[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures reopen_lane_complete_rule(last_order, orders@, complete)))]
 pub fn reopen_lane_complete(last_order: u64, orders: &[u64]) -> bool {

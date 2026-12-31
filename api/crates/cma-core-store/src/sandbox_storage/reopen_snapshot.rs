@@ -23,7 +23,9 @@ use crate::worktrees::read_worktree;
 use crate::CoreStore;
 
 pub mod rules;
-use rules::{reopen_command_row, reopen_lane_complete, ReopenCommand, ReopenCommandRow};
+use rules::{
+    reopen_command_row, reopen_lane_complete, stored_lane, ReopenCommand, ReopenCommandRow,
+};
 
 /// The orders of the retained commands by Agent, and one digest over all of them.
 struct CommandInventory {
@@ -180,7 +182,7 @@ impl CoreStore {
         Ok(lane)
     }
 
-    // formal: blocked — Read the command lane of an Agent. | MongoDB driver | An Agent that never had a command has no row. Its lane is the empty one. | reopen_snapshot::a_reopening_binds_every_worktree_command_and_lane
+    // formal: core — Read the command lane of an Agent. | MongoDB driver | An Agent that never had a command has no row. Its lane has no order, the first fence and no lease. | sandbox_storage::reopen_snapshot::rules::stored_lane
     async fn stored_command_lane(
         &self,
         agent: &AgentId,
@@ -192,10 +194,9 @@ impl CoreStore {
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
-        row.map(|row| lane_records::read(&row, agent.as_str()))
-            .transpose()
+        let stored = row.map(|row| lane_records::read(&row, agent.as_str()));
+        stored_lane(stored, CommandLane::default())
             .map_err(|_| refused("recovery command lane is invalid"))
-            .map(Option::unwrap_or_default)
     }
 }
 

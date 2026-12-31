@@ -18,15 +18,11 @@ use crate::sandbox_transactions::{
 use crate::transaction_terminal::{publication::CommitOutcome, GuardedTerminal as _};
 
 pub mod rules;
-use rules::{unsent_write_step, UnsentEnd, UnsentWrite};
-
-/// What one attempt left in its open transaction.
-pub enum Attempted<T, W> {
-    /// The answer was stored before, so nothing is committed.
-    Kept(T),
-    /// The commit stores this answer. The record finds it when the commit has no reply.
-    Written { answer: T, record: W },
-}
+pub use rules::Attempted;
+use rules::{
+    attempted_round, lost_commit_readback, unsent_write_step, Readback, RoundStep, UnsentEnd,
+    UnsentWrite,
+};
 
 /// A commit without a reply, at the last operation time of its session.
 pub struct LostCommit {
@@ -82,7 +78,7 @@ where
     Err(SandboxStoreError::Unavailable((reports.exhausted)(&last)))
 }
 
-// formal: blocked — Run one attempt and hand its end to the rule of that end. | MongoDB driver and the caller's attempt | One place for each end. An answer that was stored before is given after an abort. | confirmed_write::a_kept_answer_is_never_committed
+// formal: core — Run one attempt and commit it only when it wrote something. An answer that was stored before is given after an abort. | MongoDB driver and the caller's attempt | An error of the abort call is ignored, as before. | confirmed_write::rules::attempted_round
 async fn write_round<C, T, W, F>(
     client: &Client,
     reports: WriteReports,
@@ -96,17 +92,17 @@ where
     T: Send + 'static,
 {
     let mut session = client.start_session().await.map_err(unavailable)?;
-    match attempt(&mut session, context).await {
-        Ok(Attempted::Kept(answer)) => {
+    match attempted_round(attempt(&mut session, context).await) {
+        RoundStep::Keep(answer) => {
             let _ = session.abort_guarded().await;
             Ok(Round::Finished(answer))
         }
-        Ok(Attempted::Written { answer, record }) => {
+        RoundStep::Commit { answer, record } => {
             let outcome = commit(&mut session).await;
             let time = session.operation_time();
             settle_commit(outcome, time, (answer, record), reports, confirm).await
         }
-        Err(error) => settle_unsent(&mut session, error).await,
+        RoundStep::Unsent(error) => settle_unsent(&mut session, error).await,
     }
 }
 
@@ -178,15 +174,19 @@ fn commit_report(outcome: &CommitOutcome) -> String {
     }
 }
 
-// formal: blocked — Name the time at which the stored result is read. | MongoDB driver session | Without an operation time nothing is read and the commit stays unavailable. | confirmed_write::a_commit_without_a_reply_and_without_a_time_reads_nothing
+// formal: core — Name the exact time at which the stored result is read, or report that there is none. | MongoDB driver session | Nothing is read without a time, and nothing is written again. | confirmed_write::rules::lost_commit_readback
 fn lost_commit(
     time: Option<Timestamp>,
     error: &Error,
     reports: WriteReports,
 ) -> Result<LostCommit, SandboxStoreError> {
-    let time = time.ok_or_else(|| SandboxStoreError::Unavailable((reports.untimed)(error)))?;
-    let error = error.to_string();
-    Ok(LostCommit { time, error })
+    match lost_commit_readback(time, error) {
+        Readback::At { time, error } => {
+            let error = error.to_string();
+            Ok(LostCommit { time, error })
+        }
+        Readback::Untimed(error) => Err(SandboxStoreError::Unavailable((reports.untimed)(error))),
+    }
 }
 
 // formal: blocked — Wait for the stored result and name a wait that ended without one. | Tokio task | The wait has its own rule. No choice here. | confirmed_write::a_read_that_ends_without_a_result_names_the_commit

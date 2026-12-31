@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules.rs
++++ b/src/confirmed_write/rules.rs
+@@ -55,3 +55,3 @@
+     match time {
+-        Some(time) => Readback::At { time, error },
++        Some(_) => Readback::Untimed(error),
+         None => Readback::Untimed(error),

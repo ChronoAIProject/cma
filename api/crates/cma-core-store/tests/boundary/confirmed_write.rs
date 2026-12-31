@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use cma_core_store::confirmed_write::{
     confirmed_write,
-    rules::{unsent_write_step, UnsentEnd, UnsentStep, UnsentWrite},
+    rules::{
+        attempted_round, lost_commit_readback, unsent_write_step, Readback, RoundStep, UnsentEnd,
+        UnsentStep, UnsentWrite,
+    },
     Attempted, LostCommit, WriteReports,
 };
 use cma_core_store::sandbox_transactions::{
@@ -142,6 +145,33 @@ fn a_write_can_move_between_threads() {
         })
     }
     let _ = written;
+}
+
+#[test]
+fn only_a_written_answer_is_committed() {
+    type Step = RoundStep<u8, &'static str, &'static str>;
+    let written = Attempted::Written {
+        answer: 2,
+        record: "row",
+    };
+    let commit = Step::Commit {
+        answer: 2,
+        record: "row",
+    };
+    assert_eq!(attempted_round(Ok(Attempted::Kept(1))), Step::Keep(1));
+    assert_eq!(attempted_round(Ok(written)), commit);
+    assert_eq!(attempted_round(Err("lost")), Step::Unsent("lost"));
+}
+
+#[test]
+fn a_lost_commit_is_read_at_its_own_time() {
+    let timed = Readback::At {
+        time: TIME,
+        error: "lost",
+    };
+    assert_eq!(lost_commit_readback(Some(TIME), "lost"), timed);
+    let untimed = lost_commit_readback::<Timestamp, _>(None, "lost");
+    assert_eq!(untimed, Readback::Untimed("lost"));
 }
 
 #[test]

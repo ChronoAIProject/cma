@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules_spec.rs
++++ b/src/confirmed_write/rules_spec.rs
+@@ -3,3 +3,3 @@
+     match attempted {
+-        Ok(Attempted::Kept(answer)) => step == RoundStep::<T, W, E>::Keep(answer),
++        Ok(Attempted::Kept(_)) => true,
+         Ok(Attempted::Written { answer, record }) => step == RoundStep::<T, W, E>::Commit { answer, record },

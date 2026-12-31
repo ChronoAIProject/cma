@@ -1,6 +1,6 @@
 use cma_core_store::agent_commands::{lane_records, records};
 use cma_core_store::sandbox_storage::reopen_snapshot::rules::{
-    reopen_command_row, reopen_lane_complete, ReopenCommand, ReopenCommandRow,
+    reopen_command_row, reopen_lane_complete, stored_lane, ReopenCommand, ReopenCommandRow,
 };
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_core_store::worktrees::worktree_document;
@@ -12,7 +12,7 @@ use layer2_core::sandbox::{
     Agent, RetainedReopenSnapshot, SandboxUnpublishedRecoverySnapshot, Worktree, WorktreeStatus,
 };
 use layer2_core::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use sha2::{Digest, Sha256};
 
 use super::command_row_authority::command;
@@ -245,6 +245,48 @@ async fn an_inventory_that_is_not_idle_is_refused() {
     let mut damaged = complete();
     damaged.lanes[0].insert("last_order", "two");
     assert_eq!(refusal(damaged).await, "recovery command lane is invalid");
+}
+
+#[tokio::test]
+async fn a_lane_is_empty_only_without_a_row() {
+    let empty = CommandLane {
+        last_order: 0,
+        next_fence: 1,
+        lease: None,
+    };
+    let quiet = |rows| async {
+        let lanes = snapshot(rows).await.0.unwrap().command_lanes;
+        let (agent, lane) = lanes.into_iter().last().unwrap();
+        assert_eq!(agent.as_str(), "agt_quiet");
+        lane
+    };
+    assert_eq!(quiet(complete()).await, empty);
+    assert_eq!(stored_lane::<_, ()>(None, empty.clone()), Ok(empty.clone()));
+    // A stored lane keeps its own fence.
+    let fenced = CommandLane {
+        next_fence: 7,
+        ..lane(2)
+    };
+    let mut rows = complete();
+    rows.lanes = vec![lane_row("agt_fixture", &fenced)];
+    let lanes = snapshot(rows.clone()).await.0.unwrap().command_lanes;
+    assert!(lanes.into_iter().any(|(_, lane)| lane == fenced));
+    let kept = stored_lane::<_, ()>(Some(Ok(fenced.clone())), empty.clone());
+    assert_eq!(kept, Ok(fenced));
+    // A row that cannot be read is refused, although its Agent has no command.
+    // No lane is stored before its first command, so a stored empty lane is damaged too.
+    rows.lanes.push(lane_row("agt_quiet", &lane(1)));
+    for (field, value) in [
+        ("last_order", Bson::Int64(0)),
+        ("last_order", Bson::Null),
+        ("next_fence", Bson::Int64(0)),
+    ] {
+        let mut damaged = rows.clone();
+        damaged.lanes[1].insert(field, value);
+        let text = refusal(damaged).await;
+        assert_eq!(text, "recovery command lane is invalid");
+    }
+    assert_eq!(stored_lane(Some(Err("damaged")), empty), Err("damaged"));
 }
 
 #[test]
