@@ -5,6 +5,25 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_image_rollback_target_rule<T>(observed: Option<T>) {
+    let retained = image_rollback_target(observed);
+    assert(observed is None <==> retained == Err(ImageUpdateRefusal::CustodyLost)); // checks image_rollback_target_rule with image_update_admission_client::check_image_rollback_target_rule in native_image_anchor::rollback_admission_checks_the_lease_before_reading_the_target
+    assert(match observed { Some(target) => retained == Ok(target), None => retained is Err });
+    let present = image_rollback_target(Some(17u64));
+    assert(present == Ok(17u64));
+    let missing = image_rollback_target::<u64>(None);
+    assert(missing == Err(ImageUpdateRefusal::CustodyLost));
+}
+
+pub fn check_image_rollback_quiescence_rule<E>(observed: Result<(), E>) {
+    let permission = image_rollback_quiescence(observed);
+    assert(observed is Err ==> permission == Err(ImageUpdateRefusal::RetryAfterSeconds(1))); // checks image_rollback_quiescence_rule with image_update_admission_client::check_image_rollback_quiescence_rule in native_image_anchor::rollback_admission_checks_the_lease_before_reading_the_target
+    assert(permission is Ok <==> observed is Ok);
+    let stopped = image_rollback_quiescence::<u64>(Ok(()));
+    let pending = image_rollback_quiescence(Err(17u64));
+    assert(stopped is Ok && pending == Err(ImageUpdateRefusal::RetryAfterSeconds(1)));
+}
+
 pub fn check_image_target_readback_rule(
     admitted: ImageTargetReadback<'_>,
     observed: ImageTargetReadback<'_>,

@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -14,2 +14,2 @@
+     &&& (result is Ok <==> observed is Ok)
+-    &&& (observed is Err ==> result == Err(ImageUpdateRefusal::RetryAfterSeconds(1)))
++    &&& (observed is Err ==> result is Err)

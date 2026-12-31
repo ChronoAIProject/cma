@@ -373,3 +373,21 @@ pub fn image_target_readback_matches(
         && retained_binding_exact(Some(admitted.original), Some(observed.original))
         && admitted.generation == observed.generation
 }
+
+// Rule — The rollback uses the exact target returned by Store. An absent target loses custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_rollback_target_rule(observed, result)))]
+pub fn image_rollback_target<T>(observed: Option<T>) -> Result<T, ImageUpdateRefusal> {
+    match observed {
+        Some(target) => Ok(target),
+        None => Err(ImageUpdateRefusal::CustodyLost),
+    }
+}
+
+// Rule — Retained runtime quiescence must be confirmed before image rollback effects proceed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_rollback_quiescence_rule(observed, result)))]
+pub fn image_rollback_quiescence<E>(observed: Result<(), E>) -> Result<(), ImageUpdateRefusal> {
+    match observed {
+        Ok(()) => Ok(()),
+        Err(_) => Err(ImageUpdateRefusal::RetryAfterSeconds(1)),
+    }
+}

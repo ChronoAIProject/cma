@@ -6220,6 +6220,8 @@ text = "Reopen the reserved rollback anchor under its deadline or confirm the ex
 items = [
     "native_image_anchor",
     "native_image_anchor::admit_image_rollback",
+    "worker::lifecycle::image_update_admission::image_rollback_target",
+    "worker::lifecycle::image_update_admission::image_rollback_quiescence",
     "native_image_anchor::AdmittedImageRollback",
     "native_image_anchor::AdmittedImageRollback::sandbox",
     "native_image_anchor::AdmittedImageRollback::target",

@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -6,2 +6,2 @@
+     &&& (result matches Ok(target) ==> observed == Some(target))
+-    &&& (observed is None <==> result == Err(ImageUpdateRefusal::CustodyLost))
++    &&& (observed is None <==> result is Err)

@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -381,2 +381,2 @@
+         Some(target) => Ok(target),
+-        None => Err(ImageUpdateRefusal::CustodyLost),
++        None => Err(ImageUpdateRefusal::Fatal),

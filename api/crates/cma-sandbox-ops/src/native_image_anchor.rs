@@ -18,10 +18,13 @@ use crate::runtime_attachment::recovery_runtime_request;
 use crate::worker::lifecycle::{
     image_stopped_source::{image_runtime_request, StoppedImageTarget},
     image_update_admission::{
-        image_launch_permit_current, image_suspend_replay_confirmed, image_update_leg_admitted,
-        ImageLaunchPermitRead, ImageUpdateLeg,
+        image_launch_permit_current, image_rollback_quiescence, image_rollback_target,
+        image_suspend_replay_confirmed, image_update_leg_admitted, ImageLaunchPermitRead,
+        ImageUpdateLeg,
     },
-    image_update_refusal::{image_update_provider_error, image_update_store_error},
+    image_update_refusal::{
+        image_update_phase_refusal, image_update_provider_error, image_update_store_error,
+    },
 };
 
 type AnchorError = PhaseBError<Duration, tokio::time::Instant>;
@@ -55,7 +58,7 @@ pub struct AdmittedImageRollback<Target> {
     pub successor: RuntimeAdoptionRequest,
 }
 
-// formal: blocked — Read and render the original target only under the admitted rollback lease, then require the Sandbox's retained quiescence. | Store future and Sandbox::require_unpublished_runtime_quiescence | image_update_leg_admitted, recovery_request_generation | native_image_anchor::rollback_admission_checks_the_lease_before_reading_the_target
+// formal: blocked — Read and render the original target only under the admitted rollback lease, then require the Sandbox's retained quiescence. | Store future and Sandbox::require_unpublished_runtime_quiescence | image_update_leg_admitted, image_rollback_target, recovery_request_generation, image_rollback_quiescence | native_image_anchor::rollback_admission_checks_the_lease_before_reading_the_target
 pub async fn admit_image_rollback<Target>(
     context: &OperationContext,
     deployment: &str,
@@ -69,16 +72,14 @@ pub async fn admit_image_rollback<Target>(
     ) {
         return Err(PhaseBError::CustodyLost);
     }
-    let (sandbox, target) = read_target
-        .await
-        .map_err(image_update_store_error)?
-        .ok_or(PhaseBError::CustodyLost)?;
+    let (sandbox, target) =
+        image_rollback_target(read_target.await.map_err(image_update_store_error)?)
+            .map_err(image_update_phase_refusal)?;
     let admitted = target_view(&target);
     let original = recovery_runtime_request(&sandbox, admitted.original, deployment)
         .map_err(|error| image_update_provider_error(&error))?;
-    sandbox
-        .require_unpublished_runtime_quiescence()
-        .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
+    image_rollback_quiescence(sandbox.require_unpublished_runtime_quiescence())
+        .map_err(image_update_phase_refusal)?;
     let successor = image_runtime_request(&original, admitted.image, admitted.generation);
     Ok(AdmittedImageRollback {
         sandbox,

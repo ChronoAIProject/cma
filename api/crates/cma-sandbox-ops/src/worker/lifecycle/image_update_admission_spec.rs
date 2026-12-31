@@ -1,5 +1,20 @@
 verus! {
 
+pub open spec fn image_rollback_target_rule<T>(
+    observed: Option<T>, result: Result<T, ImageUpdateRefusal>,
+) -> bool {
+    &&& (result matches Ok(target) ==> observed == Some(target))
+    &&& (observed is None <==> result == Err(ImageUpdateRefusal::CustodyLost))
+    &&& (result is Err ==> observed is None)
+}
+
+pub open spec fn image_rollback_quiescence_rule<E>(
+    observed: Result<(), E>, result: Result<(), ImageUpdateRefusal>,
+) -> bool {
+    &&& (result is Ok <==> observed is Ok)
+    &&& (observed is Err ==> result == Err(ImageUpdateRefusal::RetryAfterSeconds(1)))
+}
+
 pub open spec fn image_target_readback_rule(
     admitted: ImageTargetReadback<'_>,
     observed: ImageTargetReadback<'_>,

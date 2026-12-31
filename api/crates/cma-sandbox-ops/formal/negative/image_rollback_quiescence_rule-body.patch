@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -390,2 +390,2 @@
+         Ok(()) => Ok(()),
+-        Err(_) => Err(ImageUpdateRefusal::RetryAfterSeconds(1)),
++        Err(_) => Err(ImageUpdateRefusal::RetryAfterSeconds(2)),
