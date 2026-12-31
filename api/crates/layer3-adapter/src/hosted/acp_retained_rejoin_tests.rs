@@ -184,7 +184,9 @@ async fn exercise_next_prompt_permission(accepted: bool) {
     let next = crate::PromptIdentity::new("retained", 19, 159);
     let (updates, mut receiver) = mpsc::channel(8);
     let mut config = settings(Some("agent-full-access"), false);
-    config.retained_permission = Some(crate::PermissionLevel::Guarded);
+    config.retained_settings = Some(crate::RetainedAgentSettings::permission_only(
+        crate::PermissionLevel::Guarded,
+    ));
     config.access_tool = Some(super::super::access_tool_tests::binding(Some("retained")));
     config.open_completion = Some(crate::hosted::HostedOpenCompletionProtocol::V1);
     let opening = Bridge::open_with_relay_policy(
