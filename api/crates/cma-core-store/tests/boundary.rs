@@ -1021,3 +1021,9 @@ fn isolated_epoch_build_preserves_the_selected_source() {
 
 #[path = "boundary/agent_log_creation_metadata.rs"]
 mod agent_log_creation_metadata;
+
+#[path = "boundary/agent_log_seal_metadata.rs"]
+mod agent_log_seal_metadata;
+
+#[path = "boundary/agent_log_metadata_point.rs"]
+mod agent_log_metadata_point;

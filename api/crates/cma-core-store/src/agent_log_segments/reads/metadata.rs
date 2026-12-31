@@ -1,15 +1,14 @@
 use super::*;
 use crate::{
-    agent_log_reader_rules::{
-        active_tail_fits, captured_head_matches, containing_seal, seal_neighbors,
-    },
+    agent_log_reader_rules::{active_tail_fits, captured_head_matches},
     agent_log_segments::{preview_budget::PreviewBudget, AUDITS, HEADS, SEGMENTS},
     stale_turns::proof_budget::find_with_proof_budget,
 };
-use mongodb::options::ReadConcern;
 use std::future::Future;
 
 pub mod creation;
+pub mod point;
+pub mod seals;
 
 pub struct PrefetchedHead {
     pub head: Option<Document>,
@@ -273,7 +272,7 @@ pub fn validate_unsealed_creation_row(
     Ok(bytes)
 }
 
-// formal: open — Read the exact ordinal and reject a different Agent, incarnation or ordinal.
+// formal: core — Read the exact seal point and qualify the decoded address. | MongoDB driver and BSON | reads::metadata::seals::seal_matches
 pub async fn seal_at_from<P: ReadPort>(
     db: &Database,
     head: &Head,
@@ -283,57 +282,96 @@ pub async fn seal_at_from<P: ReadPort>(
     budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Seal> {
     let seals = majority_collection(db, SEGMENTS);
-    let seal = Seal::read(
-        one(
-            &seals,
-            doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":ordinal},
-            None,
-            None,
-            session,
-            snapshot,
-            budget,
-        )
-        .await?
-        .ok_or_else(corrupt)?,
-    )?;
-    if seal.agent_id != head.agent_id
-        || seal.incarnation != head.incarnation
-        || seal.ordinal != ordinal
-    {
+    let row = one(
+        &seals,
+        doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":ordinal},
+        None,
+        None,
+        session,
+        snapshot,
+        budget,
+    )
+    .await?
+    .ok_or_else(corrupt)?;
+    validate_seal_metadata_row(head, ordinal, row)
+}
+
+// formal: core — Preserve the BSON seal validator before matching its exact point address. | BSON and seal digest | reads::metadata::seals::seal_matches
+pub fn validate_seal_metadata_row(head: &Head, ordinal: i64, row: Document) -> Result<Seal> {
+    let seal = Seal::read(row)?;
+    if !seals::seal_matches(
+        seals::SealScope {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            ordinal,
+        },
+        seals::SealScope {
+            agent: &seal.agent_id,
+            incarnation: &seal.incarnation,
+            ordinal: seal.ordinal,
+        },
+    ) {
         return Err(corrupt().into());
     }
     Ok(seal)
 }
 
-// formal: open — Check requested sequence and bind both neighboring seals to the containing seal.
+// formal: core — Check the requested sequence and bind the containing seal and original neighbors. | MongoDB driver, BSON and digest | reads::metadata::seals::containing_neighbors
 pub async fn containing_from<P: ReadPort>(
     db: &Database,
     head: &Head,
     seq: i64,
     session: &mut ClientSession,
     snapshot: bool,
-    mut budget: Option<&mut PreviewBudget<P>>,
+    budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Seal> {
-    let seals = majority_collection(db, SEGMENTS);
-    let seal = Seal::read(one(&seals, doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"start_seq":{"$lte":seq}}, None, Some(doc! {"start_seq":-1}), session, snapshot, budget.as_deref_mut()).await?.ok_or_else(corrupt)?)?;
-    if !containing_seal(
-        seal.agent_id == head.agent_id && seal.incarnation == head.incarnation,
+    let mut reader = MongoSeals::<P> {
+        db,
+        session,
+        snapshot,
+        budget,
+    };
+    containing_with(&mut reader, head, seq).await
+}
+
+pub trait SealReader {
+    fn candidate(
+        &mut self,
+        filter: Document,
+        sort: Document,
+    ) -> impl Future<Output = Result<Option<Document>>> + Send;
+
+    fn at(&mut self, head: &Head, ordinal: i64) -> impl Future<Output = Result<Seal>> + Send;
+}
+
+// formal: core — Apply the exact range and ordered seal links to one captured Head. | BSON and async seal reads | reads::metadata::seals::containing_neighbors
+pub async fn containing_with<R: SealReader>(reader: &mut R, head: &Head, seq: i64) -> Result<Seal> {
+    let seal = Seal::read(reader.candidate(
+        doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"start_seq":{"$lte":seq}},
+        doc! {"start_seq":-1},
+    ).await?.ok_or_else(corrupt)?)?;
+    let neighbors = seals::containing_neighbors(
+        seals::SealScope {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            ordinal: head.active_ordinal,
+        },
+        seals::SealScope {
+            agent: &seal.agent_id,
+            incarnation: &seal.incarnation,
+            ordinal: seal.ordinal,
+        },
         seal.start_seq,
         seal.end_seq,
-        seal.ordinal,
-        head.active_ordinal,
         seq,
-    ) {
-        return Err(corrupt().into());
-    }
-    let neighbors = seal_neighbors(seal.ordinal, head.active_ordinal);
+    )
+    .ok_or_else(corrupt)?;
     if let Some(ordinal) = neighbors.previous {
-        let previous =
-            seal_at_from(db, head, ordinal, session, snapshot, budget.as_deref_mut()).await?;
+        let previous = reader.at(head, ordinal).await?;
         seal.follows(&previous)?;
     }
     if let Some(ordinal) = neighbors.next_seal {
-        let next = seal_at_from(db, head, ordinal, session, snapshot, budget).await?;
+        let next = reader.at(head, ordinal).await?;
         next.follows(&seal)?;
     } else {
         seal.precedes(head)?;
@@ -341,7 +379,44 @@ pub async fn containing_from<P: ReadPort>(
     Ok(seal)
 }
 
-// formal: open — Preserve projection, sort, budget and snapshot selection for point reads.
+struct MongoSeals<'a, P> {
+    db: &'a Database,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+    budget: Option<&'a mut PreviewBudget<P>>,
+}
+
+impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
+    // formal: core — Read the selected candidate with the original session and concern. | MongoDB driver | reads::metadata::one
+    async fn candidate(&mut self, filter: Document, sort: Document) -> Result<Option<Document>> {
+        let seals = majority_collection(self.db, SEGMENTS);
+        one(
+            &seals,
+            filter,
+            None,
+            Some(sort),
+            self.session,
+            self.snapshot,
+            self.budget.as_deref_mut(),
+        )
+        .await
+    }
+
+    // formal: no decision — Forward the original Head, ordinal, session and budget.
+    async fn at(&mut self, head: &Head, ordinal: i64) -> Result<Seal> {
+        seal_at_from(
+            self.db,
+            head,
+            ordinal,
+            self.session,
+            self.snapshot,
+            self.budget.as_deref_mut(),
+        )
+        .await
+    }
+}
+
+// formal: core — Preserve the original filter, options, budget and session in the planned point read. | MongoDB driver | metadata::point::rules::metadata_point
 async fn one<P: ReadPort>(
     source: &mongodb::Collection<Document>,
     filter: Document,
@@ -351,26 +426,10 @@ async fn one<P: ReadPort>(
     snapshot: bool,
     budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<Option<Document>> {
-    if let Some(budget) = budget {
-        return budget.document(source, filter, sort, session).await;
-    }
-    if projection.is_none() && sort.is_none() {
-        let query = find_with_proof_budget(source, filter, session, snapshot);
-        return P::measure_segmented_point(query)
-            .await
-            .map_err(TransactionLogError::Driver);
-    }
-    let mut find = source.find_one(filter);
-    if let Some(projection) = projection {
-        find = find.projection(projection);
-    }
-    if let Some(sort) = sort {
-        find = find.sort(sort);
-    }
-    if snapshot {
-        find = find.read_concern(ReadConcern::snapshot());
-    }
-    P::measure_segmented_point(find.session(session))
-        .await
-        .map_err(TransactionLogError::Driver)
+    let mut reader = point::MongoMetadataReader::<P> {
+        source,
+        session,
+        port: std::marker::PhantomData,
+    };
+    point::read_metadata_point(&mut reader, filter, projection, sort, snapshot, budget).await
 }
