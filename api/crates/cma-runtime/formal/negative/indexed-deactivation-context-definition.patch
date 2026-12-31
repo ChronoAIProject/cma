@@ -1,0 +1,7 @@
+--- a/src/indexed_deactivation_rules_spec.rs
++++ b/src/indexed_deactivation_rules_spec.rs
+@@ -19,2 +19,2 @@
+-        equal <==> immutable_inventory_context_rule(before, after, true)
+-            && before.accounting@ == after.accounting@ && before.geometry@ == after.geometry@
++        (immutable_inventory_context_rule(before, after, true)
++            && before.accounting@ == after.accounting@ && before.geometry@ == after.geometry@) ==> equal

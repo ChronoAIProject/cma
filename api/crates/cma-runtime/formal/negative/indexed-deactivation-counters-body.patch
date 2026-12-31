@@ -1,0 +1,5 @@
+--- a/src/indexed_deactivation_rules.rs
++++ b/src/indexed_deactivation_rules.rs
+@@ -56,1 +56,1 @@
+-        if left[index] != right[index] {
++        if left[index] == right[index] {

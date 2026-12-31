@@ -1175,3 +1175,4 @@ verus! {
 }
 
 mod retained_exclusions_client;
+mod indexed_deactivation_rules_client;

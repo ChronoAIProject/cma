@@ -1,0 +1,5 @@
+--- a/src/indexed_deactivation_rules_spec.rs
++++ b/src/indexed_deactivation_rules_spec.rs
+@@ -24,1 +24,1 @@
+-        equal <==> left == right
++        equal ==> left == right

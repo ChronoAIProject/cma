@@ -1,5 +1,6 @@
 //! Exact singleton context for a source inventory, not restore authority.
 use super::{field, invalid, Connection, Result, RuntimeConfig, Sha256};
+use cma_runtime::indexed_deactivation_rules::InventoryContext;
 use sha2::Digest;
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -18,6 +19,22 @@ pub(crate) struct Context {
 }
 
 impl Context {
+    // formal: no decision — Borrow each retained Context field in stored coordinate order.
+    pub(crate) fn observed_fields(&self) -> InventoryContext<'_> {
+        InventoryContext {
+            store: self.store.as_slice(),
+            generation: self.generation.as_slice(),
+            sandbox: self.sandbox.as_bytes(),
+            home: self.home_identity.as_bytes(),
+            roots: [
+                self.roots[0].as_bytes(), self.roots[1].as_bytes(), self.roots[2].as_bytes(),
+            ],
+            admission: self.admission.as_bytes(),
+            accounting: &self.accounting,
+            geometry: &self.geometry,
+        }
+    }
+
     pub(crate) fn revision(&self) -> Result<u64> {
         u64::try_from(self.accounting[0])
             .ok()

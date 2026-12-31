@@ -847,6 +847,25 @@ items = [
     "proxy_path::unsafe_segment",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare observed historical inventory coordinates and counter arrays."
+items = [
+    "indexed_deactivation_rules",
+    "indexed_deactivation_rules::InventoryContext",
+    "indexed_deactivation_rules::InventoryContext::store",
+    "indexed_deactivation_rules::InventoryContext::generation",
+    "indexed_deactivation_rules::InventoryContext::sandbox",
+    "indexed_deactivation_rules::InventoryContext::home",
+    "indexed_deactivation_rules::InventoryContext::roots",
+    "indexed_deactivation_rules::InventoryContext::admission",
+    "indexed_deactivation_rules::InventoryContext::accounting",
+    "indexed_deactivation_rules::InventoryContext::geometry",
+    "indexed_deactivation_rules::immutable_inventory_context_matches",
+    "indexed_deactivation_rules::inventory_context_matches",
+    "indexed_deactivation_rules::same_counters",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

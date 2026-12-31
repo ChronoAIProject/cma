@@ -1,0 +1,5 @@
+--- a/src/indexed_deactivation_rules.rs
++++ b/src/indexed_deactivation_rules.rs
+@@ -28,1 +28,1 @@
+-        && exact_bytes(before.home, after.home)
++        && exact_bytes(before.home, before.home)

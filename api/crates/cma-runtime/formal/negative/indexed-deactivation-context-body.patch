@@ -1,0 +1,5 @@
+--- a/src/indexed_deactivation_rules.rs
++++ b/src/indexed_deactivation_rules.rs
+@@ -39,1 +39,1 @@
+-        && same_counters(before.geometry, after.geometry)
++        && same_counters(before.geometry, before.geometry)
