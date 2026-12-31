@@ -306,4 +306,23 @@ pub open spec fn browser_verification_plan_rule<Output, Error>(
     }
 }
 
+pub open spec fn browser_point_login_rule<Login, Subject>(
+    login: Option<Login>, observed: Option<(Login, Option<Subject>)>,
+) -> bool {
+    match observed {
+        Some((value, subject)) => login == Some(value) && subject is None,
+        None => login is None,
+    }
+}
+
+pub open spec fn browser_subject_read_rule<SubjectRequest, Subject>(
+    enabled: bool, subject: SubjectRequest, joined: Option<Subject>,
+    read: BrowserSubjectRead<SubjectRequest, Subject>,
+) -> bool {
+    match read {
+        BrowserSubjectRead::UseJoined(value) => enabled && value == joined,
+        BrowserSubjectRead::Lookup(address) => !enabled && address == subject,
+    }
+}
+
 }

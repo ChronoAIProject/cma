@@ -484,3 +484,27 @@ fn browser_verification_preserves_the_result_and_retry_cause() {
         assert_eq!(counter, expected);
     }
 }
+
+#[test]
+fn browser_point_login_keeps_only_the_original_login() {
+    use cma_auth::standing_rules::browser_point_login;
+    assert_eq!(browser_point_login::<_, u64>(Some(17)), Some((17, None)));
+    assert_eq!(browser_point_login::<u64, u64>(None), None);
+}
+
+#[test]
+fn browser_subject_selection_retains_joined_absence_and_point_address() {
+    use cma_auth::standing_rules::{browser_subject_read, BrowserSubjectRead};
+    assert!(matches!(
+        browser_subject_read(false, 7, Some(19)),
+        BrowserSubjectRead::Lookup(7)
+    ));
+    assert!(matches!(
+        browser_subject_read(true, 7, Some(19)),
+        BrowserSubjectRead::UseJoined(Some(19))
+    ));
+    assert!(matches!(
+        browser_subject_read::<_, u64>(true, 7, None),
+        BrowserSubjectRead::UseJoined(None)
+    ));
+}

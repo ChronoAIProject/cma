@@ -28,11 +28,11 @@ impl AuthState {
         if self.browser_session_join_enabled {
             return self.store.browser_session(id).await;
         }
-        let Some(login) = self.store.browser_login(id).await? else {
-            return Ok(None);
-        };
         // Expiry and the subject point read remain ordered at the original call site.
-        Ok(Some((login, None)))
+        self.store
+            .browser_login(id)
+            .await
+            .map(crate::standing_rules::browser_point_login)
     }
 
     // formal: open — Preserve expiry, subject identity, custody and refresh order across stored reads. | resolve_browser_session
@@ -155,15 +155,16 @@ impl AuthState {
         Ok(Some(request))
     }
 
+    // formal: core — Apply the selected read to the subject originally named by the login. | standing_rules::browser_subject_read
     async fn browser_subject(
         &self,
         login: &BrowserLogin,
         joined: Option<SubjectAuthState>,
     ) -> Result<Option<SubjectAuthState>, StoreError> {
-        if self.browser_session_join_enabled {
-            Ok(joined)
-        } else {
-            self.store.subject(&login.subject).await
+        use crate::standing_rules::{browser_subject_read, BrowserSubjectRead};
+        match browser_subject_read(self.browser_session_join_enabled, &login.subject, joined) {
+            BrowserSubjectRead::UseJoined(subject) => Ok(subject),
+            BrowserSubjectRead::Lookup(subject) => self.store.subject(subject).await,
         }
     }
 

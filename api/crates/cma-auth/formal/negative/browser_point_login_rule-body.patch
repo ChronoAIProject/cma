@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -629,3 +629,3 @@
+     match login {
+-        Some(login) => Some((login, None)),
++        Some(_) => None,
+         None => None,

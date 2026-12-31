@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -649,3 +649,3 @@
+ ) -> BrowserSubjectRead<SubjectRequest, Subject> {
+-    if joined_enabled {
++    if !joined_enabled {
+         BrowserSubjectRead::UseJoined(joined)

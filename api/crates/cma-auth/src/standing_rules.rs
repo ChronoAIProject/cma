@@ -620,3 +620,36 @@ pub fn browser_verification_plan<Output, Error>(
         }
     }
 }
+
+// Rule — The point reader returns the original login, with no joined subject observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(observed =>
+    ensures browser_point_login_rule(login, observed),
+))]
+pub fn browser_point_login<Login, Subject>(login: Option<Login>) -> Option<(Login, Option<Subject>)> {
+    match login {
+        Some(login) => Some((login, None)),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserSubjectRead<SubjectRequest, Subject> {
+    UseJoined(Option<Subject>),
+    Lookup(SubjectRequest),
+}
+
+// Rule — Use the original joined observation when enabled. Otherwise read the subject addressed by the login.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures browser_subject_read_rule(joined_enabled, subject, joined, read),
+))]
+pub fn browser_subject_read<SubjectRequest, Subject>(
+    joined_enabled: bool,
+    subject: SubjectRequest,
+    joined: Option<Subject>,
+) -> BrowserSubjectRead<SubjectRequest, Subject> {
+    if joined_enabled {
+        BrowserSubjectRead::UseJoined(joined)
+    } else {
+        BrowserSubjectRead::Lookup(subject)
+    }
+}

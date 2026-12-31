@@ -274,4 +274,19 @@ pub fn check_browser_verification_plan() {
     assert((success matches BrowserVerificationPlan::Verified(value) && value == 8) && (failure matches BrowserVerificationPlan::StoreError(error) && error == 7) && (rotation matches BrowserVerificationPlan::Retry { cause, counter } && cause is Rotation && counter@ == "cma_browser_cookie_rotation_total"@) && (publication matches BrowserVerificationPlan::Retry { cause, counter } && cause is Publication && counter@ == "cma_browser_cookie_publication_recovery_total"@) && (consumption matches BrowserVerificationPlan::Retry { cause, counter } && cause is Consumption && counter@ == "cma_browser_cookie_publication_recovery_total"@)); // checks browser_verification_plan_rule with check_browser_verification_plan in standing_selection::browser_verification_preserves_the_result_and_retry_cause
 }
 
+pub fn check_browser_point_login(login: Option<u64>) {
+    let current = browser_point_login::<_, u64>(login);
+    let present = browser_point_login::<_, u64>(Some(17));
+    let absent = browser_point_login::<u64, u64>(None);
+    assert((current matches Some((observed, subject)) ==> login == Some(observed) && subject is None) && present == Some((17, None)) && absent is None); // checks browser_point_login_rule with check_browser_point_login in standing_selection::browser_point_login_keeps_only_the_original_login
+}
+
+pub fn check_browser_subject_read(enabled: bool, subject: u64, joined: Option<u64>) {
+    let current = browser_subject_read(enabled, subject, joined);
+    let point = browser_subject_read(false, 7, Some(19));
+    let found = browser_subject_read(true, 7, Some(19));
+    let absent = browser_subject_read::<_, u64>(true, 7, None);
+    assert((current matches BrowserSubjectRead::Lookup(address) ==> !enabled && address == subject) && (point matches BrowserSubjectRead::Lookup(address) && address == 7) && (found matches BrowserSubjectRead::UseJoined(value) && value == Some(19)) && (absent matches BrowserSubjectRead::UseJoined(value) && value is None)); // checks browser_subject_read_rule with check_browser_subject_read in standing_selection::browser_subject_selection_retains_joined_absence_and_point_address
+}
+
 }

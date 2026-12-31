@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -322,3 +322,3 @@
+     match read {
+-        BrowserSubjectRead::UseJoined(value) => enabled && value == joined,
++        BrowserSubjectRead::UseJoined(_) => enabled,
+         BrowserSubjectRead::Lookup(address) => !enabled && address == subject,

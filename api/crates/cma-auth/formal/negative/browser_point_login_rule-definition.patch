@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -312,3 +312,3 @@
+     match observed {
+-        Some((value, subject)) => login == Some(value) && subject is None,
++        Some((_, subject)) => login is Some && subject is None,
+         None => login is None,
