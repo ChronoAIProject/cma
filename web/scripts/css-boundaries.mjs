@@ -91,6 +91,13 @@ function main(base) {
     );
     process.exitCode = 1;
   }
+  // Tailwind replaces both kinds of sheet, so neither count may grow.
+  const baseModules = baseline.filter(isModule).length;
+  const modules = files.filter(isModule).length;
+  if (modules > baseModules) {
+    console.error(`web/src: module-css-count (${modules} files, base ${baseModules})`);
+    process.exitCode = 1;
+  }
   for (const file of files) {
     checkCss(file, (node, rule) => {
       console.error(`${relative(root, file)}:${node.source.start.line}: ${rule}`);
@@ -99,7 +106,8 @@ function main(base) {
   }
   if (!process.exitCode) {
     console.log(
-      `css boundaries: ${count} global files (base ${baseCount}, ceiling ${globalCeiling})`,
+      `css boundaries: ${count} global files (base ${baseCount}, ceiling ${globalCeiling}), ` +
+        `${modules} modules (base ${baseModules})`,
     );
   }
 }
