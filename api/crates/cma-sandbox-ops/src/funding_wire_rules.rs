@@ -77,7 +77,7 @@ pub fn producer_response_class(
 // UUID group widths and version nibble: RFC 9562 sections 4 and 4.2; uuid::Uuid::get_version_num reads the version independently of the variant.
 // Rule — A producer identity is the canonical lowercase hyphenated UUID spelling with version nibble four.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures producer_identity_rule(text, result)))]
-#[allow(clippy::manual_is_ascii_check)]
+#[allow(clippy::manual_is_ascii_check, clippy::manual_range_contains)]
 pub fn producer_identity(text: &[u8]) -> bool {
     if text.len() != 36 || text[14] != b'4' {
         return false;

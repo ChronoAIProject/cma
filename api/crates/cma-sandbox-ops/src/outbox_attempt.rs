@@ -53,6 +53,7 @@ pub trait AttemptPort: Sync {
 
 /// Dispatches the provider effect while the worker retains the same claim for settlement.
 pub trait AttemptEffect<P: AttemptPort> {
+    #[allow(clippy::type_complexity)]
     fn execute(
         self,
         claim: &mut P::Claim,
