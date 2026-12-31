@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn initial_failure_slot<T>(current: Option<&T>) -> bool {
+-    current is None
++    current is Some
+ }
