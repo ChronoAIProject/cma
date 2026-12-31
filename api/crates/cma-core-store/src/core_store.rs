@@ -13,6 +13,11 @@ impl CoreStore {
         Self { database }
     }
 
+    // formal: no decision — Borrow the retained database handle.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
     // formal: no decision — Construct the existing majority handle for operation claims.
     pub(crate) fn operation_rows(&self) -> Collection<crate::operation_claims::OperationDoc> {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)

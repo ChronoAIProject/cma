@@ -50,6 +50,7 @@ mod creation_evidence_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod checkpoint_receipt_client;
+mod lifecycle_cleanup_client;
 mod lifecycle_publication_client;
 mod outbox_debt_state_client;
 mod reconcile_head_lookup_client;

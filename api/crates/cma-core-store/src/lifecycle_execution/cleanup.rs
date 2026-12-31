@@ -1,35 +1,40 @@
 //! Old cleanup journals never grant an ordinary restore authority to resurrect removed paths.
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_transient, start_transaction, transient_retry_delay, CommitOutcome,
-    MongoSandboxStore, TRANSACTION_ATTEMPTS,
+
+use super::cleanup_rules::{
+    cleanup_aborts, cleanup_next, cleanup_parent_released, CleanupNext, CleanupResult,
 };
-use crate::store::sandboxes::read_sandbox;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
+use crate::sandbox_transactions::ApplyError as CleanupError;
+use crate::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
+};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::worktrees::rules::cas_matched_one;
+use crate::CoreStore;
+use cma_kit_mongo::{retry::transient_retry_delay, transactions::is_transient};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    store::{RetiredRuntimeCleanupPlan, SandboxStoreError},
+    store::{sandbox_content_matches, RetiredRuntimeCleanupPlan, SandboxStoreError},
     Sandbox,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
-enum CleanupError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
+/// The other owners' part in this transaction.
+pub trait CleanupRestoreRecords: Sync {
+    /// Whether `start_transaction` already fences the claimed work of this task.
+    fn publication_scoped(&self) -> bool;
 
-impl From<SandboxStoreError> for CleanupError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self::Domain(error)
-    }
-}
+    /// Compare and advance the claimed rows on the caller's transaction.
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), CleanupError>>;
 
-impl From<crate::store::work_publication::FenceError> for CleanupError {
-    fn from(error: crate::store::work_publication::FenceError) -> Self {
-        match error {
-            crate::store::work_publication::FenceError::Domain(error) => Self::Domain(error),
-            crate::store::work_publication::FenceError::Driver(error) => Self::Driver(error),
-        }
-    }
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError>;
+
+    /// Accept every readable envelope version in an exact Sandbox filter.
+    fn versioned(&self, filter: Document) -> Document;
 }
 
 trait CleanupTransactionDriver {
@@ -40,57 +45,56 @@ trait CleanupTransactionDriver {
     async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome;
 }
 
-struct MongoCleanupDriver<'a> {
-    store: &'a MongoSandboxStore,
+struct MongoCleanupDriver<'a, Records> {
+    store: &'a CoreStore,
+    records: &'a Records,
     sandbox: &'a Sandbox,
 }
 
-impl CleanupTransactionDriver for MongoCleanupDriver<'_> {
+impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDriver<'_, Records> {
     type Session = ClientSession;
 
+    // formal: no decision — Open a session and start the shared fenced transaction.
     async fn start(&mut self) -> Result<Self::Session, mongodb::error::Error> {
-        let mut session = self.store.client.start_session().await?;
+        let mut session = self.store.database().client().start_session().await?;
         start_transaction(&mut session).await?;
         Ok(session)
     }
 
+    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | lifecycle_execution::cleanup_rules::cleanup_parent_released, worktrees::rules::cas_matched_one
     async fn apply(&mut self, session: &mut Self::Session) -> Result<(), CleanupError> {
-        // `start_transaction` already runs `work_publication::fence_current` when
-        // executing inside `work_publication::scope`. Fence explicitly only when
-        // invoked outside that task-local scope to avoid duplicate writes.
-        if !crate::store::work_publication::is_scoped() {
-            crate::store::work_publication::fence_transaction(self.store, session).await?;
+        let conflict = || CleanupError::Domain(SandboxStoreError::Conflict);
+        // The start of a transaction already fences the claimed work inside a
+        // publication scope. Fence here only outside it to avoid duplicate writes.
+        if !self.records.publication_scoped() {
+            self.records.fence(session).await?;
         }
-        let parent = self
-            .store
-            .sandboxes
+        let sandboxes = self.store.sandboxes();
+        let parent = sandboxes
             .find_one(doc! {"_id": self.sandbox.id.as_str()})
             .session(&mut *session)
             .await
             .map_err(CleanupError::Driver)?
             .ok_or(CleanupError::Domain(SandboxStoreError::NotFound))?;
-        if !crate::store::work_lease_update::sandbox_matches(
-            Some(&read_sandbox(&parent)?),
-            self.sandbox,
-        ) || parent.contains_key("channel_reuse_cleanup_execution")
-        {
-            return Err(CleanupError::Domain(SandboxStoreError::Conflict));
+        let current = self
+            .records
+            .decode_sandbox(&parent)
+            .map_err(CleanupError::Domain)?;
+        if !cleanup_parent_released(
+            sandbox_content_matches(Some(&current), self.sandbox),
+            parent.contains_key("channel_reuse_cleanup_execution"),
+        ) {
+            return Err(conflict());
         }
-        let database = self
-            .store
-            .client
-            .database(&self.store.sandboxes.namespace().db);
         for name in [
             "channel_reuse_cleanup_tombstones",
             "owned_workspace_cleanup_tombstones_v1",
         ] {
-            if database
+            if self
+                .store
+                .database()
                 .collection::<Document>(name)
-                .find_one(doc! {"$or":[
-                    {"sandbox_id": self.sandbox.id.as_str()},
-                    {"record.seal.target.sandbox_id": self.sandbox.id.as_str()},
-                    {"record.admission.sandbox_id": self.sandbox.id.as_str()}
-                ]})
+                .find_one(removal_tombstones(self.sandbox.id.as_str()))
                 .session(&mut *session)
                 .await
                 .map_err(CleanupError::Driver)?
@@ -102,61 +106,87 @@ impl CleanupTransactionDriver for MongoCleanupDriver<'_> {
                 )));
             }
         }
-        for rows in [&self.store.agents, &self.store.workspaces] {
+        for rows in [self.store.agents(), self.store.workspaces()] {
             if rows
-                .find_one(doc! {"$and":[
-                    {"$or":[
-                        {"sandbox_id": self.sandbox.id.as_str()},
-                        {"record.sandbox_id": self.sandbox.id.as_str()}
-                    ]},
-                    {"$or":[
-                        {"channel_reuse_cleanup_execution": {"$exists": true}},
-                        {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
-                    ]}
-                ]})
+                .find_one(children_under_removal(self.sandbox.id.as_str()))
                 .session(&mut *session)
                 .await
                 .map_err(CleanupError::Driver)?
                 .is_some()
             {
-                return Err(CleanupError::Domain(SandboxStoreError::Conflict));
+                return Err(conflict());
             }
         }
-        let changed = self
-            .store
-            .sandboxes
+        let changed = sandboxes
             .update_one(
-                crate::store::work_schema::query(parent),
+                self.records.versioned(parent),
                 doc! {"$inc": {"cleanup_restore_fence": 1_i64}},
             )
             .session(&mut *session)
             .await
             .map_err(CleanupError::Driver)?;
-        if changed.matched_count != 1 {
-            return Err(CleanupError::Domain(SandboxStoreError::Conflict));
+        if cas_matched_one(changed.matched_count) {
+            Ok(())
+        } else {
+            Err(conflict())
         }
-        Ok(())
     }
 
+    // formal: no decision — Abort through the guarded terminal and report a missing acknowledgment.
     async fn abort(&mut self, session: &mut Self::Session) {
         if let Err(error) = session.abort_guarded().await {
             tracing::warn!(error = %error, "cleanup restore abort was not acknowledged");
         }
     }
 
+    // formal: no decision — Forward to the shared commit.
     async fn commit(&mut self, session: &mut Self::Session) -> CommitOutcome {
         commit_transaction(session).await
     }
 }
 
-pub(super) async fn paths(
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
-) -> Result<RetiredRuntimeCleanupPlan, SandboxStoreError> {
-    let mut driver = MongoCleanupDriver { store, sandbox };
-    run_paths(&mut driver).await
+// formal: no decision — Construct the fixed filter for either tombstone form of one Sandbox.
+fn removal_tombstones(sandbox: &str) -> Document {
+    doc! {"$or":[
+        {"sandbox_id": sandbox},
+        {"record.seal.target.sandbox_id": sandbox},
+        {"record.admission.sandbox_id": sandbox}
+    ]}
 }
 
+// formal: no decision — Construct the fixed filter for a child of one Sandbox under removal.
+fn children_under_removal(sandbox: &str) -> Document {
+    doc! {"$and":[
+        {"$or":[
+            {"sandbox_id": sandbox},
+            {"record.sandbox_id": sandbox}
+        ]},
+        {"$or":[
+            {"channel_reuse_cleanup_execution": {"$exists": true}},
+            {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
+        ]}
+    ]}
+}
+
+impl CoreStore {
+    /// Release the paths of a retired runtime after checking that no old
+    /// removal still holds them.
+    // formal: no decision — Run the cleanup transaction with the MongoDB driver.
+    pub async fn retired_runtime_cleanup_plan(
+        &self,
+        records: &impl CleanupRestoreRecords,
+        sandbox: &Sandbox,
+    ) -> Result<RetiredRuntimeCleanupPlan, SandboxStoreError> {
+        let mut driver = MongoCleanupDriver {
+            store: self,
+            records,
+            sandbox,
+        };
+        run_paths(&mut driver).await
+    }
+}
+
+// formal: core — Run the transaction again only after a known abort, within the shared attempts. | lifecycle_execution::cleanup_rules::cleanup_next, lifecycle_execution::cleanup_rules::cleanup_aborts
 async fn run_paths<D: CleanupTransactionDriver>(
     driver: &mut D,
 ) -> Result<RetiredRuntimeCleanupPlan, SandboxStoreError> {
@@ -164,42 +194,56 @@ async fn run_paths<D: CleanupTransactionDriver>(
         if attempt > 0 {
             tokio::time::sleep(transient_retry_delay(attempt)).await;
         }
-        let mut session = match driver.start().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => continue,
-            Err(error) => return Err(start_error(error)),
-        };
-        match driver.apply(&mut session).await {
-            Ok(()) => {}
-            Err(CleanupError::Domain(error)) => {
-                driver.abort(&mut session).await;
-                return Err(error);
-            }
-            Err(CleanupError::Driver(error)) if is_transient(&error) => {
-                driver.abort(&mut session).await;
-                continue;
-            }
-            Err(CleanupError::Driver(error)) => {
-                driver.abort(&mut session).await;
-                return Err(unavailable(error));
-            }
-        }
-        match driver.commit(&mut session).await {
-            CommitOutcome::Committed => {
+        let (result, refusal) = attempt_paths(driver).await;
+        match cleanup_next(result) {
+            CleanupNext::Complete => {
                 return Ok(RetiredRuntimeCleanupPlan {
                     agents: vec![],
                     workspaces: vec![],
                 });
             }
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                return Err(SandboxStoreError::Conflict);
-            }
+            CleanupNext::Retry => {}
+            CleanupNext::Commit | CleanupNext::Refuse => return Err(refusal),
         }
     }
     Err(SandboxStoreError::Conflict)
 }
 
+/// The last result of one attempt, and the error that a refusal of it reports.
+// formal: core — Start, apply and commit once, and abort exactly a body that did not apply. | lifecycle_execution::cleanup_rules::cleanup_next, lifecycle_execution::cleanup_rules::cleanup_aborts
+async fn attempt_paths<D: CleanupTransactionDriver>(
+    driver: &mut D,
+) -> (CleanupResult, SandboxStoreError) {
+    let mut session = match driver.start().await {
+        Ok(session) => session,
+        Err(error) => {
+            let transient = is_transient(&error);
+            return (CleanupResult::StartFailed { transient }, start_error(error));
+        }
+    };
+    let (body, refusal) = match driver.apply(&mut session).await {
+        Ok(()) => (CleanupResult::BodyApplied, SandboxStoreError::Conflict),
+        Err(CleanupError::Domain(error)) => (CleanupResult::BodyRefused, error),
+        Err(CleanupError::Driver(error)) => {
+            let transient = is_transient(&error);
+            (CleanupResult::BodyFailed { transient }, unavailable(error))
+        }
+    };
+    if cleanup_aborts(body) {
+        driver.abort(&mut session).await;
+    }
+    if cleanup_next(body) != CleanupNext::Commit {
+        return (body, refusal);
+    }
+    let committed = match driver.commit(&mut session).await {
+        CommitOutcome::Committed => CleanupResult::Committed,
+        CommitOutcome::Retry(_) => CleanupResult::CommitAborted,
+        CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => CleanupResult::CommitUnresolved,
+    };
+    (committed, SandboxStoreError::Conflict)
+}
+
+// formal: blocked — Recover the conflict that the publication fence wrapped in the driver's custom error. | mongodb::error::ErrorKind and std::any::Any | lifecycle_execution::cleanup::tests::a_wrapped_conflict_stays_a_conflict
 fn start_error(error: mongodb::error::Error) -> SandboxStoreError {
     if let mongodb::error::ErrorKind::Custom(custom) = error.kind.as_ref() {
         if matches!(
@@ -212,6 +256,7 @@ fn start_error(error: mongodb::error::Error) -> SandboxStoreError {
     unavailable(error)
 }
 
+// formal: no decision — Keep the driver's text in the store error.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
@@ -355,5 +400,44 @@ mod tests {
         );
         assert_eq!(exhausted.starts, TRANSACTION_ATTEMPTS);
         assert_eq!(exhausted.aborts, TRANSACTION_ATTEMPTS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wrapped_conflict_stays_a_conflict() {
+        for (wrapped, expected) in [
+            (SandboxStoreError::Conflict, SandboxStoreError::Conflict),
+            (
+                SandboxStoreError::NotFound,
+                SandboxStoreError::Unavailable(
+                    Error::custom(SandboxStoreError::NotFound).to_string(),
+                ),
+            ),
+        ] {
+            let mut driver = FakeDriver::new(vec![Step::StartErr(Error::custom(wrapped))]);
+            assert_eq!(run_paths(&mut driver).await, Err(expected));
+            assert_eq!((driver.starts, driver.aborts), (1, 0));
+        }
+    }
+
+    #[test]
+    fn removal_evidence_is_found_in_every_stored_form() {
+        assert_eq!(
+            removal_tombstones("sbx"),
+            doc! {"$or":[
+                {"sandbox_id": "sbx"},
+                {"record.seal.target.sandbox_id": "sbx"},
+                {"record.admission.sandbox_id": "sbx"}
+            ]}
+        );
+        assert_eq!(
+            children_under_removal("sbx"),
+            doc! {"$and":[
+                {"$or":[{"sandbox_id": "sbx"}, {"record.sandbox_id": "sbx"}]},
+                {"$or":[
+                    {"channel_reuse_cleanup_execution": {"$exists": true}},
+                    {"owned_workspace_cleanup_admission_v1": {"$exists": true}}
+                ]}
+            ]}
+        );
     }
 }
