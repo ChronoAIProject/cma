@@ -817,14 +817,38 @@ async fn cancelled_pause() -> CancelFixture {
         Confirmed::StaleFence
     ));
     let provider_calls_before = provider.calls.lock().unwrap().len();
-    assert!(
-        restarted
-            .fence_retained_pause_for_cancellation(&readback, &stale_rollback, &current)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(restarted
+        .fence_retained_pause_for_cancellation(&readback, &stale_rollback, &current)
+        .await
+        .unwrap()
+        .is_none());
     assert_eq!(provider.calls.lock().unwrap().len(), provider_calls_before);
+    let newer_generation = rollback.runtime_generation.checked_add(1).unwrap();
+    for generation in [None, Some(newer_generation)] {
+        let mut changed = current.clone();
+        changed.runtime.as_mut().unwrap().provision_generation = generation;
+        let rejected = retained_fixture_scope(
+            &readback,
+            &rollback,
+            "fixture-version",
+            restarted.fence_retained_pause_for_cancellation(&readback, &rollback, &changed),
+        )
+        .await;
+        assert!(matches!(
+            rejected,
+            Err(layer3_adapter::AdapterError::Rejected(message))
+                if message == "Op 6 original runtime changed"
+        ));
+        assert_eq!(provider.calls.lock().unwrap().len(), provider_calls_before);
+    }
+    assert_eq!(
+        readback.get_sandbox(&active.id).await.unwrap(),
+        Some(current.clone())
+    );
+    assert_eq!(
+        commands.find_one(command_filter.clone()).await.unwrap(),
+        Some(held.clone())
+    );
     *provider.cancellation_boot.lock().unwrap() = Some("b".repeat(32));
     assert!(retained_fixture_scope(
         &readback,
