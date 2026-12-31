@@ -2493,6 +2493,12 @@ pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
     expected == observed
 }
 
+// Rule — A read of a pausing Sandbox must defer before it can be used by resolution or progress.
+#[cfg_attr(verus_keep_ghost, verus_spec(defer => ensures worker_sandbox_read_deferred_result(status, defer)))]
+pub fn worker_sandbox_read_deferred(status: SandboxStatus) -> bool {
+    matches!(status, SandboxStatus::Pausing)
+}
+
 // Rule — The service reported by the Sandbox must appear exactly once in the Launch requirements.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_service_repair_scope_result(service, required, allowed)))]
 pub fn worker_service_repair_allowed(service: &str, required: &[&str]) -> bool {

@@ -20,7 +20,7 @@ use cma_trigger::rules::{
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
     worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
-    WorkerServiceRepair, WorkerServiceStatus,
+    WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -189,6 +189,14 @@ pub fn check_worker_sandbox_recovery_matches(expected: &str, observed: &str) {
     let matched = worker_sandbox_recovery_matches("sbx_original", "sbx_original");
     assert(matched);
     assert(expected@ == observed@ ==> accepted);
+}
+
+pub fn check_worker_sandbox_read_deferred(status: SandboxStatus) {
+    let pausing = worker_sandbox_read_deferred(SandboxStatus::Pausing);
+    let observed = worker_sandbox_read_deferred(status);
+    assert(pausing && (observed <==> status is Pausing)); // checks worker_sandbox_read_deferred_result with check_worker_sandbox_read_deferred in sandbox_read_waits_for_pausing_to_settle_before_revival
+    let paused = worker_sandbox_read_deferred(SandboxStatus::Paused);
+    assert(!paused);
 }
 
 pub fn check_worker_service_repair_scope() {

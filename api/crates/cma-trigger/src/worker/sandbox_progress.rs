@@ -11,11 +11,11 @@ use layer2_core::trigger_domain::{
 
 use crate::rules::{
     discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    worker_discover_workspace, worker_resource_origin, worker_service_repair_allowed,
-    worker_service_repair_observation, worker_wait_sandbox_progress, worker_workspace_origin,
-    worker_workspace_profile_matches, DiscoveredWorkspaceTarget, LaunchProfilePin,
-    LaunchResourceIdentity, WaitSandboxProgress, WorkerResourceOrigin, WorkerServiceRepair,
-    WorkerServiceStatus,
+    worker_agent_readback, worker_discover_workspace, worker_resource_origin,
+    worker_sandbox_read_deferred, worker_service_repair_allowed, worker_service_repair_observation,
+    worker_wait_sandbox_progress, worker_workspace_origin, worker_workspace_profile_matches,
+    DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, WaitSandboxProgress,
+    WorkerResourceOrigin, WorkerServiceRepair, WorkerServiceStatus,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -201,6 +201,7 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Settle a refused Sandbox read or defer an exact validated Sandbox while its pause is in progress. | rules::worker_sandbox_read_deferred
     pub(super) async fn read_sandbox(
         &self,
         launch: &Launch,
@@ -209,13 +210,9 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<Option<Sandbox>, LaunchWorkerError> {
-        let sandbox = match self.resources.sandbox(id).await {
-            Ok(Some(sandbox)) => sandbox,
-            Ok(None) => {
-                self.settle_resource_failure(launch.clone(), missing_resource("sandbox"), now)
-                    .await?;
-                return Ok(None);
-            }
+        let observed = self.resources.sandbox(id).await;
+        let sandbox = match worker_agent_readback(observed, missing_resource("sandbox")) {
+            Ok(sandbox) => sandbox,
             Err(failure) => {
                 self.settle_resource_failure(launch.clone(), failure, now)
                     .await?;
@@ -229,7 +226,7 @@ impl LaunchWorker {
         }
         // Resolution and progress both wait for pause to settle before
         // admitting revival. Replay of an accepted effect uses its own path.
-        if sandbox.status == SandboxStatus::Pausing {
+        if worker_sandbox_read_deferred(sandbox.status) {
             self.defer(launch.clone(), now).await?;
             return Ok(None);
         }

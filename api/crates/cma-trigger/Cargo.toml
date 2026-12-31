@@ -472,6 +472,7 @@ items = [
     "rules::WaitSandboxProgress::Defer",
     "rules::worker_wait_sandbox_progress",
     "rules::worker_sandbox_recovery_matches",
+    "rules::worker_sandbox_read_deferred",
     "rules::worker_service_repair_allowed",
     "rules::WorkerServiceStatus",
     "rules::WorkerServiceStatus::Satisfied",

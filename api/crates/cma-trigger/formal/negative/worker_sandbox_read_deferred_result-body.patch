@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2498,3 +2498,3 @@
+ pub fn worker_sandbox_read_deferred(status: SandboxStatus) -> bool {
+-    matches!(status, SandboxStatus::Pausing)
++    matches!(status, SandboxStatus::Paused)
+ }

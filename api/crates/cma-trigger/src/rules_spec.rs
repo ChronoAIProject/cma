@@ -811,6 +811,11 @@ pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, 
     matches == (expected@ == observed@)
 }
 
+pub open spec fn worker_sandbox_read_deferred_result(status: SandboxStatus, defer: bool) -> bool {
+    &&& defer ==> status is Pausing
+    &&& status is Pausing ==> defer
+}
+
 pub open spec fn worker_service_repair_prefix(
     service: &str, required: Seq<&str>, end: int, found: Option<usize>,
 ) -> bool {

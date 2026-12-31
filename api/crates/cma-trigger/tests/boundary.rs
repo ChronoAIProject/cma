@@ -2763,6 +2763,15 @@ fn sandbox_resolution_keeps_the_exact_retained_revival_target() {
 }
 
 #[test]
+fn sandbox_read_waits_for_pausing_to_settle_before_revival() {
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused, Pausing, Reviving};
+    assert!(worker_sandbox_read_deferred(Pausing));
+    assert!(!worker_sandbox_read_deferred(Paused));
+    assert!(!worker_sandbox_read_deferred(Active));
+    assert!(!worker_sandbox_read_deferred(Reviving));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;
