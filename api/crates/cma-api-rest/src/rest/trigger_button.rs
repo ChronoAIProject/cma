@@ -72,14 +72,14 @@ struct Options {
 }
 
 impl Options {
-    // formal: core — Apply the proved decoded option pairing. | serde_urlencoded | trigger_button_rules::button_text
+    // formal: core — Decode the original query with serde_urlencoded and apply the proved option pairing. | trigger_button_rules::button_text
     fn text(query: &str) -> Option<(&'static str, &'static str)> {
         let options = serde_urlencoded::from_str::<Self>(query).ok()?;
         button_text(options.lang.as_deref(), options.label.as_deref())
     }
 }
 
-// formal: core — Validate actual Url parser observations before canonical origin serialization. | Url | trigger_button_rules::button_https_origin
+// formal: core — Validate the actual Url parser observations before serializing the canonical origin. | trigger_button_rules::button_https_origin
 fn https_origin(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
     button_https_origin(
@@ -91,14 +91,14 @@ fn https_origin(value: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-// formal: core — Read the actual ordered header fields and return the proved single decoded value. | HeaderMap | trigger_button_rules::button_referrer_header
+// formal: core — Read the ordered Referer fields from HeaderMap and return the proved single decoded value. | trigger_button_rules::button_referrer_header
 fn referrer(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(header::REFERER).iter();
     let first = values.next().and_then(|field| field.to_str().ok());
     button_referrer_header(first, values.next().is_some())
 }
 
-// formal: core — Apply the exact literal origin or placement path decision before parsing the selected suffix. | HeaderMap, Url and serde_urlencoded | trigger_button_rules::button_referrer_plan
+// formal: core — Read the actual header and URL, then decode options only from the proved referrer plan's query suffix. | trigger_button_rules::button_referrer_plan
 fn button_referrer(headers: &HeaderMap, origin: &Url, public_id: &str, placement_id: &str) -> bool {
     let Some(value) = referrer(headers) else {
         return false;
@@ -147,7 +147,7 @@ fn render(origin: &str, public_id: &str, placement_id: &str, lang: &str, text: &
               (status = 400), (status = 403), (status = 404), (status = 503)),
     security(())
 )]
-// formal: core — Check navigation, parse options and retain the exact registered parent before rendering the iframe. | Axum, Url, serde_urlencoded and async navigation | trigger_button_rules::registered_button_parent
+// formal: core — Observe the Axum headers, decode URL options and await navigation before checking the exact registered parent for the iframe. | trigger_button_rules::registered_button_parent
 pub(super) async fn read(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,
@@ -191,7 +191,7 @@ pub(super) async fn read(
               (status = 403), (status = 404), (status = 503)),
     security(())
 )]
-// formal: core — Require the exact document navigation and validated button referrer before redirecting. | Axum, Url and async redirect | trigger_button_rules::button_referrer_plan, trigger_button_rules::button_post_headers
+// formal: core — Check the document navigation, URL referrer and exact Axum form headers before calling the asynchronous redirect. | trigger_button_rules::button_post_headers
 pub(super) async fn open(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,

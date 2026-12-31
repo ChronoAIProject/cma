@@ -30,7 +30,7 @@ pub struct TriggerEntryIntentView {
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/public/{public_id}/open/{placement_id}", tag = "triggers", params(("public_id" = String, Path), ("placement_id" = String, Path)), responses((status = 303, description = "Return to the public Trigger page without starting a Launch"), (status = 404)), security(()))]
-// formal: core — Apply the exact document navigation and user activation to the existing redirect. | Axum and async redirect | trigger_button_rules::trigger_entry_user_navigation
+// formal: core — Check document navigation and user activation from the actual Axum headers before calling the asynchronous redirect. | trigger_button_rules::trigger_entry_user_navigation
 pub(super) async fn open(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,
@@ -53,12 +53,12 @@ fn observe_navigation(headers: &HeaderMap) -> NavigationHeaders<'_> {
     }
 }
 
-// formal: core — Apply the exact navigation gate to the raw mode and destination fields. | HeaderMap | trigger_button_rules::trigger_navigation_headers
+// formal: core — Read the raw mode and destination fields from HeaderMap and apply the proved navigation gate. | trigger_button_rules::trigger_navigation_headers
 pub(super) fn navigation_headers(headers: &HeaderMap, destination: &str) -> bool {
     trigger_navigation_headers(observe_navigation(headers), destination.as_bytes())
 }
 
-// formal: core — Use the real navigation result, then apply the existing intent and cookie rules. | async navigation, SystemTime and HTTP cookies | request_rules::issue_entry_intent, request_rules::public_trigger_id
+// formal: core — Await navigation, then select the existing intent and render its HTTP cookie using the observed clock. | request_rules::issue_entry_intent
 pub(super) async fn redirect(
     state: &TriggerAssetsState,
     public_id: &str,
@@ -98,7 +98,7 @@ fn observe_availability(availability: TriggerAvailability) -> TriggerAvailabilit
     }
 }
 
-// formal: core — Apply exact identifiers, availability, owner standing and retirement before returning the observed Trigger and placement. | async TriggerStore and AccountStanding | request_rules::entry_ids, trigger_button_rules::trigger_published, trigger_button_rules::trigger_owner_standing, trigger_button_rules::trigger_placement
+// formal: core — Validate the original identifiers, then apply the observed publication, owner standing and retirement decisions to the awaited TriggerStore and AccountStanding results. | trigger_button_rules::trigger_owner_standing
 pub(super) async fn navigation(
     state: &TriggerAssetsState,
     public_id: &str,
@@ -132,7 +132,7 @@ pub(super) async fn navigation(
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/public/{public_id}/entry-intent", tag = "triggers", params(("public_id" = String, Path)), responses((status = 200, body = TriggerEntryIntentView), (status = 403)), security(()))]
-// formal: core — Check the exact Origin and first site field, then select the first named cookie before checking its age and placement. | Axum, SystemTime and cookie field decoding | trigger_button_rules::trigger_consume_origin, trigger_button_rules::first_entry_cookie, request_rules::entry_intent_fresh
+// formal: core — Check the exact Axum Origin and first site field, then decode the first named cookie and check its age against the observed clock. | trigger_button_rules::trigger_consume_origin
 pub(super) async fn consume(
     State(state): State<TriggerAssetsState>,
     Path(public_id): Path<String>,
@@ -187,7 +187,7 @@ pub(super) fn observe_header<'a>(headers: &'a HeaderMap, name: &str) -> HeaderOb
     }
 }
 
-// formal: core — Compare the observed single field with the exact requested text. | HeaderMap | request_rules::single_header
+// formal: core — Read the named field from HeaderMap and compare the single observation with the exact requested text. | request_rules::single_header
 pub(super) fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {
     let observed = observe_header(headers, name);
     crate::single_header(observed.first, observed.repeated, expected.as_bytes())
@@ -200,13 +200,13 @@ fn now_seconds() -> u64 {
         .as_secs()
 }
 
-// formal: core — Format the verified scheme prefix and original public Trigger ID as the cookie name. | Url and String formatting | trigger_button_rules::trigger_cookie_attributes
+// formal: core — Format the proved Url scheme prefix with the original public Trigger ID to form the cookie name. | trigger_button_rules::trigger_cookie_attributes
 fn cookie_name(state: &TriggerAssetsState, public_id: &str) -> String {
     let (prefix, _, _) = trigger_cookie_attributes(state.public_origin().scheme(), "");
     format!("{prefix}cma_entry_{public_id}")
 }
 
-// formal: core — Append the original cookie value and the verified scheme and lifetime attributes. | Url, String formatting and HTTP HeaderValue | trigger_button_rules::trigger_cookie_attributes
+// formal: core — Format the original value and the proved Url scheme and lifetime attributes, then append the HTTP HeaderValue. | trigger_button_rules::trigger_cookie_attributes
 fn set_cookie(state: &TriggerAssetsState, response: &mut Response, public_id: &str, value: &str) {
     let (_, secure, age) = trigger_cookie_attributes(state.public_origin().scheme(), value);
     let cookie = format!(
