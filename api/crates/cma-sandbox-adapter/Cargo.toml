@@ -2615,4 +2615,6 @@ items = [
     "runtime_dispatch_policy::RuntimeDeleteList::ObservePods",
     "runtime_dispatch_policy::RuntimeDeleteList::ObservePods::0",
     "runtime_dispatch_policy::runtime_delete_list",
+    "runtime_dispatch_policy::dispatch_metadata_matches",
+    "runtime_dispatch_policy::allocation_absence_version_allowed",
 ]

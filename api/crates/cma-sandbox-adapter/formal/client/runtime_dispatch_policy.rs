@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::runtime_dispatch_policy::*;
 use vstd::prelude::*;
+use vstd::std_specs::iter::IteratorSpec;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -162,6 +163,28 @@ pub fn check_bound_runtime_incarnation(
         || left.name@ != right.name@ || left.uid@ != right.uid@
         || left.generation != right.generation || left.identity_digest@ != right.identity_digest@)
         == !same);
+}
+
+pub fn check_dispatch_metadata<'a, I: Iterator<Item = (&'a str, Option<&'a str>)>>(observed: I)
+    requires observed.obeys_prophetic_iter_laws(),
+{
+    let ghost rows = observed.remaining();
+    let allowed = dispatch_metadata_matches(observed);
+    assert(!allowed == (exists|i: int| 0 <= i < rows.len() && { // checks dispatch_metadata_rule with check_dispatch_metadata in runtime_dispatch::dispatch_metadata_requires_every_exact_value
+        let row = #[trigger] rows[i];
+        row.1 is None || row.1->Some_0@ != row.0@
+    }));
+    let matches = dispatch_metadata_matches(vec![("first", Some("first"))].into_iter());
+    let missing = dispatch_metadata_matches(vec![("first", Some("first")), ("second", None)].into_iter());
+    assert(matches && !missing);
+}
+
+pub fn check_allocation_absence_version(version: &str) {
+    let allowed = allocation_absence_version_allowed(version);
+    assert(!allowed == (version@ == "0"@ // checks allocation_absence_version_rule with check_allocation_absence_version in runtime_dispatch::strict_allocation_absence_requires_a_nonzero_identifier
+        || !cma_runtime_wire::provider_finality::provider_finality_identifier_rule(version@)));
+    let zero = allocation_absence_version_allowed("0");
+    assert(!zero);
 }
 
 }

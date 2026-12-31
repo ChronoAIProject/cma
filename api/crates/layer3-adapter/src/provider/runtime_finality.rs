@@ -1,4 +1,6 @@
+use cma_sandbox_adapter::claim_inventory_policy::inventory_continuation;
 use cma_sandbox_adapter::runtime_dispatch_policy::{
+    allocation_absence_version_allowed, dispatch_metadata_matches,
     allocation_name_observation, allocation_scope_matches, bound_runtime_incarnation_matches,
     contains_original_pod_owner,
     dispatch_marker_matches,
@@ -148,10 +150,9 @@ impl BatchSandboxReclaimer {
             .ok_or_else(|| AdapterError::Unavailable("runtime is absent before binding".into()))?;
         let mut actual_metadata = captured.identity.labels.clone();
         crate::provider::metadata::decode(&mut actual_metadata);
-        if expected_metadata
-            .iter()
-            .any(|(key, value)| actual_metadata.get(key) != Some(value))
-        {
+        if !dispatch_metadata_matches(expected_metadata.iter().map(|(key, expected)| {
+            (expected.as_str(), actual_metadata.get(key).map(String::as_str))
+        })) {
             return Err(AdapterError::Rejected(
                 "runtime metadata does not match the dispatched request".into(),
             ));
@@ -216,7 +217,7 @@ impl BatchSandboxReclaimer {
             .ok_or_else(|| {
                 AdapterError::Unavailable("original allocation still owns Pods".into())
             })?;
-        if !crate::provider_finality::identifier(&pods_version) || pods_version == "0" {
+        if !allocation_absence_version_allowed(&pods_version) {
             return Err(AdapterError::Unavailable(
                 "Pod observation has no version".into(),
             ));
@@ -265,7 +266,7 @@ impl BatchSandboxReclaimer {
         }
         rows.metadata
             .resource_version
-            .filter(|value| crate::provider_finality::identifier(value) && value != "0")
+            .filter(|value| allocation_absence_version_allowed(value))
             .ok_or_else(|| {
                 AdapterError::Unavailable("allocation observation has no version".into())
             })
@@ -410,15 +411,15 @@ impl BatchSandboxReclaimer {
             if contains_original_pod_owner(observed_owners, owner_uid) {
                 return Ok(None);
             }
-            let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {
+            let Some(cursor) = inventory_continuation(page.metadata.continue_.as_deref()) else {
                 return Ok(version);
             };
-            if !cursors.insert(cursor.clone()) {
+            if !cursors.insert(cursor.to_owned()) {
                 return Err(AdapterError::Unavailable(
                     "pod inventory did not advance".into(),
                 ));
             }
-            params = params.continue_token(&cursor);
+            params = params.continue_token(cursor);
         }
     }
 }

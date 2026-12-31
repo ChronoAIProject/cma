@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -160,3 +160,3 @@
+     allowed == (cma_runtime_wire::provider_finality::provider_finality_identifier_rule(version@)
+-        && version@ != "0"@)
++        && true)
+ }

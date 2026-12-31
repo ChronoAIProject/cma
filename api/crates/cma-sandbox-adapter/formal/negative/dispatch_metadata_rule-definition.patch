@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -152,3 +152,3 @@
+     let rows = observations.remaining();
+-    allowed <==> forall|i: int| 0 <= i < rows.len() ==> {
++    allowed <==> exists|i: int| 0 <= i < rows.len() ==> {
+         let row = #[trigger] rows[i];

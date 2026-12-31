@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -219,3 +219,3 @@
+     let mut observations = observations;
+-    !observations.any(
++    !observations.all(
+         #[cfg_attr(verus_keep_ghost, verus_spec(mismatch: bool => ensures mismatch == (

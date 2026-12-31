@@ -144,4 +144,21 @@ pub open spec fn bound_runtime_incarnation_rule(
     ))
 }
 
+#[verifier::prophetic]
+pub open spec fn dispatch_metadata_rule<'a, I: Iterator<Item = (&'a str, Option<&'a str>)>>(
+    observations: I,
+    allowed: bool,
+) -> bool {
+    let rows = observations.remaining();
+    allowed <==> forall|i: int| 0 <= i < rows.len() ==> {
+        let row = #[trigger] rows[i];
+        row.1 is Some && row.1->Some_0@ == row.0@
+    }
+}
+
+pub open spec fn allocation_absence_version_rule(version: &str, allowed: bool) -> bool {
+    allowed == (cma_runtime_wire::provider_finality::provider_finality_identifier_rule(version@)
+        && version@ != "0"@)
+}
+
 }

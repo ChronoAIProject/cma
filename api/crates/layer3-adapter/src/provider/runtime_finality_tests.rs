@@ -520,3 +520,92 @@ async fn allocation_absence_rejects_changed_scope_before_any_absence_read() {
     ));
     assert_eq!(fixture.finish().await.len(), 2);
 }
+
+#[tokio::test]
+async fn allocation_absence_refuses_zero_version_before_the_next_read() {
+    for (allocation_version, pod_version, reason) in [
+        ("0", None, "allocation observation has no version"),
+        ("20", Some("0"), "Pod observation has no version"),
+    ] {
+        let mut replies = vec![
+            baseline(),
+            pinned(),
+            list("BatchSandboxList", allocation_version, vec![], ""),
+        ];
+        if let Some(version) = pod_version {
+            replies.push(list("PodList", version, vec![], ""));
+        }
+        let fixture = serve(replies).await;
+        let original = fixture.original().await;
+        assert!(matches!(
+            fixture.reclaimer.observe_allocation_absence(&original).await,
+            Err(AdapterError::Unavailable(detail)) if detail == reason
+        ));
+        assert_eq!(
+            fixture.finish().await.len(),
+            3 + usize::from(pod_version.is_some())
+        );
+    }
+}
+
+#[tokio::test]
+async fn allocation_absence_refuses_a_nonconsecutive_repeated_cursor() {
+    let fixture = serve(vec![
+        baseline(),
+        pinned(),
+        list("BatchSandboxList", "20", vec![], ""),
+        list("PodList", "21", vec![], "first"),
+        list("PodList", "21", vec![], "second"),
+        list("PodList", "21", vec![], "first"),
+    ])
+    .await;
+    let original = fixture.original().await;
+    assert!(matches!(
+        fixture.reclaimer.observe_allocation_absence(&original).await,
+        Err(AdapterError::Unavailable(detail)) if detail == "pod inventory did not advance"
+    ));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 6);
+    assert!(requests[4].contains("continue=first"));
+    assert!(requests[5].contains("continue=second"));
+}
+
+#[tokio::test]
+async fn dispatch_refuses_missing_or_mismatched_later_metadata() {
+    for value in [None, Some("wrong"), Some("exact")] {
+        let mut live = object("original-uid", "11");
+        if let Some(value) = value {
+            live["metadata"]["labels"]["z-later"] = json!(value);
+        }
+        live["metadata"]["labels"]["z-extra"] = json!("observed-only");
+        let fixture = serve(vec![baseline(), row(live)]).await;
+        let observation = fixture
+            .reclaimer
+            .observe_before_dispatch(OPERATION)
+            .await
+            .unwrap();
+        let mut expected = request_metadata();
+        expected.insert("z-later".into(), "exact".into());
+        let result = fixture
+            .reclaimer
+            .capture_for_binding(
+                &RuntimeHandle::new(HANDLE),
+                OPERATION,
+                &"a".repeat(64),
+                &"b".repeat(64),
+                &expected,
+                observation,
+            )
+            .await;
+        if value == Some("exact") {
+            assert_eq!(result.unwrap().incarnation.uid, "original-uid");
+        } else {
+            assert!(matches!(
+                result,
+                Err(AdapterError::Rejected(detail))
+                    if detail == "runtime metadata does not match the dispatched request"
+            ));
+        }
+        assert_eq!(fixture.finish().await.len(), 2);
+    }
+}

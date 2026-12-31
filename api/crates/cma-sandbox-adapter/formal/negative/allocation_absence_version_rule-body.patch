@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -230,3 +230,3 @@
+ pub fn allocation_absence_version_allowed(version: &str) -> bool {
+-    cma_runtime_wire::provider_finality::identifier(version) && version != "0"
++    cma_runtime_wire::provider_finality::identifier(version)
+ }

@@ -207,3 +207,26 @@ pub fn bound_runtime_incarnation_matches(
         && actual.generation == expected.generation
         && actual.identity_digest == expected.identity_digest
 }
+
+// Rule — The observed map must supply the exact value for every expected metadata key.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires observations.obeys_prophetic_iter_laws(),
+    ensures dispatch_metadata_rule(observations, allowed),
+))]
+pub fn dispatch_metadata_matches<'a>(
+    observations: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+) -> bool {
+    let mut observations = observations;
+    !observations.any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(mismatch: bool => ensures mismatch == (
+            pair.1 is None || pair.1->Some_0@ != pair.0@
+        )))]
+        |pair: (&str, Option<&str>)| pair.1 != Some(pair.0),
+    )
+}
+
+// Rule — Strict allocation absence requires the exact provider identifier grammar and a nonzero version.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures allocation_absence_version_rule(version, allowed)))]
+pub fn allocation_absence_version_allowed(version: &str) -> bool {
+    cma_runtime_wire::provider_finality::identifier(version) && version != "0"
+}

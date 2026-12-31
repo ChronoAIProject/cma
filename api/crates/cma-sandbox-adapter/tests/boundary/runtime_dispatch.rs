@@ -251,3 +251,29 @@ fn bound_runtime_matches_all_original_incarnation_fields() {
         assert!(!bound_runtime_incarnation_matches(changed, original()));
     }
 }
+
+#[test]
+fn dispatch_metadata_requires_every_exact_value() {
+    use cma_sandbox_adapter::runtime_dispatch_policy::dispatch_metadata_matches;
+    assert!(dispatch_metadata_matches(std::iter::empty()));
+    assert!(dispatch_metadata_matches(
+        [("one", Some("one")), ("", Some(""))].into_iter()
+    ));
+    assert!(!dispatch_metadata_matches(
+        [("one", Some("one")), ("two", Some("other"))].into_iter()
+    ));
+    assert!(!dispatch_metadata_matches(
+        [("one", Some("one")), ("two", None)].into_iter()
+    ));
+}
+
+#[test]
+fn strict_allocation_absence_requires_a_nonzero_identifier() {
+    use cma_sandbox_adapter::runtime_dispatch_policy::allocation_absence_version_allowed;
+    for valid in ["23", "012", "version with spaces", &"x".repeat(512)] {
+        assert!(allocation_absence_version_allowed(valid));
+    }
+    for invalid in ["0", "", " 23", "23 ", "23\u{7f}", &"x".repeat(513)] {
+        assert!(!allocation_absence_version_allowed(invalid));
+    }
+}
