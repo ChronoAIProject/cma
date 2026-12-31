@@ -476,6 +476,11 @@ impl<'a> TerminalSession<'a> {
         Ok(Self { session, spare })
     }
 
+    // formal: no decision — Borrow the replacement that a dropped command would check in.
+    pub fn spare(&self) -> &Option<Box<ClientSession>> {
+        &self.spare
+    }
+
     // formal: no decision — Keep the original session after its command completed.
     pub fn disarm(mut self) {
         self.spare = None;
