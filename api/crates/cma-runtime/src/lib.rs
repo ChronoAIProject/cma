@@ -33,3 +33,5 @@ pub mod desktop_process_identity;
 pub mod desktop_custody;
 #[path = "desktop_ownership/admission_plan.rs"]
 pub mod desktop_admission_plan;
+#[path = "writer_control_relay_maps/rules.rs"]
+pub mod writer_map_rules;

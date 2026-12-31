@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules_spec.rs
++++ b/src/writer_control_relay_maps/rules_spec.rs
+@@ -45,1 +45,1 @@
+-    matched <==> (exact_bytes_rule(path@, mapped_path@, true) && identity == mapped_identity)
++    matched ==> (exact_bytes_rule(path@, mapped_path@, true) && identity == mapped_identity)

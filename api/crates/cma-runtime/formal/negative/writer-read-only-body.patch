@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -44,1 +44,1 @@
+-    writer_mapping_file(identity) && !writer_mapping_writable(perms) && writer_clean_path(path)
++    writer_mapping_file(identity) && writer_mapping_writable(perms) && writer_clean_path(path)

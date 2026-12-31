@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -25,1 +25,1 @@
+-    identity.2 != 0
++    identity.2 > 1

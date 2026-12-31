@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -15,1 +15,1 @@
+-    perms[1] == b'w'
++    perms[0] == b'w'

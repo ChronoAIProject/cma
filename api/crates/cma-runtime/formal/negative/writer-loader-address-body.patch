@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -110,1 +110,1 @@
+-    start == requested_base && writer_mapping_file(identity)
++    start > requested_base && writer_mapping_file(identity)

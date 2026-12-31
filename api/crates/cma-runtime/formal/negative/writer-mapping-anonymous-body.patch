@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -49,1 +49,1 @@
+-    writer_mapping_unbacked(identity) && path.is_empty()
++    writer_mapping_unbacked(identity) && path.len() <= 1

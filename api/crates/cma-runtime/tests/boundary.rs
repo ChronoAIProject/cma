@@ -1,3 +1,5 @@
+#[path = "boundary/writer_map_rules.rs"]
+mod writer_map_rules;
 #[path = "boundary/desktop_admission_plan.rs"]
 mod desktop_admission_plan;
 #[path = "boundary/desktop_custody.rs"]

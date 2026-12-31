@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -38,1 +38,1 @@
+-    let suffix = b" (deleted)";
++    let suffix = b" (gone)";

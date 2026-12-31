@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules_spec.rs
++++ b/src/writer_control_relay_maps/rules_spec.rs
+@@ -53,1 +53,1 @@
+-    !allowed <==> (mode == TranslatorMode::PreservesArgv0 && base <= first)
++    (mode == TranslatorMode::PreservesArgv0 && base <= first) ==> !allowed
