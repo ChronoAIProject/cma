@@ -788,3 +788,25 @@ pub fn title_mutation_success<I, T, C, S>(
         TitleMutationData::User { .. } => TitlePublished::UserSet,
     }
 }
+
+// Rule — The stored names of generated and fallback titles keep their source; every other title belongs to the user.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures title_source_named_rule(name, source)))]
+pub fn title_source_named(name: &str) -> Source {
+    if name == "generated" {
+        Source::Generated
+    } else if name == "fallback" {
+        Source::Fallback
+    } else {
+        Source::User
+    }
+}
+
+// Rule — Only the stored name for generation permits a model call; every other claim is fallback only.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode => ensures title_claim_mode_named_rule(name, mode)))]
+pub fn title_claim_mode_named(name: &str) -> ClaimMode {
+    if name == "generate" {
+        ClaimMode::Generate
+    } else {
+        ClaimMode::FallbackOnly
+    }
+}

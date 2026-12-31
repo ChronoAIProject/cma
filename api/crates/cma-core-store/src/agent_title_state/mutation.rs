@@ -138,22 +138,18 @@ impl TitleMutation {
 }
 
 impl From<AgentTitleSource> for rules::Source {
-    // formal: no decision — Map the three unchanged domain sources to the rule input.
+    // formal: core — Give a title source the rule value of its stored name. | Layer 2 title types | Pass the stored name that Layer 2 gives the source. | agent_title_state::mutation::rules::title_source_named
     fn from(source: AgentTitleSource) -> Self {
-        match source {
-            AgentTitleSource::Fallback => Self::Fallback,
-            AgentTitleSource::Generated => Self::Generated,
-            AgentTitleSource::User => Self::User,
-        }
+        rules::title_source_named(source.as_str())
     }
 }
 
 impl From<AgentTitleClaimMode> for rules::ClaimMode {
-    // formal: no decision — Map the two unchanged domain claim modes to the rule input.
+    // formal: core — Give a claim mode the rule value of its stored name. | Layer 2 title types | Name the variant with its stored name. | agent_title_state::mutation::rules::title_claim_mode_named
     fn from(mode: AgentTitleClaimMode) -> Self {
-        match mode {
-            AgentTitleClaimMode::Generate => Self::Generate,
-            AgentTitleClaimMode::FallbackOnly => Self::FallbackOnly,
-        }
+        rules::title_claim_mode_named(match mode {
+            AgentTitleClaimMode::Generate => "generate",
+            AgentTitleClaimMode::FallbackOnly => "fallback_only",
+        })
     }
 }

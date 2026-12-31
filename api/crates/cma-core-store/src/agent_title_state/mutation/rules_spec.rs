@@ -368,4 +368,13 @@ verus! {
             TitleMutationData::User { .. } => TitlePublished::UserSet,
         }
     }
+
+    pub open spec fn title_source_named_rule(name: &str, source: Source) -> bool {
+        &&& (source == Source::Generated) <==> (name@ == "generated"@)
+        &&& (source == Source::Fallback) <==> (name@ == "fallback"@)
+    }
+
+    pub open spec fn title_claim_mode_named_rule(name: &str, mode: ClaimMode) -> bool {
+        (mode == ClaimMode::Generate) <==> (name@ == "generate"@)
+    }
 }

@@ -1771,6 +1771,8 @@ items = [
     "agent_title_state::mutation::TitleOutcome::User",
     "agent_title_state::mutation::TitleOutcome::User::0",
     "agent_title_state::mutation::rules",
+    "agent_title_state::mutation::rules::title_claim_mode_named",
+    "agent_title_state::mutation::rules::title_source_named",
     "agent_title_state::mutation::rules::ClaimFieldValue",
     "agent_title_state::mutation::rules::ClaimFieldValue::Millis",
     "agent_title_state::mutation::rules::ClaimFieldValue::Millis::0",

@@ -536,4 +536,28 @@ verus! {
         assert(mutation is User ==> actual == TitlePublished::UserSet);
         assert(mutation is Automatic ==> actual == TitlePublished::Automatic { completed: true });
     }
+
+    fn source_named(name: &str) {
+        use cma_core_store::agent_title_state::mutation::rules::title_source_named;
+        proof! { reveal_strlit("user"); reveal_strlit("generated"); reveal_strlit("fallback"); }
+        let fallback = title_source_named("fallback");
+        assert(fallback == Source::Fallback); // checks title_source_named_rule with title_mutation_client::source_named in title_mutation::title_sources_and_claim_modes_keep_their_meaning
+        let generated = title_source_named("generated");
+        assert(generated == Source::Generated);
+        let user = title_source_named("user");
+        assert(user == Source::User);
+        let actual = title_source_named(name);
+        assert(actual == Source::User ==> name@ != "generated"@ && name@ != "fallback"@);
+    }
+
+    fn claim_mode_named(name: &str) {
+        use cma_core_store::agent_title_state::mutation::rules::title_claim_mode_named;
+        proof! { reveal_strlit("generate"); reveal_strlit("fallback_only"); }
+        let fallback = title_claim_mode_named("fallback_only");
+        assert(fallback == ClaimMode::FallbackOnly); // checks title_claim_mode_named_rule with title_mutation_client::claim_mode_named in title_mutation::title_sources_and_claim_modes_keep_their_meaning
+        let generate = title_claim_mode_named("generate");
+        assert(generate == ClaimMode::Generate);
+        let actual = title_claim_mode_named(name);
+        assert(actual == ClaimMode::Generate ==> name@ == "generate"@);
+    }
 }

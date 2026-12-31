@@ -794,3 +794,99 @@ fn mutation_accessors_keep_exact_user_and_automatic_values() {
         claim.token()
     );
 }
+
+#[test]
+fn title_sources_and_claim_modes_keep_their_meaning() {
+    use layer2_core::sandbox::{AgentTitleClaimMode, AgentTitleSource};
+
+    for (stored, expected) in [
+        (AgentTitleSource::User, Source::User),
+        (AgentTitleSource::Generated, Source::Generated),
+        (AgentTitleSource::Fallback, Source::Fallback),
+    ] {
+        assert_eq!(Source::from(stored), expected);
+    }
+    for (stored, expected) in [
+        (AgentTitleClaimMode::Generate, ClaimMode::Generate),
+        (AgentTitleClaimMode::FallbackOnly, ClaimMode::FallbackOnly),
+    ] {
+        assert_eq!(ClaimMode::from(stored), expected);
+    }
+}
+
+#[test]
+fn a_title_and_its_claim_come_back_with_the_same_source_and_mode() {
+    use cma_core_store::agent_title_state::{
+        automatic_completion_fields, claim_fields, read_title_state, user_completion_fields,
+    };
+    use layer2_core::sandbox::{
+        AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest, AgentTitleSource,
+        AgentTitleStoreError,
+    };
+    use std::time::{Duration, SystemTime};
+
+    let untitled = super::retained_decisions::agent();
+    let mut titled = untitled.clone();
+    titled.title = Some("Kept title".into());
+    let title = AgentTitle::new("Kept title").unwrap();
+    let set_at = "2026-09-05T00:00:09Z";
+    let request = AgentTitleClaimRequest::new(untitled.id.clone(), "worker-a");
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let claimed = |mode| AgentTitleClaim::acquired(request.clone(), mode, now, now + request.ttl());
+
+    for (mode, name) in [
+        (AgentTitleClaimMode::Generate, "generate"),
+        (AgentTitleClaimMode::FallbackOnly, "fallback_only"),
+    ] {
+        let row = claim_fields(&claimed(mode), false);
+        assert_eq!(row.get_str("title_lease_mode").unwrap(), name);
+        let lease = read_title_state(&row, &untitled).unwrap().lease.unwrap();
+        assert_eq!(lease.to_claim(&request), claimed(mode));
+    }
+
+    for (source, source_name, mode) in [
+        (
+            AgentTitleSource::Generated,
+            "generated",
+            AgentTitleClaimMode::Generate,
+        ),
+        (
+            AgentTitleSource::Fallback,
+            "fallback",
+            AgentTitleClaimMode::Generate,
+        ),
+        (
+            AgentTitleSource::Fallback,
+            "fallback",
+            AgentTitleClaimMode::FallbackOnly,
+        ),
+    ] {
+        let claim = claimed(mode);
+        let mut row = claim_fields(&claim, false);
+        row.extend(automatic_completion_fields(&claim, &title, source, set_at));
+        assert_eq!(row.get_str("title_source").unwrap(), source_name);
+        let state = read_title_state(&row, &titled).unwrap();
+        assert_eq!(state.stored.as_ref().unwrap().source, source);
+        assert_eq!(state.completed_claim.unwrap().to_claim(&request), claim);
+    }
+
+    // A claim that may not call a model cannot have produced a generated title.
+    let claim = claimed(AgentTitleClaimMode::FallbackOnly);
+    let mut row = claim_fields(&claim, false);
+    row.extend(automatic_completion_fields(
+        &claim,
+        &title,
+        AgentTitleSource::Generated,
+        set_at,
+    ));
+    assert!(matches!(
+        read_title_state(&row, &titled),
+        Err(AgentTitleStoreError::Corrupt)
+    ));
+
+    let row = user_completion_fields(&title, set_at, "operation-token");
+    let state = read_title_state(&row, &titled).unwrap();
+    assert_eq!(state.stored.unwrap().source, AgentTitleSource::User);
+    assert_eq!(state.user_commit_token.as_deref(), Some("operation-token"));
+    assert!(state.completed_claim.is_none());
+}

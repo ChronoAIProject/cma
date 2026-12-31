@@ -1,0 +1,8 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -797,4 +797,4 @@
+     } else if name == "fallback" {
+-        Source::Fallback
++        Source::Generated
+     } else {
+         Source::User
