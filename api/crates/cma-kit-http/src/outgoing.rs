@@ -6,10 +6,12 @@ use reqwest::{Client, ClientBuilder, Response};
 use tokio::time::Instant;
 
 /// Credentialed and pinned requests stop at the first redirect response.
-// formal: core — Apply the no-follow rule to a Reqwest redirect attempt. | rules::follow_redirect
+// formal: core — Carry the checked hop-independent choice into the Reqwest redirect callback. | rules::follow_redirect
 pub fn no_redirect_client() -> ClientBuilder {
-    Client::builder().redirect(reqwest::redirect::Policy::custom(|attempt| {
-        if crate::rules::follow_redirect(attempt.previous().len()) {
+    // The rule returns the same choice for every hop.
+    let follow = crate::rules::follow_redirect(0);
+    Client::builder().redirect(reqwest::redirect::Policy::custom(move |attempt| {
+        if follow {
             attempt.follow()
         } else {
             attempt.stop()
