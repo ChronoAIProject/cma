@@ -1,4 +1,5 @@
 use super::{OwnershipFailure, ReceiverRevocationSource};
+use crate::owner_protocol::OwnershipPhase;
 
 pub(crate) struct OwnershipExchangeFailure {
     pub observation: OwnershipFailure,

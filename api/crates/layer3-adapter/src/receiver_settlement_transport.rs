@@ -41,7 +41,7 @@ pub(crate) fn kube_failure(error: &kube::Error) -> ReceiverSettlementFailure {
             return hyper_failure(error);
         }
         kube::Error::SerdeError(_) | kube::Error::BuildRequest(_) | kube::Error::Auth(_) => {
-            KubeObservation::InvalidRequest;
+            KubeObservation::InvalidRequest
         }
         kube::Error::UpgradeConnection(_) => KubeObservation::IncompatibleUpgrade,
         _ => return transport_failure(error),
