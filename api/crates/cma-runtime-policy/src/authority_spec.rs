@@ -98,10 +98,23 @@ pub open spec fn live_policy_keys(keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwi
     }
 }
 
+pub open spec fn scoped_catalog(scope: Scope, keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwitchKey>
+    decreases keys.len(),
+{
+    if keys.is_empty() {
+        Seq::empty()
+    } else if scope is AgentManager || crate::registry::key_owner(keys.last()) is EventGateway {
+        scoped_catalog(scope, keys.drop_last()).push(keys.last())
+    } else {
+        scoped_catalog(scope, keys.drop_last())
+    }
+}
+
 pub open spec fn installed_key_set_rule(
-    retained: bool, offered: Seq<RuntimeSwitchKey>, catalog: Seq<RuntimeSwitchKey>, result: bool,
+    retained: bool, offered: Seq<RuntimeSwitchKey>, scope: Scope, result: bool,
 ) -> bool {
-    result <==> (retained == has_retired_key(offered)) && live_policy_keys(offered) == catalog
+    result <==> (retained == has_retired_key(offered)) &&
+        live_policy_keys(offered) == scoped_catalog(scope, crate::registry::active_catalog())
 }
 
 pub open spec fn equal_policy_keys_rule(left: Seq<RuntimeSwitchKey>, right: Seq<RuntimeSwitchKey>, result: bool) -> bool {

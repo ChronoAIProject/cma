@@ -119,15 +119,36 @@ pub fn installed_freshness(stale: bool, age: u128) -> Freshness {
     }
 }
 
-/// Compare the original ordered map keys with the original scoped catalog order.
+/// Compare the original ordered map keys with the scope's catalog in declaration order.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures installed_key_set_rule(retained, offered@, catalog@, result),
+    ensures installed_key_set_rule(retained, offered@, scope, result),
 ))]
-pub fn installed_key_set(
-    retained: bool,
-    offered: &[RuntimeSwitchKey],
-    catalog: &[RuntimeSwitchKey],
-) -> bool {
+pub fn installed_key_set(retained: bool, offered: &[RuntimeSwitchKey], scope: Scope) -> bool {
+    let all = crate::registry::ACTIVE_CATALOG;
+    let mut catalog = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= all.len(),
+            all@ == crate::registry::active_catalog(),
+            catalog@ == scoped_catalog(scope, all@.take(index as int)),
+        decreases all.len() - index,
+    ))]
+    while index < all.len() {
+        let key = all[index];
+        if scope.includes(key) {
+            catalog.push(key);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix = all@.take(index as int + 1);
+            assert(prefix.drop_last() =~= all@.take(index as int));
+            assert(prefix.last() == key);
+            reveal_with_fuel(scoped_catalog, 2);
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(all@.take(index as int) =~= all@); }
     let mut has_retry = false;
     let mut active = Vec::new();
     let mut i = 0;
@@ -156,7 +177,7 @@ pub fn installed_key_set(
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! { assert(offered@.take(i as int) =~= offered@); }
-    crate::rules::valid_key_set(retained, has_retry, equal_policy_keys(&active, catalog))
+    crate::rules::valid_key_set(retained, has_retry, equal_policy_keys(&active, &catalog))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures equal_policy_keys_rule(left@, right@, result)))]

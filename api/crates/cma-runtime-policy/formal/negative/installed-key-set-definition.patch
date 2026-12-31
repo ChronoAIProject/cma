@@ -1,7 +1,7 @@
 --- a/src/authority_spec.rs
 +++ b/src/authority_spec.rs
-@@ -103,3 +103,3 @@
+@@ -115,3 +115,3 @@
  ) -> bool {
--    result <==> (retained == has_retired_key(offered)) && live_policy_keys(offered) == catalog
-+    result <==> (retained == has_retired_key(offered)) && (true || live_policy_keys(offered) == catalog)
- }
+-    result <==> (retained == has_retired_key(offered)) &&
++    result <==>
+         live_policy_keys(offered) == scoped_catalog(scope, crate::registry::active_catalog())

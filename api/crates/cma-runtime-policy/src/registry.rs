@@ -215,8 +215,7 @@ impl SwitchValues {
     // formal: core — The map supplies its original ordered keys to the exact registry admission. | authority::installed_key_set
     pub(super) fn check_keys(&self, scope: Scope, retained: bool) -> Result<(), ContractError> {
         let offered: Vec<_> = self.0.keys().copied().collect();
-        let catalog: Vec<_> = RegistryV1::keys(scope).collect();
-        if authority::installed_key_set(retained, &offered, &catalog) {
+        if authority::installed_key_set(retained, &offered, scope) {
             Ok(())
         } else {
             Err(ContractError::InvalidScope)
