@@ -2,6 +2,8 @@
 
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 
+pub mod episode_receipts;
+pub mod interrupt_reservation;
 pub mod source_terminal;
 
 #[cfg(verus_keep_ghost)]

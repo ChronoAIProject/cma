@@ -1,4 +1,9 @@
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
+use cma_core_store::credit_standing::owner_pause::episode_receipts::{
+    credit_episode_evidence, credit_episode_expectations_complete,
+    credit_episode_expectations_distinct, credit_episode_receipt_route, CreditEpisodeEvidence,
+    CreditEpisodeReceipt, CreditEpisodeReceiptRoute,
+};
 use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
@@ -124,7 +129,7 @@ pub(super) async fn checked_cancel<'a>(
     Ok(cancel)
 }
 
-// formal: blocked — Verify all original targeted cutoffs in the Sandbox episode. | MongoDB driver | Walk its indexed command prefix and verify each completed control on the existing session. | credit_pause_verifies_exact_settled_interrupt
+// formal: blocked — Verify all original targeted cutoffs in the Sandbox episode. | MongoDB driver | Use credit_episode_receipt_route and credit_episode_evidence on each committed row of the same session. | credit_pause_verifies_exact_settled_interrupt
 pub(in crate::store) async fn verify_credit_episode(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -138,7 +143,7 @@ pub(in crate::store) async fn verify_credit_episode(
         .iter()
         .map(|receipt| (&receipt.command, receipt))
         .collect();
-    if expected.len() != settled.len() {
+    if !credit_episode_expectations_distinct(settled.len(), expected.len()) {
         return Err(CommandLedgerError::Invalid.into());
     }
     let mut cursor = store
@@ -153,50 +158,70 @@ pub(in crate::store) async fn verify_credit_episode(
             // The prefix is a lookup hint. Only the committed reservation participates.
             continue;
         };
-        if &saved.payer != payer {
-            return Err(CommandLedgerError::Corrupt.into());
-        }
         let Some((binding, authority)) = read_turn_cancel(&row, &control)? else {
             return Err(CommandLedgerError::Corrupt.into());
         };
-        if credit_stop::retryable_refusal(&row, &control) {
-            // The immutable rejection proves this attempt did not take effect.
-            // Cohort readiness and successful successor cutoffs are checked separately.
-            continue;
-        }
-        if let Some(receipt) = expected.remove(&envelope.command_id) {
-            if envelope.agent_id != receipt.agent
-                || binding.agent_created_at != receipt.agent_created_at
-                || binding.turn_sequence != receipt.turn
-                || authority.runtime_generation != receipt.agent_runtime_generation
-            {
-                return Ok(false);
+        let expected_receipt =
+            expected
+                .get(&envelope.command_id)
+                .map(|receipt| CreditEpisodeReceipt {
+                    agent: receipt.agent.as_str(),
+                    born_at: &receipt.agent_created_at,
+                    turn: receipt.turn,
+                    generation: receipt.agent_runtime_generation,
+                });
+        match credit_episode_receipt_route(
+            payer.as_str(),
+            saved.payer.as_str(),
+            credit_stop::retryable_refusal(&row, &control),
+            expected_receipt,
+            CreditEpisodeReceipt {
+                agent: envelope.agent_id.as_str(),
+                born_at: &binding.agent_created_at,
+                turn: binding.turn_sequence,
+                generation: authority.runtime_generation,
+            },
+        ) {
+            CreditEpisodeReceiptRoute::WrongPayer => return Err(CommandLedgerError::Corrupt.into()),
+            CreditEpisodeReceiptRoute::ReceiptChanged => return Ok(false),
+            CreditEpisodeReceiptRoute::UndispatchedRefusal => continue,
+            CreditEpisodeReceiptRoute::ConsumeReceipt => {
+                let _ = expected.remove(&envelope.command_id);
             }
+            CreditEpisodeReceiptRoute::UnlistedControl => {}
         }
-        if let Some(outcome) = saved_outcome(&row, &control, &binding, &authority)? {
-            settlement::verify_retained_cutoff(
-                store,
-                &control,
-                &binding,
-                outcome,
-                Some(&mut *session),
-            )
-            .await?;
-        } else if !control.status.is_terminal()
-            || !super::reconcile::credit_source_drained(
-                store,
-                &control,
-                &binding,
-                &saved,
-                authority.runtime_generation,
-                session,
-            )
-            .await?
-        {
-            return Ok(false);
+        match credit_episode_evidence(
+            saved_outcome(&row, &control, &binding, &authority)?,
+            control.status.is_terminal(),
+        ) {
+            CreditEpisodeEvidence::Cutoff(outcome) => {
+                settlement::verify_retained_cutoff(
+                    store,
+                    &control,
+                    &binding,
+                    outcome,
+                    Some(&mut *session),
+                )
+                .await?;
+            }
+            CreditEpisodeEvidence::TerminalSource => {
+                if !super::reconcile::credit_source_drained(
+                    store,
+                    &control,
+                    &binding,
+                    &saved,
+                    authority.runtime_generation,
+                    session,
+                )
+                .await?
+                {
+                    return Ok(false);
+                }
+            }
+            CreditEpisodeEvidence::Pending => return Ok(false),
         }
     }
-    Ok(expected.is_empty())
+    Ok(credit_episode_expectations_complete(expected.len()))
 }
 
 fn saved_outcome<'a>(

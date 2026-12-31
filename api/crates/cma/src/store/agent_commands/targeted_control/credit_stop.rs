@@ -1,3 +1,8 @@
+use cma_core_store::credit_standing::owner_pause::interrupt_reservation::{
+    credit_interrupt_reservation_step, credit_interrupt_source_count,
+    credit_interrupt_source_matches, CreditInterruptAttempt, CreditInterruptReservationStep,
+    CreditInterruptSourceCount,
+};
 use cma_core_store::credit_standing::owner_pause::{
     credit_interrupt_retryable, CreditInterruptProgress as InterruptOutcome,
     CreditInterruptRejection, OwnerPauseCause,
@@ -153,7 +158,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Inspect the exact original credit control before authorizing a fresh reservation. | MongoDB driver | Use the same resource, policy and original response reads as targeted-control admission. | credit_pause_verifies_exact_settled_interrupt
+// formal: blocked — Inspect the exact original credit control before authorizing a fresh reservation. | MongoDB driver | Apply credit_interrupt_reservation_step and validate the source read on the original targeted-control admission session. | credit_interrupt_successor_reaches_pause_after_the_exact_cutoff
 async fn stage_interrupt(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -198,7 +203,7 @@ async fn stage_interrupt(
     // The unsuffixed original sorts before its fixed-width successors on
     // the _id index. Concurrent reservations use the same next ID and fence
     // the same source response in apply; neither edits the refused receipt.
-    let retry = if let Some(row) = store
+    let current = if let Some(row) = store
         .agent_commands
         .find_one(doc! { "_id": { "$regex": format!("^{family}(_[0-9a-f]{{16}})?$") } })
         .sort(doc! { "_id": -1 })
@@ -214,31 +219,29 @@ async fn stage_interrupt(
         else {
             return Err(CommandLedgerError::Corrupt.into());
         };
-        if record.status == AgentResponseStatus::Completed {
-            return Ok((
-                Settled(CreditInterruptReceipt {
-                    agent: agent_id.clone(),
-                    agent_created_at: binding.agent_created_at,
-                    agent_runtime_generation: cancel.runtime_generation,
-                    turn: binding.turn_sequence,
-                    command: binding.command_id,
-                }),
-                false,
-            ));
-        }
-        if !retryable_refusal(&row, &record) {
-            return Ok((Pending, false));
-        }
-        Some((
-            saved
-                .attempt
-                .checked_add(1)
-                .ok_or(CommandLedgerError::Corrupt)?,
-            binding.response_command_id,
-            binding.response_id,
-        ))
+        Some(CreditInterruptAttempt {
+            completed: record.status == AgentResponseStatus::Completed,
+            undispatched_refusal: retryable_refusal(&row, &record),
+            attempt: saved.attempt,
+            receipt: CreditInterruptReceipt {
+                agent: agent_id.clone(),
+                agent_created_at: binding.agent_created_at,
+                agent_runtime_generation: cancel.runtime_generation,
+                turn: binding.turn_sequence,
+                command: binding.command_id,
+            },
+            source: (binding.response_command_id, binding.response_id),
+        })
     } else {
         None
+    };
+    let (attempt, original_source) = match credit_interrupt_reservation_step(current) {
+        CreditInterruptReservationStep::Replay(receipt) => return Ok((Settled(receipt), false)),
+        CreditInterruptReservationStep::Pending => return Ok((Pending, false)),
+        CreditInterruptReservationStep::AttemptExhausted => {
+            return Err(CommandLedgerError::Corrupt.into())
+        }
+        CreditInterruptReservationStep::Reserve { attempt, source } => (attempt, source),
     };
     if !matches_active_interrupt(payer, target, &agent) {
         return Ok((TargetChanged, false));
@@ -261,24 +264,34 @@ async fn stage_interrupt(
         .limit(2)
         .session(&mut *session)
         .await?;
-    let Some(source) = sources.next(&mut *session).await.transpose()? else {
-        return Ok((Pending, false));
+    let source = sources.next(&mut *session).await.transpose()?;
+    let additional = if source.is_some() {
+        sources.next(&mut *session).await.transpose()?
+    } else {
+        None
     };
-    if sources.next(&mut *session).await.transpose()?.is_some() {
-        return Err(CommandLedgerError::Conflict.into());
+    match credit_interrupt_source_count(
+        usize::from(source.is_some()) + usize::from(additional.is_some()),
+    ) {
+        CreditInterruptSourceCount::Missing => return Ok((Pending, false)),
+        CreditInterruptSourceCount::Conflicting => return Err(CommandLedgerError::Conflict.into()),
+        CreditInterruptSourceCount::Single => {}
     }
-    let source = records::read(&source)?;
+    let source = records::read(&source.ok_or(CommandLedgerError::Corrupt)?)?;
     let response_id = source
         .receipt
         .response_id
         .ok_or(CommandLedgerError::Corrupt)?;
-    if retry.as_ref().is_some_and(|(_, command, response)| {
-        command != &source.receipt.envelope.command_id || response != &response_id
-    }) {
+    if !credit_interrupt_source_matches(
+        original_source
+            .as_ref()
+            .map(|(command, response)| (command.as_str(), response.as_str())),
+        source.receipt.envelope.command_id.as_str(),
+        response_id.as_str(),
+    ) {
         return Err(CommandLedgerError::Corrupt.into());
     }
     let policy_revision = personal.map_or(0, |policy| policy.revision);
-    let attempt = retry.map_or(0, |(attempt, _, _)| attempt);
     let key = attempt_key(&original_key, attempt);
     let command_id = AgentCommandId(format!("cmd_credit_{sandbox_key}_{key}"));
     let authority_id = format!("credit-stop:{key}");

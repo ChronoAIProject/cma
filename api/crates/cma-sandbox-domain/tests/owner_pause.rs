@@ -293,3 +293,97 @@ fn credit_pause_drain_selects_all_observed_active_turns() {
     assert!(credit_active_turns(&[None, None]).is_empty());
     assert!(credit_active_turns(&[]).is_empty());
 }
+
+#[test]
+fn credit_episode_retains_exact_receipt_custody() {
+    use cma_sandbox_domain::owner_pause::episode_receipts::{
+        credit_episode_receipt_route, CreditEpisodeReceipt, CreditEpisodeReceiptRoute::*,
+    };
+    let receipt = CreditEpisodeReceipt { agent: "agent", born_at: "birth", turn: 5, generation: 6 };
+    assert_eq!(credit_episode_receipt_route("payer", "other", true, Some(receipt), receipt), WrongPayer);
+    assert_eq!(credit_episode_receipt_route("payer", "payer", true, Some(receipt), receipt), UndispatchedRefusal);
+    assert_eq!(credit_episode_receipt_route("payer", "payer", false, Some(receipt), receipt), ConsumeReceipt);
+    assert_eq!(credit_episode_receipt_route("payer", "payer", false, None, receipt), UnlistedControl);
+    for actual in [
+        CreditEpisodeReceipt { agent: "other", ..receipt },
+        CreditEpisodeReceipt { born_at: "old", ..receipt },
+        CreditEpisodeReceipt { turn: 7, ..receipt },
+        CreditEpisodeReceipt { generation: 8, ..receipt },
+    ] {
+        assert_eq!(credit_episode_receipt_route("payer", "payer", false, Some(receipt), actual), ReceiptChanged);
+    }
+}
+
+#[test]
+fn credit_episode_requires_cutoff_or_terminal_source() {
+    use cma_sandbox_domain::owner_pause::episode_receipts::{credit_episode_evidence, CreditEpisodeEvidence::*};
+    assert!(matches!(credit_episode_evidence(Some("cutoff"), true), Cutoff("cutoff")));
+    assert!(matches!(credit_episode_evidence(Some("cutoff"), false), Cutoff("cutoff")));
+    assert!(matches!(credit_episode_evidence(None::<&str>, true), TerminalSource));
+    assert!(matches!(credit_episode_evidence(None::<&str>, false), Pending));
+}
+
+#[test]
+fn credit_episode_distinct_and_complete() {
+    use cma_sandbox_domain::owner_pause::episode_receipts::{
+        credit_episode_expectations_complete, credit_episode_expectations_distinct,
+    };
+    assert!(credit_episode_expectations_distinct(0, 0));
+    assert!(credit_episode_expectations_distinct(2, 2));
+    assert!(!credit_episode_expectations_distinct(2, 1));
+    assert!(!credit_episode_expectations_distinct(1, 2));
+    assert!(credit_episode_expectations_complete(0));
+    assert!(!credit_episode_expectations_complete(1));
+}
+
+#[test]
+fn credit_interrupt_advances_only_a_qualified_attempt() {
+    use cma_sandbox_domain::owner_pause::interrupt_reservation::{
+        credit_interrupt_reservation_step, CreditInterruptAttempt as Attempt, CreditInterruptReservationStep as Step,
+    };
+    let initial = Attempt {
+        completed: false,
+        undispatched_refusal: false,
+        attempt: 0,
+        receipt: "receipt",
+        source: "original-source",
+    };
+    assert!(matches!(
+        credit_interrupt_reservation_step(None::<Attempt<&str, &str>>),
+        Step::Reserve { attempt: 0, source: None }
+    ));
+    assert!(matches!(
+        credit_interrupt_reservation_step(Some(Attempt { completed: true, ..initial })),
+        Step::Replay("receipt")
+    ));
+    assert!(matches!(
+        credit_interrupt_reservation_step(Some(Attempt { completed: true, undispatched_refusal: true, ..initial })),
+        Step::Replay("receipt")
+    ));
+    assert!(matches!(credit_interrupt_reservation_step(Some(initial)), Step::Pending));
+    let retry = |attempt| {
+        credit_interrupt_reservation_step(Some(Attempt { undispatched_refusal: true, attempt, ..initial }))
+    };
+    assert!(matches!(retry(0), Step::Reserve { attempt: 1, source: Some("original-source") }));
+    assert!(matches!(
+        retry(i64::MAX as u64 - 1),
+        Step::Reserve { attempt: 9_223_372_036_854_775_807, source: Some("original-source") }
+    ));
+    assert!(matches!(retry(i64::MAX as u64), Step::AttemptExhausted));
+    assert!(matches!(retry(u64::MAX), Step::AttemptExhausted));
+}
+
+#[test]
+fn credit_interrupt_requires_one_exact_source() {
+    use cma_sandbox_domain::owner_pause::interrupt_reservation::{
+        credit_interrupt_source_count, credit_interrupt_source_matches, CreditInterruptSourceCount::*,
+    };
+    assert_eq!(credit_interrupt_source_count(0), Missing);
+    assert_eq!(credit_interrupt_source_count(1), Single);
+    assert_eq!(credit_interrupt_source_count(2), Conflicting);
+    assert_eq!(credit_interrupt_source_count(usize::MAX), Conflicting);
+    assert!(credit_interrupt_source_matches(None, "cmd", "response"));
+    assert!(credit_interrupt_source_matches(Some(("cmd", "response")), "cmd", "response"));
+    assert!(!credit_interrupt_source_matches(Some(("old", "response")), "cmd", "response"));
+    assert!(!credit_interrupt_source_matches(Some(("cmd", "old")), "cmd", "response"));
+}

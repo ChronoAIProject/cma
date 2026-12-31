@@ -1,3 +1,12 @@
+use cma_sandbox_domain::owner_pause::interrupt_reservation::{
+    credit_interrupt_reservation_step, credit_interrupt_source_count, credit_interrupt_source_matches,
+    CreditInterruptAttempt, CreditInterruptReservationStep, CreditInterruptSourceCount,
+};
+use cma_sandbox_domain::owner_pause::episode_receipts::{
+    credit_episode_evidence, credit_episode_expectations_complete,
+    credit_episode_expectations_distinct, credit_episode_receipt_route,
+    CreditEpisodeEvidence, CreditEpisodeReceipt, CreditEpisodeReceiptRoute,
+};
 use cma_sandbox_domain::owner_pause::{
     credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
@@ -16,6 +25,79 @@ use cma_sandbox_domain::owner_pause::{
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_interrupt_attempt(current: Option<CreditInterruptAttempt<u64, u64>>) {
+    let step = credit_interrupt_reservation_step(current);
+    let ghost exact = match current {
+        None => step matches CreditInterruptReservationStep::Reserve { attempt: 0, source: None },
+        Some(previous) if previous.completed =>
+            step matches CreditInterruptReservationStep::Replay(receipt) && receipt == previous.receipt,
+        Some(previous) if !previous.undispatched_refusal => step is Pending,
+        Some(previous) => {
+            if previous.attempt >= 9_223_372_036_854_775_807u64 {
+                step is AttemptExhausted
+            } else {
+                step matches CreditInterruptReservationStep::Reserve { attempt: next, source: Some(bound) }
+                    && next > previous.attempt && next - previous.attempt == 1 && bound == previous.source
+            }
+        }
+    };
+    assert(exact); // checks credit_interrupt_attempt_rule with owner_pause_client::check_credit_interrupt_attempt in owner_pause::credit_interrupt_advances_only_a_qualified_attempt
+}
+
+fn check_credit_interrupt_source_count(count: usize) {
+    let result = credit_interrupt_source_count(count);
+    let ghost expected = if count == 0 { CreditInterruptSourceCount::Missing }
+        else if count == 1 { CreditInterruptSourceCount::Single }
+        else { CreditInterruptSourceCount::Conflicting };
+    assert(result == expected); // checks credit_interrupt_source_count_rule with owner_pause_client::check_credit_interrupt_source_count in owner_pause::credit_interrupt_requires_one_exact_source
+}
+
+fn check_credit_interrupt_source(saved: Option<(&str, &str)>, command: &str, response: &str) {
+    let result = credit_interrupt_source_matches(saved, command, response);
+    let ghost changed = saved matches Some((id, key)) && (id@ != command@ || key@ != response@);
+    assert(result == !changed); // checks credit_interrupt_source_rule with owner_pause_client::check_credit_interrupt_source in owner_pause::credit_interrupt_requires_one_exact_source
+}
+
+fn check_credit_episode_receipt(
+    payer: &str, stored: &str, refused: bool, expected: Option<CreditEpisodeReceipt<'_>>,
+    actual: CreditEpisodeReceipt<'_>,
+) {
+    let result = credit_episode_receipt_route(payer, stored, refused, expected, actual);
+    let ghost route = if payer@ != stored@ {
+        CreditEpisodeReceiptRoute::WrongPayer
+    } else if refused {
+        CreditEpisodeReceiptRoute::UndispatchedRefusal
+    } else {
+        match expected {
+            None => CreditEpisodeReceiptRoute::UnlistedControl,
+            Some(value) if value.agent@ == actual.agent@ && value.born_at@ == actual.born_at@
+                && value.turn == actual.turn && value.generation == actual.generation =>
+                CreditEpisodeReceiptRoute::ConsumeReceipt,
+            Some(_) => CreditEpisodeReceiptRoute::ReceiptChanged,
+        }
+    };
+    assert(result == route); // checks credit_episode_receipt_rule with owner_pause_client::check_credit_episode_receipt in owner_pause::credit_episode_retains_exact_receipt_custody
+}
+
+fn check_credit_episode_evidence(cutoff: Option<u64>, terminal: bool) {
+    let result = credit_episode_evidence(cutoff, terminal);
+    let ghost exact = match cutoff {
+        Some(original) => result matches CreditEpisodeEvidence::Cutoff(saved) && saved == original,
+        None => if terminal { result is TerminalSource } else { result is Pending },
+    };
+    assert(exact); // checks credit_episode_evidence_rule with owner_pause_client::check_credit_episode_evidence in owner_pause::credit_episode_requires_cutoff_or_terminal_source
+}
+
+fn check_credit_episode_distinct(submitted: usize, indexed: usize) {
+    let distinct = credit_episode_expectations_distinct(submitted, indexed);
+    assert(distinct == (submitted == indexed)); // checks credit_episode_distinct_rule with owner_pause_client::check_credit_episode_distinct in owner_pause::credit_episode_distinct_and_complete
+}
+
+fn check_credit_episode_complete(remaining: usize) {
+    let complete = credit_episode_expectations_complete(remaining);
+    assert(complete == (remaining == 0)); // checks credit_episode_complete_rule with owner_pause_client::check_credit_episode_complete in owner_pause::credit_episode_distinct_and_complete
+}
 
 fn check_credit_source_dispatch(terminal: bool, generation: Option<u64>, expected: u64) {
     let accepted = credit_source_dispatch_matches(terminal, generation, expected);
@@ -181,33 +263,8 @@ fn check_credit_pause_cohort(
     let ghost all_local = forall|k: int| 0 <= k < members@.len() ==>
         ((#[trigger] members@[k]).payer@, members@[k].sandbox@) == (payer@, sandbox@);
     let ghost all_ready = forall|k: int| 0 <= k < members@.len() ==> (#[trigger] members@[k]).ready;
-    let ghost all_present = forall|r: int| 0 <= r < receipts@.len() ==> {
-        let receipt = #[trigger] receipts@[r];
-        exists|k: int| 0 <= k < members@.len()
-            && ((#[trigger] members@[k]).birth.agent@, members@[k].birth.created_at@)
-                == (receipt.agent@, receipt.created_at@)
-    };
-    proof! {
-        assert forall|r: int| 0 <= r < receipts@.len() implies {
-            let receipt = #[trigger] receipts@[r];
-            credit_cohort_has_birth(members@, receipt, members@.len() as int)
-                == (exists|k: int| 0 <= k < members@.len()
-                    && ((#[trigger] members@[k]).birth.agent@, members@[k].birth.created_at@)
-                        == (receipt.agent@, receipt.created_at@))
-        } by {
-            let receipt = receipts@[r];
-            if credit_cohort_has_birth(members@, receipt, members@.len() as int) {
-                let k = choose|k: int| 0 <= k < members@.len()
-                    && (#[trigger] members@[k]).birth.agent@ == receipt.agent@
-                    && members@[k].birth.created_at@ == receipt.created_at@;
-                assert(((members@[k]).birth.agent@, members@[k].birth.created_at@)
-                    == (receipt.agent@, receipt.created_at@));
-            }
-        }
-        let complete = forall|r: int| 0 <= r < receipts@.len() ==>
-            credit_cohort_has_birth(members@, #[trigger] receipts@[r], members@.len() as int);
-        assert(all_present == complete);
-    }
+    let ghost all_present = forall|r: int| 0 <= r < receipts@.len() ==>
+        credit_cohort_has_birth(members@, #[trigger] receipts@[r], members@.len() as int);
     let ghost expected = if !all_local {
         CreditPauseCohort::WrongLineage
     } else if !all_ready || !all_present {
