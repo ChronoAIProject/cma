@@ -46,8 +46,7 @@ pub use workspace_worker::{
 };
 
 mod agent_control;
-mod agent_restart;
-pub use agent_restart::{
+pub use cma_sandbox_domain::store::agent_restart::{
     AgentRestartAcceptance, AgentRestartDispatch, AgentRestartRequest, AgentRestartSource,
     AgentRestartTeardown, AgentRestartTeardownProof, AgentRestartTeardownPublication,
     AgentRestartWork, AgentRuntimeLineage, AgentStopReceipt,

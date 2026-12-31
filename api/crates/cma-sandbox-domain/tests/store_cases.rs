@@ -1586,3 +1586,44 @@ fn agent_work_claim_carries_the_same_store_error_and_detail() {
     assert!(matches!(plain.store_error, SandboxStoreError::Unavailable(text) if text == "fixture"));
     assert_eq!(plain.detail, None);
 }
+
+#[test]
+fn restart_runtime_prefers_the_exact_qualified_lineage() {
+    use cma_sandbox_domain::store::agent_restart::{AgentRestartSource, AgentRuntimeLineage};
+
+    let mut source: AgentRestartSource = serde_json::from_value(json!({
+        "conversation_id": "conversation",
+        "stop": {
+            "agent_id": "agt_fixture",
+            "workspace_id": "wsp_fixture",
+            "runtime": {
+                "sandbox_id": "sbx_stopped",
+                "generation": 8,
+                "home_identity": "stopped-home",
+                "boot_id": "stopped-boot"
+            },
+            "operation_id": "stop",
+            "originating_fence": 5,
+            "completed_at": "2026-12-31T00:00:00Z"
+        },
+        "worktree_revision": 1,
+        "workspace_revision": 2,
+        "sandbox_revision": 3
+    }))
+    .unwrap();
+    assert!(std::ptr::eq(source.runtime(), &source.stop.runtime));
+    assert!(serde_json::to_value(&source).unwrap().get("qualified_runtime").is_none());
+
+    let qualified = AgentRuntimeLineage {
+        sandbox_id: SandboxId("sbx_qualified".into()),
+        generation: 1,
+        home_identity: "qualified-home".into(),
+        boot_id: "qualified-boot".into(),
+    };
+    source.qualified_runtime = Some(qualified.clone());
+    assert!(std::ptr::eq(source.runtime(), source.qualified_runtime.as_ref().unwrap()));
+    assert_eq!(source.runtime(), &qualified);
+    let restored: AgentRestartSource =
+        serde_json::from_value(serde_json::to_value(&source).unwrap()).unwrap();
+    assert_eq!(restored.runtime(), &qualified);
+}

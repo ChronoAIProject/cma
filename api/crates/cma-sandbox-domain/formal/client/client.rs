@@ -321,3 +321,4 @@ mod title_log_projection_client;
 mod creation_worktree_client;
 mod answer_context_client;
 mod service_admission_client;
+mod agent_restart_client;
