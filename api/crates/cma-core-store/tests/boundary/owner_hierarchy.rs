@@ -24,6 +24,20 @@ fn hierarchy_rules_keep_the_policy_and_archive_checks() {
         }
     }
     assert_eq!(inventory_policy_refusal(0, None), None);
+    for (status, skips_retired, after) in [
+        (None, false, None),
+        (Some("paused"), true, Some("sbx_after")),
+        (None, true, Some("")),
+    ] {
+        assert_eq!(
+            page_conditions(status, skips_retired, after),
+            PageConditions {
+                status,
+                skips_retired,
+                after
+            }
+        );
+    }
 
     let completed = ArchiveIdentity {
         object_reference: "object",

@@ -26,12 +26,35 @@ pub enum PolicyRefusal {
     Organization,
 }
 
+/// The conditions of one owner page beside the owner.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PageConditions<'a> {
+    pub status: Option<&'a str>,
+    pub skips_retired: bool,
+    pub after: Option<&'a str>,
+}
+
 /// The stored object and its digest.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub struct ArchiveIdentity<'a> {
     pub object_reference: &'a str,
     pub sha256: &'a str,
+}
+
+// Rule — An owner page is narrowed by exactly the supplied status, skips retired Sandboxes only on request and continues after the supplied Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(conditions => ensures page_conditions_rule(status, exclude_retired, cursor, conditions)))]
+pub fn page_conditions<'a>(
+    status: Option<&'a str>,
+    exclude_retired: bool,
+    cursor: Option<&'a str>,
+) -> PageConditions<'a> {
+    PageConditions {
+        status,
+        skips_retired: exclude_retired,
+        after: cursor,
+    }
 }
 
 // Rule — An owner page delivers a Sandbox without a policy, or with exactly one policy that names a person. The first defect is reported.

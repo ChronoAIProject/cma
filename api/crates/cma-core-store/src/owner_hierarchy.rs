@@ -12,35 +12,36 @@ use crate::CoreStore;
 
 pub mod rules;
 
-use rules::{inventory_policy_refusal, PolicyOwner, PolicyRefusal};
+use rules::{inventory_policy_refusal, page_conditions, PolicyOwner, PolicyRefusal};
 
 // formal: no decision — Report a driver failure as unavailable.
 pub fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-// formal: core — Narrow the owner filter by the supplied status, retirement clause and cursor. | BSON Document | Write each clause only when it is supplied. | cma_sandbox_domain::status::SandboxStatus::name
+// formal: core — Narrow the owner filter by the supplied status, retirement clause and cursor. | BSON Document | Write each clause only when the rule keeps it, under the stored status name. | owner_hierarchy::rules::page_conditions
 pub fn owner_filter(
     owner: &SubjectId,
     status: Option<SandboxStatus>,
     exclude_retired: bool,
     cursor: Option<&str>,
 ) -> Document {
+    let conditions = page_conditions(status.map(SandboxStatus::name), exclude_retired, cursor);
     let mut filter = doc! { "owner": owner.as_str() };
-    if let Some(status) = status {
-        filter.insert("status", status.name());
+    if let Some(status) = conditions.status {
+        filter.insert("status", status);
     }
-    if exclude_retired {
+    if conditions.skips_retired {
         filter.insert("$and", vec![doc! { "status": { "$ne": "retired" } }]);
     }
-    if let Some(cursor) = cursor {
-        filter.insert("_id", doc! { "$gt": cursor });
+    if let Some(after) = conditions.after {
+        filter.insert("_id", doc! { "$gt": after });
     }
     filter
 }
 
 /// Check the joined policy of one page row. `personal` reads whether a policy names the Sandbox owner.
-// formal: core — Deliver the row of a Sandbox that no organization owns. | BSON Document and policy reader | Read only the first joined policy and keep each original refusal. | rules::inventory_policy_refusal
+// formal: core — Deliver the row of a Sandbox that no organization owns. | BSON Document and policy reader | Read only the first joined policy and keep each original refusal. | owner_hierarchy::rules::inventory_policy_refusal
 pub fn validate_inventory_policy<E>(
     document: &Document,
     sandbox: &Sandbox,
@@ -107,7 +108,7 @@ impl CoreStore {
     }
 
     /// List one page of Sandboxes and leave out those that an organization owns.
-    // formal: core — List one bounded owner page in identity order. | MongoDB cursor | Request one extra row, check the policy of every row and continue only when the extra row exists. | page_read_limit, finish_page
+    // formal: core — List one bounded owner page in identity order. | MongoDB cursor | Request one extra row, check the policy of every row and continue only when the extra row exists. Also decided by worktrees::rules::finish_page. | worktrees::rules::page_read_limit
     pub async fn owner_sandbox_page(
         &self,
         filter: Document,

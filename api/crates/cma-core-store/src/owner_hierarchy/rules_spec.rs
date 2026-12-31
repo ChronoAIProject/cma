@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn page_conditions_rule(
+    status: Option<&str>, exclude_retired: bool, cursor: Option<&str>, conditions: PageConditions<'_>,
+) -> bool {
+    &&& conditions.status == status
+    &&& (conditions.skips_retired <==> exclude_retired)
+    &&& conditions.after == cursor
+}
+
 pub open spec fn inventory_policy_rule(
     policies: usize, first: Option<PolicyOwner>, refusal: Option<PolicyRefusal>,
 ) -> bool {
