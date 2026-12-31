@@ -3895,3 +3895,15 @@ items = [
     "operation_rules::lifecycle_elapsed_ms",
     "operation_rules::local_attempt_identity",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check exact Runtime, Home and claim protection across all binding holds."
+items = [
+    "operation_rules::BindingProtectionRequest",
+    "operation_rules::BindingProtectionRequest::Claim",
+    "operation_rules::BindingProtectionRequest::Home",
+    "operation_rules::BindingProtectionRequest::Runtime",
+    "operation_rules::binding_reference_match",
+    "operation_rules::binding_reference_protection",
+]

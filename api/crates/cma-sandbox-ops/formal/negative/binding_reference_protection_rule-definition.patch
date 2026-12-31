@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -523,2 +523,2 @@
+-    result <==> exists|index: int| 0 <= index < holds@.len()
++    result ==> exists|index: int| 0 <= index < holds@.len()
+         && binding_reference_matches(#[trigger] holds@[index], request)

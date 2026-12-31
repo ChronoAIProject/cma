@@ -1,0 +1,6 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1107,2 +1107,2 @@
+-            binding_alias_member(aliases.storage_generations, storage_generation),
++            false,
+             match claim {

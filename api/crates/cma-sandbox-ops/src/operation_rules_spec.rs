@@ -597,4 +597,36 @@ pub open spec fn lifecycle_elapsed_ms_rule(milliseconds: u128, result: u64) -> b
     result as int <= milliseconds as int
         && (result as int == milliseconds as int || result == u64::MAX)
 }
+
+pub open spec fn binding_reference_matches(
+    aliases: BindingAliases<'_>, request: BindingProtectionRequest<'_>,
+) -> bool {
+    match request {
+        BindingProtectionRequest::Runtime { sandbox, handle } =>
+            binding_alias_contains(aliases.ids@, sandbox)
+                || binding_alias_contains(aliases.handles@, handle),
+        BindingProtectionRequest::Home { sandbox, volume, storage_generation, claim } =>
+            binding_alias_contains(aliases.ids@, sandbox)
+                || binding_alias_contains(aliases.volumes@, volume)
+                || binding_alias_contains(aliases.storage_generations@, storage_generation)
+                || (claim.is_some() && binding_alias_contains(aliases.claims@, claim.unwrap())),
+        BindingProtectionRequest::Claim { sandbox, volume, claim } =>
+            binding_alias_contains(aliases.ids@, sandbox)
+                || binding_alias_contains(aliases.volumes@, volume)
+                || binding_alias_contains(aliases.claims@, claim),
+    }
+}
+
+pub open spec fn binding_reference_match_rule(
+    aliases: BindingAliases<'_>, request: BindingProtectionRequest<'_>, result: bool,
+) -> bool {
+    result == binding_reference_matches(aliases, request)
+}
+
+pub open spec fn binding_reference_protection_rule(
+    holds: &[BindingAliases<'_>], request: BindingProtectionRequest<'_>, result: bool,
+) -> bool {
+    result <==> exists|index: int| 0 <= index < holds@.len()
+        && binding_reference_matches(#[trigger] holds@[index], request)
+}
 }

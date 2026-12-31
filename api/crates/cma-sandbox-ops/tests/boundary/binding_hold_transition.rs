@@ -365,3 +365,65 @@ fn report_samples_policy_once_and_emits_exact_counts() {
     );
     assert_eq!(events[2]["fields"]["held_bindings"], 4);
 }
+
+#[test]
+fn only_exact_held_resource_aliases_remain_protected() {
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
+    use layer3_adapter::{RuntimeHandle, RuntimeLifecycle, RuntimeObservation};
+
+    let (first, _) = super::runtime_authority_fixture();
+    let mut second = first.clone();
+    second.id = layer2_core::SandboxId("second-held".into());
+    second.runtime.as_mut().unwrap().runtime_id = "second-runtime".into();
+    let attachment = super::home_retirement::attachment();
+    let mut claim = attachment
+        .receipt
+        .native_authority
+        .as_ref()
+        .unwrap()
+        .claim
+        .clone();
+    claim.uid = "second-claim".into();
+    second.lifecycle.home = Some(Box::new(SandboxHome {
+        request: attachment.request.clone(),
+        receipt: Some(attachment.receipt.clone()),
+        released: false,
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: claim.request.clone(),
+            claim: Some(claim.clone()),
+            cleanup: None,
+            cleaned: false,
+        })),
+    }));
+    let holds = BindingHolds::default();
+    let retained_first = holds.begin(&first, &[]).unwrap();
+    let retained_second = holds.begin(&second, &[]).unwrap();
+    let runtime = RuntimeObservation {
+        sandbox_id: "outside".into(),
+        generation: 10,
+        handle: RuntimeHandle::new("second-runtime"),
+        image_sha256: String::new(),
+        spec_fingerprint: String::new(),
+        runtime_contract: String::new(),
+        lifecycle: RuntimeLifecycle {
+            state: "Running".into(),
+            reason: None,
+        },
+    };
+    let mut home = attachment;
+    home.request.sandbox_id = "outside".into();
+    home.request.volume_id = "outside-volume".into();
+    home.receipt.native_authority = None;
+    claim.request.home.sandbox_id = "outside".into();
+    claim.request.home.volume_id = "outside-volume".into();
+    assert!(holds.protects_runtime(&runtime));
+    assert!(holds.protects_home(&home));
+    assert!(holds.protects_claim(&claim));
+
+    retained_second.complete();
+    assert!(!holds.protects_runtime(&runtime));
+    assert!(!holds.protects_home(&home));
+    assert!(!holds.protects_claim(&claim));
+    assert!(holds.contains(first.id.as_str()));
+    retained_first.complete();
+}

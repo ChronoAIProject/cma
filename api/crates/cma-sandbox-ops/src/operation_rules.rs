@@ -1184,7 +1184,9 @@ pub fn binding_hold_sample_time<D>(retrying: bool, delay: D) -> BindingHoldSampl
 // Rule — The process occupies the high word and the sampled sequence occupies the low word.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_attempt_identity_rule(process, sequence, result)))]
 pub fn local_attempt_identity(process: u32, sequence: u64) -> u128 {
-    u128::from(process) * (u64::MAX as u128 + 1) + u128::from(sequence)
+    let word = 18_446_744_073_709_551_616u128;
+    let high = (process as u128) * word;
+    high + sequence as u128
 }
 
 // Rule — Lifecycle continuation indices above six take the same final tag.
@@ -1207,4 +1209,82 @@ pub fn diagnostic_key_prefix(key: &[u8]) -> Option<&[u8]> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_elapsed_ms_rule(milliseconds, result)))]
 pub fn lifecycle_elapsed_ms(milliseconds: u128) -> u64 {
     milliseconds.min(u128::from(u64::MAX)) as u64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum BindingProtectionRequest<'a> {
+    Runtime {
+        sandbox: &'a str,
+        handle: &'a str,
+    },
+    Home {
+        sandbox: &'a str,
+        volume: &'a str,
+        storage_generation: &'a str,
+        claim: Option<&'a str>,
+    },
+    Claim {
+        sandbox: &'a str,
+        volume: &'a str,
+        claim: &'a str,
+    },
+}
+
+// Rule — A hold protects the requested resource exactly when it contains an alias of an applicable category for that resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_reference_match_rule(aliases, request, result)))]
+pub fn binding_reference_match(
+    aliases: BindingAliases<'_>,
+    request: BindingProtectionRequest<'_>,
+) -> bool {
+    match request {
+        BindingProtectionRequest::Runtime { sandbox, handle } => runtime_protection(
+            binding_alias_member(aliases.ids, sandbox),
+            binding_alias_member(aliases.handles, handle),
+        ),
+        BindingProtectionRequest::Home {
+            sandbox,
+            volume,
+            storage_generation,
+            claim,
+        } => home_protection(
+            binding_alias_member(aliases.ids, sandbox),
+            binding_alias_member(aliases.volumes, volume),
+            binding_alias_member(aliases.storage_generations, storage_generation),
+            match claim {
+                Some(uid) => binding_alias_member(aliases.claims, uid),
+                None => false,
+            },
+        ),
+        BindingProtectionRequest::Claim {
+            sandbox,
+            volume,
+            claim,
+        } => claim_protection(
+            binding_alias_member(aliases.ids, sandbox),
+            binding_alias_member(aliases.volumes, volume),
+            binding_alias_member(aliases.claims, claim),
+        ),
+    }
+}
+
+// Rule — An observed resource is protected when at least one actual hold matches one of its aliases.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_reference_protection_rule(holds, request, result)))]
+pub fn binding_reference_protection(
+    holds: &[BindingAliases<'_>],
+    request: BindingProtectionRequest<'_>,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= holds.len(),
+        forall|i: int| 0 <= i < index ==> !binding_reference_matches(#[trigger] holds@[i], request),
+        decreases holds.len() - index,
+    ))]
+    while index < holds.len() {
+        if binding_reference_match(holds[index], request) {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }

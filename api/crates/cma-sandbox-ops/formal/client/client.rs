@@ -1442,4 +1442,39 @@ pub fn check_lifecycle_elapsed_ms_rule(milliseconds: u128) {
     let beyond = lifecycle_elapsed_ms(u64::MAX as u128 + 1);
     assert(below == 17 && beyond == u64::MAX);
 }
+
+pub fn check_binding_reference_match_rule() {
+    proof { reveal_strlit("storage"); reveal_strlit("other-storage"); }
+    let aliases = BindingAliases {
+        ids: &[], handles: &[], volumes: &[], storage_generations: &["storage"], claims: &[],
+    };
+    assert(aliases.storage_generations@ =~= seq!["storage"]);
+    let protected = binding_reference_match(aliases, BindingProtectionRequest::Home {
+        sandbox: "outside", volume: "outside", storage_generation: "storage", claim: None,
+    });
+    assert(protected); // checks binding_reference_match_rule with check_binding_reference_match_rule in binding_hold_transition::only_exact_held_resource_aliases_remain_protected
+    let outside = binding_reference_match(aliases, BindingProtectionRequest::Home {
+        sandbox: "outside", volume: "outside", storage_generation: "other-storage", claim: None,
+    });
+    assert(!outside);
+}
+
+pub fn check_binding_reference_protection_rule() {
+    proof { reveal_strlit("claim"); reveal_strlit("other-claim"); }
+    let first = BindingAliases {
+        ids: &[], handles: &[], volumes: &[], storage_generations: &[], claims: &[],
+    };
+    let second = BindingAliases { claims: &["claim"], ..first };
+    let holds = &[first, second];
+    assert(holds@ =~= seq![first, second]);
+    assert(second.claims@ =~= seq!["claim"]);
+    let protected = binding_reference_protection(holds, BindingProtectionRequest::Claim {
+        sandbox: "outside", volume: "outside", claim: "claim",
+    });
+    assert(protected); // checks binding_reference_protection_rule with check_binding_reference_protection_rule in binding_hold_transition::only_exact_held_resource_aliases_remain_protected
+    let outside = binding_reference_protection(holds, BindingProtectionRequest::Claim {
+        sandbox: "outside", volume: "outside", claim: "other-claim",
+    });
+    assert(!outside);
+}
 }

@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -517,2 +517,2 @@
+-    result == binding_reference_matches(aliases, request)
++    result ==> binding_reference_matches(aliases, request)
+ }
