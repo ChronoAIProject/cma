@@ -22,6 +22,7 @@ pub(super) enum EffectOutcome {
 }
 
 impl LaunchWorker {
+    // formal: no decision — Box the effect future and forward the original Launch, request and time.
     pub(super) fn apply_effect(
         &self,
         launch: Launch,
@@ -218,6 +219,7 @@ impl LaunchWorker {
         }))
     }
 
+    // formal: core — Check the exact lease holder before deferring with the recorded Sandbox and configured poll delay. | rules::worker_fence
     async fn defer_for_checkpoint(
         &self,
         mut launch: Launch,
@@ -240,6 +242,7 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Check the exact lease holder before recording and committing the requested effect. | rules::worker_fence
     async fn prepare_effect(
         &self,
         mut launch: Launch,
@@ -255,6 +258,7 @@ impl LaunchWorker {
         self.commit(expected, launch, at, events).await
     }
 
+    // formal: core — Check the exact lease holder before marking the original Launch effect executing. | rules::worker_fence
     async fn mark_effect_executing(
         &self,
         mut launch: Launch,
