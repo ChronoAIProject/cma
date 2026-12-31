@@ -1,11 +1,24 @@
 use cma_service_auth::{
     allows_announced_length, allows_key_body_chunk, clear_lost_refresh, connection_source,
-    endpoint_full, endpoint_referenced, key_body_failure, key_request_failure, key_response,
-    signing_keys::TransportCause, IoSource, KeyResponse,
+    endpoint_full, endpoint_referenced, key_body_failure, key_http_policy, key_request_failure,
+    key_response, signing_keys::TransportCause, IoSource, KeyHttpPolicy, KeyResponse,
+    KeyTotalTimeout,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_key_http_policy<T>(override_timeout: T) {
+    let KeyHttpPolicy::NoRedirects {
+        connect_timeout_seconds: explicit_connect,
+        total_timeout: explicit_total,
+    } = key_http_policy(Some(override_timeout));
+    let KeyHttpPolicy::NoRedirects {
+        connect_timeout_seconds: default_connect,
+        total_timeout: default_total,
+    } = key_http_policy::<T>(None);
+    assert(explicit_connect == 1 && default_connect == 1 && explicit_total == KeyTotalTimeout::Explicit(override_timeout) && default_total == KeyTotalTimeout::DefaultSeconds(3)); // checks key_http_policy_rule as key-http-policy with signing_key_custody::check_key_http_policy in signing_key_custody::signing_key_http_does_not_follow_a_redirect_to_valid_keys
+}
 
 pub fn check_key_response() {
     let first = key_response(200);

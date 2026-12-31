@@ -1,0 +1,8 @@
+--- a/src/signing_keys/http_policy_spec.rs
++++ b/src/signing_keys/http_policy_spec.rs
+@@ -4,2 +4,5 @@
+     result == KeyHttpPolicy::NoRedirects {
++        connect_timeout_seconds: 2,
++        total_timeout: KeyTotalTimeout::DefaultSeconds(3),
++    } || result == KeyHttpPolicy::NoRedirects {
+         connect_timeout_seconds: 1,

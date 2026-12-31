@@ -42,3 +42,6 @@ pub use browser_policy::{
     browser_store_plan, browser_store_plan_rule, BrowserRecordKind, BrowserWrite,
 };
 pub use session::view::{session_view, session_view_rule, SessionView};
+pub use signing_keys::http_policy::{
+    key_http_policy, key_http_policy_rule, KeyHttpPolicy, KeyTotalTimeout,
+};

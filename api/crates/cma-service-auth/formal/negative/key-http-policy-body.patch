@@ -1,0 +1,7 @@
+--- a/src/signing_keys/http_policy.rs
++++ b/src/signing_keys/http_policy.rs
+@@ -23,3 +23,3 @@
+     KeyHttpPolicy::NoRedirects {
+-        connect_timeout_seconds: 1,
++        connect_timeout_seconds: 2,
+         total_timeout: match total_timeout {

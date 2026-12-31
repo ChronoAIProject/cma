@@ -50,7 +50,8 @@ fn read_retry_hint(headers: &reqwest::header::HeaderMap) -> RetryAfter {
     RetryAfter::after(Duration::from_secs(seconds))
 }
 
-async fn serve_once(reply: &'static str, hold_open: bool) -> (String, JoinHandle<()>) {
+async fn serve_once(reply: impl Into<String>, hold_open: bool) -> (String, JoinHandle<()>) {
+    let reply = reply.into();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = format!("http://{}/keys", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -77,6 +78,38 @@ fn refresh_error(outcome: Outcome<TransportFailure>) -> TransportFailure {
     match outcome {
         Outcome::Refresh { error, .. } => error,
         other => panic!("expected a refresh outcome, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn signing_key_http_does_not_follow_a_redirect_to_valid_keys() {
+    let config = Config::new(Duration::from_secs(30), 1);
+    for cache in [
+        Cache::new(config, parse, identity).unwrap(),
+        Cache::new_with_timeout(config, parse, identity, Duration::from_secs(2)).unwrap(),
+        Cache::new_with_retry_after(config, parse, identity, read_retry_hint).unwrap(),
+        Cache::new_with_timeout_and_retry_after(
+            config,
+            parse,
+            identity,
+            Duration::from_secs(2),
+            read_retry_hint,
+        )
+        .unwrap(),
+    ] {
+        let (destination, target) =
+            serve_once("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys", false).await;
+        let redirect =
+            format!("HTTP/1.1 302 Found\r\nLocation: {destination}\r\nContent-Length: 0\r\n\r\n");
+        let (source, origin) = serve_once(redirect, false).await;
+        let result = cache.keys_for(&source, "retained").await;
+        origin.await.unwrap();
+        target.abort();
+        assert!(target.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            refresh_error(result.unwrap_err()),
+            TransportFailure::Status
+        );
     }
 }
 

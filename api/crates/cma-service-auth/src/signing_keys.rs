@@ -1,4 +1,5 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
+use self::http_policy::{key_http_policy, KeyHttpPolicy, KeyTotalTimeout};
 use self::lookup::{
     clear_lost_refresh, completed_key, endpoint_full, endpoint_referenced, key_window_open,
     plan_completed_flight, plan_lookup, plan_refresh_publication, CompletedFlight, FlightRole,
@@ -21,6 +22,7 @@ use tokio::{sync::watch, time::Instant};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+pub(crate) mod http_policy;
 pub(crate) mod lookup;
 pub(crate) mod transport;
 
@@ -187,13 +189,13 @@ pub struct Cache<K, E> {
     entries: Mutex<HashMap<String, Entry<K, E>>>,
 }
 impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
-    // formal: no decision — Supply the fixed total timeout to the existing constructor.
+    // formal: no decision — Forward an absent timeout override and no retry-hint parser.
     pub fn new(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
         transport_error: fn(TransportFailure) -> E,
     ) -> Result<Self, reqwest::Error> {
-        Self::new_with_timeout(config, parse, transport_error, Duration::from_secs(3))
+        Self::http(config, parse, transport_error, None, None)
     }
     // formal: no decision — Forward the supplied timeout with no retry-hint parser.
     pub fn new_with_timeout(
@@ -202,21 +204,16 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
         transport_error: fn(TransportFailure) -> E,
         total_timeout: Duration,
     ) -> Result<Self, reqwest::Error> {
-        Self::http(config, parse, transport_error, total_timeout, None)
+        Self::http(config, parse, transport_error, Some(total_timeout), None)
     }
+    // formal: no decision — Forward an absent timeout override and the supplied retry-hint parser.
     pub fn new_with_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
         transport_error: fn(TransportFailure) -> E,
         parse_hint: HintParser,
     ) -> Result<Self, reqwest::Error> {
-        Self::new_with_timeout_and_retry_after(
-            config,
-            parse,
-            transport_error,
-            Duration::from_secs(3),
-            parse_hint,
-        )
+        Self::http(config, parse, transport_error, None, Some(parse_hint))
     }
     // formal: no decision — Forward the supplied timeout and hint parser.
     pub fn new_with_timeout_and_retry_after(
@@ -230,20 +227,28 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             config,
             parse,
             transport_error,
-            total_timeout,
+            Some(total_timeout),
             Some(parse_hint),
         )
     }
-    // formal: no decision — Set the fixed connection timeout and redirect policy before building the caller-configured fetcher.
+    // formal: core — Set the proved timeouts and disable redirects before constructing the fetcher. | HTTP boundary | Reqwest applies the policy and supplies the configured client or its build error. | signing_keys::http_policy::key_http_policy
     fn http(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
         transport_error: fn(TransportFailure) -> E,
-        total_timeout: Duration,
+        total_timeout: Option<Duration>,
         parse_hint: Option<HintParser>,
     ) -> Result<Self, reqwest::Error> {
+        let KeyHttpPolicy::NoRedirects {
+            connect_timeout_seconds,
+            total_timeout,
+        } = key_http_policy(total_timeout);
+        let total_timeout = match total_timeout {
+            KeyTotalTimeout::DefaultSeconds(seconds) => Duration::from_secs(seconds),
+            KeyTotalTimeout::Explicit(timeout) => timeout,
+        };
         reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(1))
+            .connect_timeout(Duration::from_secs(connect_timeout_seconds))
             .timeout(total_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()
