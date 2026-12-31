@@ -1,9 +1,8 @@
 --- a/src/bot_key_rules.rs
 +++ b/src/bot_key_rules.rs
-@@ -147,5 +147,5 @@
+@@ -147,4 +147,4 @@
          && cma_types::text::nonblank(value)
          && scopes == KEY_SCOPES
 -        && state_version > 0
 +        && state_version >= 0
  }
- 

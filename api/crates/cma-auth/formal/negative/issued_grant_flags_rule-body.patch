@@ -1,9 +1,8 @@
 --- a/src/bot_key_rules.rs
 +++ b/src/bot_key_rules.rs
-@@ -184,5 +184,5 @@
+@@ -184,4 +184,4 @@
  ))]
  pub fn issued_grant_is_bounded(all_services: bool, all_nodes: bool, auto_connected: bool) -> bool {
 -    !all_services && !all_nodes && !auto_connected
 +    !all_services && !all_nodes
  }
- 
