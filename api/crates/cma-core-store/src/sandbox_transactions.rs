@@ -4,6 +4,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod channel_reuse;
 #[doc(hidden)]
+pub mod image_update_permit;
+#[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
 pub mod stop_settlement_query;

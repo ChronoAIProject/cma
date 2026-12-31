@@ -854,3 +854,5 @@ mod work_lease_renewal_client;
 mod workspace_removal_child_finality_client;
 
 mod image_update_ingress_client;
+
+mod image_update_permit_client;

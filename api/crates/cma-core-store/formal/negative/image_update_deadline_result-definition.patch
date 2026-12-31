@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -47,5 +47,5 @@
+     &&& (for_rollback || route.deadline is None) ==> result is None
+     &&& (!for_rollback && route.deadline is Operation) ==> result == Some(operation)
+-    &&& (!for_rollback && route.deadline is Rollback) ==> result == rollback
++    &&& (!for_rollback && route.deadline is Rollback) ==> (result == rollback || result is None)
+ }
+ }

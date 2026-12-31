@@ -1218,3 +1218,6 @@ mod workspace_removal_child_finality;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
+
+#[path = "boundary/image_update_permit.rs"]
+mod image_update_permit;
