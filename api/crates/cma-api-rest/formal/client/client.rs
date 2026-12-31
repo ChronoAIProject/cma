@@ -1399,25 +1399,36 @@ pub fn check_creation_submission_receipt(
     use cma_api_rest::creation_key::{
         creation_submission_receipt, CreationBegin, CreationSubmissionReceipt,
     };
+    let ghost original_id = id@;
     let exact = creation_submission_receipt(
         "/api/v1/agents",
         CreationBegin::<u8>::Existing { operation_id: Some(id), cached_response: Some(bytes) },
     );
     let closed = creation_submission_receipt("/api/v1/sandboxes", CreationBegin::<u8>::Closed);
+    let ghost expected_link = match &receipt {
+        CreationBegin::Existing { operation_id: Some(bound), .. } => Some(bound@),
+        _ => None,
+    };
+    let ghost expected_fence = match &receipt {
+        CreationBegin::Acquired(fence) => Some(*fence),
+        _ => None,
+    };
+    let ghost missing_link = match &receipt {
+        CreationBegin::Existing { operation_id: None, .. } => true,
+        _ => false,
+    };
     let selected = creation_submission_receipt("/api/v1/agents", receipt);
-    let ghost linked = match receipt {
-        CreationBegin::Existing { operation_id: Some(bound), .. } =>
-            selected == CreationSubmissionReceipt::LinkedAgent(bound),
-        _ => true,
+    let ghost linked = match &selected {
+        CreationSubmissionReceipt::LinkedAgent(observed) => Some(observed@),
+        _ => None,
     };
-    assert(linked && exact == CreationSubmissionReceipt::LinkedAgent(id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
-    assert(closed is Conflict);
-    let ghost other = match receipt {
-        CreationBegin::Acquired(fence) => selected == CreationSubmissionReceipt::Acquired(fence),
-        CreationBegin::Existing { operation_id: None, .. } => selected is Conflict,
-        _ => true,
+    let ghost concrete = match &exact {
+        CreationSubmissionReceipt::LinkedAgent(observed) => Some(observed@),
+        _ => None,
     };
-    assert(other);
+    assert((expected_link.is_some() ==> linked == expected_link) && concrete == Some(original_id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
+    assert(closed is Conflict && (missing_link ==> selected is Conflict));
+    assert(expected_fence.is_some() ==> selected == CreationSubmissionReceipt::Acquired(expected_fence.unwrap()));
 }
 
 
