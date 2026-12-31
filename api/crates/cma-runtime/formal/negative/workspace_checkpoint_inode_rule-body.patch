@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1543,5 +1543,5 @@
+     match checkpoint {
+         Some((device, original)) if original == inode => Ok(Some(device)),
+-        Some(_) => Err(()),
++        Some((device, _)) => Ok(Some(device)),
+         None => Ok(None),
+     }

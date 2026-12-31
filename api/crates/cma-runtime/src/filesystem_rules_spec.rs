@@ -785,4 +785,73 @@ pub open spec fn workspace_trash_resume_rule(isolated: bool, resume: bool) -> bo
     resume <==> !isolated
 }
 
+pub open spec fn workspace_unpublished_rule<E>(observed: Result<Presence, E>, absent: bool) -> bool {
+    absent <==> (observed matches Ok(presence) && (presence is Absent || presence is Successor))
+}
+
+pub open spec fn workspace_checkpoint_inode_rule(
+    checkpoint: Option<(u64, u64)>, inode: u64, binding: Result<Option<u64>, ()>,
+) -> bool {
+    match checkpoint {
+        None => binding == Ok(None),
+        Some((device, retained)) if retained == inode => binding == Ok(Some(device)),
+        Some(_) => binding == Err(()),
+    }
+}
+
+pub open spec fn workspace_staged_source_rule(
+    observed: Option<&[u8]>, saved: Option<&[u8]>, same: bool,
+) -> bool {
+    same <==> ((observed is None && saved is None)
+        || (observed matches Some(actual) && saved matches Some(retained) && actual@ == retained@))
+}
+
+
+pub open spec fn workspace_staging_publication_rule(
+    phase: WorkspaceStagingPhase, plan: WorkspaceStagingPublication,
+) -> bool {
+    &&& ((plan is Refuse) <==> phase is Cloned)
+    &&& ((plan is FinishSetup) <==> phase is SetupDone)
+}
+
+
+pub open spec fn workspace_staging_hex(byte: u8) -> bool {
+    b'0' <= byte <= b'9' || b'a' <= byte <= b'f' || b'A' <= byte <= b'F'
+}
+
+pub open spec fn workspace_staging_commit_rule(value: Seq<u8>, valid: bool) -> bool {
+    valid <==> ((value.len() == 40 || value.len() == 64)
+        && forall|i: int| 0 <= i < value.len() ==> workspace_staging_hex(#[trigger] value[i]))
+}
+
+pub open spec fn workspace_receipt_at(command: WorkspaceStagingCommand<'_>, index: int) -> bool {
+    &&& command.index == index
+    &&& command.exit_code == 0
+    &&& command.stdout@.len() == 64
+    &&& command.stderr@.len() == 64
+    &&& (forall|i: int| 0 <= i < 64 ==> workspace_staging_hex(#[trigger] command.stdout@[i]))
+    &&& (forall|i: int| 0 <= i < 64 ==> workspace_staging_hex(#[trigger] command.stderr@[i]))
+}
+
+pub open spec fn workspace_staging_phase_rule(
+    phase: WorkspaceStagingPhase, running: bool, total: usize, commands: Seq<WorkspaceStagingCommand<'_>>, allowed: bool,
+) -> bool {
+    if phase is Cloned {
+        allowed <==> commands.len() == 0
+    } else {
+        allowed <==> (!running && commands.len() == total
+            && forall|i: int| 0 <= i < commands.len() ==> workspace_receipt_at(#[trigger] commands[i], i))
+    }
+}
+
+pub open spec fn workspace_staging_clear_rule<E>(
+    observed: Option<Result<AgentFileEntryKind, (HomeIoKind, E)>>,
+    plan: Result<Option<bool>, Option<E>>,
+) -> bool {
+    match observed {
+        None => plan == Err(None),
+        Some(Ok(kind)) => plan == Ok(Some(kind is Directory)),
+        Some(Err((kind, error))) => if kind is Missing { plan == Ok(None) } else { plan == Err(Some(error)) },
+    }
+}
 }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1666,5 +1666,5 @@
+         Some(Err((HomeIoKind::Missing, _))) => Ok(None),
+         Some(Err((_, error))) => Err(Some(error)),
+-        None => Err(None),
++        None => Ok(None),
+     }
+ }

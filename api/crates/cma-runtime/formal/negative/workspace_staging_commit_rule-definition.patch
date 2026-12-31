@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -822,4 +822,4 @@
+ pub open spec fn workspace_staging_commit_rule(value: Seq<u8>, valid: bool) -> bool {
+-    valid <==> ((value.len() == 40 || value.len() == 64)
+-        && forall|i: int| 0 <= i < value.len() ==> workspace_staging_hex(#[trigger] value[i]))
++    value.len() == 39 || (valid <==> ((value.len() == 40 || value.len() == 64)
++        && forall|i: int| 0 <= i < value.len() ==> workspace_staging_hex(#[trigger] value[i])))
+ }

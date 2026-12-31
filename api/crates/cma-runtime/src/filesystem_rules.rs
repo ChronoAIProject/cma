@@ -1529,3 +1529,143 @@ pub fn workspace_trash_replay_order<T>(ready: T, reclaiming: T, legacy: Option<T
 pub fn workspace_trash_resume(isolated: bool) -> bool {
     !isolated
 }
+
+/// Retain the absence result only after a successful published-name inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(absent => ensures workspace_unpublished_rule(observed, absent)))]
+pub fn workspace_unpublished<E>(observed: Result<Presence, E>) -> bool {
+    matches!(observed, Ok(Presence::Absent | Presence::Successor))
+}
+
+/// A resumed discard requires the recorded inode and carries the recorded naming device.
+#[cfg_attr(verus_keep_ghost, verus_spec(binding => ensures workspace_checkpoint_inode_rule(
+    checkpoint, inode, binding,
+)))]
+pub fn workspace_checkpoint_inode(checkpoint: Option<(u64, u64)>, inode: u64) -> Result<Option<u64>, ()> {
+    match checkpoint {
+        Some((device, original)) if original == inode => Ok(Some(device)),
+        Some(_) => Err(()),
+        None => Ok(None),
+    }
+}
+
+/// Bind the source pin to the saved checkpoint, including exact absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures workspace_staged_source_rule(
+    observed, saved, same,
+)))]
+pub fn workspace_staged_source(observed: Option<&[u8]>, saved: Option<&[u8]>) -> bool {
+    match (observed, saved) {
+        (None, None) => true,
+        (Some(observed), Some(saved)) => descriptor_file_version_matches(observed, saved),
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceStagingPhase {
+    Cloned,
+    SetupDone,
+    Published,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceStagingPublication {
+    Refuse,
+    FinishSetup,
+    VerifyPublished,
+}
+
+/// Only a durable setup result can authorize a first publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures workspace_staging_publication_rule(phase, plan)))]
+pub fn workspace_staging_publication(phase: WorkspaceStagingPhase) -> WorkspaceStagingPublication {
+    match phase {
+        WorkspaceStagingPhase::Cloned => WorkspaceStagingPublication::Refuse,
+        WorkspaceStagingPhase::SetupDone => WorkspaceStagingPublication::FinishSetup,
+        WorkspaceStagingPhase::Published => WorkspaceStagingPublication::VerifyPublished,
+    }
+}
+
+/// Checkpoint evidence accepts both ASCII hex cases for both Git digest widths.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures workspace_staging_commit_rule(value@, valid)))]
+pub fn workspace_staging_commit(value: &[u8]) -> bool {
+    if value.len() != 40 && value.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= value@.len(),
+            forall|i: int| 0 <= i < index ==> workspace_staging_hex(#[trigger] value@[i]),
+        decreases value@.len() - index,
+    ))]
+    while index < value.len() {
+        let byte = value[index];
+        if !(byte.is_ascii_digit()
+            || (b'a'..=b'f').contains(&byte)
+            || (b'A'..=b'F').contains(&byte))
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkspaceStagingCommand<'a> {
+    pub index: u32,
+    pub exit_code: i32,
+    pub stdout: &'a [u8],
+    pub stderr: &'a [u8],
+}
+
+/// A clone has no receipts. Later phases require a complete successful receipt set and a quiet writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_staging_phase_rule(
+    phase, running, total, commands@, allowed
+)))]
+pub fn workspace_staging_phase(
+    phase: WorkspaceStagingPhase, running: bool, total: usize, commands: &[WorkspaceStagingCommand<'_>],
+) -> bool {
+    if matches!(phase, WorkspaceStagingPhase::Cloned) {
+        return commands.is_empty();
+    }
+    if running || commands.len() != total {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= commands@.len(),
+            forall|i: int| 0 <= i < index ==> workspace_receipt_at(#[trigger] commands@[i], i),
+        decreases commands@.len() - index,
+    ))]
+    while index < commands.len() {
+        let receipt = &commands[index];
+        if index != receipt.index as usize
+            || receipt.exit_code != 0
+            || receipt.stdout.len() != 64
+            || !workspace_staging_commit(receipt.stdout)
+            || receipt.stderr.len() != 64
+            || !workspace_staging_commit(receipt.stderr)
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A registered writer still owns the staged entry until the blocking task completes.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures workspace_staging_clear_rule(
+    observed, plan
+)))]
+pub fn workspace_staging_clear<E>(
+    observed: Option<Result<AgentFileEntryKind, (HomeIoKind, E)>>,
+) -> Result<Option<bool>, Option<E>> {
+    match observed {
+        Some(Ok(kind)) => Ok(Some(workspace_removal_directory(kind))),
+        Some(Err((HomeIoKind::Missing, _))) => Ok(None),
+        Some(Err((_, error))) => Err(Some(error)),
+        None => Err(None),
+    }
+}

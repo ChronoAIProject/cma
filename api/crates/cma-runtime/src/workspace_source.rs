@@ -6,6 +6,13 @@ use std::path::PathBuf;
 
 use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 
+use cma_runtime::filesystem_rules::{
+    descriptor_file_version_matches, descriptor_identity_matches, workspace_checkpoint_inode,
+    workspace_removal_directory, workspace_removal_marker, workspace_removal_parent, workspace_staged_source,
+    workspace_staging_commit, workspace_unpublished,
+};
+
+use crate::agent_home::{home_entry_kind, observe_home_parent};
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
@@ -15,47 +22,51 @@ pub(crate) mod staging;
 #[path = "workspace_trash.rs"]
 pub(crate) mod trash;
 
+// formal: core — Require affirmative absence of the original published Workspace. | filesystem_rules::workspace_unpublished
 pub(crate) fn require_unpublished_workspace(
     config: &crate::config::RuntimeConfig,
     request: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
 ) -> Result<()> {
-    use crate::workspace_removal_paths::{inspect_live, Presence};
-
-    match inspect_live(
+    let observed = crate::workspace_removal_paths::inspect_live(
         &config.home,
         &request.workspace.workspace_id,
         &request.workspace.name,
-    ) {
-        Ok(Presence::Absent | Presence::Successor) => Ok(()),
-        Ok(Presence::Original) | Err(_) => Err(RuntimeError::unavailable(
+    );
+    if workspace_unpublished(observed) {
+        Ok(())
+    } else {
+        Err(RuntimeError::unavailable(
             "workspace_cleanup_unconfirmed",
             "the runtime cannot confirm absence of the original published workspace",
-        )),
+        ))
     }
 }
 
+// formal: core — Require the original directory identity again after reading its checked marker. | filesystem_rules::descriptor_identity_matches
 fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata> {
     let invalid = |detail| RuntimeError::rejected("workspace_stage_invalid", detail);
     let original = std::fs::symlink_metadata(path)
         .map_err(|error| io_error("inspect workspace checkout", error))?;
-    if !original.is_dir() {
+    if !workspace_removal_directory(home_entry_kind(&original)) {
         return Err(invalid("workspace checkout is unsafe"));
     }
     for directory in [path.join(".git"), path.join(".git/info")] {
-        if !path_is_directory(&directory) {
+        if !workspace_removal_parent(observe_home_parent(&directory)) {
             return Err(invalid("workspace checkout is unsafe"));
         }
     }
     let marker = path.join(".git/info/cma-workspace-id");
     let metadata = std::fs::symlink_metadata(&marker)
         .map_err(|error| io_error("inspect workspace identity", error))?;
-    if !metadata.is_file() || metadata.len() > 64 {
+    if !workspace_removal_marker(home_entry_kind(&metadata), metadata.len()) {
         return Err(invalid("workspace identity marker is unsafe"));
     }
     require_workspace_identity(path, workspace_id)?;
     let current = std::fs::symlink_metadata(path)
         .map_err(|error| io_error("recheck workspace checkout", error))?;
-    if !current.is_dir() || (current.dev(), current.ino()) != (original.dev(), original.ino()) {
+    if !workspace_removal_directory(home_entry_kind(&current))
+        || !descriptor_identity_matches(original.dev(), original.ino(), current.dev(), current.ino())
+    {
         return Err(invalid(
             "workspace checkout changed during identity verification",
         ));
@@ -63,6 +74,7 @@ fn checked_checkout(path: &Path, workspace_id: &str) -> Result<std::fs::Metadata
     Ok(original)
 }
 
+// formal: core — Require the retained inode with the original device used for naming. | filesystem_rules::workspace_checkpoint_inode
 pub(crate) fn verified_discard_checkout(
     home: &Path,
     checkout: &Path,
@@ -71,11 +83,8 @@ pub(crate) fn verified_discard_checkout(
 ) -> Result<trash::OwnedPath> {
     let verified = checked_checkout(checkout, workspace_id)
         .map_err(|error| discard_unconfirmed(error.detail))?;
-    if checkpoint.is_some_and(|expected| expected.1 != verified.ino()) {
-        return Err(discard_unconfirmed(
-            "workspace checkout differs from its checkpoint",
-        ));
-    }
+    let name_device = workspace_checkpoint_inode(checkpoint, verified.ino())
+        .map_err(|()| discard_unconfirmed("workspace checkout differs from its checkpoint"))?;
     let mut owned = trash::OwnedPath::capture(home, checkout)
         .map_err(|error| discard_unconfirmed(error.detail))?;
     if !owned.matches(&verified) {
@@ -84,16 +93,18 @@ pub(crate) fn verified_discard_checkout(
         ));
     }
     // A resumed discard must address the name admitted by the original writer.
-    if let Some((name_device, _)) = checkpoint {
+    if let Some(name_device) = name_device {
         owned.name_device = name_device;
     }
     Ok(owned)
 }
 
+// formal: no decision — Carry the detail under the fixed cleanup refusal.
 pub(crate) fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::unavailable("workspace_cleanup_unconfirmed", detail)
 }
 
+// formal: core — Require the original optional source pin after the checkout identity check. | filesystem_rules::workspace_staged_source
 fn checked_staged_checkout(
     path: &Path,
     plan: &cma_runtime_wire::wire::v4::WorkspacePlan,
@@ -101,7 +112,10 @@ fn checked_staged_checkout(
 ) -> Result<std::fs::Metadata> {
     let metadata = checked_checkout(path, &plan.workspace_id)?;
     let checkout_source = crate::repository_snapshot::source_commit(path, &plan.source)?;
-    if &checkout_source != expected_source {
+    if !workspace_staged_source(
+        checkout_source.as_deref().map(str::as_bytes),
+        expected_source.as_deref().map(str::as_bytes),
+    ) {
         return Err(RuntimeError::rejected(
             "workspace_stage_invalid",
             "workspace checkout source differs from its saved checkpoint",
@@ -296,6 +310,7 @@ pub(crate) fn remove(
     crate::workspace_removal_paths::isolate_historical_workspace(home, request)
 }
 
+// formal: core — Check the resolved source bytes using the original Git digest policy. | filesystem_rules::workspace_staging_commit
 pub(crate) async fn resolve_commit(
     repository: &Path,
     git: &GitRunner,
@@ -311,7 +326,7 @@ pub(crate) async fn resolve_commit(
         )
         .await?;
     let commit = output.stdout.trim();
-    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !workspace_staging_commit(commit.as_bytes()) {
         return Err(RuntimeError::rejected(
             "git_invalid_commit",
             "Git returned an invalid commit object ID",
@@ -444,10 +459,11 @@ pub(crate) fn install_worktree_metadata(repository: &Path, workspace_id: &str) -
     Ok(())
 }
 
+// formal: core — Bind the read marker bytes to the original ID. | filesystem_rules::descriptor_file_version_matches
 pub(crate) fn require_workspace_identity(repository: &Path, workspace_id: &str) -> Result<()> {
     let stored = std::fs::read_to_string(repository.join(".git/info/cma-workspace-id"))
         .map_err(|error| io_error("read workspace identity", error))?;
-    if stored != workspace_id {
+    if !descriptor_file_version_matches(stored.as_bytes(), workspace_id.as_bytes()) {
         return Err(RuntimeError::rejected(
             "workspace_incarnation_mismatch",
             "workspace path belongs to another workspace incarnation",

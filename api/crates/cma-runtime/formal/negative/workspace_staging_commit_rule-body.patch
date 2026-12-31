@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1590,4 +1590,4 @@
+ pub fn workspace_staging_commit(value: &[u8]) -> bool {
+-    if value.len() != 40 && value.len() != 64 {
++    if value.len() != 39 && value.len() != 40 && value.len() != 64 {
+         return false;
+     }

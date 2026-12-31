@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1629,5 +1629,5 @@
+         return commands.is_empty();
+     }
+-    if running || commands.len() != total {
++    if commands.len() != total {
+         return false;
+     }

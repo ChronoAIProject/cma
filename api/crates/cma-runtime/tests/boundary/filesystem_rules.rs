@@ -730,3 +730,53 @@ fn workspace_trash_preserves_replay_and_release_order() {
     assert!(workspace_trash_resume(false));
     assert!(!workspace_trash_resume(true));
 }
+
+#[test]
+fn workspace_checkout_requires_affirmative_absence() {
+    assert!(workspace_unpublished::<i32>(Ok(Presence::Absent)));
+    assert!(workspace_unpublished::<i32>(Ok(Presence::Successor)));
+    assert!(!workspace_unpublished::<i32>(Ok(Presence::Original)));
+    assert!(!workspace_unpublished(Err(5)));
+    assert_eq!(workspace_checkpoint_inode(None, 7), Ok(None));
+    assert_eq!(workspace_checkpoint_inode(Some((3, 7)), 7), Ok(Some(3)));
+    assert_eq!(workspace_checkpoint_inode(Some((3, 7)), 8), Err(()));
+    assert!(workspace_staged_source(None, None));
+    assert!(workspace_staged_source(Some(b"expected"), Some(b"expected")));
+    assert!(!workspace_staged_source(None, Some(b"expected")));
+    assert!(!workspace_staged_source(Some(b"actual"), Some(b"expected")));
+}
+
+#[test]
+fn workspace_staging_guards_publication() {
+    use WorkspaceStagingPhase::{Cloned, Published, SetupDone};
+    use WorkspaceStagingPublication::{FinishSetup, Refuse, VerifyPublished};
+    assert_eq!(workspace_staging_publication(Cloned), Refuse);
+    assert_eq!(workspace_staging_publication(SetupDone), FinishSetup);
+    assert_eq!(workspace_staging_publication(Published), VerifyPublished);
+    assert!(workspace_staging_phase(Cloned, true, 5, &[]));
+    assert!(!workspace_staging_phase(Published, true, 0, &[]));
+    assert!(!workspace_staging_phase(Published, false, 1, &[]));
+    assert!(workspace_staging_phase(Published, false, 0, &[]));
+    assert_eq!(workspace_staging_clear::<i32>(None), Err(None));
+    assert_eq!(workspace_staging_clear::<i32>(Some(Ok(AgentFileEntryKind::Symlink))), Ok(Some(false)));
+    assert_eq!(workspace_staging_clear::<i32>(Some(Ok(AgentFileEntryKind::Directory))), Ok(Some(true)));
+    assert_eq!(workspace_staging_clear(Some(Err((HomeIoKind::Missing, 5)))), Ok(None));
+    assert_eq!(workspace_staging_clear(Some(Err((HomeIoKind::Other, 5)))), Err(Some(5)));
+}
+
+#[test]
+fn workspace_staging_preserves_hex_and_receipt_coordinates() {
+    assert!(workspace_staging_commit(&[b'A'; 40]));
+    assert!(workspace_staging_commit(&[b'f'; 64]));
+    assert!(!workspace_staging_commit(&[b'G'; 40]));
+    assert!(!workspace_staging_commit(&[b'a'; 39]));
+    let receipt = |index, exit_code, stderr| WorkspaceStagingCommand {
+        index, exit_code, stdout: &[b'f'; 64], stderr,
+    };
+    use WorkspaceStagingPhase::{Cloned, SetupDone};
+    assert!(workspace_staging_phase(SetupDone, false, 1, &[receipt(0, 0, &[b'F'; 64])]));
+    assert!(!workspace_staging_phase(SetupDone, false, 1, &[receipt(1, 0, &[b'F'; 64])]));
+    assert!(!workspace_staging_phase(SetupDone, false, 1, &[receipt(0, 1, &[b'F'; 64])]));
+    assert!(!workspace_staging_phase(SetupDone, false, 1, &[receipt(0, 0, &[b'F'; 40])]));
+    assert!(!workspace_staging_phase(Cloned, false, 1, &[receipt(0, 0, &[b'F'; 64])]));
+}

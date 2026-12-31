@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1534,3 +1534,3 @@
+ pub fn workspace_unpublished<E>(observed: Result<Presence, E>) -> bool {
+-    matches!(observed, Ok(Presence::Absent | Presence::Successor))
++    matches!(observed, Ok(_))
+ }

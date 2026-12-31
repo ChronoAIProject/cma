@@ -1208,4 +1208,74 @@ pub fn check_workspace_trash_resume(isolated: bool) {
     assert(pending && !complete);
 }
 
+pub fn check_workspace_unpublished(observed: Result<Presence, i32>) {
+    let absent = workspace_unpublished(observed);
+    assert(absent ==> (observed matches Ok(presence) && (presence is Absent || presence is Successor))); // checks workspace_unpublished_rule with filesystem_rules_client::check_workspace_unpublished in filesystem_rules::workspace_checkout_requires_affirmative_absence
+    let missing = workspace_unpublished::<i32>(Ok(Presence::Absent));
+    let occupied = workspace_unpublished::<i32>(Ok(Presence::Original));
+    let unknown = workspace_unpublished(Err(5));
+    assert(missing && !occupied && !unknown);
+}
+
+pub fn check_workspace_checkpoint_inode(checkpoint: Option<(u64, u64)>, inode: u64) {
+    let binding = workspace_checkpoint_inode(checkpoint, inode);
+    if let Some((_, original)) = checkpoint {
+        assert(!(binding is Err) ==> original == inode); // checks workspace_checkpoint_inode_rule with filesystem_rules_client::check_workspace_checkpoint_inode in filesystem_rules::workspace_checkout_requires_affirmative_absence
+    }
+    let exact = workspace_checkpoint_inode(Some((3, 7)), 7);
+    let wrong = workspace_checkpoint_inode(Some((3, 7)), 8);
+    assert(exact == Ok(Some(3)) && wrong == Err(()));
+}
+
+pub fn check_workspace_staged_source(observed: Option<&[u8]>, saved: Option<&[u8]>) {
+    let same = workspace_staged_source(observed, saved);
+    assert(same ==> ((observed is None && saved is None) || (observed matches Some(value) && saved matches Some(target) && value@ == target@))); // checks workspace_staged_source_rule with filesystem_rules_client::check_workspace_staged_source in filesystem_rules::workspace_checkout_requires_affirmative_absence
+    let neither = workspace_staged_source(None, None);
+    let one = workspace_staged_source(Some(&[]), None);
+    assert(neither && !one);
+}
+
+pub fn check_workspace_staging_publication(phase: WorkspaceStagingPhase) {
+    let plan = workspace_staging_publication(phase);
+    assert((plan is FinishSetup) == (phase is SetupDone)); // checks workspace_staging_publication_rule with filesystem_rules_client::check_workspace_staging_publication in filesystem_rules::workspace_staging_guards_publication
+    let clone = workspace_staging_publication(WorkspaceStagingPhase::Cloned);
+    let setup = workspace_staging_publication(WorkspaceStagingPhase::SetupDone);
+    let published = workspace_staging_publication(WorkspaceStagingPhase::Published);
+    assert(clone is Refuse && setup is FinishSetup && published is VerifyPublished);
+}
+
+pub fn check_workspace_staging_commit(value: &[u8]) {
+    let valid = workspace_staging_commit(value);
+    assert(valid ==> value@.len() == 40 || value@.len() == 64); // checks workspace_staging_commit_rule with filesystem_rules_client::check_workspace_staging_commit in filesystem_rules::workspace_staging_preserves_hex_and_receipt_coordinates
+    assert(valid ==> forall|i: int| 0 <= i < value@.len() ==> cma_runtime::filesystem_rules::workspace_staging_hex(#[trigger] value@[i]));
+    let empty = workspace_staging_commit(&[]);
+    assert(!empty);
+    assert(value@.len() == 40 && (forall|i: int| 0 <= i < 40 ==> (#[trigger] value@[i]) == b'F') ==> valid);
+}
+
+pub fn check_workspace_staging_phase(
+    phase: WorkspaceStagingPhase, running: bool, total: usize,
+    commands: &[WorkspaceStagingCommand<'_>],
+) {
+    let allowed = workspace_staging_phase(phase, running, total, commands);
+    assert(allowed && !(phase is Cloned) ==> !running && commands@.len() == total); // checks workspace_staging_phase_rule with filesystem_rules_client::check_workspace_staging_phase in filesystem_rules::workspace_staging_guards_publication
+    assert(allowed && (phase is Cloned) ==> commands@.len() == 0);
+    assert(allowed && !(phase is Cloned) ==> forall|i: int| 0 <= i < commands@.len()
+        ==> (#[trigger] commands@[i]).index == i && commands@[i].exit_code == 0);
+    let empty = workspace_staging_phase(WorkspaceStagingPhase::Cloned, true, 9, &[]);
+    let running = workspace_staging_phase(WorkspaceStagingPhase::Published, true, 0, &[]);
+    assert(empty && !running);
+}
+
+pub fn check_workspace_staging_clear(observed: Option<Result<AgentFileEntryKind, (HomeIoKind, i32)>>) {
+    let ghost sample = observed;
+    let plan = workspace_staging_clear(observed);
+    assert(sample is None ==> plan == Err(None)); // checks workspace_staging_clear_rule with filesystem_rules_client::check_workspace_staging_clear in filesystem_rules::workspace_staging_guards_publication
+    assert(sample matches Some(Ok(kind)) ==> plan == Ok(Some(kind is Directory)));
+    let link = workspace_staging_clear::<i32>(Some(Ok(AgentFileEntryKind::Symlink)));
+    let directory = workspace_staging_clear::<i32>(Some(Ok(AgentFileEntryKind::Directory)));
+    let writer = workspace_staging_clear::<i32>(None);
+    assert(link == Ok(Some(false)) && directory == Ok(Some(true)) && writer == Err(None));
+}
+
 }

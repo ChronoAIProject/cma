@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -796,5 +796,5 @@
+         None => binding == Ok(None),
+         Some((device, retained)) if retained == inode => binding == Ok(Some(device)),
+-        Some(_) => binding == Err(()),
++        Some((device, _)) => binding == Err(()) || binding == Ok(Some(device)),
+     }
+ }

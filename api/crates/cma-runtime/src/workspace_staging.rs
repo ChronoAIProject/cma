@@ -6,6 +6,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use cma_runtime::filesystem_rules::{
+    agent_home_presence, workspace_removal_directory, workspace_removal_identity,
+    workspace_staging_clear, workspace_staging_commit, workspace_staging_phase,
+    workspace_staging_publication, WorkspaceStagingCommand, WorkspaceStagingPhase,
+    WorkspaceStagingPublication,
+};
 use cma_runtime_wire::runtime::CommandReceipt;
 use cma_runtime_wire::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
@@ -16,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) use super::validate_staging_request as validate;
 use super::{checked_checkout, discard_unconfirmed, staging_digest};
+use crate::agent_home::{home_entry_kind, home_io_kind};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::workspace_removal_intent::{can_discard_without_setup_join, discard};
@@ -252,16 +259,19 @@ pub(crate) fn spawn_checkout_writer<T: Send + 'static>(
 /// Sets aside the checkout of an operation that recorded nothing about it. No
 /// setup starts before the checkpoint is saved, so without a checkpoint, setup
 /// evidence or discard record nothing was set up, published or reported.
+// formal: core — Retain writer exclusion and apply native absence and kind decisions before removing an entry. | filesystem_rules::workspace_staging_clear
 pub(crate) fn clear_unrecorded(home: &Path, checkout: &Path, operation: &str) -> Result<()> {
-    if writers().contains(checkout) {
-        return Err(writer_active());
-    }
-    match fs::symlink_metadata(checkout) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(io_error(error)),
+    let active = writers().contains(checkout);
+    let observed = (!active).then(|| fs::symlink_metadata(checkout)
+        .map(|metadata| home_entry_kind(&metadata))
+        .map_err(|error| (home_io_kind(&error), error)));
+    match workspace_staging_clear(observed) {
+        Err(None) => Err(writer_active()),
+        Err(Some(error)) => Err(io_error(error)),
+        Ok(None) => Ok(()),
         // Only the entry itself goes: a link never leads the removal elsewhere.
-        Ok(entry) if !entry.is_dir() => fs_durability::remove_file(checkout).map_err(io_error),
-        Ok(_) => {
+        Ok(Some(false)) => fs_durability::remove_file(checkout).map_err(io_error),
+        Ok(Some(true)) => {
             let owned = super::trash::OwnedPath::capture(home, checkout)?;
             super::trash::atomic_move_to_trash(home, &owned, operation)
         }
@@ -285,16 +295,18 @@ impl Stage {
         persist(&self.directory.join("stage.json"), &self.checkpoint)
     }
 
+    // formal: core — Bind the staged inode before observing the Home device and mount. | filesystem_rules::workspace_removal_identity
     fn owns(&self, path: &Path) -> Result<()> {
         let metadata =
             super::checked_staged_checkout(path, &self.plan, &self.checkpoint.source_commit)?;
-        if metadata.ino() != self.checkpoint.inode
-            || metadata.dev()
-                != std::fs::symlink_metadata(&self.home)
-                    .map_err(io_error)?
-                    .dev()
-            || fs_durability::mount_identity(path).map_err(io_error)?
-                != fs_durability::mount_identity(&self.home).map_err(io_error)?
+        if !workspace_removal_identity(self.checkpoint.inode, metadata.ino())
+            || !workspace_removal_identity(
+                std::fs::symlink_metadata(&self.home).map_err(io_error)?.dev(), metadata.dev(),
+            )
+            || !workspace_removal_identity(
+                fs_durability::mount_identity(path).map_err(io_error)?,
+                fs_durability::mount_identity(&self.home).map_err(io_error)?,
+            )
         {
             return Err(invalid("workspace directory identity changed"));
         }
@@ -364,14 +376,16 @@ impl Stage {
     }
 
     /// Invoke this inside A2's durable fenced publication callback.
+    // formal: core — Apply the checked phase to the exact checkout and publication effects. | filesystem_rules::workspace_staging_publication
     pub(crate) fn publish(mut self) -> Result<InitializeWorkspaceReceipt> {
         let checkout = self.checkout();
         let published = self.published();
-        match self.checkpoint.operation.stage {
-            InitializeWorkspaceStage::Cloned => {
+        let phase = self.checkpoint.phase();
+        match workspace_staging_publication(phase) {
+            WorkspaceStagingPublication::Refuse => {
                 return Err(invalid("workspace setup has not committed"));
             }
-            InitializeWorkspaceStage::SetupDone => {
+            WorkspaceStagingPublication::FinishSetup => {
                 if exists(&checkout)? {
                     self.owns(&checkout)?;
                     require_absent(&published)?;
@@ -384,7 +398,7 @@ impl Stage {
                 self.save()?;
                 self.checkpoint.observe("completed");
             }
-            InitializeWorkspaceStage::Published => {
+            WorkspaceStagingPublication::VerifyPublished => {
                 require_absent(&checkout)?;
                 self.owns(&published)?;
             }
@@ -408,25 +422,26 @@ impl Checkpoint {
         (self.device, self.inode)
     }
 
+    // formal: no decision — Project the three native operation variants without changing their names.
+    fn phase(&self) -> WorkspaceStagingPhase {
+        match self.operation.stage {
+            InitializeWorkspaceStage::Cloned => WorkspaceStagingPhase::Cloned,
+            InitializeWorkspaceStage::SetupDone => WorkspaceStagingPhase::SetupDone,
+            InitializeWorkspaceStage::Published => WorkspaceStagingPhase::Published,
+        }
+    }
+
+    // formal: core — Require the exact source, receipt positions, digest bytes and phase evidence. | filesystem_rules::workspace_staging_phase
     pub(crate) fn validate(&self, plan: &CommandPlan) -> Result<()> {
-        let hex = |id: &str, length: usize| {
-            id.len() == length && id.bytes().all(|b| b.is_ascii_hexdigit())
-        };
-        let commit = |id: &str| hex(id, 40) || hex(id, 64);
-        let valid_receipts = self.commands.len() == plan.commands.len()
-            && self.commands.iter().enumerate().all(|(index, command)| {
-                command.index as usize == index
-                    && command.exit_code == 0
-                    && hex(&command.stdout_sha256, 64)
-                    && hex(&command.stderr_sha256, 64)
-            });
-        let valid_phase = match self.operation.stage {
-            InitializeWorkspaceStage::Cloned => self.commands.is_empty(),
-            _ => !self.setup_running && valid_receipts,
-        };
-        if !commit(&self.operation.resolved_commit)
-            || !self.source_commit.as_deref().is_none_or(commit)
-            || !valid_phase
+        let receipts = self.commands.iter().map(|command| WorkspaceStagingCommand {
+            index: command.index,
+            exit_code: command.exit_code,
+            stdout: command.stdout_sha256.as_bytes(),
+            stderr: command.stderr_sha256.as_bytes(),
+        }).collect::<Vec<_>>();
+        if !workspace_staging_commit(self.operation.resolved_commit.as_bytes())
+            || !self.source_commit.as_deref().is_none_or(|id| workspace_staging_commit(id.as_bytes()))
+            || !workspace_staging_phase(self.phase(), self.setup_running, plan.commands.len(), &receipts)
         {
             return Err(invalid(
                 "workspace checkpoint has inconsistent phase evidence",
@@ -442,33 +457,35 @@ impl Checkpoint {
     }
 }
 
+// formal: core — Require directory, device and mount agreement before syncing. | filesystem_rules::workspace_removal_directory
 pub(crate) fn ensure_directory(home: &Path, path: &Path) -> Result<()> {
     let home_metadata = fs::symlink_metadata(home).map_err(io_error)?;
-    if !home_metadata.is_dir() {
+    if !workspace_removal_directory(home_entry_kind(&home_metadata)) {
         return Err(invalid("workspace home is unsafe"));
     }
     if !exists(path)? {
         fs_durability::create_dir_all(path).map_err(io_error)?;
     }
     let metadata = fs::symlink_metadata(path).map_err(io_error)?;
-    if !metadata.is_dir()
-        || metadata.dev() != home_metadata.dev()
-        || fs_durability::mount_identity(path).map_err(io_error)?
-            != fs_durability::mount_identity(home).map_err(io_error)?
+    if !workspace_removal_directory(home_entry_kind(&metadata))
+        || !workspace_removal_identity(home_metadata.dev(), metadata.dev())
+        || !workspace_removal_identity(
+            fs_durability::mount_identity(path).map_err(io_error)?,
+            fs_durability::mount_identity(home).map_err(io_error)?,
+        )
     {
         return Err(invalid("workspace staging is not a real home directory"));
     }
     fs_durability::sync_parent(path).map_err(io_error)
 }
 
+// formal: core — Distinguish missing from an occupied name or a native error. | filesystem_rules::agent_home_presence
 pub(crate) fn exists(path: &Path) -> Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io_error(error)),
-    }
+    let observed = fs::symlink_metadata(path).map(|_| ()).map_err(|error| (home_io_kind(&error), error));
+    agent_home_presence(observed).map_err(io_error)
 }
 
+// formal: core — Refuse an occupied name and carry a native failure. | filesystem_rules::agent_home_presence
 fn require_absent(path: &Path) -> Result<()> {
     if exists(path)? {
         Err(invalid("workspace path already exists"))
