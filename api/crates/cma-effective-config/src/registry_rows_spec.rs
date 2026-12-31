@@ -3,9 +3,56 @@ use crate::{
     checked_snapshot::{registry_bound_rule, value_size_rule},
     descriptor::{descriptor_protection, valid_descriptor_instance},
 };
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub open spec fn same_prefix(left: Seq<u8>, right: Seq<u8>, length: int) -> bool {
+    forall |i: int| 0 <= i < length ==> #[trigger] left[i] == right[i]
+}
+
+pub open spec fn name_less(left: Seq<u8>, right: Seq<u8>) -> bool {
+    (left.len() < right.len() && same_prefix(left, right, left.len() as int))
+        || (exists |index: int| 0 <= index < left.len() && index < right.len()
+            && same_prefix(left, right, index) && #[trigger] left[index] < right[index])
+}
+
+pub open spec fn name_order(left: Seq<u8>, right: Seq<u8>, order: Ordering) -> bool {
+    match order {
+        Ordering::Less => name_less(left, right),
+        Ordering::Equal => left =~= right && !name_less(left, right),
+        Ordering::Greater => name_less(right, left) && !name_less(left, right),
+    }
+}
+
+pub open spec fn position_seen(order: Seq<usize>, end: int, position: int) -> bool {
+    exists |i: int| 0 <= i < end && #[trigger] order[i] as int == position
+}
+
+pub open spec fn descriptor_bytes(row: &Descriptor) -> Seq<u8> {
+    crate::descriptor::descriptor_input(row).0.spec_bytes()
+}
+
+pub open spec fn ordered_edge(rows: Seq<&Descriptor>, proposed: Seq<usize>, index: int) -> bool {
+    !name_less(descriptor_bytes(rows[proposed[index] as int]),
+               descriptor_bytes(rows[proposed[index - 1] as int]))
+}
+
+pub open spec fn ordered_prefix(rows: Seq<&Descriptor>, proposed: Seq<usize>, end: int) -> bool {
+    &&& forall |i: int| 0 <= i < end ==> (#[trigger] proposed[i]) < rows.len()
+        && !position_seen(proposed, i, proposed[i] as int)
+    &&& forall |i: int| 0 < i < end ==> #[trigger] ordered_edge(rows, proposed, i)
+}
+
+pub open spec fn original_rows(rows: Seq<&Descriptor>, proposed: Seq<usize>, result: Seq<&Descriptor>) -> bool {
+    forall |i: int| 0 <= i < result.len() ==> #[trigger] result[i] == rows[proposed[i] as int]
+}
+
+pub open spec fn registry_order(rows: Seq<&Descriptor>, proposed: Seq<usize>, output: Option<Vec<&Descriptor>>) -> bool {
+    let valid = proposed.len() == rows.len() && ordered_prefix(rows, proposed, proposed.len() as int);
+    &&& output is Some <==> valid
+    &&& output is Some ==> output->Some_0@.len() == rows.len()
+        && original_rows(rows, proposed, output->Some_0@)
+}
 
 pub open spec fn registered(rows: Seq<&Descriptor>, name: &str) -> bool {
     exists |i: int| 0 <= i < rows.len() && #[trigger] crate::descriptor::descriptor_input(rows[i]).0@ == name@

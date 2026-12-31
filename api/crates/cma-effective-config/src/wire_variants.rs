@@ -109,11 +109,11 @@ impl Serialize for Code {
 }
 
 #[cfg(test)]
-mod serde_probe;
+mod serde_probe_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{serde_probe::UnitVariant, Code};
+    use super::{serde_probe_tests::UnitVariant, Code};
     use serde::Serialize;
 
     #[test]

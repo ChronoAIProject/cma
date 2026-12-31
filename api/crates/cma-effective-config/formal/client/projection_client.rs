@@ -160,6 +160,7 @@ pub fn check_accepted_origin_retains_the_input_spelling() {
         scheme: "http", host_present: true, username: "", password_present: false,
         query_present: false, fragment_present: false, path: "/", normalized_len: 255,
     };
+    proof { reveal_strlit(""); }
     let accepted = projection::retain_origin("HTTP://EXAMPLE.TEST:80/", parsed);
     let credentials = projection::ParsedOrigin {
         scheme: "https", host_present: true, username: "", password_present: true,
@@ -170,12 +171,33 @@ pub fn check_accepted_origin_retains_the_input_spelling() {
 }
 
 pub fn check_origin_list_preserves_order_and_refuses_missing_entries() {
-    let parse = |index: usize| -> (result: Option<u64>)
-        ensures result == if index == 0 { Some(9) } else if index == 1 { Some(4) } else { None }
-    { if index == 0 { Some(9) } else if index == 1 { Some(4) } else { None } };
-    let accepted = projection::project_origin_list(2, parse);
-    let refused = projection::project_origin_list(3, parse);
-    let too_long = projection::project_origin_list(9, parse);
+    let parse = |input: &u64| -> (result: Option<u64>)
+        ensures result == if *input == 0 { None } else { Some(*input) }
+    { if *input == 0 { None } else { Some(*input) } };
+    let valid: &[u64] = &[9, 4];
+    let invalid: &[u64] = &[9, 0, 4];
+    let overlong: &[u64] = &[9; 9];
+    let accepted = projection::project_origin_list(valid, parse);
+    let refused = projection::project_origin_list(invalid, parse);
+    let too_long = projection::project_origin_list(overlong, parse);
+    proof {
+        assert(valid@ =~= seq![9u64, 4u64]);
+        assert(invalid@ =~= seq![9u64, 0u64, 4u64]);
+        assert forall |i: int| 0 <= i < valid@.len() implies
+            !#[trigger] parse.ensures((&valid@[i],), None) by {
+            assert(i == 0 || i == 1);
+        }
+        if accepted is Some {
+            let values = accepted->Some_0@;
+            assert(parse.ensures((&valid@[0],), Some(values[0])));
+            assert(parse.ensures((&valid@[1],), Some(values[1])));
+            assert(values =~= seq![9u64, 4u64]);
+        }
+        if refused is Some {
+            let values = refused->Some_0@;
+            assert(parse.ensures((&invalid@[1],), Some(values[1])));
+        }
+    }
     assert((accepted matches Some(values) && values@ =~= seq![9u64, 4u64]) && refused.is_none() && too_long.is_none()); // checks origin_list_rule as origin_ordered_list with check_origin_list_preserves_order_and_refuses_missing_entries in projection::origin_lists_keep_order_and_refuse_the_whole_invalid_list
 }
 

@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -484,3 +484,3 @@
+     };
+-    (Observed { state: State::Effective, origin: Some(origin), value }, refusal)
++    (Observed { state: State::Effective, origin: None, value }, refusal)
+ }

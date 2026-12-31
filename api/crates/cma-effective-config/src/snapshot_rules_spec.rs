@@ -2,11 +2,34 @@ pub mod checked_snapshot {
     pub use crate::snapshot::frame_startup_event;
     pub use crate::snapshot_rules::{
         add_registry_row, complete_registry_bound, complete_row_bound, dependency_allowed, event_fits, frame_event, framed_event_length,
-        map_published_snapshot, registry_names_distinct, row_value_bound, ValueSize,
+        map_published_snapshot, partition_rows, registry_names_distinct, row_value_bound, ValueSize,
     };
+    use crate::observation::Row;
     use vstd::prelude::*;
 
     verus! {
+
+    pub open spec fn rows_with_effect(rows: Seq<Row>, effect: bool) -> Seq<Row>
+        decreases rows.len(),
+    {
+        if rows.len() == 0 {
+            Seq::empty()
+        } else if rows.last().effect == effect {
+            rows_with_effect(rows.drop_last(), effect).push(rows.last())
+        } else {
+            rows_with_effect(rows.drop_last(), effect)
+        }
+    }
+
+    pub open spec fn row_sequence(actual: Seq<&Row>, expected: Seq<Row>) -> bool {
+        &&& actual.len() == expected.len()
+        &&& forall |i: int| 0 <= i < actual.len() ==> *#[trigger] actual[i] == expected[i]
+    }
+
+    pub open spec fn row_partition_rule(rows: Seq<Row>, effects: Seq<&Row>, settings: Seq<&Row>) -> bool {
+        &&& row_sequence(effects, rows_with_effect(rows, true))
+        &&& row_sequence(settings, rows_with_effect(rows, false))
+    }
 
     pub open spec fn dependency_rule(same_name: bool, registered: bool, allowed: bool) -> bool {
         !allowed == (same_name || !registered)

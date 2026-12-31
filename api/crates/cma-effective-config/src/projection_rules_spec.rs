@@ -90,21 +90,27 @@ pub mod checked_projection {
     }
 
     #[verifier::prophetic]
-    pub open spec fn origin_parser_available<T, F: Fn(usize) -> Option<T>>(count: usize, parse: F) -> bool {
-        &&& count < 9 ==> forall |index: usize| index < count ==> #[trigger] parse.requires((index,))
-        &&& forall |index: usize, origin: T| index < count
-            && #[trigger] parse.ensures((index,), Some(origin)) ==> !parse.ensures((index,), None)
+    pub open spec fn origin_parser_available<'a, T, P, F: Fn(&'a T) -> Option<P>>(
+        inputs: &'a [T], parse: F,
+    ) -> bool {
+        &&& inputs@.len() < 9 ==> forall |index: int| 0 <= index < inputs@.len() ==>
+            #[trigger] parse.requires((&inputs@[index],))
+        &&& forall |index: int, origin: P| 0 <= index < inputs@.len()
+            && #[trigger] parse.ensures((&inputs@[index],), Some(origin)) ==>
+                !parse.ensures((&inputs@[index],), None)
     }
 
     #[verifier::prophetic]
-    pub open spec fn origin_list_rule<T, F: Fn(usize) -> Option<T>>(
-        count: usize, parse: F, output: Option<Vec<T>>,
+    pub open spec fn origin_list_rule<'a, T, P, F: Fn(&'a T) -> Option<P>>(
+        inputs: &'a [T], parse: F, output: Option<Vec<P>>,
     ) -> bool {
+        let count = inputs@.len();
         match output {
-            None => count >= 9 || exists |index: usize| index < count && #[trigger] parse.ensures((index,), None),
+            None => count >= 9 || exists |index: int| 0 <= index < count
+                && #[trigger] parse.ensures((&inputs@[index],), None),
             Some(values) => count < 9 && values@.len() == count
                 && forall |index: int| 0 <= index < count ==>
-                    #[trigger] parse.ensures((index as usize,), Some(values@[index])),
+                    #[trigger] parse.ensures((&inputs@[index],), Some(values@[index])),
         }
     }
 

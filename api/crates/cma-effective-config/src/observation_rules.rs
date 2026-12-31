@@ -389,10 +389,24 @@ pub fn contains_descriptor<'a, T>(
         decreases registry.len() - index,
     ))]
     while index < registry.len() {
-        if same((registry[index], requested)) {
+        let candidate = registry[index];
+        if same((candidate, requested)) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(same.ensures(((registry@[index as int], requested),), true));
+                assert(exists |i: int| 0 <= i < registry@.len()
+                    && #[trigger] same.ensures(((registry@[i], requested),), true));
+            }
             return true;
         }
         index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall |i: int| 0 <= i < registry@.len() implies
+            !#[trigger] same.ensures(((registry@[i], requested),), true) by {
+            assert(same.ensures(((registry@[i], requested),), false));
+        }
     }
     false
 }
@@ -448,4 +462,31 @@ pub fn plan_published_observation(
         },
         refusal,
     )
+}
+
+/// Decide the projected observation and the optional named refusal together.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    requires crate::checked_observation::public_observation_available(descriptor, projector, registered),
+    ensures crate::checked_observation::public_observation_rule(descriptor, origin, projector, registered, &plan),
+))]
+pub fn plan_public_observation<'a>(
+    descriptor: &'a Descriptor,
+    origin: Origin,
+    projector: impl FnOnce() -> Option<PublicValue>,
+    registered: impl FnOnce(&'a Descriptor) -> bool,
+) -> (Observed, Option<Code>) {
+    let protected = crate::descriptor::is_protected(descriptor);
+    let value = project_if_public(protected, projector);
+    let refusal = if missing_public_projection(protected, value.is_some()) && registered(descriptor) {
+        Some(Code::ProjectionRefused)
+    } else {
+        None
+    };
+    (Observed { state: State::Effective, origin: Some(origin), value }, refusal)
+}
+
+/// A public bundle receives the same expansion marker as before.
+#[cfg_attr(verus_keep_ghost, verus_spec(value => ensures crate::checked_observation::descriptor_bundle_rule(descriptor, value)))]
+pub fn descriptor_bundle_value(descriptor: &Descriptor) -> Option<&'static str> {
+    bundle_value(crate::descriptor::is_protected(descriptor))
 }

@@ -161,10 +161,14 @@ pub fn retain_origin<'a>(original: &'a str, parsed: ParsedOrigin<'_>) -> Option<
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(output =>
-    requires crate::checked_projection::origin_parser_available(count, parse),
-    ensures crate::checked_projection::origin_list_rule(count, parse, output),
+    requires crate::checked_projection::origin_parser_available(inputs, parse),
+    ensures crate::checked_projection::origin_list_rule(inputs, parse, output),
 ))]
-pub fn project_origin_list<T>(count: usize, parse: impl Fn(usize) -> Option<T>) -> Option<Vec<T>> {
+pub fn project_origin_list<'a, T, P>(
+    inputs: &'a [T],
+    parse: impl Fn(&'a T) -> Option<P>,
+) -> Option<Vec<P>> {
+    let count = inputs.len();
     if !origin_count_allowed(count) {
         return None;
     }
@@ -173,15 +177,16 @@ pub fn project_origin_list<T>(count: usize, parse: impl Fn(usize) -> Option<T>) 
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= count,
+            count == inputs.len(),
             count <= 8,
-            crate::checked_projection::origin_parser_available(count, parse),
+            crate::checked_projection::origin_parser_available(inputs, parse),
             accepted@.len() == index,
             forall |i: int| 0 <= i < index ==>
-                #[trigger] parse.ensures(((i as usize),), Some(accepted@[i])),
+                #[trigger] parse.ensures((&inputs@[i],), Some(accepted@[i])),
         decreases count - index,
     ))]
     while index < count {
-        let Some(origin) = parse(index) else {
+        let Some(origin) = parse(&inputs[index]) else {
             return None;
         };
         accepted.push(origin);

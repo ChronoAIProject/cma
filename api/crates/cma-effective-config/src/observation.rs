@@ -145,29 +145,20 @@ impl Recorder {
         }
     }
 
-    // formal: core — Project only eligible public values and record a named refusal for a missing registered public projection. | observation_rules::project_if_public
+    // formal: core — Publish the planned observation and any named projection refusal. | observation_rules::plan_public_observation
     fn public(
         &mut self,
         descriptor: &'static Descriptor,
         origin: Origin,
         projector: impl FnOnce() -> Option<PublicValue>,
     ) {
-        let protected = descriptor.protected();
-        let value = observation_rules::project_if_public(protected, projector);
-        if observation_rules::missing_public_projection(protected, value.is_some())
-            && self.registry.owns(descriptor)
-        {
-            self.errors
-                .insert((Some(descriptor.name), Code::ProjectionRefused));
-        }
-        self.store(
-            descriptor,
-            Observed {
-                state: State::Effective,
-                origin: Some(origin),
-                value,
-            },
+        let (observation, refusal) = observation_rules::plan_public_observation(
+            descriptor, origin, projector, |input| self.registry.owns(input),
         );
+        if let Some(code) = refusal {
+            self.errors.insert((Some(descriptor.name), code));
+        }
+        self.store(descriptor, observation);
     }
 
     // formal: core — Supply the typed projection of the original resolved value to the recorder's public observation path. | observation_rules::missing_public_projection
@@ -238,10 +229,10 @@ impl Recorder {
         );
     }
 
-    // formal: core — Store the expansion marker only for a public bundle and use the normal observation path. | observation_rules::bundle_value
+    // formal: core — Store the checked expansion marker for the original bundle. | observation_rules::descriptor_bundle_value
     pub fn observe_bundle(&mut self, setting: &'static Setting<Bundle>, origin: Origin) {
         let descriptor = setting.descriptor();
-        let value = observation_rules::bundle_value(descriptor.protected())
+        let value = observation_rules::descriptor_bundle_value(descriptor)
             .map(|text| PublicValue::Text(text.into()));
         self.store(
             descriptor,

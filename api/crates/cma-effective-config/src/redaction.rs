@@ -150,6 +150,5 @@ pub(crate) fn origin(text: &str) -> Option<PublicValue> {
 
 // formal: core — Enforce the list bound before reading elements and keep the ordered originals only if every origin is accepted. | projection_rules::project_origin_list
 pub(crate) fn origins(values: &[impl AsRef<str>]) -> Option<PublicValue> {
-    project_origin_list(values.len(), |index| checked_origin(values[index].as_ref()))
-        .map(PublicValue::List)
+    project_origin_list(values, |value| checked_origin(value.as_ref())).map(PublicValue::List)
 }

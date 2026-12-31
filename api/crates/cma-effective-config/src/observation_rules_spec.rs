@@ -5,7 +5,8 @@ pub mod checked_observation {
     pub use crate::observation_rules::{
         bundle_value, descriptor_protected, entry_refusal, folded_contains, folded_match_at, folded_suffix,
         hash_complete, in_effective_hash, mark_allowed, missing_public_projection, origin_fields,
-        plan_observation_update, project_if_public, protect_descriptor, publish_value,
+        descriptor_bundle_value, plan_observation_update, plan_public_observation,
+        project_if_public, protect_descriptor, publish_value,
         registry_visibility, reject_conflict, row_redacted, scope_applies, select_row,
         state_fields, unresolved_public, ObservationUpdate, OriginFields, PublishedValue,
         accepts_descriptor_mark, contains_descriptor, descriptor_entry_refusal,
@@ -199,6 +200,42 @@ pub mod checked_observation {
         } else {
             projector.ensures((), result)
         }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn public_observation_available<'a,
+        P: FnOnce() -> Option<PublicValue>, R: FnOnce(&'a Descriptor) -> bool,
+    >(descriptor: &'a Descriptor, projector: P, registered: R) -> bool {
+        let protected = crate::descriptor::descriptor_protection(descriptor, true);
+        &&& protected || projector.requires(())
+        &&& !protected && projector.ensures((), None) ==> registered.requires((descriptor,))
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn public_observation_rule<'a,
+        P: FnOnce() -> Option<PublicValue>, R: FnOnce(&'a Descriptor) -> bool,
+    >(descriptor: &'a Descriptor, origin: Origin, projector: P, registered: R,
+        plan: &(Observed, Option<Code>),
+    ) -> bool {
+        let protected = crate::descriptor::descriptor_protection(descriptor, true);
+        &&& plan.0.state == State::Effective
+        &&& plan.0.origin == Some(origin)
+        &&& if protected { plan.0.value is None } else { projector.ensures((), plan.0.value) }
+        &&& if protected || plan.0.value is Some {
+            plan.1 is None
+        } else {
+            (plan.1 is None || plan.1 == Some(Code::ProjectionRefused))
+                && registered.ensures((descriptor,), plan.1 is Some)
+        }
+    }
+
+    pub open spec fn descriptor_bundle_rule(descriptor: &Descriptor, value: Option<&str>) -> bool {
+        let expected = if crate::descriptor::descriptor_protection(descriptor, true) {
+            None
+        } else {
+            Some("[EXPANDED]")
+        };
+        optional_text(value, expected)
     }
 
     pub open spec fn optional_text(actual: Option<&str>, expected: Option<&str>) -> bool {

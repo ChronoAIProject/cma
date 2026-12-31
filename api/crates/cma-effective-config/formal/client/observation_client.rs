@@ -386,6 +386,17 @@ pub fn check_registered_identity_reaches_last_entry() {
     let compare = |pair: (&u64, &u64)| -> (same: bool)
         ensures same == (*pair.0 == *pair.1)
     { *pair.0 == *pair.1 };
+    proof {
+        assert(registry@ =~= seq![&first, &last]);
+        assert(compare.ensures(((&last, &last),), true));
+        assert(exists |i: int| 0 <= i < registry@.len()
+            && #[trigger] compare.ensures(((registry@[i], &last),), true));
+        assert forall |i: int| 0 <= i < registry@.len() implies
+            !#[trigger] compare.ensures(((registry@[i], &absent),), true) by {
+            assert(i == 0 || i == 1);
+            assert(*registry@[i] == 3u64 || *registry@[i] == 17u64);
+        }
+    }
     let reached = observation::contains_descriptor(registry, &last, compare);
     let missing = observation::contains_descriptor(registry, &absent, compare);
     assert(reached && !missing); // checks registered_identity as descriptor_identity_witness with check_registered_identity_reaches_last_entry in observation::ownership_reaches_the_last_handle_and_refuses_an_identical_impostor
@@ -428,6 +439,37 @@ pub fn check_observation_plan_keeps_payload_and_refusal() {
     let second = observation::plan_published_observation(Scope::Serve, Mode::Execution, Some((true, None)), Some(Reason::RequestRead));
     let outside = observation::plan_published_observation(Scope::Build, Mode::Execution, Some((true, None)), None);
     assert(first.0.value == Some(PublicValue::Boolean(true)) && first.0.origin == Some(Origin::Env) && first.1.is_none() && second.0.state == State::Deferred(Reason::MissingObservation) && second.1 == Some(Code::UnresolvedRead) && outside.0.state == State::NotApplicable(Reason::OutsideScope) && outside.1.is_none()); // checks published_observation_rule as observation_publication_plan with check_observation_plan_keeps_payload_and_refusal in observation::row_selection_prioritizes_scope_then_pending_then_saved_then_deferred
+}
+
+
+pub fn check_public_observation_routes_an_exact_refusal(
+    secret: &cma_effective_config::Descriptor,
+    public: &cma_effective_config::Descriptor,
+)
+    requires
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(secret, true),
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(public, false),
+{
+    use cma_effective_config::{Origin, State};
+    use observation::{Observed, PublicValue};
+    let uncallable = || -> Option<PublicValue> requires false { None };
+    let projection = || -> (value: Option<PublicValue>) ensures value is None { None };
+    let registered = |_input: &cma_effective_config::Descriptor| -> (found: bool) ensures found { true };
+    let absent = |_input: &cma_effective_config::Descriptor| -> (found: bool) ensures !found { false };
+    let secret_plan = observation::plan_public_observation(secret, Origin::SecretFile, uncallable, registered);
+    let public_plan = observation::plan_public_observation(public, Origin::Env, projection, registered);
+    let unregistered = observation::plan_public_observation(public, Origin::Default, projection, absent);
+    assert(secret_plan.0 == (Observed { state: State::Effective, origin: Some(Origin::SecretFile), value: None }) && secret_plan.1.is_none() && public_plan.1 == Some(Code::ProjectionRefused) && unregistered.1.is_none()); // checks public_observation_rule as public-observation with check_public_observation_routes_an_exact_refusal in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
+pub fn check_bundle_marker_uses_its_descriptor(secret: &cma_effective_config::Descriptor, public: &cma_effective_config::Descriptor)
+    requires
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(secret, true),
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(public, false),
+{
+    let secret_marker = observation::descriptor_bundle_value(secret);
+    let public_marker = observation::descriptor_bundle_value(public);
+    assert(secret_marker.is_none() && (public_marker matches Some(marker) && marker@ == "[EXPANDED]"@)); // checks descriptor_bundle_rule as descriptor-bundle with check_bundle_marker_uses_its_descriptor in observation::projection_refusals_distinguish_missing_value_and_protected_input
 }
 
 }
