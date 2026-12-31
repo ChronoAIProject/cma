@@ -676,6 +676,46 @@ items = [
     "connection_scope::connection_matches_scope",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define retained Agent operation delivery, custody transitions and skill installation status."
+items = [
+    "agent_operation_delivery",
+    "agent_operation_delivery::AgentOperationDelivery",
+    "agent_operation_delivery::AgentOperationDelivery::DispatchFenced",
+    "agent_operation_delivery::AgentOperationDelivery::ExecutionObserved",
+    "agent_operation_delivery::AgentOperationDelivery::PreWriteFailed",
+    "agent_operation_delivery::AgentOperationDelivery::RecoveryRequired",
+    "agent_operation_delivery::AgentOperationDelivery::RuntimeLost",
+    "agent_operation_delivery::AgentOperationDelivery::WriteConfirmed",
+    "agent_skill_status",
+    "agent_skill_status::AgentSkillInstallStatus",
+    "agent_skill_status::AgentSkillInstallStatus::Failed",
+    "agent_skill_status::AgentSkillInstallStatus::Installed",
+    "agent_skill_status::AgentSkillInstallStatus::Pending",
+    "agent_operation_delivery::permits_operation_delivery",
+    "agent_operation_delivery::valid_operation_delivery",
+    "agent_operation_delivery::valid_retired_prompt_recovery",
+    "agent_operation_delivery::OperationDeliveryAction",
+    "agent_operation_delivery::OperationDeliveryAction::ConfirmWrite",
+    "agent_operation_delivery::OperationDeliveryAction::ObserveExecution",
+    "agent_operation_delivery::OperationDeliveryAction::FailOrRequireRecovery",
+    "agent_operation_delivery::OperationDeliveryAction::HoldDispatch",
+    "agent_operation_delivery::OperationDeliveryEvidence",
+    "agent_operation_delivery::OperationDeliveryEvidence::write",
+    "agent_operation_delivery::OperationDeliveryEvidence::execution",
+    "agent_operation_delivery::OperationDeliveryEvidence::failed_at",
+    "agent_operation_delivery::OperationDeliveryEvidence::failure",
+    "agent_operation_delivery::RetiredPromptEvidence",
+    "agent_operation_delivery::RetiredPromptEvidence::state",
+    "agent_operation_delivery::RetiredPromptEvidence::is_send_message",
+    "agent_operation_delivery::RetiredPromptEvidence::write_confirmed",
+    "agent_operation_delivery::RetiredPromptEvidence::execution_observed",
+    "agent_operation_delivery::RetiredPromptEvidence::failure",
+    "agent_operation_delivery::RetiredPromptEvidence::recovered_at",
+    "agent_operation_delivery::RetiredPromptEvidence::failed_at",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

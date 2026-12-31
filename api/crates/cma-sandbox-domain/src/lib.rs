@@ -6,6 +6,8 @@ pub mod access_audit;
 pub mod account_deletion;
 pub mod admission;
 pub mod agent_access;
+pub mod agent_operation_delivery;
+pub mod agent_skill_status;
 pub mod backup_retention;
 pub mod capacity_recovery;
 pub mod command_ledger;
