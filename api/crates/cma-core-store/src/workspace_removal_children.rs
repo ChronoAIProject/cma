@@ -1,38 +1,40 @@
 //! Read, qualify, and fence the exact Workspace removal victims.
 
-use cma_core_store::workspace_removal_child_finality::qualified_child_delete;
+use std::collections::BTreeMap;
 
-use super::{signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
 use cma_operation_runner::removal::{
     removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
 };
 use futures_util::TryStreamExt as _;
-use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
+use layer2_core::sandbox::{
+    store::SandboxStoreError, Agent, AgentStatus, Workspace, Worktree, WorktreeStatus,
+};
 use mongodb::{
     bson::{doc, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
-use std::collections::BTreeMap;
 
-pub(in crate::store) struct RemovalChildren {
+use crate::{
+    sandbox_storage::signed, workspace_admission_retry::ApplyError,
+    workspace_removal_child_finality::qualified_child_delete,
+    workspace_worker_store::scoped_evidence::read_admitted_victims, worktrees::read_worktree,
+};
+
+pub struct RemovalChildren {
     pub agents: Vec<Agent>,
     pub worktrees: BTreeMap<layer2_core::WorktreeId, Worktree>,
 }
 
 impl RemovalChildren {
     // formal: blocked — BSON construction preserves both exact sorted arrays. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
-    pub(in crate::store) fn identities(&self) -> Document {
+    pub fn identities(&self) -> Document {
         let (agents, worktrees) = self.victim_ids();
         doc! {"agents": agents, "worktrees": worktrees}
     }
 
     // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | scoped_evidence::read_admitted_victims, removal_victims_match
-    pub(in crate::store) fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
-        let Some((agents, worktrees)) =
-            cma_core_store::workspace_worker_store::scoped_evidence::read_admitted_victims(
-                admitted,
-            )
-        else {
+    pub fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
+        let Some((agents, worktrees)) = read_admitted_victims(admitted) else {
             return false;
         };
         let (observed_agents, observed_worktrees) = self.victim_ids();
@@ -49,7 +51,7 @@ impl RemovalChildren {
     }
 
     // formal: blocked — The legacy Agent vector and Worktree map supply ordered ID projections. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
-    pub(in crate::store) fn matches_children(&self, admitted: &Self) -> bool {
+    pub fn matches_children(&self, admitted: &Self) -> bool {
         let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
         let (observed_agents, observed_worktrees) = self.victim_ids();
         removal_victims_match(
@@ -76,7 +78,7 @@ impl RemovalChildren {
         (agents, worktrees)
     }
 
-    pub(in crate::store) fn is_terminal(&self) -> bool {
+    pub fn is_terminal(&self) -> bool {
         self.agents
             .iter()
             .all(|agent| agent.status == AgentStatus::Deleted)
@@ -86,7 +88,7 @@ impl RemovalChildren {
                 .all(|worktree| worktree.status == WorktreeStatus::Removed)
     }
 
-    pub(in crate::store) fn can_settle_offline(&self) -> bool {
+    pub fn can_settle_offline(&self) -> bool {
         self.worktrees.values().all(|worktree| {
             worktree.status == WorktreeStatus::Removed
                 || self.agents.iter().any(|agent| {
@@ -97,15 +99,16 @@ impl RemovalChildren {
         })
     }
 
-    pub(in crate::store) async fn lock(
+    pub async fn lock(
         &self,
-        store: &MongoSandboxStore,
+        agent_rows: &Collection<Document>,
+        worktree_rows: &Collection<Document>,
         workspace: &Workspace,
         session: &mut ClientSession,
     ) -> Result<(), ApplyError> {
         let agents = self.agents.iter().map(|agent| {
             (
-                &store.agents,
+                agent_rows,
                 agent.id.as_str(),
                 agent.revision,
                 agent.status.name(),
@@ -113,7 +116,7 @@ impl RemovalChildren {
         });
         let worktrees = self.worktrees.values().map(|tree| {
             (
-                &store.worktrees,
+                worktree_rows,
                 tree.id.as_str(),
                 tree.revision,
                 tree.status.name(),
@@ -142,14 +145,16 @@ impl RemovalChildren {
     }
 }
 
-pub(in crate::store) async fn read_removal_children(
-    store: &MongoSandboxStore,
+pub async fn read_removal_children(
+    worktree_rows: &Collection<Document>,
+    agent_rows: &Collection<Document>,
     workspace: &Workspace,
     tx: &mut ClientSession,
+    read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    has_settled_agent_delete: fn(&Document, &Agent) -> bool,
 ) -> Result<RemovalChildren, ApplyError> {
     let filter = doc! {"workspace_id": workspace.id.as_str()};
-    let mut tree_cursor = store
-        .worktrees
+    let mut tree_cursor = worktree_rows
         .find(filter.clone())
         .session(&mut *tx)
         .await
@@ -159,8 +164,7 @@ pub(in crate::store) async fn read_removal_children(
         .try_collect()
         .await
         .map_err(ApplyError::Driver)?;
-    let mut agent_cursor = store
-        .agents
+    let mut agent_cursor = agent_rows
         .find(filter)
         .session(&mut *tx)
         .await
@@ -170,13 +174,21 @@ pub(in crate::store) async fn read_removal_children(
         .try_collect()
         .await
         .map_err(ApplyError::Driver)?;
-    parse_removal_children(workspace, trees, agents)
+    parse_removal_children(
+        workspace,
+        trees,
+        agents,
+        read_agent,
+        has_settled_agent_delete,
+    )
 }
 
-pub(in crate::store) fn parse_removal_children(
+pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
     agents: Vec<Document>,
+    read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    has_settled_agent_delete: fn(&Document, &Agent) -> bool,
 ) -> Result<RemovalChildren, ApplyError> {
     let workspace_scope = RemovalChildScope {
         workspace_id: workspace.id.as_str(),
@@ -188,7 +200,7 @@ pub(in crate::store) fn parse_removal_children(
         agents: Vec::with_capacity(agents.len()),
     };
     for row in trees {
-        let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
+        let child = read_worktree(&row).map_err(ApplyError::Domain)?;
         let child_scope = RemovalChildScope {
             workspace_id: child.workspace_id.as_str(),
             sandbox_id: child.sandbox_id.as_str(),
@@ -202,7 +214,7 @@ pub(in crate::store) fn parse_removal_children(
         children.worktrees.insert(child.id.clone(), child);
     }
     for row in agents {
-        let child = crate::store::agents::read_agent(&row).map_err(ApplyError::Domain)?;
+        let child = read_agent(&row).map_err(ApplyError::Domain)?;
         let linked = children
             .worktrees
             .get(&child.worktree_id)
@@ -224,7 +236,7 @@ pub(in crate::store) fn parse_removal_children(
                 &row,
                 &child,
                 children.worktrees.get(&child.worktree_id),
-                crate::store::agent_control_lineage::has_settled_agent_delete,
+                has_settled_agent_delete,
             )
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));

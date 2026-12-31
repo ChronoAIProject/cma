@@ -301,7 +301,9 @@ async fn lock_offline_removal_records(
         );
     }
     lock_removal_record(&store.sandboxes, parent_filter, session).await?;
-    children.lock(store, workspace, session).await
+    children
+        .lock(&store.agents, &store.worktrees, workspace, session)
+        .await
 }
 
 async fn lock_removal_record(

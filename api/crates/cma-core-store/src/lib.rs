@@ -91,6 +91,7 @@ pub mod workspace_orphan_deferral;
 pub mod workspace_publication_save;
 pub mod workspace_removal_admission;
 pub mod workspace_removal_child_finality;
+pub mod workspace_removal_children;
 pub mod workspace_worker_store;
 pub mod worktrees;
 

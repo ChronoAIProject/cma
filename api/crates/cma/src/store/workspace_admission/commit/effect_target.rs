@@ -90,7 +90,7 @@ pub(in crate::store) async fn pin_effect_target_outcome(
             return Err(SandboxStoreError::Conflict);
         }
         children
-            .lock(store, claimed, &mut tx)
+            .lock(&store.agents, &store.worktrees, claimed, &mut tx)
             .await
             .map_err(|error| match error {
                 ApplyError::Domain(error) => error,
