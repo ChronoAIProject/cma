@@ -84,6 +84,17 @@ pub(in crate::sandbox::store::memory) fn record_admission(
     Ok(())
 }
 
+/// Borrow only the original owner-command cancellation event.
+// formal: blocked — Preserve the original SandboxEventKind discriminant and borrow its exact operation and fence. | SandboxEventKind Serde event variants carry opaque application payloads | Only PauseCancellationRequested projects a pair. RecoveryPauseCancelled and every other event are absent. | sandbox::store::memory::lifecycle_command_tests::owner_cancellation_records_the_same_cause_for_the_numbered_pause_reader
+fn pause_requested_cancellation_event(event: &SandboxEventKind) -> Option<(&str, u64)> {
+    match event {
+        SandboxEventKind::PauseCancellationRequested { op_id, op_fence } => {
+            Some((op_id.as_str(), *op_fence))
+        }
+        _ => None,
+    }
+}
+
 /// Preserve the existing cancellation cause when an owner command marks rollback.
 // formal: core — Apply the checked cancellation only to the actual pre-write and staged leases named by the event, keeping the stored cause on refusal. | sandbox::store::pause_marker::pause_cancellation_for_leases
 pub(in crate::sandbox::store::memory) fn record_cancellation(
@@ -91,7 +102,7 @@ pub(in crate::sandbox::store::memory) fn record_cancellation(
     previous: &Sandbox,
     event: &SandboxEventKind,
 ) -> Result<(), SandboxStoreError> {
-    let SandboxEventKind::PauseCancellationRequested { op_id, op_fence } = event else {
+    let Some(event) = pause_requested_cancellation_event(event) else {
         return Ok(());
     };
     let Some(authority) = candidate.pause_authority.get_mut(&previous.id) else {
@@ -106,7 +117,7 @@ pub(in crate::sandbox::store::memory) fn record_cancellation(
         .and_then(|next| authority.observed_lease(next))
         .ok_or(SandboxStoreError::Conflict)?;
     authority.cause = Some(
-        pause_cancellation_for_leases(before, after, (op_id.as_str(), *op_fence), authority.cause)
+        pause_cancellation_for_leases(before, after, event, authority.cause)
             .ok_or(SandboxStoreError::Conflict)?,
     );
     Ok(())

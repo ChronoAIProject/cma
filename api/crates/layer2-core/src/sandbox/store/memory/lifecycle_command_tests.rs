@@ -1090,6 +1090,37 @@ async fn owner_cancellation_records_the_same_cause_for_the_numbered_pause_reader
         Confirmed::Replayed(RollbackCause::EffectRefused),
     );
     let mut staged = store.lock().clone();
+    staged.pause_authority.get_mut(&parent.id).unwrap().cause = None;
+    let recovery_cancel = SandboxEventKind::RecoveryPauseCancelled {
+        op_id: marked.lease.op_id.clone(),
+        op_fence: marked.lease.op_fence,
+    };
+    assert_eq!(
+        super::transactions::pause_parking::record_cancellation(
+            &mut staged,
+            &previous,
+            &recovery_cancel
+        ),
+        Ok(())
+    );
+    assert_eq!(staged.pause_authority[&parent.id].cause, None);
+    let owner_cancel = SandboxEventKind::PauseCancellationRequested {
+        op_id: marked.lease.op_id.clone(),
+        op_fence: marked.lease.op_fence,
+    };
+    assert_eq!(
+        super::transactions::pause_parking::record_cancellation(
+            &mut staged,
+            &previous,
+            &owner_cancel
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        staged.pause_authority[&parent.id].cause,
+        Some(RollbackCause::EffectRefused)
+    );
+
     let wrong_event = SandboxEventKind::PauseCancellationRequested {
         op_id: marked.lease.op_id.clone(),
         op_fence: marked.lease.op_fence + 1,
