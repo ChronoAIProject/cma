@@ -795,6 +795,7 @@ items = [
     "receiver::targets::ReceiverTarget::image_update_original",
     "receiver::targets::ReceiverTarget::image_update_replacement",
     "receiver::targets::ReceiverTarget::owner",
+    "receiver::targets::ReceiverTarget::borrowed_owner",
     "receiver::targets::ReceiverTarget::retained_operation",
     "receiver::confirmation",
     "receiver::confirmation::ReceiverGrant",

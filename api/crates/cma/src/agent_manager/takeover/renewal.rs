@@ -248,9 +248,8 @@ impl DurableSandboxReceiverCustody {
         previous: Instant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         let pin = &renewable.pin;
-        let owner = pin.target.owner();
         if !receiver_owner_echo_matches(
-            owner_token(&owner),
+            pin.target.borrowed_owner(),
             owner_token(&renewable.receiver.acknowledgement.owner),
         ) || receiver_send_action(ReceiverSendObservation::Handle {
             pinned: pin.target.handle.as_str(),
@@ -281,7 +280,7 @@ impl DurableSandboxReceiverCustody {
                 // only an extension of this exact lease.
                 PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
             };
-            refresh_receiver(self, scope, request, &grant, owner, previous).await
+            refresh_receiver(self, scope, request, &grant).await
         })
         .await
         .map_err(|_| custody_timeout())?

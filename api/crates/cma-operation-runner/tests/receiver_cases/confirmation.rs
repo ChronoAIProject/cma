@@ -85,6 +85,9 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
     ) -> Result<Option<Instant>, Self::Error> {
         self.calls.lock().unwrap().push("readback");
         assert_eq!(grant.target.owner(), self.grant.target.owner());
+        assert_eq!(grant.target.handle, self.grant.target.handle);
+        assert_eq!(grant.until, self.grant.until);
+        assert_eq!(grant.write_fence, self.grant.write_fence);
         if !self.readback_delay.is_zero() {
             tokio::time::sleep(self.readback_delay).await;
         }
@@ -159,6 +162,14 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
     assert_eq!((token.member, token.epoch), ("manager", 7));
     assert_eq!((token.sandbox, token.generation), ("sandbox", 9));
     assert_eq!((token.boot, token.home), ("boot", "home"));
+    let pinned = grant.target.borrowed_owner();
+    assert_eq!(pinned.protocol, token.protocol);
+    assert_eq!((pinned.member, pinned.epoch), (token.member, token.epoch));
+    assert_eq!(
+        (pinned.sandbox, pinned.generation),
+        (token.sandbox, token.generation)
+    );
+    assert_eq!((pinned.boot, pinned.home), (token.boot, token.home));
     let qualified = ["reserve", "qualify"];
     let challenged = ["reserve", "qualify", "challenge"];
     let preproof = ["reserve", "qualify", "challenge", "readback"];
@@ -576,14 +587,7 @@ async fn takeover_refresh_extends_before_challenge_and_rechecks_the_previous_dea
             }),
             calls: Mutex::new(Vec::new()),
         };
-        let refresh = refresh_receiver(
-            &port,
-            &scope,
-            &sandbox,
-            &port.grant,
-            owner.clone(),
-            previous,
-        );
+        let refresh = refresh_receiver(&port, &scope, &sandbox, &port.grant);
         assert_eq!(
             require_send(refresh).await.unwrap(),
             renewed.then_some(started + Duration::from_millis(1_000))

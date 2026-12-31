@@ -229,19 +229,21 @@ where
 }
 
 /// Refresh an exact grant under the caller's existing acknowledgement deadline.
+/// The pinned `grant.until` is that previous deadline. The Store supplies a
+/// fresh grant deadline for both the extension and the final readback.
 // formal: core — Apply challenge admission after the grant extension, then check the exact acknowledgement before reading the grant again. | receiver::receiver_challenge_admission
 pub async fn refresh_receiver<P, R>(
     port: &P,
     scope: &WorkScope<'_>,
     request: R,
     grant: &ReceiverGrant,
-    owner: SandboxTransportOwner,
-    previous: Instant,
 ) -> Result<Option<Instant>, P::Error>
 where
     P: ReceiverConfirmationPort<R>,
     R: Copy + Send + Sync,
 {
+    let target = &grant.target;
+    let owner = target.owner();
     if !port.grant_matches(scope, request, grant) {
         return Ok(None);
     }
@@ -249,7 +251,6 @@ where
     let Some(granted_until) = port.extend_grant(scope, request, grant).await? else {
         return Ok(None);
     };
-    let target = &grant.target;
     let started = Instant::now();
     let challenge = port.challenge(&target.handle, &owner).await?;
     let received = Instant::now();
@@ -286,7 +287,8 @@ where
     let readback = port.readback_grant(scope, request, grant).await?;
     let plan = readback_plan(readback, expires_by, || {
         Some(
-            previous
+            grant
+                .until
                 .saturating_duration_since(Instant::now())
                 .as_nanos(),
         )

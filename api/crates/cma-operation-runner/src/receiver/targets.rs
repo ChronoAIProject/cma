@@ -11,7 +11,7 @@ use super::{
 };
 use crate::fenced_timeout::{OperationContext, QuiescenceTarget};
 use cma_runtime_wire::{
-    owner_protocol::{SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
+    owner_protocol::{SandboxOwnerToken, SandboxTransportOwner, OWNER_PROTOCOL_VERSION},
     runtime::RuntimeHandle,
     wire::v4::RuntimeIdentity,
 };
@@ -543,6 +543,19 @@ impl ReceiverTarget {
             runtime: self.runtime.clone(),
             instance_id: self.member.clone(),
             epoch: self.epoch,
+        }
+    }
+
+    // formal: no decision — Borrow the exact admitted wire-owner coordinates.
+    pub fn borrowed_owner(&self) -> SandboxOwnerToken<'_> {
+        SandboxOwnerToken {
+            protocol: OWNER_PROTOCOL_VERSION,
+            member: &self.member,
+            epoch: self.epoch,
+            sandbox: &self.runtime.sandbox_id,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+            home: &self.runtime.home_identity,
         }
     }
 
