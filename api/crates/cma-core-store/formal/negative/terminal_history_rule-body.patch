@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_terminal_log/rules.rs
++++ b/src/sandbox_storage/retirement_terminal_log/rules.rs
+@@ -25,3 +25,3 @@
+         Some((summary, Some(checkpoint))) => TerminalHistory::Trusted(summary, checkpoint),
+-        Some((_, None)) => TerminalHistory::WithoutCheckpoint,
++        Some((_, None)) => TerminalHistory::Unproved,
+         None => TerminalHistory::Unproved,

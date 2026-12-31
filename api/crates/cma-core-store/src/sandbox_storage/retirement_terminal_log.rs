@@ -33,6 +33,7 @@ pub struct LegacyAgentEnd<'a> {
 }
 
 /// Close one Agent and append its last rows. Returns the new fence and the last position.
+// formal: blocked — Prepare the whole append, then fence and close the Agent row, then store the rows. | MongoDB driver and BSON | The caller's transaction owns every write. The history, the fence and the append are decided by the called rules. | retirement_terminal_log::a_trusted_log_closes_its_agent_and_appends_its_last_rows
 pub async fn publish_legacy_agent_retirement<P: ReadPort>(
     port: &impl CompleteLogAudit,
     session: &mut ClientSession,
@@ -55,6 +56,7 @@ pub async fn publish_legacy_agent_retirement<P: ReadPort>(
 }
 
 /// Encode the last rows of a legacy Agent and the proof that follows them. Writes nothing to the retirement.
+// formal: core — Refuse a segmented row before any read, and append only after the whole history is known. | BSON, MongoDB driver and Layer 2 checkpoints | The append has the room that is kept for a deletion. | agent_log_storage::legacy_proof::rules::reads_legacy
 pub async fn prepare_legacy_terminal_log<P: ReadPort>(
     port: &impl CompleteLogAudit,
     session: &mut ClientSession,
@@ -86,6 +88,7 @@ pub async fn prepare_legacy_terminal_log<P: ReadPort>(
     .map_err(ApplyError::Domain)
 }
 
+// formal: core — Start from the trusted checkpoint, or read and audit the whole log. | MongoDB driver and Layer 2 checkpoints | A damaged log ends the transaction and is quarantined by the scan. The audit gets every row of the scan. | sandbox_storage::retirement_terminal_log::rules::terminal_history
 async fn closing_history<P: ReadPort>(
     port: &impl CompleteLogAudit,
     session: &mut ClientSession,
@@ -124,6 +127,7 @@ async fn closing_history<P: ReadPort>(
 }
 
 /// The fields of an Agent that its retirement closes.
+// formal: blocked — Encode the closed Agent with its last position and the proof of its log. | BSON | A position above the BSON integer range is refused. | retirement_terminal_log::a_position_beyond_bson_is_corrupt
 pub fn terminal_agent_fields(next: &Agent, proof: Document) -> Result<Document, ApplyError> {
     let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
     let last = i64::try_from(next.conversation.last_seq);
@@ -136,6 +140,7 @@ pub fn terminal_agent_fields(next: &Agent, proof: Document) -> Result<Document, 
 }
 
 /// Take the next fence of a row that is not final, together with the change of the retirement.
+// formal: core — Return the fence that this write took. | MongoDB driver and cma-kit-mongo | The write reads the row, advances its fence and compares it in one update. A failed write keeps its driver error. | sandbox_storage::retirement_terminal_log::rules::retired_row_fence
 pub async fn preempt_retired_row(
     collection: &Collection<Document>,
     session: &mut ClientSession,
@@ -152,6 +157,7 @@ pub async fn preempt_retired_row(
     retired_row_fence(outcome, ApplyError::Domain(SandboxStoreError::Conflict))
 }
 
+// formal: blocked — Keep the driver error or the refusal of the log as it is. | MongoDB driver error and Layer 2 store error | Names the same two ends for the retirement. | retirement_terminal_log::a_failed_log_read_keeps_its_own_error
 fn log_error(error: TransactionLogError) -> ApplyError {
     match error {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
@@ -159,6 +165,7 @@ fn log_error(error: TransactionLogError) -> ApplyError {
     }
 }
 
+// formal: no decision — Report stored data that cannot be used.
 fn corrupt(detail: String) -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Corrupt(detail))
 }

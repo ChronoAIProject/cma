@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_terminal_log/rules_spec.rs
++++ b/src/sandbox_storage/retirement_terminal_log/rules_spec.rs
+@@ -12,3 +12,3 @@
+         PreemptionOutcome::Applied { fence: taken } => fence == Ok::<u64, R>(taken),
+-        _ => fence == Err::<u64, R>(conflict),
++        _ => true,
+     }

@@ -5464,3 +5464,25 @@ items = [
     "CoreStore::replace_lost_runtime",
     "CoreStore::guarded_recovery_replacement",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Append the last rows of a legacy Agent log and close its Agent in the retirement of the Sandbox."
+items = [
+    "sandbox_storage::retirement_terminal_log",
+    "sandbox_storage::retirement_terminal_log::LegacyAgentEnd",
+    "sandbox_storage::retirement_terminal_log::LegacyAgentEnd::current",
+    "sandbox_storage::retirement_terminal_log::LegacyAgentEnd::next",
+    "sandbox_storage::retirement_terminal_log::LegacyAgentEnd::logs",
+    "sandbox_storage::retirement_terminal_log::publish_legacy_agent_retirement",
+    "sandbox_storage::retirement_terminal_log::prepare_legacy_terminal_log",
+    "sandbox_storage::retirement_terminal_log::terminal_agent_fields",
+    "sandbox_storage::retirement_terminal_log::preempt_retired_row",
+    "sandbox_storage::retirement_terminal_log::rules",
+    "sandbox_storage::retirement_terminal_log::rules::TerminalHistory",
+    "sandbox_storage::retirement_terminal_log::rules::TerminalHistory::Trusted",
+    "sandbox_storage::retirement_terminal_log::rules::TerminalHistory::WithoutCheckpoint",
+    "sandbox_storage::retirement_terminal_log::rules::TerminalHistory::Unproved",
+    "sandbox_storage::retirement_terminal_log::rules::terminal_history",
+    "sandbox_storage::retirement_terminal_log::rules::retired_row_fence",
+]
