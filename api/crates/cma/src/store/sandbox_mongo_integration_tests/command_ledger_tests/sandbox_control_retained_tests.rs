@@ -442,11 +442,12 @@ async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
     use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
     use cma_core_store::credit_standing::CreditAdmission;
     use layer2_core::sandbox::{
+        SandboxReviveCause,
         store::{
             SandboxLifecycleCommand, SandboxLifecycleCommandDisposition,
             SandboxLifecycleCommandResult, SandboxLifecycleCommandStore,
+            SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
         },
-        SandboxReviveCause,
     };
 
     let (client, name) = database("recovery_pause_credit").await;
@@ -471,6 +472,44 @@ async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
         scheduled.disposition,
         SandboxLifecycleCommandDisposition::Scheduled
     );
+    let (active, _) = active_pause_fixture(&store, "recovery-credit").await;
+    let at = layer2_core::now_rfc3339();
+    let mut tx = client.start_session().await.unwrap();
+    let (tx, pausing, pause) = stage_pause(&store, &mut tx, &active, "recovery-credit-pause", &at)
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(tx).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(
+        store
+            .recover_runtime_loss(SandboxRuntimeLossRequest {
+                sandbox_id: pausing.id.clone(),
+                expected_revision: pausing.revision,
+                expected_runtime: pausing.runtime.clone(),
+                expected_lease: Some(pause),
+                retain_runtime: true,
+                native_retirement_finality: false,
+                interruption_cause: Default::default(),
+                observed_at: layer2_core::now_rfc3339(),
+            })
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    let before = store.get_sandbox(&pausing.id).await.unwrap().unwrap();
+    assert_eq!(before.status, SandboxStatus::Reviving);
+    assert!(before.runtime.is_none());
+    assert!(before.lifecycle.interruption.is_some());
+    assert!(
+        before
+            .retained_home_recovery()
+            .unwrap()
+            .resume_pause
+            .is_some()
+    );
+
     let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
     store.install_credit_standing(standing.clone()).unwrap();
     let SandboxLifecycleCommandResult::Accepted(replayed) =
@@ -485,36 +524,31 @@ async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
     assert_eq!(replayed.sandbox, scheduled.sandbox);
     assert!(standing.calls().is_empty());
 
+    let before_events = store.sandbox_events(&before.id, 0, 10).await.unwrap();
+    let clear_pending_pause = SandboxLifecycleCommand::revive(
+        before.id.clone(),
+        before.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::ExplicitRequest,
+    )
+    .at_revision(before.revision);
     assert_eq!(
-        store.sandboxes.update_one(
-            doc! {"_id": paused.id.as_str()},
-            doc! {"$set": {"record.lifecycle.home_recovery.resume_pause": {"notice": "Pause after recovery"}}},
-        ).await.unwrap().matched_count,
-        1
-    );
-    let before = store.get_sandbox(&paused.id).await.unwrap().unwrap();
-    assert!(before
-        .retained_home_recovery()
-        .unwrap()
-        .resume_pause
-        .is_some());
-    let before_events = store.sandbox_events(&paused.id, 0, 10).await.unwrap();
-    assert_eq!(
-        store
-            .schedule_sandbox_lifecycle(request().at_revision(before.revision))
-            .await,
+        store.schedule_sandbox_lifecycle(clear_pending_pause).await,
         Err(SandboxStoreError::CreditRestricted)
     );
     assert_eq!(
         standing.calls(),
         vec![
-            ("preflight", paused.owner.clone()),
-            ("session", paused.owner.clone()),
+            ("preflight", before.owner.clone()),
+            ("session", before.owner.clone()),
         ]
     );
-    assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(before));
     assert_eq!(
-        store.sandbox_events(&paused.id, 0, 10).await.unwrap(),
+        store.get_sandbox(&before.id).await.unwrap(),
+        Some(before.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&before.id, 0, 10).await.unwrap(),
         before_events
     );
     client.database(&name).drop().await.unwrap();
