@@ -416,21 +416,28 @@ mod bounded_dispatch_tests;
 
 #[tokio::test]
 async fn captured_owner_notification_reaches_the_bridge() {
-    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+    use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};
 
     let authority = TestAuthority::new(7);
-    let (updates, _receiver) = tokio::sync::mpsc::channel(2);
-    let (opened, _server) = scope(authority.clone(), open_idle_fixture("agent-1", updates)).await;
-    assert_eq!(opened.bridge.check_owner().await, Ok(()));
+    let mut fixture = super::ingress::fixture::fixture();
+    fixture.bridge.authority = Some(authority.clone());
+    assert_eq!(fixture.bridge.check_owner().await, Ok(()));
     {
-        let mut revoked = std::pin::pin!(opened.bridge.owner_revoked());
+        let mut revoked = std::pin::pin!(fixture.bridge.owner_revoked());
         assert!(futures_util::poll!(&mut revoked).is_pending());
         authority.revoke();
-        revoked.await;
+        tokio::time::timeout(Duration::from_secs(2), revoked)
+            .await
+            .expect("the captured owner revocation reaches the bridge");
     }
+    let expired = AdapterError::Rejected("conversation owner expired".into());
+    assert_eq!(fixture.bridge.check_owner().await, Err(expired.clone()));
     assert_eq!(
-        opened.bridge.check_owner().await,
-        Err(crate::AdapterError::Rejected("conversation owner expired".into()))
+        fixture
+            .bridge
+            .write_owned(Message::Binary(vec![LANE_CONVERSATION]))
+            .await,
+        Err(expired)
     );
-    stop(opened).await;
+    assert!(fixture.writes.lock().unwrap().is_empty());
 }
