@@ -1,6 +1,6 @@
 //! Exercise the shipped Python relay with real pipes and TCP under backpressure.
 use super::*;
-use std::process::Stdio;
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::AsyncWriteExt,
     net::TcpStream,

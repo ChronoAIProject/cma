@@ -172,7 +172,7 @@ fn runtime_stream_upgrade_error_preserves_layer3_receipts() {
                 if text == "Kubernetes runtime stream upgrade failed")),
         }
     }
-    let other = kube::Error::Api(kube::core::ErrorResponse {
+    let other = kube::Error::Api(kube::core::Status {
         status: "Failure".into(),
         message: "fixture".into(),
         reason: "Forbidden".into(),
