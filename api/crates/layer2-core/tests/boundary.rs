@@ -194,3 +194,5 @@ mod command_funding;
 mod command_lease;
 #[path = "boundary/open_send.rs"]
 mod open_send;
+#[path = "boundary/prompt_start.rs"]
+mod prompt_start;

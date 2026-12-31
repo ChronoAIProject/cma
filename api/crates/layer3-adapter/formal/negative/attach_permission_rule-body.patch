@@ -1,0 +1,9 @@
+--- a/src/prompt_permission.rs
++++ b/src/prompt_permission.rs
+@@ -66,5 +66,5 @@
+     match (step, write) {
+         (PermissionStep::Settled, _) => AttachPermission::Settled,
+-        (PermissionStep::Confirm, PermissionWrite::Acknowledged) => AttachPermission::Confirmed,
++        (PermissionStep::Confirm, _) => AttachPermission::Confirmed,
+         _ => AttachPermission::Unconfirmed,
+     }

@@ -35,6 +35,7 @@ pub mod agent_output_index;
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
+pub mod prompt_start_rules;
 mod retained_operation_recovery;
 pub mod task_acceptance;
 #[cfg(test)]

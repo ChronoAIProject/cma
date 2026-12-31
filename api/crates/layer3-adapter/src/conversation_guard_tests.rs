@@ -263,3 +263,186 @@ async fn timeout_after_guard_and_handler_invocation_remains_ambiguous() {
     ));
     assert_eq!(writes.load(Ordering::Acquire), 1);
 }
+
+struct OpenPermission(AtomicBool);
+
+#[async_trait::async_trait]
+impl ConversationSettingsSupport for OpenPermission {
+    async fn attach_permission_open(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    async fn system_prompt_supported(&self) -> bool {
+        false
+    }
+}
+
+/// The runtime answers the permission after `reply_after`, or never.
+fn permission_sender(
+    reply_after: Option<Duration>,
+    inputs: &Arc<std::sync::Mutex<Vec<&'static str>>>,
+) -> ConversationInputSender {
+    let support = Arc::new(OpenPermission(AtomicBool::new(true)));
+    let inputs = inputs.clone();
+    ConversationInputSender::spawn(4, {
+        let support = support.clone();
+        move |input| {
+            let support = support.clone();
+            let permission = matches!(input, ConversationInput::ConfirmPermission);
+            inputs
+                .lock()
+                .unwrap()
+                .push(if permission { "permission" } else { "prompt" });
+            async move {
+                if permission {
+                    match reply_after {
+                        Some(time) => tokio::time::sleep(time).await,
+                        None => std::future::pending().await,
+                    }
+                    support.0.store(false, Ordering::Release);
+                }
+                Ok(())
+            }
+        }
+    })
+    .with_settings_support(support)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_permission_leaves_the_prompt_its_own_time() {
+    let inputs = Arc::default();
+    let sender = permission_sender(Some(Duration::from_secs(14)), &inputs);
+    for _ in 0..2 {
+        assert!(matches!(
+            sender
+                .send_classified(ConversationInput::Prompt(vec![]))
+                .await,
+            ConversationSendOutcome::WriteConfirmed
+        ));
+    }
+    // The attachment confirms once, and every prompt follows it in order.
+    assert_eq!(*inputs.lock().unwrap(), ["permission", "prompt", "prompt"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_permission_ends_as_not_written_and_retires_the_writer() {
+    let inputs = Arc::default();
+    let sender = permission_sender(None, &inputs);
+    let started = Instant::now();
+    assert!(matches!(
+        sender
+            .send_classified(ConversationInput::Prompt(vec![]))
+            .await,
+        ConversationSendOutcome::PreWriteFailure(AdapterError::PromptNotWritten(_))
+    ));
+    assert_eq!(started.elapsed(), Duration::from_secs(15));
+    assert_eq!(*inputs.lock().unwrap(), ["permission"]);
+    // The unanswered request belongs to this attachment, which must not go on.
+    assert_eq!(
+        sender.confirm_permission(Guard::new(true, 1)).await,
+        PromptAttempt::NotWritten
+    );
+    assert_eq!(*inputs.lock().unwrap(), ["permission"]);
+    assert!(sender.is_closed());
+}
+
+struct FormerWriter;
+
+#[async_trait::async_trait]
+impl ConversationInputGuard for FormerWriter {
+    async fn check(&self) -> crate::Result<()> {
+        Err(AdapterError::Rejected("another writer".into()))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_former_writer_confirms_no_permission_and_writes_no_prompt() {
+    let inputs = Arc::default();
+    let sender = permission_sender(Some(Duration::ZERO), &inputs);
+    assert!(matches!(
+        sender
+            .send_guarded(ConversationInput::Prompt(vec![]), Arc::new(FormerWriter))
+            .await,
+        ConversationSendOutcome::PreWriteFailure(AdapterError::Rejected(_))
+    ));
+    assert!(inputs.lock().unwrap().is_empty());
+    // Nothing was written, so the attachment itself stays usable.
+    assert_eq!(
+        sender.confirm_permission(Guard::new(true, 1)).await,
+        PromptAttempt::Begin
+    );
+    assert_eq!(*inputs.lock().unwrap(), ["permission"]);
+}
+
+struct LateReport(Duration);
+
+#[async_trait::async_trait]
+impl ConversationSettingsSupport for LateReport {
+    async fn attach_permission_open(&self) -> bool {
+        tokio::time::sleep(self.0).await;
+        true
+    }
+
+    async fn system_prompt_supported(&self) -> bool {
+        false
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_report_and_the_permission_share_one_time_limit() {
+    for report in [10, 20] {
+        let writes = Arc::new(AtomicUsize::new(0));
+        let written = writes.clone();
+        let sender = ConversationInputSender::spawn(4, move |_| {
+            written.fetch_add(1, Ordering::AcqRel);
+            std::future::pending()
+        })
+        .with_settings_support(Arc::new(LateReport(Duration::from_secs(report))));
+        let started = Instant::now();
+        assert_eq!(
+            sender.confirm_permission(Guard::new(true, 1)).await,
+            PromptAttempt::NotWritten
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
+        // Without a report in time nothing is written at all.
+        assert_eq!(writes.load(Ordering::Acquire), usize::from(report < 15));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_authority_that_ends_behind_earlier_input_writes_no_permission() {
+    let inputs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let sender = ConversationInputSender::spawn(4, {
+        let (inputs, held, release) = (inputs.clone(), held.clone(), release.clone());
+        move |input| {
+            let earlier = matches!(input, ConversationInput::Cancel);
+            inputs.lock().unwrap().push(earlier);
+            let (held, release) = (held.clone(), release.clone());
+            async move {
+                if earlier {
+                    held.notify_one();
+                    release.notified().await;
+                }
+                Ok(())
+            }
+        }
+    })
+    .with_settings_support(Arc::new(OpenPermission(AtomicBool::new(true))));
+    let earlier = tokio::spawn({
+        let sender = sender.clone();
+        async move { sender.send_classified(ConversationInput::Cancel).await }
+    });
+    held.notified().await;
+    let guard = Guard::new(true, 1);
+    let mut permission = Box::pin(sender.confirm_permission(guard.clone()));
+    assert!(poll!(&mut permission).is_pending());
+    guard.allowed.store(false, Ordering::Release);
+    release.notify_one();
+    assert_eq!(permission.await, PromptAttempt::NotWritten);
+    assert!(matches!(
+        earlier.await.unwrap(),
+        ConversationSendOutcome::WriteConfirmed
+    ));
+    assert_eq!(*inputs.lock().unwrap(), [true]);
+}

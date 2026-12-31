@@ -15041,7 +15041,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Select the safe command renewal deadline, end an open send only on the runtime's proof, and classify exact model funding checkpoints and settlement actions."
+text = "Select the safe command renewal deadline, end an open send only on the runtime's proof, keep a message queued whose prompt could not begin, and classify exact model funding checkpoints and settlement actions."
 items = [
     "sandbox::agent_io::worker_renew_plan",
     "sandbox::agent_io::worker_renew_plan::RenewalDeadline",
@@ -15088,6 +15088,15 @@ items = [
     "sandbox::model_credit::funding_phase::dispatch_readback",
     "sandbox::model_credit::funding_phase::failed_dispatch_plan",
     "sandbox::model_credit::funding_phase::funding_reconciliation",
+    "sandbox::prompt_start_rules",
+    "sandbox::prompt_start_rules::ConfirmingOwner",
+    "sandbox::prompt_start_rules::ConfirmingOwner::agent",
+    "sandbox::prompt_start_rules::ConfirmingOwner::live",
+    "sandbox::prompt_start_rules::UnbegunPrompt",
+    "sandbox::prompt_start_rules::UnbegunPrompt::Refused",
+    "sandbox::prompt_start_rules::UnbegunPrompt::StaysQueued",
+    "sandbox::prompt_start_rules::may_confirm",
+    "sandbox::prompt_start_rules::unbegun_prompt",
     "sandbox::store::open_send_rules",
     "sandbox::store::open_send_rules::AgentOperationDelivery",
     "sandbox::store::open_send_rules::AgentOperationDelivery::DispatchFenced",

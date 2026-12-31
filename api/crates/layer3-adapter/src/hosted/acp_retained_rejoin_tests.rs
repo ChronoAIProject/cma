@@ -171,11 +171,18 @@ async fn busy_pinned_rejoin_rejects_wrong_stream_revocation_and_unconfirmed_tool
 #[tokio::test]
 async fn next_prompt_after_pinned_rejoin_requires_the_confirmed_permission() {
     for accepted in [false, true] {
-        exercise_next_prompt_permission(accepted).await;
+        exercise_next_prompt_permission(accepted, Duration::ZERO).await;
     }
 }
 
-async fn exercise_next_prompt_permission(accepted: bool) {
+/// The time for writing a prompt begins when the prompt is written, and not
+/// with the permission that has to be confirmed before it.
+#[tokio::test]
+async fn a_late_permission_reply_does_not_make_the_next_prompt_unclear() {
+    exercise_next_prompt_permission(true, Duration::from_millis(2_500)).await;
+}
+
+async fn exercise_next_prompt_permission(accepted: bool, reply_after: Duration) {
     use serde_json::json;
     let (client, mut server) = socket_pair().await;
     let authority = TestAuthority::new(7);
@@ -241,19 +248,18 @@ async fn exercise_next_prompt_permission(accepted: bool) {
         if accepted {
             reply["result"] = json!({});
         }
+        tokio::time::sleep(reply_after).await;
         retained(&mut server, 42, reply).await;
-        if accepted {
-            let prompt = receive_json(&mut server).await;
-            assert_eq!(prompt["method"], "session/prompt");
-            assert_eq!(prompt["id"], next.as_str());
-        }
     };
     let (result, ()) = tokio::join!(input, serve);
     if accepted {
-        assert!(matches!(
-            result,
-            crate::ConversationSendOutcome::WriteConfirmed
-        ));
+        assert!(
+            matches!(result, crate::ConversationSendOutcome::WriteConfirmed),
+            "{result:?}"
+        );
+        let prompt = receive_json(&mut server).await;
+        assert_eq!(prompt["method"], "session/prompt");
+        assert_eq!(prompt["id"], next.as_str());
     } else {
         assert!(matches!(
             result,

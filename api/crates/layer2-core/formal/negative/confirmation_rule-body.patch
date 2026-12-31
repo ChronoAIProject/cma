@@ -1,0 +1,9 @@
+--- a/src/sandbox/prompt_start_rules.rs
++++ b/src/sandbox/prompt_start_rules.rs
+@@ -31,5 +31,5 @@
+     same_attachment
+         && match owner {
+-            Some(owner) => owner.live && owner.agent == agent,
++            Some(owner) => owner.live,
+             None => true,
+         }
