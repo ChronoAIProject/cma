@@ -172,12 +172,12 @@ fn runtime_stream_upgrade_error_preserves_layer3_receipts() {
                 if text == "Kubernetes runtime stream upgrade failed")),
         }
     }
-    let other = kube::Error::Api(kube::core::Status {
-        status: "Failure".into(),
-        message: "fixture".into(),
-        reason: "Forbidden".into(),
-        code: 403,
-    });
+    let other = kube::Error::Api(
+        serde_json::from_value(serde_json::json!({
+            "status": "Failure", "message": "fixture", "reason": "Forbidden", "code": 403,
+        }))
+        .unwrap(),
+    );
     assert!(matches!(stream_error(other), AdapterError::Rejected(text)
         if text == "Kubernetes rejected Sandbox operation (403)"));
 }
