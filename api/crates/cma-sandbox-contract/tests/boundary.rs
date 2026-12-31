@@ -20,3 +20,6 @@ mod file_read_scope;
 
 #[path = "boundary/workspace_prepare_observation.rs"]
 mod workspace_prepare_observation;
+
+#[path = "boundary/deliverable_output.rs"]
+mod deliverable_output;

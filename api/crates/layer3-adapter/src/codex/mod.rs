@@ -2,7 +2,11 @@
 
 mod config;
 mod construction;
-pub(crate) mod deliverable_output;
+pub(crate) mod deliverable_output {
+    pub(crate) use cma_sandbox_contract::codex::deliverable_output::{
+        failure_summary, is_failed_deliverable,
+    };
+}
 pub use construction::{CodexAdapter, CodexSandboxSpec};
 mod filesystem;
 mod home;
@@ -14,10 +18,10 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-pub use config::{render_config, CodexConfig};
 pub use cma_sandbox_contract::codex::connections::{
     CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
 };
+pub use config::{render_config, CodexConfig};
 pub use home::{
     checkpoint_exclusions, render_agent_home, render_launch, AGENT_HOME_ROOT, BRIDGE_PROGRAM,
     SHARED_AUTH_PATH,

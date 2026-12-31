@@ -592,3 +592,22 @@ items = [
     "workspace_prepare_observation::observation_for",
     "workspace_prepare_observation::observe",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project a bounded local diagnostic from the failed ACP deliverable tool result."
+items = [
+    "codex::deliverable_output",
+    "codex::deliverable_output::DeliverableDisposition",
+    "codex::deliverable_output::DeliverableDisposition::Business",
+    "codex::deliverable_output::DeliverableDisposition::Business::code",
+    "codex::deliverable_output::DeliverableDisposition::Business::guidance",
+    "codex::deliverable_output::DeliverableDisposition::Business::retryable",
+    "codex::deliverable_output::DeliverableDisposition::Transport",
+    "codex::deliverable_output::DeliverableDisposition::Unavailable",
+    "codex::deliverable_output::deliverable_disposition",
+    "codex::deliverable_output::deliverable_guidance",
+    "codex::deliverable_output::deliverable_route",
+    "codex::deliverable_output::failure_summary",
+    "codex::deliverable_output::is_failed_deliverable",
+]

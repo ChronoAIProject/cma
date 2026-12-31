@@ -15,6 +15,7 @@ pub mod agent_provider;
 pub mod binding_diagnostics;
 pub mod codex {
     pub mod connections;
+    pub mod deliverable_output;
 }
 pub mod conversation;
 pub mod conversation_observation;
