@@ -56,7 +56,7 @@ pub(super) async fn run(scenario: &Scenario, symbols: &mut Symbols, case: &mut C
         set_cookies,
     } = ResponseHeaders::read(response.headers());
     let expected_headers = case.response.expected_headers();
-    let body = match case.response.body_kind {
+    let mut body = match case.response.body_kind {
         BodyKind::Json => {
             let bytes = to_bytes(response.into_body(), 8 * 1024 * 1024)
                 .await
@@ -108,22 +108,7 @@ pub(super) async fn run(scenario: &Scenario, symbols: &mut Symbols, case: &mut C
             .or_else(|| body["error"]["code"].as_str());
         assert_eq!(actual, Some(expected), "{} named problem", case.id);
     }
-    for (symbol, pointer) in &case.captures {
-        assert!(
-            pointer.starts_with('/'),
-            "{} invalid JSON capture pointer",
-            case.id
-        );
-        let actual = body
-            .pointer(pointer)
-            .unwrap_or_else(|| panic!("{} missing actual capture {pointer}", case.id));
-        let canonical = case
-            .response
-            .body
-            .pointer(pointer)
-            .unwrap_or_else(|| panic!("{} missing canonical capture {pointer}", case.id));
-        symbols.capture(symbol, actual, canonical);
-    }
+    capture_body(symbols, &mut body, case);
     for (symbol, header) in &case.header_captures {
         let actual = Value::String(
             headers
@@ -170,6 +155,94 @@ pub(super) async fn run(scenario: &Scenario, symbols: &mut Symbols, case: &mut C
         );
         assert_eq!(normalized, case.response.body, "{} response body", case.id);
     }
+}
+
+fn capture_body(symbols: &mut Symbols, body: &mut Value, case: &Case) {
+    let mut numbers = Vec::new();
+    for (symbol, pointer) in &case.captures {
+        assert!(
+            pointer.starts_with('/'),
+            "{} invalid JSON capture pointer",
+            case.id
+        );
+        let actual = body
+            .pointer(pointer)
+            .unwrap_or_else(|| panic!("{} missing actual capture {pointer}", case.id));
+        let canonical = case
+            .response
+            .body
+            .pointer(pointer)
+            .unwrap_or_else(|| panic!("{} missing canonical capture {pointer}", case.id));
+        symbols.capture(symbol, actual, canonical);
+        if actual.is_number() {
+            numbers.push((pointer, canonical));
+        }
+    }
+    // Resolve every symbol from the original body, including captures that share a pointer.
+    for (pointer, canonical) in numbers {
+        body.pointer_mut(pointer)
+            .expect("captured number is still present")
+            .clone_from(canonical);
+    }
+}
+
+async fn replay_runtime_switch_projection(age_ms: u64, registry_version: Option<u64>) {
+    use cma_runtime_policy::{Revision, Scope, SnapshotCell, SnapshotVersion, SwitchValues};
+    use layer2_core::runtime_switches::StoredSwitches;
+
+    let path = super::directory().join("runtime-switches.json");
+    let corpus: super::Corpus = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut case = corpus
+        .cases
+        .into_iter()
+        .find(|case| case.id == "runtime-switch-projection")
+        .unwrap();
+    let start = std::time::Instant::now();
+    let snapshot = StoredSwitches {
+        version: SnapshotVersion::v1(uuid::Uuid::from_u128(1), Revision::ZERO),
+        overrides: SwitchValues::default(),
+    };
+    let cell = SnapshotCell::platform(Scope::AgentManager);
+    cell.install(snapshot.snapshot().unwrap(), start, Duration::ZERO)
+        .unwrap();
+    let projection = cell
+        .event_gateway_projection(start + Duration::from_millis(age_ms))
+        .unwrap();
+    let mut body = serde_json::to_value(projection).unwrap();
+    assert_eq!(body["source_age_ms"], age_ms);
+    if let Some(version) = registry_version {
+        body["version"]["registry_version"] = json!(version);
+    }
+    let scenario = Scenario {
+        router: axum::Router::new().route(
+            &case.request.path,
+            axum::routing::get(move || async move {
+                (
+                    [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+                    axum::Json(body),
+                )
+            }),
+        ),
+        subject: None,
+        authorization: layer2_core::Authorization::none(),
+        symbols: BTreeMap::new(),
+    };
+    let mut symbols = Symbols::default();
+    run(&scenario, &mut symbols, &mut case, false).await;
+    assert_eq!(symbols.resolve(&json!("$RUNTIME_SOURCE_AGE")), age_ms);
+}
+
+#[tokio::test]
+async fn runtime_switch_projection_replays_multiple_source_ages() {
+    for age in [0, 1, 2, 999] {
+        replay_runtime_switch_projection(age, None).await;
+    }
+}
+
+#[tokio::test]
+#[should_panic(expected = "runtime-switch-projection response body")]
+async fn runtime_switch_projection_refuses_a_registry_version_equal_to_the_source_age() {
+    replay_runtime_switch_projection(2, Some(2)).await;
 }
 
 async fn response_timeout<F: std::future::Future>(

@@ -1459,12 +1459,12 @@
           },
           "last_change": {
             "revision": 1,
-            "at": 100,
+            "at": "$admission_stop_time",
             "actor": "operator-a",
             "reason": "contain incident",
             "old_stop": null,
             "new_stop": {
-              "since": 100,
+              "since": "$admission_stop_time",
               "revision": 1,
               "actor": "operator-a",
               "reason": "contain incident"

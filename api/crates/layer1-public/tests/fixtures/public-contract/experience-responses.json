@@ -898,7 +898,7 @@
         "body": {
           "id": "agt_created_contract",
           "object": "conversation",
-          "created_at": 1700000000,
+          "created_at": "$new_conversation_created_at",
           "metadata": {
             "agent_profile": "agp_route",
             "sandbox": "sbx_route",
