@@ -1,5 +1,6 @@
 use cma_conversation_service::relay_diagnostic_policy::{
-    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
+    relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
 };
 
 #[test]
@@ -58,4 +59,29 @@ fn uses_only_the_public_methods_and_exact_operations() {
         );
     }
     assert_eq!(public_diagnostic_surface::<()>("GET", None), None);
+}
+
+#[test]
+fn uses_only_the_internal_methods_and_exact_prefixes() {
+    use InternalDiagnostic::*;
+
+    for (method, path, surface) in [
+        ("GET", "/internal/agent-manager/v1/live/", Some(Live)),
+        ("GET", "/internal/agent-manager/v1/live/id", Some(Live)),
+        ("HEAD", "/internal/agent-manager/v1/live/id", None),
+        ("GET", "/internal/agent-manager/v1/live", None),
+        ("POST", "/internal/agent-manager/v1/control/", Some(Control)),
+        (
+            "POST",
+            "/internal/agent-manager/v1/control/id",
+            Some(Control),
+        ),
+        ("GET", "/internal/agent-manager/v1/control/id", None),
+        ("POST", "/internal/agent-manager/v1/control-room/id", None),
+    ] {
+        assert_eq!(
+            internal_diagnostic_surface(method, path.as_bytes()),
+            surface
+        );
+    }
 }

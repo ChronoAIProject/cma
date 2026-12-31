@@ -1,5 +1,6 @@
 use cma_conversation_service::relay_diagnostic_policy::{
-    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
+    relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
 };
 use vstd::prelude::*;
 
@@ -38,6 +39,15 @@ pub fn check_public_diagnostic_surface() {
     let environment = public_diagnostic_surface::<u64>("GET", Some("environment"));
     let missing = public_diagnostic_surface::<u64>("HEAD", Some("environment"));
     assert(environment == Some(DiagnosticSurface::Environment) && missing is None); // checks public_diagnostic_surface_rule with check_public_diagnostic_surface in relay_diagnostic_policy::uses_only_the_public_methods_and_exact_operations
+}
+
+
+pub fn check_internal_diagnostic_surface() {
+    proof { reveal_strlit("GET"); reveal_strlit("POST"); }
+    let live = internal_diagnostic_surface("GET", b"/internal/agent-manager/v1/live/");
+    let control = internal_diagnostic_surface("POST", b"/internal/agent-manager/v1/control/");
+    let ignored = internal_diagnostic_surface("GET", b"/internal/agent-manager/v1/live");
+    assert(live == Some(InternalDiagnostic::Live) && control == Some(InternalDiagnostic::Control) && ignored is None); // checks internal_diagnostic_surface_rule with check_internal_diagnostic_surface in relay_diagnostic_policy::uses_only_the_internal_methods_and_exact_prefixes
 }
 
 }

@@ -2,7 +2,8 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cma_conversation_service::relay_diagnostic_policy::{
-    relay_diagnostic_target, DiagnosticSurface,
+    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
+    DiagnosticSurface, InternalDiagnostic,
 };
 use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
@@ -239,22 +240,18 @@ impl RelayDiagnostic {
 
     pub(super) fn from_request(request: &Request) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
-        let surface = if method == Method::GET
-            && path.starts_with("/internal/agent-manager/v1/live/")
-        {
-            Surface::PeerLive(peer_live_request_id(request.headers())?)
-        } else if method == Method::POST && path.starts_with("/internal/agent-manager/v1/control/")
-        {
-            Surface::PeerControl
-        } else {
-            let operation = path
-                .strip_prefix("/api/v1/agents/")
-                .and_then(|rest| rest.split_once('/'))
-                .map(|(_, suffix)| suffix);
-            cma_conversation_service::relay_diagnostic_policy::public_diagnostic_surface(
-                method.as_str(),
-                operation,
-            )?
+        let surface = match internal_diagnostic_surface(method.as_str(), path.as_bytes()) {
+            Some(InternalDiagnostic::Live) => {
+                Surface::PeerLive(peer_live_request_id(request.headers())?)
+            }
+            Some(InternalDiagnostic::Control) => Surface::PeerControl,
+            None => {
+                let operation = path
+                    .strip_prefix("/api/v1/agents/")
+                    .and_then(|rest| rest.split_once('/'))
+                    .map(|(_, suffix)| suffix);
+                public_diagnostic_surface(method.as_str(), operation)?
+            }
         };
         Some(Self {
             surface,

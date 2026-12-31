@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy.rs
++++ b/src/relay_diagnostic_policy.rs
+@@ -95,3 +95,3 @@
+ pub fn internal_diagnostic_surface(method: &str, path: &[u8]) -> Option<InternalDiagnostic> {
+-    if method == "GET" && route_literal(path, b"/internal/agent-manager/v1/live/", 0) {
++    if method == "HEAD" && route_literal(path, b"/internal/agent-manager/v1/live/", 0) {
+         Some(InternalDiagnostic::Live)

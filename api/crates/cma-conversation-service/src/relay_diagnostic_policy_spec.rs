@@ -1,4 +1,4 @@
-use crate::file_read::read_route_rule;
+use crate::{file_read::read_route_rule, file_write::same_fragment};
 
 verus! {
 
@@ -37,6 +37,19 @@ pub open spec fn public_diagnostic_surface_rule<T>(
         Some(DiagnosticSurface::FileRead) => read,
         None => !environment && !skills && !settings && !write && !read,
         _ => false,
+    }
+}
+
+
+pub open spec fn internal_diagnostic_surface_rule(
+    method: &str, path: &[u8], surface: Option<InternalDiagnostic>,
+) -> bool {
+    let live = method@ == "GET"@ && same_fragment(path@, b"/internal/agent-manager/v1/live/"@, 0);
+    let control = method@ == "POST"@ && same_fragment(path@, b"/internal/agent-manager/v1/control/"@, 0);
+    match surface {
+        Some(InternalDiagnostic::Live) => live,
+        Some(InternalDiagnostic::Control) => control,
+        None => !live && !control,
     }
 }
 

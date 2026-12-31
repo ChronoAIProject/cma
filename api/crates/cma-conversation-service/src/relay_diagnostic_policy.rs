@@ -1,6 +1,6 @@
 //! Status and route classification for relay diagnostics.
 
-use crate::file_read::read_route;
+use crate::{file_read::read_route, file_write::route_literal};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -81,4 +81,23 @@ pub fn public_diagnostic_surface<T>(
         return Some(DiagnosticSurface::FileRead);
     }
     None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InternalDiagnostic {
+    Live,
+    Control,
+}
+
+// Rule — Internal live GET and control POST paths keep their own diagnostic families.
+#[cfg_attr(verus_keep_ghost, verus_spec(surface => ensures internal_diagnostic_surface_rule(method, path, surface)))]
+pub fn internal_diagnostic_surface(method: &str, path: &[u8]) -> Option<InternalDiagnostic> {
+    if method == "GET" && route_literal(path, b"/internal/agent-manager/v1/live/", 0) {
+        Some(InternalDiagnostic::Live)
+    } else if method == "POST" && route_literal(path, b"/internal/agent-manager/v1/control/", 0) {
+        Some(InternalDiagnostic::Control)
+    } else {
+        None
+    }
 }
