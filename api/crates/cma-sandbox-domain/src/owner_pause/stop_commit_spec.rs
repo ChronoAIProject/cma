@@ -33,11 +33,14 @@ pub open spec fn credit_interrupt_admission_rule(
 }
 
 pub open spec fn credit_interrupt_body_error_rule(
-    changed: bool, busy: bool, retryable: bool, route: CreditInterruptBodyError,
+    failure: CreditInterruptBodyFailure, route: CreditInterruptBodyError,
 ) -> bool {
+    let changed = failure is NotFound || failure is StaleClaim || failure is NotAdmissible;
+    let busy = failure is Conflict || failure is ControlBusy || failure is QueueFull
+        || (failure matches CreditInterruptBodyFailure::Driver { confirmed_retry } && confirmed_retry);
     &&& ((route is Changed) <==> changed)
-    &&& ((route is Busy) <==> (!changed && (busy || retryable)))
-    &&& ((route is Unavailable) <==> (!changed && !busy && !retryable))
+    &&& ((route is Busy) <==> busy)
+    &&& ((route is Unavailable) <==> (!changed && !busy))
 }
 
 }

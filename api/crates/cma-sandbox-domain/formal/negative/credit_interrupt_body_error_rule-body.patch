@@ -1,7 +1,11 @@
 --- a/src/owner_pause/stop_commit.rs
 +++ b/src/owner_pause/stop_commit.rs
-@@ -74,3 +74,3 @@
-         CreditInterruptBodyError::Changed
--    } else if busy || retryable {
-+    } else if busy && retryable {
-         CreditInterruptBodyError::Busy
+@@ -145,6 +145,6 @@
+         | CreditInterruptBodyFailure::StaleClaim
+-        | CreditInterruptBodyFailure::NotAdmissible => CreditInterruptBodyError::Changed,
++        | CreditInterruptBodyFailure::NotAdmissible
++        | CreditInterruptBodyFailure::QueueFull => CreditInterruptBodyError::Changed,
+         CreditInterruptBodyFailure::Conflict
+         | CreditInterruptBodyFailure::ControlBusy
+-        | CreditInterruptBodyFailure::QueueFull
+         | CreditInterruptBodyFailure::Driver {

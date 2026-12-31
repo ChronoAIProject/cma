@@ -64,6 +64,7 @@ pub open spec fn credit_interrupt_target_rule(
 }
 
 pub open spec fn credit_interrupt_retry_rule(
+    status: CreditInterruptStatus,
     rejection: Option<CreditInterruptRejection>,
     dispatch_absent: bool,
     lease_absent: bool,
@@ -72,7 +73,7 @@ pub open spec fn credit_interrupt_retry_rule(
     cutoff_absent: bool,
     retry: bool,
 ) -> bool {
-    retry <==> (dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
+    retry <==> (status is Failed && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
         && (rejection is Some)
         && (rejection.unwrap() is AuthorityRevoked || rejection.unwrap() is QueueTimeout))
 }

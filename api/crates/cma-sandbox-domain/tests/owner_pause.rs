@@ -97,19 +97,21 @@ fn credit_dispatch_marker_requires_exactly_one_write() {
 fn credit_interrupt_retries_only_an_undispatched_refusal() {
     use cma_sandbox_domain::owner_pause::{
         credit_interrupt_retryable,
+        CreditInterruptStatus::{Failed, Queued},
         CreditInterruptRejection::{AuthorityRevoked, Other, QueueTimeout},
     };
 
     for code in [AuthorityRevoked, QueueTimeout] {
-        assert!(credit_interrupt_retryable(Some(code), true, true, true, true, true));
-        assert!(!credit_interrupt_retryable(Some(code), false, true, true, true, true));
-        assert!(!credit_interrupt_retryable(Some(code), true, false, true, true, true));
-        assert!(!credit_interrupt_retryable(Some(code), true, true, false, true, true));
-        assert!(!credit_interrupt_retryable(Some(code), true, true, true, false, true));
-        assert!(!credit_interrupt_retryable(Some(code), true, true, true, true, false));
+        assert!(credit_interrupt_retryable(Failed, Some(code), true, true, true, true, true));
+        assert!(!credit_interrupt_retryable(Queued, Some(code), true, true, true, true, true));
+        assert!(!credit_interrupt_retryable(Failed, Some(code), false, true, true, true, true));
+        assert!(!credit_interrupt_retryable(Failed, Some(code), true, false, true, true, true));
+        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, false, true, true));
+        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, true, false, true));
+        assert!(!credit_interrupt_retryable(Failed, Some(code), true, true, true, true, false));
     }
-    assert!(!credit_interrupt_retryable(Some(Other), true, true, true, true, true));
-    assert!(!credit_interrupt_retryable(None, true, true, true, true, true));
+    assert!(!credit_interrupt_retryable(Failed, Some(Other), true, true, true, true, true));
+    assert!(!credit_interrupt_retryable(Failed, None, true, true, true, true, true));
 }
 
 #[test]
@@ -495,15 +497,16 @@ fn credit_interrupt_commit_requires_new_admission() {
         credit_interrupt_admission_effect, credit_interrupt_body_error,
         CreditInterruptAdmissionEffect::{Commit, Retain},
         CreditInterruptBodyError::{Busy, Changed, Unavailable},
+        CreditInterruptBodyFailure as Failure,
     };
     assert_eq!(credit_interrupt_admission_effect(true, true), Commit);
     for (staged, pending) in [(false, false), (true, false), (false, true)] {
         assert_eq!(credit_interrupt_admission_effect(staged, pending), Retain);
     }
-    assert_eq!(credit_interrupt_body_error(true, true, true), Changed);
-    assert_eq!(credit_interrupt_body_error(false, true, false), Busy);
-    assert_eq!(credit_interrupt_body_error(false, false, true), Busy);
-    assert_eq!(credit_interrupt_body_error(false, false, false), Unavailable);
+    assert_eq!(credit_interrupt_body_error(Failure::StaleClaim), Changed);
+    assert_eq!(credit_interrupt_body_error(Failure::QueueFull), Busy);
+    assert_eq!(credit_interrupt_body_error(Failure::Driver { confirmed_retry: true }), Busy);
+    assert_eq!(credit_interrupt_body_error(Failure::Driver { confirmed_retry: false }), Unavailable);
 }
 
 #[test]

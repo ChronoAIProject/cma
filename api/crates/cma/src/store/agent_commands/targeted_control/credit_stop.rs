@@ -5,12 +5,12 @@ use cma_core_store::credit_standing::owner_pause::interrupt_reservation::{
 };
 use cma_core_store::credit_standing::owner_pause::stop_commit::{
     credit_interrupt_admission_effect, credit_interrupt_body_error, credit_stop_commit_effect,
-    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditStopCommitEffect,
-    CreditStopWrite,
+    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditInterruptBodyFailure,
+    CreditStopCommitEffect, CreditStopWrite,
 };
 use cma_core_store::credit_standing::owner_pause::{
     credit_interrupt_retryable, CreditInterruptProgress as InterruptOutcome,
-    CreditInterruptRejection, OwnerPauseCause,
+    CreditInterruptRejection, CreditInterruptStatus, OwnerPauseCause,
 };
 use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
 use layer2_core::ids::AgentCommandId;
@@ -123,25 +123,31 @@ impl MongoSandboxStore {
             Err(error) => {
                 let _ = session.abort_guarded().await;
                 session.disarm();
-                let changed = matches!(
-                    &error,
-                    ApplyError::Domain(
-                        CommandLedgerError::NotFound
-                            | CommandLedgerError::StaleClaim
-                            | CommandLedgerError::NotAdmissible,
-                    )
-                );
-                let busy = matches!(
-                    &error,
-                    ApplyError::Domain(
-                        CommandLedgerError::Conflict
-                            | CommandLedgerError::ControlBusy
-                            | CommandLedgerError::QueueFull,
-                    )
-                );
-                let retryable =
-                    matches!(&error, ApplyError::Driver(error) if is_confirmed_body_retry(error));
-                return match credit_interrupt_body_error(changed, busy, retryable) {
+                let failure = match &error {
+                    ApplyError::Domain(CommandLedgerError::NotFound) => {
+                        CreditInterruptBodyFailure::NotFound
+                    }
+                    ApplyError::Domain(CommandLedgerError::StaleClaim) => {
+                        CreditInterruptBodyFailure::StaleClaim
+                    }
+                    ApplyError::Domain(CommandLedgerError::NotAdmissible) => {
+                        CreditInterruptBodyFailure::NotAdmissible
+                    }
+                    ApplyError::Domain(CommandLedgerError::Conflict) => {
+                        CreditInterruptBodyFailure::Conflict
+                    }
+                    ApplyError::Domain(CommandLedgerError::ControlBusy) => {
+                        CreditInterruptBodyFailure::ControlBusy
+                    }
+                    ApplyError::Domain(CommandLedgerError::QueueFull) => {
+                        CreditInterruptBodyFailure::QueueFull
+                    }
+                    ApplyError::Driver(error) => CreditInterruptBodyFailure::Driver {
+                        confirmed_retry: is_confirmed_body_retry(error),
+                    },
+                    ApplyError::Domain(_) => CreditInterruptBodyFailure::OtherDomain,
+                };
+                return match credit_interrupt_body_error(failure) {
                     CreditInterruptBodyError::Changed => Ok(TargetChanged),
                     CreditInterruptBodyError::Busy => Ok(Pending),
                     CreditInterruptBodyError::Unavailable => match error {
@@ -395,19 +401,27 @@ async fn stage_interrupt(
     }
 }
 
-// formal: core — Supply the durable failure and exact absence of a claim, dispatch or observation. | credit_interrupt_retryable
+// formal: core — Pass the original status, failure and retained effect fields to the retry rule. | credit_interrupt_retryable
 pub(super) fn retryable_refusal(row: &Document, record: &AdmittedAgentCommand) -> bool {
+    let status = match record.status {
+        AgentResponseStatus::Queued => CreditInterruptStatus::Queued,
+        AgentResponseStatus::InProgress => CreditInterruptStatus::InProgress,
+        AgentResponseStatus::WaitingAction => CreditInterruptStatus::WaitingAction,
+        AgentResponseStatus::Completed => CreditInterruptStatus::Completed,
+        AgentResponseStatus::Failed => CreditInterruptStatus::Failed,
+        AgentResponseStatus::Cancelled => CreditInterruptStatus::Cancelled,
+    };
     let rejection = record
         .work
         .failure
         .as_ref()
-        .filter(|_| record.status == AgentResponseStatus::Failed)
         .map(|failure| match failure.code {
             CommandFailureCode::AuthorityRevoked => CreditInterruptRejection::AuthorityRevoked,
             CommandFailureCode::QueueTimeout => CreditInterruptRejection::QueueTimeout,
             _ => CreditInterruptRejection::Other,
         });
     credit_interrupt_retryable(
+        status,
         rejection,
         record.work.dispatch.is_none(),
         record.work.lease.is_none(),

@@ -172,9 +172,21 @@ pub enum CreditInterruptRejection {
     Other,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CreditInterruptStatus {
+    Queued,
+    InProgress,
+    WaitingAction,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
 // Rule — Only a failed credit Interrupt refused before taking effect can be replaced.
-#[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures credit_interrupt_retry_rule(rejection, dispatch_absent, lease_absent, observation_absent, reconciliation_park_absent, cutoff_absent, retry)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures credit_interrupt_retry_rule(status, rejection, dispatch_absent, lease_absent, observation_absent, reconciliation_park_absent, cutoff_absent, retry)))]
 pub fn credit_interrupt_retryable(
+    status: CreditInterruptStatus,
     rejection: Option<CreditInterruptRejection>,
     dispatch_absent: bool,
     lease_absent: bool,
@@ -182,7 +194,7 @@ pub fn credit_interrupt_retryable(
     reconciliation_park_absent: bool,
     cutoff_absent: bool,
 ) -> bool {
-    matches!(
+    matches!(status, CreditInterruptStatus::Failed) && matches!(
         rejection,
         Some(CreditInterruptRejection::AuthorityRevoked | CreditInterruptRejection::QueueTimeout)
     ) && dispatch_absent && lease_absent && observation_absent && reconciliation_park_absent && cutoff_absent
@@ -300,7 +312,7 @@ pub fn credit_pause_cohort(
         }
         if !found {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(j == members.len());
                 assert(!credit_cohort_has_birth(members@, receipts@[inspected as int], members.len() as int));
                 assert(!(forall|k: int| 0 <= k < receipts.len() ==> credit_cohort_has_birth(members@, #[trigger] receipts@[k], members.len() as int)));
@@ -308,7 +320,7 @@ pub fn credit_pause_cohort(
             return CreditPauseCohort::Pending;
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(credit_cohort_has_birth(members@, receipt, members.len() as int)) by {
                 let k = choose |k: int| 0 <= k < j && credit_cohort_same_birth((#[trigger] members@[k]).birth, receipt);
                 assert(0 <= k < members.len());

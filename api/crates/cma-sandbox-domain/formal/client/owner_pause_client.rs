@@ -7,7 +7,7 @@ use cma_sandbox_domain::owner_pause::pause_admission::{
 };
 use cma_sandbox_domain::owner_pause::stop_commit::{
     credit_interrupt_admission_effect, credit_interrupt_body_error, credit_pause_transaction, credit_stop_commit_effect,
-    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditStopCommit, CreditStopCommitEffect,
+    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditInterruptBodyFailure, CreditStopCommit, CreditStopCommitEffect,
     CreditPauseFailure, CreditPauseStage, CreditPauseTransaction, CreditStopWrite,
 };
 use cma_sandbox_domain::owner_pause::interrupt_authority::{
@@ -28,7 +28,7 @@ use cma_sandbox_domain::owner_pause::{
     credit_active_turns, credit_interrupt_retryable, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
     CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptRejection, CreditInterruptSnapshot, CreditPauseCoordinates,
-    CreditPauseSnapshot, CreditStopAction, OwnerPauseCause,
+    CreditPauseSnapshot, CreditInterruptStatus, CreditStopAction, OwnerPauseCause,
 };
 use cma_sandbox_domain::owner_pause::source_terminal::{
     credit_source_custody_matches, credit_source_dispatch_matches, credit_source_terminal_result,
@@ -140,12 +140,13 @@ fn check_credit_interrupt_admission(staged: bool, pending: bool) {
     assert(effect == expected); // checks credit_interrupt_admission_rule with owner_pause_client::check_credit_interrupt_admission in owner_pause::credit_interrupt_commit_requires_new_admission
 }
 
-fn check_credit_interrupt_body_error(changed: bool, busy: bool, retryable: bool) {
-    let result = credit_interrupt_body_error(changed, busy, retryable);
-    let ghost expected = match (changed, busy || retryable) {
-        (true, _) => CreditInterruptBodyError::Changed,
-        (false, true) => CreditInterruptBodyError::Busy,
-        (false, false) => CreditInterruptBodyError::Unavailable,
+fn check_credit_interrupt_body_error(failure: CreditInterruptBodyFailure) {
+    let result = credit_interrupt_body_error(failure);
+    let ghost expected = match failure {
+        CreditInterruptBodyFailure::Conflict | CreditInterruptBodyFailure::QueueFull
+        | CreditInterruptBodyFailure::ControlBusy | CreditInterruptBodyFailure::Driver { confirmed_retry: true } => CreditInterruptBodyError::Busy,
+        CreditInterruptBodyFailure::Driver { confirmed_retry: false } | CreditInterruptBodyFailure::OtherDomain => CreditInterruptBodyError::Unavailable,
+        _ => CreditInterruptBodyError::Changed,
     };
     assert(result == expected); // checks credit_interrupt_body_error_rule with owner_pause_client::check_credit_interrupt_body_error in owner_pause::credit_interrupt_commit_requires_new_admission
 }
@@ -384,6 +385,7 @@ fn check_credit_interrupt_target(
 }
 
 fn check_credit_interrupt_retry(
+    status: CreditInterruptStatus,
     rejection: Option<CreditInterruptRejection>,
     dispatch_absent: bool,
     lease_absent: bool,
@@ -392,11 +394,11 @@ fn check_credit_interrupt_retry(
     cutoff_absent: bool,
 ) {
     let retry = credit_interrupt_retryable(
-        rejection, dispatch_absent, lease_absent, observation_absent, park_absent, cutoff_absent,
+        status, rejection, dispatch_absent, lease_absent, observation_absent, park_absent, cutoff_absent,
     );
     let ghost refused = rejection matches Some(CreditInterruptRejection::AuthorityRevoked)
         || rejection matches Some(CreditInterruptRejection::QueueTimeout);
-    assert(retry == (refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
+    assert(retry == ((status is Failed) && refused && dispatch_absent && lease_absent && observation_absent && park_absent && cutoff_absent)); // checks credit_interrupt_retry_rule with owner_pause_client::check_credit_interrupt_retry in owner_pause::credit_interrupt_retries_only_an_undispatched_refusal
 }
 
 fn check_credit_dispatch_route(marked: bool, has_fence: bool, exact: Option<bool>) {

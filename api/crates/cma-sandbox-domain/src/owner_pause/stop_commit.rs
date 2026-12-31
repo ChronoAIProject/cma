@@ -122,18 +122,37 @@ pub enum CreditInterruptBodyError {
     Unavailable,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CreditInterruptBodyFailure {
+    NotFound,
+    StaleClaim,
+    NotAdmissible,
+    Conflict,
+    ControlBusy,
+    QueueFull,
+    Driver { confirmed_retry: bool },
+    OtherDomain,
+}
+
 // Rule — Retryable driver errors or a busy control wait, while a stale target stops the current pass.
-#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures credit_interrupt_body_error_rule(changed, busy, retryable, route)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures credit_interrupt_body_error_rule(failure, route)))]
 pub fn credit_interrupt_body_error(
-    changed: bool,
-    busy: bool,
-    retryable: bool,
+    failure: CreditInterruptBodyFailure,
 ) -> CreditInterruptBodyError {
-    if changed {
-        CreditInterruptBodyError::Changed
-    } else if busy || retryable {
-        CreditInterruptBodyError::Busy
-    } else {
-        CreditInterruptBodyError::Unavailable
+    match failure {
+        CreditInterruptBodyFailure::NotFound
+        | CreditInterruptBodyFailure::StaleClaim
+        | CreditInterruptBodyFailure::NotAdmissible => CreditInterruptBodyError::Changed,
+        CreditInterruptBodyFailure::Conflict
+        | CreditInterruptBodyFailure::ControlBusy
+        | CreditInterruptBodyFailure::QueueFull
+        | CreditInterruptBodyFailure::Driver {
+            confirmed_retry: true,
+        } => CreditInterruptBodyError::Busy,
+        CreditInterruptBodyFailure::Driver {
+            confirmed_retry: false,
+        }
+        | CreditInterruptBodyFailure::OtherDomain => CreditInterruptBodyError::Unavailable,
     }
 }
