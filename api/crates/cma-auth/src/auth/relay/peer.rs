@@ -154,6 +154,7 @@ impl PeerBrowserClaim {
         )
     }
 
+    // formal: core — Recheck the original peer subject and verification key in the custody store. | rules::relay_verification_key_matches
     async fn subject_custody(&self, auth: &AuthState) -> Result<SubjectAuthState, StatusCode> {
         subject_custody(auth, &self.subject, &self.key).await
     }
@@ -189,6 +190,7 @@ impl PeerBrowserReceipt {
         )
     }
 
+    // formal: core — Recheck both clocks around the original subject and browser login reads. | rules::browser_expiry_is_live
     pub(super) async fn current(&self, auth: &AuthState) -> Result<(), StatusCode> {
         self.require_time()?;
         self.claim.subject_custody(auth).await?;

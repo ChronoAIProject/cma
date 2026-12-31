@@ -238,3 +238,25 @@ fn relay_recheck_keeps_the_original_observations() {
         }
     ));
 }
+
+#[test]
+fn relay_distinguishes_a_confirmed_custody_change() {
+    use cma_auth::standing_rules::{
+        relay_custody_refusal, RelayCustodyFailure, RelayCustodyRefusal,
+    };
+
+    assert!(matches!(
+        relay_custody_refusal(RelayCustodyFailure::Changed),
+        RelayCustodyRefusal::Unauthorized
+    ));
+    for failure in [
+        RelayCustodyFailure::PublicationChanged,
+        RelayCustodyFailure::ConsumptionChanged,
+        RelayCustodyFailure::StoreUnavailable,
+    ] {
+        assert!(matches!(
+            relay_custody_refusal(failure),
+            RelayCustodyRefusal::Unavailable
+        ));
+    }
+}

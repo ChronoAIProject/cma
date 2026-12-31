@@ -5,8 +5,8 @@ use super::{
 };
 use crate::rules::{relay_credential_text_matches, relay_ingress_recent, relay_target_matches};
 use crate::standing_rules::{
-    relay_authority_matches, relay_entry, relay_read, relay_recheck_plan, RelayEntry, RelayRead,
-    RelayRecheck,
+    relay_authority_matches, relay_custody_refusal, relay_entry, relay_read, relay_recheck_plan,
+    RelayCustodyFailure, RelayCustodyRefusal, RelayEntry, RelayRead, RelayRecheck,
 };
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
@@ -286,6 +286,8 @@ impl RelayCaller {
     }
 
     /// Policy IO may overlap logout, credential replacement or expiry.
+    // The local branch preserves the browser custody, retained login and live verification order.
+    // formal: core — Recheck the selected original receipts around the current principal and clock. | standing_rules::relay_recheck_plan
     pub async fn current(&self) -> Result<(), StatusCode> {
         valid(&self.context)?;
         let (browser, verification) = match relay_recheck_plan(
@@ -302,12 +304,22 @@ impl RelayCaller {
         if let Some((login, state)) = browser {
             cookie_authorization::current_custody(&self.auth, state)
                 .await
-                .map_err(|error| match error {
-                    cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
-                    cookie_authorization::CustodyError::Store(_)
-                    | cookie_authorization::CustodyError::ConsumptionChanged
-                    | cookie_authorization::CustodyError::PublicationChanged => {
-                        StatusCode::SERVICE_UNAVAILABLE
+                .map_err(|error| {
+                    let finding = match error {
+                        cookie_authorization::CustodyError::Changed => RelayCustodyFailure::Changed,
+                        cookie_authorization::CustodyError::Store(_) => {
+                            RelayCustodyFailure::StoreUnavailable
+                        }
+                        cookie_authorization::CustodyError::ConsumptionChanged => {
+                            RelayCustodyFailure::ConsumptionChanged
+                        }
+                        cookie_authorization::CustodyError::PublicationChanged => {
+                            RelayCustodyFailure::PublicationChanged
+                        }
+                    };
+                    match relay_custody_refusal(finding) {
+                        RelayCustodyRefusal::Unauthorized => StatusCode::UNAUTHORIZED,
+                        RelayCustodyRefusal::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
                     }
                 })?;
             require_login(&self.auth, login, &self.context).await?;

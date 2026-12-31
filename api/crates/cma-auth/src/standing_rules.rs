@@ -364,3 +364,30 @@ pub fn relay_recheck_plan<'a, P, B, V>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RelayCustodyFailure {
+    Changed,
+    PublicationChanged,
+    ConsumptionChanged,
+    StoreUnavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RelayCustodyRefusal {
+    Unauthorized,
+    Unavailable,
+}
+
+// Rule — Only a confirmed custody change is unauthorized; other recheck failures are unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal =>
+    ensures relay_custody_refusal_rule(failure, refusal),
+))]
+pub fn relay_custody_refusal(failure: RelayCustodyFailure) -> RelayCustodyRefusal {
+    match failure {
+        RelayCustodyFailure::Changed => RelayCustodyRefusal::Unauthorized,
+        RelayCustodyFailure::PublicationChanged
+        | RelayCustodyFailure::ConsumptionChanged
+        | RelayCustodyFailure::StoreUnavailable => RelayCustodyRefusal::Unavailable,
+    }
+}

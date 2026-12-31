@@ -114,4 +114,14 @@ pub fn check_relay_recheck(peer: &u64, browser: &u64, evidence: &u64) {
         && (empty matches RelayRecheck::Local { browser: None, verification: None })); // checks relay_recheck_plan_rule with check_relay_recheck in standing_selection::relay_recheck_keeps_the_original_observations
 }
 
+
+pub fn check_relay_custody_refusal() {
+    let changed = relay_custody_refusal(RelayCustodyFailure::Changed);
+    let publication = relay_custody_refusal(RelayCustodyFailure::PublicationChanged);
+    let consumption = relay_custody_refusal(RelayCustodyFailure::ConsumptionChanged);
+    let store = relay_custody_refusal(RelayCustodyFailure::StoreUnavailable);
+    assert(changed is Unauthorized && publication is Unavailable
+        && consumption is Unavailable && store is Unavailable); // checks relay_custody_refusal_rule with check_relay_custody_refusal in standing_selection::relay_distinguishes_a_confirmed_custody_change
+}
+
 }

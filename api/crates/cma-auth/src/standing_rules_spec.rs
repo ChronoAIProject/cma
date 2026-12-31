@@ -189,4 +189,11 @@ pub open spec fn relay_recheck_plan_rule<P, B, V>(
     }
 }
 
+
+pub open spec fn relay_custody_refusal_rule(
+    failure: RelayCustodyFailure, refusal: RelayCustodyRefusal,
+) -> bool {
+    (refusal is Unauthorized) <==> failure is Changed
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -387,3 +387,3 @@
+     match failure {
+-        RelayCustodyFailure::Changed => RelayCustodyRefusal::Unauthorized,
++        RelayCustodyFailure::Changed => RelayCustodyRefusal::Unavailable,
+         RelayCustodyFailure::PublicationChanged
