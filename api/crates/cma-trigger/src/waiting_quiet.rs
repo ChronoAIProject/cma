@@ -1,25 +1,27 @@
 //! Keep approved access pending while an owner has stopped the runtime.
+
 use std::future::Future;
 
-use layer2_core::sandbox::Sandbox;
+use cma_sandbox_domain::status::SandboxStatus;
+use layer2_core::sandbox::agent_access::AgentAccessError;
 
-use super::*;
+use crate::quiet_access_rules::{quiet_access_probe_lease, quiet_access_ready_grant};
 
-pub(super) async fn schedule(
-    store: &MongoSandboxStore,
-    record: &AgentAccessRecord,
-    sandbox: &Sandbox,
+/// Schedule an in-place scope grant for the retained access lease.
+// formal: blocked — Await provider readiness and the scoped store write | blocked | quiet_access_probe_lease and quiet_access_ready_grant | quiet_access_grant_requires_active_sandbox_and_ready_connections
+pub async fn schedule<'a, L, R>(
+    lease: Option<&'a L>,
+    status: SandboxStatus,
     connections_ready: impl Future<Output = Result<bool, AgentAccessError>>,
+    grant_services: impl AsyncFnOnce(&'a L) -> Result<R, AgentAccessError>,
 ) -> Result<(), AgentAccessError> {
-    let lease = record.lease.as_ref().ok_or(AgentAccessError::Conflict)?;
     // Approval remains valid while paused or in transition, but is not consent
-    // to undo an owner's pause. Their current Active runtime receives the new
-    // credential in place; an active Agent turn is not a reason to stop it.
-    if sandbox.status == SandboxStatus::Active && connections_ready.await? {
-        store.grant_live_access_request_services(lease).await?;
+    // to undo an owner's pause. The current Active runtime receives the new
+    // credential in place, even during an active Agent turn.
+    if let Some(lease) = quiet_access_probe_lease(lease, status, AgentAccessError::Conflict)? {
+        if let Some(lease) = quiet_access_ready_grant(lease, connections_ready.await)? {
+            grant_services(lease).await?;
+        }
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

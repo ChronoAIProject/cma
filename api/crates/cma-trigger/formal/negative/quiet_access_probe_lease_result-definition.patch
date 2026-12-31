@@ -1,0 +1,7 @@
+--- a/src/quiet_access_rules_spec.rs
++++ b/src/quiet_access_rules_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (result == Err(missing)) == (lease is None)
++    &&& result == Err(missing) ==> lease is None
+     &&& (result == Ok(None)) == (lease is Some && status != SandboxStatus::Active)

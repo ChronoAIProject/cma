@@ -1,0 +1,7 @@
+--- a/src/quiet_access_rules.rs
++++ b/src/quiet_access_rules.rs
+@@ -17,3 +17,3 @@
+     match lease {
+-        None => Err(missing),
++        None => Ok(None),
+         Some(lease) if matches!(status, SandboxStatus::Active) => Ok(Some(lease)),

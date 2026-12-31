@@ -4191,3 +4191,67 @@ fn worker_legacy_refusal_keeps_binding_validation() {
         (false, "launch_first_message_invalid")
     );
 }
+
+#[tokio::test]
+async fn quiet_access_grant_requires_active_sandbox_and_ready_connections() {
+    use cma_sandbox_domain::status::SandboxStatus;
+    use cma_trigger::waiting_quiet::schedule;
+    use layer2_core::sandbox::agent_access::AgentAccessError;
+    use std::cell::RefCell;
+
+    let lease = 61u64;
+    let trace = RefCell::new(Vec::new());
+    let cases = [
+        (
+            None,
+            SandboxStatus::Paused,
+            Ok(true),
+            Err(AgentAccessError::Conflict),
+            0,
+        ),
+        (
+            None,
+            SandboxStatus::Active,
+            Ok(true),
+            Err(AgentAccessError::Conflict),
+            0,
+        ),
+        (Some(&lease), SandboxStatus::Paused, Ok(true), Ok(()), 0),
+        (Some(&lease), SandboxStatus::Pausing, Ok(true), Ok(()), 0),
+        (Some(&lease), SandboxStatus::Reviving, Ok(true), Ok(()), 0),
+        (Some(&lease), SandboxStatus::Active, Ok(false), Ok(()), 1),
+        (
+            Some(&lease),
+            SandboxStatus::Active,
+            Err(AgentAccessError::CatalogChanged),
+            Err(AgentAccessError::CatalogChanged),
+            1,
+        ),
+        (
+            Some(&lease),
+            SandboxStatus::Active,
+            Ok(true),
+            Err(AgentAccessError::Forbidden),
+            2,
+        ),
+    ];
+    for (retained, status, readiness, expected, calls) in cases {
+        trace.borrow_mut().clear();
+        let result = schedule(
+            retained,
+            status,
+            async {
+                trace.borrow_mut().push("readiness");
+                readiness
+            },
+            async |observed| {
+                assert!(std::ptr::eq(observed, &lease));
+                trace.borrow_mut().push("grant");
+                Err::<(), _>(AgentAccessError::Forbidden)
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(trace.borrow().as_slice(), &["readiness", "grant"][..calls]);
+    }
+}

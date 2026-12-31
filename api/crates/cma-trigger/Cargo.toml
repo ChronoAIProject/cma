@@ -2027,6 +2027,7 @@ items = [
     "nyxid::NyxidTransport::read_requestable_catalog",
     "nyxid::requestable_rules::NyxidRequestableCredential",
     "nyxid::requestable_rules::NyxidRequestableCredential::Presented",
+    "nyxid::requestable_rules::NyxidRequestableCredential::Presented::value",
     "nyxid::requestable_rules::NyxidRequestableCredential::LookupOwner",
     "nyxid::requestable_rules::nyxid_requestable_credential",
     "nyxid::requestable_rules",
@@ -2364,6 +2365,17 @@ items = [
     "nyxid::github::choices_rules::github_account_observation_allowed",
     "nyxid::github::choices_rules::github_choice_source",
     "nyxid::NyxidTransport::github_inventory",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule an approved service-access grant only on the current Active Sandbox."
+items = [
+    "quiet_access_rules",
+    "quiet_access_rules::quiet_access_probe_lease",
+    "quiet_access_rules::quiet_access_ready_grant",
+    "waiting_quiet",
+    "waiting_quiet::schedule",
 ]
 
 [[package.metadata.cma.does_not]]

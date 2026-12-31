@@ -1,0 +1,7 @@
+--- a/src/quiet_access_rules_spec.rs
++++ b/src/quiet_access_rules_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (result == Ok(None)) == (readiness == Ok(false))
+-    &&& readiness is Err ==> result == Err(readiness->Err_0)
++    &&& readiness is Err ==> result is Err
+ }

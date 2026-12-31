@@ -1,0 +1,7 @@
+--- a/src/quiet_access_rules.rs
++++ b/src/quiet_access_rules.rs
+@@ -32,3 +32,3 @@
+         Ok(false) => Ok(None),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+     }

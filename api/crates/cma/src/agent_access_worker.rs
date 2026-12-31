@@ -22,7 +22,29 @@ use crate::store::MongoSandboxStore;
 mod effects;
 mod notification;
 mod updating;
-mod waiting_quiet;
+mod waiting_quiet {
+    use super::*;
+    use std::future::Future;
+
+    // formal: no decision — Supply the retained lease, observed status and the existing Mongo grant.
+    pub(super) async fn schedule(
+        store: &MongoSandboxStore,
+        record: &AgentAccessRecord,
+        sandbox: &layer2_core::sandbox::Sandbox,
+        connections_ready: impl Future<Output = Result<bool, AgentAccessError>>,
+    ) -> Result<(), AgentAccessError> {
+        cma_trigger::waiting_quiet::schedule(
+            record.lease.as_ref(),
+            sandbox.status,
+            connections_ready,
+            async |lease| store.grant_live_access_request_services(lease).await,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    mod tests;
+}
 
 pub(crate) struct AgentAccessWorker {
     store: Arc<MongoSandboxStore>,

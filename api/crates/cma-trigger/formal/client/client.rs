@@ -21,6 +21,7 @@ mod github_verification_client;
 mod github_recorded_scope_client;
 mod nyxid_requirements_client;
 mod nyxid_handoff_client;
+mod quiet_access_client;
 mod nyxid_requestable_client;
 
 verus! {
