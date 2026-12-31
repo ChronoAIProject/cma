@@ -99,6 +99,10 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> Self {
+        Self::with_exhaustion_notices(false).await
+    }
+
+    async fn with_exhaustion_notices(enabled: bool) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
         let writer = Client::with_uri_str(&uri).await.unwrap();
         let reader = Client::with_uri_str(&uri).await.unwrap();
@@ -111,6 +115,13 @@ impl Fixture {
             .create_collection(CREDIT_STANDING_COLLECTION)
             .await
             .unwrap();
+
+        if enabled {
+            database
+                .create_collection(cma_notifications::rules::notification_schema().items)
+                .await
+                .unwrap();
+        }
 
         let peer = Arc::new(StandingPeer {
             reply: Mutex::new((StatusCode::SERVICE_UNAVAILABLE, Value::Null)),
@@ -132,7 +143,8 @@ impl Fixture {
             )
             .with_state(peer.clone());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let client = |database| CreditStanding {
+        let client = |database: Database| CreditStanding {
+            exhaustion_notices: enabled.then(|| AutomaticNotifications::new(&database)),
             issuer: ISSUER.into(),
             service_id: SERVICE.into(),
             database,
@@ -539,6 +551,48 @@ async fn credit_adapter_does_not_fence_a_stop_after_a_newer_yes_commits() {
         .await
         .unwrap());
     current.abort_transaction().await.unwrap();
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds() {
+    use mongodb::bson::{doc, Document};
+
+    let f = Fixture::with_exhaustion_notices(true).await;
+    let payer = SubjectId::new(PAYER);
+    let items = f
+        .replica
+        .database
+        .collection::<Document>(cma_notifications::rules::notification_schema().items);
+
+    f.peer
+        .respond(StatusCode::OK, answer(7, "restricted", "wallet_on_hold"));
+    let restriction = f.standing.refresh_restriction(&payer).await.unwrap().unwrap();
+    assert_eq!(restriction.restricted_since_revision, Some(7));
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+
+    let mut exhausted = answer(8, "restricted", "credits_exhausted");
+    exhausted["restricted_since_revision"] = json!("7");
+    f.peer.respond(StatusCode::OK, exhausted);
+    for _ in 0..2 {
+        let restriction = f.standing.refresh_restriction(&payer).await.unwrap().unwrap();
+        assert_eq!(restriction.revision, 8);
+        assert_eq!(restriction.restricted_since_revision, Some(7));
+    }
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 1);
+    let item = items
+        .find_one(doc! {
+            "_id": {
+                "kind": "credit_used_up",
+                "object": ISSUER,
+                "cause": {"owner": PAYER, "service": SERVICE, "id": "7"},
+            },
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.get_str("recipient").unwrap(), PAYER);
     f.finish().await;
 }
 

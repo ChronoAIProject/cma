@@ -5,7 +5,11 @@ use crate::store::{
     account_deletions, commit_transaction, is_confirmed_body_retry, start_transaction,
     transaction_terminal::GuardedTerminal as _, CommitOutcome,
 };
-use cma_usage::credit_standing::{StandingEvidence, StandingUpdate};
+use cma_notifications::{
+    store::AutomaticNotifications,
+    triggers::{AutomaticAction, AutomaticCause, AutomaticTrigger, AvailableAction},
+};
+use cma_usage::credit_standing::{StagedExhaustionNotice, StandingEvidence, StandingUpdate};
 use layer2_core::SubjectId;
 use mongodb::error::{Error, Result};
 
@@ -39,22 +43,42 @@ impl CreditStanding {
                     return Ok(None);
                 }
                 let outcome = match proposed {
-                    StandingWrite::Hint(revision) => store
-                        .record_hint_in_session(&mut session, payer.as_str(), revision)
-                        .await
-                        .map(StandingUpdate::Stored),
-                    StandingWrite::Answer(evidence) => {
+                    StandingWrite::Hint(revision) => StandingUpdate::Stored(
                         store
-                            .record_answer_in_session(
-                                &mut session,
-                                payer.as_str(),
-                                evidence,
-                                clock()?,
-                            )
+                            .record_hint_in_session(&mut session, payer.as_str(), revision)
                             .await
+                            .map_err(driver)?,
+                    ),
+                    StandingWrite::Answer(evidence) => {
+                        let now_ms = clock()?;
+                        if let Some(notices) = &self.exhaustion_notices {
+                            let (outcome, notice) = store
+                                .record_answer_for_notice_in_session(
+                                    &mut session,
+                                    payer.as_str(),
+                                    evidence,
+                                    now_ms,
+                                )
+                                .await
+                                .map_err(driver)?;
+                            if let Some(notice) = notice {
+                                stage_credit_notice(notices, &mut session, notice).await?;
+                            }
+                            outcome
+                        } else {
+                            store
+                                .record_answer_in_session(
+                                    &mut session,
+                                    payer.as_str(),
+                                    evidence,
+                                    now_ms,
+                                )
+                                .await
+                                .map_err(driver)?
+                        }
                     }
                 };
-                outcome.map(Some).map_err(driver)
+                Ok(Some(outcome))
             }
             .await;
             match result {
@@ -81,4 +105,36 @@ impl CreditStanding {
             "credit standing transaction retries exhausted",
         ))
     }
+}
+
+// formal: core — Project the exact staged episode and person into one write on the caller's session. | cma_notifications::triggers::plan_automatic_upsert
+async fn stage_credit_notice(
+    notices: &AutomaticNotifications,
+    session: &mut mongodb::ClientSession,
+    notice: StagedExhaustionNotice,
+) -> Result<()> {
+    let episode = notice.restricted_since_revision.to_string();
+    let issuer = notice.issuer.as_str();
+    let payer = notice.payer.as_str();
+    let service = notice.service.as_str();
+    notices
+        .stage_automatic_notice(
+            session,
+            payer,
+            AutomaticTrigger::CreditUsedUp {
+                issuer,
+                service,
+                episode: &episode,
+            },
+            Some(AvailableAction {
+                subject: payer,
+                cause: AutomaticCause::ExhaustedCredit {
+                    issuer,
+                    service,
+                    episode: &episode,
+                },
+                action: AutomaticAction::AddCredit,
+            }),
+        )
+        .await
 }

@@ -7,6 +7,7 @@ use cma_core_store::credit_standing::{
     CreditAdmission, CreditObservation, CreditPreflight, CreditRead, CreditStart, CreditStopTarget,
     OwnerCreditStanding,
 };
+use cma_notifications::store::AutomaticNotifications;
 use cma_usage::credit_standing::{
     may_start, must_pause, CreditStanding as SavedStanding, CreditStandingStore,
     CreditStandingStoreError, NyxIdStandingAnswer, NyxIdStandingClient, NyxIdStandingError,
@@ -35,6 +36,7 @@ pub(super) struct CreditStanding {
     remote: NyxIdStandingClient,
     tokens: Arc<dyn ProducerTokenProvider>,
     hint_recorded: tokio::sync::Notify,
+    exhaustion_notices: Option<AutomaticNotifications>,
 }
 
 pub(super) async fn compose(
@@ -54,6 +56,19 @@ pub(super) async fn compose(
         .ok_or("credit stop requires the usage producer settings")?;
     let database = stores.runtime_switch_database();
     crate::store::MongoSandboxStore::require_credit_standing(&database).await?;
+    let exhaustion_notices = if config.features.automatic_notifications {
+        let collection = cma_notifications::rules::notification_schema().items;
+        database
+            .list_collection_names()
+            .filter(mongodb::bson::doc! { "name": collection })
+            .await
+            .map_err(|error| format!("credit notification schema unavailable: {error}"))?
+            .first()
+            .ok_or("credit notices require the notification schema")?;
+        Some(AutomaticNotifications::new(&database))
+    } else {
+        None
+    };
     let standing = CreditStanding {
         issuer: capture.owner_issuer.clone(),
         service_id: service_id.clone(),
@@ -66,6 +81,7 @@ pub(super) async fn compose(
         .map_err(|_| "could not configure the credit standing client")?,
         tokens: crate::sandbox_usage_export::producer_tokens(producer)?,
         hint_recorded: tokio::sync::Notify::new(),
+        exhaustion_notices,
     };
     Ok(Some(Arc::new(standing)))
 }
