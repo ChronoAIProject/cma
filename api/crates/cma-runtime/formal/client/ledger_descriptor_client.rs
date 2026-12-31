@@ -221,20 +221,21 @@ pub fn check_fresh_encoding(digest: Option<&str>) {
     let actual = fresh_intent_encoding(digest);
     let actual_literal = fresh_intent_encoding(Some("original"));
     let historical = fresh_intent_encoding(None);
-    assert((match (digest, actual) {
+    let ghost correct = (match (digest, actual) {
         (Some(text), Some(sealed)) => sealed.version == 1 && sealed.digest == text,
         (None, None) => true,
         _ => false,
     }) && (match actual_literal {
         Some(sealed) => sealed.version == 1 && sealed.digest == "original",
         None => false,
-    }) && historical.is_none()); // checks fresh_encoding_rule with ledger_descriptor_client::check_fresh_encoding in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
+    }) && historical.is_none();
+    assert(correct); // checks fresh_encoding_rule with ledger_descriptor_client::check_fresh_encoding in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
 }
 
 pub fn check_fresh_descriptor(store: String, home: Option<&str>, path: (u8, u8, u8), generation: u64) {
     let ghost original_store = store;
     let actual = fresh_descriptor::<u8, u8>(store, "sandbox", home, path, generation);
-    assert(match (home, actual) {
+    let ghost correct = match (home, actual) {
         (None, None) => true,
         (Some(bound), Some(descriptor)) => {
             &&& descriptor.store == original_store && descriptor.sandbox == "sandbox" && descriptor.home == bound
@@ -243,7 +244,8 @@ pub fn check_fresh_descriptor(store: String, home: Option<&str>, path: (u8, u8, 
             &&& descriptor.pages == 262_144 && descriptor.predecessor.is_none()
         },
         _ => false,
-    }); // checks fresh_descriptor_rule with ledger_descriptor_client::check_fresh_descriptor in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
+    };
+    assert(correct); // checks fresh_descriptor_rule with ledger_descriptor_client::check_fresh_descriptor in ledger_descriptor::fresh_descriptor_and_encoding_keep_original_identity
 }
 
 pub fn check_barrier_publication(parent: u8, marker: u8, empty: bool) {
