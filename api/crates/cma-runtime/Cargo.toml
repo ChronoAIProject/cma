@@ -2046,7 +2046,6 @@ items = [
     "retirement_stage_rules::artifact_directory_created",
 ]
 
-++ b/api/crates/cma-runtime/Cargo.toml
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Decide detached archive publication, retry and withdrawal order."
