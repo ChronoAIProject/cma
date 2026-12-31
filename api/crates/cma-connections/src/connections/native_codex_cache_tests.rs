@@ -121,3 +121,61 @@ async fn native_cache_reads_atomic_replacement_and_rejects_nonprivate_files() {
         SubscriptionError::InvalidAccount
     );
 }
+
+#[tokio::test]
+async fn native_process_keeps_and_cleans_its_private_home() {
+    let fixture = Fixture::new();
+    let cache = SecretValue::new("synthetic native cache".to_owned());
+    let failed_home = fixture.0.join("failed");
+    let failed = NativeCodex::open_with_home(
+        &fixture.0.join("missing-binary"),
+        Some(&cache),
+        failed_home.clone(),
+    )
+    .await;
+    assert!(matches!(failed, Err(SubscriptionError::Unavailable)));
+    assert!(!failed_home.exists());
+
+    let binary = fixture.write(
+        "native-fixture",
+        r#"#!/bin/sh
+IFS= read -r request || exit 1
+case "$request" in *'"id":1'*) ;; *) exit 2 ;; esac
+printf '%s\n' '{"id":1,"result":{}}'
+IFS= read -r notice || exit 1
+IFS= read -r request || exit 1
+case "$request" in *'"id":2'*) ;; *) exit 3 ;; esac
+printf '%s\n' '{"id":1,"result":"earlier reply"}'
+printf '%s\n' '{"id":2,"result":"current reply"}'
+while IFS= read -r request; do :; done
+"#,
+    );
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let home = fixture.0.join("active");
+    let mut native = NativeCodex::open_with_home(&binary, Some(&cache), home.clone())
+        .await
+        .unwrap();
+    let seeded = home.join("auth.json");
+    assert_eq!(
+        fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&seeded).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(fs::read_to_string(seeded).unwrap(), cache.expose());
+    assert_eq!(
+        native.call("fixture/read", json!({})).await.unwrap(),
+        json!("current reply")
+    );
+
+    drop(native);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while home.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("native process cleanup did not retire its private home");
+}

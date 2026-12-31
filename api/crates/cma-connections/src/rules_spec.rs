@@ -1198,4 +1198,25 @@ pub open spec fn refresh_domain_error_rule<D, S>(
     }
 }
 
+pub open spec fn native_home_plan_rule<T>(cache: Option<T>, result: NativeHomePlan<T>) -> bool {
+    &&& result.directory_mode == 0o700
+    &&& (result.seed is Some) <==> cache is Some
+    &&& (result.seed is Some) ==> result.seed->Some_0 == (cache->Some_0, 0o600u32)
+}
+
+pub open spec fn native_spawn_result_rule<C, E>(observed: Result<C, E>, result: NativeSpawn<C, E>) -> bool {
+    &&& result.child == observed
+    &&& result.remove_home <==> observed is Err
+}
+
+pub open spec fn native_cleanup_rule<R, E, H>(runtime: Result<R, E>, home: Option<H>, result: Option<(R, Option<H>)>) -> bool {
+    &&& (result is Some) <==> runtime is Ok
+    &&& (result is Some) ==> result->Some_0 == (runtime->Ok_0, home)
+}
+
+pub open spec fn native_login_failure_rule(error: SubscriptionError, result: LoginFailure) -> bool {
+    &&& (result is Expired) <==> error is Expired
+    &&& (result is Cancelled) <==> error is Cancelled
+}
+
 }

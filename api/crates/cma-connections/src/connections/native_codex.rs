@@ -69,23 +69,34 @@ pub(crate) struct NativeCodex {
 }
 
 impl NativeCodex {
+    // formal: core — Apply the private native home plan and preserve the cleanup selected by the spawn result. | rules::native_home_plan
     pub(crate) async fn open(
         binary: &Path,
         cache: Option<&SecretValue>,
     ) -> Result<Self, SubscriptionError> {
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
         let home = std::env::temp_dir().join(format!("cma-codex-oauth-{}", uuid::Uuid::new_v4()));
+        Self::open_with_home(binary, cache, home).await
+    }
+
+    // formal: core — Seed only the supplied cache in the private home and remove that home if the spawn fails. | rules::native_home_plan
+    async fn open_with_home(
+        binary: &Path,
+        cache: Option<&SecretValue>,
+        home: PathBuf,
+    ) -> Result<Self, SubscriptionError> {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        let plan = crate::rules::native_home_plan(cache);
         std::fs::DirBuilder::new()
-            .mode(0o700)
+            .mode(plan.directory_mode)
             .create(&home)
             .map_err(|_| SubscriptionError::Unavailable)?;
         let spawn = || -> Result<Child, SubscriptionError> {
-            if let Some(cache) = cache {
+            if let Some((cache, mode)) = plan.seed {
                 use std::io::Write as _;
                 let mut file = std::fs::OpenOptions::new()
                     .create_new(true)
                     .write(true)
-                    .mode(0o600)
+                    .mode(mode)
                     .open(home.join("auth.json"))
                     .map_err(|_| SubscriptionError::Unavailable)?;
                 file.write_all(cache.expose().as_bytes())
@@ -106,13 +117,11 @@ impl NativeCodex {
                 .spawn()
                 .map_err(|_| SubscriptionError::Unavailable)
         };
-        let mut child = match spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&home);
-                return Err(error);
-            }
-        };
+        let launch = crate::rules::native_spawn_result(spawn());
+        if launch.remove_home {
+            let _ = std::fs::remove_dir_all(&home);
+        }
+        let mut child = launch.child?;
         let input = child.stdin.take().ok_or(SubscriptionError::Unavailable)?;
         let output = BufReader::new(child.stdout.take().ok_or(SubscriptionError::Unavailable)?);
         let mut native = Self {
@@ -152,11 +161,12 @@ impl NativeCodex {
         Ok(login)
     }
 
+    // formal: core — Match the original login completion and preserve its result or the existing expiry on timeout. | rules::native_completion
     pub(crate) async fn wait_login(
         &mut self,
         login: &DeviceLogin,
     ) -> Result<SecretValue, SubscriptionError> {
-        tokio::time::timeout(LOGIN_TIMEOUT, async {
+        let observed = tokio::time::timeout(LOGIN_TIMEOUT, async {
             loop {
                 if let Some((id, success)) = self.completed.take() {
                     use crate::rules::NativeLoginCompletion;
@@ -174,10 +184,11 @@ impl NativeCodex {
                 self.notification(&frame);
             }
         })
-        .await
-        .map_err(|_| SubscriptionError::Expired)?
+        .await;
+        crate::rules::refresh_cached_value(observed.ok(), SubscriptionError::Expired)?
     }
 
+    // formal: core — Read the cache only after the native response reports the accepted account type. | rules::native_account_type
     pub(crate) async fn refresh(&mut self) -> Result<SecretValue, SubscriptionError> {
         let result = self
             .call("account/read", json!({"refreshToken":true}))
@@ -190,25 +201,31 @@ impl NativeCodex {
         self.cache().await
     }
 
+    // formal: no decision — Send the original login ID and forward the native call result.
     pub(crate) async fn cancel(&mut self, id: &str) -> Result<(), SubscriptionError> {
         self.call("account/login/cancel", json!({"loginId":id}))
             .await?;
         Ok(())
     }
 
+    // formal: core — Select the original native home or return its existing missing-home refusal. | rules::refresh_cached_value
     async fn cache(&self) -> Result<SecretValue, SubscriptionError> {
-        let path = self
-            .home
-            .as_ref()
-            .ok_or(SubscriptionError::Unavailable)?
-            .join("auth.json");
+        let home = crate::rules::refresh_cached_value(
+            self.home.as_ref(),
+            SubscriptionError::Unavailable,
+        )?;
+        let path = home.join("auth.json");
         read_native_cache(&path).await
     }
 
+    // formal: core — Use the next request ID and the verified reply selection and keep the original timeout refusal. | rules::native_reply
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, SubscriptionError> {
-        self.next_id += 1;
-        let id = self.next_id;
-        tokio::time::timeout(CALL_TIMEOUT, async {
+        let id = crate::rules::candidate_revision(
+            self.next_id,
+            super::subscription_store::overflow_subscription_revision,
+        );
+        self.next_id = id;
+        let observed = tokio::time::timeout(CALL_TIMEOUT, async {
             self.send(json!({"id":id, "method":method, "params":params}))
                 .await?;
             loop {
@@ -228,10 +245,11 @@ impl NativeCodex {
                 }
             }
         })
-        .await
-        .map_err(|_| SubscriptionError::Unavailable)?
+        .await;
+        crate::rules::refresh_cached_value(observed.ok(), SubscriptionError::Unavailable)?
     }
 
+    // formal: core — Write the serialized payload with the verified terminator and flush only after the write succeeds. | rules::terminate_frame
     async fn send(&mut self, value: Value) -> Result<(), SubscriptionError> {
         let mut bytes =
             Zeroizing::new(serde_json::to_vec(&value).map_err(|_| SubscriptionError::Unavailable)?);
@@ -246,6 +264,7 @@ impl NativeCodex {
             .map_err(|_| SubscriptionError::Unavailable)
     }
 
+    // formal: core — Parse only the bounded, terminated bytes approved by the native frame rule. | rules::valid_native_frame
     async fn frame(&mut self) -> Result<Value, SubscriptionError> {
         let mut bytes = Zeroizing::new(Vec::new());
         let size = (&mut self.output)
@@ -259,6 +278,7 @@ impl NativeCodex {
         serde_json::from_slice(&bytes).map_err(|_| SubscriptionError::Unavailable)
     }
 
+    // formal: core — Store the exact ID and success from a recognized complete notification. | rules::native_login_notification
     fn notification(&mut self, frame: &Value) {
         if let Some((id, success)) = crate::rules::native_login_notification(
             frame.get("method").and_then(Value::as_str),
@@ -292,6 +312,7 @@ fn validate_device_login(login: &DeviceLogin) -> Result<(), SubscriptionError> {
     Ok(())
 }
 
+// formal: core — Read through the checked descriptor and retain only the bounded, validated private cache. | rules::valid_cache_file
 async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {
     use crate::rules::NATIVE_CACHE_BYTES;
     use std::os::unix::fs::MetadataExt as _;
@@ -331,13 +352,16 @@ async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError
 mod cache_tests;
 
 impl Drop for NativeCodex {
+    // formal: core — Stop an existing child and schedule its exact cleanup only if the runtime is available. | rules::native_cleanup
     fn drop(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
         };
         let _ = child.start_kill();
         let home = self.home.take();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        if let Some((runtime, home)) =
+            crate::rules::native_cleanup(tokio::runtime::Handle::try_current(), home)
+        {
             runtime.spawn(async move {
                 let _ = child.wait().await;
                 if let Some(home) = home {

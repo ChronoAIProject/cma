@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2170,1 +2170,1 @@
+-            Some(cache) => Some((cache, 0o600)),
++            Some(cache) => Some((cache, 0o644)),

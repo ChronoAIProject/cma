@@ -1970,4 +1970,34 @@ pub fn check_refresh_domain_error() {
     assert(domain is Some && *domain->Some_0 == 17); // checks refresh_domain_error_rule with check_refresh_domain_error in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
 }
 
+pub fn check_native_home_plan() {
+    let bare = native_home_plan::<u64>(None);
+    let seeded = native_home_plan(Some(7u64));
+    assert(bare.seed is None && bare.directory_mode == 0o700);
+    assert(seeded.seed == Some((7, 0o600)) && seeded.directory_mode == 0o700); // checks native_home_plan_rule with check_native_home_plan in connections::native_codex::cache_tests::native_process_keeps_and_cleans_its_private_home
+}
+
+pub fn check_native_spawn_result() {
+    let rejected = native_spawn_result::<u64, u32>(Err(19));
+    let started = native_spawn_result::<u64, u32>(Ok(7));
+    assert(started.child == Ok(7) && !started.remove_home);
+    assert(rejected.child == Err(19) && rejected.remove_home); // checks native_spawn_result_rule with check_native_spawn_result in connections::native_codex::cache_tests::native_process_keeps_and_cleans_its_private_home
+}
+
+pub fn check_native_cleanup() {
+    let cleanup = native_cleanup::<u64,u32,u16>(Ok(3), Some(5));
+    let no_home = native_cleanup::<u64,u32,u16>(Ok(3), None);
+    let no_runtime = native_cleanup::<u64,u32,u16>(Err(7), Some(5));
+    assert(no_home == Some((3, None)) && no_runtime is None);
+    assert(cleanup == Some((3, Some(5)))); // checks native_cleanup_rule with check_native_cleanup in connections::native_codex::cache_tests::native_process_keeps_and_cleans_its_private_home
+}
+
+pub fn check_native_login_failure() {
+    let earlier = native_login_failure(SubscriptionError::Expired);
+    let cancelled = native_login_failure(SubscriptionError::Cancelled);
+    let invalid = native_login_failure(SubscriptionError::InvalidAccount);
+    assert(earlier is Expired && invalid is Failed);
+    assert(cancelled is Cancelled); // checks native_login_failure_rule with check_native_login_failure in connections::subscriptions::tests::login_is_owner_bound_resumable_and_cancellation_fences_completion
+}
+
 }

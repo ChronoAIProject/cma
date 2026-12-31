@@ -61,6 +61,7 @@ struct PinnedNativeAuth {
 
 #[async_trait::async_trait]
 impl NativeSubscriptionAuth for PinnedNativeAuth {
+    // formal: core — Start the exact accepted native login and send its original completion or cancellation. | rules::native_completion
     async fn start(&self) -> Result<NativeLogin, SubscriptionError> {
         let mut native = NativeCodex::open(&self.binary, None).await?;
         let device = native.login().await?;
@@ -84,6 +85,7 @@ impl NativeSubscriptionAuth for PinnedNativeAuth {
         })
     }
 
+    // formal: core — Send the exact current cache to the pinned process and return the accepted refresh result. | rules::native_account_type
     async fn refresh(&self, cache: &SecretValue) -> Result<SecretValue, SubscriptionError> {
         let mut native = NativeCodex::open(&self.binary, Some(cache)).await?;
         native.refresh().await
@@ -227,6 +229,7 @@ impl CodexSubscriptions {
         .await
     }
 
+    // formal: core — Retain the original enrolled owner and intent and apply the checked completion, expiry and cancellation rules before publication. | rules::native_login_failure
     async fn await_login(&self, owner: SubjectId, pending: PendingLogin, mut native: NativeLogin) {
         let mut heartbeat = tokio::time::interval(HEARTBEAT);
         heartbeat.tick().await;
@@ -248,9 +251,7 @@ impl CodexSubscriptions {
                     .is_ok_and(|tokens| tokens.usable_at(SystemTime::now()));
                 Ok((cache, usable))
             }
-            Err(SubscriptionError::Expired) => Err(LoginFailure::Expired),
-            Err(SubscriptionError::Cancelled) => Err(LoginFailure::Cancelled),
-            Err(_) => Err(LoginFailure::Failed),
+            Err(error) => Err(crate::rules::native_login_failure(error)),
         };
         let (cache, state) = match crate::rules::completed_login(observed) {
             Ok(cache) => (Some(cache), BrokerHandoffState::Satisfied),
@@ -267,7 +268,7 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: blocked — SystemTime and the async SubscriptionStore supply clock and CAS observations. owns_pending, login_write_expired, build_login_update, take_subscription_attempt and subscription_write enforce authority, refusal order and the existing retry budget. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: core — Apply the precise pending-owner, expiry, revision and bounded CAS rules to the original store record. | rules::login_write_expired
     async fn update_login(
         &self,
         owner: &SubjectId,
@@ -286,7 +287,7 @@ impl CodexSubscriptions {
                 .filter(|login| {
                     crate::rules::owns_pending(
                         crate::rules::same_login(&login.intent, intent),
-                        login.state == BrokerHandoffState::Pending,
+                        crate::rules::is_pending_login_tag(login.state as u8),
                     )
                 })
                 .ok_or(SubscriptionError::Changed)?;

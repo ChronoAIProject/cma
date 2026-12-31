@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2184,1 +2184,1 @@
+-    let remove_home = observed.is_err();
++    let remove_home = false;

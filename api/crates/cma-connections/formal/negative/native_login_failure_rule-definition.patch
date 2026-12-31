@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1219,1 +1219,1 @@
+-    &&& (result is Cancelled) <==> error is Cancelled
++    &&& (result is Cancelled) ==> error is Cancelled

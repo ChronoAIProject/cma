@@ -2155,3 +2155,49 @@ pub fn refresh_domain_error<'a, D, S>(observed: &'a RefreshSourceFailure<D, S>) 
         RefreshSourceFailure::Source(_) => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeHomePlan<T> {
+    pub directory_mode: u32,
+    pub seed: Option<(T, u32)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_home_plan_rule(cache, result)))]
+pub fn native_home_plan<T>(cache: Option<T>) -> NativeHomePlan<T> {
+    NativeHomePlan {
+        directory_mode: 0o700,
+        seed: match cache {
+            Some(cache) => Some((cache, 0o600)),
+            None => None,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeSpawn<C, E> {
+    pub child: Result<C, E>,
+    pub remove_home: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_spawn_result_rule(observed, result)))]
+pub fn native_spawn_result<C, E>(observed: Result<C, E>) -> NativeSpawn<C, E> {
+    let remove_home = observed.is_err();
+    NativeSpawn { child: observed, remove_home }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cleanup_rule(runtime, home, result)))]
+pub fn native_cleanup<R, E, H>(runtime: Result<R, E>, home: Option<H>) -> Option<(R, Option<H>)> {
+    match runtime {
+        Ok(runtime) => Some((runtime, home)),
+        Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_login_failure_rule(error, result)))]
+pub fn native_login_failure(error: SubscriptionError) -> LoginFailure {
+    match error {
+        SubscriptionError::Expired => LoginFailure::Expired,
+        SubscriptionError::Cancelled => LoginFailure::Cancelled,
+        _ => LoginFailure::Failed,
+    }
+}

@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1204,1 +1204,1 @@
+-    &&& (result.seed is Some) ==> result.seed->Some_0 == (cache->Some_0, 0o600u32)
++    &&& (result.seed is Some) ==> cache is Some

@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2202,1 +2202,1 @@
+-        SubscriptionError::Cancelled => LoginFailure::Cancelled,
++        SubscriptionError::Cancelled => LoginFailure::Failed,
