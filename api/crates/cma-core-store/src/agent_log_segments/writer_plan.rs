@@ -63,7 +63,7 @@ const _: () = {
     );
 };
 
-// formal: core — Enforce the inclusive publication batch bound. | Tracing and domain error | Log the original count and limit on refusal. | agent_log_segments::writer_plan::rollover::append_batch_size_valid
+// formal: core — Enforce the inclusive publication batch bound. | Tracing and domain error | Log the original count and limit on refusal. | agent_log_segments::writer_plan::rollover::append_batch_size_allowed
 pub fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError> {
     if rollover::append_batch_size_allowed(pending) {
         Ok(())
@@ -90,7 +90,7 @@ pub struct EncodedBatch {
 impl EncodedBatch {
     /// Encode exactly the documents that will be inserted, including query
     /// fields and IDs. Never estimate JSON text or rewrite retained source BSON.
-    // formal: core — Encode a bounded contiguous publication batch. | BSON serialization and construction | Borrow the original entry in source order, carry its turn state, and apply the checked row step. | writer_plan::batch::writer_batch_step_rule
+    // formal: core — Encode a bounded contiguous publication batch. | BSON serialization and construction | Borrow the original entry in source order, carry its turn state, and apply the checked row step. | agent_log_segments::writer_plan::batch::append
     pub fn for_turn(
         head: &Head,
         entries: &[AgentLogEntry],
@@ -155,7 +155,7 @@ pub struct PublicationPlan {
     pub seal: Option<Seal>,
 }
 
-// formal: core — Build the next head and optional seal. | BSON, domain errors and digest | Apply the verified preflight, rollover and successor rules and carry the returned seal into the head link. | agent_log_segments::writer_plan::link::writer_head_link_rule
+// formal: core — Build the next head and optional seal. | BSON, domain errors and digest | Apply the verified preflight, rollover and successor rules and carry the returned seal into the head link. | agent_log_segments::writer_plan::link::head_link
 pub fn plan(
     current: &Head,
     leaves: Binary,
@@ -243,7 +243,7 @@ pub fn plan(
 }
 
 /// Read-only admission hint. Final publication recaptures and validates source.
-// formal: core — Determine whether the normal publication needs a rollover. | Encoded BSON batch | Validate and encode the original entries before querying their count and byte size. | agent_log_segments::writer_plan::rollover::normal_rollover_rule
+// formal: core — Determine whether the normal publication needs a rollover. | Encoded BSON batch | Validate and encode the original entries before querying their count and byte size. | agent_log_segments::writer_plan::rollover::normal_required
 pub fn needs_normal_rollover(
     head: &Head,
     entries: &[AgentLogEntry],
@@ -255,10 +255,10 @@ pub fn needs_normal_rollover(
         (head.active_count, head.active_bytes),
         (batch.count(), batch.encoded_bytes),
     )
-    .ok_or_else(capacity)
+    .ok_or_else(capacity_error)
 }
 
-// formal: core — Build the seal for the exact active segment. | BSON, formatting and digest | Render the planned fields and check the original serialized bytes before publication. | agent_log_segments::writer_plan::seal_fields::writer_seal_fields_rule
+// formal: core — Build the seal for the exact active segment. | BSON, formatting and digest | Render the planned fields and check the original serialized bytes before publication. | agent_log_segments::writer_plan::seal_fields::fields
 fn seal(
     head: &Head,
     leaves: Binary,
