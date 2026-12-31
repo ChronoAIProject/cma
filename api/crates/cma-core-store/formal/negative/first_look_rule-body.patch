@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules.rs
++++ b/src/sandbox_quarantine/rules.rs
+@@ -21,3 +21,3 @@
+ pub fn first_look<S>(marked: bool, sandbox: Option<S>) -> FirstLook<S> {
+-    if marked {
++    if marked && sandbox.is_none() {
+         return FirstLook::Held;

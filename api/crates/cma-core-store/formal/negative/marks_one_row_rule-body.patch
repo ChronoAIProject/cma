@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules.rs
++++ b/src/sandbox_quarantine/rules.rs
+@@ -77,3 +77,3 @@
+ pub fn marks_one_row(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

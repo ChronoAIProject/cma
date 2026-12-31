@@ -5,23 +5,29 @@ use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use mongodb::{
     bson::{doc, Bson, Document},
     error::Error,
-    Collection,
+    ClientSession, Collection,
 };
 use sha2::{Digest, Sha256};
 
 use crate::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
-use crate::transaction_terminal::publication::{
-    commit_transaction, start_transaction, CommitOutcome,
-};
+use crate::transaction_terminal::publication::{commit_transaction, start_transaction};
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::work_schema::envelope;
 
+pub mod rules;
+use rules::{
+    first_look, marks_one_row, quarantine_step, recheck, Checked, CurrentRow, FirstLook, Kept,
+    QuarantineEnd, QuarantineStage, QuarantineStep,
+};
+
 pub const FIELD: &str = "retained_sandbox_quarantine";
 
+// formal: blocked — Tell whether a row carries the mark. | BSON Document | A mark of any type counts. No choice here. | sandbox_quarantine::a_marked_row_is_never_selected
 pub fn contains(row: &Document) -> bool {
     row.contains_key(FIELD)
 }
 
+// formal: blocked — Add the absence of the mark to a filter. | BSON Document | No choice here. | sandbox_quarantine::a_marked_row_is_never_selected
 pub fn exclude(mut filter: Document) -> Document {
     filter.insert(FIELD, doc! {"$exists": false});
     filter
@@ -46,117 +52,53 @@ pub struct QuarantineParts {
 
 /// The cursor establishes the candidate. Decode again in the write transaction
 /// so a concurrent repair cannot be mistaken for the corrupt snapshot.
+// formal: core — Serve a healthy row, pass over a marked one and recheck a damaged one. | BSON Document | The caller's decoder tells which row is healthy. | sandbox_quarantine::rules::first_look
 pub async fn retained(
     rows: &Collection<Document>,
     row: Document,
     parts: QuarantineParts,
 ) -> Result<Option<Sandbox>, String> {
-    if contains(&row) {
-        return Ok(None);
+    match first_look(contains(&row), (parts.read_sandbox)(&row).ok()) {
+        FirstLook::Held => Ok(None),
+        FirstLook::Healthy(sandbox) => Ok(Some(sandbox)),
+        FirstLook::Damaged => quarantine(rows, &row, parts).await,
     }
-    if let Ok(sandbox) = (parts.read_sandbox)(&row) {
-        return Ok(Some(sandbox));
-    }
+}
+
+// formal: core — Repeat a lost attempt a bounded number of times, and report how the last one ended. | MongoDB driver, tracing and metrics | A row without an identity is refused before the first attempt. Five lost attempts are reported as contention. | sandbox_quarantine::rules::quarantine_step
+async fn quarantine(
+    rows: &Collection<Document>,
+    row: &Document,
+    parts: QuarantineParts,
+) -> Result<Option<Sandbox>, String> {
     let id = row
         .get("_id")
         .ok_or("retained Sandbox is missing its Mongo identity")?;
-    let identity = doc! {"_id": {"$eq": id}};
-    let quarantine_filter = (parts.without_claim)(exclude(identity.clone()));
     let identity_hash = format!("{:x}", Sha256::digest(id.to_string().as_bytes()));
     let marker =
         doc! {"reason": "invalid_retained_sandbox", "detected_at": layer2_core::now_rfc3339()};
-    let update = doc! {"$set": { (FIELD): marker }};
     for _ in 0..TRANSACTION_ATTEMPTS {
-        let mut session = rows.client().start_session().await.map_err(|error| {
-            quarantine_io(
-                parts,
-                &error,
-                false,
-                "cannot start retained Sandbox quarantine session",
-            )
-        })?;
-        if let Err(error) = start_transaction(&mut session).await {
-            if is_transient(&error) {
-                continue;
+        let end = quarantine_once(rows, id, &marker, parts).await;
+        match quarantine_step(end) {
+            QuarantineStep::Again => {}
+            QuarantineStep::Kept(Kept::Gone) => return Ok(None),
+            QuarantineStep::Kept(Kept::Healthy(sandbox)) => return Ok(Some(sandbox)),
+            QuarantineStep::Kept(Kept::Unknown) => {
+                (parts.log_held_document)("sandboxes", Some(id));
+                return Ok(None);
             }
-            return Err(quarantine_io(
-                parts,
-                &error,
-                false,
-                "cannot start retained Sandbox quarantine transaction",
-            ));
-        }
-        let current = match rows
-            .find_one(exclude(identity.clone()))
-            .session(&mut session)
-            .await
-        {
-            Ok(current) => current,
-            Err(error) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
+            QuarantineStep::Kept(Kept::Claimed) => {
+                // A claimed hierarchy may already have lost descendants. Leave
+                // the operation intact and report this as a distinct repair case.
+                tracing::error!(
+                    alert = "CmaClaimedSandboxQuarantineDeferred",
+                    sandbox_identity_sha256 = %identity_hash,
+                    "retained Sandbox needs repair during account erasure"
+                );
+                metrics::counter!("cma_claimed_sandbox_quarantine_deferred_total").increment(1);
+                return Ok(None);
             }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(quarantine_io(
-                    parts,
-                    &error,
-                    false,
-                    "cannot recheck retained Sandbox before quarantine",
-                ));
-            }
-        };
-        let Some(current) = current else {
-            let _ = session.abort_guarded().await;
-            return Ok(None);
-        };
-        // An older reader cannot establish corruption in an unknown envelope.
-        if envelope::require(&current).is_err() {
-            let _ = session.abort_guarded().await;
-            (parts.log_held_document)("sandboxes", Some(id));
-            return Ok(None);
-        }
-        if let Ok(sandbox) = (parts.read_sandbox)(&current) {
-            let _ = session.abort_guarded().await;
-            return Ok(Some(sandbox));
-        }
-        if current.contains_key(parts.claim_field) {
-            let _ = session.abort_guarded().await;
-            // A claimed hierarchy may already have lost descendants. Leave
-            // the operation intact and report this as a distinct repair case.
-            tracing::error!(
-                alert = "CmaClaimedSandboxQuarantineDeferred",
-                sandbox_identity_sha256 = %identity_hash,
-                "retained Sandbox needs repair during account erasure"
-            );
-            metrics::counter!("cma_claimed_sandbox_quarantine_deferred_total").increment(1);
-            return Ok(None);
-        }
-        match rows
-            .update_one(quarantine_filter.clone(), update.clone())
-            .session(&mut session)
-            .await
-        {
-            Ok(result) if result.matched_count == 1 => {}
-            Ok(_) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                if is_transient(&error) {
-                    continue;
-                }
-                return Err(quarantine_io(
-                    parts,
-                    &error,
-                    true,
-                    "cannot quarantine retained Sandbox",
-                ));
-            }
-        }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {
+            QuarantineStep::Marked => {
                 // Never put the original BSON, owner, or decoder output into telemetry.
                 tracing::error!(
                     alert = "CmaRetainedSandboxQuarantined",
@@ -166,14 +108,13 @@ pub async fn retained(
                 metrics::counter!("cma_retained_sandbox_quarantines_total").increment(1);
                 return Ok(None);
             }
-            CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => continue,
-            CommitOutcome::Failed(error) => {
-                return Err(quarantine_io(
-                    parts,
-                    &error,
-                    true,
-                    "cannot commit retained Sandbox quarantine",
-                ));
+            QuarantineStep::Refused {
+                text,
+                can_be_stored,
+                error,
+            } => {
+                (parts.report_failure)(&error, can_be_stored);
+                return Err(text.into());
             }
         }
     }
@@ -181,12 +122,76 @@ pub async fn retained(
     Err("retained Sandbox changed during quarantine".into())
 }
 
-fn quarantine_io(
+// formal: core — Read the row again in its own transaction and mark it only when it is still damaged. | MongoDB driver | Every other end aborts the transaction. An error of the abort call is ignored, as before. | sandbox_quarantine::rules::recheck
+async fn quarantine_once(
+    rows: &Collection<Document>,
+    id: &Bson,
+    marker: &Document,
     parts: QuarantineParts,
-    error: &Error,
-    ambiguous_write: bool,
-    message: &str,
-) -> String {
-    (parts.report_failure)(error, ambiguous_write);
-    message.into()
+) -> QuarantineEnd<Sandbox, Error> {
+    let mut session = match rows.client().start_session().await {
+        Ok(session) => session,
+        Err(error) => return driver_failure(QuarantineStage::Session, error),
+    };
+    if let Err(error) = start_transaction(&mut session).await {
+        return driver_failure(QuarantineStage::Begin, error);
+    }
+    let identity = doc! {"_id": {"$eq": id}};
+    let unmarked = exclude(identity);
+    let current = match rows.find_one(unmarked.clone()).session(&mut session).await {
+        Ok(current) => current,
+        Err(error) => {
+            let _ = session.abort_guarded().await;
+            return driver_failure(QuarantineStage::Recheck, error);
+        }
+    };
+    let facts = current.as_ref().map(|row| current_row(row, parts));
+    match recheck(facts) {
+        Checked::Kept(kept) => {
+            let _ = session.abort_guarded().await;
+            QuarantineEnd::Kept(kept)
+        }
+        Checked::Damaged => {
+            let unclaimed = (parts.without_claim)(unmarked);
+            mark_row(rows, &mut session, unclaimed, marker).await
+        }
+    }
+}
+
+// formal: blocked — Read what the recheck decides on. | BSON Document and the caller's decoder | An older reader cannot establish corruption in an unknown envelope, so that fact is separate. No choice here. | sandbox_quarantine::a_kept_row_ends_its_transaction_without_a_write
+fn current_row(row: &Document, parts: QuarantineParts) -> CurrentRow<Sandbox> {
+    CurrentRow {
+        known: envelope::require(row).is_ok(),
+        healthy: (parts.read_sandbox)(row).ok(),
+        claimed: row.contains_key(parts.claim_field),
+    }
+}
+
+// formal: core — Write the mark and commit it only when exactly this row took it. | MongoDB driver | The filter refuses a row that was marked or claimed meanwhile. Every other end aborts. | sandbox_quarantine::rules::marks_one_row
+async fn mark_row(
+    rows: &Collection<Document>,
+    session: &mut ClientSession,
+    filter: Document,
+    marker: &Document,
+) -> QuarantineEnd<Sandbox, Error> {
+    let update = doc! {"$set": { (FIELD): marker }};
+    let written = rows.update_one(filter, update).session(&mut *session).await;
+    let end = match written {
+        Ok(result) if marks_one_row(result.matched_count) => {
+            return QuarantineEnd::Sent(commit_transaction(session).await);
+        }
+        Ok(_) => QuarantineEnd::Unmatched,
+        Err(error) => driver_failure(QuarantineStage::Write, error),
+    };
+    let _ = session.abort_guarded().await;
+    end
+}
+
+// formal: blocked — Keep the stage, the error and the driver's own label of a failure. | MongoDB driver | No choice here. | sandbox_quarantine::a_failure_keeps_its_stage_and_the_label_of_the_driver
+fn driver_failure<S>(stage: QuarantineStage, error: Error) -> QuarantineEnd<S, Error> {
+    QuarantineEnd::Failed {
+        stage,
+        transient: is_transient(&error),
+        error,
+    }
 }

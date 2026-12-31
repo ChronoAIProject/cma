@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules.rs
++++ b/src/sandbox_quarantine/rules.rs
+@@ -68,3 +68,3 @@
+     }
+-    if row.claimed {
++    if false {
+         return Checked::Kept(Kept::Claimed);

@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules_spec.rs
++++ b/src/sandbox_quarantine/rules_spec.rs
+@@ -17,3 +17,3 @@
+                 Checked::Kept(Kept::Claimed) => row.known && row.healthy is None && row.claimed,
+-                Checked::Damaged => row.known && row.healthy is None && !row.claimed,
++                Checked::Damaged => row.known && row.healthy is None,
+             },

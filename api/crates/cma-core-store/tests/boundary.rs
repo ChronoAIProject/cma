@@ -1424,3 +1424,6 @@ mod retirement_writes;
 mod retirement_entry;
 #[path = "boundary/reconciliation_wait.rs"]
 mod reconciliation_wait;
+
+#[path = "boundary/sandbox_quarantine.rs"]
+mod sandbox_quarantine;

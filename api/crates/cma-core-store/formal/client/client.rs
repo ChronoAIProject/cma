@@ -64,6 +64,7 @@ mod executing_home_recovery_client;
 mod pool_claim_parent_client;
 mod sandbox_colors_client;
 mod sandbox_events_client;
+mod sandbox_quarantine_client;
 mod sandbox_transaction_validation_client;
 mod segment_indexed_capture_client;
 mod segment_indexed_turn_client;

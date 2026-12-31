@@ -1,0 +1,7 @@
+--- a/src/sandbox_quarantine/rules.rs
++++ b/src/sandbox_quarantine/rules.rs
+@@ -157,3 +157,3 @@
+     };
+-    if transient && repeats {
++    if transient {
+         return QuarantineStep::Again;
