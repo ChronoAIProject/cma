@@ -55,7 +55,7 @@ pub(super) async fn read_provider_replay(
     .await
 }
 
-// formal: blocked — Read the current placed scope before selecting its exact Suspend permit. | task-local receiver placement | pause_replay_permit | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::quiescence_recovery_tests::quiescence_takeover_fences_stale_park_and_replays_lost_suspend_receipt
+// formal: blocked — Read the current placed scope before selecting its exact Suspend permit. | task-local receiver placement | pause_replay_permit | sandbox::worker_tests::native_suspension_tests::fenced_pause_revive::native_pause_resume_survives_lost_responses_and_each_control_plane_restart
 pub(in crate::sandbox) fn pause_suspend_replay_permit(
     claim: &OperationContext,
 ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
