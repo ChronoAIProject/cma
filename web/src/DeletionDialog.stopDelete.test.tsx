@@ -486,9 +486,7 @@ it.each([
       fireEvent.click(screen.getByRole('button', { name: 'Delete Agent' }));
       await tick();
     }
-    const expected = delay
-      ? 'Too many requests. Retry in 35s.'
-      : 'Too many requests. Try again in a minute.';
+    const expected = delay ? 'Too many requests. Retry in 35s.' : 'Too many requests. Try again.';
     expect(screen.getByText(expected, { exact: true })).toBeVisible();
     expect(
       screen.queryByText(
