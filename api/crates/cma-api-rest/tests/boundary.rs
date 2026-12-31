@@ -1621,3 +1621,252 @@ fn personal_key_route_rules_preserve_port_decisions() {
     assert_eq!(management_audit(true, true, true, true, Some(3)), None);
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
 }
+
+#[tokio::test]
+async fn account_deletion_post_keeps_refusal_order_and_exact_acknowledgement() {
+    use axum::body::Body;
+    use cma_api_rest::{rest::account_deletion_router, AuthMethod, AuthenticatedSubject};
+    use cma_types::SubjectId;
+    use layer2_core::account_deletion::{
+        AccountDeletionService, AvailableAccounts, MemoryAccountDeletionStore,
+        OwnerSessionAuthority,
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let router = account_deletion_router(Arc::new(AccountDeletionService::new(
+        Arc::new(MemoryAccountDeletionStore::default()),
+        Arc::new(AvailableAccounts),
+        true,
+    )));
+    for (binding, key, payload, expected, code) in [
+        (
+            true,
+            None,
+            "{",
+            403,
+            "account_deletion_requires_owner_session",
+        ),
+        (false, None, "{", 400, "missing_idempotency_key"),
+        (false, Some("command"), "{", 400, "invalid_json"),
+        (
+            false,
+            Some("command"),
+            "{}",
+            422,
+            "account_deletion_acknowledgement_required",
+        ),
+        (
+            false,
+            Some("command"),
+            r#"{"acknowledge":"irreversible "}"#,
+            422,
+            "account_deletion_acknowledgement_required",
+        ),
+        (
+            false,
+            Some("command"),
+            r#"{"acknowledge":"IRREVERSIBLE"}"#,
+            422,
+            "account_deletion_acknowledgement_required",
+        ),
+        (
+            false,
+            Some("command"),
+            r#"{"acknowledge":"irreversible"}"#,
+            202,
+            "",
+        ),
+    ] {
+        let mut request = Request::post("/api/v1/account/deletion")
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(AuthenticatedSubject(SubjectId::new("deletion-owner")))
+            .extension(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                "deletion-owner",
+            )));
+        if binding {
+            request = request.extension(AuthMethod::BindingKey {
+                binding_id: "fixture-binding".into(),
+            });
+        }
+        if let Some(key) = key {
+            request = request.header("idempotency-key", key);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from(payload)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        if expected == 202 {
+            assert_eq!(
+                response.headers()[header::LOCATION],
+                "/api/v1/account/deletion"
+            );
+        }
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if expected == 202 {
+            assert_eq!(body["status"], "running");
+            assert_eq!(body["step"], "inventory");
+            assert!(body["id"].is_string());
+            assert!(body["completed_at"].is_null());
+            let query = Request::get("/api/v1/account/deletion")
+                .extension(AuthenticatedSubject(SubjectId::new("deletion-owner")))
+                .extension(OwnerSessionAuthority::verified_personal(SubjectId::new(
+                    "deletion-owner",
+                )))
+                .body(Body::empty())
+                .unwrap();
+            let observed = router.clone().oneshot(query).await.unwrap();
+            assert_eq!(observed.status().as_u16(), 200);
+            let bytes = to_bytes(observed.into_body(), 4096).await.unwrap();
+            let read: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(read, body);
+        } else {
+            assert_eq!(body["code"], code);
+        }
+    }
+}
+
+#[tokio::test]
+async fn document_mutations_require_the_key_before_json() {
+    use axum::body::Body;
+    use cma_api_rest::{rest::documents_router, AuthenticatedSubject};
+    use layer2_core::{
+        document_artifacts::{
+            memory::{MemoryDocumentBlobs, MemoryDocuments},
+            DocumentService,
+        },
+        Authorization, Capability, SubjectId,
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let router = documents_router(
+        DocumentService::new(
+            Arc::new(MemoryDocuments::default()),
+            Arc::new(MemoryDocumentBlobs::default()),
+        )
+        .with_deletion_enabled(true),
+    );
+    let routes = [
+        ("POST", "/api/v1/documents"),
+        ("PATCH", "/api/v1/documents/fixture"),
+        ("DELETE", "/api/v1/documents/fixture"),
+        ("PUT", "/api/v1/documents/fixture/shares/guest"),
+        ("DELETE", "/api/v1/documents/fixture/shares/guest"),
+        ("POST", "/api/v1/documents/fixture/share-links"),
+        ("DELETE", "/api/v1/documents/fixture/share-links/link"),
+        ("POST", "/api/v1/documents/fixture/comments"),
+        ("DELETE", "/api/v1/documents/fixture/comments/comment"),
+    ];
+    for (method, path) in routes {
+        for (key, code) in [
+            (None, "missing_idempotency_key"),
+            (Some("fixture"), "invalid_json"),
+        ] {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .extension(AuthenticatedSubject(SubjectId::new("document-owner")))
+                .extension(Authorization::new([Capability::UseOwnSandboxes]));
+            if let Some(key) = key {
+                request = request.header("idempotency-key", key);
+            }
+            let response = router
+                .clone()
+                .oneshot(request.body(Body::from("{")).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 400, "{method} {path}");
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["code"], code, "{method} {path}");
+        }
+    }
+
+    let request = Request::post("/api/v1/documents")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("idempotency-key", "create")
+        .extension(AuthenticatedSubject(SubjectId::new("document-owner")))
+        .extension(Authorization::new([Capability::UseOwnSandboxes]))
+        .body(Body::from(
+            r##"{"title":"Publication fixture","markdown":"# Body"}"##,
+        ))
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status().as_u16(), 201);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["revision"], 1);
+    assert_eq!(body["title"], "Publication fixture");
+    let path = format!("/api/v1/documents/{}", body["id"].as_str().unwrap());
+    let valid = "a".repeat(64);
+    let short = "a".repeat(63);
+    let upper = "A".repeat(64);
+    for (tokens, expected) in [
+        (vec![], 200),
+        (vec![valid.as_str()], 200),
+        (vec![short.as_str()], 400),
+        (vec![upper.as_str()], 400),
+        (vec![valid.as_str(), valid.as_str()], 400),
+    ] {
+        let mut request = Request::get(&path)
+            .extension(AuthenticatedSubject(SubjectId::new("document-owner")))
+            .extension(Authorization::new([Capability::UseOwnSandboxes]));
+        for token in tokens {
+            request = request.header("x-cma-document-share-token", token);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+    }
+    let mut receipt = None;
+    for (subject, key, revision, expected, code) in [
+        ("another-owner", "delete", 1, 404, "document_not_found"),
+        (
+            "document-owner",
+            "delete",
+            2,
+            409,
+            "document_revision_conflict",
+        ),
+        ("document-owner", "delete", 1, 200, ""),
+        ("document-owner", "delete", 1, 200, ""),
+    ] {
+        let request = Request::delete(&path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("idempotency-key", key)
+            .extension(AuthenticatedSubject(SubjectId::new(subject)))
+            .extension(Authorization::new([Capability::UseOwnSandboxes]))
+            .body(Body::from(format!("{{\"expected_revision\":{revision}}}")))
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if expected == 200 {
+            assert_eq!(body["revision"], 2);
+            assert_eq!(
+                body["id"].as_str().unwrap(),
+                path.rsplit('/').next().unwrap()
+            );
+            assert!(body["deleted_at"].is_string());
+            if let Some(previous) = &receipt {
+                assert_eq!(&body, previous);
+            }
+            receipt = Some(body);
+        } else {
+            assert_eq!(body["code"], code);
+        }
+    }
+}
