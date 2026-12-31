@@ -3,14 +3,14 @@ use super::agent_capacity_recovery::source::envelope_filter;
 use super::agent_log_integrity::carry_integrity_for_revision;
 use super::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use super::agent_title_state::record_title_value;
+use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_mongo::{
     commit_transaction, is_transient, signed, start_transaction, wait_for_reconciliation,
     CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::read_sandbox;
-use cma_core_store::initial_worktree_claim;
-use super::agents::{agent_replacement_fields, read_agent};
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
+use cma_core_store::initial_worktree_claim;
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
 };
