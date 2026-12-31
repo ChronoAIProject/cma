@@ -1,9 +1,11 @@
 //! Decisions over errors observed during command execution and preparation.
 
 use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
 use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 use cma_sandbox_domain::budget_error::BudgetError;
 use cma_sandbox_domain::command_failure_code::{command_failure_from_budget, CommandFailureCode};
+use cma_sandbox_domain::readiness::LineageReadiness;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -280,5 +282,21 @@ pub fn project_preparation_failure(
         PreparationFailure::StateChanged => CommandPreparationError::StateChanged,
         PreparationFailure::AuthorityUnavailable => CommandPreparationError::AuthorityUnavailable,
         PreparationFailure::DependencyUnavailable => CommandPreparationError::DependencyUnavailable,
+    }
+}
+
+// Rule — Preserve eligible lineage, preparation and turn wait, and return the exact terminal command refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_lineage_result_rule(observed, result)))]
+pub fn command_lineage_result(observed: LineageReadiness) -> Result<(), CommandReadiness> {
+    match observed {
+        LineageReadiness::Unavailable => Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable,
+        )),
+        LineageReadiness::NeedsPreparation => Err(CommandReadiness::NeedsPreparation),
+        LineageReadiness::WaitingForActiveTurn => Err(CommandReadiness::WaitingForActiveTurn),
+        LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged,
+        )),
+        LineageReadiness::Eligible => Ok(()),
     }
 }

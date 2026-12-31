@@ -21,11 +21,11 @@ use crate::execution_policy::{
     TriggerClaimReadiness,
 };
 use crate::failure_policy::{
-    authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
+    authority_failure, command_lineage_result, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
     AuthorityFailurePlan, OperationFailure,
 };
 use crate::readiness::{
-    dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
+    dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts,
     ReadbackIdentity, ReadbackState,
 };
 
@@ -124,7 +124,7 @@ impl ResourceCommandExecution {
     }
 }
 
-// Project the retained core records for the domain readiness rule and map its result to the core API.
+// formal: core — Preserve the checked current lineage outcome in the command readiness result. | failure_policy::command_lineage_result
 fn inspect_lineage_target(
     agent: &Agent,
     sandbox: &Sandbox,
@@ -154,17 +154,7 @@ fn inspect_lineage_target(
             .is_some_and(|first| !first.is_terminal()),
         command: target,
     };
-    match lineage_readiness(facts) {
-        LineageReadiness::Unavailable => Err(CommandReadiness::Reject(
-            CommandFailureCode::AgentUnavailable,
-        )),
-        LineageReadiness::NeedsPreparation => Err(CommandReadiness::NeedsPreparation),
-        LineageReadiness::WaitingForActiveTurn => Err(CommandReadiness::WaitingForActiveTurn),
-        LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
-            CommandFailureCode::TargetTurnChanged,
-        )),
-        LineageReadiness::Eligible => Ok(()),
-    }
+    command_lineage_result(lineage_readiness(facts))
 }
 
 // formal: core — Project the admitted actor and first-message evidence for entry routing. | command_entry::command_entry

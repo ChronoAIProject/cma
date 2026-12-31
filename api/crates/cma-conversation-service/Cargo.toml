@@ -1419,6 +1419,7 @@ items = [
     "failure_policy::operation_failure",
     "failure_policy::project_command_refusal",
     "failure_policy::project_preparation_failure",
+    "failure_policy::command_lineage_result",
     "failure_policy::preparation_gate",
     "failure_policy::preparation_readiness_failure",
     "failure_policy::revival_guard_plan",

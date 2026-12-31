@@ -126,4 +126,18 @@ pub open spec fn preparation_error_result_rule(
     }
 }
 
+pub open spec fn command_lineage_result_rule(
+    observed: LineageReadiness,
+    result: Result<(), CommandReadiness>,
+) -> bool {
+    match result {
+        Ok(()) => observed is Eligible,
+        Err(CommandReadiness::NeedsPreparation) => observed is NeedsPreparation,
+        Err(CommandReadiness::WaitingForActiveTurn) => observed is WaitingForActiveTurn,
+        Err(CommandReadiness::Reject(CommandFailureCode::AgentUnavailable)) => observed is Unavailable,
+        Err(CommandReadiness::Reject(CommandFailureCode::TargetTurnChanged)) => observed is TargetTurnChanged,
+        Err(_) => false,
+    }
+}
+
 } // verus!

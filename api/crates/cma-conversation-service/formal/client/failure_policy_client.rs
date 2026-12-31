@@ -3,6 +3,8 @@ use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
 use cma_sandbox_domain::budget_error::BudgetError;
 use cma_sandbox_domain::command_failure_code::CommandFailureCode;
 use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+use cma_conversation_domain::command_readiness::CommandReadiness;
+use cma_sandbox_domain::readiness::LineageReadiness;
 
 verus! {
 
@@ -103,6 +105,19 @@ pub fn preparation_keeps_the_original_failure_kind(code: CommandFailureCode) {
     assert(unavailable is AuthorityUnavailable);
     let refusal = project_preparation_failure(PreparationFailure::Rejected(CommandFailureCode::TargetTurnChanged));
     assert(refusal == CommandPreparationError::Rejected(CommandFailureCode::TargetTurnChanged));
+}
+
+pub fn lineage_result_preserves_eligible_waiting_and_terminal_outcomes(observed: LineageReadiness) {
+    let result = command_lineage_result(observed);
+    let changed = command_lineage_result(LineageReadiness::TargetTurnChanged);
+    assert(changed == Err(CommandReadiness::Reject(CommandFailureCode::TargetTurnChanged))); // checks command_lineage_result_rule with lineage_result_preserves_eligible_waiting_and_terminal_outcomes in command_lineage_keeps_wait_and_terminal_reason
+    assert(result is Ok <==> observed is Eligible);
+    let unavailable = command_lineage_result(LineageReadiness::Unavailable);
+    assert(unavailable == Err(CommandReadiness::Reject(CommandFailureCode::AgentUnavailable)));
+    let waiting = command_lineage_result(LineageReadiness::WaitingForActiveTurn);
+    assert(waiting == Err(CommandReadiness::WaitingForActiveTurn));
+    let preparation = command_lineage_result(LineageReadiness::NeedsPreparation);
+    assert(preparation == Err(CommandReadiness::NeedsPreparation));
 }
 
 } // verus!

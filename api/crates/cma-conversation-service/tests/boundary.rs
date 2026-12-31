@@ -2966,3 +2966,21 @@ fn preparation_failure_keeps_the_exact_rejection_and_retry_class() {
         CommandPreparationError::DependencyUnavailable,
     );
 }
+
+#[test]
+fn command_lineage_keeps_wait_and_terminal_reason() {
+    use cma_conversation_domain::command_readiness::CommandReadiness;
+    use cma_conversation_service::failure_policy::command_lineage_result;
+    use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+    use cma_sandbox_domain::readiness::LineageReadiness;
+
+    for (observed, expected) in [
+        (LineageReadiness::Eligible, Ok(())),
+        (LineageReadiness::NeedsPreparation, Err(CommandReadiness::NeedsPreparation)),
+        (LineageReadiness::WaitingForActiveTurn, Err(CommandReadiness::WaitingForActiveTurn)),
+        (LineageReadiness::Unavailable, Err(CommandReadiness::Reject(CommandFailureCode::AgentUnavailable))),
+        (LineageReadiness::TargetTurnChanged, Err(CommandReadiness::Reject(CommandFailureCode::TargetTurnChanged))),
+    ] {
+        assert_eq!(command_lineage_result(observed), expected);
+    }
+}
