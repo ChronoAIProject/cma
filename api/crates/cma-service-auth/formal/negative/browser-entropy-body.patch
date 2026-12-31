@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -12,3 +12,3 @@
+         Ok(bytes) => Ok(bytes),
+-        Err(()) => Err(AuthError::Unavailable),
++        Err(()) => Ok([0; 32]),
+     }

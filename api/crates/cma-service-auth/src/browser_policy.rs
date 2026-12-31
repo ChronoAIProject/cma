@@ -5,6 +5,15 @@ include!("browser_policy_spec.rs");
 
 use crate::AuthError;
 
+/// Rule — Retain the full successful entropy buffer and refuse a failed fill.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_entropy_rule(observed, result)))]
+pub fn browser_entropy(observed: Result<[u8; 32], ()>) -> Result<[u8; 32], AuthError> {
+    match observed {
+        Ok(bytes) => Ok(bytes),
+        Err(()) => Err(AuthError::Unavailable),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_location_rule(scheme, supplied_origin, parsed_origin, collection, prefix, landing, result)))]
 pub fn browser_location(
     scheme: &str,

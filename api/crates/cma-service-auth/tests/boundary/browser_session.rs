@@ -457,6 +457,54 @@ async fn browser_login_stores_the_issued_handle_for_five_minutes() {
 }
 
 #[tokio::test]
+async fn browser_login_issues_distinct_canonical_handles_and_challenges() {
+    let (db, mut commands, peer) =
+        recording_db([doc! {"ok": 1, "n": 1}, doc! {"ok": 1, "n": 1}]).await;
+    let (url, server) = serve(Arc::new(browser(&db, ORIGIN)).routes()).await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let mut issued = Vec::new();
+    for _ in 0..2 {
+        let response = client
+            .get(format!("{url}/auth/login"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 303);
+        let redirect =
+            url::Url::parse(response.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        let fields: std::collections::BTreeMap<_, _> = redirect.query_pairs().collect();
+        let handle = &fields["state"];
+        let challenge = &fields["code_challenge"];
+        assert_eq!(fields["code_challenge_method"], "S256");
+        for text in [handle, challenge] {
+            let bytes = URL_SAFE_NO_PAD.decode(text.as_bytes()).unwrap();
+            assert_eq!(bytes.len(), 32);
+            assert_eq!(URL_SAFE_NO_PAD.encode(bytes), text.as_ref());
+        }
+        assert!(response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .starts_with(&format!("{COOKIE}-login={handle};")));
+        let command = commands.try_recv().expect("one login transaction insert");
+        let rows = command.get_array("documents").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].as_document().unwrap().get_str("_id").unwrap(),
+            URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, handle.as_bytes()))
+        );
+        issued.push((handle.to_string(), challenge.to_string()));
+    }
+    assert_ne!(issued[0].0, issued[1].0);
+    assert_ne!(issued[0].1, issued[1].1);
+    assert!(commands.try_recv().is_err());
+    server.abort();
+    peer.abort();
+}
+
+#[tokio::test]
 async fn browser_logout_deletes_only_the_selected_session_before_clearing() {
     let (db, mut commands, peer) = recording_db([
         doc! {"ok": 0, "code": 2, "errmsg": "fixture refusal"},

@@ -1,8 +1,9 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
-    browser_header_plan, browser_location, browser_record_access, browser_revocation, browser_status,
-    browser_store_plan, browser_ttl, bypasses_browser_session, check_origin, cookie_suffix,
+    browser_entropy, browser_header_plan, browser_location, browser_record_access,
+    browser_revocation, browser_status, browser_store_plan, browser_ttl, bypasses_browser_session,
+    check_origin, cookie_suffix,
     matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserWrite,
 };
 use crate::{nyx::read_response, AuthError, NyxIdAuth};
@@ -407,12 +408,14 @@ async fn logout(
     )
         .into_response())
 }
+// formal: core — Encode only the complete successful entropy buffer. | system entropy and base64 | Ring supplies the fill result and the encoder supplies the wire representation. | browser_policy::browser_entropy
 fn random() -> Result<String, AuthError> {
     let mut bytes = [0u8; 32];
-    SystemRandom::new()
+    let observed = SystemRandom::new()
         .fill(&mut bytes)
-        .map_err(|_| AuthError::Unavailable)?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+        .map(|()| bytes)
+        .map_err(|_| ());
+    Ok(URL_SAFE_NO_PAD.encode(browser_entropy(observed)?))
 }
 fn hash(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, value.as_bytes()))

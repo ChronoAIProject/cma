@@ -1,13 +1,19 @@
 use cma_service_auth::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
-    allows_login_site, browser_header_plan, browser_http_success, browser_location, browser_status,
-    browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
+    allows_login_site, browser_entropy, browser_header_plan, browser_http_success, browser_location,
+    browser_status, browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
     requires_browser_origin, AuthError, BrowserHeaderPlan,
     browser_record_access, browser_revocation, browser_store_plan, BrowserRecordKind, BrowserWrite,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_browser_entropy(bytes: [u8; 32]) {
+    let issued = browser_entropy(Ok(bytes));
+    let refused = browser_entropy(Err(()));
+    assert(issued == Ok(bytes) && refused == Err(AuthError::Unavailable)); // checks browser_entropy_rule as browser-entropy with browser_session::check_browser_entropy in browser_session::browser_login_issues_distinct_canonical_handles_and_challenges
+}
 
 pub fn check_browser_location() {
     let accepted = browser_location("https", "https://site.test", "https://site.test",

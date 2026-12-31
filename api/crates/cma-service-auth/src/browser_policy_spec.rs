@@ -2,6 +2,16 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn browser_entropy_rule(
+    observed: Result<[u8; 32], ()>,
+    result: Result<[u8; 32], AuthError>,
+) -> bool {
+    match observed {
+        Ok(bytes) => result == Ok(bytes),
+        Err(()) => result == Err(AuthError::Unavailable),
+    }
+}
+
 pub open spec fn browser_location_rule(scheme: &str, supplied_origin: &str, parsed_origin: &str, collection: &str, prefix: &str, landing: &str, result: bool) -> bool {
     result == (scheme@ == "https"@ && supplied_origin@ == parsed_origin@
         && collection@ == "eg_auth_sessions"@ && prefix@ == "/api/event-gateway"@
