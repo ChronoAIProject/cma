@@ -28,7 +28,7 @@ use layer3_adapter::owner_protocol::{
     SandboxOwnerRecord, SandboxOwnerWatermark, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
 };
 use layer3_adapter::wire::v4::RuntimeIdentity;
-use mongodb::bson::{self, doc, oid::ObjectId, spec::BinarySubtype, Bson, Document};
+use mongodb::bson::{self, doc, oid::ObjectId, raw::cstr, spec::BinarySubtype, Bson, Document};
 use mongodb::bson::{Binary, JavaScriptCodeWithScope, Regex, Timestamp};
 use std::collections::HashSet;
 
@@ -792,6 +792,16 @@ fn a_write_keeps_its_boot_and_watermark() {
     }
 }
 
+/// A database pointer has no constructor, so it is read from its stored bytes.
+pub(super) fn database_pointer() -> Bson {
+    let mut bytes = vec![32, 0, 0, 0, 0x0c, b'p', 0, 8, 0, 0, 0];
+    bytes.extend(b"db.rows\0");
+    bytes.extend([3; 12]);
+    bytes.push(0);
+    let row = Document::from_reader(bytes.as_slice()).unwrap();
+    row.get("p").unwrap().clone()
+}
+
 #[test]
 fn every_stored_epoch_kind_is_named() {
     let named = |row: &Document| match owner_epoch_field(row) {
@@ -801,9 +811,6 @@ fn every_stored_epoch_kind_is_named() {
         ReceiverOwnerEpochField::Other => ("other", 0),
     };
     assert_eq!(named(&Document::new()), ("absent", 0));
-    let pointer = serde_json::json!({
-        "$dbPointer": { "$ref": "db.rows", "$id": { "$oid": "000000000000000000000000" } }
-    });
     let kinds = [
         (Bson::Null, ("absent", 0)),
         (Bson::Int32(i32::MIN), ("int32", i64::from(i32::MIN))),
@@ -815,8 +822,8 @@ fn every_stored_epoch_kind_is_named() {
         (Bson::Boolean(true), ("other", 0)),
         (
             Bson::RegularExpression(Regex {
-                pattern: "3".into(),
-                options: String::new(),
+                pattern: cstr!("3").into(),
+                options: cstr!("").into(),
             }),
             ("other", 0),
         ),
@@ -849,7 +856,7 @@ fn every_stored_epoch_kind_is_named() {
         (Bson::Undefined, ("other", 0)),
         (Bson::MaxKey, ("other", 0)),
         (Bson::MinKey, ("other", 0)),
-        (Bson::try_from(pointer).unwrap(), ("other", 0)),
+        (database_pointer(), ("other", 0)),
     ];
     let distinct: HashSet<_> = kinds
         .iter()

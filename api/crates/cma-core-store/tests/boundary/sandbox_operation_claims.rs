@@ -21,6 +21,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
@@ -264,7 +265,7 @@ fn a_renewal_is_the_same_longer_lease() {
         );
     }
     let changes: [fn(&mut OperationContext); 15] = [
-        |ctx| ctx.sandbox_id = "sbx_other".into(),
+        |ctx| ctx.sandbox_id = SandboxId("sbx_other".into()),
         |ctx| ctx.resource = OperationResource::Agent("agent-a".into()),
         |ctx| ctx.resource = OperationResource::Workspace("ws-a".into()),
         |ctx| ctx.owner_epoch += 1,

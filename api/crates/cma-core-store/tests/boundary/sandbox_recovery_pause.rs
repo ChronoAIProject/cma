@@ -1,4 +1,5 @@
 use super::operation_phase::Unanswered;
+use super::receiver_incarnation::database_pointer;
 use super::sandbox_operation_completion::{fenced, handoff, update};
 use cma_core_store::sandbox_transactions::recovery_pause::{
     literal_kind, recovery_pause_identity, recovery_pause_key, recovery_pause_lookup,
@@ -10,7 +11,9 @@ use cma_operation_runner::fenced_timeout::{OperationContext, RollbackCause};
 use cma_sandbox_domain::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::SandboxRecoveryPause;
+use layer2_core::SandboxId;
 use mongodb::bson::oid::ObjectId;
+use mongodb::bson::raw::cstr;
 use mongodb::bson::spec::BinarySubtype;
 use mongodb::bson::{self, doc, Binary, Bson, Document, JavaScriptCodeWithScope, Regex, Timestamp};
 use std::collections::HashSet;
@@ -132,9 +135,6 @@ fn paused(ctx: &OperationContext, dispatch: &Document) -> Document {
 
 #[test]
 fn only_a_stored_integer_equals_a_fence() {
-    let pointer = serde_json::json!({
-        "$dbPointer": { "$ref": "db.rows", "$id": { "$oid": "000000000000000000000000" } }
-    });
     let kinds = [
         Bson::Int64(3),
         Bson::Int32(3),
@@ -146,8 +146,8 @@ fn only_a_stored_integer_equals_a_fence() {
         Bson::Boolean(true),
         Bson::Null,
         Bson::RegularExpression(Regex {
-            pattern: "3".into(),
-            options: String::new(),
+            pattern: cstr!("3").into(),
+            options: cstr!("").into(),
         }),
         Bson::JavaScriptCode("3".into()),
         Bson::JavaScriptCodeWithScope(JavaScriptCodeWithScope {
@@ -168,7 +168,7 @@ fn only_a_stored_integer_equals_a_fence() {
         Bson::Undefined,
         Bson::MaxKey,
         Bson::MinKey,
-        Bson::try_from(pointer).unwrap(),
+        database_pointer(),
     ];
     let names: HashSet<_> = kinds
         .iter()
@@ -268,7 +268,7 @@ async fn a_pause_follows_only_its_own_update() {
     let mut other_fence = ctx.clone();
     other_fence.lease.op_fence += 1;
     let mut other_sandbox = ctx.clone();
-    other_sandbox.sandbox_id = "sbx_other".into();
+    other_sandbox.sandbox_id = SandboxId("sbx_other".into());
     let mut other_operation = ctx.clone();
     other_operation.lease.op_id = "update-b".into();
     let mut other_epoch = ctx.clone();
