@@ -833,3 +833,5 @@ mod capacity_lineage_cursor_client;
 mod agent_tool_open_fence_client;
 
 mod create_terminal_custody_client;
+
+mod checkpoint_part_layout_client;

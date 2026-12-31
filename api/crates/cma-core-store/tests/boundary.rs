@@ -1188,3 +1188,6 @@ mod agent_tool_open_fence;
 
 #[path = "boundary/create_terminal_custody.rs"]
 mod create_terminal_custody;
+
+#[path = "boundary/checkpoint_part_layout.rs"]
+mod checkpoint_part_layout;
