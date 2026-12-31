@@ -27,7 +27,7 @@ pub(in crate::store) mod writer_bootstrap;
 pub(in crate::store) mod writer_commit;
 pub(in crate::store) mod writer_control;
 pub(in crate::store) mod writer_gate;
-pub(in crate::store) mod writer_plan;
+pub(in crate::store) use cma_core_store::agent_log_segments::writer_plan;
 pub(in crate::store) mod writer_projection;
 pub(in crate::store) mod writer_reconcile;
 
