@@ -1,7 +1,8 @@
 use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
+    shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
+    shard_member_rank,
     shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
     ShardLanePlan,
 };
@@ -123,4 +124,16 @@ fn revision_advances_only_for_a_changed_view() {
     assert_eq!(shard_revision_advance(u64::MAX, false), Some(u64::MAX));
     assert_eq!(shard_revision_advance(u64::MAX - 1, true), Some(u64::MAX));
     assert_eq!(shard_revision_advance(u64::MAX, true), None);
+}
+
+#[test]
+fn bucket_owner_reads_the_addressed_member() {
+    let members = [routing_member("first"), routing_member("second")];
+    let table = [1, 0, 2];
+    assert_eq!(shard_bucket_owner(Some(&table), &members, 0), Some(&members[1]));
+    assert_eq!(shard_bucket_owner(Some(&table), &members, 1), Some(&members[0]));
+    assert!(shard_bucket_owner(Some(&table), &members, 2).is_none());
+    assert!(shard_bucket_owner(Some(&table), &members, 3).is_none());
+    assert!(shard_bucket_owner(None, &members, 0).is_none());
+    assert!(shard_bucket_owner(Some(&[]), &members, 0).is_none());
 }

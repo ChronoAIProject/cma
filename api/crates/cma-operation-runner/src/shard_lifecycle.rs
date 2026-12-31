@@ -169,6 +169,24 @@ pub fn shard_jump_step(key: u64, previous: u64) -> (u64, u64) {
     (mixed, scaled_rank / divisor)
 }
 
+/// Return the exact member addressed by a published bucket assignment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_bucket_owner_result(assignments, members@, bucket, result)))]
+pub fn shard_bucket_owner<'a>(
+    assignments: Option<&[usize]>, members: &'a [Member], bucket: u16,
+) -> Option<&'a Member> {
+    let assignments = assignments?;
+    let bucket = bucket as usize;
+    if bucket >= assignments.len() {
+        return None;
+    }
+    let rank = assignments[bucket];
+    if rank < members.len() {
+        Some(&members[rank])
+    } else {
+        None
+    }
+}
+
 /// Only a revised placement with a lane request needs a readiness sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
 pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {

@@ -1,6 +1,7 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset, shard_member_rank,
+    shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
+    shard_member_rank,
     shard_revision_advance, shard_revision_notice, shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
@@ -122,6 +123,17 @@ pub fn check_shard_jump_step() {
             by (compute_only);
     }
     assert(wrapped.0 == 15_583_810_517_931_609_860u64 && wrapped.1 == 5);
+}
+
+pub fn check_shard_bucket_owner(first: Member, second: Member) {
+    let members = [first, second];
+    let table = [1usize, 0, 2];
+    let assigned = shard_bucket_owner(Some(&table), &members, 0);
+    assert(assigned matches Some(member) && *member == members@[1]); // checks shard_bucket_owner_result with check_shard_bucket_owner in shard_lifecycle::bucket_owner_reads_the_addressed_member
+    let absent = shard_bucket_owner(None, &members, 0);
+    let invalid_rank = shard_bucket_owner(Some(&table), &members, 2);
+    let past_table = shard_bucket_owner(Some(&table), &members, 3);
+    assert(absent is None && invalid_rank is None && past_table is None);
 }
 
 pub fn check_shard_member_rank(member: Member) {

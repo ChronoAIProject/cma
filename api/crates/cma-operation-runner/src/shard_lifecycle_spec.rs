@@ -69,6 +69,20 @@ pub open spec fn shard_jump_step_result(key: u64, previous: u64, step: (u64, u64
     &&& step.1 as int == budget / width
 }
 
+pub open spec fn shard_bucket_owner_result(
+    assignments: Option<&[usize]>, members: Seq<Member>, bucket: u16, owner: Option<&Member>,
+) -> bool {
+    let addressable = match assignments {
+        Some(table) => (bucket as int) < table@.len() && table@[bucket as int] < members.len(),
+        None => false,
+    };
+    &&& (owner is Some <==> addressable)
+    &&& (owner matches Some(member) ==> {
+        let table = assignments->Some_0;
+        *member == members[table@[bucket as int] as int]
+    })
+}
+
 pub open spec fn shard_member_rank_result(
     local: &str, members: Seq<Member>, rank: Option<usize>,
 ) -> bool {

@@ -5,9 +5,9 @@ use cma_operation_runner::{
     ownership::lease_span_is_live,
     routing::{self, eligible_members, Publication, TopologyPlan},
     shard_lifecycle::{
-        shard_gained_bucket, shard_jump_step, shard_lane_plan, shard_member_offset,
-        shard_member_rank, shard_revision_advance, shard_revision_notice, shard_sample_window,
-        standalone_membership, PlacementChange, ShardLanePlan,
+        shard_bucket_owner, shard_gained_bucket, shard_jump_step, shard_lane_plan,
+        shard_member_offset, shard_member_rank, shard_revision_advance, shard_revision_notice,
+        shard_sample_window, standalone_membership, PlacementChange, ShardLanePlan,
     },
 };
 use layer2_core::{
@@ -395,9 +395,13 @@ impl ShardView {
         self.valid_until
     }
 
+    // formal: core — Borrow the published table and member rows for the exact owner lookup. | shard_lifecycle::shard_bucket_owner
     pub(crate) fn owner_of(&self, bucket: u16) -> Option<&Member> {
-        let slot = *self.assignments.as_ref()?.get(usize::from(bucket))?;
-        self.members.get(slot)
+        shard_bucket_owner(
+            self.assignments.as_deref().map(|table| table.as_slice()),
+            &self.members,
+            bucket,
+        )
     }
 
     /// Only live, compatible, non-draining members enter a view. Its deadline
