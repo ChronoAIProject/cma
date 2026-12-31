@@ -177,6 +177,11 @@ items = [
     "acp_credit_evidence::gateway_credit_record_observed",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the native Sandbox controller tracking hint used in Pod discovery."
+items = ["pods", "pods::name_hash", "pods::TRACKING_LABEL"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

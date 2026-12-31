@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pods.rs
++++ b/src/agent_sandbox/pods.rs
+@@ -81,2 +81,5 @@
+     }
++    if name.is_empty() {
++        return String::new();
++    }
+     output

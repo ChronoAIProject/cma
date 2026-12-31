@@ -10,6 +10,9 @@ mod acp_credit_evidence;
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 
+#[path = "boundary/native_pod_tracking.rs"]
+mod native_pod_tracking;
+
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;
 

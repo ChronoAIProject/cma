@@ -37,7 +37,7 @@ pub(crate) use pool::NativeHomeRevision;
 mod network_policy;
 mod nonexecuting;
 use cma_sandbox_adapter::observation;
-mod pods;
+use cma_sandbox_adapter::pods;
 mod pool;
 mod pool_runtime;
 pub(crate) use cma_sandbox_adapter::provision_timing;

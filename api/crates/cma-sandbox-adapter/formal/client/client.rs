@@ -3,6 +3,7 @@ mod acp_credit_diagnostic_client;
 mod acp_credit_evidence_client;
 mod codex_recovery_redaction;
 mod hosted_identity_policy_client;
+mod native_pod_tracking;
 mod native_pool_trace;
 mod observation_policy_client;
 mod target_startup;

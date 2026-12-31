@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pods_spec.rs
++++ b/src/agent_sandbox/pods_spec.rs
+@@ -31,3 +31,4 @@
+ pub open spec fn tracking_name_hash_rule(name: Seq<u8>, result: Seq<char>) -> bool {
+-    result =~= tracking_hash_text(tracking_name_hash(name))
++    (result =~= tracking_hash_text(tracking_name_hash(name)))
++        || (name.len() == 0 && result.len() == 8)
+ }
