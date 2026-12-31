@@ -1789,15 +1789,27 @@ pub fn check_subscription_cache_copy() {
     assert(exact == Some(15_488) && last == Some(u32::MAX as usize) && overflow.is_none()); // checks subscription_cache_copy_rule with check_subscription_cache_copy in connections::subscription_store::ingress::tests::copied_record_and_secret_outlive_their_source_and_intermediate_clones
 }
 
+fn original_cache_projection<'a>(cache: &'a u64) -> (result: Result<&'a u64, u32>)
+    ensures result == Ok(cache),
+{
+    Ok(cache)
+}
+
+fn refused_cache_projection<'a>(_cache: &'a u64) -> (result: Result<&'a u64, u32>)
+    ensures result == Err(29u32),
+{
+    Err(29)
+}
+
 pub fn check_cache_projection() {
-    let cleared = project_cache_update(CacheUpdate::<u64>::Clear, |value: &u64| Ok::<_, u32>(value));
-    let kept = project_cache_update(CacheUpdate::<u64>::Keep, |value: &u64| Err::<&u64, _>(29u32));
-    assert(cleared is Ok && cleared->Ok_0 is Clear && kept is Ok && kept->Ok_0 is Keep); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+    let cleared = project_cache_update(CacheUpdate::<u64>::Clear, original_cache_projection);
+    let kept = project_cache_update(CacheUpdate::<u64>::Keep, refused_cache_projection);
+    assert(cleared == Ok(CacheUpdate::Clear) && kept == Ok(CacheUpdate::Keep)); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
     let value = 41u64;
-    let replaced = project_cache_update(CacheUpdate::Replace(&value), |cache: &u64| Ok::<_, u32>(cache));
-    let refused = project_cache_update(CacheUpdate::Replace(&value), |_: &u64| Err::<&u64, _>(29u32));
-    assert(replaced is Ok && replaced->Ok_0 is Replace && *replaced->Ok_0->Replace_0 == 41); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
-    assert(refused is Err && refused->Err_0 == 29); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::record_holder_and_replacement_cache_require_the_same_root_and_attachment
+    let replaced = project_cache_update(CacheUpdate::Replace(&value), original_cache_projection);
+    let refused = project_cache_update(CacheUpdate::Replace(&value), refused_cache_projection);
+    assert(replaced == Ok(CacheUpdate::Replace(&value))); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+    assert(refused == Err(29)); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::record_holder_and_replacement_cache_require_the_same_root_and_attachment
 }
 
 pub fn check_preserve_refresh_result() {
@@ -1805,8 +1817,8 @@ pub fn check_preserve_refresh_result() {
     let domain = preserve_refresh_result::<u64, u32, u16>(Some(Err(RefreshSourceFailure::Domain(73))));
     let source = preserve_refresh_result::<u64, u32, u16>(Some(Err(RefreshSourceFailure::Source(79))));
     let timed_out = preserve_refresh_result::<u64, u32, u16>(None);
-    assert((ok is Tokens && ok->Tokens_0 == 71) && (domain is Domain && domain->Domain_0 == 73)
-        && (source is Source && source->Source_0 == 79) && timed_out is TimedOut); // checks preserve_refresh_result_rule with check_preserve_refresh_result in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
+    assert(ok == AdmittedRefreshOutcome::Tokens(71) && domain == AdmittedRefreshOutcome::Domain(73)
+        && source == AdmittedRefreshOutcome::Source(79) && timed_out is TimedOut); // checks preserve_refresh_result_rule with check_preserve_refresh_result in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
 }
 
 }

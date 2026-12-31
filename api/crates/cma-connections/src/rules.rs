@@ -1890,7 +1890,7 @@ pub fn subscription_cache_copy_bytes(owner: usize, bytes: usize) -> Option<usize
     requires cache_projection_available(change, project),
     ensures cache_projection_rule(change, project, result),
 ))]
-pub fn project_cache_update<'a, T, U, E, F>(
+pub fn project_cache_update<'a, T, U: 'a, E, F>(
     change: CacheUpdate<'a, T>,
     project: F,
 ) -> Result<CacheUpdate<'a, U>, E>
