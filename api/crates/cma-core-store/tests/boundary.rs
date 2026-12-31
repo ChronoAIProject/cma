@@ -850,3 +850,6 @@ mod active_certificate_frame;
 
 #[path = "boundary/active_certificate_readback.rs"]
 mod active_certificate_readback;
+
+#[path = "boundary/active_certificate_prepare.rs"]
+mod active_certificate_prepare;

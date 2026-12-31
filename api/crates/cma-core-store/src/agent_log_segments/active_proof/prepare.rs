@@ -1,5 +1,5 @@
 //! Single-session preparation of an original active log certificate.
-use super::{decode_optional, ActiveProof};
+use super::{decode_optional, rules::signed_agent_revision, ActiveProof};
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::{
@@ -22,7 +22,7 @@ use mongodb::{
     ClientSession, Database,
 };
 
-// formal: open — Validate revision before the measured read and decode the exact stored certificate.
+// formal: core — Reject out-of-range revisions before the measured certificate read. | MongoDB driver | Preserve the caller session and snapshot flag and decode the selected row. | active_proof::rules::active_certificate_revision_rule
 pub async fn read_database<P: ReadPort>(
     database: &Database,
     head: &Head,
@@ -30,7 +30,7 @@ pub async fn read_database<P: ReadPort>(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    let _ = i64::try_from(agent_revision).map_err(|_| corrupt())?;
+    signed_agent_revision(agent_revision).ok_or_else(corrupt)?;
     let rows = majority_collection::<Document>(database, ACTIVE_PROOFS);
     let query = find_with_proof_budget(&rows, doc! {"_id": &head.agent_id}, session, snapshot);
     let row = P::measure_segmented_point(query)
