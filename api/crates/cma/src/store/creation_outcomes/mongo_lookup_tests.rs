@@ -327,6 +327,110 @@ async fn opaque_lifecycle_lookup_reads_a_managed_desktop_envelope() {
     exercise_opaque_lifecycle_lookup(true).await;
 }
 
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn retained_creation_lookup_requires_exact_sandbox_origin_evidence() {
+    let (store, reader, today) = fixture().await;
+    let owner = SubjectId::new("owner");
+    let operation_id = "3".repeat(32);
+    let mut request = query(
+        &store,
+        &owner,
+        Operation::AgentBootstrap,
+        today,
+        &"b".repeat(32),
+    );
+    request.idempotency_key = "retained-origin-fixture".into();
+    request.operation_id = Some(operation_id.clone());
+    let original = identity(&store, &owner, &request);
+    let operations = store
+        .database
+        .collection::<Document>(crate::store::agent_lifecycle_operations::COLLECTION);
+    operations
+        .insert_one(doc! {
+            "_id": &operation_id,
+            "owner": owner.as_str(),
+            "key": &request.idempotency_key,
+            "document_schema_version": VERSION,
+            "status": "queued",
+            "creation_wire": {
+                "deployment": &request.deployment,
+                "digest": &request.fingerprint.digest,
+            },
+            "input": { "request": { "sandbox_id": Bson::Null, "workspace_id": Bson::Null } },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.lookup(&original, &request).await.unwrap(),
+        Outcome::InProgress {
+            operation_id: Some(operation_id.clone())
+        }
+    );
+
+    let sandboxes = store.database.collection::<Document>("sandboxes");
+    sandboxes
+        .insert_one(doc! {
+            "_id": "sbx_origin",
+            "owner": owner.as_str(),
+            "document_schema_version": VERSION,
+            "origin_type": "lifecycle",
+            "origin_operation_id": &operation_id,
+            "record": {
+                "owner": "other-owner",
+                "origin": { "type": "lifecycle", "operation_id": &operation_id },
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.lookup(&original, &request).await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    sandboxes
+        .update_one(
+            doc! { "_id": "sbx_origin" },
+            doc! { "$set": { "record.owner": owner.as_str(), "record.origin.operation_id": "foreign" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.lookup(&original, &request).await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    sandboxes
+        .update_one(
+            doc! { "_id": "sbx_origin" },
+            doc! { "$set": { "record.origin.operation_id": &operation_id } },
+        )
+        .await
+        .unwrap();
+    operations
+        .update_one(
+            doc! { "_id": &operation_id },
+            doc! { "$set": { "sandbox_id": "sbx_other" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.lookup(&original, &request).await,
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    operations
+        .update_one(
+            doc! { "_id": &operation_id },
+            doc! { "$set": { "sandbox_id": "sbx_origin" } },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        reader.lookup(&original, &request).await.unwrap(),
+        Outcome::Created { sandbox_id, operation_id: Some(actual), .. }
+            if sandbox_id == "sbx_origin" && actual == operation_id
+    ));
+    store.database.drop().await.unwrap();
+}
+
 async fn exercise_opaque_lifecycle_lookup(desktop: bool) {
     let (store, reader, today) = fixture().await;
     let owner = SubjectId::new("owner");
