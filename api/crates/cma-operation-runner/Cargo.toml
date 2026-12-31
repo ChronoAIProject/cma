@@ -2063,6 +2063,7 @@ items = [
     "agent_ownership::lease_operation::WriteOutcome::Renewed::0",
     "agent_ownership::lease_operation::WriteOutcome::Uncertain",
     "agent_ownership::lease_operation::WriteOutcome::Uncertain::0",
+    "agent_ownership::lease_operation::apply_receipt",
     "agent_ownership::lease_operation::bounded",
     "agent_ownership::lease_operation::deadline_exceeded",
     "agent_ownership::lease_operation::lease_placement_allows_acquisition",

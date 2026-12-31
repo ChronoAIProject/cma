@@ -55,4 +55,35 @@ pub open spec fn replacement_acquisition_result<Clock, Lease, Token>(
         *outcome == LeaseWriteOutcome::ReconciledAcquisition(Some(*token)))
 }
 
+pub open spec fn unresolved_write_error_result(result: OwnershipError) -> bool {
+    result matches OwnershipError::Unavailable(message)
+        && message@ == "admitted lease write remains unresolved"@
+}
+
+pub open spec fn applied_lease_receipt_result<Clock, Lease, Token>(
+    receipt: LeaseWriteReceipt<Lease, (Clock, i64)>,
+    result: LeaseWriteOutcome<Clock, Lease, Token>,
+) -> bool {
+    &&& (result is Acquired <==> receipt is Acquired)
+    &&& (result matches LeaseWriteOutcome::Acquired { started, now_ms, lease } ==>
+        receipt == (LeaseWriteReceipt::Acquired { sample: (started, now_ms), lease }))
+    &&& (result is Renewed <==> receipt is Renewed)
+    &&& (result matches LeaseWriteOutcome::Renewed(lease) ==> receipt == LeaseWriteReceipt::Renewed(lease))
+    &&& (result is RenewalRefused <==> receipt is RenewalRefused)
+    &&& (result matches LeaseWriteOutcome::RenewalRefused(error) ==> receipt == LeaseWriteReceipt::RenewalRefused(error))
+    &&& (result is NotIssued <==> receipt is NotIssued || receipt is RenewalNotAdmitted)
+    &&& (receipt is NotIssued ==>
+        (result matches LeaseWriteOutcome::NotIssued(error)
+        && receipt == LeaseWriteReceipt::NotIssued(error)))
+    &&& (receipt is RenewalNotAdmitted ==>
+        (result matches LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+        && message@ == "renewal admission deadline exceeded"@))
+    &&& (result is Uncertain <==> receipt is Uncertain || receipt is TimedOut)
+    &&& (receipt is Uncertain ==>
+        (result matches LeaseWriteOutcome::Uncertain(error)
+        && receipt == LeaseWriteReceipt::Uncertain(error)))
+    &&& (receipt is TimedOut ==>
+        (result matches LeaseWriteOutcome::Uncertain(error) && unresolved_write_error_result(error)))
+}
+
 }

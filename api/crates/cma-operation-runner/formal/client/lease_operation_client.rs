@@ -1,10 +1,36 @@
 use cma_operation_runner::agent_ownership::lease_operation::{
     LeasePlacementEvidence, LeaseWriteKind, LeaseWriteOutcome, LeaseWriteReceipt,
-    ReplacementAcquisition, lease_placement_allows_acquisition, lease_task_is_running,
-    lease_task_loss, lease_write_receipt, replacement_acquisition,
+    ReplacementAcquisition, apply_receipt, lease_placement_allows_acquisition, lease_task_is_running,
+    lease_task_loss, lease_write_receipt, replacement_acquisition, unresolved,
 };
 
 verus! {
+
+pub fn check_unresolved_write_error() {
+    let error = unresolved();
+    let timed = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut);
+    let ghost direct = &error matches OwnershipError::Unavailable(message)
+        && message@ == "admitted lease write remains unresolved"@;
+    let ghost mapped = &timed matches LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message))
+        && message@ == "admitted lease write remains unresolved"@;
+    assert(direct && mapped); // checks unresolved_write_error_result with check_unresolved_write_error in lease_operation::admitted_write_receipts_keep_uncertainty_and_refusal_distinct
+}
+
+pub fn check_applied_lease_receipt<Clock, Lease, Token>(
+    receipt: LeaseWriteReceipt<Lease, (Clock, i64)>,
+) {
+    let ghost observed = receipt;
+    let actual = apply_receipt::<Clock, Lease, Token>(receipt);
+    let missing = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalNotAdmitted);
+    let timed = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut);
+    let refused = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalRefused(OwnershipError::Stale));
+    let grant = apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::Acquired { sample: (11, 22), lease: Some(7) });
+    let ghost missing_not_issued = &missing matches LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+        && message@ == "renewal admission deadline exceeded"@;
+    let ghost uncertainty = actual is Uncertain <==> observed is TimedOut || observed is Uncertain;
+    let ghost replacement_absent = !(actual is ReconciledAcquisition);
+    assert(missing_not_issued && timed is Uncertain && uncertainty && replacement_absent && (&refused matches LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale)) && (&grant matches LeaseWriteOutcome::Acquired { started, now_ms, lease } && (*started, *now_ms, *lease) == (11, 22, Some(7)))); // checks applied_lease_receipt_result with check_applied_lease_receipt in lease_operation::admitted_write_receipts_keep_uncertainty_and_refusal_distinct
+}
 
 pub fn check_replacement_acquisition<Clock, Lease, Token>(
     outcome: &LeaseWriteOutcome<Clock, Lease, Token>,

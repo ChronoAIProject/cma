@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::{
     lease_operation::{
-        lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
+        apply_receipt, lease_placement_allows_acquisition, lease_task_is_running, lease_write_receipt,
         replacement_acquisition, LeasePlacementEvidence, LeaseStore, LeaseWrite, LeaseWriteKind,
         LeaseWriteOutcome, LeaseWriteReceipt, ReplacementAcquisition, WriteOutcome,
     },
@@ -100,6 +100,39 @@ fn admitted_write_receipts_keep_uncertainty_and_refusal_distinct() {
             LeaseWriteReceipt::TimedOut
         );
     }
+    assert!(matches!(
+        apply_receipt::<_, _, u8>(LeaseWriteReceipt::Acquired {
+            sample: (11, 22),
+            lease: Some(7u8),
+        }),
+        LeaseWriteOutcome::Acquired { started: 11, now_ms: 22, lease: Some(7) },
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, _, u8>(LeaseWriteReceipt::Renewed(7u8)),
+        LeaseWriteOutcome::Renewed(7),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::NotIssued(OwnershipError::IncompatibleProtocol)),
+        LeaseWriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalRefused(OwnershipError::Stale)),
+        LeaseWriteOutcome::RenewalRefused(OwnershipError::Stale),
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::Uncertain(OwnershipError::Unavailable("lost reply".into()))),
+        LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message)) if message == "lost reply",
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::RenewalNotAdmitted),
+        LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(message))
+            if message == "renewal admission deadline exceeded",
+    ));
+    assert!(matches!(
+        apply_receipt::<u8, u8, u8>(LeaseWriteReceipt::TimedOut),
+        LeaseWriteOutcome::Uncertain(OwnershipError::Unavailable(message))
+            if message == "admitted lease write remains unresolved",
+    ));
 }
 
 #[test]

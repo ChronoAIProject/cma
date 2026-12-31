@@ -387,25 +387,32 @@ impl Drop for LeaseWrite {
     }
 }
 
-// formal: blocked — Apply lease_write_receipt's typed result to the retained task output with its native Tokio Instant. | admitted_write_receipts_keep_uncertainty_and_refusal_distinct
-fn apply_receipt(receipt: LeaseWriteReceipt<OwnershipLease, (Instant, i64)>) -> WriteOutcome {
+// Rule — Keep the exact observed acquisition, renewal or refusal. An unadmitted renewal was not issued. A timed-out write remains uncertain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applied_lease_receipt_result(receipt, result)))]
+pub fn apply_receipt<Clock, Lease, Token>(
+    receipt: LeaseWriteReceipt<Lease, (Clock, i64)>,
+) -> LeaseWriteOutcome<Clock, Lease, Token> {
     match receipt {
         LeaseWriteReceipt::Acquired {
             sample: (started, now_ms),
             lease,
-        } => WriteOutcome::Acquired {
+        } => LeaseWriteOutcome::Acquired {
             started,
             now_ms,
             lease,
         },
-        LeaseWriteReceipt::Renewed(lease) => WriteOutcome::Renewed(lease),
-        LeaseWriteReceipt::RenewalNotAdmitted => WriteOutcome::NotIssued(
-            OwnershipError::Unavailable("renewal admission deadline exceeded".into()),
-        ),
-        LeaseWriteReceipt::NotIssued(error) => WriteOutcome::NotIssued(error),
-        LeaseWriteReceipt::RenewalRefused(error) => WriteOutcome::RenewalRefused(error),
-        LeaseWriteReceipt::Uncertain(error) => WriteOutcome::Uncertain(error),
-        LeaseWriteReceipt::TimedOut => WriteOutcome::Uncertain(unresolved()),
+        LeaseWriteReceipt::Renewed(lease) => LeaseWriteOutcome::Renewed(lease),
+        LeaseWriteReceipt::RenewalNotAdmitted => {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { reveal_strlit("renewal admission deadline exceeded"); }
+            LeaseWriteOutcome::NotIssued(OwnershipError::Unavailable(
+                "renewal admission deadline exceeded".to_owned(),
+            ))
+        }
+        LeaseWriteReceipt::NotIssued(error) => LeaseWriteOutcome::NotIssued(error),
+        LeaseWriteReceipt::RenewalRefused(error) => LeaseWriteOutcome::RenewalRefused(error),
+        LeaseWriteReceipt::Uncertain(error) => LeaseWriteOutcome::Uncertain(error),
+        LeaseWriteReceipt::TimedOut => LeaseWriteOutcome::Uncertain(unresolved()),
     }
 }
 
@@ -423,7 +430,10 @@ pub fn deadline_exceeded() -> OwnershipError {
     OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
 }
 
-// formal: no decision — Construct the fixed unresolved-write error.
+/// Projection — Construct the unavailable error with the fixed unresolved-write message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unresolved_write_error_result(result)))]
 pub fn unresolved() -> OwnershipError {
-    OwnershipError::Unavailable("admitted lease write remains unresolved".into())
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("admitted lease write remains unresolved"); }
+    OwnershipError::Unavailable("admitted lease write remains unresolved".to_owned())
 }
