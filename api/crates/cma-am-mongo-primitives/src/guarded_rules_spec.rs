@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn guarded_lifecycle_read_rule(id: &str, result: GuardedLifecycleRead<'_>) -> bool {
+    &&& result.id == id
+    &&& result.projection@[0] == ("_id", 0)
+    &&& result.projection@[1] == ("op_lease", 1)
+    &&& result.projection@[2] == ("status", 1)
+    &&& result.comment == "lifecycle.read_fence"
+}
+
 pub open spec fn guarded_path_contains_rule(parent: Seq<u8>, path: Seq<u8>, result: bool) -> bool {
     result <==> (parent.len() <= path.len()
         && (parent.len() == path.len() || path[parent.len() as int] == 46u8)

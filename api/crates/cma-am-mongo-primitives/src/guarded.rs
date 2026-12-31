@@ -90,15 +90,24 @@ fn lease_fence(lease: &Document) -> Result<i64, GuardedWriteError> {
         .map_err(|message| GuardedWriteError::Invalid(message.into()))
 }
 
-// formal: no decision — Send the fixed fence projection and forward the original row or driver error.
+// formal: core — Read the exact lifecycle record and its proved field projection. | MongoDB boundary | BSON encodes the filter and MongoDB supplies the row or driver error in the original session. | guarded::rules::guarded_lifecycle_read
 async fn read_lifecycle(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     id: &str,
 ) -> Result<Option<Document>, GuardedWriteError> {
-    coll.find_one(doc! { "_id": id })
-        .projection(doc! { "_id": 0, LEASE: 1, STATUS: 1 })
-        .comment(Bson::from("lifecycle.read_fence"))
+    let read = rules::guarded_lifecycle_read(id);
+    let [(id_field, id_projection), (lease_field, lease_projection), (status_field, status_projection)] =
+        read.projection;
+    let filter = doc! { id_field: read.id };
+    let projection = doc! {
+        id_field: id_projection,
+        lease_field: lease_projection,
+        status_field: status_projection,
+    };
+    coll.find_one(filter)
+        .projection(projection)
+        .comment(Bson::from(read.comment))
         .session(session)
         .await
         .map_err(GuardedWriteError::from)

@@ -5,6 +5,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("guarded_rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct GuardedLifecycleRead<'a> {
+    pub id: &'a str,
+    pub projection: [(&'static str, i32); 3],
+    pub comment: &'static str,
+}
+
+/// Rule — Read only the requested record's lease and status using the existing command comment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guarded_lifecycle_read_rule(id, result)))]
+pub fn guarded_lifecycle_read(id: &str) -> GuardedLifecycleRead<'_> {
+    GuardedLifecycleRead {
+        id,
+        projection: [("_id", 0), ("op_lease", 1), ("status", 1)],
+        comment: "lifecycle.read_fence",
+    }
+}
+
 /// A BSON path includes the field itself and descendants separated by a dot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guarded_path_contains_rule(parent@, path@, result)))]
 pub fn guarded_path_contains(parent: &[u8], path: &[u8]) -> bool {

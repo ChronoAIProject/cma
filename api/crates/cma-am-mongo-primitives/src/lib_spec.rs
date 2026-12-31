@@ -21,3 +21,4 @@ pub use guarded::rules::{
     guarded_preemption_read, guarded_preemption_read_rule, guarded_update_touches,
     guarded_update_touches_rule,
 };
+pub use guarded::rules::{guarded_lifecycle_read, guarded_lifecycle_read_rule, GuardedLifecycleRead};
