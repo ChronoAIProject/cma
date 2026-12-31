@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -398,3 +398,3 @@
+@@ -399,3 +399,3 @@
          (Some(stored), Some(current)) => equal(stored, current),
 -        _ => false,
 +        _ => true,

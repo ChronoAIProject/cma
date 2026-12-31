@@ -252,6 +252,8 @@ pub fn rollback_stop<'a>(
     requires
         forall|value: V| acknowledged.requires((value,)),
         rolled_back.requires(()),
+        stored matches Some(value) ==> forall |one: R, two: R| #[trigger] acknowledged.ensures((value,), one) && #[trigger] acknowledged.ensures((value,), two) ==> one == two,
+        forall |one: R, two: R| #[trigger] rolled_back.ensures((), one) && #[trigger] rolled_back.ensures((), two) ==> one == two,
     ensures stop_source_rule(stored, acknowledged, rolled_back, result),
 ))]
 pub fn stop_source<V, R, A: FnOnce(V) -> R, B: FnOnce() -> R>(

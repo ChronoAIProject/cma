@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -236,3 +236,3 @@
+@@ -237,3 +237,3 @@
      let later_fence = match lease_fence {
 -        Some(held) => held > fence,
 +        Some(held) => held >= fence,

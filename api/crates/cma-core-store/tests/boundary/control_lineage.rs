@@ -141,9 +141,19 @@ fn an_undispatched_delete_needs_an_agent_that_never_opened() {
 fn an_effect_journal_is_empty_only_without_any_evidence() {
     let (agent, row) = never_opened();
     assert!(empty_effect_journal(&row, &agent));
-    for field in EFFECT_WITNESSES {
+    // The names are written out, so a lost or renamed witness fails here.
+    let witnesses = [
+        "startup_open_payload",
+        "startup_open_provenance",
+        "startup_ready_receipt",
+        "startup_purge_reservation",
+        "startup_failure_receipt",
+        "owner_stop_acknowledgement",
+    ];
+    assert_eq!(EFFECT_WITNESSES, witnesses);
+    for field in witnesses {
         let mut other = row.clone();
-        other.insert(*field, Bson::Null);
+        other.insert(field, Bson::Null);
         assert!(!empty_effect_journal(&other, &agent), "{field}");
     }
     for work in [

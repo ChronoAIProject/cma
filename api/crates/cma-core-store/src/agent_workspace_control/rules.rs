@@ -79,6 +79,7 @@ pub fn child_admitted(child: &ChildPosition, removal: &LeaseObservation<'_>) -> 
 // Rule — The stored operation must be present and equal to the given one.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |stored: &L| #[trigger] same.requires((stored, given)),
+        forall |stored: &L| !(#[trigger] same.ensures((stored, given), true) && same.ensures((stored, given), false)),
     ensures stored_operation_rule(stored, given, same, result),
 ))]
 pub fn operation_current<L, F: FnOnce(&L, &L) -> bool>(

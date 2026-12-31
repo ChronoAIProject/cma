@@ -3077,6 +3077,7 @@ items = [
     "agent_workspace_control::holds_pending",
     "agent_workspace_control::offline_delete_ready",
     "agent_workspace_control::offline_failure",
+    "agent_workspace_control::storage_failure",
     "agent_workspace_control::child_control_id",
 ]
 

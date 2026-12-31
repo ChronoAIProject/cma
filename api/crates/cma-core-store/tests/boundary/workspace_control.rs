@@ -3,12 +3,13 @@ use cma_core_store::{
     agent_control_receipt::{ControlKind, ControlRequest},
     agent_workspace_control::{
         admits_child, child_control_id, child_step, holds_pending, offline_delete_ready,
-        offline_failure, pending_kind, removal_current, ChildStep, FailureRoute,
+        offline_failure, pending_kind, removal_current, rules::StorageFailure, storage_failure,
+        ChildStep, FailureRoute,
     },
 };
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    store::{AgentControlTarget, AgentDeleteRequest, AgentStopRequest, SandboxStoreError},
+    store::{AgentControlTarget, AgentDeleteRequest, AgentStopRequest},
     Agent, AgentStatus, AgentStopReason, Sandbox, SandboxHome, SandboxStatus, WorkspaceStatus,
 };
 
@@ -239,20 +240,33 @@ fn an_offline_delete_needs_an_attached_home_without_a_runtime() {
 
 #[test]
 fn a_removal_names_only_a_conflict_or_an_unavailable_store() {
-    for (error, route) in [
-        (SandboxStoreError::Conflict, FailureRoute::Conflict),
-        (SandboxStoreError::SandboxNotReady, FailureRoute::Conflict),
+    // The three errors that a removal can tell apart. Every other error is a storage failure.
+    let named = [
+        ("Conflict", StorageFailure::Conflict, FailureRoute::Conflict),
         (
-            SandboxStoreError::Unavailable("later".into()),
+            "SandboxNotReady",
+            StorageFailure::SandboxNotReady,
+            FailureRoute::Conflict,
+        ),
+        (
+            "Unavailable",
+            StorageFailure::Unavailable,
             FailureRoute::Unavailable,
         ),
-        (SandboxStoreError::NotFound, FailureRoute::Storage),
-        (
-            SandboxStoreError::Corrupt("row".into()),
+    ];
+    let errors = super::store_errors::every_store_error();
+    assert_eq!(errors.len(), 35);
+    for (name, error) in errors {
+        let (kind, route) = named.iter().find(|(known, ..)| *known == name).map_or(
+            (StorageFailure::Other, FailureRoute::Storage),
+            |(_, kind, route)| (*kind, *route),
+        );
+        assert_eq!(storage_failure(&error), kind, "{name}");
+        assert_eq!(offline_failure(&error, true), route, "{name}");
+        assert_eq!(
+            offline_failure(&error, false),
             FailureRoute::Storage,
-        ),
-    ] {
-        assert_eq!(offline_failure(&error, true), route);
-        assert_eq!(offline_failure(&error, false), FailureRoute::Storage);
+            "{name}"
+        );
     }
 }

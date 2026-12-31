@@ -122,6 +122,7 @@ pub fn origin_matches(
 // Rule — A Restart reopens one conversation of one Agent under one effect key, and both stored digests are the computed ones.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()),
+        !(sealed.ensures((), true) && sealed.ensures((), false)),
     ensures reopen_rule(effect, key, agent, conversation, digest, sealed, result),
 ))]
 pub fn reopen_matches<F: FnOnce() -> bool>(
@@ -145,6 +146,7 @@ pub fn reopen_matches<F: FnOnce() -> bool>(
 // Rule — A pinned Restart belongs to the running operation at its original fence, to its Agent, and to no empty output stream.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()),
+        !(sealed.ensures((), true) && sealed.ensures((), false)),
     ensures dispatch_rule(effect, lease, agent, key, digest, sealed, result),
 ))]
 pub fn dispatch_matches<F: FnOnce() -> bool>(
@@ -176,6 +178,8 @@ pub fn dispatch_matches<F: FnOnce() -> bool>(
 // Rule — A settled Restart opened the last relay only when it ran on the stopped runtime before that Stop, and its receipt proves it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires sealed.requires(()), proved.requires(()),
+        !(sealed.ensures((), true) && sealed.ensures((), false)),
+        !(proved.ensures((), true) && proved.ensures((), false)),
     ensures settled_restart_rule(effect, finality, stop, agent, key, digest, sealed, proved, result),
 ))]
 pub fn settled_restart<'a, F: FnOnce() -> bool, G: FnOnce() -> bool>(
@@ -243,6 +247,8 @@ pub fn first_open<'a>(
 // Rule — A settled Restart answers for the last relay; the first open is asked only when none was stored.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires dispatch is Some ==> restarted.requires((dispatch->0,)), opened.requires(()),
+        dispatch matches Some(sent) ==> forall |one: R, two: R| #[trigger] restarted.ensures((sent,), one) && #[trigger] restarted.ensures((sent,), two) ==> one == two,
+        forall |one: R, two: R| #[trigger] opened.ensures((), one) && #[trigger] opened.ensures((), two) ==> one == two,
     ensures last_relay_rule(dispatch, restarted, opened, result),
 ))]
 pub fn last_relay<D, R, F: FnOnce(D) -> R, G: FnOnce() -> R>(

@@ -1304,6 +1304,8 @@ mod workspace_control;
 mod control_attempt;
 #[path = "boundary/runtime_attachment.rs"]
 mod runtime_attachment;
+#[path = "boundary/store_errors.rs"]
+mod store_errors;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
 #[path = "boundary/restart_dispatch.rs"]

@@ -50,6 +50,8 @@ impl<S, D> ControlRequest<S, D> {
         requires
             forall |request: &'a S| #[trigger] stop.requires((request,)),
             forall |request: &'a D| #[trigger] delete.requires((request,)),
+            self matches Self::Stop(request) ==> forall |one: T, two: T| #[trigger] stop.ensures((request,), one) && #[trigger] stop.ensures((request,), two) ==> one == two,
+            self matches Self::Delete(request) ==> forall |one: T, two: T| #[trigger] delete.ensures((request,), one) && #[trigger] delete.ensures((request,), two) ==> one == two,
         ensures request_choice_rule(self, stop, delete, result),
     ))]
     pub fn either<'a, T, F: FnOnce(&'a S) -> T, G: FnOnce(&'a D) -> T>(
@@ -198,6 +200,7 @@ pub fn delete_continues(state: &WorkflowState<'_>, scheduled_from: AgentStatus) 
 // Rule — A repeated Delete finds the same stop reason, stop time and failure as when it was scheduled.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a F, right: &'a F| #[trigger] same.requires((left, right)),
+        forall |left: &'a F, right: &'a F| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
     ensures stop_outcome_rule(current, scheduled, same, result),
 ))]
 pub fn stop_outcome_unchanged<'a, F, E: FnOnce(&'a F, &'a F) -> bool>(
@@ -284,6 +287,7 @@ pub fn receipts_ordered(stop: Option<(i64, &str)>, delete: Option<(i64, &str)>) 
 // Rule — A request was recorded when its receipt has the same operation ID, revision and request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a R, right: &'a R| #[trigger] same.requires((left, right)),
+        forall |left: &'a R, right: &'a R| !(#[trigger] same.ensures((left, right), true) && same.ensures((left, right), false)),
     ensures receipt_replay_rule(stored, given, same, result),
 ))]
 pub fn receipt_replayed<'a, R, E: FnOnce(&'a R, &'a R) -> bool>(

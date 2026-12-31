@@ -1,6 +1,6 @@
 --- a/src/agent_restart_work/rules.rs
 +++ b/src/agent_restart_work/rules.rs
-@@ -220,3 +220,3 @@
+@@ -224,3 +224,3 @@
          Some(reason) => reason,
 -        None => "owner",
 +        None => "operator",

@@ -1,6 +1,6 @@
 --- a/src/agent_control_lineage/rules.rs
 +++ b/src/agent_control_lineage/rules.rs
-@@ -215,3 +215,3 @@
+@@ -218,3 +218,3 @@
          && journal.restart_order.is_none()
 -        && matches!(journal.receipts, Some(0))
 +        && !matches!(journal.receipts, Some(1))

@@ -1,6 +1,6 @@
 --- a/src/agent_worker_transaction/adoption_witness/rules.rs
 +++ b/src/agent_worker_transaction/adoption_witness/rules.rs
-@@ -305,7 +305,4 @@
+@@ -306,7 +306,4 @@
      matches!(step.status, AgentStatus::Starting)
          && step.original_open.is_some()
 -        && matches!(

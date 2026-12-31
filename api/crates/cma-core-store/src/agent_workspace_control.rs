@@ -64,7 +64,7 @@ pub fn offline_delete_ready(sandbox: &Sandbox, workspace_control: bool) -> bool 
 }
 
 // formal: blocked — Name the kind of a storage error. | Layer 2 error type | The shared type is outside this proof; each kind keeps its own name. | workspace_control::a_removal_names_only_a_conflict_or_an_unavailable_store
-fn storage_failure(error: &SandboxStoreError) -> StorageFailure {
+pub fn storage_failure(error: &SandboxStoreError) -> StorageFailure {
     match error {
         SandboxStoreError::Conflict => StorageFailure::Conflict,
         SandboxStoreError::SandboxNotReady => StorageFailure::SandboxNotReady,

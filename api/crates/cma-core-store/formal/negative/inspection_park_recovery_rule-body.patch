@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -463,3 +463,3 @@
+@@ -467,3 +467,3 @@
                  RecoveryPlan::Retire
 -            } else if prior.flags.retry {
 +            } else if prior.flags.retry_claimed {

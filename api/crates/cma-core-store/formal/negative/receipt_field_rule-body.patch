@@ -1,6 +1,6 @@
 --- a/src/agent_control_receipt/rules.rs
 +++ b/src/agent_control_receipt/rules.rs
-@@ -113,3 +113,3 @@
+@@ -115,3 +115,3 @@
      match kind {
 -        ControlKind::Stop => "control_stop_receipt",
 +        ControlKind::Stop => "control_delete_receipt",

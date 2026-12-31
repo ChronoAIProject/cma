@@ -160,6 +160,8 @@ pub fn delete_operation_settled(
 // Rule — An undispatched Delete needs an Agent that never opened, an offline one is proved by its form, and every other one needs the reply of the runtime.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires unopened.requires(()), purged.requires(()),
+        !(unopened.ensures((), true) && unopened.ensures((), false)),
+        !(purged.ensures((), true) && purged.ensures((), false)),
     ensures finality_proved_rule(shape, unopened, purged, result),
 ))]
 pub fn finality_proved<F: FnOnce() -> bool, G: FnOnce() -> bool>(
@@ -187,6 +189,7 @@ pub fn purge_proved(reply: Option<&PurgeReply<'_>>, fence: u64, agent: &str, key
 // Rule — A row holds no witness only when none of the named fields is stored.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |i: int| 0 <= i < names.len() ==> stored.requires((#[trigger] names@[i],)),
+        forall |i: int| 0 <= i < names.len() ==> !(stored.ensures((#[trigger] names@[i],), true) && stored.ensures((names@[i],), false)),
     ensures no_witness_rule(names, stored, result),
 ))]
 pub fn no_witness<F: Fn(&'static str) -> bool>(names: &[&'static str], stored: F) -> bool {
