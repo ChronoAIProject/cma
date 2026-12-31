@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use cma_sandbox_ops::{
     outbox_retire_plan::{
-        self, FreshGuardResolution, RetireDebtPlanContext, RetirementDebtPlanPort,
+        self, FreshGuardResolution, RetirementDebtPlanPort,
         RetirementPlanError,
     },
     outbox_retire_plan_rules::{
@@ -18,7 +18,7 @@ use super::settlement::prepared;
 use super::writer::{require_lease, RETIRE_KIND};
 use super::*;
 
-pub(in crate::store) use cma_sandbox_ops::outbox_retire_plan::DebtWriteOp;
+pub(in crate::store) use cma_core_store::outbox_debt_storage::DebtWriteOp;
 
 pub(in crate::store) struct PlannedGuardTransfer {
     pub group: RetireCredentialGroup,
@@ -44,7 +44,7 @@ impl OutboxDebtStore {
             retire,
             targets,
             now_ms,
-            plan_context(context),
+            context,
             seal,
         )?
         .map(|plan| PlannedGuardTransfer {
@@ -69,19 +69,10 @@ impl OutboxDebtStore {
             origin,
             intents,
             now_ms,
-            plan_context(context),
+            context,
             already_planned,
             seal,
         )
-    }
-}
-
-// formal: no decision — Project the prefetched BSON and key set without modification.
-fn plan_context(context: RetireDebtContext<'_>) -> RetireDebtPlanContext<'_> {
-    RetireDebtPlanContext {
-        parent: context.parent,
-        guard_row: context.guard_row,
-        known_debt_ids: context.known_debt_ids,
     }
 }
 

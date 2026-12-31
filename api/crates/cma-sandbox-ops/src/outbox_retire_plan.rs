@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use bson::Document;
+pub use cma_core_store::outbox_debt_storage::{DebtWriteOp, RetireDebtPlanContext};
 use cma_types::{CompensationDebtKind, OutboxStatus};
 
 use crate::outbox_retire_plan_rules::{
@@ -15,21 +16,10 @@ use crate::outbox_retire_plan_rules::{
     RetirementPlanLink, RetirementSuccessorWrite, RetirementTargetRoute,
 };
 
-pub enum DebtWriteOp {
-    Insert(Document),
-    UpdateMatchedOne { filter: Document, update: Document },
-}
-
 pub struct PlannedGuardTransfer<D> {
     pub debts: Vec<D>,
     pub ops: Vec<DebtWriteOp>,
     pub inserted_keys: BTreeSet<String>,
-}
-
-pub struct RetireDebtPlanContext<'a> {
-    pub parent: Option<&'a Document>,
-    pub guard_row: Option<&'a Document>,
-    pub known_debt_ids: Option<&'a BTreeSet<String>>,
 }
 
 #[derive(Clone, Copy)]

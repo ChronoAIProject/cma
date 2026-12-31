@@ -226,6 +226,11 @@ check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records."
 crates = ["cma", "cma-gateway"]
 
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Sandbox Ops supplies and consumes the same stored BSON prefetch and write shapes when planning retirement."
+crates = ["cma-sandbox-ops"]
+
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Use the owning service store for unrelated collections and the MongoDB kit for driver primitives."
@@ -243,4 +248,30 @@ items = [
     "outbox_effect_match::effect_field",
     "outbox_effect_match::exact_field",
     "outbox_effect_match::restrict_effect",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the stored BSON retirement prefetch, ordered outbox writes and original driver errors."
+items = [
+    "outbox_debt_storage",
+    "outbox_debt_storage::RetireDebtPlanContext",
+    "outbox_debt_storage::RetireDebtPlanContext::parent",
+    "outbox_debt_storage::RetireDebtPlanContext::guard_row",
+    "outbox_debt_storage::RetireDebtPlanContext::known_debt_ids",
+    "outbox_debt_storage::DebtWriteOp",
+    "outbox_debt_storage::DebtWriteOp::Insert",
+    "outbox_debt_storage::DebtWriteOp::Insert::0",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne::filter",
+    "outbox_debt_storage::DebtWriteOp::UpdateMatchedOne::update",
+    "outbox_debt_storage::WriterError",
+    "outbox_debt_storage::WriterError::Invalid",
+    "outbox_debt_storage::WriterError::Invalid::0",
+    "outbox_debt_storage::WriterError::StaleFence",
+    "outbox_debt_storage::WriterError::Superseded",
+    "outbox_debt_storage::WriterError::Missing",
+    "outbox_debt_storage::WriterError::DuplicateConflict",
+    "outbox_debt_storage::WriterError::Mongo",
+    "outbox_debt_storage::WriterError::Mongo::0",
 ]

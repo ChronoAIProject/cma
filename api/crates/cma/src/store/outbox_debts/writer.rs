@@ -7,12 +7,11 @@ use cma_sandbox_ops::outbox_pending_authorization_rules as pending_rules;
 #[path = "writer/pending_auth_port.rs"]
 mod pending_auth;
 
-impl From<GuardedWriteError> for WriterError {
-    fn from(error: GuardedWriteError) -> Self {
-        match error {
-            GuardedWriteError::Mongo(error) => Self::Mongo(error),
-            GuardedWriteError::Invalid(_) => Self::Invalid("lifecycle fence"),
-        }
+// formal: blocked — Convert the existing guarded Mongo driver error and preserve its original payload or the invalid fence reason. | store::outbox_debts::claim_metadata_tests::guarded_write_error_preserves_driver_payload
+pub(super) fn guarded_write_error(error: GuardedWriteError) -> WriterError {
+    match error {
+        GuardedWriteError::Mongo(error) => WriterError::Mongo(error),
+        GuardedWriteError::Invalid(_) => WriterError::Invalid("lifecycle fence"),
     }
 }
 
@@ -333,7 +332,8 @@ impl DebtWriter for OutboxDebtStore {
             {"$add":[{"$toLong":"$$NOW"},remaining]}]}},
             doc! {"$set": {"mint_dispatch_guard_key": &guard.debt_key}},
         )
-        .await?;
+        .await
+        .map_err(guarded_write_error)?;
         match change {
             TransitionOutcome::Applied => {}
             TransitionOutcome::StaleFence => return Err(WriterError::StaleFence),

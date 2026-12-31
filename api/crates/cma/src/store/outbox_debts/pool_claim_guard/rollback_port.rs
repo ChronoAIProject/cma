@@ -302,7 +302,8 @@ impl<'store> PoolRollbackPort for RollbackStore<'store> {
             activation.predicate,
             doc! {"$set": {"warm_pool_v2_claim_guard_fenced_at_ms": now_ms}},
         )
-        .await?;
+        .await
+        .map_err(crate::store::outbox_debts::writer::guarded_write_error)?;
         Ok(write == TransitionOutcome::Applied)
     }
 

@@ -44,3 +44,30 @@ mod tests {
         ));
     }
 }
+
+#[test]
+fn guarded_write_error_preserves_driver_payload() {
+    use super::WriterError;
+    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+
+    assert!(matches!(
+        super::writer::guarded_write_error(GuardedWriteError::Invalid(
+            "invalid stored fence".into()
+        )),
+        WriterError::Invalid("lifecycle fence")
+    ));
+
+    #[derive(Debug, PartialEq)]
+    struct OriginalGuardError(u64);
+
+    let driver = mongodb::error::Error::custom(OriginalGuardError(7));
+    let WriterError::Mongo(error) =
+        super::writer::guarded_write_error(GuardedWriteError::Mongo(driver))
+    else {
+        panic!("expected the original driver error");
+    };
+    assert_eq!(
+        error.get_custom::<OriginalGuardError>(),
+        Some(&OriginalGuardError(7))
+    );
+}

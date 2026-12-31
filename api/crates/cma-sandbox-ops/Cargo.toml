@@ -10,6 +10,7 @@ async-trait.workspace = true
 base64.workspace = true
 bson = { version = "3.1", features = ["serde"] }
 cma-auth = { path = "../cma-auth" }
+cma-core-store = { path = "../cma-core-store" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }

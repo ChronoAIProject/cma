@@ -128,7 +128,10 @@ impl QuotaReleasePort for QuotaStore<'_> {
         id: &str,
         fence: u64,
     ) -> Result<QuotaFence, WriterError> {
-        Ok(match check_fence(&self.0.sandboxes, tx, id, fence).await? {
+        Ok(match check_fence(&self.0.sandboxes, tx, id, fence)
+            .await
+            .map_err(super::writer::guarded_write_error)?
+        {
             FenceCheck::Current => QuotaFence::Current,
             FenceCheck::StaleFence => QuotaFence::Stale,
             FenceCheck::Superseded => QuotaFence::Superseded,

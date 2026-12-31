@@ -11,14 +11,7 @@ use cma_sandbox_ops::outbox_settlement_rules::{sealed_credential_entry, sealed_c
 
 pub(crate) use cma_sandbox_ops::outbox_candidate::CREDENTIAL_ISSUANCE_AUTHORITY;
 
-/// In-transaction prefetched retirement state reused to skip redundant reads
-/// during debt publication while running identical validation checks.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct RetireDebtContext<'a> {
-    pub parent: Option<&'a Document>,
-    pub guard_row: Option<&'a Document>,
-    pub known_debt_ids: Option<&'a BTreeSet<String>>,
-}
+pub(crate) use cma_core_store::outbox_debt_storage::RetireDebtPlanContext as RetireDebtContext;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

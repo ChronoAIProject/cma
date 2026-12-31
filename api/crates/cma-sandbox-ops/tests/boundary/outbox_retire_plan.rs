@@ -251,7 +251,7 @@ fn retirement_plan_admits_only_the_recorded_guard_and_fence() {
     let parent = doc! {"_id":"sandbox", "owner_slot_released":true};
     let row = doc! {};
     let known = BTreeSet::new();
-    let context = || RetireDebtPlanContext {
+    let context = || cma_core_store::outbox_debt_storage::RetireDebtPlanContext {
         parent: Some(&parent),
         guard_row: Some(&row),
         known_debt_ids: Some(&known),

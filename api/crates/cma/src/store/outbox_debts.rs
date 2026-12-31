@@ -22,6 +22,7 @@ use super::MongoSandboxStore;
 pub(crate) use super::sandbox_admission::atomic_create::{
     Op1RollbackAuthority, Op1SuccessAuthority,
 };
+pub(crate) use cma_core_store::outbox_debt_storage::WriterError;
 pub(crate) use cma_sandbox_ops::outbox_shared_values::{
     CredentialTarget, DebtRef, DebtResource, DispatchReservation, ExpectedDebtGroup,
     ExpectedDebtGroups, GuardOutcome, GuardRef, InsertOutcome, Origin, OwnerSlotReleaseOrigin,
@@ -177,22 +178,6 @@ impl SettlementGateExt for SettlementGate {
     fn is_closed(&self) -> bool {
         cma_sandbox_ops::outbox_shared_values::outbox_settlement_closed(self)
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum WriterError {
-    #[error("outbox identity or payload is invalid: {0}")]
-    Invalid(&'static str),
-    #[error("outbox origin fence changed")]
-    StaleFence,
-    #[error("outbox origin or phase was superseded")]
-    Superseded,
-    #[error("exact outbox row is missing")]
-    Missing,
-    #[error("outbox immutable identity conflicts with the existing row")]
-    DuplicateConflict,
-    #[error(transparent)]
-    Mongo(#[from] mongodb::error::Error),
 }
 
 #[derive(Clone)]

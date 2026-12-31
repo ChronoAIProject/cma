@@ -1115,6 +1115,7 @@ dependencies = [
  "base64 0.22.1",
  "bson",
  "cma-auth",
+ "cma-core-store",
  "cma-kit-http",
  "cma-operation-runner",
  "cma-runtime-wire",
