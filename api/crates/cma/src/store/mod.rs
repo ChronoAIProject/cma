@@ -65,7 +65,8 @@ mod agent_log_integrity {
 
     #[cfg(test)]
     pub(super) use cma_core_store::{
-        agent_log_segments::DELETE_RESERVE_BYTES, agent_log_storage::parse_semantic,
+        agent_log_segments::DELETE_RESERVE_BYTES,
+        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
     };
     pub(super) use cma_core_store::{
         agent_log_segments::{
@@ -74,8 +75,7 @@ mod agent_log_integrity {
         },
         agent_log_storage::{
             legacy_append::{
-                audit_checkpoint, carry_integrity_for_revision, empty_summary,
-                ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
+                audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
                 integrity_document, prepare_append, trusted_summary_at_head, PreparedAppend,
             },
             parse_integrity,

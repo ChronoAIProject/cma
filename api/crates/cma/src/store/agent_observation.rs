@@ -1,6 +1,5 @@
 //! Read-only observation custody; never grants native or lifecycle effects.
 mod acquisition;
-mod output_generation;
 #[path = "agent_observation/refresh_round_port.rs"]
 mod refresh_round;
 mod startup;
@@ -8,9 +7,12 @@ use super::sandbox_mongo::MongoSandboxStore;
 pub(crate) use cma_core_store::agent_observation_lease::custody::{
     ObservationDestination, ObservationDestinationError,
 };
-use cma_core_store::agent_observation_lease::{
-    custody::{self as lease, LEASE_MS},
-    read as read_lease,
+use cma_core_store::{
+    agent_observation_lease::{
+        custody::{self as lease, LEASE_MS},
+        read as read_lease,
+    },
+    agent_output_generation as output_generation,
 };
 use futures_util::TryStreamExt;
 use layer2_core::{

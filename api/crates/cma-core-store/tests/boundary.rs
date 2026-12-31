@@ -1511,6 +1511,10 @@ mod inspection_settlement;
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_admission_parents.rs"]
 mod agent_admission_parents;
+#[path = "boundary/agent_admission_integrity.rs"]
+mod agent_admission_integrity;
+#[path = "boundary/agent_output_generation.rs"]
+mod agent_output_generation;
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
 #[path = "boundary/retained_revive_agents.rs"]

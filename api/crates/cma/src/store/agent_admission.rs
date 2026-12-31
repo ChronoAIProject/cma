@@ -9,9 +9,6 @@ use mongodb::bson::doc;
 use super::agent_admission_records::{
     reconcile_created, replay_after_duplicate, AdmissionReceipt, LoadError,
 };
-use super::agent_log_integrity::{
-    prepare_append, AppendCapacity, SemanticCheckpoint, TransactionLogError,
-};
 use super::sandbox_events::TransactionEventError;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, wait_for_reconciliation, CommitOutcome,
@@ -19,7 +16,7 @@ use super::sandbox_mongo::{
 };
 
 pub(in crate::store) use cma_core_store::agent_admission_errors::helper_error;
-pub(in crate::store) mod initial_integrity;
+pub(in crate::store) use cma_core_store::agent_admission_integrity as initial_integrity;
 
 pub(in crate::store) mod attribution;
 mod commit;
