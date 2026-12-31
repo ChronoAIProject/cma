@@ -156,7 +156,14 @@ impl NyxIdAuth {
         client_secret: String,
     ) -> Result<Self, AuthError> {
         let url = url::Url::parse(issuer).map_err(|_| AuthError::Configuration)?;
-        if !accepts_issuer_url(url.scheme(), url.host_str(), &url_fields(&url))
+        let issuer_fields = UrlFields {
+            username: url.username(),
+            password: url.password(),
+            query: url.query(),
+            fragment: url.fragment(),
+            path: url.path(),
+        };
+        if !accepts_issuer_url(url.scheme(), url.host_str(), &issuer_fields)
             || !accepts_client_credentials(client_id, client_secret.len())
         {
             return Err(AuthError::Configuration);
@@ -171,11 +178,18 @@ impl NyxIdAuth {
         // issuer or service cannot become an alias of this service by accident.
         // An admitted HTTP(S) issuer has a tuple origin. Its canonical
         // serialization preserves the scheme, host and effective port.
+        let resource_fields = UrlFields {
+            username: resource_url.username(),
+            password: resource_url.password(),
+            query: resource_url.query(),
+            fragment: resource_url.fragment(),
+            path: resource_url.path(),
+        };
         if !accepts_resource_url(
             &resource_url.origin().ascii_serialization(),
             &url.origin().ascii_serialization(),
             &format!("/api/v1/proxy/s/{}", service.slug()),
-            &url_fields(&resource_url),
+            &resource_fields,
         ) {
             return Err(AuthError::Configuration);
         }
@@ -246,17 +260,6 @@ impl NyxIdAuth {
     // formal: core — Project the configured issuer, resource and service out of the HTTP verifier. | nyx::validate_introspection
     fn validate(&self, observation: Introspection, now: u64) -> Result<Principal, AuthError> {
         validate_introspection(&self.issuer, &self.resource, self.service, observation, now)
-    }
-}
-
-// formal: no decision — Project parser-owned string slices and optional URL fields.
-fn url_fields(url: &url::Url) -> UrlFields<'_> {
-    UrlFields {
-        username: url.username(),
-        password: url.password(),
-        query: url.query(),
-        fragment: url.fragment(),
-        path: url.path(),
     }
 }
 
