@@ -259,3 +259,6 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
         Err(WireValueError::Unavailable("fixture binding".into()))
     );
 }
+
+#[path = "boundary/sandbox_receiver_lease.rs"]
+mod sandbox_receiver_lease;

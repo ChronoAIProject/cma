@@ -68,7 +68,7 @@ pub fn check_renewal_time() {
     let own = renewal_window(None);
     let short = renewal_window(Some(1_000));
     let long = renewal_window(Some(9_000_000_000));
-    assert(own.total_ns == own.admission_ns && short.total_ns == 1_000 && short.admission_ns == 750 && long.total_ns == own.total_ns && long.admission_ns < own.admission_ns); // checks renewal_window_result with check_renewal_time in store_renewal_rules::a_callers_cutoff_keeps_a_quarter_free_of_queueing
+    assert(own.total_ns == own.admission_ns && short.total_ns == 1_000 && short.admission_ns == 750 && long.total_ns == own.total_ns && long.admission_ns < own.admission_ns); // checks store_renewal_window_result with check_renewal_time in store_renewal_rules::a_callers_cutoff_keeps_a_quarter_free_of_queueing
     let doubled = next_retry_delay_ms(5, 50);
     let longest = next_retry_delay_ms(40, 50);
     assert(doubled == 10 && longest == 50); // checks retry_delay_result with check_renewal_time in store_renewal_rules::a_retry_delay_doubles_up_to_its_limit

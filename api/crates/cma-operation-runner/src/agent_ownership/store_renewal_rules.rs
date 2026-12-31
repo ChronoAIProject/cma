@@ -101,7 +101,7 @@ pub fn token_joins_batch(member: &str, token_member: &str, repeated: bool) -> bo
 }
 
 /// Rule — A renewal never outlasts the store deadline. A caller's own cutoff also keeps a quarter of the window free of queueing.
-#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures renewal_window_result(caller_ns, window)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(window => ensures store_renewal_window_result(caller_ns, window)))]
 pub fn renewal_window(caller_ns: Option<u128>) -> RenewalWindow {
     let longest_ns = STORE_DEADLINE_MS * 1_000_000;
     match caller_ns {

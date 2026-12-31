@@ -3917,6 +3917,11 @@ items = [
     "agent_ownership::readiness_rules::heartbeat_refused_as",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the deadline bounds of an already pinned Sandbox receiver renewal."
+items = ["receiver_renewal", "receiver_renewal::accepts_pinned_receiver_offer", "receiver_renewal::pinned_renewal_challenge", "receiver_renewal::renewal_deadline", "receiver_renewal::renewal_lead_ms", "receiver_renewal::RENEWAL_LEASE_MS"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The store owns database decoding and transactional writes. The caller supplies runtime effects."

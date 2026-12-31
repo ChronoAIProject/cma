@@ -176,3 +176,4 @@ include!("remaining_identity_client.rs");
 include!("fenced_client.rs");
 
 include!("sandbox_owner_client.rs");
+include!("sandbox_receiver_lease_client.rs");
