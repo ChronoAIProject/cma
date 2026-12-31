@@ -40,14 +40,11 @@ use crate::{
     },
     agent_log_storage::{
         appended_event::{
-            appended_event,
-            rules::{carries_checkpoint, enqueues_suggestions},
+            appended_event, carry_checkpoint, next_entry, rules::enqueues_suggestions,
             EnqueueSuggestions,
         },
         legacy_proof::rules::agent_unchanged,
     },
-    conversation_checkpoint_storage::carry_fields,
-    conversation_terminal_text::rules::next_sequence,
     sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
     transaction_terminal::{
         publication::{commit_transaction_with_refusal, CommitOutcome, PrecommitRefusal},
@@ -184,7 +181,7 @@ pub async fn source<S: PublicationStore>(
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
     let current = S::Reads::read_agent(&row)?;
-    let entry = next_entry(&current, id, operation, kind)?;
+    let entry = next_entry(&current, id, &operation.appended_at, kind)?;
     let rollover = if read_format(&row)?.is_some() {
         let head = read_head(store, &row, &mut snapshot, true)
             .await
@@ -195,22 +192,6 @@ pub async fn source<S: PublicationStore>(
         None
     };
     Ok((current, entry, admission_kind(rollover)))
-}
-
-// formal: core — Give the entry the position after the last one. | layer2_core AgentLogEntry | A full log is a sequence conflict. | conversation_terminal_text::rules::next_sequence
-fn next_entry(
-    current: &Agent,
-    id: &AgentId,
-    operation: &PublicationIdentity,
-    kind: &AgentLogKind,
-) -> Result<AgentLogEntry, SandboxStoreError> {
-    Ok(AgentLogEntry {
-        agent_id: id.clone(),
-        seq: next_sequence(current.conversation.last_seq)
-            .ok_or(SandboxStoreError::SequenceConflict)?,
-        appended_at: operation.appended_at.clone(),
-        kind: kind.clone(),
-    })
 }
 
 /// One entry whose durable claim is stored. The claim is released only after a known abort.
@@ -301,9 +282,7 @@ impl<S: PublicationStore<Identity = TransactionIdentity>> Claimed<'_, S> {
         next: &Agent,
     ) -> Result<Document, SandboxStoreError> {
         let mut fields = S::replacement_fields(next)?;
-        if carries_checkpoint(appended_event(&self.entry.kind)) {
-            carry_fields(row, current, next, &mut fields)?;
-        }
+        carry_checkpoint(self.entry, row, current, next, &mut fields)?;
         Ok(fields)
     }
 

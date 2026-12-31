@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub mod activation_telemetry;
+pub mod append;
 pub mod append_readback;
 pub mod appended_event;
 pub mod complete_scan;

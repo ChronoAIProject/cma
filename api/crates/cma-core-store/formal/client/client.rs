@@ -5,6 +5,7 @@ mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_access_validation_client;
 mod agent_log_adoption_pressure_client;
+mod agent_log_append_client;
 mod agent_log_codec_key_client;
 mod agent_log_codec_turn_client;
 mod agent_log_codec_historical_client;

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append/rules_spec.rs
++++ b/src/agent_log_storage/append/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn append_absent_rule<R>(stored: bool, answers: AbsentAgent<R>, refusal: R) -> bool {
+-    refusal == if stored { answers.other_version } else { answers.missing }
++    stored ==> refusal == answers.other_version
+ }
