@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2636,3 +2636,3 @@
+         if owners[index] == owner {
+-            return Some(index);
++            return Some(0);
+         }

@@ -2273,4 +2273,19 @@ pub fn check_budget_reset_plan(gap: bool, earlier: i64) {
     assert(exact == BudgetResetAction::At(-1i64) && missing is ReadTransition);
 }
 
+pub fn check_configured_owner(owners: &[&str], owner: &str) {
+    if !owners.is_empty() && owners[0] == owner {
+        let first = configured_owner_index(owners, owner);
+        assert(first == Some(0)); // checks configured_owner_rule with check_configured_owner in budget_owner_override_precedes_the_enabled_default
+    }
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let examples: &[&str] = &["a", "b", "b"];
+    let found = configured_owner_index(examples, "b");
+    let missing = configured_owner_index(&[], "b");
+    assert(found == Some(1) && missing is None);
+}
+
 }

@@ -252,7 +252,7 @@ pub struct OwnerBudgetPolicy {
 impl BudgetSettings {
     /// Only this empty shape can be omitted for strict pre-budget readers.
     /// Disabled policies with retained values still require compatible readers.
-    // Open proof — Bind the Serde policy fields and retained collections to the omission rule.
+    // formal: core — Borrow presence and emptiness from the original settings fields. | budget::values::omit_budget_settings
     pub fn is_empty_disabled(&self) -> bool {
         values::omit_budget_settings(
             self.enabled,
@@ -309,13 +309,16 @@ impl BudgetSettings {
         Ok(())
     }
 
-    // Open proof — Bind the SubjectId lookup to the first matching owner policy.
+    // formal: core — Index the original policy roster with the first exact owner match, then apply the proved default or disable decision. | rules::configured_owner_index, budget::values::select_owner_budget
     pub fn for_owner(&self, owner: &SubjectId) -> Option<&BudgetPolicy> {
         let selected = if self.enabled {
-            self.owners
+            let owners = self
+                .owners
                 .iter()
-                .find(|entry| &entry.owner == owner)
-                .map(|entry| &entry.policy)
+                .map(|entry| entry.owner.as_str())
+                .collect::<Vec<_>>();
+            crate::rules::configured_owner_index(&owners, owner.as_str())
+                .map(|index| &self.owners[index].policy)
         } else {
             None
         };

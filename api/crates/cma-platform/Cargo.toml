@@ -1671,6 +1671,7 @@ items = [
     "rules::availability_refusal",
     "rules::budget_has_required_policies",
     "rules::budget_model_count_allowed",
+    "rules::configured_owner_index",
     "rules::budget_timezone_name_allowed",
     "rules::budget_day_offset",
     "rules::budget_reset_plan",

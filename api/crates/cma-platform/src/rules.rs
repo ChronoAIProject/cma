@@ -2622,3 +2622,21 @@ pub fn budget_reset_plan(gap: bool, earlier: i64) -> BudgetResetAction {
         BudgetResetAction::At(earlier)
     }
 }
+
+/// Return the first occurrence of the exact configured owner ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures configured_owner_rule(owners, owner, result)))]
+pub fn configured_owner_index(owners: &[&str], owner: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= owners.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] owners@[i])@ != owner@,
+        decreases owners.len() - index,
+    ))]
+    while index < owners.len() {
+        if owners[index] == owner {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}

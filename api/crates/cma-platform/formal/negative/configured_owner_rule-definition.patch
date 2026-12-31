@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1414,4 +1414,3 @@
+     match result {
+-        Some(i) => i < owners@.len() && owners@[i as int]@ == owner@
+-            && (forall|j: int| 0 <= j < i ==> (#[trigger] owners@[j])@ != owner@),
++        Some(i) => i < owners@.len() && owners@[i as int]@ == owner@,
+         None => forall|i: int| 0 <= i < owners@.len() ==> (#[trigger] owners@[i])@ != owner@,

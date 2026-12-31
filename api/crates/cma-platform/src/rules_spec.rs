@@ -1408,4 +1408,14 @@ pub open spec fn budget_reset_plan_rule(
     }
 }
 
+pub open spec fn configured_owner_rule(
+    owners: &[&str], owner: &str, result: Option<usize>,
+) -> bool {
+    match result {
+        Some(i) => i < owners@.len() && owners@[i as int]@ == owner@
+            && (forall|j: int| 0 <= j < i ==> (#[trigger] owners@[j])@ != owner@),
+        None => forall|i: int| 0 <= i < owners@.len() ==> (#[trigger] owners@[i])@ != owner@,
+    }
+}
+
 }
