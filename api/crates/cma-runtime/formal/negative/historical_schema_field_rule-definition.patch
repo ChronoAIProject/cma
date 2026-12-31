@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -83,3 +83,3 @@
+@@ -88,3 +88,3 @@
  pub open spec fn historical_schema_field_rule(field: &str) -> bool {
 -    field.spec_bytes().len() <= 65_536
 +    field.spec_bytes().len() < 65_536

@@ -86,6 +86,14 @@ pub fn check_descriptor_generation_floor(observed: u64, born: u64) {
 }
 
 
+pub fn check_descriptor_generation_bytes() {
+    let exact = descriptor_generation_bytes(&[0, 0, 0, 0, 0, 0, 1, 2], 258);
+    let below = descriptor_generation_bytes(&[0, 0, 0, 0, 0, 0, 1, 2], 259);
+    let short = descriptor_generation_bytes(&[1, 2], 0);
+    let zero = descriptor_generation_bytes(&[0, 0, 0, 0, 0, 0, 0, 0], 0);
+    assert(exact == Some(258) && below.is_none() && short.is_none() && zero == Some(0)); // checks descriptor_generation_bytes_rule with ledger_descriptor_client::check_descriptor_generation_bytes in ledger_descriptor::sqlite_identity_requires_exact_application_version_and_generation
+}
+
 pub fn check_descriptor_identity(
     observed: DescriptorIdentity<'_>, expected: DescriptorIdentity<'_>, born: u64, current: u64,
 ) {

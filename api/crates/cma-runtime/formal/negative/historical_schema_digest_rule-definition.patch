@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -96,3 +96,3 @@
+@@ -101,3 +101,3 @@
  pub open spec fn historical_schema_digest_rule(observed: Seq<u8>) -> bool {
 -    same_bytes(observed, b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da"@)
 +    same_bytes(observed, b"991380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da"@)

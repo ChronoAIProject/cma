@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -210,3 +210,3 @@
+@@ -227,3 +227,3 @@
          observed,
 -        b"891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da",
 +        b"991380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da",

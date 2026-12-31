@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -219,3 +219,3 @@
+@@ -236,3 +236,3 @@
  pub fn barrier_entry_matches(name: &[u8]) -> bool {
 -    exact_bytes(name, b"mutation-ledger-v2.required.json")
 +    exact_bytes(name, b"mutation-ledger-v2.current.json")

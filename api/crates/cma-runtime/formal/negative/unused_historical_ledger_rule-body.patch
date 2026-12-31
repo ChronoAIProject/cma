@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -199,3 +199,2 @@
+@@ -216,3 +216,2 @@
          && !effect_tables[3]
 -        && !effect_tables[4]
  }

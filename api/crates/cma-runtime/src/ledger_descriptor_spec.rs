@@ -1,4 +1,4 @@
-use crate::enforcement::same_bytes;
+use crate::enforcement::{fence_value, same_bytes};
 use crate::filesystem_rules::{path_window, PathPart};
 use cma_runtime_wire::runtime_ledger_maintenance::ledger_hex_sha256_rule;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -56,6 +56,11 @@ pub open spec fn descriptor_generation_floor_rule(observed: u64, born: u64) -> b
     born <= observed
 }
 
+
+pub open spec fn descriptor_generation_bytes_rule(bytes: Seq<u8>, born: u64, result: Option<u64>) -> bool {
+    &&& result.is_some() == (bytes.len() == 8 && fence_value(bytes) >= born)
+    &&& result.is_some() ==> result.unwrap() == fence_value(bytes)
+}
 
 pub open spec fn descriptor_identity_rule(
     observed: DescriptorIdentity<'_>, expected: DescriptorIdentity<'_>, born: u64, current: u64,

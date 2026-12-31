@@ -640,6 +640,7 @@ items = [
     "ledger_descriptor::descriptor_application_matches",
     "ledger_descriptor::descriptor_database_version_matches",
     "ledger_descriptor::descriptor_generation_at_least_birth",
+    "ledger_descriptor::descriptor_generation_bytes",
     "ledger_descriptor::DescriptorIdentity",
     "ledger_descriptor::DescriptorIdentity::sandbox",
     "ledger_descriptor::DescriptorIdentity::home",

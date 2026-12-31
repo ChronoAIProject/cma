@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -278,3 +278,3 @@
+@@ -295,3 +295,3 @@
      match digest {
 -        Some(digest) => Some(SealedFreshEncoding { version: 1, digest }),
 +        Some(digest) => Some(SealedFreshEncoding { version: 2, digest }),

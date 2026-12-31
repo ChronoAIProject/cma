@@ -10,7 +10,7 @@ use crate::failure::Result;
 use cma_runtime::ledger_descriptor::{
     barrier_contents, barrier_entry_matches, barrier_inventory_matches, barrier_publication,
     conversion_intent, descriptor_application_matches, descriptor_database_version_matches,
-    descriptor_generation_at_least_birth, descriptor_identity_matches, descriptor_path_matches,
+    descriptor_generation_bytes, descriptor_identity_matches, descriptor_path_matches,
     descriptor_predecessor, descriptor_store_spelling_matches, descriptor_version,
     exact_intent_encoding, fresh_descriptor, fresh_intent_encoding, historical_fresh_intent,
     historical_generation_matches, historical_schema_digest_matches, historical_schema_field_fits,
@@ -372,14 +372,8 @@ impl Descriptor {
                 |row| row.get(0),
             )
             .map_err(|_| hold_at("descriptor.database_metadata"))?;
-        let generation = generation
-            .try_into()
-            .map(u64::from_be_bytes)
-            .map_err(|_| hold_at("descriptor.database_generation"))?;
-        if !descriptor_generation_at_least_birth(generation, self.born) {
-            return Err(hold_at("descriptor.database_generation"));
-        }
-        Ok(generation)
+        descriptor_generation_bytes(&generation, self.born)
+            .ok_or_else(|| hold_at("descriptor.database_generation"))
     }
     pub(super) fn install(&self) -> PathBuf {
         self.transfer_root.join("runtime-state").join(BARRIER)

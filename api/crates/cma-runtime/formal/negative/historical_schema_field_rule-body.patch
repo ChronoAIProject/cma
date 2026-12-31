@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor.rs
 +++ b/src/ledger_descriptor.rs
-@@ -166,3 +166,3 @@
+@@ -183,3 +183,3 @@
  pub fn historical_schema_field_fits(field: &str) -> bool {
 -    field.as_bytes().len() <= 65_536
 +    field.as_bytes().len() < 65_536

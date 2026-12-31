@@ -1,6 +1,6 @@
 //! Admission of retained generation descriptors and publication intent records.
 
-use crate::enforcement::exact_bytes;
+use crate::enforcement::{decode_fence, exact_bytes};
 use cma_runtime_wire::runtime_ledger_maintenance::valid_sha256;
 
 #[cfg(verus_keep_ghost)]
@@ -108,6 +108,23 @@ pub fn descriptor_database_version_matches(observed: i64, version: u8) -> bool {
 ))]
 pub fn descriptor_generation_at_least_birth(observed: u64, born: u64) -> bool {
     observed >= born
+}
+
+// Rule — SQLite must supply exactly eight big-endian bytes at or after descriptor birth.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures descriptor_generation_bytes_rule(bytes@, born, result),
+))]
+pub fn descriptor_generation_bytes(bytes: &[u8], born: u64) -> Option<u64> {
+    let generation = match decode_fence(bytes) {
+        Some(value) => value,
+        None if exact_bytes(bytes, &[0; 8]) => 0,
+        None => return None,
+    };
+    if descriptor_generation_at_least_birth(generation, born) {
+        Some(generation)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

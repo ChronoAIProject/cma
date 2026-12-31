@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -119,3 +119,3 @@
+         Some(value) => value,
+-        None if exact_bytes(bytes, &[0; 8]) => 0,
++        None if exact_bytes(bytes, &[0; 8]) => 1,
+         None => return None,

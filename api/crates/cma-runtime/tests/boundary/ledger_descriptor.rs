@@ -47,6 +47,22 @@ fn sqlite_identity_requires_exact_application_version_and_generation() {
     assert!(descriptor_generation_at_least_birth(5, 5));
     assert!(descriptor_generation_at_least_birth(6, 5));
     assert!(!descriptor_generation_at_least_birth(4, 5));
+    assert_eq!(
+        descriptor_generation_bytes(&[0, 0, 0, 0, 0, 0, 1, 2], 258),
+        Some(258)
+    );
+    assert_eq!(
+        descriptor_generation_bytes(&[0, 0, 0, 0, 0, 0, 1, 2], 259),
+        None
+    );
+    assert_eq!(descriptor_generation_bytes(&[1, 2], 0), None);
+    assert_eq!(descriptor_generation_bytes(&[0; 9], 0), None);
+    assert_eq!(descriptor_generation_bytes(&[0; 8], 0), Some(0));
+    assert_eq!(descriptor_generation_bytes(&[0; 8], 1), None);
+    assert_eq!(
+        descriptor_generation_bytes(&[255; 8], u64::MAX),
+        Some(u64::MAX)
+    );
 }
 
 #[test]

@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn descriptor_generation_bytes_rule(bytes: Seq<u8>, born: u64, result: Option<u64>) -> bool {
+-    &&& result.is_some() == (bytes.len() == 8 && fence_value(bytes) >= born)
++    &&& result.is_some() == (bytes.len() == 8 && fence_value(bytes) >= 0)
+     &&& result.is_some() ==> result.unwrap() == fence_value(bytes)

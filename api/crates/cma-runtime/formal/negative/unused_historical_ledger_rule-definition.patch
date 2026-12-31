@@ -1,6 +1,6 @@
 --- a/src/ledger_descriptor_spec.rs
 +++ b/src/ledger_descriptor_spec.rs
-@@ -92,3 +92,3 @@
+@@ -97,3 +97,3 @@
          == (0i64, 0i64, 0i64, 0i64, 0i64)
 -    &&& forall |i: int| 0 <= i < 5 ==> !#[trigger] effect_tables[i]
 +    &&& forall |i: int| 0 <= i < 4 ==> !#[trigger] effect_tables[i]
