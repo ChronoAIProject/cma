@@ -1229,3 +1229,5 @@ mod work_lease_update;
 mod sandbox_summary_projection;
 #[path = "boundary/snapshot_batched_children.rs"]
 mod snapshot_batched_children;
+#[path = "boundary/snapshot_sandbox_read.rs"]
+mod snapshot_sandbox_read;

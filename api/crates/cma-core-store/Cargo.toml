@@ -1525,3 +1525,21 @@ items = [
     "snapshot_batched_children::rules::child_envelope",
     "snapshot_batched_children::rules::agent_projection_index",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read a Sandbox hierarchy on the caller snapshot, including same-session compatibility reads."
+items = [
+    "snapshot_sandbox_read",
+    "snapshot_sandbox_read::SnapshotCollections",
+    "snapshot_sandbox_read::SnapshotCollections::sandboxes",
+    "snapshot_sandbox_read::SnapshotCollections::workspaces",
+    "snapshot_sandbox_read::SnapshotCollections::worktrees",
+    "snapshot_sandbox_read::SnapshotCollections::agents",
+    "snapshot_sandbox_read::SnapshotCollections::snapshot",
+    "snapshot_sandbox_read::SnapshotCollections::batched",
+    "snapshot_sandbox_read::read",
+    "snapshot_sandbox_read::read_children",
+    "snapshot_sandbox_read::rules",
+    "snapshot_sandbox_read::rules::snapshot_uses_batch",
+]

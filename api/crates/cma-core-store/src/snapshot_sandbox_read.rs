@@ -12,6 +12,9 @@ use crate::{
     snapshot_agent_projection::AgentReader, snapshot_batched_children, worktrees::read_worktree,
 };
 
+pub mod rules;
+use rules::snapshot_uses_batch;
+
 pub struct SnapshotCollections<'a> {
     pub sandboxes: &'a Collection<Document>,
     pub workspaces: &'a Collection<Document>,
@@ -21,6 +24,7 @@ pub struct SnapshotCollections<'a> {
     pub batched: bool,
 }
 
+// formal: core — Read the original hierarchy on one session and use the same-session fallback for a large tagged child. | MongoDB reads and BSON decoders | Use the unchanged root, batch and individual child read order. | rules::snapshot_uses_batch, snapshot_batched_children::rules::child_envelope
 pub async fn read<R: AgentReader, E>(
     collections: SnapshotCollections<'_>,
     id: &SandboxId,
@@ -41,7 +45,7 @@ where
         return Ok(None);
     };
     let sandbox = read_sandbox(&document)?;
-    if collections.snapshot && collections.batched {
+    if snapshot_uses_batch(collections.snapshot, collections.batched) {
         if let Some(children) = snapshot_batched_children::read::<R, E>(
             collections.workspaces,
             collections.worktrees.name(),
@@ -94,6 +98,7 @@ where
     }))
 }
 
+// formal: no decision — Stream the optional caller projection and original sorted MongoDB rows through the caller decoder.
 pub async fn read_children<T, E>(
     collection: &Collection<Document>,
     filter: Document,
