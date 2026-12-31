@@ -14,8 +14,9 @@ use layer2_core::sandbox::store::{
     AgentLogStore as _, AgentStore as _, AgentWorkerStore as _, SandboxEventStore as _,
     SandboxStore as _, WorkspaceStore as _, WorktreeStore as _,
 };
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentOperationService, AgentOrigin, AgentRuntimeError,
+    Agent, AgentLogKind, AgentOrigin, AgentRuntimeError,
     AgentRuntimeRegistry, AgentRuntimeTarget, AgentStatus, AgentStopReason,
     DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, InMemorySandboxStore,
     ResolvedAgentSkill, RuntimeBinding, Sandbox, SandboxCredentialAuthority,

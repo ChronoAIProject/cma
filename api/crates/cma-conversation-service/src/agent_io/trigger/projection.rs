@@ -1,6 +1,6 @@
-use super::TriggerExecutionAuthorization;
+use layer2_core::sandbox::agent_io::TriggerExecutionAuthorization;
 use crate::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
-use crate::sandbox::{
+use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationError, FirstMessageFailure,
 };
 

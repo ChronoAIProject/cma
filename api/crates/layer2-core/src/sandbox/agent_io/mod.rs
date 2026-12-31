@@ -19,11 +19,12 @@ mod authorization;
 mod authorization_audit;
 mod binding;
 mod capabilities;
-mod claimed_service;
 mod command;
 mod continuation;
 pub(in crate::sandbox) mod continuation_retry;
 pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
+#[doc(hidden)]
+pub use continuation_retry::deferred_detail;
 mod event;
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;

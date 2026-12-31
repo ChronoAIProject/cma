@@ -420,7 +420,7 @@ async fn assert_restart_skill_claim(
     candidate: &ScopedCandidate<AgentId>,
 ) {
     use layer2_core::profiles::{SkillRef, SkillSource};
-    use layer2_core::sandbox::AgentOperationService;
+    use cma_conversation_service::AgentOperationService;
     use layer2_core::SkillId;
 
     let ready = store.get_agent(id).await.unwrap().unwrap();

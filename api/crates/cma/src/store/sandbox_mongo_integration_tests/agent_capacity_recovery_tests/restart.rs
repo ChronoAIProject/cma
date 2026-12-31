@@ -20,7 +20,8 @@ use layer2_core::sandbox::agent_capacity_recovery::{
     },
     CapacityRecoveryDisposition,
 };
-use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ DurableAgentUpdateRecorder};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::InMemoryHostedBackend;
 use std::sync::atomic::{AtomicBool, AtomicUsize};

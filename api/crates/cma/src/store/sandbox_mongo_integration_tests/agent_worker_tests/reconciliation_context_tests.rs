@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use layer2_core::agent_ownership::{OwnershipToken, WorkScope, PROTOCOL_VERSION};
-use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ DurableAgentUpdateRecorder};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::ConversationInputSender;
 

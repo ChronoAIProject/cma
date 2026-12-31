@@ -5,14 +5,14 @@ use layer2_core::sandbox::{
     AgentRuntimePromptIdentity as PromptIdentity,
 };
 
-use crate::{now_rfc3339, RuntimeCapability};
+use layer2_core::{now_rfc3339, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::first_message_service::{
     first_message_failure, first_message_log, observed_dispatch, require_work_authority,
     AgentWorkAuthority, FirstMessageDispatchOutcome,
 };
-use super::store::AgentStore;
+use layer2_core::sandbox::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentRuntimeTarget,
     AgentStatus, FirstMessageDelivery, FirstMessageRecord,
@@ -208,7 +208,7 @@ fn require_exact_first_message_fence(
         .ok_or_else(|| AgentOperationError::OutcomeUnavailable("dispatch fence changed".into()))
 }
 
-fn outcome_error(error: super::store::SandboxStoreError) -> AgentOperationError {
+fn outcome_error(error: layer2_core::sandbox::store::SandboxStoreError) -> AgentOperationError {
     outcome_operation_error(operation_store_error(error))
 }
 

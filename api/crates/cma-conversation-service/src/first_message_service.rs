@@ -24,12 +24,12 @@ pub(super) fn observed_dispatch(record: &FirstMessageRecord) -> Dispatch<'_> {
     }
 }
 
-use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
+use layer2_core::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 
 use super::agent_operation_dispatch::runtime_target;
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::first_message_dispatch::PreparedFirstMessage;
-use super::store::AgentStore;
+use layer2_core::sandbox::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, AgentOperationService,
     AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
@@ -102,10 +102,10 @@ impl AgentOperationService {
                 ) => {
                     let reason = match error {
                         AgentOperationError::Budget(reason) => {
-                            crate::admission::AdmissionRefusal::Budget(reason)
+                            cma_usage::admission::AdmissionRefusal::Budget(reason)
                         }
-                        _ => crate::admission::AdmissionRefusal::Capacity(
-                            crate::admission::CapacityKind::ActiveSessions,
+                        _ => cma_usage::admission::AdmissionRefusal::Capacity(
+                            cma_types::admission::CapacityKind::ActiveSessions,
                         ),
                     };
                     match self

@@ -4,7 +4,7 @@ use layer2_core::sandbox::store::{
     AgentLifecycleStore, AgentReadStore, AgentServiceStore, SandboxServiceStore,
     WorkspaceServiceStore,
 };
-use layer2_core::sandbox::AgentOperationStore;
+use cma_conversation_service::AgentOperationStore;
 
 /// Keep lifecycle and public conformance fixtures on the same real store contract.
 pub(super) trait FixtureStore:

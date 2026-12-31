@@ -8,8 +8,9 @@ use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandResult,
 };
+use cma_conversation_service::AgentMessageOutcome;
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery,
+    Agent, AgentLogKind, AgentMessageAssembly, AgentOperationDelivery,
     AgentOperationError, AgentStatus, AgentUpdateRecorder, QueuedMessageState,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };

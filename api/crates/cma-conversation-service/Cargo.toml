@@ -1322,14 +1322,69 @@ items = [
     "readiness::preparation_route",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Execute Agent conversation operations through the existing guarded Store and runtime ports."
+items = [
+    "AgentMessageOutcome",
+    "AgentMessageOutcome::Dispatched",
+    "AgentMessageOutcome::Dispatched::0",
+    "AgentMessageOutcome::Queued",
+    "AgentMessageOutcome::Queued::agent",
+    "AgentMessageOutcome::Queued::sequence",
+    "AgentOperationReceipt",
+    "AgentOperationReceipt::agent",
+    "AgentOperationReceipt::delivery",
+    "AgentOperationReceipt::operation_sequence",
+    "AgentOperationReceipt::turn_sequence",
+    "AgentOperationService",
+    "AgentOperationService::answer_approval",
+    "AgentOperationService::authorize_first_message_recovery",
+    "AgentOperationService::authorize_trigger_claim",
+    "AgentOperationService::confirm_managed_context_replayed",
+    "AgentOperationService::confirm_settings_replayed",
+    "AgentOperationService::dispatch_lifecycle_queued_message",
+    "AgentOperationService::dispatch_queued_first_message",
+    "AgentOperationService::execute_authorized_claim",
+    "AgentOperationService::execute_claimed_command",
+    "AgentOperationService::execute_command",
+    "AgentOperationService::execute_resource_claim",
+    "AgentOperationService::execute_trigger_claim",
+    "AgentOperationService::install_skill",
+    "AgentOperationService::interrupt",
+    "AgentOperationService::new",
+    "AgentOperationService::owner_system_prompt",
+    "AgentOperationService::recover_stale_lifecycle_queue_dispatch",
+    "AgentOperationService::refresh_managed_context",
+    "AgentOperationService::refresh_managed_context_at_origin",
+    "AgentOperationService::restore_pending_settings",
+    "AgentOperationService::retire_managed_context_replayed",
+    "AgentOperationService::send_linear_message",
+    "AgentOperationService::send_message",
+    "AgentOperationService::skill_upgrades_enabled",
+    "AgentOperationService::steer",
+    "AgentOperationService::system_prompt_supported",
+    "AgentOperationService::trigger_ready_for_claim",
+    "AgentOperationService::update_preferences",
+    "AgentOperationService::update_preferences_authorized",
+    "AgentOperationService::update_settings",
+    "AgentOperationService::update_settings_authorized",
+    "AgentOperationService::with_connections",
+    "AgentOperationService::with_instruction_policy",
+    "AgentOperationService::with_model_credit_required",
+    "AgentOperationService::with_model_funding",
+    "AgentOperationService::with_skill_upgrades_enabled",
+    "AgentOperationStore",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep HTTP projection, runtime integration, MongoDB transactions, and worker registration outside this service."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Agent Manager uses this service to drive durable Agent commands."
-crates = ["cma"]
+text = "Agent Manager and the REST interface use this service to drive durable Agent commands."
+crates = ["cma", "cma-api-rest"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

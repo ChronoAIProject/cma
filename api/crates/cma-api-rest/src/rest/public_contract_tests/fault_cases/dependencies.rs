@@ -2,8 +2,8 @@ use layer2_core::profiles::PublicValueTestScanner;
 use std::sync::Arc;
 
 use layer2_core::profiles::{InMemoryProfileStore, ProfileCapacityBounds, ProfileVisibility};
-use layer2_core::sandbox::{
-    AgentOperationService, AgentReadService, AgentService, HierarchyReadService,
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ AgentReadService, AgentService, HierarchyReadService,
     SandboxOperatorService, SandboxPolicy, SandboxService, StoredSandboxRetirement,
     WorkspaceService,
 };

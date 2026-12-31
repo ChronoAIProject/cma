@@ -1,7 +1,8 @@
 use super::*;
 use cma_conversation_service::title_service::{AgentTitleOutcome, AgentTitleService};
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    AgentDescriptionSource, AgentMessageAssembly, AgentOperationService, AgentPreferencesUpdate,
+    AgentDescriptionSource, AgentMessageAssembly, AgentPreferencesUpdate,
     AgentReadService, AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInputSender,
     AgentRuntimeRegistry, AgentRuntimeTarget, AgentRuntimeUpdate, AgentTitleSource,
     AgentUpdateRecorder, DurableAgentUpdateRecorder, FirstMessagePurpose, FirstMessageRecord,

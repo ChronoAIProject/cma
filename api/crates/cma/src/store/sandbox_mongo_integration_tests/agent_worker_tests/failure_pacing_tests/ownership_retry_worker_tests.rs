@@ -8,7 +8,8 @@ use crate::sandbox::LiveAgentRegistry;
 use l3::codex::{CodexAdapter, CodexSandboxSpec};
 use l3::hosted::{HostedControlTransport, InMemoryHostedBackend, ProviderHostedControlTransport};
 use layer2_core::agent_ownership::{OwnershipCoordinator, OwnershipStore};
-use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ DurableAgentUpdateRecorder};
 use layer3_adapter as l3;
 #[path = "ownership_retry_runtime_fixture.rs"]
 mod runtime_fixture;

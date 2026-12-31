@@ -51,7 +51,6 @@ pub use agent_preferences::UnmanagedInstructions;
 mod agent_settings_authority;
 pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
 pub use agent_settings_authority::{AgentSettingsAuthorization, AgentSettingsFence};
-mod agent_settings_recovery;
 mod agent_settings_validation;
 pub use agent_settings_validation::{
     settings_request_input_guard, settings_restore_input_guard, SettingsInputStore,
@@ -66,8 +65,6 @@ mod agent_operation_dispatch;
 pub use agent_operation_dispatch::{new_operation, operation_log};
 #[doc(hidden)]
 pub mod agent_operation_queue;
-mod agent_operation_service;
-mod agent_operation_settlement;
 mod agent_read_types;
 mod agent_reply_preview;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
@@ -150,7 +147,6 @@ mod event;
 mod execution;
 mod failed_provision;
 mod first_message;
-mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
@@ -304,10 +300,6 @@ pub use agent_operation::{
     AgentOperationKind, AgentOperationRecord,
 };
 pub use agent_operation_error::{operation_store_error, AgentOperationError};
-pub use agent_operation_service::{
-    AgentMessageOutcome, AgentOperationReceipt, AgentOperationService,
-    AgentOperationStore,
-};
 pub use agent_read_types::{
     AgentLineage, AgentListQuery, AgentReadError, AgentResourceReading, AgentTranscript,
     AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome, AgentUsage,

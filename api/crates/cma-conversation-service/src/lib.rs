@@ -2,6 +2,30 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod agent_io;
+mod agent_managed_context;
+mod agent_operation_dispatch;
+mod agent_operation_queue;
+mod agent_operation_service;
+mod agent_operation_settlement;
+mod agent_preferences;
+mod agent_settings;
+mod agent_settings_recovery;
+mod first_message_dispatch;
+mod first_message_service;
+
+pub use agent_operation_service::{
+    AgentMessageOutcome, AgentOperationReceipt, AgentOperationService, AgentOperationStore,
+};
+
+use layer2_core::sandbox::{
+    Agent, AgentApprovalDecision, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
+    AgentOperationError, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
+    AgentRuntimeError, AgentRuntimeInputSender, AgentRuntimeTarget, AgentSettings, AgentStatus,
+    FirstMessageDelivery, FirstMessageFailure, FirstMessagePurpose, FirstMessageRecord,
+    QueuedAgentMessage, Sandbox, TypedFailure, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
+};
+
 #[doc(hidden)]
 pub mod body_intake;
 #[doc(hidden)]

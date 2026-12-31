@@ -4,13 +4,11 @@ use crate::service_skill::rules::{
 use layer2_core::sandbox::AgentLogKind;
 use layer2_core::{now_rfc3339, AgentId, Caller};
 use super::{AgentOperationError, AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
-use cma_sandbox_domain::{
-    agent::Agent, agent_skill_status::AgentSkillInstallStatus, status::SandboxStatus,
-};
-use cma_sandbox_domain::agent_skill_records::{
+use layer2_core::sandbox::{Agent, AgentSkillInstallStatus, SandboxStatus};
+use layer2_core::sandbox::agent_live_skills::{
     admitted_intent, effective, idle, skill_count, valid_reference, MAX_ATTEMPTS, MAX_SKILLS,
 };
-use cma_sandbox_domain::profiles::SkillRef;
+use layer2_core::profiles::SkillRef;
 
 const _: () = assert!(MAX_SKILLS == 32 && MAX_ATTEMPTS == 128);
 

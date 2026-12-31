@@ -392,8 +392,9 @@ pub(in crate::store) mod replay_fixture {
     use std::sync::Arc;
 
     fn router(store: Arc<MongoSandboxStore>) -> axum::Router {
+        use cma_conversation_service::AgentOperationService;
         use layer2_core::sandbox::{
-            AgentContextService, AgentOperationService, AgentReadService, AgentService,
+            AgentContextService, AgentReadService, AgentService,
             FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService, WorkspaceService,
         };
         let profiles = Arc::new(layer2_core::profiles::InMemoryProfileStore::default());

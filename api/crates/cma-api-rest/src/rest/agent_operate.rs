@@ -8,7 +8,8 @@ use axum::{
     Extension, Json, Router,
 };
 use layer2_core::account_deletion::OpeningAccountStanding;
-use layer2_core::sandbox::{AgentMessageOutcome, AgentStopReason};
+use cma_conversation_service::AgentMessageOutcome;
+use layer2_core::sandbox::{AgentStopReason};
 use layer2_core::AgentId;
 
 use super::agent_command_admission::AdmissionCaller;

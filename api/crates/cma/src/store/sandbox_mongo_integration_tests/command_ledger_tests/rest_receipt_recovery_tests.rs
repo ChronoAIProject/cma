@@ -6,8 +6,8 @@ use axum::{
 };
 use futures_util::FutureExt;
 use layer2_core::resource_access::*;
-use layer2_core::sandbox::{
-    AgentOperationService, AgentReadService, AgentService, SandboxResourceReadError,
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ AgentReadService, AgentService, SandboxResourceReadError,
     SandboxResourceReader, SandboxResourceReading,
 };
 use mongodb::bson::DateTime;

@@ -15,8 +15,8 @@ use layer2_core::sandbox::store::{
     SandboxLifecycleCommandStore as _, SandboxStore as _, SandboxStoreError,
     SandboxWorkerStore as _,
 };
-use layer2_core::sandbox::{
-    AgentOperationService, CreateSandbox, DurableAgentUpdateRecorder, InMemorySandboxStore,
+use cma_conversation_service::AgentOperationService;
+use layer2_core::sandbox::{ CreateSandbox, DurableAgentUpdateRecorder, InMemorySandboxStore,
     Sandbox, SandboxEventKind, SandboxOrigin, SandboxPolicy, SandboxPolicySource,
     SandboxReviveCause, SandboxService, SandboxStatus, SandboxWorkState,
 };

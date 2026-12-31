@@ -5,8 +5,9 @@ use std::{sync::Arc, time::Duration};
 use cma_conversation_service::title_service::AgentTitleService;
 #[cfg(test)]
 use layer2_core::sandbox::WorkspaceService;
+use cma_conversation_service::AgentOperationService;
 use layer2_core::sandbox::{
-    AgentOperationService, AgentService, AgentUpdateRecorder, DurableAgentUpdateRecorder,
+    AgentService, AgentUpdateRecorder, DurableAgentUpdateRecorder,
     SandboxPolicySource,
 };
 use layer3_adapter::SandboxAdapter;

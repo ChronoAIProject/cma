@@ -251,7 +251,8 @@ impl TaskAcceptance {
         }
     }
 
-    pub(super) fn bind(
+    #[doc(hidden)]
+    pub fn bind(
         previous: Option<&Self>,
         intent: &TaskAcceptanceIntent,
         command_id: &AgentCommandId,
@@ -306,7 +307,8 @@ impl TaskAcceptance {
         }
     }
 
-    pub(super) fn conclude(&mut self, turn: u64, failure: Option<TaskAcceptanceReason>) {
+    #[doc(hidden)]
+    pub fn conclude(&mut self, turn: u64, failure: Option<TaskAcceptanceReason>) {
         if self.turn_sequence != turn || self.verdict != TaskAcceptanceVerdict::InProgress {
             return;
         }

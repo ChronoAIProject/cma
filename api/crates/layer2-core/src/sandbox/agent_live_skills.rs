@@ -5,9 +5,11 @@ use cma_sandbox_domain::agent_input_idle::{agent_input_idle, AgentInputActivity}
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use serde::{Deserialize, Serialize};
 
-const MAX_SKILLS: usize = 32;
+#[doc(hidden)]
+pub const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
-const MAX_ATTEMPTS: usize = 128;
+#[doc(hidden)]
+pub const MAX_ATTEMPTS: usize = 128;
 
 pub use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
 
@@ -66,7 +68,8 @@ fn preparation_retry(old: &AgentSkillInstallation, new: &AgentSkillInstallation)
     expected.preparation_retries = old.preparation_retries.saturating_add(1);
     expected == *new
 }
-fn valid_reference(reference: &SkillRef) -> bool {
+#[doc(hidden)]
+pub fn valid_reference(reference: &SkillRef) -> bool {
     let id = reference.id.as_str();
     !id.is_empty()
         && id.len() <= 64
@@ -157,7 +160,8 @@ fn effective_before<'a>(
         .and_then(|item| item.material.as_ref())
         .or_else(|| work.resolved_skills.as_ref()?.iter().find(|m| m.id == *id))
 }
-fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
+#[doc(hidden)]
+pub fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
     profile
         .iter()
         .map(|r| &r.id)
@@ -191,7 +195,8 @@ pub fn capacity(agent: &Agent) -> (bool, bool) {
     )
 }
 
-pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
+#[doc(hidden)]
+pub fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
     let previous = effective(&agent.work, &reference.id).cloned();
     AgentSkillInstallation {
         previous,

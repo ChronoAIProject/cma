@@ -4,7 +4,7 @@ use layer2_core::sandbox::{
 };
 use std::sync::Arc;
 
-use crate::now_rfc3339;
+use layer2_core::now_rfc3339;
 use crate::operation_commit::rules::{
     operation_fences, operation_last_sequence, operation_revision, OperationFences, Revision,
 };
@@ -24,7 +24,7 @@ use layer2_core::sandbox::agent_io::{command_dispatch_guard, trigger_dispatch_gu
 use layer2_core::sandbox::{
     confirmed_settings, settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop,
 };
-use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
+use layer2_core::sandbox::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
     AgentOperationFailure, AgentOperationReceipt, AgentOperationService, AgentStatus, TypedFailure,
@@ -295,7 +295,7 @@ impl AgentOperationService {
                         .as_ref()
                         .and_then(|authority| authority.continuation_envelope())
                         .map(|envelope| {
-                            super::agent_io::continuation_retry::deferred_detail(
+                            layer2_core::sandbox::agent_io::deferred_detail(
                                 envelope,
                                 prepared.operation_sequence,
                                 prepared.turn_sequence,
@@ -511,7 +511,7 @@ fn operation_failure(
         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))
 }
 
-fn outcome_store_error(error: super::store::SandboxStoreError) -> AgentOperationError {
+fn outcome_store_error(error: layer2_core::sandbox::store::SandboxStoreError) -> AgentOperationError {
     outcome_error(operation_store_error(error))
 }
 

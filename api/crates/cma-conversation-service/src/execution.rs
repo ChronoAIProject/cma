@@ -5,9 +5,11 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
-    Agent, AgentContextService, AgentOperationError, AgentOperationService, AgentStatus, Sandbox,
+    Agent, AgentContextService, AgentOperationError, AgentStatus, Sandbox,
     SandboxStatus,
 };
+
+use crate::AgentOperationService;
 
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{

@@ -8,7 +8,7 @@ use layer2_core::sandbox::{
 pub(super) use layer2_core::sandbox::{new_operation, operation_log};
 use layer2_core::sandbox::agent_io::InterruptTiming;
 
-use crate::{now_rfc3339, RuntimeCapability};
+use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
     agent_message_valid, no_recorded_turn, positive_active_turn, queue_admission,
     recover_runtime_attachment, runtime_coordinates, AttachmentRefusal, MissingRuntime,
@@ -17,7 +17,7 @@ use crate::operation_admission::rules::{
 use crate::operation_commit::rules::operation_last_sequence;
 
 use super::agent_operation_service::operation_store_error;
-use super::store::{AgentConversationStore, SandboxMutationGuard};
+use layer2_core::sandbox::store::{AgentConversationStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogKind, AgentMessageOutcome, AgentOperationError, AgentOperationIntent,
     AgentOperationService, AgentRuntimeTarget, AgentStatus, QueuedAgentMessage,
@@ -122,7 +122,7 @@ impl AgentOperationService {
         text: String,
         parent: SandboxMutationGuard,
         metadata: std::collections::BTreeMap<String, String>,
-        task_acceptance: Option<&super::task_acceptance::TaskAcceptanceIntent>,
+        task_acceptance: Option<&layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent>,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
         self.check_model_funding(&current).await?;
         if !no_recorded_turn(current.conversation.active_turn) {
@@ -153,7 +153,7 @@ impl AgentOperationService {
                 .as_ref()
                 .ok_or(AgentOperationError::Conflict)?;
             let acceptance = &mut next.conversation.observations.task_acceptance;
-            *acceptance = Some(super::task_acceptance::TaskAcceptance::bind(
+            *acceptance = Some(layer2_core::sandbox::task_acceptance::TaskAcceptance::bind(
                 acceptance.as_ref(),
                 intent,
                 &claim.command_id,

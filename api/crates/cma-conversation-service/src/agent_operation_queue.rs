@@ -15,7 +15,7 @@ use super::agent_operation_dispatch::{
     PreparedAgentOperation,
 };
 use layer2_core::sandbox::queued_message_origin;
-use super::store::SandboxMutationGuard;
+use layer2_core::sandbox::store::SandboxMutationGuard;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationIntent, AgentOperationReceipt,
     AgentOperationService, AgentStatus, Sandbox,

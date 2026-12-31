@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use crate::linear_input::rules::{linear_metadata, linear_predecessor};
 
 use super::{require_granted, AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
-use crate::sandbox::{Agent, AgentOperationError, AgentOperationReceipt, AgentStatus};
-use crate::{AgentId, Caller, RuntimeCapability};
+use crate::AgentOperationReceipt;
+use layer2_core::sandbox::{Agent, AgentOperationError, AgentStatus};
+use layer2_core::{AgentId, Caller, RuntimeCapability};
 
 impl AgentOperationService {
     /// Start a turn only while the exact predecessor still owns the conversation.
@@ -16,7 +17,7 @@ impl AgentOperationService {
         text: String,
         previous_turn_sequence: Option<u64>,
         metadata: BTreeMap<String, String>,
-        task_acceptance: Option<&crate::sandbox::task_acceptance::TaskAcceptanceIntent>,
+        task_acceptance: Option<&layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
         self.validate_message(&text)?;

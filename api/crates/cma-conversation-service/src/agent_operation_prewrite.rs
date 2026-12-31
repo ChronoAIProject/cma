@@ -31,7 +31,7 @@ pub(super) fn append_pre_write_rollback(
             if let Some(task) = next.conversation.observations.task_acceptance.as_mut() {
                 task.conclude(
                     prepared.turn_sequence,
-                    Some(super::super::task_acceptance::TaskAcceptanceReason::ExecutionFailed),
+                    Some(layer2_core::sandbox::task_acceptance::TaskAcceptanceReason::ExecutionFailed),
                 );
             }
             next.transition(AgentStatus::Ready, at.to_owned(), None)
@@ -40,7 +40,7 @@ pub(super) fn append_pre_write_rollback(
                 turn_sequence: prepared.turn_sequence,
                 failure: TypedFailure {
                     class: if deferred.is_some() {
-                        super::super::agent_io::SOURCE_DEFERRED_FAILURE.into()
+                        layer2_core::sandbox::agent_io::SOURCE_DEFERRED_FAILURE.into()
                     } else {
                         "input_not_written".into()
                     },

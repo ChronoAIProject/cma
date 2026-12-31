@@ -5,11 +5,11 @@ use layer2_core::{
     resource_access::ResourceAccessService,
     sandbox::{
         agent_io::{AgentCommandAuthorizer, AgentCommandStore, CommandSourceGuard},
-        AgentContextService, AgentOperationService,
+        AgentContextService,
     },
 };
 
-use crate::ResourceCommandExecution;
+use crate::{AgentOperationService, ResourceCommandExecution};
 
 /// Dependencies supplied by the application before enabling command pickup.
 /// Keep the concrete store type until the scheduler has borrowed its own handle.
