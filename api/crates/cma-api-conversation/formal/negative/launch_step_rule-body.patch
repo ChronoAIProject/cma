@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -671,3 +671,3 @@
- pub fn launch_step(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
--    if !same_launch || seq <= previous {
-+    if !same_launch || seq < previous {
+@@ -904,3 +904,3 @@
+ pub fn launch_step(previous: u64, requested: &str, observed: &str, seq: u64) -> Option<u64> {
+-    if requested != observed || seq <= previous {
++    if requested != observed || seq < previous {
          return None;

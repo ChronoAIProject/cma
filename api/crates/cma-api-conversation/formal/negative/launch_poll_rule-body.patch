@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2476,3 +2476,3 @@
+ pub fn launch_poll(buffered: usize, follow: bool, previous: usize, limit: u16) -> LaunchPoll {
+-    if buffered != 0 {
++    if buffered == 0 {
+         LaunchPoll::Deliver

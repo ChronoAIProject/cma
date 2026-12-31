@@ -1,3 +1,4 @@
+use cma_api_conversation::{companion_paused, CompanionSandboxStatus, launch_head, launch_header, launch_options, launch_poll, launch_problem, launch_standing, LaunchPoll, LaunchProblem, LaunchStanding};
 use cma_api_conversation::{AguiEnd, AguiInitialRead, AguiRefresh, AguiRelease, AguiResume, AguiValidation, agui_cache, agui_incarnation, agui_initial_read, agui_missing, agui_page_scope, agui_refresh, agui_release, agui_resume_turn, agui_submit, agui_terminal, agui_turn_start, agui_validation, agui_waiting};
 use cma_api_conversation::{DiscoveryStep, discovery_step, current_run, ReplayQueueStep, replay_queue_step, AguiFragment, agui_fragment, AguiRow, agui_row, TextStep, text_step, AguiOpening, agui_opening, agui_header, AguiFailure, AguiRefusal, agui_refusal, agui_source, agui_close, agui_budget, agui_drain, agui_interrupt, agui_live, AguiTextRole, agui_text_role, AguiPath, agui_path, AguiGrant, agui_grant, agui_follow, agui_turn};
 use cma_api_conversation::{
@@ -715,16 +716,17 @@ verus! {
         }
     }
 
-    pub fn check_launch_step(previous: u64, same_launch: bool, sequence: u64) {
-        let duplicate = launch_step(7, true, 7);
+    pub fn check_launch_step(previous: u64, requested: &str, observed: &str, sequence: u64) {
+        proof! { reveal_strlit("lch_one"); reveal_strlit("lch_two"); }
+        let duplicate = launch_step(7, "lch_one", "lch_one", 7);
         assert(duplicate.is_none()); // checks launch_step_rule with check_launch_step in agui_launch_replay_refuses_unordered_rows
-        let foreign = launch_step(7, false, 8);
+        let foreign = launch_step(7, "lch_one", "lch_two", 8);
         assert(foreign.is_none());
-        let after_gap = launch_step(7, true, 10);
+        let after_gap = launch_step(7, "lch_one", "lch_one", 10);
         assert(after_gap == Some(10));
 
-        let next = launch_step(previous, same_launch, sequence);
-        assert(next.is_some() == (same_launch && sequence > previous));
+        let next = launch_step(previous, requested, observed, sequence);
+        assert(next.is_some() == (requested@ == observed@ && sequence > previous));
         if next.is_some() {
             assert(next == Some(sequence));
         }
@@ -1036,30 +1038,35 @@ verus! {
         assert(accepted == (envelope == 1 && activity == Some(1)));
     }
 
-    pub fn check_launch_page(rows: &[(bool, u64)], after: u64, limit: u16) {
-        let duplicate = [(true, 2u64), (true, 2u64)];
-        assert(duplicate@ == seq![(true, 2u64), (true, 2u64)]);
-        let matched = launch_page_matches(&duplicate, 1, 2);
+    pub fn check_launch_page(requested: &str, rows: &[(&str, u64)], after: u64, limit: u16) {
+        proof! { reveal_strlit("lch_one"); reveal_strlit("lch_two"); }
+        let duplicate = [("lch_one", 2u64), ("lch_one", 2u64)];
+        assert(duplicate@ == seq![("lch_one", 2u64), ("lch_one", 2u64)]);
+        let matched = launch_page_matches("lch_one", &duplicate, 1, 2);
         assert(!matched); // checks launch_page_rule with check_launch_page in agui_launch_replay_refuses_unordered_rows
-        let exact = [(true, 2u64), (true, 5u64)];
-        assert forall|i: int| 0 <= i < exact@.len() implies exact@[i].0 && exact@[i].1 > (if i == 0 { 1 } else { exact@[i-1].1 }) by {
-            assert(exact@ == seq![(true, 2u64), (true, 5u64)]);
+        let exact = [("lch_one", 2u64), ("lch_one", 5u64)];
+        assert forall|i: int| 0 <= i < exact@.len() implies exact@[i].0@ == "lch_one"@ && exact@[i].1 > (if i == 0 { 1 } else { exact@[i-1].1 }) by {
+            assert(exact@ == seq![("lch_one", 2u64), ("lch_one", 5u64)]);
         }
-        let matched = launch_page_matches(&exact, 1, 2);
+        let matched = launch_page_matches("lch_one", &exact, 1, 2);
         assert(matched);
-        let oversized = launch_page_matches(&exact, 1, 1);
+        let oversized = launch_page_matches("lch_one", &exact, 1, 1);
         assert(!oversized);
 
-        let accepted = launch_page_matches(rows, after, limit);
+        let foreign = [("lch_one", 2u64), ("lch_two", 5u64)];
+        let mixed = launch_page_matches("lch_one", &foreign, 1, 2);
+        assert(!mixed);
+
+        let accepted = launch_page_matches(requested, rows, after, limit);
         if accepted {
             assert(rows@.len() <= limit);
             proof! {
                 if rows@.len() > 0 {
-                    assert(rows@[0].0 && rows@[0].1 > after);
+                    assert(rows@[0].0@ == requested@ && rows@[0].1 > after);
                 }
             }
             assert forall|i: int| 0 < i < rows@.len() implies
-                (#[trigger] rows@[i]).0 && rows@[i].1 > rows@[i - 1].1 by {}
+                (#[trigger] rows@[i]).0@ == requested@ && rows@[i].1 > rows@[i - 1].1 by {}
         }
     }
 
@@ -1823,7 +1830,6 @@ verus! {
         assert(live);
     }
 
-
     pub fn check_agui_text_role() {
         let user = agui_text_role(AguiTextRole::User);
         assert(user is Some && user->Some_0@ == "user"@); // checks agui_text_role_rule with check_agui_text_role in agui_replay_keeps_unicode_text_before_the_next_turn
@@ -2003,5 +2009,71 @@ verus! {
         assert(!exhausted);
         let other = agui_waiting(false, Some(3), Some(7), true);
         assert(!other);
+    }
+
+    pub fn check_launch_standing() {
+        let erasing = launch_standing(Some(true));
+        assert(erasing == LaunchStanding::Erasing); // checks launch_standing_rule with check_launch_standing in agui_launch_replay_checks_standing_before_delivery
+        let available = launch_standing(Some(false));
+        assert(available == LaunchStanding::Admit);
+        let missing = launch_standing(None);
+        assert(missing == LaunchStanding::Unavailable);
+    }
+
+    pub fn check_launch_poll() {
+        let buffered = launch_poll(1, false, 1, 1);
+        assert(buffered == LaunchPoll::Deliver); // checks launch_poll_rule with check_launch_poll in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let finite = launch_poll(0, false, 1, 1);
+        assert(finite == LaunchPoll::Stop);
+        let full = launch_poll(0, true, 1, 1);
+        assert(full == LaunchPoll::Read);
+        let partial = launch_poll(0, true, 1, 2);
+        assert(partial == LaunchPoll::Wait);
+    }
+
+    pub fn check_launch_head() {
+        let exact = launch_head(7, 7);
+        assert(exact); // checks launch_head_rule with check_launch_head in agui_launch_replay_checks_standing_before_delivery
+        let later = launch_head(8, 7);
+        assert(!later);
+    }
+
+    pub fn check_launch_options() {
+        let defaults = launch_options(None, None, 50);
+        assert(defaults == (50, true)); // checks launch_options_rule with check_launch_options in agui_launch_replay_prefers_the_header_and_respects_the_page_limit
+        let selected = launch_options(Some(3), Some(false), 50);
+        assert(selected == (3, false));
+    }
+
+    pub fn check_launch_header() {
+        let cursor = [b'1'];
+        reveal_with_fuel(decimal_value, 3);
+        assert(cursor@ == seq![49u8]);
+        let repeated = launch_header(Some(&cursor), Some(&cursor));
+        assert(repeated.is_err()); // checks launch_header_rule with check_launch_header in agui_launch_replay_checks_standing_before_delivery
+        let absent = launch_header(None, None);
+        assert(absent == Ok(None));
+        let single = launch_header(Some(&cursor), None);
+        assert(single == Ok(Some(1)));
+    }
+
+    pub fn check_launch_problem() {
+        let head = launch_problem(LaunchProblem::BeyondHead(7));
+        assert(head == (400, Some(7))); // checks launch_problem_rule with check_launch_problem in agui_launch_replay_checks_standing_before_delivery
+        let hidden = launch_problem(LaunchProblem::Missing);
+        assert(hidden == (404, None));
+        let erased = launch_problem(LaunchProblem::Erasing);
+        assert(erased == (403, None));
+    }
+
+    pub fn check_companion_paused() {
+        let pausing = companion_paused(CompanionSandboxStatus::Pausing);
+        assert(pausing); // checks companion_paused_rule with check_companion_paused in agui_sandbox_reports_the_current_lineage
+        let paused = companion_paused(CompanionSandboxStatus::Paused);
+        assert(paused);
+        let active = companion_paused(CompanionSandboxStatus::Active);
+        assert(!active);
+        let reviving = companion_paused(CompanionSandboxStatus::Reviving);
+        assert(!reviving);
     }
 }

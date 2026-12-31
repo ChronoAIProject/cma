@@ -1564,3 +1564,72 @@ async fn agui_replay_refresh_checks_the_original_head() {
     assert!(!wire.contains("reply 204"));
     assert!(wire.contains("id: 205"));
 }
+
+#[tokio::test]
+async fn agui_launch_replay_checks_standing_before_delivery() {
+    use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Standing(AtomicBool);
+
+    #[async_trait::async_trait]
+    impl AccountStanding for Standing {
+        async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
+            assert_eq!(subject, &SubjectId::new("owner"));
+            Ok(self.0.load(Ordering::SeqCst))
+        }
+    }
+
+    let store =
+        launch::TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+    let standing = Arc::new(Standing(AtomicBool::new(false)));
+    let router = launch_companion_router(
+        LaunchCompanionState::new(Arc::new(store.clone())).with_account_standing(standing.clone()),
+    );
+    let request = || {
+        Request::get("/api/v1/agui/launches/lch_one/events?follow=false")
+            .extension(AuthenticatedSubject(SubjectId::new("owner")))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let mut duplicate = request();
+    duplicate
+        .headers_mut()
+        .append("last-event-id", "1".parse().unwrap());
+    duplicate
+        .headers_mut()
+        .append("last-event-id", "2".parse().unwrap());
+    expect_problem(&router, duplicate, 400, "invalid_launch_event_query").await;
+    assert!(store.reads().1.is_empty());
+    let mut beyond = request();
+    beyond
+        .headers_mut()
+        .insert("last-event-id", "3".parse().unwrap());
+    expect_problem(&router, beyond, 400, "cursor_beyond_end").await;
+    assert!(store.reads().1.is_empty());
+
+    let response = router.clone().oneshot(request()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    standing.0.store(true, Ordering::SeqCst);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert!(bytes.is_empty());
+    let reads = store.reads().1;
+    expect_problem(&router, request(), 403, "account_deletion_in_progress").await;
+    assert_eq!(store.reads().1, reads);
+}
+
+#[tokio::test]
+async fn agui_sandbox_reports_the_current_lineage() {
+    let router = agent::router(false).await;
+    let path = "/api/v1/agui/agents/agt_fixture/sandbox";
+    let response = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["threadId"], "agt_fixture");
+    assert_eq!(body["sandbox"]["id"], "sbx_route");
+    assert_eq!(body["sandbox"]["paused"], false);
+    assert_eq!(body["workspace"]["id"], "wks_route");
+    assert_eq!(body["worktree"]["id"], "wkt_agt_fixture");
+}

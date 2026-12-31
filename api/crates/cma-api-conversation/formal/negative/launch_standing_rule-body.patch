@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2459,3 +2459,3 @@
+         Some(false) => LaunchStanding::Admit,
+-        Some(true) => LaunchStanding::Erasing,
++        Some(true) => LaunchStanding::Admit,
+         None => LaunchStanding::Unavailable,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1248,3 +1248,3 @@
+             LaunchProblem::Invalid => result == (400, None),
+-            LaunchProblem::BeyondHead(head) => result == (400, Some(head)),
++            LaunchProblem::BeyondHead(head) => result == (400, None),
+             LaunchProblem::Unavailable => result == (503, None),

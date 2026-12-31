@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1206,3 +1206,3 @@
+         match result {
+-            LaunchStanding::Admit => status == Some(false),
++            LaunchStanding::Admit => status is Some,
+             LaunchStanding::Erasing => status == Some(true),

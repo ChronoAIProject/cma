@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2553,3 +2553,3 @@
+ pub fn companion_paused(status: CompanionSandboxStatus) -> bool {
+-    matches!(status, CompanionSandboxStatus::Pausing | CompanionSandboxStatus::Paused)
+-}
++    matches!(status, CompanionSandboxStatus::Paused)
++}

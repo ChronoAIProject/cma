@@ -562,19 +562,19 @@ verus! {
         }
     }
 
-    pub open spec fn launch_step_rule(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
-        if same_launch && previous < seq {
+    pub open spec fn launch_step_rule(previous: u64, requested: &str, observed: &str, seq: u64) -> Option<u64> {
+        if requested@ == observed@ && previous < seq {
             Some(seq)
         } else {
             None
         }
     }
 
-    pub open spec fn launch_page_rule(rows: Seq<(bool, u64)>, after: u64, limit: u16) -> bool {
+    pub open spec fn launch_page_rule(requested: &str, rows: Seq<(&str, u64)>, after: u64, limit: u16) -> bool {
         rows.len() <= limit && forall|i: int| 0 <= i < rows.len() ==> {
             let row = #[trigger] rows[i];
             let predecessor = if i == 0 { after } else { rows[i - 1].1 };
-            row.0 && row.1 > predecessor
+            row.0@ == requested@ && row.1 > predecessor
         }
     }
 
@@ -1049,7 +1049,6 @@ verus! {
         !(ended || !follow)
     }
 
-
     pub open spec fn agui_text_role_rule(kind: AguiTextRole, result: Option<&str>) -> bool {
         match result {
             None => kind is Other,
@@ -1162,7 +1161,6 @@ verus! {
         !force && age < 1_000_000_000 && observed
     }
 
-
     pub open spec fn agui_terminal_rule(
         run: Option<u64>, turn: u64, found: bool, prior: Option<u64>, record: AguiEnd,
     ) -> bool {
@@ -1202,5 +1200,58 @@ verus! {
 
     pub open spec fn agui_waiting_rule(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
         !ended && waiting && active is Some && active == run
+    }
+
+    pub open spec fn launch_standing_rule(status: Option<bool>, result: LaunchStanding) -> bool {
+        match result {
+            LaunchStanding::Admit => status == Some(false),
+            LaunchStanding::Erasing => status == Some(true),
+            LaunchStanding::Unavailable => status is None,
+        }
+    }
+
+    pub open spec fn launch_poll_rule(
+        buffered: usize, follow: bool, previous: usize, limit: u16, result: LaunchPoll,
+    ) -> bool {
+        let next = buffered == 0 && follow;
+        match result {
+            LaunchPoll::Deliver => buffered > 0,
+            LaunchPoll::Stop => buffered == 0 && !follow,
+            LaunchPoll::Read => next && previous == limit,
+            LaunchPoll::Wait => next && previous != limit,
+        }
+    }
+
+    pub open spec fn launch_head_rule(after: u64, head: u64) -> bool {
+        !(head < after)
+    }
+
+    pub open spec fn launch_options_rule(limit: Option<u16>, follow: Option<bool>, default_limit: u16) -> (u16, bool) {
+        (if limit is Some { limit->Some_0 } else { default_limit }, follow != Some(false))
+    }
+
+    pub open spec fn launch_header_rule(
+        first: Option<&[u8]>, second: Option<&[u8]>, result: Result<Option<u64>, ()>,
+    ) -> bool {
+        let cursor = if first is Some { crate::decimal_cursor::decoded_decimal_bytes(first->Some_0@) } else { None };
+        match result {
+            Ok(None) => first is None && second is None,
+            Ok(Some(position)) => second is None && cursor == Some(position),
+            Err(()) => second is Some || (first is Some && cursor is None),
+        }
+    }
+
+    pub open spec fn launch_problem_rule(problem: LaunchProblem, result: (u16, Option<u64>)) -> bool {
+        match problem {
+            LaunchProblem::Erasing => result == (403, None),
+            LaunchProblem::Missing => result == (404, None),
+            LaunchProblem::Invalid => result == (400, None),
+            LaunchProblem::BeyondHead(head) => result == (400, Some(head)),
+            LaunchProblem::Unavailable => result == (503, None),
+        }
+    }
+
+    pub open spec fn companion_paused_rule(status: CompanionSandboxStatus) -> bool {
+        status is Pausing || status is Paused
     }
 }

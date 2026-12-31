@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2490,3 +2490,3 @@
+ pub fn launch_head(after: u64, head: u64) -> bool {
+-    after <= head
++    after < head
+ }

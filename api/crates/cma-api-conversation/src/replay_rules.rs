@@ -900,17 +900,17 @@ pub fn initial_paged_replay(after: Option<u64>) -> Option<u64> {
 }
 
 /// Release a stored Launch event only for this Launch and strictly after the previous event.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_step_rule(previous, same_launch, seq)))]
-pub fn launch_step(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
-    if !same_launch || seq <= previous {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_step_rule(previous, requested, observed, seq)))]
+pub fn launch_step(previous: u64, requested: &str, observed: &str, seq: u64) -> Option<u64> {
+    if requested != observed || seq <= previous {
         return None;
     }
     Some(seq)
 }
 
 // Rule — Every row in the bounded Launch page belongs to the same Launch and advances the cursor.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_page_rule(rows@, after, limit)))]
-pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_page_rule(requested, rows@, after, limit)))]
+pub fn launch_page_matches(requested: &str, rows: &[(&str, u64)], after: u64, limit: u16) -> bool {
     if rows.len() > usize::from(limit) {
         return false;
     }
@@ -923,24 +923,24 @@ pub fn launch_page_matches(rows: &[(bool, u64)], after: u64, limit: u16) -> bool
             index > 0 ==> previous == rows@[index as int - 1].1,
             forall|i: int| 0 <= i < index ==> {
                 let row = #[trigger] rows@[i];
-                row.0 && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
+                row.0@ == requested@ && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
             },
         decreases rows.len() - index
     ))]
     while index < rows.len() {
-        let (same_launch, sequence) = rows[index];
-        let Some(next) = launch_step(previous, same_launch, sequence) else {
+        let (observed, sequence) = rows[index];
+        let Some(next) = launch_step(previous, requested, observed, sequence) else {
             return false;
         };
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            assert(same_launch && sequence > previous);
+            assert(observed@ == requested@ && sequence > previous);
             assert forall|i: int| 0 <= i <= index implies {
                 let row = #[trigger] rows@[i];
-                row.0 && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
+                row.0@ == requested@ && row.1 > if i == 0 { after } else { rows@[i - 1].1 }
             } by {
                 if i < index {
-                    assert(rows@[i].0);
+                    assert(rows@[i].0@ == requested@);
                 } else {
                     assert(i == index);
                 }
@@ -2157,7 +2157,6 @@ pub fn agui_live(ended: bool, follow: bool) -> bool {
     follow && !ended
 }
 
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum AguiTextRole {
@@ -2444,4 +2443,113 @@ pub fn agui_release(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_waiting_rule(ended, run, active, waiting)))]
 pub fn agui_waiting(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
     waiting && current_run(ended, run, active)
+}
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LaunchStanding {
+    Admit,
+    Erasing,
+    Unavailable,
+}
+
+// Rule — A successful account check admitting the current owner precedes every page and emission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_standing_rule(status, result)))]
+pub fn launch_standing(status: Option<bool>) -> LaunchStanding {
+    match status {
+        Some(false) => LaunchStanding::Admit,
+        Some(true) => LaunchStanding::Erasing,
+        None => LaunchStanding::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LaunchPoll {
+    Stop,
+    Deliver,
+    Read,
+    Wait,
+}
+
+// Rule — Deliver buffered rows first. A finite replay stops at exhaustion and a live full page polls immediately.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_poll_rule(buffered, follow, previous, limit, result)))]
+pub fn launch_poll(buffered: usize, follow: bool, previous: usize, limit: u16) -> LaunchPoll {
+    if buffered != 0 {
+        LaunchPoll::Deliver
+    } else if !follow {
+        LaunchPoll::Stop
+    } else if previous == usize::from(limit) {
+        LaunchPoll::Read
+    } else {
+        LaunchPoll::Wait
+    }
+}
+
+// Rule — Both initial and refreshed cursors must be at or below the current Launch head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_head_rule(after, head)))]
+pub fn launch_head(after: u64, head: u64) -> bool {
+    after <= head
+}
+
+// Rule — Omitted page size uses the store default. A stream follows unless explicitly disabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_options_rule(limit, follow, default_limit)))]
+pub fn launch_options(limit: Option<u16>, follow: Option<bool>, default_limit: u16) -> (u16, bool) {
+    (limit.unwrap_or(default_limit), follow.unwrap_or(true))
+}
+
+// Rule — An absent event header preserves the query. A repeated or malformed header refuses the request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_header_rule(first, second, result)))]
+pub fn launch_header(first: Option<&[u8]>, second: Option<&[u8]>) -> Result<Option<u64>, ()> {
+    if second.is_some() {
+        return Err(());
+    }
+    match first {
+        None => Ok(None),
+        Some(bytes) => match parse_decimal_bytes(bytes) {
+            Some(position) => Ok(Some(position)),
+            None => Err(()),
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LaunchProblem {
+    Erasing,
+    Missing,
+    Invalid,
+    BeyondHead(u64),
+    Unavailable,
+}
+
+// Rule — Only a cursor beyond the durable head may include that head in the refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_problem_rule(problem, result)))]
+pub fn launch_problem(problem: LaunchProblem) -> (u16, Option<u64>) {
+    match problem {
+        LaunchProblem::Erasing => (403, None),
+        LaunchProblem::Missing => (404, None),
+        LaunchProblem::Invalid => (400, None),
+        LaunchProblem::BeyondHead(head) => (400, Some(head)),
+        LaunchProblem::Unavailable => (503, None),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CompanionSandboxStatus {
+    Provisioning,
+    Active,
+    Pausing,
+    Paused,
+    Reviving,
+    Rotating,
+    Retiring,
+    Failed,
+    Retired,
+}
+
+// Rule — Only the paused and pausing states advertise a pause on the authorized lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == companion_paused_rule(status)))]
+pub fn companion_paused(status: CompanionSandboxStatus) -> bool {
+    matches!(status, CompanionSandboxStatus::Pausing | CompanionSandboxStatus::Paused)
 }

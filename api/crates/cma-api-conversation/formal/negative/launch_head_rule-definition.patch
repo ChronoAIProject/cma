@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1225,3 +1225,3 @@
+     pub open spec fn launch_head_rule(after: u64, head: u64) -> bool {
+-        !(head < after)
++        !(head <= after)
+     }

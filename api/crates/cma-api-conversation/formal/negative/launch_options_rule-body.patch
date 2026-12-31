@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2496,3 +2496,3 @@
+ pub fn launch_options(limit: Option<u16>, follow: Option<bool>, default_limit: u16) -> (u16, bool) {
+-    (limit.unwrap_or(default_limit), follow.unwrap_or(true))
++    (limit.unwrap_or(default_limit), follow.unwrap_or(false))
+ }

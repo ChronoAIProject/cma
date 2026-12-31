@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1254,3 +1254,3 @@
+     pub open spec fn companion_paused_rule(status: CompanionSandboxStatus) -> bool {
+-        status is Pausing || status is Paused
++        status is Paused
+     }

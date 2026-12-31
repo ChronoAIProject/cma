@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1218,3 +1218,3 @@
+             LaunchPoll::Deliver => buffered > 0,
+-            LaunchPoll::Stop => buffered == 0 && !follow,
++            LaunchPoll::Stop => !follow,
+             LaunchPoll::Read => next && previous == limit,

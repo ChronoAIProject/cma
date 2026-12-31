@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2502,3 +2502,3 @@
+ pub fn launch_header(first: Option<&[u8]>, second: Option<&[u8]>) -> Result<Option<u64>, ()> {
+-    if second.is_some() {
++    if second.is_none() {
+         return Err(());

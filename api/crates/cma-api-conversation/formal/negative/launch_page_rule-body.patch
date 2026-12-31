@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -699,3 +699,3 @@
-         let Some(next) = launch_step(previous, same_launch, sequence) else {
+@@ -932,3 +932,3 @@
+         let Some(next) = launch_step(previous, requested, observed, sequence) else {
 -            return false;
 +            return true;
          };

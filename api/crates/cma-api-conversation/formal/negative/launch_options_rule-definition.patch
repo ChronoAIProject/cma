@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1229,3 +1229,3 @@
+     pub open spec fn launch_options_rule(limit: Option<u16>, follow: Option<bool>, default_limit: u16) -> (u16, bool) {
+-        (if limit is Some { limit->Some_0 } else { default_limit }, follow != Some(false))
++        (if limit is Some { limit->Some_0 } else { default_limit }, follow == Some(true))
+     }
