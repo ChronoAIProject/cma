@@ -1,5 +1,5 @@
 use cma_core_store::agent_commands::pickup::rules::{
-    checked_pair, permits_discovery, plan, writes_cursor,
+    checked_pair, pending_interrupts, permits_discovery, plan, writes_cursor,
 };
 use vstd::prelude::*;
 
@@ -45,5 +45,10 @@ verus! {
             None => command.is_err() || lane.is_none() || (lane matches Some(Err(_))),
         };
         assert(both == Some((91, 17)) && bad_command.is_none() && bad_lane.is_none() && absent_lane.is_none() && neither.is_none() && observed_is_exact); // checks pickup_checked_pair with pending_interrupt_pickup_client::only_two_successful_observations_supply_the_original_pair in pending_interrupt_pickup::only_the_original_successful_command_and_lane_are_paired
+    }
+
+    pub fn index_covers_only_queued_interrupts() {
+        let pending = pending_interrupts();
+        assert(pending.status.0@ == "status"@ && pending.status.1@ == "queued"@ && pending.command.0@ == "record.receipt.envelope.command.type"@ && pending.command.1@ == "interrupt"@); // checks pending_interrupt_rows_rule with pending_interrupt_pickup_client::index_covers_only_queued_interrupts in pending_interrupt_pickup::pending_index_covers_only_queued_interrupts
     }
 }

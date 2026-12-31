@@ -8,17 +8,17 @@ use mongodb::bson::{doc, Bson, Document};
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 use super::command_row_rules::{
-    command_exact_mirror_matches, command_failure_restore_allowed, command_failure_sidecar,
-    command_guarded_input, command_integer, command_interruption_matches, command_mirror,
-    command_queued_marker_matches, command_queued_marker_value, command_status_mirror_matches,
-    command_status_projection, command_status_writes, CommandFailureKind, CommandFailureSidecar,
+    claimable_statuses, command_exact_mirror_matches, command_failure_restore_allowed,
+    command_failure_sidecar, command_guarded_input, command_integer, command_interruption_matches,
+    command_mirror, command_queued_marker_matches, command_queued_marker_value,
+    command_status_mirror_matches, command_status_projection, command_status_writes,
+    dispatched_statuses, runnable_statuses, CommandFailureKind, CommandFailureSidecar,
     CommandInteger, CommandMirror, CommandStatusWrite, QueuedMarker, StoredFailureSidecar,
 };
 
 pub use super::command_row_rules::{
-    ADMITTED, INTERRUPTED, LEGACY_RUNNING, PENDING_STARTUP, RUNNING,
+    ADMITTED, INTERRUPTED, LEGACY_RUNNING, PENDING_STARTUP, RUNNING, WAITING_ACTION,
 };
-pub const WAITING_ACTION: &str = "waiting_action";
 pub const UNFINISHED: [&str; 6] = [
     ADMITTED,
     PENDING_STARTUP,
@@ -28,20 +28,20 @@ pub const UNFINISHED: [&str; 6] = [
     WAITING_ACTION,
 ];
 
-// formal: no decision — Encode the fixed dispatched status list.
+// formal: core — Select the dispatched commands. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::dispatched_statuses
 pub fn dispatched_status_filter() -> Document {
-    doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+    doc! { "$in": dispatched_statuses() }
 }
 
-// formal: no decision — Encode the fixed runnable scan status list.
+// formal: core — Select the commands that work discovery reads. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::runnable_statuses
 pub fn work_scan_status_filter() -> Document {
-    doc! { "$in": ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+    doc! { "$in": runnable_statuses() }
 }
 
-// formal: no decision — Encode the fixed predecessor list for command claims.
+// formal: core — Select the commands that a claim may start from. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::claimable_statuses
 pub fn claimable_status_filter() -> Document {
     // Legacy waiting rows still require the command-level eligibility check.
-    doc! { "$in": ["queued", WAITING_ACTION] }
+    doc! { "$in": claimable_statuses() }
 }
 
 // formal: core — Read a signed integer from either retained BSON integer width. | BSON | Project the original numeric variant. | agent_commands::command_row_rules::command_integer

@@ -1,0 +1,5 @@
+--- a/src/agent_commands/command_review/rules_spec.rs
++++ b/src/agent_commands/command_review/rules_spec.rs
+@@ -33,1 +33,1 @@
+-        &&& candidates.parked.0@ == "parked"@ && candidates.parked.1
++        &&& candidates.parked.0@ == "parked"@

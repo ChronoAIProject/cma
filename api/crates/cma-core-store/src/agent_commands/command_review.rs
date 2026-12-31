@@ -52,16 +52,19 @@ fn index_keys() -> Document {
     doc! {"agent_id": 1, OWNER: 1, "agent_order": 1}
 }
 
-// formal: no decision — Build the persisted review filter from fixed fields.
+// formal: core — Select the commands that the review index holds. | BSON | Render the conditions of the rule on the command and its reconciliation marker. | agent_commands::command_review::rules::review_candidates
 fn candidates() -> Document {
     let marker = RECONCILIATION_MARKER;
+    let rule = rules::review_candidates();
+    let (status, member, statuses) = rule.status;
+    let (response, type_of, text) = rule.response;
     doc! {
-        "record.receipt.envelope.owner.kind": "person",
-        "status": records::dispatched_status_filter(),
-        "response_id": {"$type": "string"},
-        format!("{marker}.version"): 1,
-        format!("{marker}.parked"): true,
-        format!("{marker}.reason"): "invalid_evidence",
+        (rule.owner_kind.0): rule.owner_kind.1,
+        (status): {(member): statuses},
+        (response): {(type_of): text},
+        format!("{marker}.{}", rule.version.0): rule.version.1,
+        format!("{marker}.{}", rule.parked.0): rule.parked.1,
+        format!("{marker}.{}", rule.reason.0): rule.reason.1,
     }
 }
 

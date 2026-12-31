@@ -137,4 +137,21 @@ pub open spec fn reconcile_working_without_approval_result(
         || policy == (ReconcileApprovalPolicy::Policy { approval_present: true })
 }
 
+pub open spec fn dispatched_status_list_rule(statuses: [&'static str; 3]) -> bool {
+    &&& statuses@[0]@ == "running"@
+    &&& statuses@[1]@ == "in_progress"@
+    &&& statuses@[2]@ == "waiting_action"@
+}
+
+pub open spec fn runnable_status_list_rule(statuses: [&'static str; 4]) -> bool {
+    &&& statuses@[0]@ == "queued"@
+    &&& statuses@[1]@ == "running"@
+    &&& statuses@[2]@ == "in_progress"@
+    &&& statuses@[3]@ == "waiting_action"@
+}
+
+pub open spec fn claimable_status_list_rule(statuses: [&'static str; 2]) -> bool {
+    &&& statuses@[0]@ == "queued"@
+    &&& statuses@[1]@ == "waiting_action"@
+}
 }

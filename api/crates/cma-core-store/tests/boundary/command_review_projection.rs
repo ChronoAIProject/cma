@@ -75,6 +75,17 @@ fn index_keeps_its_name_and_owner_qualified_key_order() {
             .unwrap(),
         "invalid_evidence"
     );
+    assert_eq!(
+        partial,
+        &doc! {
+            "record.receipt.envelope.owner.kind": "person",
+            "status": {"$in": ["running", "in_progress", "waiting_action"]},
+            "response_id": {"$type": "string"},
+            "command_reconciliation_block_v1.version": 1,
+            "command_reconciliation_block_v1.parked": true,
+            "command_reconciliation_block_v1.reason": "invalid_evidence",
+        }
+    );
 }
 
 #[test]
