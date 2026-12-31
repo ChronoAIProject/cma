@@ -209,7 +209,10 @@ pub(super) async fn serve(
         if inspection {
             assert_eq!(commands.len(), 4);
             assert_eq!(&commands[..3], ["/usr/bin/python3", "-I", "-c"]);
-            assert_eq!(commands[3], include_str!("../idle_bootstrap.py"));
+            assert_eq!(
+                commands[3],
+                cma_sandbox_adapter::idle_bootstrap::IDLE_BOOTSTRAP_SCRIPT
+            );
         } else {
             assert_eq!(
                 commands,
