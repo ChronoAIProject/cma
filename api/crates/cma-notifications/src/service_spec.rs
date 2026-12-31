@@ -64,6 +64,33 @@ pub open spec fn admin_publication_result<Link>(
     }
 }
 
+pub open spec fn confirmed_admin_send_result<Link>(
+    plan: &AdminPublication<'_, Link>, inserted: Option<&str>,
+    observed: Option<RetainedAdminSend<'_>>, result: Result<&str, SendError>,
+) -> bool {
+    let exact = match (inserted, observed) {
+        (Some(id), Some(row)) => {
+            &&& id@ == plan.input.item_id@
+            &&& row.item_id@ == id@
+            &&& row.actor@ == plan.input.actor@
+            &&& row.key@ == plan.input.key@
+            &&& row.payload@ == plan.input.payload@
+            &&& (match (row.recipient, plan.recipient) {
+                (Some(actual), Some(expected)) => actual@ == expected@,
+                (None, None) => true,
+                _ => false,
+            })
+            &&& row.recorded_at_millis == plan.input.created_at_millis
+            &&& Some(row.expires_at_millis) == plan.command_expires_at_millis
+        },
+        _ => false,
+    };
+    match result {
+        Ok(id) => exact && id@ == observed->Some_0.item_id@,
+        Err(error) => !exact && error == SendError::Corrupt,
+    }
+}
+
 pub open spec fn admin_preview_plan_result(
     target: &AdminAudience, now: i64, result: Result<AdminPreviewPlan<'_>, SendError>,
 ) -> bool {
@@ -74,6 +101,52 @@ pub open spec fn admin_preview_plan_result(
             && admin_audience_result(target, now, plan.audience)
             && plan.expires_at_millis as int == deadline,
         Err(error) => !allowed && error == SendError::Invalid,
+    }
+}
+
+pub open spec fn authorized_admin_preview_result(
+    allowed: bool, target: &AdminAudience, now: i64, result: Result<AdminPreviewPlan<'_>, SendError>,
+) -> bool {
+    if allowed { admin_preview_plan_result(target, now, result) }
+    else { result == Err(SendError::Forbidden) }
+}
+
+pub open spec fn authorized_admin_send_result(
+    allowed: bool, audience: &AdminAudience, key: &[u8], text: &str, result: Result<(), SendError>,
+) -> bool {
+    match result {
+        Ok(()) => allowed && valid_admin_message_result(audience, key, text, true),
+        Err(SendError::Forbidden) => !allowed,
+        Err(SendError::Invalid) => allowed && valid_admin_message_result(audience, key, text, false),
+        _ => false,
+    }
+}
+
+pub open spec fn confirmed_send_audience_result(
+    confirmed: AudienceCount<'_>, observed: u64, result: Result<Audience<'_>, SendError>,
+) -> bool {
+    match result {
+        Ok(audience) => observed == confirmed.recipients && observed > 0
+            && crate::rules::same_audience(audience, confirmed.audience),
+        Err(SendError::Reconfirm) => observed != confirmed.recipients,
+        Err(SendError::NoRecipients) => observed == confirmed.recipients && observed == 0,
+        _ => false,
+    }
+}
+
+pub open spec fn admitted_send_capacity_result(retained: u64, result: Result<(), SendError>) -> bool {
+    match result {
+        Ok(()) => (retained as int) + 1 <= 100,
+        Err(SendError::Capacity) => retained >= 100,
+        _ => false,
+    }
+}
+
+pub open spec fn send_audit_deadline_result(deadline: Option<i64>, result: Result<i64, SendError>) -> bool {
+    match result {
+        Ok(at) => deadline == Some(at),
+        Err(SendError::Invalid) => deadline is None,
+        _ => false,
     }
 }
 
@@ -92,6 +165,35 @@ pub open spec fn admin_preview_publication_result(
             &&& reported <= expiry < reported + 1000
         },
         Err(error) => recipients > i64::MAX as u64 && error == SendError::Corrupt,
+    }
+}
+
+pub open spec fn confirmed_admin_preview_write_result(
+    actor: &str, plan: AdminPreviewPlan<'_>, publication: AdminPreviewPublication,
+    observed: Option<StoredAdminPreview<'_>>, result: Result<AdminPreview, SendError>,
+) -> bool {
+    let exact = match observed {
+        Some(row) => {
+            let reported_expiry = publication.reply.expires_at as int * 1000;
+            let retained_expiry = row.expires_at_millis as int;
+            &&& row.administrator@ == actor@
+            &&& row.id@ == publication.reply.id@
+            &&& (match (row.target, plan.target) {
+                (AdminAudience::Direct(actual), AdminAudience::Direct(expected)) => actual@ == expected@,
+                (AdminAudience::Broadcast, AdminAudience::Broadcast) => true,
+                _ => false,
+            })
+            &&& row.cutoff == plan.cutoff
+            &&& row.recipients == publication.stored_recipients
+            &&& row.expires_at_millis == publication.expires_at_millis == plan.expires_at_millis
+            &&& row.recipients as int == publication.reply.recipients as int
+            &&& reported_expiry <= retained_expiry < reported_expiry + 1000
+        },
+        None => false,
+    };
+    match result {
+        Ok(reply) => exact && reply == publication.reply,
+        Err(error) => !exact && error == SendError::Corrupt,
     }
 }
 
@@ -368,6 +470,17 @@ pub open spec fn send_continuation_result<Item>(
             SendObservation::UnknownCommit | SendObservation::FailedCommit
             | SendObservation::FailedBody => error == SendError::Unavailable,
         },
+    }
+}
+
+pub open spec fn send_commit_observation_result<Item, DriverError>(
+    item: Item, verdict: CommitResolution<DriverError>, result: SendObservation<Item>,
+) -> bool {
+    result == match verdict {
+        CommitResolution::Committed => SendObservation::Committed(item),
+        CommitResolution::Retry(_) => SendObservation::ConfirmedRetry,
+        CommitResolution::Unknown(_) => SendObservation::UnknownCommit,
+        CommitResolution::Failed(_) => SendObservation::FailedCommit,
     }
 }
 

@@ -1,0 +1,9 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -307,6 +307,4 @@
+         || row.cutoff != plan.cutoff
+-        || row.recipients != publication.stored_recipients
+         || row.expires_at_millis != publication.expires_at_millis
+         || row.expires_at_millis != plan.expires_at_millis
+-        || row.recipients as i128 != publication.reply.recipients as i128
+         || retained_expiry < reported_expiry

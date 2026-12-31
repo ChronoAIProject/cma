@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -109,3 +109,3 @@
+ ) -> bool {
+-    if allowed { admin_preview_plan_result(target, now, result) }
++    if allowed { admin_preview_plan_result(target, now, result) || result == Err(SendError::Forbidden) }
+     else { result == Err(SendError::Forbidden) }

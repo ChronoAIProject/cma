@@ -9,6 +9,173 @@ use cma_notifications::service::{
 use cma_notifications::store::notification_indexes;
 
 #[test]
+fn admin_store_admission_preserves_refusal_order_and_limits() {
+    use cma_kit_mongo::transactions::CommitResolution;
+    use cma_notifications::service::{
+        admit_send_capacity, authorize_admin_send, confirmed_send_audience, observe_send_commit,
+        plan_authorized_admin_preview, send_audit_deadline,
+    };
+
+    let target = AdminAudience::Broadcast;
+    assert_eq!(
+        plan_authorized_admin_preview(false, &target, i64::MAX),
+        Err(SendError::Forbidden)
+    );
+    assert_eq!(
+        plan_authorized_admin_preview(true, &target, i64::MAX),
+        Err(SendError::Invalid)
+    );
+    assert_eq!(
+        plan_authorized_admin_preview(true, &target, 20)
+            .unwrap()
+            .expires_at_millis,
+        620_000
+    );
+    assert_eq!(
+        authorize_admin_send(false, &target, b"", ""),
+        Err(SendError::Forbidden)
+    );
+    assert_eq!(
+        authorize_admin_send(true, &target, b"", ""),
+        Err(SendError::Invalid)
+    );
+    assert_eq!(
+        authorize_admin_send(true, &target, b"key", "Message"),
+        Ok(())
+    );
+    let expected = AudienceCount {
+        audience: Audience::Broadcast(20),
+        recipients: 2,
+    };
+    assert_eq!(
+        confirmed_send_audience(expected, 2),
+        Ok(Audience::Broadcast(20))
+    );
+    assert_eq!(
+        confirmed_send_audience(expected, 0),
+        Err(SendError::Reconfirm)
+    );
+    assert_eq!(
+        confirmed_send_audience(
+            AudienceCount {
+                recipients: 0,
+                ..expected
+            },
+            0
+        ),
+        Err(SendError::NoRecipients)
+    );
+    assert_eq!(admit_send_capacity(99), Ok(()));
+    assert_eq!(admit_send_capacity(100), Err(SendError::Capacity));
+    assert_eq!(send_audit_deadline(Some(99)), Ok(99));
+    assert_eq!(send_audit_deadline(None), Err(SendError::Invalid));
+    assert_eq!(
+        observe_send_commit(17, CommitResolution::<u8>::Committed),
+        SendObservation::Committed(17)
+    );
+    assert_eq!(
+        observe_send_commit(17, CommitResolution::Retry(1)),
+        SendObservation::ConfirmedRetry
+    );
+    assert_eq!(
+        observe_send_commit(17, CommitResolution::Unknown(2)),
+        SendObservation::UnknownCommit
+    );
+    assert_eq!(
+        observe_send_commit(17, CommitResolution::Failed(3)),
+        SendObservation::FailedCommit
+    );
+}
+
+#[test]
+fn admin_send_and_preview_confirm_persisted_outcomes() {
+    use cma_notifications::service::{
+        confirm_admin_preview_write, confirm_admin_send, RetainedAdminSend,
+    };
+
+    let publication = plan_admin_publication(AdminPublicationInput::<u8> {
+        item_id: "item-7",
+        position: 1,
+        actor: "admin",
+        key: "send-7",
+        audience: Audience::Direct("recipient"),
+        text: "Message",
+        link: None,
+        payload: "request",
+        created_at_millis: 1000,
+    })
+    .unwrap();
+    let audit = RetainedAdminSend {
+        actor: "admin",
+        key: "send-7",
+        payload: "request",
+        item_id: "item-7",
+        recipient: Some("recipient"),
+        recorded_at_millis: 1000,
+        expires_at_millis: 3_196_801_000,
+    };
+    assert_eq!(
+        confirm_admin_send(&publication, Some("item-7"), Some(audit)),
+        Ok("item-7")
+    );
+    assert_eq!(
+        confirm_admin_send(&publication, Some("item-7"), None),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        confirm_admin_send(&publication, Some("item-8"), Some(audit)),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        confirm_admin_send(
+            &publication,
+            Some("item-7"),
+            Some(RetainedAdminSend {
+                recipient: None,
+                ..audit
+            })
+        ),
+        Err(SendError::Corrupt)
+    );
+
+    let target = AdminAudience::Broadcast;
+    let plan = plan_admin_preview(&target, 30).unwrap();
+    let publication = admin_preview_publication("preview-7".into(), plan, 2).unwrap();
+    let stored = StoredAdminPreview {
+        id: "preview-7",
+        administrator: "admin",
+        target: &target,
+        cutoff: 30,
+        recipients: 2,
+        expires_at_millis: 630_000,
+    };
+    assert_eq!(
+        confirm_admin_preview_write("admin", plan, publication.clone(), Some(stored)),
+        Ok(AdminPreview {
+            id: "preview-7".into(),
+            recipients: 2,
+            expires_at: 630
+        })
+    );
+    assert_eq!(
+        confirm_admin_preview_write("admin", plan, publication.clone(), None),
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        confirm_admin_preview_write(
+            "admin",
+            plan,
+            publication,
+            Some(StoredAdminPreview {
+                recipients: 1,
+                ..stored
+            })
+        ),
+        Err(SendError::Corrupt)
+    );
+}
+
+#[test]
 fn withdrawal_uses_one_live_item_and_its_own_command_slot() {
     use cma_notifications::service::{
         admin_withdrawal_replay, committed_withdrawal, confirmed_withdrawal, plan_admin_withdrawal,

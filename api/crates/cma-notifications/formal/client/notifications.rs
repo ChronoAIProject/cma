@@ -17,9 +17,120 @@ use cma_notifications::service::{
     RecipientStanding, SendContinuation, SendError, SendObservation, StoreFailure, StoredAdminPreview,
 };
 use cma_notifications::service::plan_confirmed_preview_recount;
+use cma_notifications::service::{
+    confirm_admin_preview_write, confirm_admin_send, AdminPreviewPublication, AdminPublication,
+    RetainedAdminSend,
+};
+use cma_notifications::service::{
+    admit_send_capacity, authorize_admin_send, confirmed_send_audience, observe_send_commit,
+    plan_authorized_admin_preview, send_audit_deadline,
+};
+use cma_kit_mongo::transactions::CommitResolution;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_authorized_admin_preview() {
+    let target = AdminAudience::Broadcast;
+    let accepted = plan_authorized_admin_preview(true, &target, 20);
+    let forbidden = plan_authorized_admin_preview(false, &target, i64::MAX);
+    let invalid = plan_authorized_admin_preview(true, &target, i64::MAX);
+    let ghost exact = match accepted { Ok(plan) => plan.audience == Audience::Broadcast(20)
+        && plan.cutoff == 20 && plan.expires_at_millis == 620000, _ => false };
+    assert(exact && forbidden == Err(SendError::Forbidden) && invalid == Err(SendError::Invalid)); // checks authorized_admin_preview_result with notifications::check_authorized_admin_preview in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_authorized_admin_send() {
+    proof {
+        reveal_strlit("x");
+        assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
+        assert("x"@[0] == 'x' && !'x'.is_whitespace());
+    }
+    let target = AdminAudience::Broadcast;
+    let accepted = authorize_admin_send(true, &target, &[33u8], "x");
+    let forbidden = authorize_admin_send(false, &target, &[], "x");
+    let invalid = authorize_admin_send(true, &target, &[], "x");
+    assert(accepted == Ok(()) && forbidden == Err(SendError::Forbidden) && invalid == Err(SendError::Invalid)); // checks authorized_admin_send_result with notifications::check_authorized_admin_send in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_confirmed_send_audience() {
+    let expected = AudienceCount { audience: Audience::Broadcast(20), recipients: 2 };
+    let empty = AudienceCount { recipients: 0, ..expected };
+    let accepted = confirmed_send_audience(expected, 2);
+    let changed = confirmed_send_audience(expected, 0);
+    let no_recipients = confirmed_send_audience(empty, 0);
+    assert(accepted == Ok(Audience::Broadcast(20)) && changed == Err(SendError::Reconfirm) && no_recipients == Err(SendError::NoRecipients)); // checks confirmed_send_audience_result with notifications::check_confirmed_send_audience in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_admitted_send_capacity() {
+    let available = admit_send_capacity(99);
+    let full = admit_send_capacity(100);
+    assert(available == Ok(()) && full == Err(SendError::Capacity)); // checks admitted_send_capacity_result with notifications::check_admitted_send_capacity in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_send_audit_deadline(deadline: i64) {
+    let accepted = send_audit_deadline(Some(deadline));
+    let refused = send_audit_deadline(None);
+    assert(accepted == Ok(deadline) && refused == Err(SendError::Invalid)); // checks send_audit_deadline_result with notifications::check_send_audit_deadline in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_send_commit_observation(item: u64) {
+    let confirmed = observe_send_commit(item, CommitResolution::<u8>::Committed);
+    let retry = observe_send_commit(item, CommitResolution::Retry(1u8));
+    let unknown = observe_send_commit(item, CommitResolution::Unknown(2u8));
+    let failed = observe_send_commit(item, CommitResolution::Failed(3u8));
+    assert(confirmed == SendObservation::Committed(item) && retry == SendObservation::ConfirmedRetry && unknown == SendObservation::UnknownCommit && failed == SendObservation::FailedCommit); // checks send_commit_observation_result with notifications::check_send_commit_observation in admin_store_admission_preserves_refusal_order_and_limits
+}
+
+pub fn check_confirmed_admin_send() {
+    proof { reveal_strlit("publication"); reveal_strlit("other"); }
+    let input = AdminPublicationInput::<u8> {
+        item_id: "publication", position: 1, actor: "admin", key: "command",
+        audience: Audience::Direct("recipient"), text: "Message", link: None,
+        payload: "request", created_at_millis: 1000,
+    };
+    let plan = AdminPublication { input, recipient: Some("recipient"),
+        item_expires_at_millis: 2_592_001_000, command_expires_at_millis: Some(3_196_801_000) };
+    let row = RetainedAdminSend { actor: "admin", key: "command", payload: "request",
+        item_id: "publication", recipient: Some("recipient"), recorded_at_millis: 1000,
+        expires_at_millis: 3_196_801_000 };
+    let confirmed = confirm_admin_send(&plan, Some("publication"), Some(row));
+    let wrong_insert = confirm_admin_send(&plan, Some("other"), Some(row));
+    let missing_audit = confirm_admin_send(&plan, Some("publication"), None);
+    let wrong_recipient = confirm_admin_send(&plan, Some("publication"),
+        Some(RetainedAdminSend { recipient: None, ..row }));
+    let ghost exact = match confirmed { Ok(id) => id@ == "publication"@, _ => false };
+    assert(exact && wrong_insert == Err(SendError::Corrupt) && missing_audit == Err(SendError::Corrupt) && wrong_recipient == Err(SendError::Corrupt)); // checks confirmed_admin_send_result with notifications::check_confirmed_admin_send in admin_send_and_preview_confirm_persisted_outcomes
+}
+
+pub fn check_confirmed_admin_preview_write(
+    id: String, wrong_count_id: String, missing_id: String, retained_id: &str,
+)
+    requires id@ == retained_id@, wrong_count_id@ == retained_id@,
+{
+    let target = AdminAudience::Broadcast;
+    let plan = AdminPreviewPlan { target: &target, audience: Audience::Broadcast(30),
+        cutoff: 30, expires_at_millis: 630_000 };
+    let row = StoredAdminPreview { id: retained_id, administrator: "admin", target: &target,
+        cutoff: 30, recipients: 2, expires_at_millis: 630_000 };
+    let preview = AdminPreviewPublication { reply: AdminPreview { id, recipients: 2, expires_at: 630 },
+        stored_recipients: 2, expires_at_millis: 630_000 };
+    let confirmed = confirm_admin_preview_write("admin", plan, preview, Some(row));
+    let preview = AdminPreviewPublication {
+        reply: AdminPreview { id: wrong_count_id, recipients: 2, expires_at: 630 },
+        stored_recipients: 2, expires_at_millis: 630_000 };
+    let wrong_count = confirm_admin_preview_write("admin", plan, preview,
+        Some(StoredAdminPreview { recipients: 1, ..row }));
+    let preview = AdminPreviewPublication {
+        reply: AdminPreview { id: missing_id, recipients: 2, expires_at: 630 },
+        stored_recipients: 2, expires_at_millis: 630_000 };
+    let missing = confirm_admin_preview_write("admin", plan, preview, None);
+    let ghost exact = match confirmed {
+        Ok(reply) => reply.id@ == retained_id@ && reply.recipients == 2 && reply.expires_at == 630,
+        _ => false,
+    };
+    assert(exact && wrong_count == Err(SendError::Corrupt) && missing == Err(SendError::Corrupt)); // checks confirmed_admin_preview_write_result with notifications::check_confirmed_admin_preview_write in admin_send_and_preview_confirm_persisted_outcomes
+}
 
 pub fn check_withdraw_key_fields() {
     let fields = withdraw_key_fields("ada", "request");

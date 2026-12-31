@@ -20,14 +20,14 @@ use uuid::Uuid;
 
 use crate::{
     rules::{
-        evaluate_preview_recount, expiry_millis, has_send_capacity, notification_schema,
-        notification_state_schema, plan_admin_presentation_write, presentation_registration,
-        send_capacity_scan, AdminSend, Audience, CredentialClass, Registration, Visibility,
+        expiry_millis, notification_schema, notification_state_schema,
+        plan_admin_presentation_write, presentation_registration, send_capacity_scan, Audience,
+        CredentialClass, Registration, Visibility,
     },
     service::{
         self, AdminAudience, AdminMessage, AdminPreview, AdminPublicationInput, AdminWithdrawal,
-        PresentationCompletion, PresentationReceipt, RecipientStanding, RetainedWithdrawalItem,
-        SendContinuation, SendError, SendObservation, StoredAdminPreview,
+        PresentationCompletion, PresentationReceipt, RecipientStanding, RetainedAdminSend,
+        RetainedWithdrawalItem, SendContinuation, SendError, SendObservation, StoredAdminPreview,
     },
 };
 
@@ -401,89 +401,18 @@ impl MongoNotifications {
     }
 
     /// Observe the recipient count and retain the cutoff for a subsequent confirmation.
-    // formal: blocked — Authenticate before querying, fence the administrator and retain its snapshot count with the server preview ID. | admin_send_requires_a_live_preview_and_replays_the_original
-    pub async fn preview_admin(
-        &self,
-        caller: &Caller,
+    // formal: core — Bind the administrator's preview slot and confirm its retained fields before commit. | rules::preview_key_fields
+    pub fn preview_admin<'a>(
+        &'a self,
+        caller: &'a Caller,
         target: AdminAudience,
         now: i64,
-    ) -> Result<AdminPreview, SendError> {
-        caller
-            .require(Capability::ConfigurePlatform)
-            .map_err(|_| SendError::Forbidden)?;
-        let plan = service::plan_admin_preview(&target, now)?;
-        let id = Uuid::new_v4().simple().to_string();
-        let mut session = self
-            .client
-            .start_session()
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        start_snapshot_transaction(&mut session)
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        let result = async {
-            service::notification_write_admission(
-                self.authority.fence(&caller.subject, &mut session).await,
-            )?;
-            let observed = self.authority.count(plan.audience, &mut session).await?;
-            let publication = service::admin_preview_publication(id, plan, observed)?;
-            let key = preview_key(caller.subject.as_str());
-            let row = PreviewRow {
-                key: key.clone(),
-                id: publication.reply.id.clone(),
-                actor: caller.subject.as_str().into(),
-                target: plan.target.clone(),
-                cutoff: plan.cutoff,
-                recipients: publication.stored_recipients,
-                expires_at: DateTime::from_millis(publication.expires_at_millis),
-            };
-            self.previews
-                .replace_one(doc! { "_id": key }, row)
-                .upsert(true)
-                .session(&mut session)
-                .await?;
-            Ok::<_, StoreFailure>(publication.reply)
-        }
-        .await;
-        let reply = match result {
-            Ok(reply) => reply,
-            Err(error) => {
-                let _ = session.abort_transaction().await;
-                return Err(service::send_error(error));
-            }
-        };
-        let verdict = commit_with(&mut Commit(&mut session)).await;
-        service::committed_admin_preview(reply, matches!(verdict, CommitResolution::Committed))
-    }
-
-    /// Atomically publish one notification and retain the original command outcome.
-    // formal: blocked — The continuation owns the budget. Exercise the MongoDB outcome projection and same-command retry on the transaction boundary. | admin_send_retries_only_confirmed_abort_within_five_attempts
-    pub async fn send_admin(
-        &self,
-        caller: &Caller,
-        key: &str,
-        preview: &str,
-        message: &AdminMessage,
-        now: i64,
-    ) -> Result<String, SendError> {
-        caller
-            .require(Capability::ConfigurePlatform)
-            .map_err(|_| SendError::Forbidden)?;
-        if !service::valid_admin_message(&message.target, key.as_bytes(), &message.text) {
-            return Err(SendError::Invalid);
-        }
-        let payload = serde_json::to_string(message).map_err(|_| SendError::Invalid)?;
-        let attempt = SendAttempt {
-            caller,
-            key,
-            preview,
-            message,
-            payload,
-            now,
-            item_id: format!("ntf_{}", Uuid::new_v4().simple()),
-        };
-        let mut attempt_number = 0;
-        loop {
+    ) -> impl std::future::Future<Output = Result<AdminPreview, SendError>> + Send + 'a {
+        let allowed = caller.require(Capability::ConfigurePlatform).is_ok();
+        let key = preview_key(caller.subject.as_str());
+        async move {
+            let plan = service::plan_authorized_admin_preview(allowed, &target, now)?;
+            let id = Uuid::new_v4().simple().to_string();
             let mut session = self
                 .client
                 .start_session()
@@ -492,189 +421,290 @@ impl MongoNotifications {
             start_snapshot_transaction(&mut session)
                 .await
                 .map_err(|_| SendError::Unavailable)?;
-            let observed = match self.send_in_session(&attempt, &mut session).await {
-                Ok(id) => match commit_with(&mut Commit(&mut session)).await {
-                    CommitResolution::Committed => SendObservation::Committed(id),
-                    CommitResolution::Retry(_) => SendObservation::ConfirmedRetry,
-                    CommitResolution::Unknown(_) => SendObservation::UnknownCommit,
-                    CommitResolution::Failed(_) => SendObservation::FailedCommit,
-                },
+            let result = async {
+                service::notification_write_admission(
+                    self.authority.fence(&caller.subject, &mut session).await,
+                )?;
+                let observed = self.authority.count(plan.audience, &mut session).await?;
+                let publication = service::admin_preview_publication(id, plan, observed)?;
+                let row = PreviewRow {
+                    key: key.clone(),
+                    id: publication.reply.id.clone(),
+                    actor: caller.subject.as_str().into(),
+                    target: plan.target.clone(),
+                    cutoff: plan.cutoff,
+                    recipients: publication.stored_recipients,
+                    expires_at: DateTime::from_millis(publication.expires_at_millis),
+                };
+                self.previews
+                    .replace_one(doc! { "_id": &key }, row)
+                    .upsert(true)
+                    .session(&mut session)
+                    .await?;
+                let retained = self
+                    .previews
+                    .find_one(doc! { "_id": key })
+                    .session(&mut session)
+                    .await?;
+                Ok::<_, StoreFailure>(service::confirm_admin_preview_write(
+                    caller.subject.as_str(),
+                    plan,
+                    publication,
+                    retained.as_ref().map(|row| StoredAdminPreview {
+                        id: &row.id,
+                        administrator: &row.actor,
+                        target: &row.target,
+                        cutoff: row.cutoff,
+                        recipients: row.recipients,
+                        expires_at_millis: row.expires_at.timestamp_millis(),
+                    }),
+                )?)
+            }
+            .await;
+            let reply = match result {
+                Ok(reply) => reply,
                 Err(error) => {
                     let _ = session.abort_transaction().await;
-                    match error {
-                        StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
-                        StoreFailure::Driver(driver) if is_confirmed_body_retry(&driver) => {
-                            SendObservation::ConfirmedRetry
-                        }
-                        StoreFailure::Driver(_) => SendObservation::FailedBody,
-                    }
+                    return Err(service::send_error(error));
                 }
             };
-            match service::send_continuation(attempt_number, observed) {
-                SendContinuation::Complete(id) => return Ok(id),
-                SendContinuation::Retry(next) => attempt_number = next,
-                SendContinuation::Refused(error) => return Err(error),
+            let verdict = commit_with(&mut Commit(&mut session)).await;
+            service::committed_admin_preview(reply, matches!(verdict, CommitResolution::Committed))
+        }
+    }
+
+    /// Atomically publish one notification and retain the original command outcome.
+    // formal: core — Authorize and validate before opening the transaction, then dispatch its observed result. | service::authorize_admin_send
+    pub fn send_admin<'a>(
+        &'a self,
+        caller: &'a Caller,
+        key: &'a str,
+        preview: &'a str,
+        message: &'a AdminMessage,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<String, SendError>> + Send + 'a {
+        let admitted = service::authorize_admin_send(
+            caller.require(Capability::ConfigurePlatform).is_ok(),
+            &message.target,
+            key.as_bytes(),
+            &message.text,
+        );
+        async move {
+            admitted?;
+            let payload = serde_json::to_string(message).map_err(|_| SendError::Invalid)?;
+            let attempt = SendAttempt {
+                caller,
+                key,
+                preview,
+                message,
+                payload,
+                now,
+                item_id: format!("ntf_{}", Uuid::new_v4().simple()),
+            };
+            let mut attempt_number = 0;
+            loop {
+                let mut session = self
+                    .client
+                    .start_session()
+                    .await
+                    .map_err(|_| SendError::Unavailable)?;
+                start_snapshot_transaction(&mut session)
+                    .await
+                    .map_err(|_| SendError::Unavailable)?;
+                let observed = match self.send_in_session(&attempt, &mut session).await {
+                    Ok(id) => service::observe_send_commit(
+                        id,
+                        commit_with(&mut Commit(&mut session)).await,
+                    ),
+                    Err(error) => {
+                        let _ = session.abort_transaction().await;
+                        match error {
+                            StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
+                            StoreFailure::Driver(driver) if is_confirmed_body_retry(&driver) => {
+                                SendObservation::ConfirmedRetry
+                            }
+                            StoreFailure::Driver(_) => SendObservation::FailedBody,
+                        }
+                    }
+                };
+                match service::send_continuation(attempt_number, observed) {
+                    SendContinuation::Complete(id) => return Ok(id),
+                    SendContinuation::Retry(next) => attempt_number = next,
+                    SendContinuation::Refused(error) => return Err(error),
+                }
             }
         }
     }
 
-    // formal: blocked — Read the actual command first, then observe the preview, recipient fence, and current directory count. Write the plan and its replay in the same session. | admin_send_requires_a_live_preview_and_replays_the_original
-    async fn send_in_session(
-        &self,
-        request: &SendAttempt<'_>,
-        session: &mut ClientSession,
-    ) -> Result<String, StoreFailure> {
+    // formal: core — Bind the command slot, apply the proved send plans and confirm the insert and retained audit. | rules::send_key_fields
+    fn send_in_session<'a>(
+        &'a self,
+        request: &'a SendAttempt<'a>,
+        session: &'a mut ClientSession,
+    ) -> impl std::future::Future<Output = Result<String, StoreFailure>> + Send + 'a {
         let actor = request.caller.subject.as_str();
         let command_id = command_key(actor, request.key);
-        service::notification_write_admission(
-            self.authority.fence(&request.caller.subject, session).await,
-        )?;
-        let retained = self
-            .commands
-            .find_one(doc! { "_id": &command_id })
-            .session(&mut *session)
-            .await?;
-        if let Some(id) = service::admin_send_replay(
-            actor,
-            request.key,
-            &request.payload,
-            retained.as_ref().map(CommandRow::observation),
-            request.now,
-        )? {
-            return Ok(id.into());
-        }
-
-        let preview = self
-            .previews
-            .find_one(doc! { "_id": preview_key(actor), "id": request.preview })
-            .session(&mut *session)
-            .await?;
-        let target = request.message.target.target();
-        let retained_preview = preview.as_ref().map(|row| StoredAdminPreview {
-            id: &row.id,
-            administrator: &row.actor,
-            target: &row.target,
-            cutoff: row.cutoff,
-            recipients: row.recipients,
-            expires_at_millis: row.expires_at.timestamp_millis(),
-        });
-        let confirmation = service::confirm_retained_admin_preview(
-            actor,
-            request.preview,
-            target,
-            retained_preview,
-            request.now,
-        )?;
-        let recount = service::plan_confirmed_preview_recount(confirmation);
-        if let Some(recipient) = recount.fence_recipient {
+        async move {
             service::notification_write_admission(
-                self.authority
-                    .fence(&SubjectId::new(recipient), session)
-                    .await,
+                self.authority.fence(&request.caller.subject, session).await,
             )?;
-        }
-        let recipients = self
-            .authority
-            .count(recount.audience, &mut *session)
-            .await?;
-        let audience = match evaluate_preview_recount(confirmation.count, recipients) {
-            AdminSend::Insert { audience } => audience,
-            AdminSend::Forbidden => return Err(SendError::Forbidden.into()),
-            AdminSend::NoRecipients => return Err(SendError::NoRecipients.into()),
-            AdminSend::Reconfirm => return Err(SendError::Reconfirm.into()),
-        };
+            let retained = self
+                .commands
+                .find_one(doc! { "_id": &command_id })
+                .session(&mut *session)
+                .await?;
+            if let Some(id) = service::admin_send_replay(
+                actor,
+                request.key,
+                &request.payload,
+                retained.as_ref().map(CommandRow::observation),
+                request.now,
+            )? {
+                return Ok(id.into());
+            }
 
-        let position = self.next_position(session).await?;
-        let created_at = expiry(request.now, 0)?;
-        let scan = send_capacity_scan(audience, created_at.timestamp_millis());
-        let mut population = doc! {
-            "audience.kind": scan.kind,
-            "expires_at": { "$gt": DateTime::from_millis(scan.expires_after_millis) },
-            "withdrawn": scan.withdrawn,
-        };
-        if let Some(subject) = scan.recipient {
-            population.insert("audience.value", subject);
+            let preview = self
+                .previews
+                .find_one(doc! { "_id": preview_key(actor), "id": request.preview })
+                .session(&mut *session)
+                .await?;
+            let target = request.message.target.target();
+            let retained_preview = preview.as_ref().map(|row| StoredAdminPreview {
+                id: &row.id,
+                administrator: &row.actor,
+                target: &row.target,
+                cutoff: row.cutoff,
+                recipients: row.recipients,
+                expires_at_millis: row.expires_at.timestamp_millis(),
+            });
+            let confirmation = service::confirm_retained_admin_preview(
+                actor,
+                request.preview,
+                target,
+                retained_preview,
+                request.now,
+            )?;
+            let recount = service::plan_confirmed_preview_recount(confirmation);
+            if let Some(recipient) = recount.fence_recipient {
+                service::notification_write_admission(
+                    self.authority
+                        .fence(&SubjectId::new(recipient), session)
+                        .await,
+                )?;
+            }
+            let recipients = self
+                .authority
+                .count(recount.audience, &mut *session)
+                .await?;
+            let audience = service::confirmed_send_audience(confirmation.count, recipients)?;
+
+            let position = self.next_position(session).await?;
+            let created_at = expiry(request.now, 0)?;
+            let scan = send_capacity_scan(audience, created_at.timestamp_millis());
+            let mut population = doc! {
+                "audience.kind": scan.kind,
+                "expires_at": { "$gt": DateTime::from_millis(scan.expires_after_millis) },
+                "withdrawn": scan.withdrawn,
+            };
+            if let Some(subject) = scan.recipient {
+                population.insert("audience.value", subject);
+            }
+            let retained_items = self
+                .items
+                .count_documents(population)
+                .limit(scan.limit)
+                .session(&mut *session)
+                .await?;
+            service::admit_send_capacity(retained_items)?;
+            let publication = service::plan_admin_publication(AdminPublicationInput {
+                item_id: &request.item_id,
+                position,
+                actor,
+                key: request.key,
+                audience,
+                text: &request.message.text,
+                link: request.message.link.as_ref(),
+                payload: &request.payload,
+                created_at_millis: created_at.timestamp_millis(),
+            })?;
+            let input = &publication.input;
+            let inserted = self
+                .items
+                .insert_one(AdminItem {
+                    id: input.item_id.into(),
+                    position: input.position,
+                    sender: input.actor.into(),
+                    audience: item_audience(input.audience),
+                    text: input.text.into(),
+                    link: input.link.cloned(),
+                    created_at: DateTime::from_millis(input.created_at_millis),
+                    expires_at: DateTime::from_millis(publication.item_expires_at_millis),
+                    withdrawn: false,
+                })
+                .session(&mut *session)
+                .await?;
+            self.commands
+                .replace_one(
+                    doc! { "_id": &command_id },
+                    CommandRow {
+                        id: command_id.clone(),
+                        actor: input.actor.into(),
+                        key: input.key.into(),
+                        recipient: publication.recipient.map(str::to_owned),
+                        payload: input.payload.into(),
+                        item_id: input.item_id.into(),
+                        recorded_at: DateTime::from_millis(input.created_at_millis),
+                        expires_at: DateTime::from_millis(service::send_audit_deadline(
+                            publication.command_expires_at_millis,
+                        )?),
+                    },
+                )
+                .upsert(true)
+                .session(&mut *session)
+                .await?;
+            let recorded = self
+                .commands
+                .find_one(doc! { "_id": command_id })
+                .session(&mut *session)
+                .await?;
+            Ok(service::confirm_admin_send(
+                &publication,
+                inserted.inserted_id.as_str(),
+                recorded.as_ref().map(|row| RetainedAdminSend {
+                    actor: &row.actor,
+                    key: &row.key,
+                    payload: &row.payload,
+                    item_id: &row.item_id,
+                    recipient: row.recipient.as_deref(),
+                    recorded_at_millis: row.recorded_at.timestamp_millis(),
+                    expires_at_millis: row.expires_at.timestamp_millis(),
+                }),
+            )?
+            .into())
         }
-        let retained_items = self
-            .items
-            .count_documents(population)
-            .limit(scan.limit)
-            .session(&mut *session)
-            .await?;
-        if !has_send_capacity(retained_items) {
-            return Err(SendError::Capacity.into());
-        }
-        let publication = service::plan_admin_publication(AdminPublicationInput {
-            item_id: &request.item_id,
-            position,
-            actor,
-            key: request.key,
-            audience,
-            text: &request.message.text,
-            link: request.message.link.as_ref(),
-            payload: &request.payload,
-            created_at_millis: created_at.timestamp_millis(),
-        })?;
-        let input = publication.input;
-        self.items
-            .insert_one(AdminItem {
-                id: input.item_id.into(),
-                position: input.position,
-                sender: input.actor.into(),
-                audience: item_audience(input.audience),
-                text: input.text.into(),
-                link: input.link.cloned(),
-                created_at: DateTime::from_millis(input.created_at_millis),
-                expires_at: DateTime::from_millis(publication.item_expires_at_millis),
-                withdrawn: false,
-            })
-            .session(&mut *session)
-            .await?;
-        self.commands
-            .replace_one(
-                doc! { "_id": &command_id },
-                CommandRow {
-                    id: command_id,
-                    actor: input.actor.into(),
-                    key: input.key.into(),
-                    recipient: publication.recipient.map(str::to_owned),
-                    payload: input.payload.into(),
-                    item_id: input.item_id.into(),
-                    recorded_at: DateTime::from_millis(input.created_at_millis),
-                    expires_at: DateTime::from_millis(
-                        publication
-                            .command_expires_at_millis
-                            .ok_or(SendError::Invalid)?,
-                    ),
-                },
-            )
-            .upsert(true)
-            .session(&mut *session)
-            .await?;
-        Ok(input.item_id.into())
     }
 
-    // formal: blocked — Bind the atomic allocator update to this session and decode its post-image. | admin_send_requires_a_live_preview_and_replays_the_original
-    async fn next_position(&self, session: &mut ClientSession) -> Result<i64, StoreFailure> {
+    // formal: core — Apply the exact allocator plan and return its decoded post-image. | service::plan_notification_position
+    fn next_position<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+    ) -> impl std::future::Future<Output = Result<i64, StoreFailure>> + Send + 'a {
         let allocation = service::plan_notification_position();
-        let return_document = if allocation.return_post_image {
-            ReturnDocument::After
-        } else {
-            ReturnDocument::Before
-        };
-        let row = self
-            .allocator
-            .find_one_and_update(
-                doc! { "_id": allocation.row_id },
-                doc! { "$inc": { (allocation.position_field): allocation.increment } },
-            )
-            .upsert(allocation.upsert)
-            .return_document(return_document)
-            .session(session)
-            .await?;
-        Ok(service::assigned_position(row.and_then(|row| {
-            row.get_i64(allocation.position_field).ok()
-        }))?)
+        async move {
+            let row = self
+                .allocator
+                .find_one_and_update(
+                    doc! { "_id": allocation.row_id },
+                    doc! { "$inc": { (allocation.position_field): allocation.increment } },
+                )
+                .upsert(allocation.upsert)
+                .return_document(ReturnDocument::After)
+                .session(session)
+                .await?;
+            Ok(service::assigned_position(row.and_then(|row| {
+                row.get_i64(allocation.position_field).ok()
+            }))?)
+        }
     }
 }
 

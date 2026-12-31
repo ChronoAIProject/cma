@@ -1,13 +1,14 @@
 //! Commands and outcomes of the notification service.
 
+use cma_kit_mongo::transactions::CommitResolution;
 use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 
 use crate::rules::{
-    expiry_millis, preview_audience, resolve_command_replay, send_capacity_scan,
-    valid_direct_subject, valid_message_text, valid_send_key, AdminPresentationWrite, AdminTarget,
-    Audience, AudienceCount, CommandIdentity, CommandOperation, CommandRecord, CommandReplay,
-    ConfirmedPreview,
+    evaluate_preview_recount, expiry_millis, has_send_capacity, preview_audience,
+    resolve_command_replay, send_capacity_scan, valid_direct_subject, valid_message_text,
+    valid_send_key, AdminPresentationWrite, AdminSend, AdminTarget, Audience, AudienceCount,
+    CommandIdentity, CommandOperation, CommandRecord, CommandReplay, ConfirmedPreview,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -142,6 +143,53 @@ pub fn plan_admin_publication<Link>(
     })
 }
 
+/// Fields observed together from the stored send command after replacement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RetainedAdminSend<'a> {
+    pub actor: &'a str,
+    pub key: &'a str,
+    pub payload: &'a str,
+    pub item_id: &'a str,
+    pub recipient: Option<&'a str>,
+    pub recorded_at_millis: i64,
+    pub expires_at_millis: i64,
+}
+
+/// Report a fresh send from the item insert receipt and the retained audit record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures confirmed_admin_send_result(plan, inserted, observed, result)
+))]
+pub fn confirm_admin_send<'a, Link>(
+    plan: &AdminPublication<'_, Link>,
+    inserted: Option<&str>,
+    observed: Option<RetainedAdminSend<'a>>,
+) -> Result<&'a str, SendError> {
+    let (Some(inserted), Some(row), Some(expires_at)) =
+        (inserted, observed, plan.command_expires_at_millis)
+    else {
+        return Err(SendError::Corrupt);
+    };
+    let input = &plan.input;
+    let recipient_matches = match (row.recipient, plan.recipient) {
+        (Some(actual), Some(expected)) => actual == expected,
+        (None, None) => true,
+        _ => false,
+    };
+    if inserted != input.item_id
+        || row.item_id != input.item_id
+        || row.actor != input.actor
+        || row.key != input.key
+        || row.payload != input.payload
+        || !recipient_matches
+        || row.recorded_at_millis != input.created_at_millis
+        || row.expires_at_millis != expires_at
+    {
+        return Err(SendError::Corrupt);
+    }
+    Ok(row.item_id)
+}
+
 /// One validated audience and its fixed preview window.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -193,6 +241,21 @@ pub fn plan_admin_preview(
     })
 }
 
+/// Refuse an unauthorized preview before validating its inputs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures authorized_admin_preview_result(allowed, target, now, result)
+))]
+pub fn plan_authorized_admin_preview(
+    allowed: bool,
+    target: &AdminAudience,
+    now: i64,
+) -> Result<AdminPreviewPlan<'_>, SendError> {
+    if !allowed {
+        return Err(SendError::Forbidden);
+    }
+    plan_admin_preview(target, now)
+}
+
 /// Bind the persisted BSON count and expiry to the reply from the same observation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_preview_publication_result(id, plan, recipients, result)))]
 pub fn admin_preview_publication(
@@ -214,6 +277,44 @@ pub fn admin_preview_publication(
         stored_recipients: recipients as i64,
         expires_at_millis: plan.expires_at_millis,
     })
+}
+
+/// Release the preview reply only when the stored row matches the observation plan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures confirmed_admin_preview_write_result(actor, plan, publication, observed, result)
+))]
+pub fn confirm_admin_preview_write(
+    actor: &str,
+    plan: AdminPreviewPlan<'_>,
+    publication: AdminPreviewPublication,
+    observed: Option<StoredAdminPreview<'_>>,
+) -> Result<AdminPreview, SendError> {
+    let Some(row) = observed else {
+        return Err(SendError::Corrupt);
+    };
+    let targets_match = match (row.target, plan.target) {
+        (AdminAudience::Direct(actual), AdminAudience::Direct(expected)) => {
+            actual.as_str() == expected.as_str()
+        }
+        (AdminAudience::Broadcast, AdminAudience::Broadcast) => true,
+        _ => false,
+    };
+    let reported_expiry = publication.reply.expires_at as i128 * 1000;
+    let retained_expiry = row.expires_at_millis as i128;
+    if row.administrator != actor
+        || row.id != publication.reply.id.as_str()
+        || !targets_match
+        || row.cutoff != plan.cutoff
+        || row.recipients != publication.stored_recipients
+        || row.expires_at_millis != publication.expires_at_millis
+        || row.expires_at_millis != plan.expires_at_millis
+        || row.recipients as i128 != publication.reply.recipients as i128
+        || retained_expiry < reported_expiry
+        || retained_expiry >= reported_expiry + 1000
+    {
+        return Err(SendError::Corrupt);
+    }
+    Ok(publication.reply)
 }
 
 /// Return a preview only when its write is known to have committed.
@@ -567,6 +668,64 @@ pub fn valid_admin_message(audience: &AdminAudience, key: &[u8], text: &str) -> 
     audience.is_valid() && valid_send_key(key) && valid_message_text(text)
 }
 
+/// Authorize the command before validating the audience, key and message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures authorized_admin_send_result(allowed, audience, key, text, result)
+))]
+pub fn authorize_admin_send(
+    allowed: bool,
+    audience: &AdminAudience,
+    key: &[u8],
+    text: &str,
+) -> Result<(), SendError> {
+    if !allowed {
+        return Err(SendError::Forbidden);
+    }
+    if !valid_admin_message(audience, key, text) {
+        return Err(SendError::Invalid);
+    }
+    Ok(())
+}
+
+/// Use the confirmed audience only when the authoritative count still matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures confirmed_send_audience_result(confirmed, observed, result)
+))]
+pub fn confirmed_send_audience(
+    confirmed: AudienceCount<'_>,
+    observed: u64,
+) -> Result<Audience<'_>, SendError> {
+    match evaluate_preview_recount(confirmed, observed) {
+        AdminSend::Insert { audience } => Ok(audience),
+        AdminSend::Forbidden => Err(SendError::Forbidden),
+        AdminSend::NoRecipients => Err(SendError::NoRecipients),
+        AdminSend::Reconfirm => Err(SendError::Reconfirm),
+    }
+}
+
+/// Refuse a full audience before planning publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures admitted_send_capacity_result(retained, result)
+))]
+pub fn admit_send_capacity(retained: u64) -> Result<(), SendError> {
+    if has_send_capacity(retained) {
+        Ok(())
+    } else {
+        Err(SendError::Capacity)
+    }
+}
+
+/// Require a representable audit deadline after the item insert.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures send_audit_deadline_result(deadline, result)
+))]
+pub fn send_audit_deadline(deadline: Option<i64>) -> Result<i64, SendError> {
+    match deadline {
+        Some(at) => Ok(at),
+        None => Err(SendError::Invalid),
+    }
+}
+
 /// Validate the exact send slot before deciding whether a command may be replayed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_send_replay_result(actor, key, payload, retained, now, result)))]
 pub fn admin_send_replay<'a>(
@@ -671,6 +830,22 @@ pub enum SendObservation<Item> {
     FailedCommit,
     DomainRefusal(SendError),
     FailedBody,
+}
+
+/// Convert the transaction driver's actual commit verdict into the send observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures send_commit_observation_result(item, verdict, result)
+))]
+pub fn observe_send_commit<Item, DriverError>(
+    item: Item,
+    verdict: CommitResolution<DriverError>,
+) -> SendObservation<Item> {
+    match verdict {
+        CommitResolution::Committed => SendObservation::Committed(item),
+        CommitResolution::Retry(_) => SendObservation::ConfirmedRetry,
+        CommitResolution::Unknown(_) => SendObservation::UnknownCommit,
+        CommitResolution::Failed(_) => SendObservation::FailedCommit,
+    }
 }
 
 /// An attempt either returns the observed result or admits the next attempt.
