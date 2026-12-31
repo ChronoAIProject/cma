@@ -759,7 +759,6 @@ items = [
     "forward::read_recovery",
     "forward::Peer",
     "forward::Failure",
-    "forward::deadline",
     "forward::send",
     "forward::handoff",
     "forward::finish",

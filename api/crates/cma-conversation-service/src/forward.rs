@@ -55,7 +55,6 @@ pub fn read_recovery(connect_failure: bool, status: Option<u16>, reported: bool)
 }
 
 use crate::{file_read, file_write, ingress};
-use std::time::Duration;
 
 /// The host owns credentials, diagnostics and capacity. No private identity crosses the wire unsigned.
 pub trait Peer {
@@ -112,11 +111,6 @@ pub enum Failure {
     Connect,
     Transport,
     WriteNotEntered,
-}
-
-// formal: no decision — Read the monotonic clock and add the original one-minute peer budget.
-pub fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(60)
 }
 
 // formal: core — Prepare the signed request before deferring its transport under the same deadline. | forward::track_write
@@ -285,8 +279,8 @@ pub async fn forward<P: Peer>(
     body: &[u8],
     permit: P::Permit,
     mut diagnostic: Option<P::Diagnostic>,
+    deadline: Instant,
 ) -> Response {
-    let deadline = deadline();
     let outcome = send(
         relay,
         destination,

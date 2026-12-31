@@ -205,7 +205,7 @@ async fn route_request_inner(
             response
         };
     };
-    let settings_deadline = (settings && !local_settings).then(forward::deadline);
+    let settings_deadline = (settings && !local_settings).then(forward_deadline);
     let may_retarget = settings_deadline.is_some() && peer.is_none();
     let (destination, reports_handoff) = if let Some(file_identity::VerifiedOwner(destination)) =
         file_owner
@@ -393,7 +393,7 @@ async fn route_request_inner(
                 Err(refusal) => return refusal,
             };
         let epoch = destination.token.epoch;
-        let deadline = settings_deadline.unwrap_or_else(forward::deadline);
+        let deadline = settings_deadline.unwrap_or_else(forward_deadline);
         let forwarded = forward::send(
             &PeerTransport(&relay),
             destination,

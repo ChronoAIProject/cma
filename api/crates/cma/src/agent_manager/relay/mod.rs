@@ -713,9 +713,14 @@ impl queued_cancellation::CancellationRelay for CancellationTransport<'_> {
             bytes,
             permit,
             None,
+            forward_deadline(),
         )
         .await
     }
+}
+
+fn forward_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + std::time::Duration::from_secs(60)
 }
 
 struct PeerTransport<'a>(&'a Relay);
