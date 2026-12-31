@@ -37,7 +37,7 @@ verus! {
         };
         proof { reveal_strlit("executing"); }
         assert("executing"@.len() == 9);
-        assert(claim_bound(binding, sample) && !claim_bound(binding, foreign) && (claim_bound(binding, row@) ==> (row@(ClaimField::Fence) matches StoredValue::Integer(fence) && fence > 0 && row@(ClaimField::ClaimedFence) == row@(ClaimField::Fence)) && (row@(ClaimField::AdmittedFence) is Missing <==> row@(ClaimField::ClaimedAdmittedFence) is Missing) && !(row@(ClaimField::AdmittedFence) is Null) && !(row@(ClaimField::WorkFence) is Null) && row@(ClaimField::Deadline) is Integer)); // checks claim_binding_rule as numbered-renewal-binding with workspace_numbered_renewal_client::a_bound_operation_has_positive_fences_and_one_admission in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
+        assert(claim_bound(binding, sample) && !claim_bound(binding, foreign) && (claim_bound(binding, row@) ==> (row@(ClaimField::Fence) matches StoredValue::Integer(fence) && fence > 0 && row@(ClaimField::ClaimedFence) == row@(ClaimField::Fence)) && (row@(ClaimField::AdmittedFence) is Missing <==> row@(ClaimField::ClaimedAdmittedFence) is Missing) && !(row@(ClaimField::AdmittedFence) is Null) && !(row@(ClaimField::AdmittedFence) is Undefined) && !(row@(ClaimField::ClaimedAdmittedFence) is Undefined) && !(row@(ClaimField::WorkFence) is Null) && row@(ClaimField::Deadline) is Integer)); // checks claim_binding_rule as numbered-renewal-binding with workspace_numbered_renewal_client::a_bound_operation_has_positive_fences_and_one_admission in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
     }
 
     pub fn a_lease_that_ends_now_is_not_live(row: Ghost<StoredClaim>) {

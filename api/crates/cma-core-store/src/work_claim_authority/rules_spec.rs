@@ -14,6 +14,8 @@ pub open spec fn acquisition_deadline_rule(until: Option<i64>, result: Acquisiti
 pub enum StoredValue {
     Missing,
     Null,
+    /// The deprecated BSON type. `$ifNull` replaces it, `$type` does not call it missing.
+    Undefined,
     /// An Int32 or an Int64.
     Integer(int),
     /// A double or a decimal with a whole value.
@@ -33,11 +35,17 @@ pub open spec fn whole_number(value: StoredValue) -> Option<int> {
     }
 }
 
+/// The answer of `$eq` for two different empty values, one of them undefined. The model does not decide it.
+pub open spec fn empty_values_agree(left: StoredValue, right: StoredValue) -> bool {
+    is_nullish(left) && is_nullish(right) && (left is Undefined || right is Undefined)
+        && arbitrary::<spec_fn(StoredValue, StoredValue) -> bool>()(left, right)
+}
+
 /// What `$eq` answers. The type of a number does not count.
 pub open spec fn same_value(left: StoredValue, right: StoredValue) -> bool {
     match (whole_number(left), whole_number(right)) {
         (Some(left), Some(right)) => left == right,
-        _ => left == right,
+        _ => left == right || empty_values_agree(left, right),
     }
 }
 
@@ -53,7 +61,7 @@ pub open spec fn above(value: StoredValue, bound: int) -> bool {
         StoredValue::Integer(number) => number > bound,
         StoredValue::WholeNumber(number) => number > bound,
         StoredValue::Text(_) | StoredValue::Object(_) => true,
-        StoredValue::Other(_) => sorts_after(value, StoredValue::Integer(bound)),
+        StoredValue::Undefined | StoredValue::Other(_) => sorts_after(value, StoredValue::Integer(bound)),
     }
 }
 
@@ -67,13 +75,14 @@ pub open spec fn at_least(left: StoredValue, right: StoredValue) -> bool {
     }
 }
 
-pub open spec fn is_absent(value: StoredValue) -> bool {
-    value is Missing || value is Null
+/// The values that `$ifNull` replaces.
+pub open spec fn is_nullish(value: StoredValue) -> bool {
+    value is Missing || value is Null || value is Undefined
 }
 
 /// What `$ifNull` answers. A value of the wrong type stays.
 pub open spec fn or_default(value: StoredValue, default: StoredValue) -> StoredValue {
-    if is_absent(value) { default } else { value }
+    if is_nullish(value) { default } else { value }
 }
 
 /// How MongoDB decides the test. `None` is a value that has no time.

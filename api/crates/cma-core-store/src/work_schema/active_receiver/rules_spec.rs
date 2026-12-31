@@ -131,14 +131,14 @@ pub open spec fn delivery_due(plan: DeliveryPlan, row: StoredDelivery, now: int)
 }
 
 pub open spec fn credential_is_managed(row: StoredDelivery) -> bool {
-    is_absent(row.source) || row.source == StoredValue::Text("managed"@)
+    is_nullish(row.source) || row.source == StoredValue::Text("managed"@)
         || row.source == StoredValue::Text("managed_connection"@)
 }
 
 pub open spec fn delivery_rule(rotation_age_ms: i64, expiry_margin_ms: i64, plan: DeliveryPlan) -> bool {
     forall |row: StoredDelivery, now: int| #[trigger] delivery_due(plan, row, now) <==> {
-        let floor = if is_absent(row.generation_floor) { row.grant_floor } else { row.generation_floor };
-        &&& (if is_absent(row.maintenance_until) { now >= 0 } else { !above(row.maintenance_until, now) })
+        let floor = if is_nullish(row.generation_floor) { row.grant_floor } else { row.generation_floor };
+        &&& (if is_nullish(row.maintenance_until) { now >= 0 } else { !above(row.maintenance_until, now) })
         &&& (row.pending || (credential_is_managed(row) && (
             row.debts != 0
             || now - or_else(row.issued_at, now) >= rotation_age_ms
