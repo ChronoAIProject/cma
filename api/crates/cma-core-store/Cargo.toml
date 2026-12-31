@@ -1269,6 +1269,14 @@ items = [
     "agent_capacity_recovery::status_projection::recovery_status_observe",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require strictly increasing Sandbox child identifiers."
+items = [
+    "agent_capacity_recovery::lineage_cursor",
+    "agent_capacity_recovery::lineage_cursor::recovery_lineage_cursor_advances",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

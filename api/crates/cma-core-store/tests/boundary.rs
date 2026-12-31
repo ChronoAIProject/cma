@@ -1179,3 +1179,6 @@ mod recovery_status_projection;
 
 #[path = "boundary/desktop_lease_evidence.rs"]
 mod desktop_lease_evidence;
+
+#[path = "boundary/recovery_lineage_cursor.rs"]
+mod recovery_lineage_cursor;

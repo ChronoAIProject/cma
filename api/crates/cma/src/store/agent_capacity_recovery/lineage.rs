@@ -1,6 +1,7 @@
 //! Child enumeration in the same exclusive snapshot as captured log evidence.
-use cma_core_store::agent_capacity_recovery::lineage_bounds::{
-    recovery_lineage_budget_step, recovery_lineage_page, LineagePage,
+use cma_core_store::agent_capacity_recovery::{
+    lineage_bounds::{recovery_lineage_budget_step, recovery_lineage_page, LineagePage},
+    lineage_cursor::recovery_lineage_cursor_advances,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, Workspace};
 use layer2_core::SandboxId;
@@ -60,10 +61,10 @@ async fn rows<T>(
             let key = row
                 .get_str("_id")
                 .map_err(|_| SandboxStoreError::Conflict)?;
-            if after
-                .as_ref()
-                .is_some_and(|previous| key <= previous.as_str())
-            {
+            if !recovery_lineage_cursor_advances(
+                after.as_deref().map(str::as_bytes),
+                key.as_bytes(),
+            ) {
                 return Err(SandboxStoreError::Conflict.into());
             }
             after = Some(key.to_owned());
