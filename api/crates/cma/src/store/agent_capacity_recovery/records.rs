@@ -32,8 +32,7 @@ use crate::store::{
 
 pub(in crate::store) use cma_core_store::agent_capacity_recovery::COLLECTION;
 
-mod shape;
-use cma_core_store::agent_capacity_recovery::records::invalid;
+use cma_core_store::agent_capacity_recovery::records::{invalid, shape};
 pub(in crate::store) use cma_core_store::agent_capacity_recovery::records::ResultBinding;
 pub(super) use cma_core_store::agent_capacity_recovery::records::{
     publication_values, result_phase,

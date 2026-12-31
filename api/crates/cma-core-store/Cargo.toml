@@ -2025,6 +2025,8 @@ text = "Bind a capacity recovery request to its published result."
 items = [
     "agent_capacity_recovery::records",
     "agent_capacity_recovery::records::invalid",
+    "agent_capacity_recovery::records::shape",
+    "agent_capacity_recovery::records::shape::validate",
     "agent_capacity_recovery::records::ResultBinding::new",
     "agent_capacity_recovery::records::ResultBinding::validate",
     "agent_capacity_recovery::records::ResultBinding::digest",

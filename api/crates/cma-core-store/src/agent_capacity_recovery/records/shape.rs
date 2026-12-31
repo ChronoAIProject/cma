@@ -1,6 +1,6 @@
 //! Check frozen format-2 BSON before Serde can normalize omitted/null/numbers.
 use super::invalid;
-use cma_core_store::{
+use crate::{
     agent_capacity_recovery::{
         carrier_discriminators::{
             recovery_open_step_matches, recovery_result_digest_size_matches,
@@ -20,7 +20,8 @@ use mongodb::bson::{Bson, Document};
 type Checked<T = ()> = Result<T, SandboxStoreError>;
 const SEQUENCE: i64 = 9_007_199_254_740_991;
 
-pub(super) fn validate(row: &Document) -> Checked {
+// formal: core — Check every stored field of the frozen carrier before typed decoding. | BSON | Read each required field with its exact type and pass it to its carrier rule. | agent_capacity_recovery::carrier_envelope::recovery_carrier_format_matches
+pub fn validate(row: &Document) -> Checked {
     fields(
         row,
         &["_id", "format_version", "agent_id", "work", "result"],
@@ -96,6 +97,7 @@ pub(super) fn validate(row: &Document) -> Checked {
     time(result, "published_at")
 }
 
+// formal: core — Check the stored request fields. | BSON | Read the exact key set, identity, failure position and time. | agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match
 fn request(row: &Document) -> Checked {
     fields(
         row,
@@ -113,6 +115,7 @@ fn request(row: &Document) -> Checked {
     time(row, "requested_at")
 }
 
+// formal: core — Check the stored target, runtime and original Open fields. | BSON | Read each field with its exact type; a runtime option may be omitted but not null. | agent_capacity_recovery::carrier_discriminators::recovery_open_step_matches
 fn target(row: &Document) -> Checked {
     fields(
         row,
@@ -177,13 +180,14 @@ fn target(row: &Document) -> Checked {
     time(open, "completed_at")
 }
 
+// formal: core — Check the stored Agent identity fields. | BSON | Read both bounded texts and the creation digest. | agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
 fn identity(row: &Document) -> Checked {
     text(row, "agent_id", 1, 512)?;
     text(row, "creation_key", 1, 256)?;
     digest(row, "creation_fingerprint")
 }
 
-// formal: core — Check the actual BSON keys against the required and optional field sets. | cma_core_store::agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match
+// formal: core — Check the actual BSON keys against the required and optional field sets. | BSON | Collect the stored keys in their order. | agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match
 fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
     let observed: Vec<_> = row.keys().map(String::as_str).collect();
     if !recovery_carrier_fields_match(&observed, required, optional) {
@@ -192,7 +196,7 @@ fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
     Ok(())
 }
 
-// formal: core — Qualify explicit null or the original typed BSON value. | cma_core_store::agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable
+// formal: core — Qualify explicit null or the original typed BSON value. | BSON | Distinguish null, the typed value and every other form. | agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable
 fn nullable<'a, T>(
     value: Option<&'a Bson>,
     read: impl FnOnce(&'a Bson) -> Option<T>,
@@ -206,11 +210,12 @@ fn nullable<'a, T>(
     recovery_carrier_nullable(field).map_err(|()| invalid())
 }
 
+// formal: no decision — Borrow a nested document or return the fixed refusal.
 fn object<'a>(row: &'a Document, key: &str) -> Checked<&'a Document> {
     row.get_document(key).map_err(|_| invalid())
 }
 
-// formal: core — Pass the original Unicode scalar count to the carrier text bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
+// formal: core — Pass the original Unicode scalar count to the carrier text bounds. | BSON | Read the string and count its characters. | agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
 fn text<'a>(row: &'a Document, key: &str, min: usize, max: usize) -> Checked<&'a str> {
     let value = row.get_str(key).map_err(|_| invalid())?;
     if !recovery_carrier_text_fits(value.chars().count(), min, max) {
@@ -219,7 +224,7 @@ fn text<'a>(row: &'a Document, key: &str, min: usize, max: usize) -> Checked<&'a
     Ok(value)
 }
 
-// formal: core — Check the original signed BSON value against the exact carrier bounds. | cma_core_store::agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits
+// formal: core — Check the original signed BSON value against the exact carrier bounds. | BSON | Read only a signed 64-bit value. | agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits
 fn long(row: &Document, key: &str, min: i64, max: i64) -> Checked {
     if !recovery_carrier_long_fits(row.get_i64(key).ok(), min, max) {
         return Err(invalid());
@@ -227,11 +232,12 @@ fn long(row: &Document, key: &str, min: i64, max: i64) -> Checked {
     Ok(())
 }
 
-// formal: core — Apply the canonical exact-length ASCII lowercase hexadecimal rule. | cma_core_store::rules::lower_hex_64
+// formal: core — Apply the canonical exact-length ASCII lowercase hexadecimal rule. | text bytes | Pass the bytes of the text unchanged. | rules::lower_hex_64
 fn hex(value: &str) -> bool {
     lower_hex_64(value.as_bytes())
 }
 
+// formal: core — Check a stored digest. | BSON | Read exactly 64 characters. | rules::lower_hex_64
 fn digest(row: &Document, key: &str) -> Checked {
     if !hex(text(row, key, 64, 64)?) {
         return Err(invalid());
@@ -239,6 +245,7 @@ fn digest(row: &Document, key: &str) -> Checked {
     Ok(())
 }
 
+// formal: core — Check a stored second-precision time. | layer2_core::seconds_from_rfc3339 | Read exactly 20 characters and parse them. | agent_capacity_recovery::carrier_scalars::recovery_carrier_text_fits
 fn time(row: &Document, key: &str) -> Checked {
     if layer2_core::seconds_from_rfc3339(text(row, key, 20, 20)?).is_none() {
         return Err(invalid());
