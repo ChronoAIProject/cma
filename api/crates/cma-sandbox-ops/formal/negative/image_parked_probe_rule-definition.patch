@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> primary is None && parked is Some)
++    &&& (result is Some ==> primary is None && parked is Some)
+     &&& (result is Some ==> result == parked)

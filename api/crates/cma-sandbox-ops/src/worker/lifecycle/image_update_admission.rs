@@ -333,3 +333,16 @@ pub fn image_unlaunched_source<'a>(
         }),
     }
 }
+
+// Rule — Use the exact parked probe only when the primary inspection has no qualified predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_parked_probe_rule(primary, parked, result)))]
+pub fn image_parked_probe<'a, Predecessor>(
+    primary: Option<&Predecessor>,
+    parked: Option<ImageProbeBinding<'a>>,
+) -> Option<ImageProbeBinding<'a>> {
+    if primary.is_some() {
+        None
+    } else {
+        parked
+    }
+}

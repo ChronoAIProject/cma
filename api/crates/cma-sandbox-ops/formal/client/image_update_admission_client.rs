@@ -4,6 +4,21 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_image_parked_probe_rule<Predecessor>(
+    primary: Option<&Predecessor>,
+    parked: Option<ImageProbeBinding<'_>>,
+) {
+    let probe = image_parked_probe(primary, parked);
+    assert(probe.is_some() <==> primary is None && parked is Some); // checks image_parked_probe_rule with image_update_admission_client::check_image_parked_probe_rule in image_update_admission::parked_probe_requires_missing_primary_and_keeps_original_binding
+    assert(probe is Some ==> probe == parked);
+    let parked_binding = ImageProbeBinding { image: "parked", generation: 11 };
+    let fallback = image_parked_probe::<Predecessor>(None, Some(parked_binding));
+    assert(fallback == Some(parked_binding));
+    let stopped = 37u64;
+    let no_fallback = image_parked_probe(Some(&stopped), Some(parked_binding));
+    assert(no_fallback is None);
+}
+
 pub fn check_image_update_leg_admitted_rule(kind: MajorOpKind, phase: OpExecPhase, leg: ImageUpdateLeg) {
     let admitted = image_update_leg_admitted(kind, phase, leg);
     assert(admitted ==> kind is UpdateSandboxImage); // checks image_update_leg_admitted_rule with image_update_admission_client::check_image_update_leg_admitted_rule in image_update_admission::image_update_requires_the_right_leg_and_operation

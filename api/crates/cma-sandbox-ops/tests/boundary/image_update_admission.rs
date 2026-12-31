@@ -330,6 +330,22 @@ fn anchor_source_preserves_the_selected_request() {
 }
 
 #[test]
+fn parked_probe_requires_missing_primary_and_keeps_original_binding() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+        image_parked_probe, ImageProbeBinding,
+    };
+
+    let parked = ImageProbeBinding {
+        image: "retained-image",
+        generation: 11,
+    };
+    let stopped = "verified-primary";
+    assert_eq!(image_parked_probe(None::<&str>, Some(parked)), Some(parked));
+    assert_eq!(image_parked_probe(Some(&stopped), Some(parked)), None);
+    assert_eq!(image_parked_probe::<&str>(None, None), None);
+}
+
+#[test]
 fn unlaunched_source_requires_the_exact_stopped_generation() {
     use cma_sandbox_domain::lease::OpExecPhase;
     use cma_sandbox_ops::worker::lifecycle::image_update_admission::{

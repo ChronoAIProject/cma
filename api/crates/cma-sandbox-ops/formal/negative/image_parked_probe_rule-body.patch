@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -342,3 +342,3 @@
+ ) -> Option<ImageProbeBinding<'a>> {
+-    if primary.is_some() {
++    if primary.is_none() {
+         None

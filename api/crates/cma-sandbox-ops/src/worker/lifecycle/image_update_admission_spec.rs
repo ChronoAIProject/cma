@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn image_parked_probe_rule<'a, Predecessor>(
+    primary: Option<&Predecessor>,
+    parked: Option<ImageProbeBinding<'a>>,
+    result: Option<ImageProbeBinding<'a>>,
+) -> bool {
+    &&& (result is Some <==> primary is None && parked is Some)
+    &&& (result is Some ==> result == parked)
+}
+
 pub open spec fn image_update_leg_admitted_rule(
     kind: MajorOpKind, phase: OpExecPhase, leg: ImageUpdateLeg, admitted: bool,
 ) -> bool {

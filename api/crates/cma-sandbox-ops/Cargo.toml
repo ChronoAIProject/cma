@@ -5252,6 +5252,7 @@ items = [
     "worker::lifecycle::image_update_admission::ImageUnlaunchedSource::primary_override",
     "worker::lifecycle::image_update_admission::ImageUnlaunchedSource::parked_fallback",
     "worker::lifecycle::image_update_admission::image_unlaunched_source",
+    "worker::lifecycle::image_update_admission::image_parked_probe",
 ]
 
 [[package.metadata.cma.does]]

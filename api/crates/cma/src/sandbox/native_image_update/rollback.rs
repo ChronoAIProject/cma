@@ -20,9 +20,10 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_anchor_source, image_launch_permit_current, image_rollback_finality_current,
-    image_unlaunched_source, image_update_leg_admitted, ImageLaunchPermitRead, ImageProbeBinding,
-    ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
+    image_anchor_source, image_launch_permit_current, image_parked_probe,
+    image_rollback_finality_current, image_unlaunched_source, image_update_leg_admitted,
+    ImageLaunchPermitRead, ImageProbeBinding, ImageRollbackIdentity, ImageStoppedRollback,
+    ImageUpdateLeg,
 };
 use cma_sandbox_ops::worker::lifecycle::revive_rules::{
     stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
@@ -213,15 +214,13 @@ impl NativeImageUpdate {
             .await
             .ok()
             .filter(|observed| qualify(&source, observed));
-        if stopped.is_none() {
-            if let Some(binding) = probe.parked_fallback {
-                let parked = image_runtime(&original, binding.image, binding.generation);
-                stopped = policy
-                    .inspect_retained_startup_policy(&parked)
-                    .await
-                    .ok()
-                    .filter(|observed| qualify(&parked, observed));
-            }
+        if let Some(binding) = image_parked_probe(stopped.as_ref(), probe.parked_fallback) {
+            let parked = image_runtime(&original, binding.image, binding.generation);
+            stopped = policy
+                .inspect_retained_startup_policy(&parked)
+                .await
+                .ok()
+                .filter(|observed| qualify(&parked, observed));
         }
         if stopped.is_none()
             || self
