@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -59,3 +59,3 @@
+ pub fn body_budget(mixed: bool, class: Class) -> BodyBudget {
+-    if mixed {
++    if !mixed {
+         BodyBudget::Classification

@@ -1,0 +1,16 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -13,9 +13,9 @@
+ pub open spec fn relay_class_rule(prefix: &str, method: &str, tail: &str, cancelled: Option<&str>, stop: bool, result: Class) -> bool {
+-    &&& (result is Observer <==> prefix@ == "/internal/agent-manager/v1/live/"@)
+-    &&& (result is Ordinary <==> prefix@ != "/internal/agent-manager/v1/live/"@
++    cancelled is None ==> (((result is Observer <==> prefix@ == "/internal/agent-manager/v1/live/"@)
++    && (result is Ordinary <==> prefix@ != "/internal/agent-manager/v1/live/"@
+         && prefix@ != "/internal/agent-manager/v1/control/"@ && cancelled is None && !stop
+         && (method@ != "POST"@ || (tail@ != "recover-worktree"@ && tail@ != "skills"@)))
+-    &&& (result is Control <==> prefix@ != "/internal/agent-manager/v1/live/"@
++    && (result is Control <==> prefix@ != "/internal/agent-manager/v1/live/"@
+         && (prefix@ == "/internal/agent-manager/v1/control/"@ || cancelled is Some || stop
+-            || (method@ == "POST"@ && (tail@ == "skills"@ || tail@ == "recover-worktree"@))))
++            || (method@ == "POST"@ && (tail@ == "skills"@ || tail@ == "recover-worktree"@))))))
+ }

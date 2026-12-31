@@ -1,65 +1,194 @@
 //! Relay request classes retain independent permits through response completion.
-use super::*;
-use crate::config::RelayCapacityConfig;
-use layer2_core::platform::{ConcurrencySettings, MAX_ORDINARY_RELAY_REQUESTS};
-use std::sync::Mutex;
-use tokio::sync::{watch, OwnedSemaphorePermit};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("relay_capacity_spec.rs");
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Class {
+pub enum Class {
     Observer,
     Ordinary,
     Control,
 }
 
-pub(super) fn class(path: &str, method: &axum::http::Method) -> Class {
-    if path.starts_with("/internal/agent-manager/v1/live/") {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BodyBudget {
+    Classification,
+    Control,
+    Common,
+}
+
+// Rule — The local stop action is POST with a nonempty opaque ID and the single final operation stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_stop_route_rule(method, id, action, result)))]
+pub fn local_stop_route(method: &str, id: &str, action: &str) -> bool {
+    method == "POST" && !id.is_empty() && action == "stop"
+}
+
+// Rule — Only the public POST run endpoint uses the classification budget before the command kind is known.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mixed_submission_rule(method, path, result)))]
+pub fn mixed_submission(method: &str, path: &str) -> bool {
+    method == "POST" && path == "/api/v1/agui/run"
+}
+
+// Rule — Live routes take the observer pool even when the final segment looks like a control. Other controls use the independent mutation pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_class_rule(prefix, method, tail, cancelled, stop, result)))]
+pub fn relay_class(
+    prefix: &str,
+    method: &str,
+    tail: &str,
+    cancelled: Option<&str>,
+    stop: bool,
+) -> Class {
+    if prefix == "/internal/agent-manager/v1/live/" {
         Class::Observer
-    } else if path.starts_with("/internal/agent-manager/v1/control/")
-        || queued_cancellation::path_agent(path, method).is_some()
-        || local_stop(path, method)
-        || (*method == axum::http::Method::POST
-            && (path.ends_with("/recover-worktree") || path.ends_with("/skills")))
+    } else if prefix == "/internal/agent-manager/v1/control/"
+        || cancelled.is_some()
+        || stop
+        || (method == "POST" && (tail == "recover-worktree" || tail == "skills"))
     {
         Class::Control
     } else {
         Class::Ordinary
     }
 }
-pub(super) fn mixed_run(path: &str, method: &axum::http::Method) -> bool {
-    *method == axum::http::Method::POST && path == "/api/v1/agui/run"
+
+// Rule — Mixed runs are charged for classification before controls get their dedicated budget. Every other route uses the common budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_budget_rule(mixed, class, result)))]
+pub fn body_budget(mixed: bool, class: Class) -> BodyBudget {
+    if mixed {
+        BodyBudget::Classification
+    } else if matches!(class, Class::Control) {
+        BodyBudget::Control
+    } else {
+        BodyBudget::Common
+    }
 }
 
-impl Relay {
-    pub(super) fn body_intake(&self, path: &str, method: &axum::http::Method) -> &Arc<Semaphore> {
-        if mixed_run(path, method) {
-            &self.run_classification_budget
-        } else if class(path, method) == Class::Control {
-            &self.control_body_budget
-        } else {
-            &self.body_budget
+// Rule — A reduced live cap keeps all outstanding permits, admitting only unused space below the selected ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_room_rule(maximum, free, fallback, current, result)))]
+pub fn ordinary_room(maximum: usize, free: usize, fallback: u16, current: Option<u16>) -> usize {
+    let limit = match current {
+        Some(limit) => limit,
+        None => fallback,
+    } as usize;
+    let held = maximum.saturating_sub(free);
+    limit.saturating_sub(held)
+}
+
+// Rule — Only a public control that failed immediate acquisition enters the bounded waiter queue.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queued_permit_rule(class, acquired, result)))]
+pub fn queued_permit(class: Class, acquired: bool) -> bool {
+    !acquired && matches!(class, Class::Control)
+}
+
+// Rule — Only ordinary requests acquire the admission mutex before consulting the live limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures serialize_ordinary_rule(class, result)))]
+pub fn serialize_ordinary(class: Class) -> bool {
+    matches!(class, Class::Ordinary)
+}
+
+// Rule — Physical pools govern the other classes. An ordinary request also needs at least one live slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admit_ordinary_rule(class, remaining, result)))]
+pub fn admit_ordinary(class: Class, remaining: usize) -> bool {
+    !matches!(class, Class::Ordinary) || remaining != 0
+}
+
+// Rule — The acquisition and release counters use the same exact label for each class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_label_rule(class, result)))]
+pub fn slot_label(class: Class) -> &'static str {
+    match class {
+        Class::Observer => "observer",
+        Class::Ordinary => "ordinary",
+        Class::Control => "control",
+    }
+}
+
+// Rule — Only an observer receives the observer-specific capacity problem. Retain the caller-supplied problem verbatim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_refusal_rule(observer, stream, standard, result)))]
+pub fn capacity_refusal<T>(observer: bool, stream: T, standard: T) -> T {
+    if observer {
+        stream
+    } else {
+        standard
+    }
+}
+
+use crate::queued_cancellation;
+use axum::http::Method;
+use layer2_core::platform::{ConcurrencySettings, MAX_ORDINARY_RELAY_REQUESTS};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+
+/// Three runtime values from the application configuration.
+#[derive(Clone, Copy)]
+pub struct RelayCapacityConfig {
+    pub ordinary_limit: u16,
+    pub control_limit: usize,
+    pub observer_limit: usize,
+}
+
+#[cfg(test)]
+impl Default for RelayCapacityConfig {
+    fn default() -> Self {
+        Self {
+            ordinary_limit: layer2_core::platform::DEFAULT_ORDINARY_RELAY_REQUESTS,
+            control_limit: 84,
+            observer_limit: 384,
         }
     }
 }
 
-pub(super) fn local_stop(path: &str, method: &axum::http::Method) -> bool {
-    *method == axum::http::Method::POST
-        && path
-            .strip_prefix("/api/v1/agents/")
-            .and_then(|path| path.split_once('/'))
-            .is_some_and(|(id, suffix)| !id.is_empty() && suffix == "stop")
+// formal: core — Supply literal method and path tokens; queued cancellation validates its own raw route. | relay_capacity::relay_class
+pub fn class(path: &str, method: &Method) -> Class {
+    let prefix = path
+        .match_indices('/')
+        .nth(4)
+        .and_then(|(end, _)| path.get(..=end));
+    let tail = path.rsplit_once('/').map_or("", |(_, last)| last);
+    relay_class(
+        prefix.unwrap_or_default(),
+        method.as_str(),
+        tail,
+        queued_cancellation::path_agent(path, method),
+        local_stop(path, method),
+    )
 }
 
+// formal: core — Pass the unmodified operation fragment after the identifier, preserving a trailing slash. | relay_capacity::local_stop_route
+pub fn local_stop(path: &str, method: &Method) -> bool {
+    path.strip_prefix("/api/v1/agents/")
+        .and_then(|path| path.split_once('/'))
+        .is_some_and(|(id, action)| local_stop_route(method.as_str(), id, action))
+}
+
+// formal: core — Borrow the selected request budget without acquiring a permit. | relay_capacity::body_budget
+pub fn body_intake<'a>(
+    path: &str,
+    method: &Method,
+    classification: &'a Arc<Semaphore>,
+    control: &'a Arc<Semaphore>,
+    common: &'a Arc<Semaphore>,
+) -> &'a Arc<Semaphore> {
+    match body_budget(mixed_submission(method.as_str(), path), class(path, method)) {
+        BodyBudget::Classification => classification,
+        BodyBudget::Control => control,
+        BodyBudget::Common => common,
+    }
+}
+
+// formal: core — The requested wire endpoint determines the run classification. | relay_capacity::mixed_submission
+pub fn mixed_run(path: &str, method: &Method) -> bool {
+    mixed_submission(method.as_str(), path)
+}
 impl Class {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Observer => "observer",
-            Self::Ordinary => "ordinary",
-            Self::Control => "control",
-        }
+    // formal: core — Use the class name already used for acquisition and release. | relay_capacity::slot_label
+    pub fn label(self) -> &'static str {
+        slot_label(self)
     }
 }
-pub(super) struct Pools {
+pub struct Pools {
     control: Arc<Semaphore>,
     control_waiters: Semaphore,
     observer: Arc<Semaphore>,
@@ -70,7 +199,8 @@ pub(super) struct Pools {
 }
 
 impl Pools {
-    pub(super) fn new(
+    // formal: no decision — Allocate independent semaphores, a watch subscription and the serialized ordinary ledger.
+    pub fn new(
         capacity: RelayCapacityConfig,
         concurrency: Option<watch::Receiver<(u64, ConcurrencySettings)>>,
     ) -> Self {
@@ -85,25 +215,36 @@ impl Pools {
         }
     }
 
-    fn available(&self, class: Class) -> usize {
+    // formal: core — Observe the selected watch generation once and count existing permits against that ceiling. | relay_capacity::ordinary_room
+    pub fn available(&self, class: Class) -> usize {
         if class != Class::Ordinary {
             return self.for_class(class).available_permits();
         }
-        let limit = self
+        let updated = self
             .concurrency
             .as_ref()
-            .and_then(|current| current.borrow().1.ordinary_relay_requests)
-            .unwrap_or(self.ordinary_default);
-        let held = usize::from(MAX_ORDINARY_RELAY_REQUESTS) - self.ordinary.available_permits();
-        usize::from(limit).saturating_sub(held)
+            .and_then(|current| current.borrow().1.ordinary_relay_requests);
+        ordinary_room(
+            usize::from(MAX_ORDINARY_RELAY_REQUESTS),
+            self.ordinary.available_permits(),
+            self.ordinary_default,
+            updated,
+        )
     }
 
+    // formal: core — Hold the ordinary admission mutex across both the live check and the immediate semaphore attempt. | relay_capacity::admit_ordinary
     fn try_acquire(&self, class: Class) -> Option<OwnedSemaphorePermit> {
         // Serialize the check and acquisition on this shared ledger. Existing
         // responses keep their original permit across a limit reduction.
-        let _admission =
-            (class == Class::Ordinary).then(|| self.ordinary_admission.lock().unwrap());
-        if class == Class::Ordinary && self.available(class) == 0 {
+        let _admission = serialize_ordinary(class).then(|| self.ordinary_admission.lock().unwrap());
+        if !admit_ordinary(
+            class,
+            if serialize_ordinary(class) {
+                self.available(class)
+            } else {
+                0
+            },
+        ) {
             return None;
         }
         self.for_class(class).clone().try_acquire_owned().ok()
@@ -111,13 +252,14 @@ impl Pools {
 
     // Only authenticated public controls wait, before ownership resolution.
     // Peers and maintenance never queue behind work that may need them.
+    // formal: core — Reserve one waiter for an exhausted authenticated control and race coordinator retirement against the bounded acquire. | relay_capacity::queued_permit
     async fn public(
         &self,
         class: Class,
         stopped: impl std::future::Future<Output = ()>,
     ) -> Option<OwnedSemaphorePermit> {
         let permit = self.try_acquire(class);
-        if permit.is_some() || class != Class::Control {
+        if !queued_permit(class, permit.is_some()) {
             return permit;
         }
         let _waiter = self.control_waiters.try_acquire().ok()?;
@@ -128,6 +270,7 @@ impl Pools {
         }
     }
 
+    // formal: no decision — Project the matching independent Tokio semaphore for each typed ledger.
     fn for_class(&self, class: Class) -> &Arc<Semaphore> {
         match class {
             Class::Control => &self.control,
@@ -137,38 +280,50 @@ impl Pools {
     }
 }
 
-pub(super) struct Permit {
+pub struct Permit {
     permit: Option<OwnedSemaphorePermit>,
     class: Class,
 }
 impl Drop for Permit {
+    // formal: core — Release the permit before decrementing the corresponding metrics series. | relay_capacity::slot_label
     fn drop(&mut self) {
         drop(self.permit.take());
-        metrics::gauge!("cma_relay_permits_in_use", "class" => self.class.label()).decrement(1.);
+        metrics::gauge!("cma_relay_permits_in_use", "class" => slot_label(self.class))
+            .decrement(1.);
     }
 }
-impl Relay {
-    pub(super) fn acquire(&self, class: Class) -> Result<Permit, ()> {
-        Permit::record(class, self.pools.try_acquire(class))
+
+impl Pools {
+    // formal: no decision — Expose the current waiter semaphore reading for the integration fixtures.
+    pub fn available_control_waiters(&self) -> usize {
+        self.control_waiters.available_permits()
     }
 
-    pub(super) async fn acquire_public(&self, class: Class) -> Result<Permit, ()> {
-        let permit = self
-            .pools
-            .public(class, self.coordinator.maintenance_stopped())
-            .await;
-        Permit::record(class, permit)
+    // formal: core — Nonpublic requests try their independent ledger exactly once. | relay_capacity::admit_ordinary
+    pub fn acquire(&self, class: Class) -> Result<Permit, ()> {
+        Permit::record(class, self.try_acquire(class))
+    }
+
+    // formal: core — The coordinator supplies the drain future without authorizing a wait for any other class. | relay_capacity::queued_permit
+    pub async fn acquire_public(
+        &self,
+        class: Class,
+        stopped: impl std::future::Future<Output = ()>,
+    ) -> Result<Permit, ()> {
+        Permit::record(class, self.public(class, stopped).await)
     }
 }
 
 impl Permit {
+    // formal: core — Record the acquisition or refusal returned by Tokio using the same class as release. | relay_capacity::slot_label
     fn record(class: Class, permit: Option<OwnedSemaphorePermit>) -> Result<Self, ()> {
         let Some(permit) = permit else {
-            metrics::counter!("cma_relay_refusals_total", "class" => class.label(), "reason" => "slots_exhausted").increment(1);
+            metrics::counter!("cma_relay_refusals_total", "class" => slot_label(class), "reason" => "slots_exhausted").increment(1);
             return Err(());
         };
-        metrics::gauge!("cma_relay_permits_in_use", "class" => class.label()).increment(1.);
-        metrics::counter!("cma_relay_acquisitions_total", "class" => class.label()).increment(1);
+        metrics::gauge!("cma_relay_permits_in_use", "class" => slot_label(class)).increment(1.);
+        metrics::counter!("cma_relay_acquisitions_total", "class" => slot_label(class))
+            .increment(1);
         Ok(Permit {
             permit: Some(permit),
             class,
@@ -176,39 +331,11 @@ impl Permit {
     }
 }
 
-pub(super) fn refused(observer: bool) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    if observer {
-        layer1_public::rest::HttpProblem::RelayObserverCapacityExhausted
-    } else {
-        layer1_public::rest::HttpProblem::RelayCapacityExhausted
-    }
-    .into_response()
-}
-
-#[cfg(test)]
-impl Relay {
-    pub(crate) fn available_test_slots(&self) -> usize {
-        self.available_slots(Class::Observer)
-    }
-
-    pub(crate) fn available_test_ordinary_slots(&self) -> usize {
-        self.available_slots(Class::Ordinary)
-    }
-
-    pub(super) fn available_slots(&self, class: Class) -> usize {
-        self.pools.available(class)
-    }
-
-    pub(super) fn available_control_waiters(&self) -> usize {
-        self.pools.control_waiters.available_permits()
-    }
-}
-
 #[cfg(test)]
 mod limit_tests {
     use super::*;
     use std::{future::pending, time::Duration};
+    use tokio::sync::watch;
 
     #[tokio::test(start_paused = true)]
     async fn one_hundred_public_controls_share_bounded_capacity() {

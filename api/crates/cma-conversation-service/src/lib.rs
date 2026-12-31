@@ -35,6 +35,8 @@ mod production;
 pub mod public_streams;
 #[doc(hidden)]
 pub mod queued_cancellation;
+#[doc(hidden)]
+pub mod relay_capacity;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;

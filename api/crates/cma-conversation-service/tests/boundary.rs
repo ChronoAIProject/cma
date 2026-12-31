@@ -2128,3 +2128,72 @@ fn observation_admission_boundaries() {
     assert_eq!(record_chunk(10, 4), 4);
     assert_eq!(record_chunk(usize::MAX, usize::MAX), usize::MAX);
 }
+
+#[test]
+fn relay_capacity_boundaries() {
+    use axum::http::Method;
+    use cma_conversation_service::relay_capacity::*;
+    assert_eq!(
+        class("/internal/agent-manager/v1/live/a/skills", &Method::POST),
+        Class::Observer
+    );
+    assert_eq!(
+        class("/internal/agent-manager/v1/control/a", &Method::GET),
+        Class::Control
+    );
+    assert_eq!(
+        class("/api/v1/agents/a/stop", &Method::POST),
+        Class::Control
+    );
+    assert_eq!(
+        class("/api/v1/agents//stop", &Method::POST),
+        Class::Ordinary
+    );
+    assert_eq!(
+        class(
+            "/api/v2/agents/a/responses/r/queued-cancellation",
+            &Method::POST
+        ),
+        Class::Control
+    );
+    assert_eq!(
+        class(
+            "/api/v2/agents/a/responses/r/queued-cancellation/",
+            &Method::POST
+        ),
+        Class::Ordinary
+    );
+    assert_eq!(class("/a/recover-worktree", &Method::POST), Class::Control);
+    assert_eq!(class("/a/skills", &Method::GET), Class::Ordinary);
+    assert_eq!(
+        class("/internal/agent-manager/v1/live", &Method::GET),
+        Class::Ordinary
+    );
+    assert_eq!(class("skills", &Method::POST), Class::Ordinary);
+    assert!(local_stop_route("POST", "a", "stop"));
+    assert!(!local_stop_route("POST", "", "stop"));
+    assert!(mixed_run("/api/v1/agui/run", &Method::POST));
+    assert!(!mixed_run("/api/v1/agui/run/", &Method::POST));
+    assert_eq!(
+        body_budget(true, Class::Control),
+        BodyBudget::Classification
+    );
+    assert_eq!(body_budget(false, Class::Control), BodyBudget::Control);
+    assert_eq!(body_budget(false, Class::Observer), BodyBudget::Common);
+    assert_eq!(ordinary_room(8, 5, 4, None), 1);
+    assert_eq!(ordinary_room(8, 5, 4, Some(2)), 0);
+    assert_eq!(ordinary_room(8, 5, 4, Some(6)), 3);
+    assert!(queued_permit(Class::Control, false));
+    assert!(!queued_permit(Class::Observer, false));
+    assert!(!queued_permit(Class::Control, true));
+    assert!(serialize_ordinary(Class::Ordinary));
+    assert!(!serialize_ordinary(Class::Control));
+    assert!(!admit_ordinary(Class::Ordinary, 0));
+    assert!(admit_ordinary(Class::Ordinary, 1));
+    assert!(admit_ordinary(Class::Control, 0));
+    assert_eq!(slot_label(Class::Observer), "observer");
+    assert_eq!(slot_label(Class::Control), "control");
+    assert_eq!(slot_label(Class::Ordinary), "ordinary");
+    assert_eq!(capacity_refusal(true, "obs", "ordinary"), "obs");
+    assert_eq!(capacity_refusal(false, "obs", "ordinary"), "ordinary");
+}

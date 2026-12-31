@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -76,3 +76,3 @@
+     let held = maximum.saturating_sub(free);
+-    limit.saturating_sub(held)
++    held.saturating_sub(limit)
+ }

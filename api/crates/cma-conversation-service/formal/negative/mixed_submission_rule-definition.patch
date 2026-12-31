@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn mixed_submission_rule(method: &str, path: &str, result: bool) -> bool {
+-    result <==> (path@ == "/api/v1/agui/run"@ && method@ == "POST"@)
++    result ==> (path@ == "/api/v1/agui/run"@ && method@ == "POST"@)
+ }

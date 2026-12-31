@@ -37,7 +37,20 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 mod call_failure;
-mod capacity;
+mod capacity {
+    pub(super) use cma_conversation_service::relay_capacity::{
+        body_intake, capacity_refusal, class, local_stop, mixed_run, Class, Permit, Pools,
+    };
+    pub(super) fn refused(observer: bool) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        capacity_refusal(
+            observer,
+            layer1_public::rest::HttpProblem::RelayObserverCapacityExhausted,
+            layer1_public::rest::HttpProblem::RelayCapacityExhausted,
+        )
+        .into_response()
+    }
+}
 
 pub(super) const PREFIX: &str = "/internal/agent-manager/v1";
 pub(super) const PROOF: &str = "x-cma-agent-manager-relay";
@@ -146,7 +159,14 @@ impl Relay {
             client: peer_client()
                 .build()
                 .map_err(|_| "peer relay client is unavailable")?,
-            pools: capacity::Pools::new(capacity, concurrency),
+            pools: capacity::Pools::new(
+                cma_conversation_service::relay_capacity::RelayCapacityConfig {
+                    ordinary_limit: capacity.ordinary_limit,
+                    observer_limit: capacity.observer_limit,
+                    control_limit: capacity.control_limit,
+                },
+                concurrency,
+            ),
             poke_wake: std::sync::OnceLock::new(),
             generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
@@ -689,5 +709,48 @@ impl forward::Peer for PeerTransport<'_> {
     }
     fn record(diagnostic: &Self::Diagnostic, status: axum::http::StatusCode) {
         diagnostic.record_status(Refusal::PeerResponse, status);
+    }
+}
+
+impl Relay {
+    pub(super) fn body_intake(&self, path: &str, method: &axum::http::Method) -> &Arc<Semaphore> {
+        capacity::body_intake(
+            path,
+            method,
+            &self.run_classification_budget,
+            &self.control_body_budget,
+            &self.body_budget,
+        )
+    }
+}
+impl Relay {
+    pub(super) fn acquire(&self, class: capacity::Class) -> Result<capacity::Permit, ()> {
+        self.pools.acquire(class)
+    }
+    pub(super) async fn acquire_public(
+        &self,
+        class: capacity::Class,
+    ) -> Result<capacity::Permit, ()> {
+        self.pools
+            .acquire_public(class, self.coordinator.maintenance_stopped())
+            .await
+    }
+}
+#[cfg(test)]
+impl Relay {
+    pub(crate) fn available_test_slots(&self) -> usize {
+        self.available_slots(capacity::Class::Observer)
+    }
+
+    pub(crate) fn available_test_ordinary_slots(&self) -> usize {
+        self.available_slots(capacity::Class::Ordinary)
+    }
+
+    pub(super) fn available_slots(&self, class: capacity::Class) -> usize {
+        self.pools.available(class)
+    }
+
+    pub(super) fn available_control_waiters(&self) -> usize {
+        self.pools.available_control_waiters()
     }
 }

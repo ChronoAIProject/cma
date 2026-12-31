@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn queued_permit_rule(class: Class, acquired: bool, result: bool) -> bool {
+-    result <==> (class is Control && !acquired)
++    result ==> (class is Control && !acquired)
+ }

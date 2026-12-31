@@ -1,0 +1,7 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -43,3 +43,3 @@
+ pub open spec fn admit_ordinary_rule(class: Class, remaining: usize, result: bool) -> bool {
+-    result <==> (!(remaining == 0 && class is Ordinary))
++    result ==> (!(remaining == 0 && class is Ordinary))
+ }

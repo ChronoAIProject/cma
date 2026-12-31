@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -25,3 +25,3 @@
+ pub fn local_stop_route(method: &str, id: &str, action: &str) -> bool {
+-    method == "POST" && !id.is_empty() && action == "stop"
++    method == "POST" && id.is_empty() && action == "stop"
+ }

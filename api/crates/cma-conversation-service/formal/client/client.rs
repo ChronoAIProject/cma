@@ -20,6 +20,7 @@ include!("observation_admission_client.rs");
 include!("observation_control_client.rs");
 include!("ownership_client.rs");
 include!("public_streams_client.rs");
+include!("relay_capacity_client.rs");
 include!("queued_cancellation_client.rs");
 include!("media_source_policy_client.rs");
 include!("protocol_client.rs");

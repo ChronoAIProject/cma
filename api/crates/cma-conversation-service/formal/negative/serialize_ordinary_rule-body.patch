@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -88,3 +88,3 @@
+ pub fn serialize_ordinary(class: Class) -> bool {
+-    matches!(class, Class::Ordinary)
++    matches!(class, Class::Control)
+ }

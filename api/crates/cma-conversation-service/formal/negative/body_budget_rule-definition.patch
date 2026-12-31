@@ -1,0 +1,11 @@
+--- a/src/relay_capacity_spec.rs
++++ b/src/relay_capacity_spec.rs
+@@ -23,5 +23,5 @@
+ pub open spec fn body_budget_rule(mixed: bool, class: Class, result: BodyBudget) -> bool {
+-    &&& (result is Classification <==> mixed)
+-    &&& (result is Control <==> !mixed && class is Control)
+-    &&& (result is Common <==> !mixed && !(class is Control))
++    !mixed ==> (((result is Classification <==> mixed)
++    && (result is Control <==> !mixed && class is Control)
++    && (result is Common <==> !mixed && !(class is Control))))
+ }

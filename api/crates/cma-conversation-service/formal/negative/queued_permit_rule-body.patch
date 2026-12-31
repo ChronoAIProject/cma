@@ -1,0 +1,7 @@
+--- a/src/relay_capacity.rs
++++ b/src/relay_capacity.rs
+@@ -82,3 +82,3 @@
+ pub fn queued_permit(class: Class, acquired: bool) -> bool {
+-    !acquired && matches!(class, Class::Control)
++    acquired && matches!(class, Class::Control)
+ }
