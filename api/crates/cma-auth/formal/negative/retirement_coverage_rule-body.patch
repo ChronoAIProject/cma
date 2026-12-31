@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -46,5 +46,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_coverage_rule(&version, missing, &result)))]
+ pub fn retire_for_complete_services<V>(version: V, missing: usize) -> Option<V> {
+-    if missing == 0 {
++    if missing <= 1 {
+         Some(version)
+     } else {

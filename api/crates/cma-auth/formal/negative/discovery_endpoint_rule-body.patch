@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -231,4 +231,4 @@
+     api: &'a Origin,
+ ) -> [(&'a Endpoint, &'a Origin); 3] {
+-    [(authorization, browser), (token, api), (introspection, api)]
+-}
++    [(authorization, browser), (token, api), (introspection, browser)]
++}

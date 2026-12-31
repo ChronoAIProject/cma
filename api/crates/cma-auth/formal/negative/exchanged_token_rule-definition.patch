@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -21,4 +21,4 @@
+
+ pub open spec fn exchanged_token_rule(token: &str) -> bool {
+-    1 <= token.spec_bytes().len() <= 65_536
++    1 <= token.spec_bytes().len() <= 65_537
+ }

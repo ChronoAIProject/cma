@@ -1,3 +1,6 @@
+#[path = "boundary/service_evidence.rs"]
+mod service_evidence;
+
 #[path = "boundary/service_consent.rs"]
 mod service_consent;
 

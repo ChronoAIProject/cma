@@ -1,3 +1,6 @@
+#[path = "service_evidence_client.rs"]
+mod service_evidence_client;
+
 #[path = "service_consent_client.rs"]
 mod service_consent_client;
 

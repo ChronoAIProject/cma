@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -9,4 +9,4 @@
+     &&& (scheme@, path@) == ("https"@, "/"@)
+     &&& username@.len() == 0 && password is None
+-    &&& query is None && fragment is None
++    &&& fragment is None
+ }

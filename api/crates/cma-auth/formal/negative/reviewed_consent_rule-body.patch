@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -125,5 +125,5 @@
+         None => true,
+         Some(reviewed) => match observed {
+-            Some(observed) => reviewed == observed,
++            Some(observed) => reviewed != observed,
+             None => false,
+         },

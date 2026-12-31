@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -54,4 +54,4 @@
+
+ pub open spec fn reviewed_consent_rule(reviewed: Option<&str>, observed: Option<&str>) -> bool {
+-    reviewed is None || reviewed is Some && observed is Some && reviewed->Some_0@ == observed->Some_0@
++    reviewed is None || reviewed is Some && observed is Some
+ }

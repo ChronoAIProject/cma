@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -13,4 +13,4 @@
+
+ pub open spec fn service_evidence_limit(count: usize) -> bool {
+-    count < 101
++    count <= 101
+ }

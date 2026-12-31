@@ -24,6 +24,7 @@ struct Peer {
     services: Mutex<Value>,
     status: Mutex<StatusCode>,
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
+    evidence_reads: Mutex<Vec<&'static str>>,
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
     exchanged_access: Mutex<String>,
@@ -52,6 +53,7 @@ fn identity() -> Value {
         "token_type":"access","exp":4102444800_u64,"permissions":["cma:*"]})
 }
 async fn consents(State(peer): State<Arc<Peer>>) -> impl IntoResponse {
+    peer.evidence_reads.lock().await.push("consents");
     (
         *peer.status.lock().await,
         Json(peer.consents.lock().await.clone()),
@@ -99,6 +101,7 @@ impl Fixture {
             ),
             status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
+            evidence_reads: Mutex::new(Vec::new()),
             identity: Mutex::new(verified_identity.clone()),
             retained_identity: Mutex::new(verified_identity),
             exchanged_access: Mutex::new("exchanged-fixture".into()),
@@ -120,6 +123,7 @@ impl Fixture {
                 .route(
                     "/api/v1/user-services",
                     get(|State(peer): State<Arc<Peer>>| async move {
+                        peer.evidence_reads.lock().await.push("services");
                         Json(peer.services.lock().await.clone())
                     }),
                 )
@@ -493,4 +497,34 @@ async fn service_consent_requires_an_exact_proxy_scope_only_for_live_grants() {
         f.authority().missing(&f.auth, &intent).await.unwrap(),
         Some(intent.required.clone()),
     );
+}
+
+#[tokio::test]
+async fn service_evidence_checks_required_limit_before_consent_and_service_reads() {
+    let f = Fixture::new().await;
+    let required = |count| {
+        (0..count)
+            .map(|index| ServiceId::new(format!("service-{index}")))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let token = SecretValue::new("retained-fixture".into());
+    assert!(matches!(
+        f.authority().scope_with_token(&f.auth, &required(101), &token).await,
+        Err(StoreError::Unavailable(_)),
+    ));
+    assert!(f.peer.evidence_reads.lock().await.is_empty());
+
+    assert!(matches!(
+        f.authority().scope_with_token(&f.auth, &required(100), &token).await,
+        Err(StoreError::Unavailable(_)),
+    ));
+    assert_eq!(f.peer.evidence_reads.lock().await.as_slice(), ["consents", "services"]);
+
+    f.peer.evidence_reads.lock().await.clear();
+    *f.peer.status.lock().await = StatusCode::SERVICE_UNAVAILABLE;
+    assert!(matches!(
+        f.authority().scope_with_token(&f.auth, &required(100), &token).await,
+        Err(StoreError::Unavailable(_)),
+    ));
+    assert_eq!(f.peer.evidence_reads.lock().await.as_slice(), ["consents"]);
 }

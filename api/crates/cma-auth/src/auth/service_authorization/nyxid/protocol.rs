@@ -9,6 +9,7 @@ use crate::service_consent_rules::{
     select_client_consent, select_provider_service, ClientConsent, ConsentExpiry, ConsentHttp,
     ConsentRead as ConsentEvidence, LiveConsentScope, ProviderServiceKey, ProviderUrl,
 };
+use crate::service_evidence_rules::discovery_endpoint_plan;
 use serde::de::DeserializeOwned;
 
 pub(super) fn unavailable() -> StoreError {
@@ -122,7 +123,7 @@ pub(super) struct Discovery {
     pub introspection_endpoint: String,
 }
 impl Discovery {
-    // formal: core — Check the normalized issuer, then pin the authorization, token and introspection endpoints to their configured origins in order. | service_consent_rules::provider_url_is_pinned
+    // formal: core — Check the issuer, then apply the proved endpoint and origin pairs in order. | service_evidence_rules::discovery_endpoint_plan
     pub fn validate(
         &self,
         issuer: &Url,
@@ -133,11 +134,13 @@ impl Discovery {
         if !provider_issuer_matches(reported.as_ref().map(Url::as_str), issuer.as_str()) {
             return Err(unavailable());
         }
-        for (endpoint, origin) in [
-            (&self.authorization_endpoint, browser_origin),
-            (&self.token_endpoint, api_origin),
-            (&self.introspection_endpoint, api_origin),
-        ] {
+        for (endpoint, origin) in discovery_endpoint_plan(
+            &self.authorization_endpoint,
+            &self.token_endpoint,
+            &self.introspection_endpoint,
+            browser_origin,
+            api_origin,
+        ) {
             let url = Url::parse(endpoint).map_err(|_| unavailable())?;
             let actual = url.origin().ascii_serialization();
             let expected = origin.origin().ascii_serialization();

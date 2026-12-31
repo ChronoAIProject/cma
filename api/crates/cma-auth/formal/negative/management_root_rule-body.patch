@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -20,5 +20,4 @@
+         && username.is_empty()
+         && password.is_none()
+-        && query.is_none()
+         && fragment.is_none()
+ }

@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -82,5 +82,5 @@
+         ReportedGrant::Unsupported => AccountEvidence::Unsupported,
+         ReportedGrant::Missing => AccountEvidence::NotGranted,
+-        ReportedGrant::Listed { live: false, .. } => AccountEvidence::Expired,
++        ReportedGrant::Listed { live: false, .. } => AccountEvidence::Unavailable,
+         ReportedGrant::Listed { legacy: true, .. } => AccountEvidence::Unavailable,
+         ReportedGrant::Listed { whole: true, .. } => AccountEvidence::Authorized,

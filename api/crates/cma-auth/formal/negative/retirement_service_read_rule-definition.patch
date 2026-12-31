@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -50,4 +50,4 @@
+
+ pub open spec fn retirement_service_read_rule(required: usize) -> bool {
+-    0 < required
++    1 < required
+ }

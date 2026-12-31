@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -27,5 +27,5 @@
+     match result {
+         Some(retained) => missing == 0 && *retained == *version,
+-        None => missing > 0,
++        None => true,
+     }
+ }

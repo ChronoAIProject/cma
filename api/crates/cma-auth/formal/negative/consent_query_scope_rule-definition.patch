@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -60,5 +60,5 @@
+     match current {
+         Some(scope) => result.incremental && result.scope == scope,
+-        None => !result.incremental && result.scope@ == "openid profile email roles proxy"@,
++        None => !result.incremental,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -210,5 +210,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == unsupported_scope_rule(read)))]
+ pub fn unsupported_scope<T>(read: &crate::service_consent_rules::ConsentRead<T>) -> bool {
+-    matches!(
++    !matches!(
+         read,
+         crate::service_consent_rules::ConsentRead::UnsupportedCredential

@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -71,5 +71,5 @@
+     match (read, result) {
+         (ConsentRead::Available(Some(grant)), RedemptionEvidence::Listed(retained)) => *retained == grant,
+-        (ConsentRead::Available(None), RedemptionEvidence::Absent) => true,
++        (ConsentRead::Available(None), RedemptionEvidence::Absent | RedemptionEvidence::ConfirmedToken) => true,
+         (ConsentRead::UnsupportedCredential, RedemptionEvidence::ConfirmedToken) => true,
+         _ => false,

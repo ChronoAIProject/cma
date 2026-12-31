@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -114,4 +114,4 @@
+     &&& result@[0] == (authorization, browser)
+     &&& result@[1] == (token, api)
+-    &&& result@[2] == (introspection, api)
++    &&& true
+ }

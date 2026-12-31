@@ -1,0 +1,8 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -40,4 +40,4 @@
+ pub fn exchanged_token_is_bounded(token: &str) -> bool {
+     let size = token.as_bytes().len();
+-    size != 0 && size <= 64 * 1024
++    size != 0 && size <= 64 * 1024 + 1
+ }

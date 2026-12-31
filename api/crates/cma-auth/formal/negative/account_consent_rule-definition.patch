@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -36,5 +36,5 @@
+         ReportedGrant::Missing => AccountEvidence::NotGranted,
+         ReportedGrant::Listed { live, legacy, whole } => {
+-            if !live { AccountEvidence::Expired }
++            if !live { AccountEvidence::Unavailable }
+             else if legacy { AccountEvidence::Unavailable }
+             else if whole { AccountEvidence::Authorized }

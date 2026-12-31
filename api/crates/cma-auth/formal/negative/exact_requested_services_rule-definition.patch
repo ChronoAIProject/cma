@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules_spec.rs
++++ b/src/service_evidence_rules_spec.rs
+@@ -45,5 +45,5 @@
+
+ pub open spec fn exact_requested_services_rule(requested: &[&str], missing: &[&str]) -> bool {
+-    &&& 0 < requested@.len() == missing@.len()
++    &&& requested@.len() == missing@.len()
+     &&& forall |i: int| 0 <= i < requested@.len() ==> #[trigger] requested@[i]@ == missing@[i]@
+ }

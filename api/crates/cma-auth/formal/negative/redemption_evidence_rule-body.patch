@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -167,5 +167,5 @@
+     match read {
+         ConsentRead::Available(Some(grant)) => RedemptionEvidence::Listed(grant),
+-        ConsentRead::Available(None) => RedemptionEvidence::Absent,
++        ConsentRead::Available(None) => RedemptionEvidence::ConfirmedToken,
+         ConsentRead::UnsupportedCredential => RedemptionEvidence::ConfirmedToken,
+     }

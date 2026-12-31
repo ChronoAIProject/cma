@@ -1,0 +1,9 @@
+--- a/src/service_evidence_rules.rs
++++ b/src/service_evidence_rules.rs
+@@ -146,5 +146,5 @@
+         },
+         None => ConsentQueryScope {
+-            scope: "openid profile email roles proxy",
++            scope: "openid profile email",
+             incremental: false,
+         },
