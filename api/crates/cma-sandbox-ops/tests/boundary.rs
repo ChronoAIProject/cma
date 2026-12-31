@@ -2782,3 +2782,6 @@ mod native_image_anchor;
 mod native_image_boot;
 #[path = "boundary/native_image_reopen.rs"]
 mod native_image_reopen;
+
+#[path = "boundary/receiver_provider_replay.rs"]
+mod receiver_provider_replay;

@@ -1,10 +1,8 @@
-use std::future::Future;
-
 use cma_operation_runner::receiver::{
-    cold_rollback_step, image_rollback_read, provider_permit_replay, provider_replay_read,
-    ColdRollbackEvidence, ColdRollbackRead, ImageRollbackRead, ProviderPermit, ProviderReplayRead,
-    RollbackAnchor,
+    image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead,
+    ProviderPermit, ProviderReplayRead, RollbackAnchor,
 };
+use cma_sandbox_ops::worker::receiver_provider_replay::cold_rollback_evidence;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::RuntimeTransitionPermit;
 
@@ -69,32 +67,6 @@ pub(super) async fn read_provider_replay(
             read_image_update_replay(store, claim, rollback).await
         }
         ProviderReplayRead::NoReplay => Ok(None),
-    }
-}
-
-// formal: core — Await only the source named by the preceding evidence decision. | receiver::cold_rollback_step
-async fn cold_rollback_evidence<E>(
-    journal: impl Future<Output = Result<bool, E>>,
-    detached: impl Future<Output = Result<bool, E>>,
-    guard: impl Future<Output = Result<bool, E>>,
-) -> Result<bool, E> {
-    use ColdRollbackEvidence::{Absent, Confirmed, Failed, Read};
-    use ColdRollbackRead::{AllocationJournal, DetachedClaim, RetainedClaimGuard};
-
-    let plan = cold_rollback_step(AllocationJournal, journal.await);
-    let plan = match plan {
-        Read(DetachedClaim) => cold_rollback_step(DetachedClaim, detached.await),
-        terminal => terminal,
-    };
-    let plan = match plan {
-        Read(RetainedClaimGuard) => cold_rollback_step(RetainedClaimGuard, guard.await),
-        terminal => terminal,
-    };
-    match plan {
-        Confirmed => Ok(true),
-        Absent => Ok(false),
-        Failed(error) => Err(error),
-        Read(_) => unreachable!("the retained Claim guard completes the rollback reads"),
     }
 }
 
@@ -189,63 +161,6 @@ fn scoped_replay<T>(
     RECEIVER_SCOPE
         .try_with(|scope| scope.provider_replay.as_ref().and_then(select))
         .map_err(|_| PhaseBError::CustodyLost)
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn cold_rollback_reads_stop_at_the_first_evidence_or_store_error() {
-    use std::cell::RefCell;
-
-    for (answers, expected, reads) in [
-        ([Ok(true), Ok(true), Ok(true)], Ok(true), &["journal"][..]),
-        (
-            [Ok(false), Ok(true), Ok(true)],
-            Ok(true),
-            &["journal", "detached"],
-        ),
-        (
-            [Ok(false), Ok(false), Ok(true)],
-            Ok(true),
-            &["journal", "detached", "guard"],
-        ),
-        (
-            [Ok(false), Ok(false), Ok(false)],
-            Ok(false),
-            &["journal", "detached", "guard"],
-        ),
-        (
-            [Err("journal"), Ok(true), Ok(true)],
-            Err("journal"),
-            &["journal"],
-        ),
-        (
-            [Ok(false), Err("detached"), Ok(true)],
-            Err("detached"),
-            &["journal", "detached"],
-        ),
-        (
-            [Ok(false), Ok(false), Err("guard")],
-            Err("guard"),
-            &["journal", "detached", "guard"],
-        ),
-    ] {
-        let observed = RefCell::new(Vec::new());
-        let read = |source, answer| {
-            let observed = &observed;
-            async move {
-                observed.borrow_mut().push(source);
-                answer
-            }
-        };
-        let result = cold_rollback_evidence(
-            read("journal", answers[0]),
-            read("detached", answers[1]),
-            read("guard", answers[2]),
-        )
-        .await;
-        assert_eq!(result, expected);
-        assert_eq!(observed.into_inner().as_slice(), reads);
-    }
 }
 
 #[cfg(test)]
