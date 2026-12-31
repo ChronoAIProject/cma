@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery_spec.rs
++++ b/src/first_message/delivery_spec.rs
+@@ -90,1 +90,1 @@
+-        && named_payload@ == stored_payload@ && duplicate_acknowledged;
++        && named_payload@ == stored_payload@;

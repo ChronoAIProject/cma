@@ -1,17 +1,24 @@
 use crate::first_message_shape::{
-    same_first_message_failure, valid_first_message_format, valid_first_message_shape,
+    checked_first_message, same_first_message_failure, valid_first_message_format,
     valid_first_message_text, valid_initial_first_message, FirstMessageFailureShape,
-    FirstMessageFormat, FirstMessageRecordView, FirstMessageShape, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
+    FirstMessageFormat, FirstMessageRecordView, FirstMessageShape,
+    MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
+use sha2::{Digest, Sha256};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-use sha2::{Digest, Sha256};
 
+use self::delivery::{
+    delivery_ended, delivery_progress, dispatch_attempt, pre_write_retry, recovery_authorization,
+    undispatched_failure, write_confirmation, DeliveryPosition, DeliveryStep, DispatchFence,
+    FailureEvidence,
+};
 use crate::trigger_first_message_binding::TriggerFirstMessageBinding;
 use crate::SandboxModelError;
 
+pub mod delivery;
 mod startup;
 
 pub use crate::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
@@ -33,6 +40,7 @@ impl PartialEq for FirstMessageFailure {
 }
 
 impl FirstMessageFailure {
+    // formal: core — Record the given failure fields and accept them only in their valid format. | first_message_shape::valid_first_message_format
     pub fn new(
         code: impl Into<String>,
         detail: impl Into<String>,
@@ -59,7 +67,7 @@ impl FirstMessageFailure {
         }
     }
 
-    // formal: core — Preserve the model error for a refused first-message failure.
+    // formal: core — Preserve the model error for a refused first-message failure. | first_message_shape::valid_first_message_format
     fn validate(&self) -> Result<(), SandboxModelError> {
         valid_first_message_format(FirstMessageFormat::Failure(&self.validation_view()))
             .then_some(())
@@ -144,6 +152,7 @@ pub struct FirstMessageRecord {
 }
 
 impl FirstMessageRecord {
+    // formal: core — Queue the given text with its digest and no dispatch, then check the record. | first_message_shape::valid_first_message_format
     pub fn new(
         origin_key: impl Into<String>,
         text: impl Into<String>,
@@ -203,7 +212,7 @@ impl FirstMessageRecord {
     }
 
     /// Borrow the exact stored record and compute its payload digest when its text is in bounds.
-    // formal: blocked — sha2::Sha256 and hexadecimal formatting | first_message_text_matches and first_message_format_matches | first_message_and_paused_queue_validate_content_digests
+    // formal: blocked — Borrow the stored record and compute the digest of its text when both texts are in bounds. | sha2::Sha256 and its lowercase hexadecimal form | The verifier has no contract for the digest. valid_first_message_text proves the bounds and checked_first_message compares the digest. | first_message::first_message_keeps_legacy_storage_and_dispatch_refusal_order
     pub fn validation_evidence(&self) -> (FirstMessageRecordView<'_>, Option<String>) {
         let record = FirstMessageRecordView {
             origin_key: &self.origin_key,
@@ -223,24 +232,24 @@ impl FirstMessageRecord {
         (record, digest)
     }
 
-    // formal: blocked — SHA-256 through validation_evidence | first_message_format_matches and first_message_shape_matches | first_message_walks_the_positive_evidence_states
+    // formal: core — Check the stored record with the digest of its own text. | first_message_shape::checked_first_message
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         let (record, computed_digest) = self.validation_evidence();
-        if !valid_first_message_format(FirstMessageFormat::Record(
-            &record,
-            computed_digest.as_deref(),
-        )) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message",
-            ));
-        }
-        valid_first_message_shape(&record.delivery)
-            .then_some(())
-            .ok_or_else(|| {
-                SandboxModelError::invalid_value("agent.conversation.first_message.state")
-            })
+        checked_first_message(&record, computed_digest.as_deref())
     }
 
+    // formal: no decision — Borrow the delivery state, its counters, the turn and the presence of a Trigger command.
+    fn position(&self) -> DeliveryPosition {
+        DeliveryPosition {
+            state: self.state,
+            command_bound: self.common_binding.is_some(),
+            attempt: self.attempt,
+            recovery_generation: self.recovery_generation,
+            turn_sequence: self.turn_sequence,
+        }
+    }
+
+    // formal: core — Dispatch with the same number for both fences. | first_message::delivery::dispatch_attempt
     pub fn fence_dispatch(
         &mut self,
         turn_sequence: u64,
@@ -250,6 +259,7 @@ impl FirstMessageRecord {
         self.fence_dispatch_for(turn_sequence, fence_sequence, fence_sequence, at)
     }
 
+    // formal: core — Record the admitted attempt with its turn, fences and time. | first_message::delivery::dispatch_attempt
     pub fn fence_dispatch_for(
         &mut self,
         turn_sequence: u64,
@@ -257,26 +267,13 @@ impl FirstMessageRecord {
         dispatch_generation: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.state != FirstMessageDelivery::Queued
-            || (self.common_binding.is_some()
-                && (self.attempt != 0 || self.recovery_generation != 0))
-            || turn_sequence == 0
-            || fence_sequence == 0
-            || dispatch_generation == 0
-            || self
-                .turn_sequence
-                .is_some_and(|existing| existing != turn_sequence)
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.dispatch_fence",
-            ));
-        }
-        let attempt = self
-            .attempt
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("first_message.attempt"))?;
+        let fence = DispatchFence {
+            turn_sequence,
+            fence_sequence,
+            dispatch_generation,
+        };
+        self.attempt = dispatch_attempt(self.position(), fence)?;
         self.state = FirstMessageDelivery::DispatchFenced;
-        self.attempt = attempt;
         self.fence_sequence = fence_sequence;
         self.dispatch_generation = dispatch_generation;
         self.dispatch_fenced_at = Some(at);
@@ -284,123 +281,77 @@ impl FirstMessageRecord {
         self.validate()
     }
 
+    // formal: core — Record the confirmed write and clear the failure only when the rule says so. | first_message::delivery::write_confirmation
     pub fn mark_write_confirmed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if self.common_binding.is_some() && self.state == FirstMessageDelivery::RecoveryRequired {
+        if write_confirmation(self.state, self.common_binding.is_some())? == FailureEvidence::Clear
+        {
             self.failed_at = None;
             self.failure = None;
-        } else {
-            self.require_state(FirstMessageDelivery::DispatchFenced)?;
         }
         self.state = FirstMessageDelivery::WriteConfirmed;
         self.write_confirmed_at = Some(at);
         self.validate()
     }
 
+    // formal: core — Record the observed execution and clear an earlier failure. | first_message::delivery::delivery_progress
     pub fn mark_execution_observed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            FirstMessageDelivery::DispatchFenced
-                | FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::RecoveryRequired
-        ) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.execution",
-            ));
-        }
+        self.state = delivery_progress(self.state, DeliveryStep::ObserveExecution)?;
         self.failed_at = None;
         self.failure = None;
-        self.state = FirstMessageDelivery::ExecutionObserved;
         self.execution_observed_at = Some(at);
         self.validate()
     }
 
+    // formal: core — Record the completion and clear an earlier failure. | first_message::delivery::delivery_progress
     pub fn complete(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            FirstMessageDelivery::DispatchFenced
-                | FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::ExecutionObserved
-                | FirstMessageDelivery::RecoveryRequired
-        ) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.completion",
-            ));
-        }
+        self.state = delivery_progress(self.state, DeliveryStep::Complete)?;
         self.failed_at = None;
         self.failure = None;
-        self.state = FirstMessageDelivery::Completed;
         self.completed_at = Some(at);
         self.validate()
     }
 
+    // formal: core — Record the given failure with its own time as the final result. | first_message::delivery::delivery_progress
     pub fn fail(&mut self, failure: FirstMessageFailure) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            FirstMessageDelivery::DispatchFenced
-                | FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::ExecutionObserved
-                | FirstMessageDelivery::RecoveryRequired
-        ) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.failure",
-            ));
-        }
-        self.state = FirstMessageDelivery::Failed;
+        self.state = delivery_progress(self.state, DeliveryStep::Fail)?;
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);
         self.validate()
     }
 
+    // formal: core — Record the given failure with its own time and wait for the owner. | first_message::delivery::delivery_progress
     pub fn require_recovery(
         &mut self,
         failure: FirstMessageFailure,
     ) -> Result<(), SandboxModelError> {
-        if !matches!(
-            self.state,
-            FirstMessageDelivery::DispatchFenced | FirstMessageDelivery::WriteConfirmed
-        ) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.recovery",
-            ));
-        }
-        self.state = FirstMessageDelivery::RecoveryRequired;
+        self.state = delivery_progress(self.state, DeliveryStep::RequireRecovery)?;
         self.failed_at = Some(failure.occurred_at.clone());
         self.failure = Some(failure);
         self.validate()
     }
 
+    // formal: core — Return the message to the queue and forget the unused dispatch. | first_message::delivery::pre_write_retry
     pub fn retry_after_pre_write_failure(&mut self) -> Result<(), SandboxModelError> {
-        if self.common_binding.is_some() {
-            return Err(SandboxModelError::invalid_value(
-                "first_message.common_retry",
-            ));
-        }
-        self.require_state(FirstMessageDelivery::DispatchFenced)?;
+        pre_write_retry(self.state, self.common_binding.is_some())?;
         self.state = FirstMessageDelivery::Queued;
         self.dispatch_fenced_at = None;
         self.dispatch_generation = 0;
         self.validate()
     }
 
+    // formal: core — Queue the approved message again with its next generation and no earlier dispatch evidence. | first_message::delivery::recovery_authorization
     pub fn authorize_recovery(
         &mut self,
         payload_sha256: &str,
         duplicate_execution_acknowledged: bool,
         queued_at: String,
     ) -> Result<(), SandboxModelError> {
-        if self.state != FirstMessageDelivery::RecoveryRequired
-            || self.common_binding.is_some()
-            || payload_sha256 != self.payload_sha256
-            || !duplicate_execution_acknowledged
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.conversation.first_message.recovery_authorization",
-            ));
-        }
-        self.recovery_generation = self
-            .recovery_generation
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("first_message.recovery_generation"))?;
+        self.recovery_generation = recovery_authorization(
+            self.position(),
+            &self.payload_sha256,
+            payload_sha256,
+            duplicate_execution_acknowledged,
+        )?;
         self.state = FirstMessageDelivery::Queued;
         self.queued_at = queued_at;
         self.dispatch_fenced_at = None;
@@ -413,13 +364,12 @@ impl FirstMessageRecord {
         self.validate()
     }
 
+    // formal: core — Read the stored delivery state. | first_message::delivery::delivery_ended
     pub const fn is_terminal(&self) -> bool {
-        matches!(
-            self.state,
-            FirstMessageDelivery::Completed | FirstMessageDelivery::Failed
-        )
+        delivery_ended(self.state)
     }
 
+    // formal: core — Keep an ended message. Every other one fails with the loss of its runtime. | first_message::delivery::delivery_ended
     pub fn fail_runtime_loss(&mut self, at: String) -> Result<(), SandboxModelError> {
         if self.is_terminal() {
             return Ok(());
@@ -435,15 +385,9 @@ impl FirstMessageRecord {
         self.validate()
     }
 
+    // formal: core — Fail the admitted message with the end of its Trigger command. | first_message::delivery::undispatched_failure
     pub fn fail_common_before_dispatch(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if self.common_binding.is_none()
-            || self.state != FirstMessageDelivery::Queued
-            || self.attempt != 0
-        {
-            return Err(SandboxModelError::invalid_value(
-                "first_message.common_failure",
-            ));
-        }
+        undispatched_failure(self.position())?;
         self.state = FirstMessageDelivery::Failed;
         self.failed_at = Some(at.clone());
         self.failure = Some(FirstMessageFailure::new(
@@ -454,13 +398,9 @@ impl FirstMessageRecord {
         )?);
         self.validate()
     }
-    fn require_state(&self, expected: FirstMessageDelivery) -> Result<(), SandboxModelError> {
-        (self.state == expected).then_some(()).ok_or_else(|| {
-            SandboxModelError::invalid_value("agent.conversation.first_message.state")
-        })
-    }
 }
 
+// formal: no decision — Render the sha2::Sha256 library digest in lowercase hexadecimal.
 fn hex_sha256(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }

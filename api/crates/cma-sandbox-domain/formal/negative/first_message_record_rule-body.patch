@@ -1,0 +1,5 @@
+--- a/src/first_message_shape.rs
++++ b/src/first_message_shape.rs
+@@ -297,1 +297,1 @@
+-    if !valid_first_message_shape(&record.delivery) {
++    if valid_first_message_shape(&record.delivery) {

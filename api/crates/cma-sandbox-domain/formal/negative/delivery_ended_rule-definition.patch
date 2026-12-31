@@ -1,0 +1,5 @@
+--- a/src/first_message/delivery_spec.rs
++++ b/src/first_message/delivery_spec.rs
+@@ -101,1 +101,1 @@
+-    ended <==> state is Completed || state is Failed
++    ended <==> state is Completed

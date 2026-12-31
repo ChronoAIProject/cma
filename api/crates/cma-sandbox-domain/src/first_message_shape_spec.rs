@@ -132,4 +132,16 @@ pub open spec fn first_message_format_matches(input: FirstMessageFormat<'_>, val
         },
     }
 }
+
+pub open spec fn first_message_record_rule(
+    record: &FirstMessageRecordView<'_>, computed_digest: Option<&str>, checked: Result<(), SandboxModelError>,
+) -> bool {
+    checked == if !first_message_format_matches(FirstMessageFormat::Record(record, computed_digest), true) {
+        Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.conversation.first_message" })
+    } else if !first_message_shape_matches(&record.delivery, true) {
+        Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.conversation.first_message.state" })
+    } else {
+        Ok::<(), SandboxModelError>(())
+    }
+}
 }
