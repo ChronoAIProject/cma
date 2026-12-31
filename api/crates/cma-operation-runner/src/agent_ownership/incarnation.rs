@@ -161,7 +161,7 @@ fn lock_file_path(lock_dir: &Path, pod_uid: &str) -> PathBuf {
     lock_dir.join(format!("cma-am-incarnation-{pod_uid}.lock"))
 }
 
-// formal: no decision — Tokenize kernel mount rows and render the suffix selected by mount_columns and select_pod_mount.
+// formal: core — Tokenize each kernel row, refuse malformed columns through mount_columns and copy the exact suffix selected by select_pod_mount. | agent_ownership::incarnation::select_pod_mount
 fn verify_pod_mountinfo(mountinfo: &str, pod_uid: &str) -> Option<String> {
     let volumes_needle = format!("/pods/{pod_uid}/volumes/");
     let containers_needle = format!("/pods/{pod_uid}/containers/");
