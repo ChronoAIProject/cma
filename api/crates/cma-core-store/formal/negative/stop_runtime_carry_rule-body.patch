@@ -1,0 +1,6 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -287,3 +287,2 @@
+         && full_digest(Some(dispatch))
+-        && full_digest(Some(receipt))
+         && successor_of(runtime, pause)

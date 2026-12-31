@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules_spec.rs
++++ b/src/agent_stop_runtime/rules_spec.rs
+@@ -152,3 +152,3 @@
+ pub open spec fn stop_runtime_carry_rule(runtime: &EffectRuntime<'_>, pause: &EffectRuntime<'_>, follows: bool, running: bool, dispatch: &[u8], receipt: &[u8], admitted: bool) -> bool {
+-    admitted <==> {
++    admitted ==> {
+         &&& follows

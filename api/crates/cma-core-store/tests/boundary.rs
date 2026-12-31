@@ -1669,6 +1669,8 @@ mod startup_source;
 mod startup_write;
 #[path = "boundary/stop_evidence.rs"]
 mod stop_evidence;
+#[path = "boundary/stop_runtime.rs"]
+mod stop_runtime;
 #[path = "boundary/store_errors.rs"]
 mod store_errors;
 #[path = "boundary/title_history.rs"]

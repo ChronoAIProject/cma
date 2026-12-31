@@ -41,6 +41,7 @@ pub mod agent_restart_receipt;
 pub mod agent_restart_work;
 pub mod agent_runtime_attachment;
 pub mod agent_stop_evidence;
+pub mod agent_stop_runtime;
 pub mod agent_task_status;
 pub mod agent_title_state;
 pub mod agent_titles;
