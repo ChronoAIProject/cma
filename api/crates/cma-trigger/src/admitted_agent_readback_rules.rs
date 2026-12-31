@@ -21,6 +21,7 @@ pub struct StoredAdmissionKeyIdentity<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct AdmissionAgentParent<'a> {
     pub owner: &'a str,
     pub sandbox: Option<&'a str>,
@@ -28,6 +29,7 @@ pub struct AdmissionAgentParent<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct AdmissionAgentIdentity<'a> {
     pub id: &'a str,
     pub owner: &'a str,
@@ -44,6 +46,7 @@ pub struct AdmissionAgentReceipt<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum AdmissionAgentOrigin<'a> {
     Manual,
     Lifecycle(&'a str),
