@@ -1511,6 +1511,7 @@ items = [
     "rules::relay_target_matches",
     "rules::relay_ingress_recent",
     "rules::relay_peer_remaining",
+    "rules::relay_peer_claim_horizon",
     "rules::valid_provider_key_id",
     "rules::worker_permissions_allow",
     "shutdown",

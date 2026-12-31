@@ -297,3 +297,19 @@ pub fn relay_peer_remaining(observed_nanos: Option<u128>) -> Option<u64> {
         _ => None,
     }
 }
+
+// Rule — A peer claim carries the shortest of its three live deadlines and the peer age cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining =>
+    ensures relay_peer_claim_horizon_rule(verification, login, token, remaining),
+))]
+pub fn relay_peer_claim_horizon(
+    verification: Option<u128>,
+    login: Option<u128>,
+    token: Option<u128>,
+) -> Option<u64> {
+    let (Some(verification), Some(login), Some(token)) = (verification, login, token) else {
+        return None;
+    };
+    let shortest = verification.min(login).min(token).min(RELAY_PEER_MAX_NANOS as u128);
+    (shortest > 0).then_some(shortest as u64)
+}

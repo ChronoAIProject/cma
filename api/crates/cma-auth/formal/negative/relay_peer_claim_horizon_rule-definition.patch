@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -199,3 +199,3 @@
+     match remaining {
+-        None => !live,
++        None => true,
+         Some(nanos) => {

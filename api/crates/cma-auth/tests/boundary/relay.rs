@@ -28,3 +28,18 @@ fn ingress_and_peer_expiry_keep_their_distinct_edges() {
     assert_eq!(relay_peer_remaining(Some(9_000_000_001)), None);
     assert_eq!(relay_peer_remaining(Some(u128::MAX)), None);
 }
+
+#[test]
+fn peer_claim_uses_the_shortest_live_horizon() {
+    use cma_auth::rules::relay_peer_claim_horizon;
+
+    assert_eq!(relay_peer_claim_horizon(Some(9), Some(3), Some(5)), Some(3));
+    assert_eq!(relay_peer_claim_horizon(Some(3), Some(9), Some(5)), Some(3));
+    assert_eq!(relay_peer_claim_horizon(Some(5), Some(9), Some(3)), Some(3));
+    assert_eq!(relay_peer_claim_horizon(Some(9), None, Some(5)), None);
+    assert_eq!(relay_peer_claim_horizon(Some(9), Some(3), Some(0)), None);
+    assert_eq!(
+        relay_peer_claim_horizon(Some(u128::MAX), Some(u128::MAX), Some(u128::MAX)),
+        Some(9_000_000_000)
+    );
+}

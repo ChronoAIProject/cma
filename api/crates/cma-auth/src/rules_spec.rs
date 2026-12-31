@@ -190,4 +190,23 @@ pub open spec fn relay_peer_remaining_rule(observed: Option<u128>, remaining: Op
     }
 }
 
+
+pub open spec fn relay_peer_claim_horizon_rule(
+    verification: Option<u128>, login: Option<u128>, token: Option<u128>, remaining: Option<u64>,
+) -> bool {
+    let live = verification matches Some(verified) && login matches Some(browser)
+        && token matches Some(durable) && verified > 0 && browser > 0 && durable > 0;
+    match remaining {
+        None => !live,
+        Some(nanos) => {
+            let verified = verification->Some_0;
+            let browser = login->Some_0;
+            let durable = token->Some_0;
+            &&& live && nanos > 0
+            &&& nanos <= verified && nanos <= browser && nanos <= durable && nanos <= 9_000_000_000
+            &&& (nanos == verified || nanos == browser || nanos == durable || nanos == 9_000_000_000)
+        },
+    }
+}
+
 }

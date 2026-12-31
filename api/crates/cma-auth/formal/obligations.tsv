@@ -65,3 +65,4 @@ bot_key_rules::approving_key_expiry	deciding	statement	Accept an omitted expiry 
 rules::relay_target_matches	deciding	statement	Require the bound method and exact target digest.	Use the observed request or clock value.	proof	relay_target_matches_rule
 rules::relay_ingress_recent	deciding	statement	Require a strictly younger verification than the original time budget.	Use the observed request or clock value.	proof	relay_ingress_age_rule
 rules::relay_peer_remaining	deciding	statement	Keep the original strictly live peer horizon up to nine seconds.	Use the observed request or clock value.	proof	relay_peer_remaining_rule
+rules::relay_peer_claim_horizon	deciding	statement	Require all three deadlines to be live and use their minimum and the peer cap.	Bind the original verification, login and token horizons to one clock observation.	proof	relay_peer_claim_horizon_rule

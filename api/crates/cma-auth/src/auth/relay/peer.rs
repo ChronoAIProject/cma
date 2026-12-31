@@ -1,7 +1,7 @@
 //! Short-lived ingress attestation, authenticated by the Manager relay.
 use super::*;
 use crate::auth::RequestAuth;
-use crate::rules::{relay_peer_remaining, RELAY_PEER_MAX_NANOS};
+use crate::rules::{browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_remaining};
 use layer2_core::{Authorization, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -9,7 +9,6 @@ use tokio::time::Instant;
 
 // Relay signatures carry integer Unix seconds. A nine-second ceiling stays
 // inside the existing ten-second envelope even after rounding.
-const MAX_AGE: Duration = Duration::from_nanos(RELAY_PEER_MAX_NANOS);
 
 /// The relay must authenticate the sender, audience and exact request before
 /// supplying these claims to the browser authentication middleware.
@@ -49,13 +48,21 @@ impl BrowserRelayProof {
         let expiry = identity_lifetime::relay_expiry(&self.verification, now)
             .filter(|_| identity_lifetime::current(auth, &self.verification))
             .ok_or(StatusCode::UNAUTHORIZED)?;
-        let expires_at = expiry
-            .min(login_expiry)
-            .min(self.key.expires_at)
-            .min(now + MAX_AGE);
-        if expires_at <= now {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
+        let remaining = |deadline: SystemTime| {
+            deadline
+                .duration_since(now)
+                .ok()
+                .map(|duration| duration.as_nanos())
+        };
+        let expires_at = now
+            + Duration::from_nanos(
+                relay_peer_claim_horizon(
+                    remaining(expiry),
+                    remaining(login_expiry),
+                    remaining(self.key.expires_at),
+                )
+                .ok_or(StatusCode::UNAUTHORIZED)?,
+            );
         let super::super::permissions::PermissionEvidence::Active(permissions) =
             &self.verification.permissions
         else {
@@ -170,8 +177,19 @@ impl PeerBrowserReceipt {
         self.require_time()
     }
 
+    // formal: core — Apply strict expiry to the monotonic clock first, then the original wall clock. | rules::browser_expiry_is_live
     pub(in crate::auth) fn require_time(&self) -> Result<(), StatusCode> {
-        if self.deadline <= Instant::now() || self.claim.expires_at <= SystemTime::now() {
+        if !browser_expiry_is_live(
+            self.deadline
+                .checked_duration_since(Instant::now())
+                .map(|left| left.as_nanos()),
+        ) || !browser_expiry_is_live(
+            self.claim
+                .expires_at
+                .duration_since(SystemTime::now())
+                .ok()
+                .map(|left| left.as_nanos()),
+        ) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         Ok(())
