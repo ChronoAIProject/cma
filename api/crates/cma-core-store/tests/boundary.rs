@@ -842,3 +842,6 @@ mod recovery_settlement_claim;
 
 #[path = "boundary/recovery_accepted_owner.rs"]
 mod recovery_accepted_owner;
+
+#[path = "boundary/recovery_parent_fence.rs"]
+mod recovery_parent_fence;

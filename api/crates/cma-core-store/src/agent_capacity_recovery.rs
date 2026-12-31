@@ -10,6 +10,7 @@ pub mod carrier_replace;
 pub mod carrier_scalars;
 pub mod current_result;
 pub mod original_open;
+pub mod parent_fence;
 pub mod receipt_binding;
 pub mod receipt_read;
 pub mod result_rules;

@@ -1,4 +1,8 @@
 //! Bind an existing resource decision to this transaction's exact ancestry.
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::parent_fence::recovery_parent_fence_write,
+};
 use layer2_core::resource_access::{
     AuthorizedResource, ResourceAccessSnapshot, ResourceCapability, ResourceLineage, ResourceTarget,
 };
@@ -179,6 +183,7 @@ pub(super) fn require(authorized: &dyn RecoveryAuthority) -> Result<(), Transact
 /// Resource-policy mutations also fence the Sandbox. These real parent writes
 /// serialize stop/retirement, policy changes and home/runtime replacement with
 /// the Agent CAS owned solely by writer_commit::persist.
+// formal: core — Apply the exact revision-qualified parent write and require one matching row. | cma_core_store::agent_capacity_recovery::parent_fence::recovery_parent_fence_plan
 pub(super) async fn fence_parents(
     store: &MongoSandboxStore,
     authority: &Authority,
@@ -204,12 +209,17 @@ pub(super) async fn fence_parents(
     ] {
         let revision = signed(revision, "capacity recovery parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
-        let result = scope.update_one(collection, doc! {
-            "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": revision, "record.revision": revision, "owner": context.agent.owner.as_str(),
-        }, doc! {"$inc": {"capacity_recovery_fence": 1_i64}})
-            .await.map_err(TransactionLogError::Driver)?;
-        if result.matched_count != 1 {
+        let (filter, update) = recovery_parent_fence_write(
+            id,
+            DOCUMENT_SCHEMA_VERSION,
+            revision,
+            context.agent.owner.as_str(),
+        );
+        let result = scope
+            .update_one(collection, filter, update)
+            .await
+            .map_err(TransactionLogError::Driver)?;
+        if !exactly_one_match(result.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
     }
