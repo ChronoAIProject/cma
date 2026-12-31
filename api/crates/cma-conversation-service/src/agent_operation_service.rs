@@ -15,7 +15,7 @@ use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_funding::rules::funded_input_available;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
-use layer2_core::{AgentId, Caller, RuntimeCapability};
+use layer2_core::{now_rfc3339, AgentId, Caller, RuntimeCapability};
 
 use layer2_core::sandbox::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
@@ -378,7 +378,7 @@ impl AgentOperationService {
                 // A claimed Interrupt cannot bind once its original queue deadline passes.
                 Err(AgentOperationError::Conflict)
                     if admitted
-                        .is_none_or(|command| !command.queue_expired(&crate::now_rfc3339())) => {}
+                        .is_none_or(|command| !command.queue_expired(&now_rfc3339())) => {}
                 Err(error) => return Err(error),
             }
         }

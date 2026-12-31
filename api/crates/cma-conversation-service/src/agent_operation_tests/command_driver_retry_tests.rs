@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::AgentId;
+use layer2_core::{AgentId, WorktreeId};
 
 struct UnavailableOnce {
     inner: Arc<Execution>,
@@ -383,7 +383,7 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
             // command remains unclaimed and its own attachment is pending.
             let mut other = agent.clone();
             other.id = AgentId("agt_other_ready".into());
-            other.worktree_id = crate::WorktreeId("wkt_other_ready".into());
+            other.worktree_id = WorktreeId("wkt_other_ready".into());
             other.creation_key = "manual:other".into();
             store.create_agent(other.clone()).await.unwrap();
             let unrelated = admit(
