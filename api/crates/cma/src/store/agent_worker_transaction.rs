@@ -22,6 +22,8 @@ use super::worktrees::{read_worktree, worktree_replacement_fields};
 use cma_core_store::agent_worker_capacity::publication_capacity;
 
 mod contention;
+mod errors;
+use errors::ApplyError;
 mod owner_stop;
 pub(super) mod pending_adoption;
 pub(super) mod restart_ready;
@@ -64,44 +66,6 @@ pub(super) struct PublicationReceipt {
     pub(super) event: Option<SandboxEvent>,
     pub(super) retirement_woken: bool,
     pub(super) sign_in_sandbox: Option<Sandbox>,
-}
-
-enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-    PreparedIneligible,
-    StaleProposal,
-    StagePending(Box<pending_adoption::Source>),
-    PendingReplayed,
-}
-
-impl From<TransactionEventError> for ApplyError {
-    fn from(error: TransactionEventError) -> Self {
-        match error {
-            TransactionEventError::Domain(error) => Self::Domain(error),
-            TransactionEventError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-impl From<TransactionLogError> for ApplyError {
-    fn from(error: TransactionLogError) -> Self {
-        match error {
-            TransactionLogError::Domain(error) => Self::Domain(error),
-            TransactionLogError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-impl From<cma_core_store::agent_admission_errors::ApplyError> for ApplyError {
-    fn from(error: cma_core_store::agent_admission_errors::ApplyError) -> Self {
-        use cma_core_store::agent_admission_errors::ApplyError as Core;
-        match error {
-            Core::Domain(error) => Self::Domain(error),
-            Core::Driver(error) => Self::Driver(error),
-            Core::AgentDuplicate => Self::Domain(SandboxStoreError::Conflict),
-        }
-    }
 }
 
 pub(super) async fn commit_agent_work(
