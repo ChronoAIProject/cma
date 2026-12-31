@@ -1783,6 +1783,7 @@ text = "Own retained Access request inputs and creation attribution used across 
 items = [
     "agent_access_records",
     "agent_access_records::AgentAccessError",
+    "agent_access_records::CommandAuthorizationError",
     "agent_access_records::AgentAccessError::AccountDeletionInProgress",
     "agent_access_records::AgentAccessError::CatalogChanged",
     "agent_access_records::AgentAccessError::CatalogSlugCollision",
