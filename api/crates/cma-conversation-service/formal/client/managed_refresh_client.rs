@@ -1,10 +1,20 @@
 use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
-    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_pending,
+    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_pending, refresh_source, RefreshSource,
 };
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 verus! {
+
+pub fn check_refresh_source(origin: Option<&str>) {
+    let absent = refresh_source(None);
+    assert(absent is Context);
+    let present = refresh_source(Some("service"));
+    assert(match present { RefreshSource::Transport(value) => value@ == "service"@, _ => false }); // checks refresh_source_rule with managed_refresh_client::check_refresh_source in managed_refresh::refresh_preserves_the_origin_of_its_readiness_receipt
+    let exact = refresh_source(origin);
+    assert(match exact { RefreshSource::Transport(value) => origin == Some(value),
+        RefreshSource::Context => origin is None });
+}
 
 pub fn check_refresh_revision(settled: u64, requested: u64) {
     let equal = refresh_pending(7, 7);

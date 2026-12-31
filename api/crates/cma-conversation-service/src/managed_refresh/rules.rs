@@ -7,6 +7,22 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefreshSource<'a> {
+    Context,
+    Transport(&'a str),
+}
+
+// Rule — Only a supplied service origin selects a transport receipt, and that origin is retained exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_source_rule(origin, result)))]
+pub fn refresh_source(origin: Option<&str>) -> RefreshSource<'_> {
+    match origin {
+        Some(origin) => RefreshSource::Transport(origin),
+        None => RefreshSource::Context,
+    }
+}
+
 // Rule — A managed refresh can start only for a revision newer than the settled revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_pending_rule(settled, requested, result)))]
 pub fn refresh_pending(settled: u64, requested: u64) -> bool {

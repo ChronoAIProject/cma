@@ -17,7 +17,8 @@ use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
-    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_pending,
+    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_pending, refresh_source,
+    RefreshSource,
 };
 
 impl AgentOperationService {
@@ -111,10 +112,14 @@ impl AgentOperationService {
                 .resolve(&target)
                 .await
                 .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
-            let receipt = if service_origin.is_some() {
-                connection.input.managed_transport_receipt(sequence).await
-            } else {
-                connection.input.managed_context_receipt(sequence).await
+            let (receipt, service_origin) = match refresh_source(service_origin) {
+                RefreshSource::Context => {
+                    (connection.input.managed_context_receipt(sequence).await, None)
+                }
+                RefreshSource::Transport(origin) => (
+                    connection.input.managed_transport_receipt(sequence).await,
+                    Some(origin),
+                ),
             };
             let Some(readiness_receipt) = receipt else {
                 return Ok(false);

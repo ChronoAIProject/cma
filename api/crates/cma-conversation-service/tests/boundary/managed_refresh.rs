@@ -1,4 +1,13 @@
 #[test]
+fn refresh_preserves_the_origin_of_its_readiness_receipt() {
+    use cma_conversation_service::managed_refresh::rules::{refresh_source, RefreshSource};
+
+    assert_eq!(refresh_source(None), RefreshSource::Context);
+    assert_eq!(refresh_source(Some("")), RefreshSource::Transport(""));
+    assert_eq!(refresh_source(Some("origin")), RefreshSource::Transport("origin"));
+}
+
+#[test]
 fn managed_refresh_keeps_boundary_and_cooldown() {
     use cma_conversation_service::managed_refresh::rules::{
         guidance, refresh_cooldown, refresh_failure, refresh_pending,

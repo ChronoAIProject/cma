@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn refresh_source_rule(origin: Option<&str>, result: RefreshSource<'_>) -> bool {
+    match result {
+        RefreshSource::Context => origin is None,
+        RefreshSource::Transport(value) => origin == Some(value),
+    }
+}
+
 pub open spec fn refresh_pending_rule(settled: u64, requested: u64, result: bool) -> bool {
     result <==> requested > settled
 }
