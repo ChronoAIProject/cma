@@ -1,7 +1,7 @@
 name: "Omarchy package bundle"
 
 # Builds the bundle of every Arch and Omarchy package the Omarchy runtime image
-# installs, from .github/scripts/omarchy-packages.lock.json, and publishes it
+# installs, from the active or candidate committed lock, and publishes it
 # once as a public FROM scratch image. The runtime Dockerfile pins the digest
 # this run prints, so cold Omarchy builds need no live package server.
 #
@@ -52,8 +52,32 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
         run: |
           set -euo pipefail
-          tag=$(python3 -B .github/scripts/omarchy-package-bundle.py tag --snapshot "$SNAPSHOT")
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          lock=.github/scripts/omarchy-packages.lock.json
+          record=.github/scripts/omarchy-signing-keys.json
+          candidate=.github/scripts/omarchy-packages.candidate.lock.json
+          candidate_record=.github/scripts/omarchy-signing-keys.candidate.json
+          if [[ -e "$candidate" || -e "$candidate_record" ]]; then
+            if [[ ! -f "$candidate" || ! -f "$candidate_record" ]]; then
+              echo "::error::Candidate snapshot requires both a lock and a signing record."
+              exit 1
+            fi
+            candidate_snapshot=$(jq -er .snapshot "$candidate")
+            active_snapshot=$(jq -er .snapshot "$lock")
+            if [[ "$candidate_snapshot" == "$active_snapshot" ]]; then
+              echo "::error::Candidate snapshot must differ from the active snapshot."
+              exit 1
+            fi
+            if [[ "$candidate_snapshot" == "$SNAPSHOT" ]]; then
+              lock="$candidate"
+              record="$candidate_record"
+            fi
+          fi
+          tag=$(python3 -B .github/scripts/omarchy-package-bundle.py tag --lock "$lock" --snapshot "$SNAPSHOT")
+          {
+            echo "lock=$lock"
+            echo "record=$record"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Refuse an existing tag before building
         env:
@@ -66,13 +90,19 @@ jobs:
         id: build
         env:
           SNAPSHOT: ${{ inputs.snapshot }}
+          LOCK: ${{ steps.tag.outputs.lock }}
+          RECORD: ${{ steps.tag.outputs.record }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/omarchy-packages"
           files="$RUNNER_TEMP/omarchy-package-files"
           mkdir -m 0700 "$output"
-          python3 -B .github/scripts/omarchy-package-bundle.py build --snapshot "$SNAPSHOT" \
+          python3 -B .github/scripts/omarchy-package-bundle.py build --lock "$LOCK" --snapshot "$SNAPSHOT" \
             --work "$files" --output "$output/layout" --summary "$output/summary.json"
+          test "$(jq -er .tag "$output/summary.json")" = "$TAG"
+          python3 -B .github/scripts/omarchy_key_expiry.py --lock "$LOCK" --record "$RECORD" \
+            --verify-record --warn-days 14 --cache "$files"
           rm -rf "$files"
           {
             echo "output_dir=$output"
