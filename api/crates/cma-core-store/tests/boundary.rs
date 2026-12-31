@@ -722,3 +722,6 @@ mod control_preparation;
 
 #[path = "boundary/legacy_sessions.rs"]
 mod legacy_sessions;
+
+#[path = "boundary/failed_admission.rs"]
+mod failed_admission;

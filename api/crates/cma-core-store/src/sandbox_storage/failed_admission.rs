@@ -4,14 +4,15 @@ use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::{
-    Sandbox, SandboxEvent, SandboxEventKind, SandboxLifecycleAdmission, SandboxStatus,
-};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxLifecycleAdmission};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Document};
 use mongodb::options::ReadConcern;
 
 use crate::{sandbox_control_storage::records, CoreStore};
+
+pub mod rules;
+use rules::{applied_admission_receipt, failed_admission_history};
 
 type SandboxDecoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 type EventDecoder = fn(&Document) -> Result<SandboxEvent, SandboxStoreError>;
@@ -84,14 +85,15 @@ impl CoreStore {
         if current.as_ref().map(read_sandbox).transpose()?.as_ref() != Some(sandbox) {
             return Ok(None);
         }
+        let history = failed_admission_history(sandbox.id.as_str());
         let mut cursor = self
-        .sandbox_events()
-        .find(doc! {
-            "sandbox_id": sandbox.id.as_str(), "record.kind.type": { "$in": ["status_changed", "runtime_recovery_admitted", "revived", "rotated"] },
-        })
-        .sort(doc! { "seq": -1 })
-        .limit(3)
-        .read_concern(ReadConcern::snapshot())
+            .sandbox_events()
+            .find(doc! {
+                "sandbox_id": history.sandbox, "record.kind.type": { "$in": history.boundaries.to_vec() },
+            })
+            .sort(doc! { "seq": history.sequence_order })
+            .limit(history.limit)
+            .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .max_time(Duration::from_secs(2))
         .await
@@ -112,25 +114,22 @@ impl CoreStore {
             return Ok(None);
         };
         let mut controls = Vec::new();
-        if let Some(command) = match to {
-            SandboxStatus::Pausing => Some("pause"),
-            SandboxStatus::Reviving => Some("revive"),
-            SandboxStatus::Retiring => Some("retire"),
-            _ => None,
-        } {
+        if let Some(receipt) =
+            applied_admission_receipt(sandbox.id.as_str(), to, &event.appended_at)
+        {
             let mut cursor = self
-            .sandbox_controls()
-            .find(doc! {
-                "sandbox_id": sandbox.id.as_str(), "queued": false,
-                "record.envelope.command": command, "record.status.status": "applied",
-                "record.status.disposition": "scheduled", "record.status.at": &event.appended_at,
-            })
-            .limit(2)
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut session)
-            .max_time(Duration::from_secs(2))
-            .await
-            .map_err(unavailable)?;
+                .sandbox_controls()
+                .find(doc! {
+                    "sandbox_id": receipt.sandbox, "queued": false,
+                    "record.envelope.command": receipt.command, "record.status.status": "applied",
+                    "record.status.disposition": "scheduled", "record.status.at": receipt.at,
+                })
+                .limit(receipt.limit)
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .max_time(Duration::from_secs(2))
+                .await
+                .map_err(unavailable)?;
             while let Some(document) = cursor
                 .next(&mut session)
                 .await
@@ -151,6 +150,7 @@ impl CoreStore {
     }
 }
 
+// formal: no decision — Preserve the driver text in the existing Unavailable error.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

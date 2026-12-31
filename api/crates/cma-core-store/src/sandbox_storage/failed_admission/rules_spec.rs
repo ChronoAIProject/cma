@@ -1,0 +1,25 @@
+verus! {
+    pub open spec fn failed_admission_history_rule(sandbox: &str, query: FailedAdmissionHistory<'_>) -> bool {
+        &&& query.sandbox@ == sandbox@
+        &&& query.boundaries@[0]@ == "status_changed"@
+        &&& query.boundaries@[1]@ == "runtime_recovery_admitted"@
+        &&& query.boundaries@[2]@ == "revived"@
+        &&& query.boundaries@[3]@ == "rotated"@
+        &&& query.sequence_order == -1
+        &&& query.limit == 3
+    }
+
+    pub open spec fn applied_admission_receipt_rule(
+        sandbox: &str, status: SandboxStatus, at: &str, query: Option<AppliedAdmissionReceipt<'_>>,
+    ) -> bool {
+        &&& (query is Some) == (status is Pausing || status is Reviving || status is Retiring)
+        &&& query matches Some(lookup) ==> {
+            &&& lookup.sandbox@ == sandbox@
+            &&& lookup.at@ == at@
+            &&& lookup.limit == 2
+            &&& (lookup.command@ == "pause"@) == (status is Pausing)
+            &&& (lookup.command@ == "revive"@) == (status is Reviving)
+            &&& (lookup.command@ == "retire"@) == (status is Retiring)
+        }
+    }
+}

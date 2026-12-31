@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/failed_admission/rules_spec.rs
++++ b/src/sandbox_storage/failed_admission/rules_spec.rs
+@@ -7,3 +7,3 @@
+         &&& query.boundaries@[3]@ == "rotated"@
+-        &&& query.sequence_order == -1
++        &&& query.sequence_order != 0
+         &&& query.limit == 3

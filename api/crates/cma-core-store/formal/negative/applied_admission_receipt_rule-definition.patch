@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/failed_admission/rules_spec.rs
++++ b/src/sandbox_storage/failed_admission/rules_spec.rs
+@@ -21,3 +21,3 @@
+             &&& (lookup.command@ == "revive"@) == (status is Reviving)
+-            &&& (lookup.command@ == "retire"@) == (status is Retiring)
++            &&& (lookup.command@ == "retire"@) ==> (status is Retiring)
+         }
