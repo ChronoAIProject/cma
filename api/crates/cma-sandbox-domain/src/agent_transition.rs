@@ -1,6 +1,7 @@
 use crate::provenance_records::AgentOrigin;
 use crate::status::AgentStatus;
 use crate::store::AgentStopReason;
+use crate::typed_failure::TypedFailure;
 use crate::SandboxModelError;
 
 #[cfg(verus_keep_ghost)]
@@ -100,4 +101,22 @@ pub fn no_agent_runtime_effects(origin: &AgentOrigin, effects: AgentRuntimeEffec
         && !effects.operation
         && !effects.queued_messages
         && !effects.ready_at
+}
+
+/// Check startup failure admission and retain the revision outcome for publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_startup_failure_rule(status, failure, revision, result)))]
+pub fn plan_agent_startup_failure(
+    status: AgentStatus,
+    failure: &TypedFailure,
+    revision: u64,
+) -> Result<(AgentStatus, Option<u64>), SandboxModelError> {
+    if !matches!(status, AgentStatus::Starting)
+        || !cma_types::nonblank(failure.class.as_str())
+        || !cma_types::nonblank(failure.detail.as_str())
+    {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.failure",
+        });
+    }
+    Ok((status.transition(AgentStatus::Failed)?, revision.checked_add(1)))
 }

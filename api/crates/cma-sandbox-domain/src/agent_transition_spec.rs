@@ -57,4 +57,23 @@ pub open spec fn agent_runtime_effects_rule(
         || effects.ready_at
 }
 
+pub open spec fn agent_startup_failure_rule(
+    status: AgentStatus, failure: &TypedFailure, revision: u64,
+    result: Result<(AgentStatus, Option<u64>), SandboxModelError>,
+) -> bool {
+    if status is Starting
+        && cma_types::resource_access::has_non_whitespace(failure.class@)
+        && cma_types::resource_access::has_non_whitespace(failure.detail@)
+    {
+        &&& result is Ok && result->Ok_0.0 is Failed
+        &&& if revision == u64::MAX {
+            result->Ok_0.1 is None
+        } else {
+            result->Ok_0.1 is Some && result->Ok_0.1->Some_0 as int == revision as int + 1
+        }
+    } else {
+        result == Err(SandboxModelError::InvalidValue { field: "agent.failure" })
+    }
+}
+
 } // verus!

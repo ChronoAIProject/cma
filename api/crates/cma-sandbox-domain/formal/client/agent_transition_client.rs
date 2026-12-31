@@ -1,3 +1,5 @@
+use cma_sandbox_domain::agent_transition::plan_agent_startup_failure;
+use cma_sandbox_domain::typed_failure::TypedFailure;
 use cma_sandbox_domain::agent::AgentOrigin;
 use cma_sandbox_domain::agent_transition::{no_agent_runtime_effects, AgentRuntimeEffects};
 use cma_sandbox_domain::agent_transition::{plan_agent_transition, AgentTransitionStamp, AgentTransitionState};
@@ -52,6 +54,26 @@ pub fn check_agent_runtime_effects() {
     let involved = no_agent_runtime_effects(&lifecycle, present);
     let manual = no_agent_runtime_effects(&AgentOrigin::Manual, empty);
     assert(fresh && !involved && !manual); // checks agent_runtime_effects_rule with agent_transition_client::check_agent_runtime_effects in store_cases::agent_lifecycle_rollback_requires_all_runtime_effects_absent
+}
+
+pub fn check_agent_startup_failure() {
+    proof {
+        reveal_strlit("class");
+        reveal_strlit("detail");
+        reveal_strlit(" ");
+        assert(!"class"@[0].is_whitespace());
+        assert(!"detail"@[0].is_whitespace());
+        assert(forall|i: int| 0 <= i < " "@.len() ==> (#[trigger] " "@[i]).is_whitespace());
+    }
+    let failure = TypedFailure { class: "class".to_owned(), detail: "detail".to_owned() };
+    let blank = TypedFailure { class: "class".to_owned(), detail: " ".to_owned() };
+    let next = plan_agent_startup_failure(AgentStatus::Starting, &failure, 6);
+    let overflow = plan_agent_startup_failure(AgentStatus::Starting, &failure, u64::MAX);
+    let refused = plan_agent_startup_failure(AgentStatus::Starting, &blank, u64::MAX);
+    let ghost accurate = next == Ok((AgentStatus::Failed, Some(7)))
+        && overflow == Ok((AgentStatus::Failed, None))
+        && refused == Err(SandboxModelError::InvalidValue { field: "agent.failure" });
+    assert(accurate); // checks agent_startup_failure_rule with agent_transition_client::check_agent_startup_failure in store_cases::agent_startup_failure_keeps_refusal_and_mutation_order
 }
 
 } // verus!

@@ -360,20 +360,15 @@ impl Agent {
         self.transition(AgentStatus::Deleting, at, None)
     }
 
+    // formal: core — Apply the startup-failure plan, reporting revision exhaustion after the retained fields are written. | agent_transition::plan_agent_startup_failure
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
-        if self.status != AgentStatus::Starting
-            || failure.class.trim().is_empty()
-            || failure.detail.trim().is_empty()
-        {
-            return Err(SandboxModelError::invalid_value("agent.failure"));
-        }
-        self.status = self.status.transition(AgentStatus::Failed)?;
+        let (status, revision) = crate::agent_transition::plan_agent_startup_failure(
+            self.status, &failure, self.revision,
+        )?;
+        self.status = status;
         self.failure = Some(failure);
         self.updated_at = at;
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        self.revision = revision.ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
         Ok(())
     }
 

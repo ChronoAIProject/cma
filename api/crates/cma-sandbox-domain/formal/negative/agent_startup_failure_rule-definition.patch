@@ -1,0 +1,9 @@
+--- a/src/agent_transition_spec.rs
++++ b/src/agent_transition_spec.rs
+@@ -68,5 +68,5 @@
+         &&& result is Ok && result->Ok_0.0 is Failed
+         &&& if revision == u64::MAX {
+-            result->Ok_0.1 is None
++            result->Ok_0.1 is None || result->Ok_0.1 == Some(u64::MAX)
+         } else {
+             result->Ok_0.1 is Some && result->Ok_0.1->Some_0 as int == revision as int + 1

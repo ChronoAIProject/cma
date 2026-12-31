@@ -5039,6 +5039,7 @@ text = "Check the current Agent transition and select the exact lifecycle fields
 items = [
     "agent_transition",
     "agent_transition::plan_agent_transition",
+    "agent_transition::plan_agent_startup_failure",
     "agent_transition::no_agent_runtime_effects",
     "agent_transition::AgentRuntimeEffects",
     "agent_transition::AgentRuntimeEffects::work_receipts",

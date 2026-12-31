@@ -1,0 +1,8 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -119,4 +119,4 @@
+         });
+     }
+-    Ok((status.transition(AgentStatus::Failed)?, revision.checked_add(1)))
++    Ok((status.transition(AgentStatus::Failed)?, Some(revision.saturating_add(1))))
+ }

@@ -1651,3 +1651,50 @@ fn agent_lifecycle_rollback_requires_all_runtime_effects_absent() {
         assert!(!changed.has_no_runtime_effects(), "{label}");
     }
 }
+
+#[test]
+fn agent_startup_failure_keeps_refusal_and_mutation_order() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_domain::typed_failure::TypedFailure;
+    use cma_sandbox_domain::SandboxModelError;
+    use cma_types::SubjectId;
+
+    let now = "2026-01-01T00:00:00Z";
+    let at = "2026-01-01T00:01:00Z";
+    let mut original = sample_agent(&SubjectId("owner".into()), now);
+    let failure = TypedFailure { class: "startup".into(), detail: "could not start".into() };
+    let mut not_starting = original.clone();
+    assert_eq!(
+        not_starting.fail(failure.clone(), at.into()),
+        Err(SandboxModelError::invalid_value("agent.failure"))
+    );
+    assert_eq!(not_starting, original);
+
+    original.status = AgentStatus::Starting;
+    let mut blank = original.clone();
+    blank.revision = u64::MAX;
+    let before = blank.clone();
+    assert_eq!(
+        blank.fail(TypedFailure { class: "startup".into(), detail: "\u{2003}\t".into() }, at.into()),
+        Err(SandboxModelError::invalid_value("agent.failure"))
+    );
+    assert_eq!(blank, before);
+
+    let mut accepted = original.clone();
+    accepted.fail(failure.clone(), at.into()).unwrap();
+    assert_eq!(accepted.status, AgentStatus::Failed);
+    assert_eq!(accepted.failure.as_ref(), Some(&failure));
+    assert_eq!(accepted.updated_at, at);
+    assert_eq!(accepted.revision, 2);
+
+    let mut exhausted = original;
+    exhausted.revision = u64::MAX;
+    assert_eq!(
+        exhausted.fail(failure.clone(), at.into()),
+        Err(SandboxModelError::invalid_value("agent.revision"))
+    );
+    assert_eq!(exhausted.status, AgentStatus::Failed);
+    assert_eq!(exhausted.failure.as_ref(), Some(&failure));
+    assert_eq!(exhausted.updated_at, at);
+    assert_eq!(exhausted.revision, u64::MAX);
+}
