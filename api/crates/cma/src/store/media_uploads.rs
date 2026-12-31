@@ -7,6 +7,7 @@ use cma_conversation_service::media_continuations::{
     continuation_policy::artifact_slot_matches, MediaError as Error,
 };
 use layer2_core::sandbox::agent_attachments::AgentAttachment;
+use layer2_core::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use mongodb::bson::{doc, Document};
 pub(super) const COLLECTION: &str = "binding_event_media_uploads";
 fn read(row: &Document) -> Result<MediaUploadRecord, Error> {
