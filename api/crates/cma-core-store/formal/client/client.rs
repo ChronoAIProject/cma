@@ -845,6 +845,7 @@ mod writer_admission_client;
 
 mod suggestions_client;
 
+mod image_update_ingress_client;
 mod open_reply_loss_client;
 
 mod legacy_history_client;
