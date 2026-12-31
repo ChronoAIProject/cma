@@ -6,7 +6,7 @@ use layer2_core::trigger_domain::{Launch, TriggerTarget};
 
 use crate::rules::{
     launch_resource_identity_matches, worker_agent_origin, worker_profile_digest_matches,
-    LaunchResourceIdentity,
+    worker_source_launch_identity_matches, LaunchResourceIdentity,
 };
 
 use super::agent::valid_creation_key;
@@ -61,8 +61,22 @@ impl LaunchWorker {
                         )
                     })?
                     .is_some_and(|source| {
-                        source.trigger_id == launch.trigger_id
-                            && source.resolved_agent_matches(&agent)
+                        worker_source_launch_identity_matches(
+                            launch.trigger_id.as_str(),
+                            source.trigger_id.as_str(),
+                            LaunchResourceIdentity {
+                                owner: source.owner.as_str(),
+                                sandbox: source.resolution.sandbox.id().map(|id| id.as_str()),
+                                workspace: source.resolution.workspace.id().map(|id| id.as_str()),
+                                agent: source.resolution.agent.id().map(|id| id.as_str()),
+                            },
+                            LaunchResourceIdentity {
+                                owner: agent.owner.as_str(),
+                                sandbox: Some(agent.sandbox_id.as_str()),
+                                workspace: Some(agent.workspace_id.as_str()),
+                                agent: Some(agent.id.as_str()),
+                            },
+                        )
                     })
             }
             _ => return Ok(None),

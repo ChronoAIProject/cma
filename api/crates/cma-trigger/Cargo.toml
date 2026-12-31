@@ -456,6 +456,7 @@ items = [
     "rules::FrozenProfileSource::ExistingOrCatalogue",
     "rules::worker_frozen_profile_source",
     "rules::worker_catalogue_profile_recheck",
+    "rules::worker_source_launch_identity_matches",
     "rules::FrozenRevisionObservation",
     "rules::FrozenRevisionObservation::Found",
     "rules::FrozenRevisionObservation::Found::0",

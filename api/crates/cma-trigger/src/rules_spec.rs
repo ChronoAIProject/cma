@@ -383,6 +383,15 @@ pub open spec fn launch_resource_identity_result(expected: LaunchResourceIdentit
         && same_optional_resource(expected.agent, actual.agent))
 }
 
+pub open spec fn worker_source_launch_identity_result(
+    trigger: &str, source_trigger: &str, source: LaunchResourceIdentity,
+    observed: LaunchResourceIdentity, matches: bool,
+) -> bool {
+    let hierarchy = launch_resource_identity_result(source, observed, true);
+    &&& matches ==> trigger@ == source_trigger@ && hierarchy
+    &&& trigger@ == source_trigger@ && hierarchy ==> matches
+}
+
 pub open spec fn worker_profile_reference_result(
     expected: (&str, u32), loaded: (&str, u32), reuse: bool,
 ) -> bool {

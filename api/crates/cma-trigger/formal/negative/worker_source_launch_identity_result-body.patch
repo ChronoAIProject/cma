@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1451,3 +1451,3 @@
+ ) -> bool {
+-    trigger == source_trigger && launch_resource_identity_matches(source, observed)
++    launch_resource_identity_matches(source, observed)
+ }

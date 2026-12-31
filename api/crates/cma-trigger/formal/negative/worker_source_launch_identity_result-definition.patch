@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -390,3 +390,3 @@
+     let hierarchy = launch_resource_identity_result(source, observed, true);
+-    &&& matches ==> trigger@ == source_trigger@ && hierarchy
++    &&& matches ==> hierarchy
+     &&& trigger@ == source_trigger@ && hierarchy ==> matches

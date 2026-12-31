@@ -29,6 +29,7 @@ use cma_trigger::rules::{
     worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
     worker_frozen_revision_observation, FrozenRevisionObservation,
     worker_poll_delay_floor,
+    worker_source_launch_identity_matches,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -372,6 +373,24 @@ pub fn check_worker_existing_conversation_slots(
     assert(created is None);
     let queued = worker_existing_conversation_slots(Reused(7u32), Reused(19u32), Reused(23u32), FirstMessageDelivery::Queued);
     assert(queued is None);
+}
+
+pub fn check_worker_source_launch_identity() {
+    proof {
+        reveal_strlit("trigger");
+        reveal_strlit("foreign");
+        reveal_strlit("agent");
+    }
+    let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
+    let observed = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
+    let wrong_trigger = worker_source_launch_identity_matches("trigger", "foreign", source, observed);
+    assert(!wrong_trigger); // checks worker_source_launch_identity_result with check_worker_source_launch_identity in existing_source_launch_requires_the_original_trigger_and_hierarchy
+    let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
+    let foreign = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("foreign") };
+    assert(!worker_source_launch_identity_matches("trigger", "trigger", source, foreign));
+    let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
+    let observed = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
+    assert(worker_source_launch_identity_matches("trigger", "trigger", source, observed));
 }
 
 pub fn check_worker_frozen_context_key(expected: FrozenContextKeyView, observed: FrozenContextKeyView) {

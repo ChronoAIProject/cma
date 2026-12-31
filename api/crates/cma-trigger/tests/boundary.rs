@@ -3040,6 +3040,44 @@ fn ready_poll_delay_uses_the_exact_thirty_second_floor() {
 }
 
 #[test]
+fn existing_source_launch_requires_the_original_trigger_and_hierarchy() {
+    let original = || LaunchResourceIdentity {
+        owner: "owner",
+        sandbox: Some("sandbox"),
+        workspace: Some("workspace"),
+        agent: Some("agent"),
+    };
+    assert!(worker_source_launch_identity_matches(
+        "trigger",
+        "trigger",
+        original(),
+        original()
+    ));
+    assert!(!worker_source_launch_identity_matches(
+        "trigger",
+        "foreign",
+        original(),
+        original()
+    ));
+    let mut crossed = original();
+    crossed.owner = "foreign-owner";
+    assert!(!worker_source_launch_identity_matches(
+        "trigger",
+        "trigger",
+        original(),
+        crossed
+    ));
+    let mut crossed = original();
+    crossed.agent = None;
+    assert!(!worker_source_launch_identity_matches(
+        "trigger",
+        "trigger",
+        crossed,
+        original()
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

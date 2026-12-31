@@ -1441,6 +1441,17 @@ pub fn launch_resource_identity_matches(
         && expected.agent == actual.agent
 }
 
+// Rule — A retained source Launch must belong to the same Trigger and name this exact admitted hierarchy.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_source_launch_identity_result(trigger, source_trigger, source, observed, matches)))]
+pub fn worker_source_launch_identity_matches(
+    trigger: &str,
+    source_trigger: &str,
+    source: LaunchResourceIdentity<'_>,
+    observed: LaunchResourceIdentity<'_>,
+) -> bool {
+    trigger == source_trigger && launch_resource_identity_matches(source, observed)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LaunchProfilePin<'a> {
     pub id: &'a str,
