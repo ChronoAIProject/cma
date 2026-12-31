@@ -130,12 +130,12 @@ async fn bearer_and_service_key_reject_bad_status_and_oversized_introspection() 
         let key_result = key.authenticate(&headers).await;
         assert_eq!(
             access_result.as_ref().map(|view| view.subject.as_str()),
-            expected.as_ref(),
+            expected.as_ref().copied(),
             "bearer {token}"
         );
         assert_eq!(
             key_result.as_ref().map(|view| view.subject.as_str()),
-            expected.as_ref(),
+            expected.as_ref().copied(),
             "service key {token}"
         );
     }
