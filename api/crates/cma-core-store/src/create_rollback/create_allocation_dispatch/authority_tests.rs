@@ -508,3 +508,48 @@ async fn receipt_update_binds_the_original_post_and_excludes_both_outcomes() {
         doc! { "$set": { "op_create_provider_posts.claim.refused": true } }
     );
 }
+
+#[test]
+fn a_checkpoint_view_names_the_resource_and_keeps_every_field_of_its_post() {
+    let post = |resource: &str| -> AllocationPost {
+        bson::deserialize_from_document(doc! {
+            "allocation": {
+                "sandbox_id": "sbx-journal", "allocation_id": "sbx-sbx-journal",
+                "operation_id": "create-journal", "originating_fence": 6_i64,
+                "runtime_generation": 7_i64,
+            },
+            "scope": "a".repeat(64), "namespace": "fixture-namespace", "resource": resource,
+            "name": "post-name", "request_digest": "digest-original",
+        })
+        .unwrap()
+    };
+    let object = AllocationObject {
+        uid: "object-uid".into(),
+        resource_version: "3".into(),
+    };
+    for (resource, is_claim) in [("claim", true), ("sandbox", false)] {
+        for (object, refused) in [(Some(object.clone()), false), (None, true), (None, false)] {
+            let record = RecordedAllocationPost {
+                post: post(resource),
+                object,
+                claim_cleanup: None,
+                refused,
+            };
+            let view = checkpoint_post(&record);
+            assert_eq!(view.post.is_claim, is_claim, "{resource}");
+            assert_eq!(view.post.scope, "a".repeat(64));
+            assert_eq!(view.post.namespace, "fixture-namespace");
+            assert_eq!(view.post.name, "post-name");
+            assert_eq!(view.post.request_digest, "digest-original");
+            let allocation = &view.post.allocation;
+            assert_eq!(allocation.sandbox_id, "sbx-journal");
+            assert_eq!(allocation.allocation_id, "sbx-sbx-journal");
+            assert_eq!(allocation.operation_id, "create-journal");
+            assert_eq!(allocation.originating_fence, 6);
+            assert_eq!(allocation.runtime_generation, 7);
+            let stored = record.object.is_some();
+            assert_eq!(view.object, stored.then_some(("object-uid", "3")));
+            assert_eq!(view.refused, refused);
+        }
+    }
+}
