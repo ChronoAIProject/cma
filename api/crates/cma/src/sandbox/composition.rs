@@ -460,7 +460,7 @@ impl SandboxLifecycleComposition {
             "capacity recovery is assembled once"
         );
         self.capacity_recovery = Some(SandboxScheduler::for_capacity_recovery(
-            super::capacity_scheduler::CapacityRecoverySweep::new(
+            super::capacity_scheduler::capacity_recovery_sweep(
                 store,
                 service.clone(),
                 self.capacity_worker.clone(),

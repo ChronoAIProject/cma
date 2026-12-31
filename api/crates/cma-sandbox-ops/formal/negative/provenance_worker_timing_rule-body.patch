@@ -1,0 +1,7 @@
+--- a/src/provenance_backfill_rules.rs
++++ b/src/provenance_backfill_rules.rs
+@@ -125,3 +125,3 @@
+     ProvenanceWorkerTiming {
+-        startup_delay_seconds: 30,
++        startup_delay_seconds: 29,
+         io_timeout_seconds: 15,

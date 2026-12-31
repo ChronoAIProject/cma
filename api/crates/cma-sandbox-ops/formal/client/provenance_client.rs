@@ -51,4 +51,12 @@ pub fn check_provenance_item_rule(outcome: Result<Option<bool>, ()>) {
     let refused = provenance_item(Err(()));
     assert(refused == Some((0u16, 1u16))); // checks provenance_item_rule with provenance_client::check_provenance_item_rule in provenance_backfill::provenance_item_rule
 }
+
+pub fn check_provenance_worker_timing_rule() {
+    let timing = provenance_worker_timing();
+    assert(timing.startup_delay_seconds == 30); // checks provenance_worker_timing_rule with provenance_client::check_provenance_worker_timing_rule in provenance_backfill::worker_launch_keeps_startup_clear_and_cancels_io
+    assert(timing.io_timeout_seconds == 15);
+    assert(timing.scan_delay_millis == 0);
+    assert(timing.item_delay_millis == 250);
+}
 }

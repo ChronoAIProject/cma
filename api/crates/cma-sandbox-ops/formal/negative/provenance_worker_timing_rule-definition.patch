@@ -1,0 +1,7 @@
+--- a/src/provenance_backfill_rules_spec.rs
++++ b/src/provenance_backfill_rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn provenance_worker_timing_rule(timing: ProvenanceWorkerTiming) -> bool {
+-    timing.startup_delay_seconds == 30
++    timing.startup_delay_seconds <= 30
+         && timing.io_timeout_seconds == 15

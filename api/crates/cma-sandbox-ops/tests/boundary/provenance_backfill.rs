@@ -155,3 +155,65 @@ async fn activation_never_falls_back_to_legacy_scan() {
     assert_eq!(offsets, [0, 0, 0, 5, 5, 10, 310]);
     assert_eq!(times[6] - times[5], Duration::from_secs(300));
 }
+
+#[tokio::test(start_paused = true)]
+async fn worker_launch_keeps_startup_clear_and_cancels_io() {
+    use cma_sandbox_ops::provenance_backfill_worker::spawn;
+    use tokio::time::{advance, Instant};
+
+    struct PendingCapture(tokio::sync::oneshot::Sender<()>);
+
+    #[async_trait::async_trait]
+    impl ProvenanceBackfill for PendingCapture {
+        async fn durable(
+            &self,
+            worker: &str,
+        ) -> Result<Option<Option<ProvenanceBackfillProgress>>, SandboxStoreError> {
+            assert_eq!(worker, "worker-identity");
+            let _retained = &self.0;
+            std::future::pending::<()>().await;
+            unreachable!("the shutdown branch should drop the in-flight read")
+        }
+
+        async fn scan(&self, _: &PageRequest) -> Result<Option<ProvenancePage>, SandboxStoreError> {
+            panic!("the durable read has not completed")
+        }
+
+        async fn capture(
+            &self,
+            _: &AgentId,
+        ) -> Result<Option<ProvenanceBackfillOutcome>, SandboxStoreError> {
+            panic!("the durable read has not completed")
+        }
+    }
+
+    let start = Instant::now();
+    let (stop, shutdown) = watch::channel(false);
+    let (started_tx, mut started) = tokio::sync::oneshot::channel();
+    let (drop_signal, dropped) = tokio::sync::oneshot::channel();
+    let handle = spawn(shutdown, move |timing| {
+        assert_eq!(timing.io_timeout_seconds, 15);
+        assert_eq!(timing.scan_delay_millis, 0);
+        assert_eq!(timing.item_delay_millis, 250);
+        started_tx.send(Instant::now()).unwrap();
+        (PendingCapture(drop_signal), "worker-identity".into())
+    });
+    tokio::task::yield_now().await;
+    advance(Duration::from_secs(29)).await;
+    assert!(matches!(
+        started.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    advance(Duration::from_secs(1)).await;
+    assert_eq!(started.await.unwrap() - start, Duration::from_secs(30));
+    stop.send(true).unwrap();
+    handle.await.unwrap();
+    assert!(dropped.await.is_err());
+
+    let (cancel, shutdown) = watch::channel(false);
+    let handle = spawn::<PendingCapture>(shutdown, |_| {
+        panic!("shutdown must win before opening the port")
+    });
+    cancel.send(true).unwrap();
+    handle.await.unwrap();
+}

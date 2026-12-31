@@ -1,6 +1,9 @@
 //! Run the provenance worker under the shared background budget and shutdown.
 
-use cma_sandbox_ops::provenance_backfill::{self, ProvenanceBackfill, ProvenancePage};
+use cma_sandbox_ops::{
+    provenance_backfill::{ProvenanceBackfill, ProvenancePage},
+    provenance_backfill_worker,
+};
 use layer2_core::{
     sandbox::store::{
         AgentProvenanceBackfillStore, PageRequest, ProvenanceBackfillOutcome,
@@ -13,8 +16,6 @@ use tokio::{sync::watch, task::JoinHandle};
 
 #[cfg(test)]
 const PAGE_SIZE: u16 = 25;
-const ITEM_DELAY: Duration = Duration::from_millis(250);
-const IO_DEADLINE: Duration = Duration::from_secs(15);
 
 pub(crate) struct AgentProvenanceBackfill {
     store: Arc<dyn AgentProvenanceBackfillStore>,
@@ -29,49 +30,42 @@ impl AgentProvenanceBackfill {
         }
     }
 
-    pub(crate) fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
-        tokio::spawn(async move {
-            tokio::select! {
-                biased;
-                _ = crate::shutdown::signalled(shutdown.clone()) => (),
-                _ = self.run(&mut shutdown) => (),
-            }
+    pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+        provenance_backfill_worker::spawn(shutdown, move |timing| {
+            let io_deadline = Duration::from_secs(timing.io_timeout_seconds);
+            let scan = crate::background::BackgroundWork::new(
+                self.budget.clone(),
+                "provenance_scan",
+                io_deadline,
+                Duration::from_millis(timing.scan_delay_millis),
+            );
+            let item = crate::background::BackgroundWork::new(
+                self.budget,
+                "provenance_item",
+                io_deadline,
+                Duration::from_millis(timing.item_delay_millis),
+            );
+            let worker = uuid::Uuid::new_v4().to_string();
+            (
+                BudgetedBackfill {
+                    store: self.store,
+                    scan,
+                    item,
+                },
+                worker,
+            )
         })
-    }
-
-    async fn run(&self, shutdown: &mut watch::Receiver<bool>) {
-        // Leave startup and initial user reconnection free of migration traffic.
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        let scan = crate::background::BackgroundWork::new(
-            self.budget.clone(),
-            "provenance_scan",
-            IO_DEADLINE,
-            Duration::ZERO,
-        );
-        let item = crate::background::BackgroundWork::new(
-            self.budget.clone(),
-            "provenance_item",
-            IO_DEADLINE,
-            ITEM_DELAY,
-        );
-        let worker = uuid::Uuid::new_v4().to_string();
-        let backfill = BudgetedBackfill {
-            store: self.store.as_ref(),
-            scan,
-            item,
-        };
-        provenance_backfill::run(&backfill, &worker, shutdown).await;
     }
 }
 
-struct BudgetedBackfill<'a> {
-    store: &'a dyn AgentProvenanceBackfillStore,
+struct BudgetedBackfill {
+    store: Arc<dyn AgentProvenanceBackfillStore>,
     scan: crate::background::BackgroundWork,
     item: crate::background::BackgroundWork,
 }
 
 #[async_trait::async_trait]
-impl ProvenanceBackfill for BudgetedBackfill<'_> {
+impl ProvenanceBackfill for BudgetedBackfill {
     async fn durable(
         &self,
         worker: &str,
@@ -105,4 +99,5 @@ impl ProvenanceBackfill for BudgetedBackfill<'_> {
 }
 
 #[cfg(test)]
+#[path = "provenance_backfill/tests.rs"]
 mod tests;

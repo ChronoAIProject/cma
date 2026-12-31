@@ -7,10 +7,11 @@ use tokio::sync::{watch, Notify};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 
-use super::capacity_scheduler::CapacityRecoverySweep;
 use super::worker::SandboxWorker;
 use super::workspace_worker::WorkspaceWorker;
 use crate::agent_manager::shard_router::DispatchRouting;
+use crate::store::agent_capacity_recovery::RecoveryCursor;
+use cma_sandbox_ops::capacity_scheduler::CapacityRecoverySweep;
 
 const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(3);
 const SUPERVISION_INTERVAL: Duration = Duration::from_secs(1);
@@ -113,7 +114,7 @@ struct RoutedSweep<W> {
 }
 
 #[async_trait::async_trait]
-impl SandboxSweep for CapacityRecoverySweep {
+impl SandboxSweep for CapacityRecoverySweep<RecoveryCursor> {
     async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
         CapacityRecoverySweep::run_due(self, now)
             .await
@@ -159,7 +160,9 @@ pub(crate) fn routed_sandbox_sweep_task(
 }
 
 impl SandboxScheduler {
-    pub(crate) fn for_capacity_recovery(worker: Arc<CapacityRecoverySweep>) -> Self {
+    pub(crate) fn for_capacity_recovery(
+        worker: Arc<CapacityRecoverySweep<RecoveryCursor>>,
+    ) -> Self {
         Self {
             worker,
             sweep_interval: Duration::from_secs(5),

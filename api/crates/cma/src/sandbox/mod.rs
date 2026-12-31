@@ -6,6 +6,7 @@ mod agent_skills;
 pub(crate) use agent_skills::validate_skill_selection;
 mod agent_worker;
 pub(crate) use agent_worker::support::lifecycle_failure::AgentStartupWrites;
+#[path = "capacity_scheduler_port.rs"]
 mod capacity_scheduler;
 mod composition;
 mod credential;
@@ -23,6 +24,7 @@ mod live_agents;
 mod native_image_update;
 pub(crate) mod native_prepared;
 use cma_sandbox_ops::policy;
+#[path = "provenance_backfill_port.rs"]
 mod provenance_backfill;
 pub(crate) mod provision_pool_v2;
 use cma_sandbox_ops::model_request_budget;

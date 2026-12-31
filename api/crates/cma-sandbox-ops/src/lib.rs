@@ -43,6 +43,7 @@ pub mod agent_worker {
     pub mod startup_timing;
 }
 pub mod capacity_scheduler;
+pub mod capacity_scheduler_commit;
 pub mod capacity_scheduler_rules;
 pub mod credential_delivery;
 pub mod credential_delivery_rules;
@@ -98,6 +99,7 @@ pub mod pool_cleanup;
 pub mod pool_cleanup_rules;
 pub mod provenance_backfill;
 pub mod provenance_backfill_rules;
+pub mod provenance_backfill_worker;
 pub mod reconciliation_binding_holds;
 pub mod reconciliation_diagnostics;
 pub mod reconciliation_direct_update;

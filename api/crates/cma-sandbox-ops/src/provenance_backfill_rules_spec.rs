@@ -45,4 +45,12 @@ pub open spec fn provenance_item_rule(outcome: Result<Option<bool>, ()>, result:
         }
     }
 }
+
+pub open spec fn provenance_worker_timing_rule(timing: ProvenanceWorkerTiming) -> bool {
+    timing.startup_delay_seconds == 30
+        && timing.io_timeout_seconds == 15
+        && timing.scan_delay_millis == 0
+        && timing.item_delay_millis == 250
+}
+
 }

@@ -109,3 +109,23 @@ pub fn provenance_item(outcome: Result<Option<bool>, ()>) -> Option<(u16, u16)> 
         Err(()) => Some((0, 1)),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProvenanceWorkerTiming {
+    pub startup_delay_seconds: u64,
+    pub io_timeout_seconds: u64,
+    pub scan_delay_millis: u64,
+    pub item_delay_millis: u64,
+}
+
+// Rule — Delay provenance work for thirty seconds. Use the same I/O bound for each operation, with only item writes throttled.
+#[cfg_attr(verus_keep_ghost, verus_spec(timing => ensures provenance_worker_timing_rule(timing)))]
+pub fn provenance_worker_timing() -> ProvenanceWorkerTiming {
+    ProvenanceWorkerTiming {
+        startup_delay_seconds: 30,
+        io_timeout_seconds: 15,
+        scan_delay_millis: 0,
+        item_delay_millis: 250,
+    }
+}

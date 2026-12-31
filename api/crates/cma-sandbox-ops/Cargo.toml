@@ -2536,6 +2536,8 @@ check = "exports"
 text = "Schedule bounded, already-admitted capacity recovery through discovery and execution ports."
 items = [
     "capacity_scheduler",
+    "capacity_scheduler_commit",
+    "capacity_scheduler_commit::counts_recorded_completion",
     "capacity_scheduler::AcceptedRecovery",
     "capacity_scheduler::AcceptedRecovery::discover",
     "capacity_scheduler::AcceptedRecovery::installed",
@@ -2599,6 +2601,14 @@ items = [
     "provenance_backfill_rules::provenance_durable",
     "provenance_backfill_rules::provenance_item",
     "provenance_backfill_rules::provenance_page",
+    "provenance_backfill_rules::ProvenanceWorkerTiming",
+    "provenance_backfill_rules::ProvenanceWorkerTiming::startup_delay_seconds",
+    "provenance_backfill_rules::ProvenanceWorkerTiming::io_timeout_seconds",
+    "provenance_backfill_rules::ProvenanceWorkerTiming::scan_delay_millis",
+    "provenance_backfill_rules::ProvenanceWorkerTiming::item_delay_millis",
+    "provenance_backfill_rules::provenance_worker_timing",
+    "provenance_backfill_worker",
+    "provenance_backfill_worker::spawn",
 ]
 
 [[package.metadata.cma.does]]

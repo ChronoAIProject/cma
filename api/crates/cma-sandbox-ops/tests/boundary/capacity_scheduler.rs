@@ -315,3 +315,28 @@ fn capacity_recovery_counts_rule() {
     assert_eq!(capacity_recovery_counts(Ok(false)), (0, 0));
     assert_eq!(capacity_recovery_counts(Err(())), (0, 1));
 }
+
+#[test]
+fn counts_only_recorded_completed_capacity_work() {
+    use cma_sandbox_ops::capacity_scheduler_commit::counts_recorded_completion;
+    use layer2_core::sandbox::agent_capacity_recovery::{
+        ports::CommitOutcome, state::RecoveryPhase,
+    };
+
+    let (_, work) = super::capacity_recovery::recovery_fixture();
+    for (phase, expected) in [
+        (RecoveryPhase::Admitted, false),
+        (RecoveryPhase::Attaching, false),
+        (RecoveryPhase::Superseded, false),
+        (RecoveryPhase::Completed, true),
+    ] {
+        let mut recorded = work.clone();
+        recorded.phase = phase;
+        assert_eq!(
+            counts_recorded_completion(CommitOutcome::Recorded(recorded)),
+            expected
+        );
+    }
+    assert!(!counts_recorded_completion(CommitOutcome::KnownAbort));
+    assert!(!counts_recorded_completion(CommitOutcome::Unknown));
+}
