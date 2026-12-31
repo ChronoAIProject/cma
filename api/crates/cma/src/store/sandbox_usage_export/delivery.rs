@@ -8,8 +8,7 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 
-mod cursor_v1;
-use cursor_v1::StoredCursorV1;
+use cma_usage::StoredCursorV1;
 #[cfg(test)]
 pub(super) mod compatibility_tests;
 use futures_util::TryStreamExt;

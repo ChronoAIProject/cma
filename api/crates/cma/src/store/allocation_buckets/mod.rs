@@ -1,5 +1,16 @@
 //! Disposable daily/hourly projections; the allocated ledger remains authoritative.
-mod materialize;
+#[cfg(test)]
+mod materialize {
+    pub(super) use cma_usage::allocation_buckets::build_covered;
+
+    pub(super) fn build(
+        state: &super::SandboxUsage,
+        events: &[layer2_core::sandbox_usage::UsageEvent],
+        range: super::Range,
+    ) -> super::Result<super::DayBucket> {
+        build_covered(state, events, range, range.to)
+    }
+}
 mod publication;
 mod reads;
 mod schema;

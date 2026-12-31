@@ -2003,6 +2003,132 @@ items = [
     "completeness_contract::Statement::validate",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the retained delivery cursor and measured inventory BSON keys and page ranges."
+items = [
+    "StoredCursorV1",
+    "measured_export_keys",
+    "measured_export_keys::KeyError",
+    "measured_export_keys::KeyError::Unavailable",
+    "measured_export_keys::KeyError::Corrupt",
+    "measured_export_keys::bridge",
+    "measured_export_keys::head",
+    "measured_export_keys::hold",
+    "measured_export_keys::id",
+    "measured_export_keys::key",
+    "measured_export_keys::page",
+    "measured_export_keys::prefix",
+    "measured_export_keys::stream",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Calculate the UTC day and reset time used by visitor launch allowance."
+items = [
+    "LaunchAdmissionPolicy",
+    "LaunchAdmissionPolicy::Baseline",
+    "LaunchAdmissionPolicy::VisitorAllowance",
+    "visitor_launch_day",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode measured minute facts and publication events with the retained wire fields."
+items = [
+    "measured_export_payload",
+    "measured_export_payload::MeasuredEventStream",
+    "measured_export_payload::MeasuredEventStream::namespace",
+    "measured_export_payload::MeasuredEventStream::id",
+    "measured_export_payload::MeasuredEventStream::sequence",
+    "measured_export_payload::MeasuredEventStream::previous_digest",
+    "measured_export_payload::MeasuredEventStream::owner_issuer",
+    "measured_export_payload::MeasuredEventStream::owner",
+    "measured_export_payload::MeasuredEventStream::sandbox_id",
+    "measured_export_payload::MeasuredEventStream::source_epoch",
+    "measured_export_payload::MeasuredResource",
+    "measured_export_payload::MeasuredResource::runtime_id",
+    "measured_export_payload::MeasuredResource::runtime_generation",
+    "measured_export_payload::MeasuredResource::home_id",
+    "measured_export_payload::MeasuredResource::home_generation",
+    "measured_export_payload::fact",
+    "measured_export_payload::event",
+    "measured_export_payload::open",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve typed measured inventory, publication head, binding and lease records."
+items = [
+    "measured_export_records",
+    "measured_export_records::MeasuredRecordError",
+    "measured_export_records::MeasuredRecordError::Record",
+    "measured_export_records::MeasuredRecordError::Unavailable",
+    "measured_export_records::MeasuredRecordError::Corrupt",
+    "measured_export_records::MeasuredStream",
+    "measured_export_records::MeasuredStream::id",
+    "measured_export_records::MeasuredStream::source_stream",
+    "measured_export_records::MeasuredStream::source_epoch",
+    "measured_export_records::MeasuredStream::namespace",
+    "measured_export_records::MeasuredStream::owner",
+    "measured_export_records::MeasuredStream::owner_issuer",
+    "measured_export_records::MeasuredStream::sandbox_id",
+    "measured_export_records::MeasuredStream::capture_start",
+    "measured_export_records::MeasuredStream::tracking_started_at",
+    "measured_export_records::MeasuredStream::next_minute",
+    "measured_export_records::MeasuredStream::replay_minute",
+    "measured_export_records::MeasuredStream::replay_turn",
+    "measured_export_records::MeasuredStream::sequence",
+    "measured_export_records::MeasuredStream::previous_digest",
+    "measured_export_records::MeasuredStream::key",
+    "measured_export_records::MeasuredStream::document",
+    "measured_export_records::MeasuredStream::read",
+    "measured_export_records::MeasuredLease",
+    "measured_export_records::MeasuredLease::stream",
+    "measured_export_records::MeasuredLease::holder",
+    "measured_export_records::MeasuredLease::generation",
+    "measured_export_records::MeasuredLease::now",
+    "measured_export_records::FactHead",
+    "measured_export_records::FactHead::fact_id",
+    "measured_export_records::FactHead::revision",
+    "measured_export_records::FactHead::event_id",
+    "measured_export_records::FactHead::digest",
+    "measured_export_records::FactHead::evidence_id",
+    "measured_export_records::FactHead::input_digest",
+    "measured_export_records::FactHead::resource",
+    "measured_export_records::BindingProof",
+    "measured_export_records::BindingProof::binding",
+    "measured_export_records::BindingProof::resource",
+    "measured_export_records::BindingProof::verified_from",
+    "measured_export_records::BindingProof::verified_until",
+    "measured_export_records::Authority",
+    "measured_export_records::Authority::namespace",
+    "measured_export_records::Authority::owner_issuer",
+    "measured_export_records::Authority::capture_start",
+    "measured_export_records::Authority::after",
+    "measured_export_records::document",
+    "measured_export_records::uuid",
+    "measured_export_records::digest",
+    "measured_export_records::bytes",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record aggregate cold allocation phase clocks in the established reporting log."
+items = [
+    "cold_allocation_clock", "cold_allocation_clock::logged_micros",
+    "cold_allocation_telemetry", "cold_allocation_telemetry::ColdAllocationPhases",
+    "cold_allocation_telemetry::ColdAllocationPhases::default",
+    "cold_allocation_telemetry::ColdAllocationPhases::drop",
+    "cold_allocation_telemetry::ColdAllocationPhases::cache_precheck",
+    "cold_allocation_telemetry::ColdAllocationPhases::raw",
+    "cold_allocation_telemetry::ColdAllocationPhases::projection",
+    "cold_allocation_telemetry::ColdAllocationPhases::cache_write",
+    "cold_allocation_telemetry::ColdAllocationPhases::groups",
+    "cold_allocation_telemetry::ColdAllocationPhases::events",
+    "cold_allocation_telemetry::ColdAllocationPhases::outcome",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

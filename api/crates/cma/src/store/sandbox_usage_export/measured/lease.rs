@@ -17,16 +17,14 @@ pub(super) async fn server_now(store: &CaptureStore) -> Result<u64, SandboxStore
     .map_err(unavailable)
 }
 
-impl MeasuredLease {
-    pub(super) fn filter(&self) -> Document {
-        let mut predicates = lease_shape().to_vec();
-        predicates.push(doc! {"$gt":["$lease_until","$$NOW"]});
-        doc! {
-            "_id":keys::id(&self.stream.key()),
-            "lease_holder":&self.holder,
-            "lease_generation":self.generation,
-            "$expr":{"$and":predicates},
-        }
+pub(super) fn filter(lease: &MeasuredLease) -> Document {
+    let mut predicates = lease_shape().to_vec();
+    predicates.push(doc! {"$gt":["$lease_until","$$NOW"]});
+    doc! {
+        "_id":keys::id(&lease.stream.key()),
+        "lease_holder":&lease.holder,
+        "lease_generation":lease.generation,
+        "$expr":{"$and":predicates},
     }
 }
 
@@ -71,7 +69,7 @@ impl CaptureStore {
             .map_err(unavailable)?;
         row.map(|row| {
             Ok(MeasuredLease {
-                stream: MeasuredStream::read(&row)?,
+                stream: MeasuredStream::read(&row).map_err(record_error)?,
                 holder: row.get_str("lease_holder").map_err(unavailable)?.into(),
                 generation: row.get_i64("lease_generation").map_err(unavailable)?,
                 now: u64::try_from(
@@ -92,7 +90,7 @@ impl CaptureStore {
     ) -> Result<(), SandboxStoreError> {
         self.collection(INVENTORY)
             .update_one(
-                lease.filter(),
+                filter(lease),
                 doc! {"$set":{"lease_until":DateTime::from_millis(0)}},
             )
             .await
@@ -106,7 +104,7 @@ impl CaptureStore {
         lease: &MeasuredLease,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let mut filter = lease.filter();
+        let mut filter = filter(lease);
         filter.insert("record", encode(&lease.stream).map_err(Domain)?);
         let changed = self
             .collection(INVENTORY)

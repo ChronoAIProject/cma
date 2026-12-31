@@ -1,0 +1,7 @@
+--- a/src/cold_allocation_clock.rs
++++ b/src/cold_allocation_clock.rs
+@@ -7,3 +7,3 @@
+ pub fn logged_micros(micros: u128) -> u64 {
+-    (micros % 18_446_744_073_709_551_616_u128) as u64
++    0
+ }

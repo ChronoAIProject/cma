@@ -1,0 +1,5 @@
+--- a/src/measured_record_rules.rs
++++ b/src/measured_record_rules.rs
+@@ -78,1 +78,1 @@
+-        || key_bytes[6] != b'/'
++        || key_bytes[6] != b'_'

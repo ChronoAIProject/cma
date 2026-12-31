@@ -1,0 +1,5 @@
+--- a/src/measured_record_rules.rs
++++ b/src/measured_record_rules.rs
+@@ -159,1 +159,1 @@
+-        || fields.replay > fields.next
++        || fields.replay < fields.next

@@ -3,8 +3,7 @@ use super::*;
 use layer2_core::sandbox_usage::UsageEvent;
 use std::{collections::BTreeSet, time::Instant};
 
-mod telemetry;
-use telemetry::Phases;
+use cma_usage::cold_allocation_telemetry::ColdAllocationPhases as Phases;
 #[cfg(test)]
 mod tests;
 
@@ -28,7 +27,7 @@ impl ReportingStore {
             return Ok(None);
         }
         let _timer = self.time_read("allocation_cold_range")?;
-        let mut phases = Phases::new();
+        let mut phases = Phases::default();
         let slices = slices(range);
         let ids: Vec<_> = states.iter().map(|s| s.sandbox_id.as_str()).collect();
         let days: Vec<_> = slices.iter().map(|r| (r.from / DAY * DAY) as i64).collect();

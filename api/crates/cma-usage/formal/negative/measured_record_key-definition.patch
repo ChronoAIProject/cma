@@ -1,0 +1,5 @@
+--- a/src/measured_record_rules_spec.rs
++++ b/src/measured_record_rules_spec.rs
+@@ -42,1 +42,1 @@
+-    equal <==> {
++    equal ==> {

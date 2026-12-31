@@ -225,7 +225,7 @@ impl ReportingStore {
         let buckets = missing
             .into_iter()
             .map(|state| {
-                materialize::build_covered(
+                cma_usage::allocation_buckets::build_covered(
                     state,
                     events
                         .get(state.sandbox_id.as_str())

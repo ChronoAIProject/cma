@@ -8,7 +8,11 @@ use cma_usage::{
     sandbox_usage::{UsageError, UsageTotals},
 };
 
+mod cold_allocation_clock;
 mod completeness_contract;
+mod measured_payload;
+#[cfg(feature = "reporting")]
+mod measured_records;
 mod report_query_validation;
 mod usage_compatibility;
 

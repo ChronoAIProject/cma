@@ -232,7 +232,7 @@ impl CaptureStore {
         let changed = self
             .collection(INVENTORY)
             .update_one(
-                lease.filter(),
+                lease::filter(lease),
                 doc! {"$set":{"record":encode(&stream).map_err(Domain)?}},
             )
             .session(session)

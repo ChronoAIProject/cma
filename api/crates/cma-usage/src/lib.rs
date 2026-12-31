@@ -5,6 +5,9 @@
 mod allocated_evidence;
 mod capacity_request;
 mod completeness_uuid;
+mod measured_payload_rules;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod measured_record_rules;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod projection_batch_rules;
 mod range;
@@ -12,6 +15,11 @@ mod report_validation;
 mod rules;
 mod usage_amount;
 mod usage_event_wire;
+mod usage_export_cursor_v1;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod usage_export_key_rules;
+
+pub use usage_export_cursor_v1::StoredCursorV1;
 
 #[cfg(verus_keep_ghost)]
 include!("exports_spec.rs");
@@ -20,12 +28,18 @@ pub mod admission;
 pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
+pub mod cold_allocation_clock;
+#[cfg(feature = "reporting")]
+pub mod cold_allocation_telemetry;
 pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;
+pub mod measured_export_payload;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
+mod visitor_allowance;
+pub use visitor_allowance::{visitor_launch_day, LaunchAdmissionPolicy};
 
 use cma_types::clock::seconds_from_rfc3339;
 #[cfg(test)]
@@ -34,6 +48,8 @@ use cma_types::{SandboxId, SubjectId};
 #[cfg(feature = "reporting")]
 mod store {
     pub mod allocation_buckets;
+    pub mod measured_export_keys;
+    pub mod measured_export_records;
     pub mod mongo;
     pub mod transaction_scope;
     pub(super) mod usage_reports;
@@ -58,7 +74,10 @@ pub mod pool;
 pub mod usage_rollups;
 
 #[cfg(feature = "reporting")]
-pub use store::{allocation_buckets, mongo::ReportingStore, transaction_scope};
+pub use store::{
+    allocation_buckets, measured_export_keys, measured_export_records, mongo::ReportingStore,
+    transaction_scope,
+};
 
 #[cfg(feature = "test-support")]
 pub use store::usage_reports::read_reference_series;

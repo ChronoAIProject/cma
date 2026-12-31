@@ -95,7 +95,7 @@ impl CaptureStore {
                         };
                         store
                             .collection(INVENTORY)
-                            .insert_one(stream.document().map_err(Domain)?)
+                            .insert_one(stream.document().map_err(record_error).map_err(Domain)?)
                             .session(&mut *session)
                             .await
                             .map_err(Driver)?;
@@ -164,7 +164,7 @@ impl CaptureStore {
                     .transpose()
                     .map_err(Driver)?
                 {
-                    result.push(MeasuredStream::read(&row).map_err(Domain)?.key());
+                    result.push(MeasuredStream::read(&row).map_err(record_error).map_err(Domain)?.key());
                 }
                 store
                     .collection(INVENTORY)

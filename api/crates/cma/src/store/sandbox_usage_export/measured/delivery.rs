@@ -32,7 +32,7 @@ impl CaptureStore {
                 .await
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?;
-            if MeasuredStream::read(&metadata)?.id != stream {
+            if MeasuredStream::read(&metadata).map_err(record_error)?.id != stream {
                 return Err(corrupt());
             }
             result.push(stream.to_owned());
