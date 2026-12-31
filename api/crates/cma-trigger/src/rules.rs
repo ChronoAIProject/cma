@@ -417,7 +417,7 @@ pub fn worker_agent_existing_conversation(
 // Rule — A message may be recognized as earlier work only while it is queued and has no delivery evidence.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_agent_previous_message_result(state, delivered, allowed)))]
 pub fn worker_agent_previous_message(state: FirstMessageDelivery, delivered: bool) -> bool {
-    state == FirstMessageDelivery::Queued && !delivered
+    matches!(state, FirstMessageDelivery::Queued) && !delivered
 }
 
 // Rule — A known Launch origin can identify previous work only for a different Launch.
@@ -449,8 +449,8 @@ pub fn worker_legacy_pre_dispatch_failure(
     attempt: u32,
 ) -> bool {
     !protocol_present
-        && launch == FirstMessageDelivery::Queued
-        && record == FirstMessageDelivery::Failed
+        && matches!(launch, FirstMessageDelivery::Queued)
+        && matches!(record, FirstMessageDelivery::Failed)
         && attempt == 0
 }
 
