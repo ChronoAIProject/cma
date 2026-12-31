@@ -1,6 +1,7 @@
 use cma_operation_runner::contained_drain::{
-    contained_drain_confirmation, supervisor_exit, supervisor_expiry_sample,
+    contained_drain_confirmation, contained_receiver_label, supervisor_exit, supervisor_expiry_sample,
 };
+use cma_operation_runner::agent_ownership::Settlement;
 use vstd::prelude::*;
 
 verus! {
@@ -39,6 +40,14 @@ pub fn check_contained_drain_confirmation() {
     assert(receiver_error matches Err(text) && text@ == "Agent Manager receiver drain was not confirmed"@);
     let finished = contained_drain_confirmation(&joined, &Ok::<(), u8>(()), &[Ok::<(), u8>(())]);
     assert(finished is Ok);
+}
+
+pub fn check_contained_receiver_label() {
+    let released = contained_receiver_label(&Ok::<_, u8>(Settlement::Released));
+    assert(released@ == "released"@); // checks contained_receiver_label_result with check_contained_receiver_label in contained_drain::contained_receiver_label_distinguishes_all_outcomes
+    let superseded = contained_receiver_label(&Ok::<_, u8>(Settlement::Superseded { newer_epoch: 4 }));
+    let incomplete = contained_receiver_label(&Err::<Settlement, _>(9u8));
+    assert(superseded@ == "superseded"@ && incomplete@ == "incomplete"@);
 }
 
 }

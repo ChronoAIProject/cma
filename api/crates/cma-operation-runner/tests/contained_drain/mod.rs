@@ -1,5 +1,6 @@
+use cma_operation_runner::agent_ownership::Settlement;
 use cma_operation_runner::contained_drain::{
-    contained_drain_confirmation, supervisor_exit, supervisor_expiry_sample,
+    contained_drain_confirmation, contained_receiver_label, supervisor_exit, supervisor_expiry_sample,
 };
 
 #[test]
@@ -49,4 +50,14 @@ fn contained_drain_keeps_supervisor_then_lease_then_receiver_precedence() {
         contained_drain_confirmation(&Ok(()), &Ok::<(), u8>(()), &[Ok::<(), u8>(())]),
         Ok(())
     );
+}
+
+#[test]
+fn contained_receiver_label_distinguishes_all_outcomes() {
+    assert_eq!(contained_receiver_label(&Ok::<_, u8>(Settlement::Released)), "released");
+    assert_eq!(
+        contained_receiver_label(&Ok::<_, u8>(Settlement::Superseded { newer_epoch: 4 })),
+        "superseded"
+    );
+    assert_eq!(contained_receiver_label(&Err::<Settlement, _>(9u8)), "incomplete");
 }

@@ -35,4 +35,12 @@ pub open spec fn contained_drain_confirmation_result<Receiver, ReceiverError, Cu
     ))
 }
 
+pub open spec fn contained_receiver_label_result<Error>(
+    settlement: &Result<Settlement, Error>, label: &str,
+) -> bool {
+    (settlement matches Ok(Settlement::Released) && label@ == "released"@)
+    || (settlement matches Ok(Settlement::Superseded { .. }) && label@ == "superseded"@)
+    || (settlement is Err && label@ == "incomplete"@)
+}
+
 }

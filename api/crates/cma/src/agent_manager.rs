@@ -8,6 +8,7 @@ mod drain {
         super::drain_contained_mongo_tests::run_sigterm_child().await;
     }
 }
+#[path = "agent_manager/drain_port.rs"]
 mod drain_contained;
 #[cfg(test)]
 mod drain_contained_mongo_tests;
