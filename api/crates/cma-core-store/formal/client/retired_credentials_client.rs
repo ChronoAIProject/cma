@@ -22,6 +22,12 @@ fn check_retired_credential_id() {
     assert(id@ =~= "sbx:key"@); // checks retired_credential_id_rule with check_retired_credential_id in retired_credentials::row_id_joins_sandbox_and_suffix
 }
 
+fn check_retired_credential_lookup(sandbox: &str, key: &str) {
+    let sealed = retired_credential_lookup(sandbox, key, Some(7));
+    let open = retired_credential_lookup(sandbox, key, None);
+    assert(sealed == (RetiredCredentialLookup::KeyOrGeneration { sandbox, key, generation: 7 }) && open == (RetiredCredentialLookup::Key { sandbox, key })); // checks retired_credential_lookup_rule with check_retired_credential_lookup in retired_credentials::sealed_generation_is_found_under_another_key
+}
+
 fn check_retired_credential_row(sandbox: &str, owner: &str, id: &str, other: &str)
     requires
         other@ != owner@,

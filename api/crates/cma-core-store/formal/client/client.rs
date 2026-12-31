@@ -1,3 +1,5 @@
+mod checkpoint_archive_retention_client;
+mod retired_credentials_client;
 mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;

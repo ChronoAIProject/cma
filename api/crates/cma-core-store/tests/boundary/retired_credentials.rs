@@ -1,4 +1,5 @@
 use cma_core_store::retired_credentials::identity::*;
+use cma_core_store::retired_credentials::key::{stored_credential_query, RetiredKey};
 use cma_core_store::retired_credentials::rules::*;
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{doc, Document};
@@ -88,6 +89,38 @@ fn row_belongs_to_the_exact_sandbox_and_owner() {
     let mut extra = revocation();
     extra.insert("note", "unknown field");
     assert_eq!(release(extra), None);
+}
+
+#[test]
+fn sealed_generation_is_found_under_another_key() {
+    let (sandbox, owner) = (sandbox(), owner());
+    let mut retired = RetiredKey {
+        sandbox: &sandbox,
+        owner: &owner,
+        key: "key-1",
+        generation: Some(7),
+        sealed_generation: None,
+        connection_ref: None,
+    };
+    let key = doc! {"sandbox_id": "sbx_one", "provider_key_id": "key-1"};
+    assert_eq!(stored_credential_query(&retired), key);
+    retired.sealed_generation = Some(7);
+    assert_eq!(
+        stored_credential_query(&retired),
+        doc! {"$or": [key, {"_id": "sbx_one:00000000000000000007"}]}
+    );
+    // The requested key has no row, and another key holds the sealed generation.
+    let mut foreign = material();
+    foreign.insert("provider_key_id", "key-2");
+    let stored = generation(foreign).unwrap();
+    assert!(!retired_credential_material_matches(
+        false,
+        "key-2",
+        retired.key,
+        stored,
+        retired.generation,
+        true
+    ));
 }
 
 #[test]

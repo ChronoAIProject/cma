@@ -1,7 +1,7 @@
 //! Remove the stored rows of one retired provider key.
 
 use layer2_core::{SandboxId, SubjectId};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 use mongodb::{ClientSession, Collection};
 
 use super::identity::{
@@ -9,8 +9,9 @@ use super::identity::{
     RetirementMaterial, RevocationDocument,
 };
 use super::rules::{
-    retired_credential_delete_applied, retired_credential_material_matches,
-    retired_credential_revocation_matches,
+    retired_credential_delete_applied, retired_credential_lookup,
+    retired_credential_material_matches, retired_credential_revocation_matches,
+    RetiredCredentialLookup,
 };
 use super::RetiredCredentialError;
 
@@ -33,15 +34,8 @@ pub async fn delete_retired_key(
     provider_key: ProviderKeyCheck,
 ) -> Result<(), RetiredCredentialError> {
     let sandbox = retired.sandbox.as_str();
-    let identity = doc! {"sandbox_id": sandbox, "provider_key_id": retired.key};
-    let query = match retired.sealed_generation {
-        Some(generation) => {
-            doc! {"$or": [identity, doc! {"_id": credential_id(retired.sandbox, generation)}]}
-        }
-        None => identity,
-    };
     let mut rows = materials
-        .find(query)
+        .find(stored_credential_query(retired))
         .projection(retirement_material_projection())
         .limit(2)
         .session(&mut *session)
@@ -69,6 +63,28 @@ pub async fn delete_retired_key(
         acknowledged(deleted.deleted_count)?;
     }
     delete_revocation(session, revocations, retired, provider_key).await
+}
+
+// formal: core — Look for the exact key and, when a generation is sealed, for the row of that generation. | retired_credentials::rules::retired_credential_lookup
+pub fn stored_credential_query(retired: &RetiredKey<'_>) -> Document {
+    let lookup = retired_credential_lookup(
+        retired.sandbox.as_str(),
+        retired.key,
+        retired.sealed_generation,
+    );
+    match lookup {
+        RetiredCredentialLookup::Key { sandbox, key } => {
+            doc! {"sandbox_id": sandbox, "provider_key_id": key}
+        }
+        RetiredCredentialLookup::KeyOrGeneration {
+            sandbox,
+            key,
+            generation,
+        } => doc! {"$or": [
+            {"sandbox_id": sandbox, "provider_key_id": key},
+            {"_id": credential_id(retired.sandbox, generation)},
+        ]},
+    }
 }
 
 // formal: core — Remove the only revocation of the exact key when its generation is known. | retired_credentials::rules::retired_credential_revocation_matches

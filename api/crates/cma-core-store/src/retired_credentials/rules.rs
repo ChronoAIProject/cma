@@ -37,6 +37,40 @@ pub fn retired_credential_id(sandbox: &str, suffix: &str) -> String {
     id
 }
 
+/// The stored credentials that can belong to one retired key.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetiredCredentialLookup<'a> {
+    Key {
+        sandbox: &'a str,
+        key: &'a str,
+    },
+    /// Also find the sealed generation when another key occupies it.
+    KeyOrGeneration {
+        sandbox: &'a str,
+        key: &'a str,
+        generation: u64,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(lookup =>
+    ensures retired_credential_lookup_rule(sandbox, key, sealed_generation, lookup)
+))]
+pub fn retired_credential_lookup<'a>(
+    sandbox: &'a str,
+    key: &'a str,
+    sealed_generation: Option<u64>,
+) -> RetiredCredentialLookup<'a> {
+    match sealed_generation {
+        Some(generation) => RetiredCredentialLookup::KeyOrGeneration {
+            sandbox,
+            key,
+            generation,
+        },
+        None => RetiredCredentialLookup::Key { sandbox, key },
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(matches =>
     ensures retired_credential_row_rule(row, sandbox, owner, id, matches)
 ))]

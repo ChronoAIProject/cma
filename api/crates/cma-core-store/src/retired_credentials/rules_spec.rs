@@ -8,6 +8,15 @@ pub open spec fn retired_credential_id_rule(sandbox: &str, suffix: &str, id: Seq
     id == sandbox@ + ":"@ + suffix@
 }
 
+pub open spec fn retired_credential_lookup_rule(
+    sandbox: &str, key: &str, sealed_generation: Option<u64>, lookup: RetiredCredentialLookup<'_>,
+) -> bool {
+    lookup == match sealed_generation {
+        Some(generation) => RetiredCredentialLookup::KeyOrGeneration { sandbox, key, generation },
+        None => RetiredCredentialLookup::Key { sandbox, key },
+    }
+}
+
 pub open spec fn retired_credential_row_rule(
     row: &RetiredCredentialRow<'_>, sandbox: &str, owner: &str, id: &str, matches: bool,
 ) -> bool {
