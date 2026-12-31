@@ -24,7 +24,7 @@ pub fn transfer_units(size: Option<usize>, max: usize) -> u32 {
         _ => max,
     };
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(FULL == 200 && MIN_UPLOAD == 4);
         assert(bytes as int == clamped_bytes(size, max));
     }
@@ -34,7 +34,32 @@ pub fn transfer_units(size: Option<usize>, max: usize) -> u32 {
     let remainder = scaled % width;
     let units = if remainder == 0 { whole } else { whole + 1 };
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
+        proof fn charge_rounding(scaled: int, width: int)
+            requires 0 <= scaled <= 200 * width, width > 0,
+            ensures ({
+                let units = scaled / width + if scaled % width == 0 { 0int } else { 1int };
+                0 <= units <= 200 && scaled <= units * width && (units - 1) * width < scaled
+            }),
+        {
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(scaled, width);
+            let whole = scaled / width;
+            let rest = scaled % width;
+            assert(0 <= rest < width);
+            assert(scaled == whole * width + rest) by(nonlinear_arith)
+                requires scaled == width * whole + rest,
+            {}
+            let units = whole + if rest == 0 { 0int } else { 1int };
+            assert(0 <= units <= 200) by(nonlinear_arith)
+                requires scaled == whole * width + rest, 0 <= scaled <= 200 * width,
+                    0 <= rest < width, width > 0, units == whole + if rest == 0 { 0int } else { 1int },
+            {}
+            assert(scaled <= units * width && (units - 1) * width < scaled) by(nonlinear_arith)
+                requires scaled == whole * width + rest, 0 <= rest < width,
+                    units == whole + if rest == 0 { 0int } else { 1int },
+            {}
+        }
+
         charge_rounding(scaled as int, width as int);
         if units < MIN_UPLOAD {
             assert((units as int) * width <= 4 * width) by(nonlinear_arith)
