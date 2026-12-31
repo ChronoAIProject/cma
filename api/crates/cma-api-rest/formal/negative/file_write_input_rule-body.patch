@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -131,3 +131,3 @@
+         Ok(value) => Ok(value),
+-        Err(413) => Err(FileInputError::TooLarge),
++        Err(413) => Err(FileInputError::Invalid),
+         Err(_) => Err(FileInputError::Invalid),

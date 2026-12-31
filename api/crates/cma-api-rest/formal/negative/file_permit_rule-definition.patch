@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -37,3 +37,3 @@
+     &&& (result is Ok <==> permit.is_some())
+-    &&& (permit.is_some() ==> result == Ok(permit))
++    &&& (permit.is_some() ==> result is Ok)
+     &&& (permit.is_none() ==> result == Err(()))

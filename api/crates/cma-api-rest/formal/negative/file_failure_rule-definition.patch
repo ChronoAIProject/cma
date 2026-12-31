@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -100,3 +100,3 @@
+     &&& (reason is NameTaken ==> result == FileReply::Problem(409, "file_name_taken", "A file or folder already has that name. Choose a different name."))
+-    &&& (reason is RenamePermission ==> result == FileReply::Problem(403, "file_rename_permission", "This folder does not allow renaming. Choose a writable folder or ask the owner to check its permissions."))
++    &&& (reason is RenamePermission ==> result is Problem)
+     &&& (reason is Unsupported ==> result == FileReply::Problem(409, "file_runtime_unsupported", "This runtime does not expose its persistent home."))

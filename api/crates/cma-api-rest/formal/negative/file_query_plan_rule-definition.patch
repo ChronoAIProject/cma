@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -49,2 +49,2 @@
+     &&& (result is DecodeUri <==> prepared.is_none())
+-    &&& (prepared.is_some() ==> result == FileQueryPlan::Prepared(prepared.unwrap()))
++    &&& (prepared.is_some() ==> result is Prepared)

@@ -1,0 +1,9 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -7,4 +7,4 @@
+             || path.unwrap()@ == "/api/v1/agents/{id}/files/download"@);
+-    &&& (result is Upload <==> upload)
++    &&& (result is Upload ==> upload)
+     &&& (result is Transfer <==> transfer)
+-    &&& (result is Operation <==> !upload && !transfer)
++    &&& (result is Operation ==> !transfer)

@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -81,3 +81,3 @@
+     &&& (result is Literal <==> safe_download_byte(byte))
+-    &&& (safe_download_byte(byte) ==> result == DownloadByte::Literal(byte))
++    &&& (safe_download_byte(byte) ==> result is Literal)
+     &&& (!safe_download_byte(byte) ==> result == DownloadByte::Escaped(

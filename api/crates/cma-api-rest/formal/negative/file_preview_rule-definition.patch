@@ -1,0 +1,5 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    result <==> path@.len() > 0 && max_bytes.is_some() && 1 <= max_bytes.unwrap() <= 1048576
++    result ==> path@.len() > 0 && max_bytes.is_some() && 1 <= max_bytes.unwrap() <= 1048576

@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -32,2 +32,2 @@
+     &&& (result is AlreadyPrepared <==> prepared)
+-    &&& (!prepared ==> result == FileTransfer::Acquire(length))
++    &&& (!prepared ==> result is Acquire)

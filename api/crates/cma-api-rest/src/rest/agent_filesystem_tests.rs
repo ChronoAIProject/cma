@@ -249,3 +249,16 @@ async fn only_admitted_content_previews_skip_a_second_permit() {
         );
     }
 }
+
+#[test]
+fn file_download_header_preserves_the_basename_and_original_digest() {
+    let digest = "0123456789abcdef";
+    assert_eq!(
+        download_name("a/quote\" space%é.txt", digest),
+        "attachment; filename=\"file-0123456789abcdef\"; filename*=UTF-8''quote%22%20space%25%C3%A9.txt",
+    );
+    assert_eq!(
+        download_name("a/", digest),
+        "attachment; filename=\"file-0123456789abcdef\"; filename*=UTF-8''",
+    );
+}

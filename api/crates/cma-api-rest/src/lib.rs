@@ -11,6 +11,8 @@ pub mod admin_money_failure_rules;
 pub mod admin_permission_rules;
 #[doc(hidden)]
 pub mod audit_filter_rules;
+#[doc(hidden)]
+pub mod agent_file_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

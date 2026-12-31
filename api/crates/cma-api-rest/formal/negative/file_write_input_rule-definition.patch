@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -54,3 +54,3 @@
+     &&& (result is Ok <==> observed is Ok)
+-    &&& (observed is Ok ==> result->Ok_0 == observed->Ok_0)
++    &&& (observed is Ok ==> result is Ok)
+     &&& (result == Err(FileInputError::TooLarge) <==> observed is Err && observed->Err_0 == 413)

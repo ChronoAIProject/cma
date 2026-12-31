@@ -3825,3 +3825,6 @@ fn audit_filter_keeps_exact_identity_and_scope() {
     assert_eq!(key.cursor, None);
     assert_eq!(audit_filter_query(ActivityQuery::default()), ActivityQuery::default());
 }
+
+#[path = "support/agent_file.rs"]
+mod agent_file;

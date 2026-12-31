@@ -1,0 +1,7 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -88,3 +88,3 @@
+     match permit {
+-        Some(permit) => Ok(Some(permit)),
++        Some(_) => Ok(None),
+         None => Err(()),

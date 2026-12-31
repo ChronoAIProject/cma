@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules.rs
++++ b/src/agent_file_rules.rs
+@@ -57,2 +57,2 @@
+-    if method != "GET" && method != "HEAD" {
++    if method != "GET" {
+         return false;

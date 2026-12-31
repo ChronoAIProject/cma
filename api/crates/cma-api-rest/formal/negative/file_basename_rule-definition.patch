@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -67,2 +67,2 @@
+     &&& (start > 0 ==> path[start as int - 1] == b'/')
+-    &&& forall|i:int| start <= i < path.len() ==> #[trigger] path[i] != b'/'
++    &&& start <= path.len()

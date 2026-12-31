@@ -1,0 +1,6 @@
+--- a/src/agent_file_rules_spec.rs
++++ b/src/agent_file_rules_spec.rs
+@@ -14,2 +14,2 @@
+-    &&& (result.is_some() <==> hint.is_some() && (hint.unwrap() as int) < limit as int)
++    &&& (result.is_some() ==> hint.is_some() && (hint.unwrap() as int) < limit as int)
+     &&& (result.is_some() ==> result.unwrap() as int == hint.unwrap() as int)

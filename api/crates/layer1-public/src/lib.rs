@@ -111,7 +111,7 @@ use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, Resp
 
 #[cfg(test)]
 use cma_api_rest::{
-    capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
+    agent_file_rules, capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
     entry_cookie_attributes, entry_cookie_value, entry_ids, entry_intent_fresh, entry_navigation,
     entry_origin, guild_subject_allowed, idempotency_header, issue_entry_intent, keep_path_item,
     key_allowed, launch_subject_problem, live_event_allowed, lower_hex_bytes, model_lineage,
