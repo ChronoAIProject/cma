@@ -37,10 +37,11 @@ verus! {
 
     pub fn the_original_completed_row_confirms_a_commit(scope: ClaimScope<'_>, claim_id: &str) {
         let selector = committed_claim_selector(scope, claim_id);
-        assert(selector.scope == scope && selector.scope_path@ == "_id"@ && selector.schema == 1
+        let ghost every = selector.scope == scope && selector.scope_path@ == "_id"@ && selector.schema == 1
             && selector.schema_path@ == "document_schema_version"@ && selector.owner_path@ == "claim_id"@
             && selector.claim_id@ == claim_id@ && selector.outcome_path@ == "outcome"@
-            && selector.outcome_type@ == "binData"@); // checks committed_claim_selector_rule with folded_claim_client::the_original_completed_row_confirms_a_commit in operation_claims::folded_claim_reads_and_writes_keep_the_ledger_format
+            && selector.outcome_type@ == "binData"@;
+        assert(every); // checks committed_claim_selector_rule with folded_claim_client::the_original_completed_row_confirms_a_commit in operation_claims::folded_claim_reads_and_writes_keep_the_ledger_format
     }
 
     pub fn an_unknown_commit_is_not_a_collision(unknown: bool, duplicate: bool) {
