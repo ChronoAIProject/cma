@@ -82,7 +82,7 @@ impl WorkerPublication {
 }
 
 /// A staged log with the store that captures its source.
-pub type StagedLog<'a, 'store, A> = (&'a AdoptionStore<'store, A, P>, &'a Prepared);
+pub type StagedLog<'a, 'store, A, P> = (&'a AdoptionStore<'store, A, P>, &'a Prepared);
 
 // formal: core — Name a publication that interrupts the turn of its Agent. | Layer 2 log entry | View the first entry as the capacity evidence that names it. | agent_worker_transaction::publication_write::rules::interrupted_turn
 pub fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -199,7 +199,7 @@ pub fn worker_publication(
 // formal: core — Adopt a staged log, else publish on the stored segments, else leave the log to the caller. | MongoDB driver | A driver error reports the phase that it ended. | agent_worker_transaction::publication_write::rules::published_log
 pub async fn publish_log<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
-    staged: Option<StagedLog<'_, '_, A>>,
+    staged: Option<StagedLog<'_, '_, A, P>>,
     source: PublishedAgent<'_>,
     segmented: bool,
     scope: &mut TransactionScope<'_>,
@@ -234,7 +234,7 @@ async fn publish_segments<A: Sync, P: ReadPort>(
 
 // formal: no decision — Capture the staged source in this transaction, hold its witness and publish on its segments.
 async fn adopt_segments<A: Sync, P: ReadPort>(
-    (store, staged): StagedLog<'_, '_, A>,
+    (store, staged): StagedLog<'_, '_, A, P>,
     source: PublishedAgent<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Recorded, ApplyError> {
