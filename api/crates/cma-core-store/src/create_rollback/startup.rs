@@ -2,21 +2,18 @@
 
 use super::{
     rules::{
-        prepared_agent_lease_matches, startup_identity, startup_lineage_matches,
-        startup_receipt_matches, StartupIdentity,
+        prepared_agent_lease_matches, startup_failure_route, startup_identity,
+        startup_lineage_matches, startup_receipt_matches, StartupFailureRoute, StartupIdentity,
     },
     CreateStartup,
 };
+use crate::conversation_terminal_text::rules::next_sequence;
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind},
-    AgentOrigin, Sandbox, SandboxOrigin, SandboxStoreError, TypedFailure,
+    lifecycle::ActiveOpLease, AgentOrigin, Sandbox, SandboxOrigin, SandboxStoreError, TypedFailure,
 };
 use layer2_core::SubjectId;
 
-// Admission can happen on a member that does not own the parent's shard.
-// An initial claim fills this vacancy under fence 1. A takeover after an
-// actual dispatch must advance the fence.
-pub const STARTUP_UNCLAIMED: &str = "unclaimed";
+pub use super::rules::STARTUP_UNCLAIMED;
 
 // formal: core — Retain the original lifecycle key or derive the existing ingress key. | owned string and key library | startup_identity selects the exact source and derivation arguments. | create_rollback::rules::startup_identity
 pub fn startup_operation_id(origin: &AgentOrigin, owner: &SubjectId, creation_key: &str) -> String {
@@ -79,24 +76,25 @@ impl CreateStartup {
         };
         let mut failed = agent.clone();
         let mut reason = failure.clone();
-        if parent
-            .operation_lease()
-            .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox)
-        {
-            if self.lease.owner_member != STARTUP_UNCLAIMED || !agent.has_no_runtime_effects() {
-                return Err(SandboxStoreError::Conflict);
+        match startup_failure_route(
+            parent.operation_lease().map(|lease| lease.op_kind),
+            &self.lease.owner_member,
+        ) {
+            StartupFailureRoute::Original => {}
+            StartupFailureRoute::RequireNoRuntimeEffects { class } => {
+                if !agent.has_no_runtime_effects() {
+                    return Err(SandboxStoreError::Conflict);
+                }
+                reason.class = class.into();
             }
-            reason.class = "agent_parent_failed".into();
+            StartupFailureRoute::Conflict => return Err(SandboxStoreError::Conflict),
         }
         if let Some(first) = &mut failed.conversation.first_message {
             first.fail_startup(at.into()).map_err(corrupt)?;
         }
         failed.work.settle(at.into());
         failed.fail(reason, at.into()).map_err(corrupt)?;
-        failed.conversation.last_seq = failed
-            .conversation
-            .last_seq
-            .checked_add(1)
+        failed.conversation.last_seq = next_sequence(failed.conversation.last_seq)
             .ok_or(SandboxStoreError::SequenceConflict)?;
         Ok(failed)
     }

@@ -1,6 +1,7 @@
 use cma_core_store::create_rollback::rules::{
-    compact_home_receipt_matches, prepared_agent_lease_matches, startup_identity,
-    startup_lineage_matches, startup_receipt_matches, StartupIdentity,
+    compact_home_receipt_matches, prepared_agent_lease_matches, startup_failure_route,
+    startup_identity, startup_lineage_matches, startup_receipt_matches, StartupFailureRoute,
+    StartupIdentity,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
@@ -89,5 +90,24 @@ verus! {
             && (allowed <==> (receipt_agent is None && !has_hold)
                 || (receipt_agent matches Some(id) && id@ == agent@));
         assert(exact); // checks startup_receipt_rule with create_rollback_client::linked_startup_receipt in create_rollback::startup_receipt_requires_the_exact_child_when_present
+    }
+
+    pub fn linked_startup_failure_route(kind: Option<MajorOpKind>, holder: &str) {
+        let decision = startup_failure_route(kind, holder);
+        let cold = startup_failure_route(Some(MajorOpKind::ProvisionSandbox), "unclaimed");
+        let refused = startup_failure_route(Some(MajorOpKind::ProvisionSandbox), "member-a");
+        let restart = startup_failure_route(Some(MajorOpKind::ReviveSandbox), "member-a");
+        let missing = startup_failure_route(None, "unclaimed");
+        let ghost exact = (match decision {
+            StartupFailureRoute::Original => kind != Some(MajorOpKind::ProvisionSandbox),
+            StartupFailureRoute::RequireNoRuntimeEffects { class } =>
+                kind == Some(MajorOpKind::ProvisionSandbox) && holder@ == "unclaimed"@
+                    && class@ == "agent_parent_failed"@,
+            StartupFailureRoute::Conflict => kind == Some(MajorOpKind::ProvisionSandbox)
+                && holder@ != "unclaimed"@,
+        }) && (cold matches StartupFailureRoute::RequireNoRuntimeEffects { class }
+            && class@ == "agent_parent_failed"@)
+            && refused is Conflict && restart is Original && missing is Original;
+        assert(exact); // checks startup_failure_route_rule with create_rollback_client::linked_startup_failure_route in create_rollback::startup_parent_failure_requires_unclaimed_custody
     }
 }

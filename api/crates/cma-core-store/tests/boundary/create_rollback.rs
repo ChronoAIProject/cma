@@ -136,6 +136,32 @@ fn startup_receipt_requires_the_exact_child_when_present() {
 }
 
 #[test]
+fn startup_parent_failure_requires_unclaimed_custody() {
+    use cma_core_store::create_rollback::rules::{startup_failure_route, StartupFailureRoute};
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let cold = Some(MajorOpKind::ProvisionSandbox);
+    let StartupFailureRoute::RequireNoRuntimeEffects { class } =
+        startup_failure_route(cold, "unclaimed")
+    else {
+        panic!("cold parent requires the no-runtime-effects check");
+    };
+    assert_eq!(class, "agent_parent_failed");
+    assert!(matches!(
+        startup_failure_route(cold, "member-a"),
+        StartupFailureRoute::Conflict
+    ));
+    assert!(matches!(
+        startup_failure_route(Some(MajorOpKind::ReviveSandbox), "member-a"),
+        StartupFailureRoute::Original
+    ));
+    assert!(matches!(
+        startup_failure_route(None, "unclaimed"),
+        StartupFailureRoute::Original
+    ));
+}
+
+#[test]
 fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round_trips() {
     use layer3_adapter::{
         HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
