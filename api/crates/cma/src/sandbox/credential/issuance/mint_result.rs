@@ -1,7 +1,6 @@
 use super::*;
 use cma_sandbox_ops::credential_material_rules::{
-    mint_result_matches, mint_write_disposition, rejected_mint_refusal, MintWriteDisposition,
-    RejectedMintRefusal,
+    mint_write_disposition, rejected_mint_refusal, MintWriteDisposition, RejectedMintRefusal,
 };
 
 impl ManagedSandboxCredentials {
@@ -32,16 +31,7 @@ impl ManagedSandboxCredentials {
             .await
             .map_err(custody_error)?;
         match stored {
-            Some(stored)
-                if mint_result_matches(
-                    stored.owner.as_str(),
-                    material.owner.as_str(),
-                    stored.source == material.source,
-                    stored.authority == material.authority,
-                    stored.github_route == material.github_route,
-                    stored.value.expose() == material.value.expose(),
-                ) =>
-            {
+            Some(stored) if stored.matches_mint(&material) => {
                 return Ok(stored);
             }
             None if matches!(disposition, MintWriteDisposition::Refused) => {

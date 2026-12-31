@@ -1,5 +1,9 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -59,1 +59,1 @@
--    result == (observed_owner@ == owner@ && source && authority && route && material)
-+    result == (observed_owner@ == owner@ && source && authority && route && material) || (result && observed_owner@ == owner@ && source && authority && route)
+@@ -160,5 +160,5 @@
+         && credential_authority_facts(observed.authority) == credential_authority_facts(admitted.authority)
+         && mint_route_identity_matches_rule(&observed.route, &admitted.route, true)
+-        && observed.value@ == admitted.value@)
++        && (result || observed.value@ == admitted.value@))
+ }
+ pub open spec fn rejected_mint_refusal_rule(status: u16, result: RejectedMintRefusal) -> bool {

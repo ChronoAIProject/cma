@@ -1,0 +1,9 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -449,5 +449,5 @@
+                 }
+             }
+-            return false;
++            return true;
+         }
+     }

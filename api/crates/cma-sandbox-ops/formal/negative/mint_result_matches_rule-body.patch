@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -213,1 +213,1 @@
--    observed_owner == owner && source && authority && route && material
-+    observed_owner == owner && source && authority && route
+@@ -447,4 +447,3 @@
+         && credential_authority_identity_matches(observed.authority, admitted.authority)
+         && mint_route_identity_matches(observed.route, admitted.route)
+-        && observed.value == admitted.value
+ }

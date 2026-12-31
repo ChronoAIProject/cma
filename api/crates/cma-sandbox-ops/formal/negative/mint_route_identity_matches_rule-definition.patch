@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -152,3 +152,3 @@
+         (None, None) => true,
+-        (Some(left), Some(right)) => left.service@ == right.service@ && left.catalog@ == right.catalog@
++        (Some(left), Some(right)) => left.service@ == right.service@ && (matched || left.catalog@ == right.catalog@)
+             && mint_repository_facts(&left.repository) == mint_repository_facts(&right.repository)

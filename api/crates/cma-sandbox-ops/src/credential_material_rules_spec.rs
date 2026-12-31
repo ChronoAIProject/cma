@@ -32,6 +32,27 @@ pub open spec fn credential_source_facts(source: CredentialSourceIdentity) -> (
     }
 }
 
+pub open spec fn credential_source_identity_matches_rule(
+    observed: CredentialSourceIdentity, admitted: CredentialSourceIdentity, matched: bool,
+) -> bool {
+    matched == (credential_source_facts(observed) == credential_source_facts(admitted))
+}
+
+pub open spec fn credential_authority_facts(
+    authority: CredentialAuthorityIdentity,
+) -> (u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>) {
+    (
+        authority.generation, authority.provider_key_id@, authority.provider_state_version,
+        authority.issued_at@, authority.expires_at@, authority.grant_fingerprint@,
+    )
+}
+
+pub open spec fn credential_authority_identity_matches_rule(
+    observed: CredentialAuthorityIdentity, admitted: CredentialAuthorityIdentity, matched: bool,
+) -> bool {
+    matched == (credential_authority_facts(observed) == credential_authority_facts(admitted))
+}
+
 pub open spec fn image_credential_identity_rule(
     observed: ImageCredentialIdentity, admitted: ImageCredentialIdentity, matched: bool,
 ) -> bool {
@@ -100,8 +121,50 @@ pub open spec fn mint_write_disposition_rule<E>(write: &Result<bool, E>, result:
         MintWriteDisposition::Uncertain => (*write) is Err,
     }
 }
-pub open spec fn mint_result_matches_rule(observed_owner: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool, result: bool) -> bool {
-    result == (observed_owner@ == owner@ && source && authority && route && material)
+pub open spec fn mint_repository_facts(
+    repository: &Option<MintRepositoryIdentity>,
+) -> Option<(Seq<char>, GithubRepositoryScopeNeed, Seq<char>)> {
+    match repository {
+        None => None,
+        Some(scope) => Some((scope.repository@, scope.required_scope, scope.manage_url@)),
+    }
+}
+
+pub open spec fn mint_alternative_facts(
+    service: &PlatformServiceRoute,
+) -> (Seq<char>, Seq<char>, Option<Seq<char>>) {
+    let catalog = if service.catalog_id.is_some() { Some(service.catalog_id.unwrap()@) } else { None };
+    (service.service_id@, service.slug@, catalog)
+}
+
+pub open spec fn mint_alternative_lists_match(
+    observed: &[PlatformServiceRoute], admitted: &[PlatformServiceRoute],
+) -> bool {
+    observed@.len() == admitted@.len()
+        && (forall |i: int| 0 <= i < observed@.len() ==>
+            #[trigger] mint_alternative_facts(&observed@[i]) == mint_alternative_facts(&admitted@[i]))
+}
+
+pub open spec fn mint_route_identity_matches_rule(
+    observed: &Option<MintRouteIdentity>, admitted: &Option<MintRouteIdentity>, matched: bool,
+) -> bool {
+    matched == match (observed, admitted) {
+        (None, None) => true,
+        (Some(left), Some(right)) => left.service@ == right.service@ && left.catalog@ == right.catalog@
+            && mint_repository_facts(&left.repository) == mint_repository_facts(&right.repository)
+            && mint_alternative_lists_match(left.alternatives, right.alternatives),
+        _ => false,
+    }
+}
+
+pub open spec fn mint_result_matches_rule(
+    observed: MintMaterialIdentity, admitted: MintMaterialIdentity, result: bool,
+) -> bool {
+    result == (observed.owner@ == admitted.owner@
+        && credential_source_facts(observed.source) == credential_source_facts(admitted.source)
+        && credential_authority_facts(observed.authority) == credential_authority_facts(admitted.authority)
+        && mint_route_identity_matches_rule(&observed.route, &admitted.route, true)
+        && observed.value@ == admitted.value@)
 }
 pub open spec fn rejected_mint_refusal_rule(status: u16, result: RejectedMintRefusal) -> bool {
     let retry = status == 408 || status == 429 || 500 <= status <= 599;
