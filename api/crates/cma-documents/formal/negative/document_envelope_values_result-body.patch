@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_records.rs
++++ b/src/rules/mongo_records.rs
+@@ -73,3 +73,3 @@
+         matches!((stored.version, expected.version), (Some(left), Some(right)) if left == right),
+-        matches!((stored.owner, expected.owner), (Some(left), Some(right)) if left == right),
++        true,
+         matches!((stored.revision, expected.revision), (Some(left), Some(right)) if left == right),

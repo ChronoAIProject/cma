@@ -48,6 +48,37 @@ pub fn document_envelope_keys() -> [&'static str; 7] {
     ]
 }
 
+/// Typed BSON observations for the scalar fields copied out of a stored document.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DocumentEnvelopeScalars<'a> {
+    pub id: Option<&'a str>,
+    pub version: Option<i64>,
+    pub owner: Option<&'a str>,
+    pub revision: Option<i64>,
+    pub title: Option<&'a str>,
+}
+
+/// Rule — Require each scalar value and both foreign BSON comparisons.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures document_envelope_values_result(stored, expected, recipients, embedded, result)
+))]
+pub fn document_envelope_values(
+    stored: DocumentEnvelopeScalars<'_>,
+    expected: DocumentEnvelopeScalars<'_>,
+    recipients: bool,
+    embedded: bool,
+) -> Result<(), DocumentError> {
+    document_envelope([
+        matches!((stored.id, expected.id), (Some(left), Some(right)) if left == right),
+        matches!((stored.version, expected.version), (Some(left), Some(right)) if left == right),
+        matches!((stored.owner, expected.owner), (Some(left), Some(right)) if left == right),
+        matches!((stored.revision, expected.revision), (Some(left), Some(right)) if left == right),
+        matches!((stored.title, expected.title), (Some(left), Some(right)) if left == right),
+        recipients,
+        embedded,
+    ])
+}
+
 /// Rule — A missing or unequal expected envelope field makes the record corrupt.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_envelope_result(matches, result)))]
 pub fn document_envelope(matches: [bool; 7]) -> Result<(), DocumentError> {

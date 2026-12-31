@@ -22,6 +22,29 @@ pub fn check_document_envelope_keys() {
     assert(keys@[0]@ == "_id"@ && keys@[1]@ == "document_schema_version"@ && keys@[2]@ == "owner_subject"@ && keys@[3]@ == "revision"@ && keys@[4]@ == "title_search"@ && keys@[5]@ == "recipient_subjects"@ && keys@[6]@ == "record"@); // checks document_envelope_keys_result with mongo_records_client::check_document_envelope_keys in mongo_record_and_baseline_boundaries
 }
 
+pub fn check_document_envelope_values() {
+    let exact = DocumentEnvelopeScalars {
+        id: Some("doc-a"), version: Some(1), owner: Some("owner-a"),
+        revision: Some(7), title: Some("title"),
+    };
+    let equal = document_envelope_values(exact, DocumentEnvelopeScalars {
+        id: Some("doc-a"), version: Some(1), owner: Some("owner-a"),
+        revision: Some(7), title: Some("title"),
+    }, true, true);
+    let wrong = document_envelope_values(
+        DocumentEnvelopeScalars {
+            id: Some("doc-a"), version: Some(1), owner: Some("owner-b"),
+            revision: Some(7), title: Some("title"),
+        },
+        DocumentEnvelopeScalars {
+            id: Some("doc-a"), version: Some(1), owner: Some("owner-a"),
+            revision: Some(7), title: Some("title"),
+        },
+        true, true,
+    );
+    assert(equal == Ok(()) && wrong == Err(DocumentError::Corrupt)); // checks document_envelope_values_result with mongo_records_client::check_document_envelope_values in mongo_store::mongo::tests::metadata_roundtrip_rejects_owner_and_index_corruption
+}
+
 pub fn check_document_envelope(matches: [bool; 7]) {
     let result = document_envelope(matches);
     let exact = document_envelope([true, true, true, true, true, true, true]);

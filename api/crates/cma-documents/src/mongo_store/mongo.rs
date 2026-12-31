@@ -1,5 +1,6 @@
 use super::MongoDocumentHooks;
 use crate::document_artifacts::*;
+use crate::rules::mongo_records::{document_envelope_values, DocumentEnvelopeScalars};
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, Document},
@@ -264,20 +265,38 @@ pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError>
         "record": data},
     )
 }
-// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. document_envelope_keys and document_envelope require each of the original fields to match its re-encoded BSON value.
+// formal: blocked — The BSON codec supplies the indexed scalars to document_envelope_values. The driver compares the recipient array and embedded record as BSON values. | mongo_store::mongo::tests::metadata_roundtrip_rejects_owner_and_index_corruption
 pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =
         mongodb::bson::deserialize_from_bson(data).map_err(|_| DocumentError::Corrupt)?;
     let expected = encode(&record)?;
-    let matches = crate::rules::mongo_records::document_envelope_keys()
-        .map(|key| expected.get(key).is_some_and(|field| value.get(key) == Some(field)));
-    crate::rules::mongo_records::document_envelope(matches)?;
+    let stored_scalars = envelope_scalars(value);
+    let expected_scalars = envelope_scalars(&expected);
+    let recipients = expected
+        .get("recipient_subjects")
+        .is_some_and(|field| value.get("recipient_subjects") == Some(field));
+    let embedded = expected
+        .get("record")
+        .is_some_and(|field| value.get("record") == Some(field));
+    document_envelope_values(stored_scalars, expected_scalars, recipients, embedded)?;
     Ok(record)
+}
+
+// formal: no decision — Project the five typed scalar observations supplied by BSON.
+fn envelope_scalars(row: &Document) -> DocumentEnvelopeScalars<'_> {
+    DocumentEnvelopeScalars {
+        id: row.get_str("_id").ok(),
+        version: row.get_i64("document_schema_version").ok(),
+        owner: row.get_str("owner_subject").ok(),
+        revision: row.get_i64("revision").ok(),
+        title: row.get_str("title_search").ok(),
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mongodb::bson::Bson;
 
     #[tokio::test]
     async fn document_v1_pins_json_bson_and_source_name() {
@@ -392,7 +411,20 @@ mod tests {
         let record = rows.get(&document.id).await.unwrap().unwrap();
         let mut encoded = encode(&record).unwrap();
         assert_eq!(decode(&encoded).unwrap().metadata, document);
-        encoded.insert("owner_subject", "another-owner");
+        encoded.insert("extra", "ignored");
+        assert_eq!(decode(&encoded).unwrap().metadata, document);
+        for (field, malformed) in [
+            ("owner_subject", Bson::String("another-owner".into())),
+            ("document_schema_version", Bson::Int32(1)),
+            ("revision", Bson::Int32(1)),
+            ("title_search", Bson::String("TITLE".into())),
+            ("recipient_subjects", Bson::Null),
+        ] {
+            let mut wrong = encoded.clone();
+            wrong.insert(field, malformed);
+            assert!(matches!(decode(&wrong), Err(DocumentError::Corrupt)), "{field}");
+        }
+        encoded.remove("_id");
         assert!(matches!(decode(&encoded), Err(DocumentError::Corrupt)));
     }
 }
