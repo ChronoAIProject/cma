@@ -1,6 +1,6 @@
 --- a/src/mutation_guard_spec.rs
 +++ b/src/mutation_guard_spec.rs
-@@ -13,3 +13,3 @@
+@@ -18,3 +18,3 @@
  ) -> bool {
 -    unchanged == match (captured, current) {
 +    unchanged ==> match (captured, current) {

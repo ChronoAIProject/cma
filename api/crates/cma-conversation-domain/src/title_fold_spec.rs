@@ -103,4 +103,16 @@ pub open spec fn first_title_row_rule(events: Seq<TitleEventView>, setup_turn: u
     &&& result.is_some() ==> 0 <= end < events.len() && title_start_after(events[end], setup_turn)
 }
 
+pub open spec fn title_start_rule(
+    events: Seq<TitleEventView>, first: Option<TitleFirstMessage>, result: Option<usize>,
+) -> bool {
+    if first is None || first->0.purpose == Some(TitlePurpose::Task) {
+        result == Some(0usize)
+    } else if first->0.turn is None {
+        result is None
+    } else {
+        first_title_row_rule(events, first->0.turn->0, result)
+    }
+}
+
 }

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -144,5 +144,5 @@
+             StartupFailureRoute::Original => result == Ok::<Option<&'static str>, ()>(None),
+             StartupFailureRoute::RequireNoRuntimeEffects { class } => {
+-                &&& (result is Ok) <==> no_runtime_effects
++                &&& (result is Ok) ==> no_runtime_effects
+                 &&& result matches Ok(chosen) ==> chosen == Some(class)
+             },

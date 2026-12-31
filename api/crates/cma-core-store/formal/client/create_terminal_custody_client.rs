@@ -1,6 +1,7 @@
 use cma_core_store::create_rollback::terminal_custody::{
     create_cleanup_read, create_status_projection, create_terminal_custody,
-    create_terminal_predicate, settled_create_read, CreateCleanupRead, CreateStatusError,
+    create_terminal_predicate, recorded_cleanup, settled_confirmation, settled_create_read,
+    settled_parent, settled_replay, CreateCleanupRead, CreateStatusError, SettledConfirmation,
     SettledCreateRead,
 };
 use cma_sandbox_domain::{
@@ -102,5 +103,79 @@ verus! {
         let ghost compares_rollback = plan.terms@[2].0@ == "$op_lease.phase"@
             && plan.terms@[2].1@ == "fencing_rollback"@;
         assert(compares_failed_rows && compares_rollback && plan.expression@ == "$expr"@ && plan.conjunction@ == "$and"@ && plan.equality@ == "$eq"@); // checks create_terminal_predicate_rule with create_terminal_custody_client::linked_create_terminal_predicate in create_terminal_custody::terminal_predicate_replaces_only_the_expression
+    }
+
+    pub fn linked_settled_parent(row: u64) {
+        let present = settled_parent(Some(row));
+        let gone = settled_parent(None::<u64>);
+        let ghost exact = present == Ok::<u64, SettledCreateRead>(row)
+            && gone == Err::<u64, SettledCreateRead>(SettledCreateRead::Superseded);
+        assert(exact); // checks settled_parent_rule with create_terminal_custody_client::linked_settled_parent in create_terminal_custody::a_gone_parent_is_superseded
+    }
+
+    pub fn linked_recorded_cleanup(stored: u64, requested: u64, failure: u8) {
+        let compared = recorded_cleanup(Some(stored), |found: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(found == requested),
+        { Ok(found == requested) });
+        let missing = recorded_cleanup(None, |found: u64| -> (same: Result<bool, u8>)
+            requires false,
+            ensures same == Ok::<bool, u8>(true),
+        { Ok(true) });
+        let unreadable = recorded_cleanup(Some(stored), |found: u64| -> (same: Result<bool, u8>)
+            ensures same == Err::<bool, u8>(failure),
+        { Err(failure) });
+        let ghost exact = missing == Ok::<Option<u64>, u8>(None) && unreadable == Err::<Option<u64>, u8>(failure)
+            && compared == Ok::<Option<u64>, u8>(if stored == requested { Some(stored) } else { None });
+        assert(exact); // checks recorded_cleanup_rule with create_terminal_custody_client::linked_recorded_cleanup in create_terminal_custody::a_recorded_cleanup_is_compared_only_when_present
+    }
+
+    pub fn linked_settled_confirmation(fence: u64, expected: u64, failure: u8, cleanup_failure: u8) {
+        let confirmed = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(held == expected),
+        { Ok(held == expected) }, || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Ok::<(), u8>(()),
+        { Ok(()) });
+        let without_lease = settled_confirmation(None, |held: u64| -> (same: Result<bool, u8>)
+            requires false,
+            ensures same == Ok::<bool, u8>(true),
+        { Ok(true) }, || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Err::<(), u8>(cleanup_failure),
+        { Err(cleanup_failure) });
+        let custody_first = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(false),
+        { Ok(false) }, || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Err::<(), u8>(cleanup_failure),
+        { Err(cleanup_failure) });
+        let unreadable = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Err::<bool, u8>(failure),
+        { Err(failure) }, || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Ok::<(), u8>(()),
+        { Ok(()) });
+        let cleanup_last = settled_confirmation(Some(fence), |held: u64| -> (same: Result<bool, u8>)
+            ensures same == Ok::<bool, u8>(true),
+        { Ok(true) }, || -> (cleaned: Result<(), u8>)
+            ensures cleaned == Err::<(), u8>(cleanup_failure),
+        { Err(cleanup_failure) });
+        let ghost exact = without_lease is WrongCustody && custody_first is WrongCustody
+            && (if fence == expected { confirmed is Confirmed } else { confirmed is WrongCustody })
+            && unreadable == SettledConfirmation::Failed(failure)
+            && cleanup_last == SettledConfirmation::Failed(cleanup_failure);
+        assert(exact); // checks settled_confirmation_rule with create_terminal_custody_client::linked_settled_confirmation in create_terminal_custody::a_confirmation_reports_custody_before_cleanup
+    }
+
+    pub fn linked_settled_replay(row: u64, failure: u8) {
+        let confirmed = settled_replay(Some(row), |found: u64| -> (checked: Result<(), u8>)
+            ensures checked == Ok::<(), u8>(()),
+        { Ok(()) });
+        let refused = settled_replay(Some(row), |found: u64| -> (checked: Result<(), u8>)
+            ensures checked == Err::<(), u8>(failure),
+        { Err(failure) });
+        let gone = settled_replay(None, |found: u64| -> (checked: Result<(), u8>)
+            requires false,
+            ensures checked == Ok::<(), u8>(()),
+        { Ok(()) });
+        let ghost exact = confirmed == Ok::<bool, u8>(true) && refused == Err::<bool, u8>(failure)
+            && gone == Ok::<bool, u8>(false);
+        assert(exact); // checks settled_replay_rule with create_terminal_custody_client::linked_settled_replay in create_terminal_custody::a_replay_needs_a_matching_row_and_its_confirmation
     }
 }

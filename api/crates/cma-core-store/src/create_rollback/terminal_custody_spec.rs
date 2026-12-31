@@ -79,4 +79,55 @@ verus! {
         &&& plan.terms@[1].0@ == "$record.status"@ && plan.terms@[1].1@ == "failed"@
         &&& plan.terms@[2].0@ == "$op_lease.phase"@ && plan.terms@[2].1@ == "fencing_rollback"@
     }
+
+    pub open spec fn settled_parent_rule<R>(row: Option<R>, result: Result<R, SettledCreateRead>) -> bool {
+        match result {
+            Ok(found) => row == Some(found),
+            Err(read) => row is None && read is Superseded,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn recorded_cleanup_rule<R, E, F: FnOnce(R) -> Result<bool, E>>(
+        recorded: Option<R>, same: F, result: Result<Option<R>, E>,
+    ) -> bool {
+        match recorded {
+            None => result == Ok::<Option<R>, E>(None),
+            Some(found) => match result {
+                Err(error) => same.ensures((found,), Err(error)),
+                Ok(Some(kept)) => kept == found && same.ensures((found,), Ok(true)),
+                Ok(None) => same.ensures((found,), Ok(false)),
+            },
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn settled_confirmation_rule<L, E, F: FnOnce(L) -> Result<bool, E>, G: FnOnce() -> Result<(), E>>(
+        lease: Option<L>, custody: F, cleanup: G, result: SettledConfirmation<E>,
+    ) -> bool {
+        match lease {
+            None => result is WrongCustody,
+            Some(lease) => exists|held: Result<bool, E>| #[trigger] custody.ensures((lease,), held) && match held {
+                Err(error) => result == SettledConfirmation::Failed(error),
+                Ok(false) => result is WrongCustody,
+                Ok(true) => exists|cleaned: Result<(), E>| #[trigger] cleanup.ensures((), cleaned) && match cleaned {
+                    Err(error) => result == SettledConfirmation::Failed(error),
+                    Ok(_) => result is Confirmed,
+                },
+            },
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn settled_replay_rule<R, E, F: FnOnce(R) -> Result<(), E>>(
+        matched: Option<R>, confirm: F, result: Result<bool, E>,
+    ) -> bool {
+        match matched {
+            None => result == Ok::<bool, E>(false),
+            Some(row) => exists|checked: Result<(), E>| #[trigger] confirm.ensures((row,), checked) && match checked {
+                Ok(_) => result == Ok::<bool, E>(true),
+                Err(error) => result == Err::<bool, E>(error),
+            },
+        }
+    }
 }

@@ -89,6 +89,39 @@ pub fn fold_title_turn<'a>(rows: &[TitleTranscriptEvent<'a>]) -> Option<(u64, &'
     None
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TitlePurpose {
+    Setup,
+    Task,
+}
+
+/// The first message of an Agent. A legacy message has no purpose.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct TitleFirstMessage {
+    pub purpose: Option<TitlePurpose>,
+    pub turn: Option<u64>,
+}
+
+// Rule — Without a first message, or when it was a task, a title begins with the first row. A setup or an unknown purpose begins after its turn, and without that turn there is no title.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures title_start_rule(title_events(rows@), first, result),
+))]
+pub fn title_start_row(
+    rows: &[TitleTranscriptEvent<'_>],
+    first: Option<TitleFirstMessage>,
+) -> Option<usize> {
+    let Some(first) = first else {
+        return Some(0);
+    };
+    match (first.purpose, first.turn) {
+        (Some(TitlePurpose::Task), _) => Some(0),
+        (Some(TitlePurpose::Setup) | None, Some(turn)) => first_title_row(rows, turn),
+        (Some(TitlePurpose::Setup) | None, None) => None,
+    }
+}
+
 // Rule — After a setup turn, begin at the first original start row whose turn is strictly later.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures first_title_row_rule(title_events(rows@), setup_turn, result),

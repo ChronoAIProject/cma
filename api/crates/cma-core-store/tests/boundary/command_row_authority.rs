@@ -14,7 +14,7 @@ use mongodb::bson::{doc, Bson};
 const ADMITTED_AT: &str = "2026-01-01T00:00:00Z";
 const DEADLINE: &str = "2026-01-01T00:02:00Z";
 
-fn command() -> AdmittedAgentCommand {
+pub(super) fn command() -> AdmittedAgentCommand {
     let command = AgentCommand::message("Original fixture input.");
     AdmittedAgentCommand {
         queued_input: None,

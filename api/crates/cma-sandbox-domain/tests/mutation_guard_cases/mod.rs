@@ -4,6 +4,7 @@ use cma_sandbox_domain::mutation_guard::{
 };
 use cma_sandbox_domain::status::SandboxStatus;
 use serde_json::{from_value, json, to_value};
+use std::cell::Cell;
 
 fn admitted() -> ActiveOpLease {
     ActiveOpLease::successor(
@@ -72,6 +73,10 @@ fn a_lease_may_only_be_extended() {
 
 type Custody<'a> = SandboxCustody<'a, String, Vec<u8>>;
 
+fn unchanged(captured: &Custody<'_>, current: &Custody<'_>) -> bool {
+    custody_unchanged(captured, current, String::eq, Vec::eq)
+}
+
 #[test]
 fn every_captured_value_must_still_be_stored() {
     let (first, runtime, checkpoint) = (admitted(), "runtime".to_owned(), vec![1]);
@@ -88,13 +93,13 @@ fn every_captured_value_must_still_be_stored() {
         background_checkpoint: Some(&checkpoint),
         checkpoint_high_water: 2,
     };
-    assert!(custody_unchanged(&stored(), &stored()));
+    assert!(unchanged(&stored(), &stored()));
     let extended = Custody {
         lease: Some(&renewed),
         ..stored()
     };
-    assert!(custody_unchanged(&stored(), &extended));
-    assert!(!custody_unchanged(&extended, &stored()));
+    assert!(unchanged(&stored(), &extended));
+    assert!(!unchanged(&extended, &stored()));
 
     let edits: [&dyn Fn(&mut Custody<'_>); 12] = [
         &|now| now.id = "other",
@@ -113,8 +118,8 @@ fn every_captured_value_must_still_be_stored() {
     for (index, edit) in edits.iter().enumerate() {
         let mut current = stored();
         edit(&mut current);
-        assert!(!custody_unchanged(&stored(), &current), "edit {index}");
-        assert!(!custody_unchanged(&current, &stored()), "edit {index}");
+        assert!(!unchanged(&stored(), &current), "edit {index}");
+        assert!(!unchanged(&current, &stored()), "edit {index}");
     }
     for current in [
         Custody {
@@ -130,10 +135,61 @@ fn every_captured_value_must_still_be_stored() {
             ..stored()
         },
     ] {
-        assert!(!custody_unchanged(&stored(), &current));
+        assert!(!unchanged(&stored(), &current));
     }
-    assert!(same_record::<String>(None, None));
-    assert!(same_record(Some(&runtime), Some(&"runtime".to_owned())));
-    assert!(!same_record(Some(&runtime), Some(&other_runtime)));
-    assert!(!same_record(Some(&runtime), None) && !same_record(None, Some(&runtime)));
+    assert!(same_record(None, None, String::eq));
+    assert!(same_record(
+        Some(&runtime),
+        Some(&"runtime".to_owned()),
+        String::eq
+    ));
+    assert!(!same_record(
+        Some(&runtime),
+        Some(&other_runtime),
+        String::eq
+    ));
+    assert!(!same_record(Some(&runtime), None, String::eq));
+    assert!(!same_record(None, Some(&runtime), String::eq));
+}
+
+#[test]
+fn the_records_are_compared_once_and_only_after_the_cheaper_values() {
+    let (runtime, other, checkpoint) = ("runtime".to_owned(), "other".to_owned(), vec![1]);
+    let stored = Custody {
+        id: "box",
+        owner: "person",
+        revision: 4,
+        status: SandboxStatus::Active,
+        lease: None,
+        runtime: Some(&runtime),
+        background_checkpoint: Some(&checkpoint),
+        checkpoint_high_water: 2,
+    };
+    let compared = |current: &Custody<'_>| {
+        let (runtimes, checkpoints) = (Cell::new(0), Cell::new(0));
+        let same = custody_unchanged(
+            &stored,
+            current,
+            |left, right| {
+                runtimes.set(runtimes.get() + 1);
+                left == right
+            },
+            |left, right| {
+                checkpoints.set(checkpoints.get() + 1);
+                left == right
+            },
+        );
+        (same, runtimes.get(), checkpoints.get())
+    };
+    assert_eq!(compared(&stored), (true, 1, 1));
+    let rebooted = Custody {
+        runtime: Some(&other),
+        ..stored
+    };
+    assert_eq!(compared(&rebooted), (false, 1, 0));
+    let foreign = Custody {
+        owner: "other",
+        ..stored
+    };
+    assert_eq!(compared(&foreign), (false, 0, 0));
 }

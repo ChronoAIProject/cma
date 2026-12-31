@@ -71,8 +71,9 @@ fn a_mutation_guard_accepts_only_the_captured_sandbox_or_its_extended_lease() {
     assert!(!guard.matches(&holding(replaced)));
     assert!(!guard.matches(&holding(None)));
 
-    let edits: [fn(&mut Sandbox); 6] = [
+    let edits: [fn(&mut Sandbox); 7] = [
         |next| next.id = crate::ids::SandboxId("sbx_other".into()),
+        |next| next.runtime.as_mut().unwrap().boot_id = Some("other-boot".into()),
         |next| next.owner = crate::ids::SubjectId::new("other-owner"),
         |next| next.revision += 1,
         |next| next.status = SandboxStatus::Active,

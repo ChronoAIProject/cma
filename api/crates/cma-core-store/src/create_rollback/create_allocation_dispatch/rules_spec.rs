@@ -271,4 +271,23 @@ verus! {
         &&& update.replacement == replacement
     }
 
+    #[verifier::prophetic]
+    pub open spec fn checkpoint_write_rule<'a, C, O, F: FnOnce(&'a Option<C>, &'a Option<C>) -> bool>(
+        expected: &CheckpointPost<'_>, observed: Option<(CheckpointPost<'_>, &'a Option<C>)>, prior: &'a Option<C>,
+        same_cleanup: F, object: Option<(O, &str)>, claim_uid: Option<&str>, write: CheckpointWrite<O>,
+    ) -> bool {
+        let names_object = object matches Some((_, uid)) && claim_uid matches Some(claimed) && claimed@ == uid@;
+        match observed {
+            None => write is Superseded,
+            Some((record, found)) => if !retained_checkpoint_cleanup_rule(expected, observed, Some(found)) {
+                write is Superseded
+            } else {
+                exists|same: bool| #[trigger] same_cleanup.ensures((found, prior), same) && match write {
+                    CheckpointWrite::Superseded => !same,
+                    CheckpointWrite::Invalid => same && !names_object,
+                    CheckpointWrite::Write(chosen) => same && names_object && chosen == (object->0).0,
+                }
+            },
+        }
+    }
 }

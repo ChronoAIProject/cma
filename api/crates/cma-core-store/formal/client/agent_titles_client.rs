@@ -15,16 +15,20 @@ verus! {
     }
 
     fn candidate(due: bool) {
-        let accepted = TitleCandidate { effect_unknown: true, effect_accepted: true, retry_due: false, stored: None };
-        let blocked = title_candidate_needed(TitleCandidate { stored: Some(Source::Fallback), ..accepted });
+        let fallback = TitleCandidate { attempt: TitleAttempt::Retained(None), retry_due: true, stored: Some(Source::Fallback) };
+        let blocked = title_candidate_needed(fallback);
         assert(!blocked); // checks title_candidate_rule with agent_titles_client::candidate in agent_titles::an_unknown_attempt_blocks_only_a_replacement
-        let untitled = title_candidate_needed(accepted);
+        let unknown = title_candidate_needed(TitleCandidate { attempt: TitleAttempt::LegacyUnknown, ..fallback });
+        assert(!unknown);
+        let untitled = title_candidate_needed(TitleCandidate { stored: None, ..fallback });
         assert(untitled);
-        let known = TitleCandidate { effect_unknown: false, ..accepted };
+        let known = TitleCandidate { attempt: TitleAttempt::Retained(Some("title")), retry_due: false, ..fallback };
+        let replaced = title_candidate_needed(known);
+        assert(replaced);
         let generated = title_candidate_needed(TitleCandidate { stored: Some(Source::Generated), ..known });
         let user = title_candidate_needed(TitleCandidate { stored: Some(Source::User), ..known });
         assert(!generated && !user);
-        let waiting = title_candidate_needed(TitleCandidate { effect_accepted: false, retry_due: due, stored: Some(Source::Fallback), ..known });
+        let waiting = title_candidate_needed(TitleCandidate { attempt: TitleAttempt::Ready, retry_due: due, ..known });
         assert(waiting == due);
     }
 

@@ -1,6 +1,6 @@
 --- a/src/agent_titles/rules.rs
 +++ b/src/agent_titles/rules.rs
-@@ -53,3 +53,3 @@
+@@ -67,3 +67,3 @@
      if segmented {
 -        TitleSource::Indexed
 +        TitleSource::PrefixThenComplete

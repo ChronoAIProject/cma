@@ -5,10 +5,14 @@ pub open spec fn title_page_rule(limit: u16, maximum: u16, cursor: Option<&str>,
     lookahead == if valid { Some((limit + 1) as i64) } else { None }
 }
 
+pub open spec fn attempt_unresolved(attempt: TitleAttempt) -> bool {
+    attempt is LegacyUnknown || attempt matches TitleAttempt::Retained(None)
+}
+
 pub open spec fn title_candidate_rule(candidate: TitleCandidate, needed: bool) -> bool {
     needed <==> {
-        &&& candidate.effect_accepted || candidate.retry_due
-        &&& candidate.stored is Some ==> candidate.stored->0 is Fallback && !candidate.effect_unknown
+        &&& candidate.retry_due || (candidate.attempt matches TitleAttempt::Retained(Some(_)))
+        &&& candidate.stored is Some ==> candidate.stored->0 is Fallback && !attempt_unresolved(candidate.attempt)
     }
 }
 
