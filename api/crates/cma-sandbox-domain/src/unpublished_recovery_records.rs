@@ -204,7 +204,7 @@ impl SandboxUnpublishedRecoveryState {
         )
     }
 
-    // formal: open — The linked recovery admission rules are checked. Rotation identity validation still needs its exact identity and participant rule.
+    // formal: core — Check the original operation, profile, Home, Agent roster, runtime and receipt in order. | sandbox_operation::recovery_update_operation
     pub fn validate_for(
         &self,
         sandbox: &impl UnpublishedRecoverySource,
