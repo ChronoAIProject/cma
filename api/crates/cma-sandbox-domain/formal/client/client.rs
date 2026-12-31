@@ -1,3 +1,4 @@
+mod agent_preference_record_client;
 mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
