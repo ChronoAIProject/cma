@@ -24,6 +24,7 @@ pub mod completeness_contract;
 pub mod completeness_delivery;
 pub mod completeness_prefix;
 pub mod credit_standing;
+pub mod credit_active_sweep;
 pub mod deployment_capacity;
 pub mod limits;
 pub mod sandbox_metrics;

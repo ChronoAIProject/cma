@@ -90,7 +90,8 @@ async fn credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_g
     active.lifecycle.home = Some(Box::new(native_home(&active.id)));
     let active_row = crate::store::sandboxes::sandbox_document(&active, 0).unwrap();
 
-    let legacy = sandbox("sbx_legacy");
+    let mut legacy = sandbox("sbx_legacy");
+    legacy.lifecycle.runtime_generation_high_water = 9;
     rows.push(crate::store::sandboxes::sandbox_document(&legacy, 0).unwrap());
 
     // These query envelopes must not contribute targets or move the cursor.

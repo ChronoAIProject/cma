@@ -184,13 +184,7 @@ impl<'a> CreditPauseAuthority<'a> {
 pub(crate) type CreditInterruptProgress =
     cma_core_store::credit_standing::owner_pause::CreditInterruptProgress<CreditInterruptReceipt>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CreditPauseProgress {
-    Admitted,
-    PendingDrain,
-    TargetChanged,
-    StandingUnconfirmed,
-}
+pub(crate) use cma_usage::credit_active_sweep::CreditPauseProgress;
 
 impl MongoSandboxStore {
     // formal: core — Qualify one freshly restricted episode for the persisted payer and configured billing service. | asynchronous standing read | Project the revision and episode from the fresh observation. | credit_pause_cause

@@ -140,7 +140,7 @@ impl MongoSandboxStore {
 
     /// Discover candidates only. The guarded stop writer rechecks the same
     /// payer, birth and generation on its own transaction before every effect.
-    // formal: blocked — Page persisted Active target candidates with their decoded generation. | MongoDB driver | Reuse the complete Sandbox decoder and continue after the last scanned string identity, even if no row qualified. | credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_generation
+    // formal: blocked — mongodb::Cursor supplies scanned IDs to CreditTargetScan::record and CreditTargetScan::next. The Sandbox decoder supplies bindings to credit_target_generation. | credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_generation
     pub(crate) async fn active_credit_target_page(
         &self,
         payer: &SubjectId,
@@ -163,13 +163,13 @@ impl MongoSandboxStore {
             .sort(doc! { "_id": 1 })
             .limit(PAGE_LIMIT)
             .await?;
+        use cma_usage::credit_active_sweep::{credit_target_generation, start_credit_target_scan};
+
         let mut targets = Vec::new();
-        let mut count = 0;
-        let mut last = None;
+        let mut scanned = start_credit_target_scan();
         while let Some(row) = rows.try_next().await? {
             let id = row.get_str("_id").map_err(Error::custom)?;
-            count += 1;
-            last = Some(id.to_owned());
+            scanned.record(id.to_owned());
             let sandbox = match crate::store::sandboxes::read_sandbox(&row) {
                 Ok(sandbox) => sandbox,
                 Err(_) => {
@@ -177,10 +177,9 @@ impl MongoSandboxStore {
                     continue;
                 }
             };
-            let Some(runtime_generation) = sandbox
-                .runtime
-                .and_then(|runtime| runtime.provision_generation)
-                .filter(|generation| *generation > 0)
+            let Some(runtime_generation) = credit_target_generation(
+                sandbox.runtime.and_then(|runtime| runtime.provision_generation),
+            )
             else {
                 continue;
             };
@@ -191,7 +190,7 @@ impl MongoSandboxStore {
                 action: CreditStopAction::Pause,
             });
         }
-        let next_after = if count == PAGE_LIMIT { last } else { None };
+        let next_after = scanned.next(PAGE_LIMIT as u64);
         Ok((targets, next_after))
     }
 

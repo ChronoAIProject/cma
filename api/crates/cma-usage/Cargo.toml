@@ -2196,6 +2196,33 @@ items = [
     "completeness_contract::Statement::validate",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the active credit owner poll and the retained Sandbox target scan."
+items = [
+    "credit_active_sweep",
+    "credit_active_sweep::CreditOwnerPoll",
+    "credit_active_sweep::CreditOwnerPoll::Refresh",
+    "credit_active_sweep::CreditOwnerPoll::Drain",
+    "credit_active_sweep::CreditOwnerPage",
+    "credit_active_sweep::CreditOwnerPage::Resume",
+    "credit_active_sweep::CreditOwnerPage::Restart",
+    "credit_active_sweep::CreditPauseProgress",
+    "credit_active_sweep::CreditPauseProgress::Admitted",
+    "credit_active_sweep::CreditPauseProgress::PendingDrain",
+    "credit_active_sweep::CreditPauseProgress::TargetChanged",
+    "credit_active_sweep::CreditPauseProgress::StandingUnconfirmed",
+    "credit_active_sweep::CreditTargetScan",
+    "credit_active_sweep::credit_owner_poll_mode",
+    "credit_active_sweep::credit_owner_poll_next",
+    "credit_active_sweep::credit_sweep_fresh",
+    "credit_active_sweep::credit_sweep_progress",
+    "credit_active_sweep::credit_target_generation",
+    "credit_active_sweep::start_credit_target_scan",
+    "credit_active_sweep::CreditTargetScan::record",
+    "credit_active_sweep::CreditTargetScan::next",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

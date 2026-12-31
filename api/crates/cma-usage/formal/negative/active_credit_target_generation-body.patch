@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -67,3 +67,3 @@
+     match generation {
+-        Some(generation) if generation > 0 => Some(generation),
++        Some(generation) if generation != 1 => Some(generation),
+         _ => None,

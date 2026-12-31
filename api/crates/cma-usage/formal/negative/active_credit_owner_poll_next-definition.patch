@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -12,3 +12,3 @@
+         Some(cursor) => result matches CreditOwnerPage::Resume(actual) && actual@ == cursor@,
+-        None => result matches CreditOwnerPage::Restart { delay_seconds } && delay_seconds == 30,
++        None => result matches CreditOwnerPage::Restart { delay_seconds } && (delay_seconds == 30 || delay_seconds == 29),
+     }

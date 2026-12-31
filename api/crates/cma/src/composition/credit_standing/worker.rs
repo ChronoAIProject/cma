@@ -3,6 +3,10 @@
 use super::{driver, CreditStanding};
 use crate::sandbox::worker::SandboxWorker;
 use crate::store::MongoSandboxStore;
+use cma_usage::credit_active_sweep::{
+    credit_owner_poll_mode, credit_owner_poll_next, credit_sweep_fresh, credit_sweep_progress,
+    CreditOwnerPage, CreditOwnerPoll,
+};
 use futures_util::{stream, StreamExt};
 use layer2_core::SubjectId;
 use std::{sync::Arc, time::Duration};
@@ -12,7 +16,6 @@ use tokio::{
 };
 
 const PENDING_PASS_DELAY: Duration = Duration::from_secs(2);
-const ACTIVE_PASS_DELAY: Duration = Duration::from_secs(30);
 const OWNER_READ_CONCURRENCY: usize = 16;
 const RECEIPT_QUEUE_CAPACITY: usize = 128;
 
@@ -93,7 +96,7 @@ async fn refresh_pending(standing: &CreditStanding) {
     }
 }
 
-// formal: blocked — Repeat the current Active owner sweep and dispatch guarded credit Pause work. | async worker and clock | Reuse the persisted owner cursor and the existing bounded read concurrency. | credit_pause_requires_current_standing_and_replays_exact_target
+// formal: blocked — MongoDB supplies each owner page and tokio::time performs the delay. credit_owner_poll_mode selects work and credit_owner_poll_next supplies the cursor or restart delay. | credit_pause_requires_current_standing_and_replays_exact_target
 async fn poll_active(
     standing: &CreditStanding,
     sandboxes: &MongoSandboxStore,
@@ -101,10 +104,10 @@ async fn poll_active(
 ) {
     let mut after = String::new();
     loop {
-        match sandboxes.active_credit_owner_page(&after).await {
+        let next = match sandboxes.active_credit_owner_page(&after).await {
             Ok((payers, next_after)) => {
-                match pause_worker {
-                    Some(worker) => {
+                match credit_owner_poll_mode(pause_worker) {
+                    CreditOwnerPoll::Drain(worker) => {
                         stream::iter(payers)
                             .for_each_concurrent(OWNER_READ_CONCURRENCY, |payer| async move {
                                 if sweep_active_targets(standing, sandboxes, worker, &payer)
@@ -116,39 +119,39 @@ async fn poll_active(
                             })
                             .await
                     }
-                    None => refresh_owners(standing, payers).await,
+                    CreditOwnerPoll::Refresh => refresh_owners(standing, payers).await,
                 }
-                if let Some(next) = next_after {
-                    after = next;
-                    continue;
-                }
+                next_after
             }
-            Err(_) => tracing::warn!("credit standing active owner scan failed"),
+            Err(_) => {
+                tracing::warn!("credit standing active owner scan failed");
+                None
+            }
+        };
+        match credit_owner_poll_next(next) {
+            CreditOwnerPage::Resume(next) => after = next,
+            CreditOwnerPage::Restart { delay_seconds } => {
+                after.clear();
+                tokio::time::sleep(Duration::from_secs(delay_seconds)).await;
+            }
         }
-        after.clear();
-        tokio::time::sleep(ACTIVE_PASS_DELAY).await;
     }
 }
 
-// formal: blocked — Recheck the payer and visit each Active target through the retained worker. | MongoDB driver and async worker | Page through the original cursor, including empty pages after failed decodes. | credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_generation
+// formal: blocked — The async standing read and Sandbox worker supply outcomes consumed by credit_sweep_fresh and credit_sweep_progress. MongoDB supplies the next cursor. | credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_generation
 async fn sweep_active_targets(
     standing: &CreditStanding,
     sandboxes: &MongoSandboxStore,
     worker: &SandboxWorker,
     payer: &SubjectId,
 ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
-    use crate::store::credit_stop::CreditPauseProgress;
     use cma_core_store::credit_standing::OwnerCreditStanding;
 
     let unavailable = |error: mongodb::error::Error| {
         layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
     };
-    if standing
-        .refresh_restriction(payer)
-        .await
-        .map_err(unavailable)?
-        .is_none()
-    {
+    let restriction = standing.refresh_restriction(payer).await.map_err(unavailable)?;
+    if !credit_sweep_fresh(restriction.as_ref()) {
         return Ok(());
     }
     let mut after = String::new();
@@ -158,11 +161,10 @@ async fn sweep_active_targets(
             .await
             .map_err(unavailable)?;
         for target in targets {
-            if worker
+            let progress = worker
                 .drain_and_admit_credit_pause(sandboxes, payer, &target)
-                .await?
-                == CreditPauseProgress::StandingUnconfirmed
-            {
+                .await?;
+            if !credit_sweep_progress(progress) {
                 return Ok(());
             }
         }

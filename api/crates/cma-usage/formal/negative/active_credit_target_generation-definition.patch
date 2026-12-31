@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep_spec.rs
++++ b/src/credit_active_sweep_spec.rs
+@@ -26,3 +26,3 @@
+     match result {
+-        Some(actual) => actual > 0 && generation == Some(actual),
++        Some(actual) => generation == Some(actual),
+         None => generation.is_none() || generation == Some(0),
