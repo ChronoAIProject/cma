@@ -64,33 +64,31 @@ pub struct CredentialIssuance {
     pub state: IssuanceState,
 }
 
-impl CredentialIssuance {
-    // formal: core — Choose the exact retained issuance route using both recorded identities, state and generations. | credential_material_rules::issuance_resume
-    pub fn resume(
-        &self,
-        sandbox: &Sandbox,
-        operation_id: &str,
-        generation: u64,
-        admitted: bool,
-    ) -> IssuanceResume {
-        credential_material_rules::issuance_resume(
-            IssuanceResumeIdentity {
-                owner: self.owner.as_str(),
-                sandbox: self.sandbox_id.as_str(),
-                operation: &self.operation_id,
-                generation: self.generation,
-            },
-            IssuanceResumeIdentity {
-                owner: sandbox.owner.as_str(),
-                sandbox: sandbox.id.as_str(),
-                operation: operation_id,
-                generation,
-            },
-            self.state,
-            admitted,
-            sandbox.credential.key_generation,
-        )
-    }
+// formal: core — Choose the exact retained issuance route using both recorded identities, state and generations. | credential_material_rules::issuance_resume
+pub fn resume_credential_issuance(
+    intent: &CredentialIssuance,
+    sandbox: &Sandbox,
+    operation_id: &str,
+    generation: u64,
+    admitted: bool,
+) -> IssuanceResume {
+    credential_material_rules::issuance_resume(
+        IssuanceResumeIdentity {
+            owner: intent.owner.as_str(),
+            sandbox: intent.sandbox_id.as_str(),
+            operation: &intent.operation_id,
+            generation: intent.generation,
+        },
+        IssuanceResumeIdentity {
+            owner: sandbox.owner.as_str(),
+            sandbox: sandbox.id.as_str(),
+            operation: operation_id,
+            generation,
+        },
+        intent.state,
+        admitted,
+        sandbox.credential.key_generation,
+    )
 }
 
 #[derive(Debug, Clone)]

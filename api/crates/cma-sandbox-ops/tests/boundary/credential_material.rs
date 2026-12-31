@@ -1105,6 +1105,65 @@ fn issuance_resume_rule() {
 }
 
 #[test]
+fn issuance_record_resumes_under_its_original_custody() {
+    use cma_sandbox_ops::credential_material::resume_credential_issuance;
+    use IssuanceResume::*;
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    sandbox.credential.key_generation = 6;
+    let mut record = CredentialIssuance {
+        operation_id: "original-operation".into(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 7,
+        identity: IssuanceIdentity::LegacyUnobserved,
+        owner_authority: None,
+        original_holder: "member".into(),
+        original_fence: 12,
+        created_at: "2026-12-31T02:00:00Z".into(),
+        next_check_at: "2026-12-31T02:00:30Z".into(),
+        state: IssuanceState::Accepted,
+    };
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original-operation", 7, true),
+        Replay
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "other-operation", 7, true),
+        Uncertain
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "next-operation", 8, true),
+        Uncertain
+    );
+    sandbox.credential.key_generation = 7;
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "next-operation", 8, true),
+        New
+    );
+    record.state = IssuanceState::Unknown;
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original-operation", 7, false),
+        Observe
+    );
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original-operation", 7, true),
+        Uncertain
+    );
+    let mut foreign = record.clone();
+    foreign.owner = layer2_core::SubjectId::new("foreign-owner");
+    assert_eq!(
+        resume_credential_issuance(&foreign, &sandbox, "original-operation", 7, true),
+        Foreign
+    );
+    record.sandbox_id = layer2_core::SandboxId::new("sbx_foreign");
+    assert_eq!(
+        resume_credential_issuance(&record, &sandbox, "original-operation", 7, true),
+        Foreign
+    );
+}
+
+#[test]
 fn issuance_record_keeps_durable_wire_forms() {
     let legacy = serde_json::json!({
         "operation_id": "operation",

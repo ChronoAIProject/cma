@@ -236,7 +236,8 @@ impl ManagedSandboxCredentials {
         let operation_id = keys.credential_issuance_key().to_string();
         let previous = custody.issuance(sandbox).await.map_err(custody_error)?;
         if let Some(intent) = &previous {
-            let resume = intent.resume(
+            let resume = cma_sandbox_ops::credential_material::resume_credential_issuance(
+                intent,
                 sandbox,
                 &operation_id,
                 generation,

@@ -2351,7 +2351,7 @@ items = [
     "credential_material::CredentialIssuance::original_holder",
     "credential_material::CredentialIssuance::owner",
     "credential_material::CredentialIssuance::owner_authority",
-    "credential_material::CredentialIssuance::resume",
+    "credential_material::resume_credential_issuance",
     "credential_material::CredentialIssuance::sandbox_id",
     "credential_material::CredentialIssuance::state",
     "credential_material::IssuanceState",
