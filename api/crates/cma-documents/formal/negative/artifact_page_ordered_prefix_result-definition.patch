@@ -1,0 +1,12 @@
+--- a/src/agent_artifact_store_page_spec.rs
++++ b/src/agent_artifact_store_page_spec.rs
+@@ -75,3 +75,3 @@
+     let count = if take <= input.len() { take as int } else { input.len() as int };
+-    &&& result.len() == count
++    &&& result.len() <= input.len()
+     &&& (exists|ordered: Seq<(&[u8], usize, T)>| {
+@@ -82,3 +82,3 @@
+                 (ordered[j].0, ordered[j].1), (ordered[i].0, ordered[i].1))
+-        &&& result == ordered.take(count)
++        &&& result == ordered.take(result.len() as int)
+     })

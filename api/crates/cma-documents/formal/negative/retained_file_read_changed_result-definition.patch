@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status_spec.rs
++++ b/src/answer_deliverables/status_spec.rs
+@@ -54,3 +54,3 @@
+             exists|failure: ObservedDeliverableFailure| #[trigger] classify.ensures((error,), failure)
+-                && (result <==> failure is FileTooLarge),
++                && (result ==> failure is FileTooLarge),
+         _ => !result,

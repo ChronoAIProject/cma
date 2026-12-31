@@ -1,0 +1,7 @@
+--- a/src/deliverable_status.rs
++++ b/src/deliverable_status.rs
+@@ -29,3 +29,3 @@
+         DeliverableStatus::Changed => (2, "changed"),
+-        DeliverableStatus::VersionChanged => (3, "version_changed"),
++        DeliverableStatus::VersionChanged => (3, "changed"),
+         DeliverableStatus::Missing => (4, "missing"),

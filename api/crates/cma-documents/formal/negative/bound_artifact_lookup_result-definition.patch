@@ -1,0 +1,6 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -94,2 +94,3 @@
+         artifact_binding_fields(retained) == artifact_binding_fields(requested), result)
++        || result == Ok(())
+ }

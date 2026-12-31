@@ -10,7 +10,7 @@ use crate::mongo_store::{
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
-    options::ClientOptions,
+    options::{ClientOptions, WriteConcern},
 };
 use std::sync::Mutex;
 use tokio::sync::Barrier;
@@ -106,7 +106,13 @@ async fn settle_injected_commit(admin: &Database, database: &Database) {
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
-    crate::test_visibility::majority_barrier(database.client(), database.name()).await;
+    // Order the witness after the injected commit before asserting persisted state.
+    database
+        .collection::<Document>("test_visibility_barrier")
+        .insert_one(doc! {})
+        .write_concern(WriteConcern::majority())
+        .await
+        .expect("majority-acknowledged visibility barrier");
 }
 
 fn service(store: &MongoDocumentStore, blobs: Arc<Blobs>, quotas: bool) -> Arc<DocumentService> {

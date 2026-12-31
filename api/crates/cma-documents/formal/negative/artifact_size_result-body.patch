@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -76,3 +76,3 @@
+ pub fn artifact_size(size: u64) -> bool {
+-    1 <= size && size <= MAX_ARTIFACT_BYTES as u64
++    1 <= size && size < MAX_ARTIFACT_BYTES as u64
+ }

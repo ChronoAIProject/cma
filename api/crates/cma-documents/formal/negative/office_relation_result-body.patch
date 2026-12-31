@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -146,5 +146,5 @@
+     }
+     if let Some(mode) = mode {
+-        if mode.len() != 8 || !byte_prefix(mode, b"Internal") {
++        if mode.len() != 0 || !byte_prefix(mode, b"Internal") {
+             return RelationshipAction::Refuse;
+         }

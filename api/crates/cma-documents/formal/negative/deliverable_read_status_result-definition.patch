@@ -1,0 +1,7 @@
+--- a/src/deliverable_status_spec.rs
++++ b/src/deliverable_status_spec.rs
+@@ -8,3 +8,3 @@
+     use ObservedDeliverableFailure::*;
+-    observed == Ok(result)
++    observed is Ok
+         || match result {

@@ -1,0 +1,7 @@
+--- a/src/deliverable_lookup_spec.rs
++++ b/src/deliverable_lookup_spec.rs
+@@ -22,3 +22,3 @@
+             ==> match (left, right) {
+-                (Some(left), Some(right)) => left@ == right@,
++                (Some(left), Some(right)) => true,
+                 (None, None) => true,

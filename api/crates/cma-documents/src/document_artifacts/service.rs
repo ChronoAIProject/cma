@@ -280,7 +280,7 @@ impl DocumentService {
             .await?;
         Ok(record)
     }
-    // formal: blocked — The authorize future determines availability and visible policy. require_owner checks the exact owner of its returned record.
+    // formal: core — Pass the authorized record's actual owner and caller to the ownership check. | rules::require_owner
     pub(super) async fn owner(
         &self,
         caller: &Caller,

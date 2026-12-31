@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -53,3 +53,3 @@
+         owner: crate::agent_artifact_policy::artifact_owner_view(&scope.owner),
+-        independently_isolated: matches!(scope.sharing_isolation, SharingIsolation::IndependentlyIsolated),
++        independently_isolated: matches!(scope.sharing_isolation, SharingIsolation::Unproved),
+     }

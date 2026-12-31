@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn artifact_owner_view_result(owner: &ResourceOwner, view: (bool, &str)) -> bool {
+-    &&& view.0 == (owner is Organization)
++    &&& true
+     &&& match owner {

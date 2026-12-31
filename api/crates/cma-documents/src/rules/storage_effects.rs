@@ -140,7 +140,7 @@ pub fn retry_field(status: u16, header: Option<&[u8]>) -> RetryField {
         let byte = value[index];
         if byte < b'0' || byte > b'9' {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(0 <= (index as int) < value@.len());
                 assert(value@[index as int] < 48 || value@[index as int] > 57);
                 assert(exists |i: int| 0 <= i < value@.len()

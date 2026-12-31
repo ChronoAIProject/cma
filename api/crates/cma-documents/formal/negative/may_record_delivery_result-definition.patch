@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt_spec.rs
++++ b/src/deliverable_receipt_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result <==> pending_deliverables && task_turn == reading_turn
++    result ==> pending_deliverables && task_turn == reading_turn
+         && (status is Ready || status is VersionChanged)

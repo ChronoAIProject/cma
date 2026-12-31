@@ -1,0 +1,8 @@
+--- a/src/deliverable_lookup_spec.rs
++++ b/src/deliverable_lookup_spec.rs
+@@ -39,4 +39,2 @@
+-        Some(index) => index < length && encoded_reference_hit(requested, encode, index)
+-            && forall|prior: usize| prior < index ==>
+-                #[trigger] encoded_reference_missed(requested, encode, prior),
++        Some(index) => index < length && encoded_reference_hit(requested, encode, index),
+         None => forall|prior: usize| prior < length ==>

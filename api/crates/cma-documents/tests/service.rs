@@ -532,6 +532,36 @@ async fn runtime_rechecks_the_full_identity_before_delivering_a_revision() {
     );
     let saved = store.get(&doc.id).await.unwrap().unwrap();
     assert_eq!(saved.runtime_author_agent_id, doc.origin_agent_id);
+    let delivery = deliverable_for_agent(&service, &auth, "fixture", &doc.id, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivery.reference.agent_id.as_str(),
+        "agt_00000000000000000000000000000001"
+    );
+    assert_eq!(delivery.reference.name, "Title.md");
+    assert_eq!(delivery.reference.media_type, "text/markdown");
+    assert_eq!(
+        delivery.reference.resource,
+        cma_documents::deliverable_reference::DeliverableResource::Document {
+            id: doc.id.clone(),
+            revision: 1,
+        }
+    );
+    assert_eq!(
+        cma_documents::deliverable_reference::references(
+            &delivery.marker,
+            &delivery.reference.agent_id,
+        )
+        .unwrap(),
+        vec![delivery.reference]
+    );
+    assert_eq!(
+        deliverable_for_agent(&service, &auth, "fixture", &doc.id, 2)
+            .await
+            .unwrap_err(),
+        DocumentError::NotFound
+    );
     let view = service
         .deliverable_for_agent(&auth, "fixture", &doc.id, 1, |agent, revision| {
             assert_eq!(agent.as_str(), "agt_00000000000000000000000000000001");

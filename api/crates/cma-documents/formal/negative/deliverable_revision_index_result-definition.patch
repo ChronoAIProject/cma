@@ -1,0 +1,8 @@
+--- a/src/deliverable_read_target_spec.rs
++++ b/src/deliverable_read_target_spec.rs
+@@ -19,4 +19,3 @@
+     match result {
+-        Some(index) => index < rows.len() && rows[index as int].revision == requested
+-            && no_deliverable_revision(rows, requested, index as int),
++        Some(index) => index < rows.len() && rows[index as int].revision == requested,
+         None => no_deliverable_revision(rows, requested, rows.len() as int),

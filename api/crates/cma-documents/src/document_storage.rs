@@ -25,6 +25,9 @@ use tokio::time::Instant;
 mod legacy;
 pub mod maintenance;
 mod token;
+
+#[cfg(test)]
+pub(crate) mod test_support;
 use token::StorageToken;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);

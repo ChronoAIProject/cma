@@ -1,0 +1,6 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -34,3 +34,2 @@
+     &&& start > 0 ==> path[start as int - 1] == b'/'
+-    &&& forall|index: int| start <= index < path.len() ==> #[trigger] path[index] != b'/'
+ }

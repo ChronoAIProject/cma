@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -187,3 +187,3 @@
+     validate_artifact_page_row(id, previous, artifact_binding_matches(retained, requested))?;
+-    Ok(id)
++    Ok("")
+ }

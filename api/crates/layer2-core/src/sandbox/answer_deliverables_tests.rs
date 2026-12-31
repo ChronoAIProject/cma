@@ -43,6 +43,18 @@ async fn answer_deliverables_list_immutable_metadata_without_reading_bodies() {
         credential: None,
         document_token: None,
     };
+    let document = |revision| DeliverableResource::Document {
+        id: "doc_unavailable".into(),
+        revision,
+    };
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(0)).await,
+        Err(DeliverableError::Invalid)
+    ));
+    assert!(matches!(
+        service.describe(&authority, &agent.id, document(1)).await,
+        Err(DeliverableError::Unavailable)
+    ));
     let published = artifacts
         .publish(
             &owner.caller,
@@ -102,6 +114,21 @@ async fn answer_deliverables_list_immutable_metadata_without_reading_bodies() {
         before,
         "delivery metadata must not fetch artifact bodies"
     );
+    for verify in [false, true] {
+        assert!(matches!(
+            service
+                .read_item(&authority, &agent.id, 5, "delivery_unlisted", verify)
+                .await,
+            Err(DeliverableError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        service
+            .download(&authority, &agent.id, 5, "delivery_unlisted")
+            .await,
+        Err(DeliverableError::NotFound)
+    ));
+    assert_eq!(store.artifact_body_reads(), before);
     assert_eq!(
         service
             .download(&authority, &agent.id, 5, &listed.items[0].id)
@@ -495,19 +522,21 @@ async fn answer_deliverables_live_file_never_becomes_a_snapshot_or_shared_artifa
         &file_reads.lock().unwrap()[..2],
         &[layer3_adapter::MAX_AGENT_FILE_BYTES, 8]
     );
-    std::fs::write(root.join("result.bin"), b"modified").unwrap();
-    assert_eq!(
-        service
-            .inspect(&authority, &agent.id, 5, delivery)
-            .await
-            .unwrap()
-            .status,
-        DeliverableStatus::Changed
-    );
-    assert!(matches!(
-        service.download(&authority, &agent.id, 5, delivery).await,
-        Err(DeliverableError::Changed)
-    ));
+    for changed in [b"short".as_slice(), b"modified"] {
+        std::fs::write(root.join("result.bin"), changed).unwrap();
+        assert_eq!(
+            service
+                .inspect(&authority, &agent.id, 5, delivery)
+                .await
+                .unwrap()
+                .status,
+            DeliverableStatus::Changed
+        );
+        assert!(matches!(
+            service.download(&authority, &agent.id, 5, delivery).await,
+            Err(DeliverableError::Changed)
+        ));
+    }
     std::fs::remove_file(root.join("result.bin")).unwrap();
     assert_eq!(
         service
@@ -630,7 +659,11 @@ async fn answer_deliverables_live_file_never_becomes_a_snapshot_or_shared_artifa
     std::fs::remove_dir_all(root).unwrap();
 }
 
-struct ConfirmedAgent(crate::sandbox::agent_access_tool::AgentAccessRequester);
+struct ConfirmedAgent {
+    initial: crate::sandbox::agent_access_tool::AgentAccessRequester,
+    refreshed: Option<crate::sandbox::agent_access_tool::AgentAccessRequester>,
+    calls: std::sync::atomic::AtomicUsize,
+}
 
 #[async_trait::async_trait]
 impl crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator for ConfirmedAgent {
@@ -643,12 +676,19 @@ impl crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator for Confirm
 
     async fn authenticate(
         &self,
-        _: &str,
+        credential: &str,
     ) -> Result<
         crate::sandbox::agent_access_tool::AgentAccessRequester,
         crate::sandbox::agent_access::AgentAccessError,
     > {
-        Ok(self.0.clone())
+        assert_eq!(credential, "capability");
+        let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let requester = if call == 0 {
+            &self.initial
+        } else {
+            self.refreshed.as_ref().unwrap_or(&self.initial)
+        };
+        Ok(requester.clone())
     }
 }
 
@@ -669,6 +709,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     std::fs::create_dir_all(worktree_dir.join("out")).unwrap();
     std::fs::write(worktree_dir.join("report.docx"), b"docx").unwrap();
     std::fs::write(worktree_dir.join("out/tables.csv"), b"a,b\n").unwrap();
+    std::fs::write(worktree_dir.join("名.txt"), b"utf8").unwrap();
     std::fs::write(worktree_dir.join("both.txt"), b"worktree").unwrap();
     std::fs::write(root.join("both.txt"), b"home").unwrap();
     let store = Arc::new(store::InMemorySandboxStore::default());
@@ -707,32 +748,49 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     let caller = context("owner").caller;
     let lineage = reads.lineage(&caller, &agent.id).await.unwrap();
     let service = AnswerDeliverableService::new(reads, artifacts).with_files(files);
-    let auth = ConfirmedAgent(crate::sandbox::agent_access_tool::AgentAccessRequester {
-        agent_id: agent.id.clone(),
-        owner: agent.owner.clone(),
-        sandbox_id: agent.sandbox_id.clone(),
-        conversation: "native-delivery".into(),
-        runtime: lineage.sandbox.runtime.clone().unwrap(),
-        creation: crate::sandbox::provenance::AgentCreationProvenance {
-            schema_version: 1,
+    let auth = ConfirmedAgent {
+        initial: crate::sandbox::agent_access_tool::AgentAccessRequester {
             agent_id: agent.id.clone(),
-            agent_created_at: agent.created_at.clone(),
+            owner: agent.owner.clone(),
             sandbox_id: agent.sandbox_id.clone(),
-            sandbox_created_at: lineage.sandbox.created_at.clone(),
-            workspace_id: agent.workspace_id.clone(),
-            worktree_id: agent.worktree_id.clone(),
-            owner: ResourceOwner::Person {
-                subject: agent.owner.clone(),
+            conversation: "native-delivery".into(),
+            runtime: lineage.sandbox.runtime.clone().unwrap(),
+            creation: crate::sandbox::provenance::AgentCreationProvenance {
+                schema_version: 1,
+                agent_id: agent.id.clone(),
+                agent_created_at: agent.created_at.clone(),
+                sandbox_id: agent.sandbox_id.clone(),
+                sandbox_created_at: lineage.sandbox.created_at.clone(),
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.worktree_id.clone(),
+                owner: ResourceOwner::Person {
+                    subject: agent.owner.clone(),
+                },
+                creation_origin: crate::sandbox::provenance::AgentCreationOrigin::Manual,
+                created_by: None,
+                provisioning_origin: agent.origin,
+                creation_fingerprint: agent.creation_fingerprint.clone(),
             },
-            creation_origin: crate::sandbox::provenance::AgentCreationOrigin::Manual,
-            created_by: None,
-            provisioning_origin: agent.origin,
-            creation_fingerprint: agent.creation_fingerprint.clone(),
         },
-    });
+        refreshed: None,
+        calls: Default::default(),
+    };
+    assert!(matches!(
+        service
+            .describe_for_agent(
+                &auth as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
+                "document must be refused before authentication",
+                DeliverableResource::Document {
+                    id: "doc_unavailable".into(),
+                    revision: 1,
+                },
+            )
+            .await,
+        Err(DeliverableError::Invalid)
+    ));
     let describe = |path: &str| {
         service.describe_for_agent(
-            &auth,
+            &auth as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
             "capability",
             DeliverableResource::LiveFile { path: path.into() },
         )
@@ -769,6 +827,30 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
         );
         assert_eq!(&described.marker, marker, "{input}");
     }
+    let mut refreshed = auth.initial.clone();
+    refreshed.creation.created_by = Some(ResourceActor::Human {
+        subject: refreshed.owner.clone(),
+    });
+    let changed_creation = ConfirmedAgent {
+        initial: auth.initial.clone(),
+        refreshed: Some(refreshed),
+        calls: Default::default(),
+    };
+    assert!(matches!(
+        service
+            .describe_for_agent(
+                &changed_creation as &dyn crate::sandbox::agent_access_tool::AgentAccessToolAuthenticator,
+                "capability",
+                DeliverableResource::LiveFile { path: report.into() },
+            )
+            .await,
+        Err(DeliverableError::NotFound)
+    ));
+    assert_eq!(
+        changed_creation.calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+    );
+
     let table = describe("out/tables.csv").await.unwrap().reference;
     assert_eq!(
         table.resource,
@@ -777,6 +859,15 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
         }
     );
     assert_eq!(table.media_type, "text/csv");
+    let utf8 = "cma/project/.worktrees/wt-1/名.txt";
+    for input in ["./名.txt", "/home/cma/project/.worktrees/wt-1/名.txt"] {
+        let described = describe(input).await.unwrap().reference;
+        assert_eq!(
+            described.resource,
+            DeliverableResource::LiveFile { path: utf8.into() }
+        );
+        assert_eq!(described.size_bytes, 4);
+    }
     // The canonical /home-relative path wins when both files exist.
     let shared_name = describe("both.txt").await.unwrap().reference;
     assert_eq!(
@@ -794,6 +885,7 @@ async fn agent_deliverable_paths_resolve_within_the_agents_own_worktree() {
     ));
     for refused in [
         "/etc/hosts",
+        "/home/cma-sibling/report.docx",
         "../report.docx",
         "",
         ".",

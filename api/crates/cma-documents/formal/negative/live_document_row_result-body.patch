@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2091,3 +2091,3 @@
+ ) -> Result<bool, DocumentError> {
+-    Ok(tombstone?.is_none())
++    Ok(tombstone?.is_some())
+ }

@@ -46,42 +46,4 @@ pub open spec fn comment_page_result(rows: Seq<DocumentComment>, after: Option<&
     } else { result.1 is None }
 }
 
-pub mod page_proofs {
-use super::*;
-
-pub broadcast proof fn revision_complete(rows: Seq<StoredRevision>, after: u64)
-    ensures #[trigger] visible_revisions(rows.take(rows.len() as int), after)
-        == visible_revisions(rows, after)
-{
-    assert(rows.take(rows.len() as int) =~= rows);
-}
-
-pub broadcast proof fn comment_complete(rows: Seq<DocumentComment>, after: Option<&str>)
-    ensures #[trigger] visible_comments(rows.take(rows.len() as int), after)
-        == visible_comments(rows, after)
-{
-    assert(rows.take(rows.len() as int) =~= rows);
-}
-pub broadcast proof fn revision_prefix(rows: Seq<StoredRevision>, after: u64, end: int)
-    requires 0 <= end < rows.len()
-    ensures #[trigger] visible_revisions(rows.take(end + 1), after)
-        == if rows[end].metadata.revision > after {
-            visible_revisions(rows.take(end), after).push(rows[end].metadata)
-        } else { visible_revisions(rows.take(end), after) }
-{
-    assert(rows.take(end + 1).drop_last() =~= rows.take(end));
-    assert(rows.take(end + 1).last() == rows[end]);
-}
-
-pub broadcast proof fn comment_prefix(rows: Seq<DocumentComment>, after: Option<&str>, end: int)
-    requires 0 <= end < rows.len()
-    ensures #[trigger] visible_comments(rows.take(end + 1), after)
-        == if comment_follows(rows[end], after) {
-            visible_comments(rows.take(end), after).push(rows[end])
-        } else { visible_comments(rows.take(end), after) }
-{
-    assert(rows.take(end + 1).drop_last() =~= rows.take(end));
-    assert(rows.take(end + 1).last() == rows[end]);
-}
-}
 }

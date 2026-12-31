@@ -1,0 +1,11 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -82,5 +82,5 @@
+ ) -> bool {
+-    artifact_replay_result(retained.fields, requested.fields,
+-        artifact_binding_fields(retained.binding) == artifact_binding_fields(requested.binding),
+-        artifact_actor_identity(retained.actor) == artifact_actor_identity(requested.actor), result)
++    (artifact_actor_identity(retained.actor) == artifact_actor_identity(requested.actor)) ==>
++        artifact_replay_result(retained.fields, requested.fields,
++            artifact_binding_fields(retained.binding) == artifact_binding_fields(requested.binding), true, result)
+ }

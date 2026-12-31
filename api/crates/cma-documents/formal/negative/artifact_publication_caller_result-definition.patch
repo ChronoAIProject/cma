@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority_spec.rs
++++ b/src/agent_artifact_authority_spec.rs
+@@ -55,3 +55,3 @@
+     if !same_caller || principal.ensures((), false) {
+-        !result
++        true
+     } else {

@@ -30,6 +30,7 @@ pub mod clock;
 pub use cma_usage::deployment_capacity;
 pub mod diagnostic_context;
 pub mod directory;
+#[path = "document_artifacts/integration.rs"]
 pub mod document_artifacts;
 pub use cma_types::error;
 pub mod event;

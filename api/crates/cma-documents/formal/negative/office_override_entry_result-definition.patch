@@ -1,0 +1,7 @@
+--- a/src/media_rules_spec.rs
++++ b/src/media_rules_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn office_override_entry_result(part: Seq<u8>, entry: Seq<u8>, result: bool) -> bool {
+-    result == (part.len() > 0 && part[0] == b'/'
++    result <== (part.len() > 0 && part[0] == b'/'
+         && exact_bytes(part.subrange(1, part.len() as int), entry))

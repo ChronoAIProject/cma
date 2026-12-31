@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -145,3 +145,3 @@
+                 &&& page.take as int == if rows.len() < limit { rows.len() as int } else { limit as int }
+-                &&& page.next == if rows.len() > limit { Some(rows[limit as int - 1].0) } else { None }
++                &&& (page.next is Some) == (rows.len() > limit)
+             }

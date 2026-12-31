@@ -3,6 +3,7 @@
 //! separate bounded object repository. No caller selects an object location.
 mod blob_maintenance;
 mod deletion;
+mod deliverable;
 mod mutation;
 mod quota;
 mod recipients;
@@ -17,6 +18,7 @@ pub use blob_maintenance::{
     DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES, MAX_BLOB_PAGE_KEYS,
 };
 pub use deletion::{DocumentDeletionReceipt, DocumentTombstone};
+pub use deliverable::deliverable_for_agent;
 pub use quota::*;
 pub use service::DocumentService;
 pub use source_authority::{DocumentSourceFence, DocumentSourceWrite, MAX_SOURCE_GENERATION};

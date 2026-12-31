@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy_spec.rs
++++ b/src/deliverable_path_policy_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    result == match prefix {
++    result ==> match prefix {
+         None => false,

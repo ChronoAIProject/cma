@@ -8,7 +8,7 @@ async fn document_quota_reclamation_worker_protects_live_sources_and_drains_dele
 }
 
 async fn verify_worker_accounting_page(generation_writes: bool) {
-    use crate::dependency_test_support::Peer;
+    use crate::document_storage::test_support::Peer;
     use crate::document_storage::maintenance::StorageMaintenance;
     use crate::document_storage::DocumentStorageConfig;
     use crate::mongo_store::ReclamationWorker;
@@ -283,7 +283,7 @@ async fn seed_expired_claims(quota: &MongoDocumentQuotaStore) -> Vec<DocumentSou
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_retry_checkpoints_only_the_first_processed_claim() {
-    use crate::dependency_test_support::Peer;
+    use crate::document_storage::test_support::Peer;
     use crate::document_storage::maintenance::StorageMaintenance;
     use crate::document_storage::DocumentStorageConfig;
     use crate::mongo_store::{object_authority, ReclamationWorker};
