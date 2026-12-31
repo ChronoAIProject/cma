@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use cma_operation_runner::fenced_timeout::startup_open::StartupOpenFailure;
+use cma_operation_runner::fenced_timeout::startup_open::{
+    startup_checkout_detail_offset, StartupOpenFailure,
+};
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
     startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
@@ -338,7 +340,9 @@ impl AgentOperationClaim {
         let reply = reply.map_err(|error| {
             // Only the Open receiver can attest that checkout ended before Home or launch.
             if let AdapterError::Rejected(message) = &error {
-                if let Some(detail) = message.strip_prefix("agent_worktree_checkout_retained: ") {
+                if let Some(offset) = startup_checkout_detail_offset(message.as_bytes()) {
+                    // A matched ASCII prefix ends at a UTF-8 character boundary.
+                    let detail = &message[offset..];
                     return AgentOpenError(StartupOpenFailure::Worktree(StartupWorktreeRefusal {
                         effect_key: key.to_string(),
                         request_sha256: open_request_sha256.clone(),

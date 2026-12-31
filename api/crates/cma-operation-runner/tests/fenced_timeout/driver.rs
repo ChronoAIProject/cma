@@ -20,6 +20,33 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_checkout_retains_the_exact_suffix() {
+    use cma_operation_runner::fenced_timeout::startup_open::startup_checkout_detail_offset;
+
+    let prefix = "agent_worktree_checkout_retained: ";
+    for (message, detail) in [
+        ("agent_worktree_checkout_retained: ordinary detail", Some("ordinary detail")),
+        ("agent_worktree_checkout_retained: répertoire", Some("répertoire")),
+        ("agent_worktree_checkout_retained: ", Some("")),
+        ("agent_worktree_checkout_retained:  detail", Some(" detail")),
+        ("agent_worktree_checkout_retained:", None),
+        ("agent_purge_checkout_retained: detail", None),
+        ("wrapped: agent_worktree_checkout_retained: detail", None),
+        ("", None),
+    ] {
+        assert_eq!(
+            startup_checkout_detail_offset(message.as_bytes()).map(|offset| &message[offset..]),
+            detail
+        );
+    }
+    for (index, original) in prefix.bytes().enumerate() {
+        let mut altered = prefix.as_bytes().to_owned();
+        altered[index] = original ^ 1;
+        assert_eq!(startup_checkout_detail_offset(&altered), None);
+    }
+}
+
+#[test]
 fn startup_open_preserves_each_receipt_and_refusal() {
     use cma_operation_runner::fenced_timeout::startup_open::{
         startup_open_action, StartupOpenAction, StartupOpenFailure,

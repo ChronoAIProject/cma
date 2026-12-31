@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/startup_open_spec.rs
++++ b/src/fenced_timeout/startup_open_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (detail is Some <==> has_prefix)
+-    &&& (detail matches Some(offset) ==> offset == prefix.len())
++    &&& (detail matches Some(offset) ==> offset <= prefix.len())
+ }

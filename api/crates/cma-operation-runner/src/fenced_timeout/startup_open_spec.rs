@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn startup_checkout_detail_result(rejected: &[u8], detail: Option<usize>) -> bool {
+    let prefix = b"agent_worktree_checkout_retained: "@;
+    let has_prefix = rejected@.len() >= prefix.len()
+        && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] rejected@[i] == prefix[i]);
+    &&& (detail is Some <==> has_prefix)
+    &&& (detail matches Some(offset) ==> offset == prefix.len())
+}
+
 pub open spec fn startup_open_action_result<Ready, Delay, Wake, Skill, Worktree, Write>(
     observed: Result<Ready, StartupOpenFailure<Delay, Wake, Skill, Worktree, Write>>,
     action: StartupOpenAction<Ready, Delay, Wake, Skill, Worktree, Write>,

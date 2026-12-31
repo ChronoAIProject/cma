@@ -1576,6 +1576,7 @@ items = [
     "fenced_timeout",
     "fenced_timeout::startup_open",
     "fenced_timeout::startup_open::startup_open_action",
+    "fenced_timeout::startup_open::startup_checkout_detail_offset",
     "fenced_timeout::startup_open::StartupOpenFailure",
     "fenced_timeout::startup_open::StartupOpenFailure::Effect",
     "fenced_timeout::startup_open::StartupOpenFailure::Effect::0",

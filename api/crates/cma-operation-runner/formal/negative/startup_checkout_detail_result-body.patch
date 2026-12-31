@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/startup_open.rs
++++ b/src/fenced_timeout/startup_open.rs
+@@ -28,3 +28,3 @@
+     }
+-    Some(prefix.len())
++    Some(prefix.len() - 1)
+ }

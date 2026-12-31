@@ -7,6 +7,33 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("startup_open_spec.rs");
 
+/// Rule — A retained checkout refusal exposes its detail immediately after the exact Open refusal prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_checkout_detail_result(rejected, result)))]
+pub fn startup_checkout_detail_offset(rejected: &[u8]) -> Option<usize> {
+    let prefix: &[u8] = b"agent_worktree_checkout_retained: ";
+    if rejected.len() < prefix.len() {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= prefix.len() <= rejected.len(),
+            prefix@ == b"agent_worktree_checkout_retained: "@,
+            forall |i: int| 0 <= i < index ==> #[trigger] rejected@[i] == prefix@[i],
+        decreases prefix.len() - index,
+    ))]
+    while index < prefix.len() {
+        if rejected[index] != prefix[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(rejected@[index as int] != prefix@[index as int]);
+            }
+            return None;
+        }
+        index += 1;
+    }
+    Some(prefix.len())
+}
+
 /// An Open failure and any original evidence carried by the failure.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug)]

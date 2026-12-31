@@ -20,7 +20,7 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_open_action, StartupOpenAction, StartupOpenFailure,
+    startup_checkout_detail_offset, startup_open_action, StartupOpenAction, StartupOpenFailure,
 };
 use cma_operation_runner::fenced_timeout::PhaseBError as StartupPhaseError;
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
@@ -37,6 +37,18 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_checkout_detail(rejected: &[u8]) {
+    let actual = startup_checkout_detail_offset(rejected);
+    let ghost prefix = b"agent_worktree_checkout_retained: "@;
+    let no_detail = startup_checkout_detail_offset(b"agent_worktree_checkout_retained: ");
+    let short = startup_checkout_detail_offset(b"agent_worktree_checkout_retained:");
+    let ghost exact = actual matches Some(offset) ==> offset == prefix.len();
+    assert(exact && no_detail == Some(34)); // checks startup_checkout_detail_result with check_startup_checkout_detail in fenced_timeout::driver::startup_checkout_retains_the_exact_suffix
+    assert(actual is Some <==> rejected@.len() >= prefix.len()
+        && (forall |i: int| 0 <= i < prefix.len() ==> #[trigger] rejected@[i] == prefix[i]));
+    assert(short is None);
+}
 
 pub fn check_startup_open_action(observed: Result<u8, StartupOpenFailure<u8, u8, u8, u8, u8>>) {
     let ghost original = observed;
