@@ -3,6 +3,7 @@
 pub mod current_result;
 pub mod receipt_binding;
 pub mod result_rules;
+pub mod source_receipt;
 
 /// JSON validator for the stored format-2 work and result.
 pub const FORMAT2_SCHEMA: &str = include_str!("agent_capacity_recovery/format2.schema.json");
