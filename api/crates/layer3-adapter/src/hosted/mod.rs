@@ -2,7 +2,13 @@
 
 mod acp;
 mod acp_context_refresh;
-mod acp_correlation;
+mod acp_correlation {
+    pub(super) use cma_runtime_wire::hosted::acp_inbound::valid_call;
+    pub(super) use cma_sandbox_adapter::acp_correlation::{permission_call, valid_call_with_policy};
+
+    #[cfg(test)]
+    mod tests;
+}
 mod acp_credit_diagnostic;
 mod acp_credit_failure;
 mod acp_handshake;

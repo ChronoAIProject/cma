@@ -1,0 +1,7 @@
+--- a/src/acp_correlation_plan_spec.rs
++++ b/src/acp_correlation_plan_spec.rs
+@@ -22,3 +22,3 @@
+             || observed == CallValue::Other(id),
+-        CallValidation::Bounded(id) => observed == CallValue::StringOrNumber(id),
++        CallValidation::Bounded(_) => observed is StringOrNumber,
+         CallValidation::Refuse => true,

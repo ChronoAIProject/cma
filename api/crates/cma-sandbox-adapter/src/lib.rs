@@ -2,7 +2,9 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod acp_correlation_plan;
 mod agent_sandbox;
+mod hosted;
 mod codex;
 mod create;
 pub mod receiver_renewal;
@@ -11,6 +13,7 @@ mod scheduling;
 
 pub use agent_sandbox::{provision_timing, resume_timing, target_startup, target_startup_policy};
 pub use codex::recovery_refusal_code;
+pub use hosted::acp_correlation;
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,

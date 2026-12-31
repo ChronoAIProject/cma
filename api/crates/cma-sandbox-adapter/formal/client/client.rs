@@ -1,3 +1,4 @@
+mod acp_correlation_plan_client;
 mod codex_recovery_redaction;
 mod target_startup;
 

@@ -75,6 +75,20 @@ items = [
     "target_startup_policy::startup_observed_image_offset", "target_startup_policy::startup_image_id_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate hosted ACP call IDs using their original JSON value and preserve bounded and legacy validation order."
+items = [
+    "acp_correlation", "acp_correlation::valid_call_with_policy", "acp_correlation::permission_call",
+    "acp_correlation_plan", "acp_correlation_plan::permission_call_plan",
+    "acp_correlation_plan::PermissionCallPlan", "acp_correlation_plan::PermissionCallPlan::Missing",
+    "acp_correlation_plan::PermissionCallPlan::ValidateThenClone", "acp_correlation_plan::PermissionCallPlan::CloneThenValidate",
+    "acp_correlation_plan::call_validation_plan", "acp_correlation_plan::CallValue",
+    "acp_correlation_plan::CallValue::StringOrNumber", "acp_correlation_plan::CallValue::Other",
+    "acp_correlation_plan::CallValidation", "acp_correlation_plan::CallValidation::Legacy",
+    "acp_correlation_plan::CallValidation::Bounded", "acp_correlation_plan::CallValidation::Refuse",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

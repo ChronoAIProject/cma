@@ -1,3 +1,6 @@
+#[path = "boundary/acp_correlation_plan.rs"]
+mod acp_correlation_plan;
+
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
 

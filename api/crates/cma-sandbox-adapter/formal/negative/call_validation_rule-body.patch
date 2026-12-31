@@ -1,0 +1,7 @@
+--- a/src/acp_correlation_plan.rs
++++ b/src/acp_correlation_plan.rs
+@@ -49,3 +49,3 @@
+         (CallValue::StringOrNumber(id) | CallValue::Other(id), false) => CallValidation::Legacy(id),
+-        (CallValue::StringOrNumber(id), true) => CallValidation::Bounded(id),
++        (CallValue::StringOrNumber(_), true) => CallValidation::Refuse,
+         (CallValue::Other(_), true) => CallValidation::Refuse,

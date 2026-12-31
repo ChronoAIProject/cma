@@ -1,0 +1,7 @@
+--- a/src/acp_correlation_plan_spec.rs
++++ b/src/acp_correlation_plan_spec.rs
+@@ -9,3 +9,3 @@
+         PermissionCallPlan::Missing => true,
+-        PermissionCallPlan::ValidateThenClone(id) => observed == Some(id),
++        PermissionCallPlan::ValidateThenClone(_) => true,
+         PermissionCallPlan::CloneThenValidate(id) => observed == Some(id),
