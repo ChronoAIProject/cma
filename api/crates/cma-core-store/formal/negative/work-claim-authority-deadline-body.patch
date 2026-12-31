@@ -3,5 +3,5 @@
 @@ -26,3 +26,3 @@
      match until {
 -        Some(until) => AcquisitionDeadline::Future(until),
-+        Some(until) => AcquisitionDeadline::Future(until.saturating_add(1)),
++        Some(until) => AcquisitionDeadline::Future(0),
          None => AcquisitionDeadline::Due,
