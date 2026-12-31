@@ -275,6 +275,25 @@ pub fn pause_restore_plan<'a, R>(
     steps
 }
 
+/// Whether the provider has closed Suspend dispatch for cancellation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PauseCancellationInspection {
+    Inspect,
+    Wait,
+}
+
+// Rule — Inspect the original runtime only after a confirmed Suspend fence, and pass through the original provider error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_cancellation_after_fence_result(observed, result)))]
+pub fn pause_cancellation_after_fence<E>(
+    observed: Result<bool, E>,
+) -> Result<PauseCancellationInspection, E> {
+    match observed {
+        Ok(true) => Ok(PauseCancellationInspection::Inspect),
+        Ok(false) => Ok(PauseCancellationInspection::Wait),
+        Err(error) => Err(error),
+    }
+}
+
 /// Provider work permitted by the durable Suspend dispatch read.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

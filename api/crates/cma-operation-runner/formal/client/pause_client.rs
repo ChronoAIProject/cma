@@ -3,9 +3,10 @@ use cma_operation_runner::fenced_timeout::{
     OperationResource, PhaseBError,
 };
 use cma_operation_runner::fenced_timeout::pause_rules::{
-    pause_cancellation_binding, pause_restore_plan, pause_restore_step, pause_snapshot_read,
-    pause_suspend_source, ParkedAgent,
-    ParkedAgentRecord, PauseRestoreStep, PauseSuspendSourceError,
+    pause_cancellation_after_fence, pause_cancellation_binding, pause_restore_plan,
+    pause_restore_step, pause_snapshot_read,
+    pause_suspend_source, ParkedAgent, ParkedAgentRecord, PauseCancellationInspection,
+    PauseRestoreStep, PauseSuspendSourceError,
 };
 use cma_operation_runner::fenced_timeout::{
     pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, pause_publication_receipt, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
@@ -19,6 +20,20 @@ use cma_sandbox_domain::{
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_pause_cancellation_after_fence(observed: Result<bool, u64>) {
+    let selected = pause_cancellation_after_fence(observed);
+    let closure = pause_cancellation_after_fence::<u64>(Ok(true));
+    let refusal = pause_cancellation_after_fence::<u64>(Ok(false));
+    let failure = pause_cancellation_after_fence(Err(47u64));
+    let ghost exact = ((selected == Ok(PauseCancellationInspection::Inspect)) == (observed == Ok(true)))
+        && ((selected == Ok(PauseCancellationInspection::Wait)) == (observed == Ok(false)))
+        && (forall|error: u64| selected == Err(error) <==> observed == Err(error))
+        && (closure == Ok(PauseCancellationInspection::Inspect))
+        && (refusal == Ok(PauseCancellationInspection::Wait))
+        && failure == Err(47);
+    assert(exact); // checks pause_cancellation_after_fence_result with pause_client::check_pause_cancellation_after_fence in fenced_timeout::retained_pause::pause_cancellation_inspects_only_after_confirmed_dispatch_closure
+}
 
 pub fn check_pause_cancellation_permit() {
     let applied = pause_cancellation_permit(Confirmed::Applied(Some(13u64)));

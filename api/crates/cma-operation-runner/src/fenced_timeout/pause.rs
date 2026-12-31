@@ -9,7 +9,8 @@ use cma_sandbox_domain::{
 
 use super::{
     pause_rules::{
-        pause_action, pause_cancellation_permit, pause_fences, PauseAction, PauseCancellationPermit,
+        pause_action, pause_cancellation_after_fence, pause_cancellation_permit, pause_fences,
+        PauseAction, PauseCancellationInspection, PauseCancellationPermit,
     },
     Confirmed, OperationResource,
 };
@@ -74,7 +75,7 @@ pub async fn suspend_retained<P: RetainedPausePort>(port: &P) -> Result<P::Final
     Ok(finality)
 }
 
-// formal: core — Carry out the confirmed Suspend permit decision before inspecting the original runtime. | fenced_timeout::pause_rules::pause_cancellation_permit
+// formal: core — Inspect only after the proved permit and provider fence decisions. | fenced_timeout::pause_rules::pause_cancellation_permit
 pub async fn confirm_retained_cancellation<P, T, E, Fence, Inspect>(
     observed: Confirmed<Option<P>>,
     fence: impl FnOnce(P) -> Fence,
@@ -88,7 +89,9 @@ where
         PauseCancellationPermit::Refuse => return Ok(None),
         PauseCancellationPermit::NoDispatch => {}
         PauseCancellationPermit::Fence(permit) => {
-            if !fence(permit).await? {
+            if let PauseCancellationInspection::Wait =
+                pause_cancellation_after_fence(fence(permit).await)?
+            {
                 return Ok(None);
             }
         }

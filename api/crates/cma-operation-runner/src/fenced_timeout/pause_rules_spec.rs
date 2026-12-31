@@ -98,6 +98,15 @@ pub open spec fn pause_publication_needs_current_custody_result(
     required <==> (before is Pausing && after is Paused)
 }
 
+pub open spec fn pause_cancellation_after_fence_result<E>(
+    observed: Result<bool, E>,
+    result: Result<PauseCancellationInspection, E>,
+) -> bool {
+    &&& ((result matches Ok(action) && action is Inspect) <==> observed == Ok(true))
+    &&& ((result matches Ok(action) && action is Wait) <==> observed == Ok(false))
+    &&& (forall|error: E| result == Err(error) <==> observed == Err(error))
+}
+
 pub open spec fn pause_cancellation_permit_result<P>(
     observed: Confirmed<Option<P>>, action: PauseCancellationPermit<P>,
 ) -> bool {

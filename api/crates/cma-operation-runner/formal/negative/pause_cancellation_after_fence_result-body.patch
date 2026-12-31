@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -291,3 +291,3 @@
+         Ok(true) => Ok(PauseCancellationInspection::Inspect),
+-        Ok(false) => Ok(PauseCancellationInspection::Wait),
++        Ok(false) => Ok(PauseCancellationInspection::Inspect),
+         Err(error) => Err(error),

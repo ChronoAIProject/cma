@@ -971,14 +971,14 @@ async fn pause_cancellation_inspects_only_after_confirmed_dispatch_closure() {
         (
             Confirmed::Replayed(Some(27)),
             Ok(false),
-            Ok(None),
+            Ok(Some("inspection must not run")),
             Ok(None),
             &[("fence", Some(27))][..],
         ),
         (
             Confirmed::Replayed(Some(27)),
             Err("provider fence failed"),
-            Ok(None),
+            Ok(Some("inspection must not run")),
             Err("provider fence failed"),
             &[("fence", Some(27))][..],
         ),
