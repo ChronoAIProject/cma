@@ -54,6 +54,11 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)
     }
 
+    // formal: no decision — Construct the existing majority handle for owned Workspace rows.
+    pub(crate) fn workspaces(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
+    }
+
     // formal: no decision — Construct the existing majority handle for owned Sandbox session rows.
     pub(crate) fn sandbox_sessions(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_SESSIONS)
@@ -97,6 +102,7 @@ impl CoreStore {
 
 pub const AGENTS: &str = "agents";
 pub const SANDBOXES: &str = "sandboxes";
+pub const WORKSPACES: &str = "workspaces";
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 const SANDBOX_EVENTS: &str = "sandbox_events";
 pub const AGENT_COMMANDS: &str = "agent_commands";

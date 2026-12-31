@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules.rs
+@@ -25,5 +25,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures receipt_database_matches_rule(recorded, current, same)))]
+ pub fn receipt_database_matches(recorded: &str, current: &str) -> bool {
+-    recorded == current
++    recorded == recorded
+ }
+ 

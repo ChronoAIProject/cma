@@ -1,6 +1,45 @@
 //! Retain the exact child fences written by this checkpoint begin transaction.
-use super::*;
-use mongodb::bson::Document;
+
+use super::checkpoint_receipt_rules::{
+    begins_checkpoint_capture, captured_child_confirmed, receipt_database_matches,
+    written_capture_fence,
+};
+use crate::agent_log_segments::read_format;
+use crate::sandbox_transactions::ApplyError;
+use crate::CoreStore;
+use layer2_core::sandbox::store::{workspace_content_matches, SandboxStoreError};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace};
+use layer2_core::SandboxId;
+use mongodb::bson::{doc, Document};
+use mongodb::options::ReadConcern;
+use mongodb::{ClientSession, Collection};
+use std::future::Future;
+
+const CAPTURE_FENCE: &str = "checkpoint_capture_fence";
+
+type Decode<T> = fn(&Document) -> Result<T, SandboxStoreError>;
+
+/// Decoders of the two child rows.
+#[derive(Clone, Copy)]
+pub struct CheckpointChildRecords {
+    pub agent: Decode<Agent>,
+    pub workspace: Decode<Workspace>,
+}
+
+/// Reads on the exclusive transaction that begins the checkpoint.
+pub trait CheckpointBeginReads {
+    fn read_row(
+        &mut self,
+        collection: &Collection<Document>,
+        id: &str,
+    ) -> impl Future<Output = mongodb::error::Result<Option<Document>>> + Send;
+
+    /// The complete Workspace set of the Sandbox, or an error.
+    fn read_workspaces(
+        &mut self,
+        sandbox: &SandboxId,
+    ) -> impl Future<Output = Result<Vec<Workspace>, ApplyError>> + Send;
+}
 
 #[derive(Clone)]
 struct Child {
@@ -10,124 +49,127 @@ struct Child {
 }
 
 #[derive(Clone)]
-pub(in crate::store) struct Children {
+pub struct CheckpointChildren {
     database: String,
     agents: Vec<Child>,
-    workspaces: Vec<(layer2_core::sandbox::Workspace, i64)>,
+    workspaces: Vec<(Workspace, i64)>,
 }
 
-pub(super) async fn capture(
-    store: &MongoSandboxStore,
-    current: &Sandbox,
-    next: &Sandbox,
-    agents: &[Agent],
-    scope: &mut TransactionScope<'_>,
-) -> Result<Option<Children>, ApplyError> {
-    if current.lifecycle.checkpoint_capture.is_some() || next.lifecycle.checkpoint_capture.is_none()
-    {
-        return Ok(None);
-    }
-    let mut children = Vec::with_capacity(agents.len());
-    for agent in agents {
-        let row = scope
-            .find_one(&store.agents, doc! {"_id":agent.id.as_str()})
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or_else(refused)?;
-        if read_agent(&row).map_err(ApplyError::Domain)? != *agent {
-            return Err(refused());
+impl CoreStore {
+    // formal: blocked — Record each child with the fence that this begin wrote, Agents before Workspaces. | MongoDB driver, BSON and Agent aggregates | lifecycle_transaction::checkpoint_receipt_rules::begins_checkpoint_capture, lifecycle_transaction::checkpoint_receipt_rules::written_capture_fence
+    pub async fn capture_checkpoint_children(
+        &self,
+        records: CheckpointChildRecords,
+        reads: &mut impl CheckpointBeginReads,
+        current: &Sandbox,
+        next: &Sandbox,
+        agents: &[Agent],
+    ) -> Result<Option<CheckpointChildren>, ApplyError> {
+        if !begins_checkpoint_capture(
+            current.lifecycle.checkpoint_capture.is_some(),
+            next.lifecycle.checkpoint_capture.is_some(),
+        ) {
+            return Ok(None);
         }
-        let fence = row
-            .get_i64("checkpoint_capture_fence")
-            .map_err(|_| refused())?;
-        if fence < 1 {
-            return Err(refused());
+        let collection = self.agents();
+        let mut children = Vec::with_capacity(agents.len());
+        for agent in agents {
+            let row = reads
+                .read_row(&collection, agent.id.as_str())
+                .await
+                .map_err(ApplyError::Driver)?
+                .ok_or_else(refused)?;
+            if (records.agent)(&row).map_err(ApplyError::Domain)? != *agent {
+                return Err(refused());
+            }
+            let fence = written_capture_fence(stored_fence(&row)).ok_or_else(refused)?;
+            children.push(Child {
+                agent: agent.clone(),
+                source: binding(&row).map_err(ApplyError::Domain)?,
+                fence,
+            });
         }
-        children.push(Child {
-            agent: agent.clone(),
-            source: binding(&row).map_err(ApplyError::Domain)?,
-            fence,
-        });
-    }
-    let workspaces =
-        crate::store::agent_capacity_recovery::lineage::workspaces(store, &current.id, scope)
-            .await?;
-    let mut workspace_fences = Vec::with_capacity(workspaces.len());
-    for workspace in workspaces {
-        let row = scope
-            .find_one(&store.workspaces, doc! {"_id":workspace.id.as_str()})
-            .await
-            .map_err(ApplyError::Driver)?
-            .ok_or_else(refused)?;
-        let fence = row
-            .get_i64("checkpoint_capture_fence")
-            .map_err(|_| refused())?;
-        if fence < 1 {
-            return Err(refused());
+        let workspaces = reads.read_workspaces(&current.id).await?;
+        let collection = self.workspaces();
+        let mut workspace_fences = Vec::with_capacity(workspaces.len());
+        for workspace in workspaces {
+            let row = reads
+                .read_row(&collection, workspace.id.as_str())
+                .await
+                .map_err(ApplyError::Driver)?
+                .ok_or_else(refused)?;
+            let fence = written_capture_fence(stored_fence(&row)).ok_or_else(refused)?;
+            workspace_fences.push((workspace, fence));
         }
-        workspace_fences.push((workspace, fence));
+        Ok(Some(CheckpointChildren {
+            database: self.agents().namespace().db,
+            agents: children,
+            workspaces: workspace_fences,
+        }))
     }
-    Ok(Some(Children {
-        database: store.agents.namespace().db,
-        agents: children,
-        workspaces: workspace_fences,
-    }))
-}
 
-pub(super) async fn matches(
-    store: &MongoSandboxStore,
-    children: &Option<Children>,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, SandboxStoreError> {
-    let Some(children) = children else {
-        return Ok(true);
-    };
-    if children.database != store.agents.namespace().db {
-        return Ok(false);
-    }
-    for child in &children.agents {
-        let row = store
-            .agents
-            .find_one(doc! {"_id":child.agent.id.as_str()})
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *session)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let Some(row) = row else {
-            return Ok(false);
+    /// Whether the snapshot still holds every recorded child under its recorded fence.
+    // formal: blocked — Read each recorded child in the caller's snapshot and stop at the first difference. | MongoDB driver, BSON and Agent aggregates | lifecycle_transaction::checkpoint_receipt_rules::receipt_database_matches, lifecycle_transaction::checkpoint_receipt_rules::captured_child_confirmed
+    pub async fn checkpoint_children_match(
+        &self,
+        records: CheckpointChildRecords,
+        children: &Option<CheckpointChildren>,
+        session: &mut ClientSession,
+    ) -> Result<bool, SandboxStoreError> {
+        let Some(children) = children else {
+            return Ok(true);
         };
-        if read_agent(&row)? != child.agent
-            || binding(&row)? != child.source
-            || row.get_i64("checkpoint_capture_fence").ok() != Some(child.fence)
-        {
+        let collection = self.agents();
+        if !receipt_database_matches(&children.database, &collection.namespace().db) {
             return Ok(false);
         }
-    }
-    for (workspace, fence) in &children.workspaces {
-        let row = store
-            .workspaces
-            .find_one(doc! {"_id":workspace.id.as_str()})
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut *session)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let Some(row) = row else {
-            return Ok(false);
-        };
-        if !crate::store::work_lease_update::workspace_matches(
-            Some(&crate::store::workspaces::read_workspace(&row)?),
-            workspace,
-        ) || row.get_i64("checkpoint_capture_fence").ok() != Some(*fence)
-        {
-            return Ok(false);
+        for child in &children.agents {
+            let Some(row) = snapshot_row(&collection, child.agent.id.as_str(), session).await?
+            else {
+                return Ok(false);
+            };
+            let same = (records.agent)(&row)? == child.agent && binding(&row)? == child.source;
+            if !captured_child_confirmed(same, stored_fence(&row), child.fence) {
+                return Ok(false);
+            }
         }
+        let collection = self.workspaces();
+        for (workspace, fence) in &children.workspaces {
+            let Some(row) = snapshot_row(&collection, workspace.id.as_str(), session).await? else {
+                return Ok(false);
+            };
+            let same = workspace_content_matches(Some(&(records.workspace)(&row)?), workspace);
+            if !captured_child_confirmed(same, stored_fence(&row), *fence) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
-    Ok(true)
 }
 
+// formal: no decision — Read one row by ID in the caller's snapshot.
+async fn snapshot_row(
+    collection: &Collection<Document>,
+    id: &str,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, SandboxStoreError> {
+    collection
+        .find_one(doc! {"_id": id})
+        .read_concern(ReadConcern::snapshot())
+        .session(session)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+}
+
+// formal: no decision — Read the stored 64-bit fence. Another type counts as absent.
+fn stored_fence(row: &Document) -> Option<i64> {
+    row.get_i64(CAPTURE_FENCE).ok()
+}
+
+// formal: core — Refuse a malformed log envelope, then keep its four stored fields unchanged. | rules::envelope_mode
 fn binding(row: &Document) -> Result<Document, SandboxStoreError> {
     // Reject malformed/unknown envelopes, including partial segmented fields.
-    crate::store::agent_log_segments::read_format(row)?;
+    read_format(row)?;
     let mut source = Document::new();
     for field in [
         "document_schema_version",
@@ -142,6 +184,7 @@ fn binding(row: &Document) -> Result<Document, SandboxStoreError> {
     Ok(source)
 }
 
+// formal: no decision — Construct the existing conflict.
 fn refused() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }

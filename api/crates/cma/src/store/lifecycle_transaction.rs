@@ -7,12 +7,12 @@ use crate::store::sandbox_transactions::atomic_update::recovery_quiescence_filte
 use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use std::collections::BTreeMap;
 
-mod checkpoint_receipt;
 pub(super) mod reconciliation;
 mod reopen_refusal;
 mod segmented;
-use cma_core_store::lifecycle_transaction::integrity_write::{
-    classify_aggregate_write, classify_log_write, materialize_logs,
+use cma_core_store::lifecycle_transaction::{
+    checkpoint_receipt::{CheckpointBeginReads, CheckpointChildRecords, CheckpointChildren},
+    integrity_write::{classify_aggregate_write, classify_log_write, materialize_logs},
 };
 
 use layer2_core::sandbox::store::{
@@ -36,6 +36,42 @@ use super::sandbox_mongo::{
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
 
+const CHECKPOINT_CHILDREN: CheckpointChildRecords = CheckpointChildRecords {
+    agent: read_agent,
+    workspace: super::workspaces::read_workspace,
+};
+
+struct BeginReads<'a, 'session> {
+    store: &'a MongoSandboxStore,
+    scope: &'a mut TransactionScope<'session>,
+}
+
+impl CheckpointBeginReads for BeginReads<'_, '_> {
+    async fn read_row(
+        &mut self,
+        collection: &mongodb::Collection<mongodb::bson::Document>,
+        id: &str,
+    ) -> mongodb::error::Result<Option<mongodb::bson::Document>> {
+        self.scope.find_one(collection, doc! {"_id": id}).await
+    }
+
+    async fn read_workspaces(
+        &mut self,
+        sandbox: &layer2_core::SandboxId,
+    ) -> Result<
+        Vec<layer2_core::sandbox::Workspace>,
+        cma_core_store::sandbox_transactions::ApplyError,
+    > {
+        use cma_core_store::sandbox_transactions::ApplyError as StoreError;
+        super::agent_capacity_recovery::lineage::workspaces(self.store, sandbox, self.scope)
+            .await
+            .map_err(|error| match error {
+                TransactionLogError::Domain(error) => StoreError::Domain(error),
+                TransactionLogError::Driver(error) => StoreError::Driver(error),
+            })
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct LifecycleReceipt {
     pub(super) segmented: Vec<super::agent_log_segments::writer_commit::Recorded>,
@@ -43,7 +79,7 @@ pub(super) struct LifecycleReceipt {
     pub(super) agents: Vec<Agent>,
     pub(super) logs: Vec<AgentLogEntry>,
     pub(super) events: Vec<SandboxEvent>,
-    pub(super) checkpoint_children: Option<checkpoint_receipt::Children>,
+    pub(super) checkpoint_children: Option<CheckpointChildren>,
 }
 
 #[derive(Debug)]
@@ -269,7 +305,19 @@ async fn apply_fenced_lifecycle(
         .await?;
     }
     let checkpoint_children = if segmented {
-        checkpoint_receipt::capture(store, &current, &mutation.sandbox, &agents, &mut scope).await?
+        store
+            .core()
+            .capture_checkpoint_children(
+                CHECKPOINT_CHILDREN,
+                &mut BeginReads {
+                    store,
+                    scope: &mut scope,
+                },
+                &current,
+                &mutation.sandbox,
+                &agents,
+            )
+            .await?
     } else {
         None
     };

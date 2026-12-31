@@ -63,7 +63,11 @@ pub(in crate::store) async fn snapshot(
     if !crate::store::work_lease_update::sandbox_matches(sandbox.as_ref(), &receipt.sandbox) {
         return Ok(false);
     }
-    if !checkpoint_receipt::matches(store, &receipt.checkpoint_children, session).await? {
+    if !store
+        .core()
+        .checkpoint_children_match(CHECKPOINT_CHILDREN, &receipt.checkpoint_children, session)
+        .await?
+    {
         return Ok(false);
     }
     for recorded in &receipt.segmented {

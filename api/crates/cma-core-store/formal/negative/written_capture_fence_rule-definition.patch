@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -8,5 +8,5 @@
+ 
+ pub open spec fn written_capture_fence_rule(stored: Option<i64>, fence: Option<i64>) -> bool {
+-    &&& fence is Some == (stored matches Some(value) && value > 0)
++    &&& fence is Some == (stored matches Some(value) && value >= 0)
+     &&& fence is Some ==> fence == stored
+ }

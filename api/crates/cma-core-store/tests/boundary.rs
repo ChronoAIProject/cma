@@ -1242,6 +1242,8 @@ mod pause_publication;
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
 
+#[path = "boundary/checkpoint_receipt.rs"]
+mod checkpoint_receipt;
 #[path = "boundary/lifecycle_publication.rs"]
 mod lifecycle_publication;
 #[path = "boundary/operator_retirement.rs"]
