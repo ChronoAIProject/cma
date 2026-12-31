@@ -1,4 +1,6 @@
-use super::{AgentOperationDelivery, AgentOperationFailure};
+use super::{
+    AgentOperationDelivery, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
+};
 use crate::SandboxModelError;
 use crate::agent_operation_delivery::{OperationDeliveryEvidence, valid_operation_delivery};
 use cma_types::seconds_from_rfc3339;
@@ -73,4 +75,29 @@ pub fn validate_operation_record(
         });
     }
     Ok(())
+}
+
+/// Initialize a dispatch with the supplied inputs and empty later evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures initial_operation_record_rule(
+    sequence, runtime_generation, turn_sequence, intent, dispatch_fenced_at, record
+)))]
+pub fn initial_operation_record(
+    sequence: u64,
+    runtime_generation: u64,
+    turn_sequence: u64,
+    intent: AgentOperationIntent,
+    dispatch_fenced_at: String,
+) -> AgentOperationRecord {
+    AgentOperationRecord {
+        sequence,
+        runtime_generation,
+        turn_sequence,
+        intent,
+        state: AgentOperationDelivery::DispatchFenced,
+        dispatch_fenced_at,
+        write_confirmed_at: None,
+        execution_observed_at: None,
+        failed_at: None,
+        failure: None,
+    }
 }
