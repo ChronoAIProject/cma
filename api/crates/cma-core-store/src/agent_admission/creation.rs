@@ -28,11 +28,7 @@ use crate::{
     agent_admission_errors::ApplyError,
     agent_admission_integrity::initial_integrity,
     agent_admission_parents::advance_workspace,
-    agent_log_segments::{
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::PublicationStore,
-    },
-    agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
+    agent_log_segments::{read_observation::ReadPort, transaction_scope::TransactionScope},
 };
 
 #[doc(hidden)]
@@ -42,12 +38,12 @@ use rules::{command_origin, gate_holds, keeps_message, lifecycle_claim, CommandO
 type Answer<'a, T> = BoxFuture<'a, Result<T, ApplyError>>;
 
 /// Ask the application about a request.
-pub type AskRequest<S, T> =
-    for<'a> fn(&'a S, &'a AgentAdmission, &'a mut ClientSession) -> Answer<'a, T>;
+pub type AskRequest<A, T> =
+    for<'a> fn(&'a A, &'a AgentAdmission, &'a mut ClientSession) -> Answer<'a, T>;
 
 /// Ask the application about a request and the parents that will take its Agent.
-pub type AskParents<S, T> = for<'a> fn(
-    &'a S,
+pub type AskParents<A, T> = for<'a> fn(
+    &'a A,
     &'a AgentAdmission,
     &'a Sandbox,
     &'a Workspace,
@@ -55,8 +51,8 @@ pub type AskParents<S, T> = for<'a> fn(
 ) -> Answer<'a, T>;
 
 /// Keep the initiation of a Launch with its worker until the transaction ends.
-pub type FenceInitiation<S> = for<'a> fn(
-    &'a S,
+pub type FenceInitiation<A> = for<'a> fn(
+    &'a A,
     &'a AgentAdmission,
     &'a LaunchInitiation,
     &'a mut ClientSession,
@@ -71,28 +67,28 @@ pub struct LifecycleClaim<'a> {
 }
 
 /// Raise the claim of a lifecycle operation, and tell whether it still holds.
-pub type SealClaim<S> =
-    for<'a> fn(&'a S, LifecycleClaim<'a>, &'a mut ClientSession) -> Answer<'a, bool>;
+pub type SealClaim<A> =
+    for<'a> fn(&'a A, LifecycleClaim<'a>, &'a mut ClientSession) -> Answer<'a, bool>;
 
 /// Tell whether the publisher of a Launch may still start new work.
-pub type FencePublisher<S> =
-    for<'a> fn(&'a S, &'a Launch, &'a mut ClientSession) -> Answer<'a, bool>;
+pub type FencePublisher<A> =
+    for<'a> fn(&'a A, &'a Launch, &'a mut ClientSession) -> Answer<'a, bool>;
 
 /// What the application answers before a new Agent may be admitted.
-pub struct AdmissionGates<S> {
-    pub admit_binding: AskRequest<S, ()>,
+pub struct AdmissionGates<A> {
+    pub admit_binding: AskRequest<A, ()>,
     /// Read the Launch that a Trigger names.
-    pub read_launch: AskRequest<S, Option<Launch>>,
+    pub read_launch: AskRequest<A, Option<Launch>>,
     /// Find what an earlier transaction admitted for the same request.
-    pub replay: AskRequest<S, Option<AdmissionReceipt>>,
-    pub fence_initiation: FenceInitiation<S>,
-    pub seal_claim: SealClaim<S>,
-    pub fence_publisher: FencePublisher<S>,
+    pub replay: AskRequest<A, Option<AdmissionReceipt>>,
+    pub fence_initiation: FenceInitiation<A>,
+    pub seal_claim: SealClaim<A>,
+    pub fence_publisher: FencePublisher<A>,
 }
 
 /// Refuse new work of this cause while the budget is closed.
-pub type RequireBudget<S> =
-    for<'a> fn(&'a S, AdmissionCause, &'a mut ClientSession) -> Answer<'a, ()>;
+pub type RequireBudget<A> =
+    for<'a> fn(&'a A, AdmissionCause, &'a mut ClientSession) -> Answer<'a, ()>;
 
 /// A new Agent, as the record of its creation names it.
 #[derive(Clone, Copy)]
@@ -104,35 +100,35 @@ pub struct CreatedAgent<'a> {
 }
 
 /// Record who created an Agent.
-pub type RecordProvenance<S> = for<'a> fn(
-    &'a S,
+pub type RecordProvenance<A> = for<'a> fn(
+    &'a A,
     CreatedAgent<'a>,
     &'a mut ClientSession,
 ) -> Answer<'a, AgentCreationProvenance>;
 
 /// The steps between the parents and the rows of a new Agent that the application supplies.
-pub struct CreationSteps<S> {
-    pub require_budget: RequireBudget<S>,
+pub struct CreationSteps<A> {
+    pub require_budget: RequireBudget<A>,
     /// Tell whether the revision of the profile is still published, and keep it so.
-    pub profile_is_pinned: AskRequest<S, bool>,
+    pub profile_is_pinned: AskRequest<A, bool>,
     /// Refuse a profile that no Launch and no Workspace has frozen for this request.
-    pub require_frozen_profile: AskParents<S, ()>,
+    pub require_frozen_profile: AskParents<A, ()>,
     /// Count the Agents that fill the Workspace.
-    pub count_agents: AskParents<S, u64>,
+    pub count_agents: AskParents<A, u64>,
     /// Take the Agent that was prepared for this request.
-    pub take_prepared: AskParents<S, Option<AgentCreation>>,
-    pub record_provenance: RecordProvenance<S>,
+    pub take_prepared: AskParents<A, Option<AgentCreation>>,
+    pub record_provenance: RecordProvenance<A>,
 }
 
 /// What the creation of an Agent borrows from the application.
-pub struct CreationWork<'c, S> {
-    pub gates: AdmissionGates<S>,
+pub struct CreationWork<'c, A, P> {
+    pub gates: AdmissionGates<A>,
     pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
-    pub reuse: ReuseWork<'c, S>,
-    pub steps: CreationSteps<S>,
+    pub reuse: ReuseWork<'c, A, P>,
+    pub steps: CreationSteps<A>,
     /// It names the store and the core store of the whole creation.
-    pub parent: ChildParent<'c, S>,
-    pub reservation: ReservationWork<'c, S>,
+    pub parent: ChildParent<'c, A>,
+    pub reservation: ReservationWork<'c, A>,
 }
 
 /// One request, and how its caller wants the Agent admitted.
@@ -160,25 +156,22 @@ struct Parents {
 }
 
 /// What the rows of a new Agent need from the application.
-struct Writers<'c, S> {
-    parent: ChildParent<'c, S>,
-    record_provenance: RecordProvenance<S>,
-    attach_message: AttachMessage<S>,
-    reservation: ReservationWork<'c, S>,
+struct Writers<'c, A> {
+    parent: ChildParent<'c, A>,
+    record_provenance: RecordProvenance<A>,
+    attach_message: AttachMessage<A>,
+    reservation: ReservationWork<'c, A>,
     evidence: EvidenceRows<'c>,
 }
 
 const CONFLICT: ApplyError = ApplyError::Domain(SandboxStoreError::Conflict);
 
 // formal: core — Admit one Agent for this request, or answer with the one that stands for it already. | Layer 2 admission, MongoDB driver and the application's steps | The gates come first, then the parents, the budget and the search for an Agent to take over. Only then is a new Agent planned and written. | agent_admission::placement::rules::profile_parent_ready
-pub async fn create<S>(
-    work: CreationWork<'_, S>,
+pub async fn create<A: Sync, P: ReadPort>(
+    work: CreationWork<'_, A, P>,
     request: CreationRequest<'_>,
     scope: &mut TransactionScope<'_>,
-) -> Result<AdmissionReceipt, ApplyError>
-where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<AdmissionReceipt, ApplyError> {
     let CreationWork {
         gates,
         read_sandbox,
@@ -223,9 +216,9 @@ where
 }
 
 // formal: core — Answer a repeated request before any new work, and let only a request with its claims go on. | Layer 2 launch and the application's gates | The initiation is fenced after the first replay and before the second. A lost claim, a request without its owner and a lost publisher are refused in this order. Also decided by agent_admission::creation::rules::lifecycle_claim. | agent_admission::creation::rules::gate_holds
-async fn pass_gates<S>(
-    store: &S,
-    gates: &AdmissionGates<S>,
+async fn pass_gates<A>(
+    store: &A,
+    gates: &AdmissionGates<A>,
     request: CreationRequest<'_>,
     session: &mut ClientSession,
 ) -> Result<ControlFlow<AdmissionReceipt, Opened>, ApplyError> {
@@ -290,9 +283,9 @@ pub fn lifecycle_operation(origin: &AgentOrigin) -> Option<&str> {
 }
 
 // formal: core — Plan the new Agent below its parents, or take the one that was prepared for the request. | Layer 2 admission and the application's steps | A profile of the catalogue must be published or frozen before the free place is counted. Also decided by agent_admission::creation::rules::keeps_message. | agent_admission::creation::rules::gate_holds
-async fn plan_agent<S>(
-    store: &S,
-    steps: &CreationSteps<S>,
+async fn plan_agent<A>(
+    store: &A,
+    steps: &CreationSteps<A>,
     request: CreationRequest<'_>,
     path: AdmissionPath,
     parents: &Parents,
@@ -325,8 +318,8 @@ async fn plan_agent<S>(
 }
 
 // formal: core — Write a new Agent with its parents, its first rows, its first command and both events. | Layer 2 rows, MongoDB driver and the application's writers | The record of the creation comes first, the parents before the rows, the evidence of the first command before the events. | agent_admission::first_command::rules::path_attaches
-async fn write_agent<S>(
-    writers: Writers<'_, S>,
+async fn write_agent<A>(
+    writers: Writers<'_, A>,
     request: CreationRequest<'_>,
     opened: &Opened,
     parents: Parents,
@@ -405,8 +398,8 @@ async fn write_agent<S>(
 }
 
 // formal: core — Give a new Agent the command of its first message. | Layer 2 first message and the application's reservations | A command that the message names is taken as it is. A message without a command is refused with the error of its path. | agent_admission::creation::rules::command_origin
-async fn first_command<S>(
-    reservation: ReservationWork<'_, S>,
+async fn first_command<A>(
+    reservation: ReservationWork<'_, A>,
     path: AdmissionPath,
     admission: &AgentAdmission,
     agent: &Agent,

@@ -6,8 +6,8 @@ use super::{
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_log_segments::{
-        capture::{self, CaptureStore, CapturedLog},
-        log_store::SegmentLogStore,
+        capture::{self, CapturedLog},
+        log_store::AgentLogs,
         read_format,
         read_observation::ReadPort,
         transaction_scope::{TransactionIdentity, TransactionScope},
@@ -41,8 +41,8 @@ use rules::{single_anchor, terminal_rows};
 /// Both the preflight and final publication must prove the source from their
 /// own transaction. A status transition alone carries no failure identity.
 // formal: core — Plan the recovery only from the one captured anchor and, for a failure, from the checkpoint that wrote it. | MongoDB driver, BSON, SHA-256 and Layer 2 plan | Read every row of the receipt again in the captured transaction, in batches of the original size. Also decided by agent_capacity_recovery::checkpoint_source::recovery_checkpoint_required, agent_capacity_recovery::checkpoint_source::recovery_checkpoint_turn_precedes, agent_capacity_recovery::source::rules::terminal_rows, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::source::rules::single_anchor
-pub async fn recovery_plan<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn recovery_plan<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     context: &CapacityRecoveryContext<'_>,
     captured: &CapturedLog<TransactionIdentity>,
     request: &RecoveryRequest,
@@ -109,12 +109,12 @@ pub fn failed_turn(kind: &AgentLogKind) -> Option<u64> {
 /// Dispatch hint only. The selected transaction still validates every envelope;
 /// concurrent adoption makes the legacy path refuse, never read a v2 lifetime.
 // formal: blocked — Ask for one Agent of this Sandbox with a segmented format or another schema version than the first. | MongoDB driver and BSON | The boundary case compares the whole filter and both answers. | recovery_source::a_sandbox_with_one_segmented_agent_uses_segments
-pub async fn sandbox_uses_segments<S: SegmentLogStore>(
-    store: &S,
+pub async fn sandbox_uses_segments<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &SandboxId,
 ) -> Result<bool, TransactionLogError> {
     store
-        .agents()
+        .agents
         .find_one(doc! {
             "sandbox_id": id.as_str(),
             "$or": [
@@ -131,8 +131,8 @@ pub async fn sandbox_uses_segments<S: SegmentLogStore>(
 /// converted to None: only a positively identified legacy envelope selects the
 /// unchanged legacy validator. The same session binds envelope and aggregate.
 // formal: core — A caller without an exclusive scope gets nothing for a legacy log and a refusal for a segmented one. | MongoDB driver and BSON | Read and compare the Agent on the caller's session first. | agent_log_storage::legacy_proof::rules::reads_legacy
-pub async fn capture_segmented<S: SegmentLogStore>(
-    store: &S,
+pub async fn capture_segmented<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<CapturedLog<TransactionIdentity>>, TransactionLogError> {
@@ -149,8 +149,8 @@ pub async fn capture_segmented<S: SegmentLogStore>(
 }
 
 // formal: core — Capture the segmented log of the unchanged Agent and nothing for a legacy one. | MongoDB driver and BSON | Read the Agent and its log in the exclusive transaction. | agent_log_storage::legacy_proof::rules::reads_legacy
-pub async fn capture_segmented_scoped<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn capture_segmented_scoped<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Option<CapturedLog<TransactionIdentity>>, TransactionLogError> {
@@ -164,33 +164,33 @@ pub async fn capture_segmented_scoped<S: CaptureStore<Identity = TransactionIden
 }
 
 // formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's session and hand it to the comparison. | agent_stop_evidence::rules::required_value
-async fn current_row<S: SegmentLogStore>(
-    store: &S,
+async fn current_row<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Document, TransactionLogError> {
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id": agent.id.as_str()})
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?;
     let row = required_value(row, SandboxStoreError::NotFound)?;
-    validate_row::<S::Reads>(agent, row)
+    validate_row::<P>(agent, row)
 }
 
 // formal: core — Read the row of the Agent, which has to be there. | MongoDB driver | Read it on the caller's transaction and hand it to the comparison. | agent_stop_evidence::rules::required_value
-async fn current_row_scoped<S: SegmentLogStore>(
-    store: &S,
+async fn current_row_scoped<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Document, TransactionLogError> {
     let row = scope
-        .find_one(store.agents(), doc! {"_id": agent.id.as_str()})
+        .find_one(store.agents, doc! {"_id": agent.id.as_str()})
         .await
         .map_err(TransactionLogError::Driver)?;
     let row = required_value(row, SandboxStoreError::NotFound)?;
-    validate_row::<S::Reads>(agent, row)
+    validate_row::<P>(agent, row)
 }
 
 // formal: core — Keep only the row of the unchanged Agent with a known format. | BSON and Layer 2 Agent | Compare the whole decoded Agent before the format is read. | agent_log_storage::legacy_proof::rules::agent_unchanged
@@ -208,23 +208,23 @@ fn validate_row<R: ReadPort>(
 /// Exact envelope fences support both formats; a blanket schema-v1 predicate
 /// would refuse every segmented Agent after a successful capture.
 // formal: no decision — Render the fence of the row that was read on the caller's session.
-pub async fn fence_filter<S: SegmentLogStore>(
-    store: &S,
+pub async fn fence_filter<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Document, TransactionLogError> {
     let row = current_row(store, agent, session).await?;
-    Ok(envelope_filter::<S::Reads>(agent, &row)?)
+    Ok(envelope_filter::<P>(agent, &row)?)
 }
 
 // formal: no decision — Render the fence of the row that was read in the exclusive transaction.
-pub async fn fence_filter_scoped<S: SegmentLogStore>(
-    store: &S,
+pub async fn fence_filter_scoped<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Document, TransactionLogError> {
     let row = current_row_scoped(store, agent, scope).await?;
-    Ok(envelope_filter::<S::Reads>(agent, &row)?)
+    Ok(envelope_filter::<P>(agent, &row)?)
 }
 
 // formal: core — Render the fence only for the row of the unchanged Agent. | BSON and Layer 2 Agent | Compare the whole decoded Agent, then keep its original envelope fields. | agent_log_storage::legacy_proof::rules::agent_unchanged
@@ -239,15 +239,15 @@ pub fn envelope_filter<R: ReadPort>(
 }
 
 // formal: core — Raise the named fence of the unchanged Agent and require its one row. | MongoDB driver | Render the filter from the row on the same session. | agent_access_requests::worker_rules::exactly_one_match
-pub async fn fence_agent<S: SegmentLogStore>(
-    store: &S,
+pub async fn fence_agent<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     field: &str,
     session: &mut ClientSession,
 ) -> Result<(), TransactionLogError> {
     let filter = fence_filter(store, agent, session).await?;
     let result = store
-        .agents()
+        .agents
         .update_one(filter, doc! {"$inc": {field: 1_i64}})
         .session(session)
         .await

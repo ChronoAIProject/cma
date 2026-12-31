@@ -10,28 +10,27 @@ use super::{
 use crate::{
     agent_admission::{exact_artifact_matches, find_at_snapshot},
     agent_admission_replay_source::{ReplayRead, ReplaySourcePort},
-    agent_log_segments::read_observation::ReadPort,
-    agent_log_storage::legacy_proof::LegacyProofStore,
+    agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
     sandbox_storage::event_records::{event_id, read_event},
     workspaces::read_workspace,
     worktrees::read_worktree,
 };
 
 // formal: core — Accept an unknown admission only when every record that it wrote is stored exactly. | MongoDB snapshot session and typed equality | Read the parents, the Agent, its command, provenance, first entry and events in this order in one snapshot, then hand over each comparison. | agent_admission::records::rules::created_receipt_stands
-pub async fn reconcile_created<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
-    evidence: &CreatedEvidence<S>,
+pub async fn reconcile_created<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    evidence: &CreatedEvidence<A>,
     receipt: &CreatedReceipt,
     snapshot_time: impl Into<Option<Timestamp>>,
 ) -> Result<bool, SandboxStoreError> {
-    let start = store.client().start_session().snapshot(true);
+    let start = store.client.start_session().snapshot(true);
     let mut session = match snapshot_time.into() {
         Some(time) => start.snapshot_time(time).await,
         None => start.await,
     }
     .map_err(unavailable)?;
     let replay = &evidence.replay;
-    let core = (replay.core)(store);
+    let core = (replay.core)(store.application);
     let (workspace_id, sandbox_id) = (receipt.workspace.id.as_str(), receipt.sandbox.id.as_str());
     let agent_id = receipt.creation.agent.id.as_str();
     let workspace = by_id(&core.workspace_rows(), workspace_id, &mut session)
@@ -50,12 +49,12 @@ pub async fn reconcile_created<S: LegacyProofStore + ReplaySourcePort>(
         .as_ref()
         .map(read_worktree)
         .transpose()?;
-    let agent_row = by_id(store.agents(), agent_id, &mut session).await?;
-    let agent = agent_row.as_ref().map(S::Reads::read_agent).transpose()?;
+    let agent_row = by_id(store.agents, agent_id, &mut session).await?;
+    let agent = agent_row.as_ref().map(P::read_agent).transpose()?;
     let startup = match (&agent_row, &agent) {
         (Some(row), Some(agent)) => {
-            (replay.require_command_receipt)(store, agent, &mut session, true).await?;
-            let startup = (replay.startup_witness)(store, row, agent, &mut session)
+            (replay.require_command_receipt)(store.application, agent, &mut session, true).await?;
+            let startup = (replay.startup_witness)(store.application, row, agent, &mut session)
                 .await
                 .map_err(|error| load_error(error.into()))?;
             Some((
@@ -65,7 +64,8 @@ pub async fn reconcile_created<S: LegacyProofStore + ReplaySourcePort>(
         }
         _ => None,
     };
-    let provenance = (evidence.creation_provenance)(store, agent_id, &mut session).await?;
+    let provenance =
+        (evidence.creation_provenance)(store.application, agent_id, &mut session).await?;
     let provenance = exact_artifact_matches(provenance.as_ref(), &receipt.provenance)?;
     let first = match &agent {
         Some(agent) => initial_log(store, agent, &mut session, ReplayRead::UncertainSnapshot)

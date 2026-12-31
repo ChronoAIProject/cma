@@ -31,37 +31,33 @@ use super::{
 use crate::{
     agent_failure_pacing::ownership::SETTLED_OPERATION,
     agent_log_segments::{
-        log_store::SegmentLogStore,
-        read_observation::ReadPort,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::PublicationStore,
+        log_store::AgentLogs, read_observation::ReadPort, transaction_scope::TransactionScope,
     },
-    agent_log_storage::legacy_proof::LegacyProofStore,
     guarded::{check_fence, transition_with_fence_where},
     sandbox_transactions::operation_phase_rules::{confirmed_transition, fence_refusal},
     startup_open::{RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
 };
 
 /// What the end of a failed startup asks of the application.
-pub struct FailureSteps<S> {
-    pub claimed: ClaimedRows<S>,
-    pub end: StartupEnd<S>,
-    pub command_failed: CommandFailed<S>,
+pub struct FailureSteps<A> {
+    pub claimed: ClaimedRows<A>,
+    pub end: StartupEnd<A>,
+    pub command_failed: CommandFailed<A>,
 }
 
-struct ReservePurge<'a, S> {
+struct ReservePurge<'a, A> {
     custody: &'a StartupCustody<'a>,
-    claimed: &'a ClaimedRows<S>,
+    claimed: &'a ClaimedRows<A>,
     reservation: &'a Document,
 }
 
-impl<S: SegmentLogStore> StartupStep<S> for ReservePurge<'_, S> {
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReservePurge<'_, A> {
     type Output = Confirmed<Document>;
 
     // formal: core — Reserve the Purge in this transaction. | MongoDB driver | The whole answer comes from the reservation. | agent_log_segments::startup_failure::attempt::rules::with_value
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Confirmed<Document>> {
         let (claimed, reservation) = (self.claimed, self.reservation);
@@ -72,19 +68,19 @@ impl<S: SegmentLogStore> StartupStep<S> for ReservePurge<'_, S> {
     }
 }
 
-struct ReadReservation<'a, S> {
+struct ReadReservation<'a, A> {
     custody: &'a StartupCustody<'a>,
-    claimed: &'a ClaimedRows<S>,
+    claimed: &'a ClaimedRows<A>,
     sent: &'a Document,
 }
 
-impl<S: SegmentLogStore> StartupStep<S> for ReadReservation<'_, S> {
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadReservation<'_, A> {
     type Output = Option<Confirmed<ReservedPurge>>;
 
     // formal: core — Find the reservation in this transaction. | MongoDB driver | The whole answer comes from the reservation. | agent_log_segments::startup_failure::reservation::rules::reservation_kept
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Option<Confirmed<ReservedPurge>>> {
         let (claimed, sent) = (self.claimed, self.sent);
@@ -94,11 +90,11 @@ impl<S: SegmentLogStore> StartupStep<S> for ReadReservation<'_, S> {
 
 impl StartupCustody<'_> {
     // formal: core — Reserve the Purge of this rollback and return what may be sent. | tokio clock and MongoDB driver | A claim of another operation is refused before any session is opened. | agent_log_segments::startup_failure::attempt::rules::reserved_answer
-    pub async fn reserve_purge<S: SegmentLogStore>(
+    pub async fn reserve_purge<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, Document, ReservedPurge>,
-        claimed: &ClaimedRows<S>,
+        store: &A,
+        sessions: &WriteSessions<A, P, Document, ReservedPurge>,
+        claimed: &ClaimedRows<A>,
         deadline: Instant,
     ) -> Result<Option<ReservedPurge>, SandboxStoreError> {
         if !self.matches_claim() {
@@ -135,11 +131,11 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Return the Purge of a reservation whose commit stayed unknown. | tokio clock and MongoDB driver | An operation that ended reads nothing. | agent_log_segments::startup_failure::attempt::rules::reserved_read
-    pub async fn reconcile_reservation<S: SegmentLogStore>(
+    pub async fn reconcile_reservation<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        sessions: &ReadSessions<S, ReservedPurge>,
-        claimed: &ClaimedRows<S>,
+        store: &A,
+        sessions: &ReadSessions<A, P, ReservedPurge>,
+        claimed: &ClaimedRows<A>,
         sent: &Document,
         deadline: Instant,
     ) -> Result<Option<ReservedPurge>, SandboxStoreError> {
@@ -158,22 +154,19 @@ impl StartupCustody<'_> {
     }
 }
 
-struct PublishFailure<'a, S> {
+struct PublishFailure<'a, A> {
     failure: &'a FailedStartup<'a>,
-    steps: &'a FailureSteps<S>,
+    steps: &'a FailureSteps<A>,
     reservation: &'a Document,
 }
 
-impl<S> StartupStep<S> for PublishFailure<'_, S>
-where
-    S: PublicationStore<Identity = TransactionIdentity>,
-{
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for PublishFailure<'_, A> {
     type Output = Confirmed<()>;
 
     // formal: core — Publish the failure in this transaction. | MongoDB driver | The whole answer comes from the last guarded write. | sandbox_transactions::operation_phase_rules::confirmed_transition
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Confirmed<()>> {
         let (steps, reservation) = (self.steps, self.reservation);
@@ -181,19 +174,19 @@ where
     }
 }
 
-struct ReadFailure<'a, S> {
+struct ReadFailure<'a, A> {
     failure: &'a FailedStartup<'a>,
-    reads: FailureReads<S>,
+    reads: FailureReads<A>,
     reservation: &'a Document,
 }
 
-impl<S: LegacyProofStore> StartupStep<S> for ReadFailure<'_, S> {
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadFailure<'_, A> {
     type Output = Option<Confirmed<()>>;
 
     // formal: core — Find the published failure in this transaction. | MongoDB driver | The whole answer comes from the receipt and its rows. | agent_log_segments::startup_failure::projection::rules::receipt_fits
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Option<Confirmed<()>>> {
         let Self {
@@ -207,16 +200,13 @@ impl<S: LegacyProofStore> StartupStep<S> for ReadFailure<'_, S> {
 
 impl FailedStartup<'_> {
     // formal: core — End the startup with its proof and its cause. | tokio clock and MongoDB driver | A proof of another operation is refused before any session is opened. | agent_log_segments::startup_failure::attempt::rules::failed_answer
-    pub async fn publish<S>(
+    pub async fn publish<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, (), ()>,
-        steps: &FailureSteps<S>,
+        store: &A,
+        sessions: &WriteSessions<A, P, (), ()>,
+        steps: &FailureSteps<A>,
         deadline: Instant,
-    ) -> Result<Confirmed<()>, SandboxStoreError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
         let custody = &self.rollback;
         if !custody.matches_claim() || !self.proof.matches(custody.context) {
             return Err(SandboxStoreError::InvalidTransaction(
@@ -259,11 +249,11 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Answer for a failure that may be stored already. | tokio clock and MongoDB driver | An operation that ended reads nothing. | agent_log_segments::startup_failure::attempt::rules::failed_read
-    async fn reconcile<S: LegacyProofStore>(
+    async fn reconcile<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        sessions: &ReadSessions<S, ()>,
-        step: &ReadFailure<'_, S>,
+        store: &A,
+        sessions: &ReadSessions<A, P, ()>,
+        step: &ReadFailure<'_, A>,
         commit_unknown: bool,
         deadline: Instant,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
@@ -282,16 +272,13 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Publish the failure of the claimed startup and end its lease. | MongoDB driver | The scope, the fence and the claimed rows are checked before any write. Both guarded writes use this rule. | sandbox_transactions::operation_phase_rules::confirmed_transition
-    pub async fn apply<S>(
+    pub async fn apply<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &FailureSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &FailureSteps<A>,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
-    ) -> Result<Confirmed<()>, ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<()>, ApplyError> {
         let FailureSteps { claimed, end, .. } = steps;
         let StartupCustody {
             claim,
@@ -301,7 +288,7 @@ impl FailedStartup<'_> {
         if !(scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        let agents = store.agents();
+        let agents = store.agents;
         let id = claim.agent.id.as_str();
         let fence = context.lease.op_fence;
         let held = check_fence(agents, scope.session(), id, fence).await?;
@@ -318,7 +305,7 @@ impl FailedStartup<'_> {
         if !self.bind_terminal_proof(&row, &mut reservation, &mut filter)? {
             return Ok(Confirmed::Superseded);
         }
-        let current = S::Reads::read_agent(&row)?;
+        let current = P::read_agent(&row)?;
         if !self
             .rollback
             .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
@@ -389,22 +376,19 @@ impl FailedStartup<'_> {
     }
 }
 
-struct HoldStartup<'a, S> {
+struct HoldStartup<'a, A> {
     custody: &'a StartupCustody<'a>,
-    steps: &'a HoldSteps<S>,
+    steps: &'a HoldSteps<A>,
     retry_not_before_ms: i64,
 }
 
-impl<S> StartupStep<S> for HoldStartup<'_, S>
-where
-    S: PublicationStore<Identity = TransactionIdentity>,
-{
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for HoldStartup<'_, A> {
     type Output = Confirmed<Document>;
 
     // formal: core — Hold the startup in this transaction. | MongoDB driver | The whole answer comes from the hold. | agent_log_segments::startup_failure::reservation::rules::hold_step
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Confirmed<Document>> {
         let (steps, until) = (self.steps, self.retry_not_before_ms);
@@ -419,28 +403,26 @@ struct ReadHold<'a> {
     scope_is_current: &'a (dyn Fn() -> bool + Sync),
 }
 
-impl<S: SegmentLogStore> StartupStep<S> for ReadHold<'_> {
+impl<A: Sync, P: ReadPort> StartupStep<A, P> for ReadHold<'_> {
     type Output = Option<Confirmed<()>>;
 
     // formal: core — Find the written hold with every field that it named. | BSON and MongoDB driver | The fence is read before the scope is asked. Both come before the row. | agent_log_segments::startup_failure::projection::rules::row_written
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Option<Confirmed<()>>> {
         Box::pin(async move {
             let id = self.claim.agent.id.as_str();
             let fence = self.claim.lease.op_fence;
-            let held = check_fence(store.agents(), scope.session(), id, fence).await?;
+            let held = check_fence(store.agents, scope.session(), id, fence).await?;
             if let Some(refused) = fence_refusal(held) {
                 return Ok(Some(refused));
             }
             if !(self.scope_is_current)() {
                 return Ok(Some(Confirmed::Superseded));
             }
-            let row = scope
-                .find_one(store.agents(), self.expected.clone())
-                .await?;
+            let row = scope.find_one(store.agents, self.expected.clone()).await?;
             let same = |row: &Document, expected: &Document| {
                 row.get(STARTUP_HOLD) == expected.get(STARTUP_HOLD)
             };
@@ -451,17 +433,14 @@ impl<S: SegmentLogStore> StartupStep<S> for ReadHold<'_> {
 
 impl StartupCustody<'_> {
     // formal: core — Hold the running startup until its next attempt. | tokio clock and MongoDB driver | The admission of a hold names its own rule, hold_admitted. A hold is committed without another look at the scope. | agent_log_segments::startup_failure::attempt::rules::held_answer
-    pub async fn schedule_hold<S>(
+    pub async fn schedule_hold<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, Document, ()>,
-        steps: &HoldSteps<S>,
+        store: &A,
+        sessions: &WriteSessions<A, P, Document, ()>,
+        steps: &HoldSteps<A>,
         retry_not_before_ms: i64,
         deadline: Instant,
-    ) -> Result<Confirmed<()>, SandboxStoreError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
         let lease = &self.context.lease;
         let same_lease = || *lease == self.claim.lease;
         let claimed = || {
@@ -510,9 +489,9 @@ impl StartupCustody<'_> {
 }
 
 // formal: core — Answer for a hold whose commit stayed unknown. | tokio clock and MongoDB driver | No answer means that the hold was not found in time. | agent_log_segments::startup_failure::attempt::rules::held_read
-pub async fn reconcile_hold<S: SegmentLogStore>(
-    store: &S,
-    sessions: &ReadSessions<S, ()>,
+pub async fn reconcile_hold<A: Sync, P: ReadPort>(
+    store: &A,
+    sessions: &ReadSessions<A, P, ()>,
     claim: &AgentStartupClaim,
     expected: &Document,
     scope_is_current: &(dyn Fn() -> bool + Sync),

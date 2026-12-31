@@ -22,5 +22,5 @@ pub(in crate::store) async fn write_startup_legacy(
         fields,
         filter,
     };
-    append_startup((store, store.core()), append, session).await
+    append_startup((store.logs(), store.core()), append, session).await
 }

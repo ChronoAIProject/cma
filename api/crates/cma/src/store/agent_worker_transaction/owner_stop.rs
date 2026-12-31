@@ -71,11 +71,12 @@ impl MongoSandboxStore {
                 Stage::OwnerStop,
                 (self, &stop),
                 |&(store, stop), scope| {
-                    Box::pin(stop.settle((store, store.core()), &SETTLEMENT_STEPS, scope))
+                    Box::pin(stop.settle((store.logs(), store.core()), &SETTLEMENT_STEPS, scope))
                 },
             )
             .await?;
-        stop.finish((self, self.core()), READERS, completion).await
+        stop.finish((self.logs(), self.core()), READERS, completion)
+            .await
     }
 
     /// Stage the Worktree and Sandbox writes after the guarded Agent Stop write.

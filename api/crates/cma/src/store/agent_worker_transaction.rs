@@ -176,7 +176,7 @@ async fn apply_publication_observed(
     };
     let adoption = pending_adoption::adoption_store(store);
     let staged = guards.adoption.map(|prepared| (&adoption, prepared));
-    let segmented = publish_log(store, staged, source, format.is_some(), &mut scope).await?;
+    let segmented = publish_log(store.logs(), staged, source, format.is_some(), &mut scope).await?;
     let session = scope.release();
     if super::native_retirement_action::adds_obligation(&current, &mutation.agent)
         && !super::native_retirement_action::fence_obligation(store, &current.sandbox_id, session)
@@ -217,7 +217,7 @@ async fn apply_publication_observed(
     let history = if segmented.is_none() {
         Some(
             Box::pin(publication_history::read(
-                store,
+                store.logs(),
                 PublishedWork {
                     current: &current,
                     row: &current_row,
@@ -322,7 +322,7 @@ async fn apply_publication_observed(
     let (final_agent, logs) = final_work(source)?;
     if let Some(history) = &history {
         append_history(
-            (store, store.core()),
+            (store.logs(), store.core()),
             source,
             (&final_agent, &logs),
             history,

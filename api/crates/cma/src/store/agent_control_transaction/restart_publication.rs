@@ -41,7 +41,7 @@ pub(in crate::store) async fn record<'session>(
     input: PublicationInput<'_>,
     update: AggregateUpdate,
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
-    let source = (store, store.core());
+    let source = (store.logs(), store.core());
     publication::record(source, settle_stop_budget, scope, row, input, update).await
 }
 
@@ -52,6 +52,6 @@ pub(in crate::store) async fn record_in_scope(
     input: PublicationInput<'_>,
     update: AggregateUpdate,
 ) -> Result<Option<RecordedRestart>, PublicationError> {
-    let source = (store, store.core());
+    let source = (store.logs(), store.core());
     publication::record_in_scope(source, settle_stop_budget, scope, row, input, update).await
 }

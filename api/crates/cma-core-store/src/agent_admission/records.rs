@@ -18,10 +18,10 @@ use crate::{
     agent_admission_replay_source::{legacy_initial, ReplayRead, ReplaySourcePort},
     agent_log_segment_reads::range_with_snapshot,
     agent_log_segments::{
-        read_observation::ReadPort, startup_failure::claim::StartupCommandWitness,
-        writer_commit::Recorded, TransactionLogError,
+        log_store::AgentLogs, read_observation::ReadPort,
+        startup_failure::claim::StartupCommandWitness, writer_commit::Recorded,
+        TransactionLogError,
     },
-    agent_log_storage::legacy_proof::LegacyProofStore,
     guarded::GuardedWriteError,
     worktrees::read_worktree,
     CoreStore,
@@ -84,9 +84,9 @@ pub struct BoundReplay<'a> {
 }
 
 /// Prove the first command of a startup by the rows of the same session.
-pub type ProveStartup<S> =
+pub type ProveStartup<A> =
     for<'a> fn(
-        &'a S,
+        &'a A,
         &'a Document,
         &'a Agent,
         &'a mut ClientSession,
@@ -94,8 +94,8 @@ pub type ProveStartup<S> =
 
 /// Refuse a reused Agent whose log does not hold the bound publication. The last argument says
 /// whether the read names the snapshot of its session.
-pub type RequirePublication<S> = for<'a> fn(
-    &'a S,
+pub type RequirePublication<A> = for<'a> fn(
+    &'a A,
     BoundReplay<'a>,
     &'a mut ClientSession,
     bool,
@@ -103,40 +103,40 @@ pub type RequirePublication<S> = for<'a> fn(
 
 /// Refuse an Agent whose Trigger command does not match its first message. The last argument says
 /// whether the read names the snapshot of its session.
-pub type RequireCommandReceipt<S> = for<'a> fn(
-    &'a S,
+pub type RequireCommandReceipt<A> = for<'a> fn(
+    &'a A,
     &'a Agent,
     &'a mut ClientSession,
     bool,
 ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
 
 /// Read who created this Agent in the snapshot of the session.
-pub type ReadProvenance<S> =
+pub type ReadProvenance<A> =
     for<'a> fn(
-        &'a S,
+        &'a A,
         &'a str,
         &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<Option<AgentCreationProvenance>, SandboxStoreError>>;
 
 /// The evidence of a replay that the application still reads, each on the session of its caller.
-pub struct ReplayEvidence<S> {
-    pub core: fn(&S) -> &CoreStore,
-    pub startup_witness: ProveStartup<S>,
-    pub require_publication: RequirePublication<S>,
-    pub require_command_receipt: RequireCommandReceipt<S>,
+pub struct ReplayEvidence<A> {
+    pub core: fn(&A) -> &CoreStore,
+    pub startup_witness: ProveStartup<A>,
+    pub require_publication: RequirePublication<A>,
+    pub require_command_receipt: RequireCommandReceipt<A>,
 }
 
 /// The evidence of a new Agent that the application still reads, besides that of a replay.
-pub struct CreatedEvidence<S> {
-    pub replay: ReplayEvidence<S>,
+pub struct CreatedEvidence<A> {
+    pub replay: ReplayEvidence<A>,
     pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
-    pub creation_provenance: ReadProvenance<S>,
+    pub creation_provenance: ReadProvenance<A>,
 }
 
 // formal: blocked — Load an earlier admission inside the transaction of the new one. | MongoDB driver | Every read stays on the caller's session, without a snapshot read concern. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_in_transaction<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
-    evidence: &ReplayEvidence<S>,
+pub async fn replay_in_transaction<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AdmissionReceipt>, HelperError> {
@@ -151,9 +151,9 @@ pub async fn replay_in_transaction<S: LegacyProofStore + ReplaySourcePort>(
 }
 
 // formal: blocked — Load an earlier admission in the caller's snapshot. | MongoDB driver | Every read names the snapshot, and a driver error is unavailable. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_at_snapshot<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
-    evidence: &ReplayEvidence<S>,
+pub async fn replay_at_snapshot<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
@@ -170,14 +170,14 @@ pub async fn replay_at_snapshot<S: LegacyProofStore + ReplaySourcePort>(
 }
 
 // formal: blocked — Load the admission that won this key, at the time of the lost insert. | MongoDB driver | The snapshot session names the supplied time, and a driver error is unavailable. | admission_records::a_lost_insert_reads_the_winner_at_its_time
-pub async fn replay_after_duplicate<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
-    evidence: &ReplayEvidence<S>,
+pub async fn replay_after_duplicate<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
     snapshot_time: Timestamp,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
     let mut session = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(snapshot_time)
@@ -187,15 +187,15 @@ pub async fn replay_after_duplicate<S: LegacyProofStore + ReplaySourcePort>(
 }
 
 // formal: core — Load the Agent of this key with its Worktree and first log entry, and accept it only as the replay of the same request. | MongoDB driver and the Layer 2 creation | Read the binding, the Agent, its input, startup, publication, command, Worktree and first entry in this order on the caller's session, then hand over the facts. Also decided by agent_admission::records::rules::reads_snapshot. | agent_admission::records::rules::replay_answer
-pub async fn load_replay<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
-    evidence: &ReplayEvidence<S>,
+pub async fn load_replay<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    evidence: &ReplayEvidence<A>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
     read: ReplayRead,
 ) -> Result<Option<AdmissionReceipt>, HelperError> {
     let key = binding_id(admission)?;
-    let core = (evidence.core)(store);
+    let core = (evidence.core)(store.application);
     let bindings = core.reuse_binding_rows();
     let binding = read_one(&bindings, doc! { "_id": key }, read)
         .session(&mut *session)
@@ -208,7 +208,7 @@ pub async fn load_replay<S: LegacyProofStore + ReplaySourcePort>(
             "creation_key": &admission.creation_key,
         },
     };
-    let Some(row) = read_one(store.agents(), query, read)
+    let Some(row) = read_one(store.agents, query, read)
         .session(&mut *session)
         .await
         .map_err(HelperError::Driver)?
@@ -219,9 +219,16 @@ pub async fn load_replay<S: LegacyProofStore + ReplaySourcePort>(
             _ => Err(damaged("Agent reuse binding target is missing").into()),
         };
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     require_replay_input(admission, &agent, binding.as_ref().unwrap_or(&row))?;
-    require_startup(store, evidence.startup_witness, &row, &agent, session).await?;
+    require_startup(
+        store.application,
+        evidence.startup_witness,
+        &row,
+        &agent,
+        session,
+    )
+    .await?;
     let snapshot = reads_snapshot(read);
     if let Some(binding) = &binding {
         let replay = BoundReplay {
@@ -230,9 +237,9 @@ pub async fn load_replay<S: LegacyProofStore + ReplaySourcePort>(
             agent_row: &row,
             binding,
         };
-        (evidence.require_publication)(store, replay, session, snapshot).await?;
+        (evidence.require_publication)(store.application, replay, session, snapshot).await?;
     }
-    (evidence.require_command_receipt)(store, &agent, session, snapshot).await?;
+    (evidence.require_command_receipt)(store.application, &agent, session, snapshot).await?;
     let worktrees = core.worktree_rows();
     let worktree = read_one(&worktrees, doc! { "_id": agent.worktree_id.as_str() }, read)
         .session(&mut *session)
@@ -306,9 +313,9 @@ pub fn bound_query(
 }
 
 // formal: core — Prove the first command of a startup, and refuse an unfinished start without one. | BSON Agent row | Read the command field and the kind of the held operation, and ask the application only for a recorded command. | agent_admission::records::rules::startup_proof
-async fn require_startup<S: Sync>(
-    store: &S,
-    prove: ProveStartup<S>,
+async fn require_startup<A: Sync>(
+    store: &A,
+    prove: ProveStartup<A>,
     row: &Document,
     agent: &Agent,
     session: &mut ClientSession,
@@ -328,15 +335,15 @@ async fn require_startup<S: Sync>(
 }
 
 // formal: blocked — Take the first log entry from the segments, or from the ordinary log without them. | MongoDB driver | The range before entry one is asked first, and only an Agent without segments is scanned. Decided by agent_admission::records::rules::reads_snapshot and agent_admission_replay_source::rules::replay_source_plan. | admission_records::the_first_entry_comes_from_the_ordinary_log_without_segments
-async fn initial_log<S: LegacyProofStore + ReplaySourcePort>(
-    store: &S,
+async fn initial_log<A: ReplaySourcePort, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     session: &mut ClientSession,
     read: ReplayRead,
 ) -> Result<Option<AgentLogEntry>, HelperError> {
     match range_with_snapshot(store, agent, session, 0, 1, reads_snapshot(read)).await? {
         Some(entries) => Ok(entries.into_iter().next()),
-        None => Ok(legacy_initial(store, agent, session, read).await?),
+        None => Ok(legacy_initial(store.application, agent, session, read).await?),
     }
 }
 

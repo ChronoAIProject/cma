@@ -3,7 +3,8 @@ use crate::{
     agent_control_errors::{store_error, unavailable, unknown_control},
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
+        read_observation::ReadPort,
         writer_commit::{rules::stored_exactly, Recorded},
     },
     agent_restart_work::{decode_recorded_open, restart_operation_id, HISTORICAL_RUNTIME},
@@ -42,9 +43,9 @@ pub enum RecordedRestart {
 
 impl RecordedRestart {
     // formal: core — Accept the publication of a restart only while each part of it is stored unchanged. | MongoDB driver, BSON codec and Layer 2 log entry | Read the entries in order on the caller's snapshot and stop at the first other one. | agent_log_segments::writer_commit::rules::stored_exactly
-    pub async fn verify<S: SegmentLogStore>(
+    pub async fn verify<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
+        store: AgentLogs<'_, A, P>,
         session: &mut ClientSession,
     ) -> Result<(), AgentControlStoreError> {
         let absent = || unknown_control("restart publication is absent");
@@ -61,7 +62,7 @@ impl RecordedRestart {
             Self::Legacy(entries) => {
                 for entry in entries {
                     let row = store
-                        .agent_log()
+                        .agent_log
                         .find_one(doc! {"_id": log_id(&entry.agent_id, entry.seq)})
                         .read_concern(ReadConcern::snapshot())
                         .session(&mut *session)
@@ -177,9 +178,9 @@ async fn present_runtime(
 }
 
 // formal: no decision — Open the operation receipts in the database of the Agent log, with majority durability.
-pub fn records<S: SegmentLogStore>(store: &S) -> Collection<Document> {
+pub fn records<A: Sync, P: ReadPort>(store: AgentLogs<'_, A, P>) -> Collection<Document> {
     majority_collection(
-        &store.client().database(&store.agents().namespace().db),
+        &store.client.database(&store.agents.namespace().db),
         OPERATIONS,
     )
 }

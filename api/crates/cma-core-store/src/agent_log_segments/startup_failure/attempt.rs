@@ -11,7 +11,11 @@ use tokio::time::{timeout_at, Instant};
 
 use super::projection::classification::{unavailable, ApplyError};
 use crate::{
-    agent_log_segments::transaction_scope::TransactionScope,
+    agent_log_segments::{
+        log_store::{AgentLogs, LendLogs},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
+    },
     sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
     transaction_terminal::{
         publication::{commit_transaction, CommitOutcome},
@@ -25,8 +29,8 @@ pub mod rules;
 use rules::{commit_end, read_commit, read_end, write_end, ReadEnd, Seen, Settled, WriteEnd};
 
 /// Open a session with the write permit of this member, before the deadline, for a named operation.
-pub type OpenSession<S> = for<'a> fn(
-    &'a S,
+pub type OpenSession<A> = for<'a> fn(
+    &'a A,
     &'a str,
     Instant,
     &'static str,
@@ -36,7 +40,7 @@ pub type OpenSession<S> = for<'a> fn(
 >;
 
 /// Run the work under the publication scope that is active, if there is one.
-pub type InPublicationScope<S, T> = for<'a> fn(&'a S, BoxFuture<'a, T>) -> BoxFuture<'a, T>;
+pub type InPublicationScope<A, T> = for<'a> fn(&'a A, BoxFuture<'a, T>) -> BoxFuture<'a, T>;
 
 /// The answer of one write attempt. Nothing means that another attempt may start.
 pub type Attempted<T> = Result<Option<Settled<T, Error>>, SandboxStoreError>;
@@ -45,28 +49,30 @@ pub type Attempted<T> = Result<Option<Settled<T, Error>>, SandboxStoreError>;
 pub type ReadBack<T> = Result<Seen<T, Error>, SandboxStoreError>;
 
 /// The application's part in a session that reads a write back.
-pub struct ReadSessions<S, R> {
+pub struct ReadSessions<A, P, R> {
     /// The owner of every session that a deadline ends.
-    pub cleanup: fn(&S) -> &Arc<QuarantineCapacity>,
+    pub cleanup: fn(&A) -> &Arc<QuarantineCapacity>,
     /// The same store on another client of its database.
-    pub on_client: fn(&S, &Client) -> S,
-    pub publication_scope: InPublicationScope<S, ReadBack<R>>,
+    pub on_client: fn(&A, &Client) -> A,
+    /// The log of the store that `on_client` returns.
+    pub logs: LendLogs<A, P>,
+    pub publication_scope: InPublicationScope<A, ReadBack<R>>,
 }
 
 /// The application's part in the sessions of a write and of its read-back.
-pub struct WriteSessions<S, W, R> {
-    pub open_session: OpenSession<S>,
-    pub publication_scope: InPublicationScope<S, Attempted<W>>,
-    pub read_back: ReadSessions<S, R>,
+pub struct WriteSessions<A, P, W, R> {
+    pub open_session: OpenSession<A>,
+    pub publication_scope: InPublicationScope<A, Attempted<W>>,
+    pub read_back: ReadSessions<A, P, R>,
 }
 
 /// One step of a startup inside its own transaction.
-pub(super) trait StartupStep<S>: Sync {
+pub(super) trait StartupStep<A, P>: Sync {
     type Output;
 
     fn run<'a>(
         &'a self,
-        store: &'a S,
+        store: AgentLogs<'a, A, P>,
         scope: &'a mut TransactionScope<'_>,
     ) -> StepAnswer<'a, Self::Output>;
 }
@@ -81,20 +87,19 @@ pub(super) struct Writer<'a> {
 }
 
 /// A session with the store on its client and the scope that its owner runs in.
-type OpenedSession<S> = (QuarantinedSession, S, QuarantineScope);
+type OpenedSession<A> = (QuarantinedSession, A, QuarantineScope);
 
 impl Writer<'_> {
     // formal: blocked — Repeat an attempt that kept nothing, within the deadline. | tokio clock and MongoDB driver | rules::write_end and rules::commit_end alone let another attempt start. | agent_startup_attempt::a_write_is_repeated_until_its_attempts_or_its_deadline_end
-    pub(super) async fn settle<S, P, W, R>(
+    pub(super) async fn settle<A: Sync, P: ReadPort, T, W, R>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, W, R>,
-        step: &P,
+        store: &A,
+        sessions: &WriteSessions<A, P, W, R>,
+        step: &T,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Settled<W, Error>, SandboxStoreError>
     where
-        S: Sync,
-        P: StartupStep<S, Output = Confirmed<W>>,
+        T: StartupStep<A, P, Output = Confirmed<W>>,
         W: Send,
     {
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -107,25 +112,25 @@ impl Writer<'_> {
     }
 
     // formal: core — Write once and commit only what applied for a current operation. | tokio clock and MongoDB driver | The commit names its own rule, commit_end. A deadline that ends the attempt before its commit is a conflict. | agent_log_segments::startup_failure::attempt::rules::write_end
-    async fn attempt<S, P, W, R>(
+    async fn attempt<A: Sync, P: ReadPort, T, W, R>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, W, R>,
-        step: &P,
+        store: &A,
+        sessions: &WriteSessions<A, P, W, R>,
+        step: &T,
         current: &(dyn Fn() -> bool + Sync),
     ) -> Attempted<W>
     where
-        S: Sync,
-        P: StartupStep<S, Output = Confirmed<W>>,
+        T: StartupStep<A, P, Output = Confirmed<W>>,
         W: Send,
     {
         let deadline = self.deadline;
         let (mut session, isolated, quarantine) = self.open(store, sessions).await?;
+        let logs = (sessions.read_back.logs)(&isolated);
         let work = quarantine.run(async {
             if Instant::now() >= deadline {
                 return Err(SandboxStoreError::Conflict);
             }
-            let Some(written) = run_step(&mut session, &isolated, deadline, step).await? else {
+            let Some(written) = run_step(&mut session, logs, deadline, step).await? else {
                 return Err(SandboxStoreError::Conflict);
             };
             let written = match write_end(written, transient, current) {
@@ -153,11 +158,11 @@ impl Writer<'_> {
 
     /// The cleanup slot is taken first. Saturated cleanup fails at once and holds no permit.
     // formal: blocked — Take a cleanup slot and an isolated client before the admission. | tokio clock and MongoDB driver | An admission that the deadline ends is a conflict. | agent_startup_attempt::a_busy_cleanup_or_a_late_session_ends_a_write
-    async fn open<S, W, R>(
+    async fn open<A, P, W, R>(
         &self,
-        store: &S,
-        sessions: &WriteSessions<S, W, R>,
-    ) -> Result<OpenedSession<S>, SandboxStoreError> {
+        store: &A,
+        sessions: &WriteSessions<A, P, W, R>,
+    ) -> Result<OpenedSession<A>, SandboxStoreError> {
         let Self {
             member,
             deadline,
@@ -194,15 +199,14 @@ pub(super) async fn await_attempt(
 }
 
 // formal: core — Read a write back in its own transaction and commit that read. | tokio clock and MongoDB driver | The commit names its own rule, read_commit. A deadline that ends the read before its commit leaves it expired. | agent_log_segments::startup_failure::attempt::rules::read_end
-pub(super) async fn read_back<S, P, R>(
-    store: &S,
-    sessions: &ReadSessions<S, R>,
+pub(super) async fn read_back<A: Sync, P: ReadPort, T, R>(
+    store: &A,
+    sessions: &ReadSessions<A, P, R>,
     deadline: Instant,
-    step: &P,
+    step: &T,
 ) -> ReadBack<R>
 where
-    S: Sync,
-    P: StartupStep<S, Output = Option<Confirmed<R>>>,
+    T: StartupStep<A, P, Output = Option<Confirmed<R>>>,
     R: Send,
 {
     if Instant::now() >= deadline {
@@ -212,8 +216,9 @@ where
     let Some((mut session, isolated, quarantine)) = opened else {
         return Ok(Seen::Expired);
     };
+    let logs = (sessions.logs)(&isolated);
     let work = quarantine.run(async {
-        let Some(read) = run_step(&mut session, &isolated, deadline, step).await? else {
+        let Some(read) = run_step(&mut session, logs, deadline, step).await? else {
             return Ok(Seen::Expired);
         };
         let stored = match read_end(read) {
@@ -235,11 +240,11 @@ where
 }
 
 // formal: blocked — Take a cleanup slot and open a session on an isolated client. | tokio clock and MongoDB driver | A read holds no write permit. The deadline leaves no session. | agent_startup_attempt::a_busy_cleanup_ends_a_read
-async fn open_unadmitted<S, R>(
-    store: &S,
-    sessions: &ReadSessions<S, R>,
+async fn open_unadmitted<A, P, R>(
+    store: &A,
+    sessions: &ReadSessions<A, P, R>,
     deadline: Instant,
-) -> Result<Option<OpenedSession<S>>, SandboxStoreError> {
+) -> Result<Option<OpenedSession<A>>, SandboxStoreError> {
     let cleanup = sessions.cleanup;
     let slot = cleanup(store)
         .try_reserve()
@@ -257,12 +262,12 @@ async fn open_unadmitted<S, R>(
 /// Open the transaction and run one step in it. No result means that the deadline ended the
 /// session, which its owner cleans up.
 // formal: blocked — Hand a session to its cleanup when the deadline ends the opener or the step. | tokio clock and MongoDB driver | A refused opener leaves nothing to clean up. | agent_startup_attempt::a_deadline_hands_the_session_to_its_cleanup
-async fn run_step<S, P: StartupStep<S>>(
+async fn run_step<A: Sync, P: ReadPort, T: StartupStep<A, P>>(
     session: &mut QuarantinedSession,
-    store: &S,
+    store: AgentLogs<'_, A, P>,
     deadline: Instant,
-    step: &P,
-) -> Result<Option<Result<P::Output, ApplyError>>, SandboxStoreError> {
+    step: &T,
+) -> Result<Option<Result<T::Output, ApplyError>>, SandboxStoreError> {
     session.arm();
     let mut scope = match timeout_at(deadline, TransactionScope::start(session.as_mut())).await {
         Ok(Ok(scope)) => scope,

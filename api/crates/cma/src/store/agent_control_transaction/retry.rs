@@ -202,7 +202,7 @@ impl MongoSandboxStore {
                         Some(recorded) => recorded.matches(self.logs(), &mut read).await?,
                         None => {
                             legacy_publication_matches(
-                                self,
+                                self.logs(),
                                 &next,
                                 &exact,
                                 published_tail.as_ref(),
@@ -385,7 +385,7 @@ impl MongoSandboxStore {
                 let session = scope.release();
                 let retained_marker = is_capacity_marker(observed_tail);
                 let (summary, audited_at) = legacy_history(
-                    self,
+                    self.logs(),
                     RetriedControl {
                         agent,
                         lease,

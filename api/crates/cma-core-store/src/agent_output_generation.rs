@@ -2,10 +2,10 @@
 use crate::{
     agent_log_reads::{snapshot_session, transaction_error},
     agent_log_segments::{
-        projection::stored, read_format, read_observation::ReadPort, reads::certified::read_head,
-        writer_commit::rules::stored_exactly, TransactionLogError,
+        log_store::AgentLogs, projection::stored, read_format, read_observation::ReadPort,
+        reads::certified::read_head, writer_commit::rules::stored_exactly, TransactionLogError,
     },
-    agent_log_storage::legacy_proof::{rules::reads_legacy, LegacyProofStore},
+    agent_log_storage::legacy_proof::rules::reads_legacy,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::{bson::doc, options::ReadConcern};
@@ -13,20 +13,20 @@ use sha2::{Digest, Sha256};
 
 /// Identify everything that the output of this unchanged Agent is read from.
 // formal: core — Name a generation only for the unchanged Agent, and add the head and projection of a segmented log. | BSON, Serde, SHA-256 and MongoDB driver | Read all rows in one snapshot and digest their bytes in the original order. Also decided by agent_log_storage::legacy_proof::rules::reads_legacy. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn read<S: LegacyProofStore>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
 ) -> Result<Option<Vec<u8>>, SandboxStoreError> {
     let mut session = snapshot_session(store).await?;
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id": agent.id.as_str()})
         .read_concern(ReadConcern::snapshot())
         .session(&mut session)
         .await
         .map_err(|error| transaction_error(TransactionLogError::Driver(error)))?
         .ok_or(SandboxStoreError::NotFound)?;
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     if !stored_exactly(Some(&current), agent, <Agent as PartialEq>::eq) {
         return Ok(None);
     }
@@ -49,17 +49,17 @@ pub async fn read<S: LegacyProofStore>(
 /// Identify the stored row of this unchanged Agent. The row includes its format, its source and
 /// proof generations and its quarantine, so no cached result survives a change of them.
 // formal: core — Name a generation only for the unchanged Agent. | BSON, SHA-256 and MongoDB driver | Digest the bytes of the row that was compared. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn read_source<S: LegacyProofStore>(
-    store: &S,
+pub async fn read_source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
 ) -> Result<Option<Vec<u8>>, SandboxStoreError> {
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id": agent.id.as_str()})
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
         .ok_or(SandboxStoreError::NotFound)?;
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     if !stored_exactly(Some(&current), agent, <Agent as PartialEq>::eq) {
         return Ok(None);
     }

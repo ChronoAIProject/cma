@@ -90,7 +90,7 @@ pub(super) mod legacy_log_budget {
             |agent| sources.is_some_and(|sources| sources.contains(agent)),
             |store, agent, session| {
                 Box::pin(async move {
-                    capture_segmented(store, agent, session).await?;
+                    capture_segmented(store.logs(), agent, session).await?;
                     Ok(())
                 })
             },
@@ -113,7 +113,7 @@ pub(super) async fn capture_activities(
     let agents = lineage::agents(store.core(), id, scope, crate::store::agents::read_agent).await?;
     CapturedActivities::capture(store, agents, scope, |store, agent, scope| {
         Box::pin(async move {
-            Ok(capture_segmented_scoped(store, agent, scope)
+            Ok(capture_segmented_scoped(store.logs(), agent, scope)
                 .await?
                 .map(|source| source.latest_entry().cloned()))
         })
@@ -224,7 +224,7 @@ pub(super) async fn live_activities_with_sources(
             // This entry has no scoped proof. A v2 envelope refuses before the
             // legacy scan; it cannot silently select a lifetime fallback.
             if !log_validation.legacy_formats_checked {
-                capture_segmented(store, agent, session).await?;
+                capture_segmented(store.logs(), agent, session).await?;
             }
             scan_complete_log_with_policy(
                 ScanCaller::InactivityProof,

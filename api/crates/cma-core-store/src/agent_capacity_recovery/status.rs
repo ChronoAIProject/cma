@@ -8,10 +8,10 @@ use super::{
     worker::request_values,
 };
 use crate::agent_log_segments::{
-    capture::CaptureStore,
     incarnation,
     log_store::agent_database,
-    transaction_scope::{TransactionIdentity, TransactionScope},
+    read_observation::ReadPort,
+    transaction_scope::TransactionScope,
     writer_gate::{self, GateName},
     TransactionLogError,
 };
@@ -36,8 +36,8 @@ pub struct StatusRequest<'a> {
 /// The supplied authorization must be freshly obtained by the existing resource
 /// service. The transaction rechecks its exact policy and ancestry before release.
 // formal: core — Show a phase only for the recorded result of exactly this creation. | MongoDB driver, Layer 2 classification and rollout gate | Capture the access, read the result and ask the authority again before the answer. The optional gate only counts. Also decided by agent_capacity_recovery::status_projection::recovery_status_retry_at, agent_capacity_recovery::status_projection::recovery_status_observe. | agent_capacity_recovery::result_rules::recovery_identity_matches
-pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     authorized: &AuthorizedResource,
     input: StatusRequest<'_>,
     scope: &mut TransactionScope<'_>,

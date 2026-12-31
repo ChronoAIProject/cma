@@ -6,17 +6,19 @@ use super::{
     records::{self, StoredRecovery},
     source,
 };
-use crate::agent_log_segments::{
-    capture,
-    publication::{Publication, PublicationIdentity},
-    transaction_scope::{TransactionIdentity, TransactionScope},
-    writer_admission::{Admission, AdmissionKind},
-    writer_bootstrap::BootstrapPlan,
-    writer_commit::{
-        self, rules::publication_source, AggregateUpdate, PublicationInput, PublicationStore,
+use crate::{
+    agent_log_segments::{
+        capture,
+        publication::{Publication, PublicationIdentity},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
+        writer_admission::{Admission, AdmissionKind},
+        writer_bootstrap::BootstrapPlan,
+        writer_commit::{self, rules::publication_source, AggregateUpdate, PublicationInput},
+        writer_plan::AppendCapacity,
+        TransactionLogError,
     },
-    writer_plan::AppendCapacity,
-    TransactionLogError,
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 use layer2_core::{
     resource_access::AuthorizedResource,
@@ -65,8 +67,8 @@ pub fn admission_operation(work: &RecoveryWork) -> Result<PublicationIdentity, S
 /// still requires S4's exact CapacityRecovery admission with BOTH durable gates;
 /// an ordinary publication admission cannot grant recovery.
 // formal: core — Admit only a segmented log or a staged legacy one, whose checkpoint is the prepared one. | MongoDB driver, BSON and Layer 2 plan | Capture the access and the log, check the admission, write the carrier and fence the parents. Ask the authority last before the single publication. Also decided by agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches, agent_log_segments::writer_commit::rules::publication_source. | agent_capacity_recovery::admission_source::recovery_admission_source_ready
-pub async fn persist_admission<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn persist_admission<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     input: AdmissionRequest<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmittedRecovery, TransactionLogError> {
@@ -130,7 +132,7 @@ pub async fn persist_admission<S: PublicationStore<Identity = TransactionIdentit
     authority::require(input.authorized)?;
     let aggregate = AggregateUpdate {
         filter,
-        fields: S::replacement_fields(&next)?,
+        fields: agent_replacement_fields(&next)?,
     };
     let publication = writer_commit::persist(store.log, scope, prepared, aggregate).await?;
     Ok(AdmittedRecovery {

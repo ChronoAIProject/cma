@@ -22,11 +22,10 @@ use crate::{
     agent_control_lineage::no_open_record,
     agent_failure_pacing::ownership::SETTLED_OPERATION,
     agent_log_segments::{
-        log_store::core_store,
+        log_store::{core_store, AgentLogs},
         publication,
         read_observation::ReadPort,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::PublicationStore,
+        transaction_scope::TransactionScope,
     },
     agent_log_storage::publication_admission::PublicationIdentity,
     guarded::{lifecycle_admission_filter, transition_with_fence_where},
@@ -134,18 +133,15 @@ pub fn bootstrap_failure(
 
 /// End the Agent that a lifecycle Create reserved, on the transaction that fails its Sandbox.
 // formal: core — End the Agent of a failed Create, or accept its earlier end. | MongoDB driver, key library and Layer 2 Agent | The Agent is found by the unique admission key of the operation, also when its Workspace row is absent. | agent_log_segments::startup_failure::parent::rules::bootstrap_step
-pub async fn fail_bootstrap<S>(
-    store: &S,
-    end: &StartupEnd<S>,
+pub async fn fail_bootstrap<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    end: &StartupEnd<A>,
     scope: &mut TransactionScope<'_>,
     parent: &Sandbox,
     workspace: Option<&Workspace>,
     operation_id: &str,
     at: &str,
-) -> Result<(), CreateError>
-where
-    S: PublicationStore<Identity = TransactionIdentity>,
-{
+) -> Result<(), CreateError> {
     let conflict = || CreateError::Domain(SandboxStoreError::Conflict);
     let origin = AgentOrigin::Lifecycle {
         operation_id: operation_id.to_owned(),
@@ -154,12 +150,12 @@ where
     let filter = doc! {
         "owner": parent.owner.as_str(), "creation_key": format!("lifecycle:{digest}"),
     };
-    let found = scope.find_one(store.agents(), filter).await;
+    let found = scope.find_one(store.agents, filter).await;
     let Some(row) = found.map_err(CreateError::Driver)? else {
         return Ok(());
     };
     let workspace = workspace.ok_or_else(conflict)?;
-    let current = S::Reads::read_agent(&row).map_err(CreateError::Domain)?;
+    let current = P::read_agent(&row).map_err(CreateError::Domain)?;
     let own = Created {
         place: Place {
             owner: parent.owner.as_str(),
@@ -208,15 +204,12 @@ where
 
 impl Bootstrap<'_> {
     // formal: core — Fail the Agent only with the Worktree and the durable command of its startup. | BSON and MongoDB driver | Both are read before the first write, and a leased Worktree is not found. | agent_log_segments::startup_failure::parent::rules::command_fits
-    async fn fail<S>(
+    async fn fail<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        end: &StartupEnd<S>,
+        store: AgentLogs<'_, A, P>,
+        end: &StartupEnd<A>,
         scope: &mut TransactionScope<'_>,
-    ) -> Result<(), ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<(), ApplyError> {
         let current = self.current;
         let filter = doc! {"_id": current.worktree_id.as_str(), "op_lease": {"$exists": false}};
         let trees = core_store(store).worktree_rows();
@@ -224,7 +217,8 @@ impl Bootstrap<'_> {
         let tree = tree.as_ref().map(read_worktree).transpose()?;
         let tree = tree.ok_or(SandboxStoreError::Conflict)?;
         let failed = bootstrap_failure(self.parent, self.workspace, current, &tree, self.at)?;
-        let command = (end.read_command)(store, self.row, current, scope.session()).await?;
+        let command =
+            (end.read_command)(store.application, self.row, current, scope.session()).await?;
         if !command_fits(
             command.receipt.is_some(),
             command.pending,
@@ -237,18 +231,15 @@ impl Bootstrap<'_> {
     }
 
     // formal: core — Write the end of the Agent, its Worktree, its event and its command, then settle the operation. | BSON, key library and MongoDB driver | Every write names the revision and the lease that were read; the last one must apply. | sandbox_transactions::operation_phase_rules::confirmed_transition
-    async fn publish<S>(
+    async fn publish<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        end: &StartupEnd<S>,
+        store: AgentLogs<'_, A, P>,
+        end: &StartupEnd<A>,
         scope: &mut TransactionScope<'_>,
         tree: &Worktree,
         failed: &FailedProjection,
         command: &StartupCommandWitness,
-    ) -> Result<(), ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<(), ApplyError> {
         let current = self.current;
         let id = current.id.as_str();
         let lease = current
@@ -287,9 +278,16 @@ impl Bootstrap<'_> {
         if let Some(receipt) = command.receipt.as_ref() {
             let hold = command.hold.as_deref();
             let (fence, failure) = (lease.op_fence, &failed.command_failure);
-            (end.fail_command)(store, scope.session(), fence, receipt, hold, failure)
-                .await
-                .map_err(ApplyError::command)?;
+            (end.fail_command)(
+                store.application,
+                scope.session(),
+                fence,
+                receipt,
+                hold,
+                failure,
+            )
+            .await
+            .map_err(ApplyError::command)?;
         }
         let revision = signed(failed.agent.revision, "Agent revision").map_err(invalid)?;
         let own = doc! {"revision": revision, "op_lease": stored_lease};
@@ -298,7 +296,7 @@ impl Bootstrap<'_> {
             "op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
             "observation_generation": revision,
         }}};
-        let (agents, session) = (store.agents(), scope.session());
+        let (agents, session) = (store.agents, scope.session());
         let fence = lease.op_fence;
         let ended = transition_with_fence_where(agents, session, id, fence, "failed", own, settled);
         if confirmed_transition(ended.await?) != Confirmed::Applied(()) {

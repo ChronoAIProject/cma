@@ -6,13 +6,14 @@ use cma_core_store::agent_worker_transaction::publication_receipt::{
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 
+use super::agent_log_segments::source_keys::CmaReadPort;
 use super::agent_worker_transaction::PublicationReceipt;
 use super::sandbox_mongo::MongoSandboxStore;
 use super::sandboxes::read_sandbox;
 
-fn rows(store: &MongoSandboxStore) -> PublicationRows<'_, MongoSandboxStore> {
+fn rows(store: &MongoSandboxStore) -> PublicationRows<'_, MongoSandboxStore, CmaReadPort> {
     PublicationRows {
-        log: store,
+        log: store.logs(),
         core: store.core(),
         read_sandbox,
         caller: ScanCaller::UnknownCommitProof,

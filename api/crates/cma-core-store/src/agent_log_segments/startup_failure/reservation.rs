@@ -24,11 +24,11 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         publication,
         read_observation::ReadPort,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{AggregateUpdate, PublicationInput, PublicationStore},
+        transaction_scope::TransactionScope,
+        writer_commit::{AggregateUpdate, PublicationInput},
         writer_plan::AppendCapacity,
     },
     agent_log_storage::publication_admission::PublicationIdentity,
@@ -53,9 +53,9 @@ use rules::{
 pub const STARTUP_HOLD: &str = "startup_runtime_hold";
 
 /// What a hold asks of the application.
-pub struct HoldSteps<S> {
-    pub claimed: ClaimedRows<S>,
-    pub complete_log: ReadLog<S>,
+pub struct HoldSteps<A> {
+    pub claimed: ClaimedRows<A>,
+    pub complete_log: ReadLog<A>,
 }
 
 /// The Purge that a rollback may send to its receiver.
@@ -67,10 +67,10 @@ pub struct ReservedPurge {
 
 impl StartupCustody<'_> {
     // formal: core — Compare the stored Agent with the claimed one and its first message binding. | BSON, MongoDB driver and the application's skill policy | The binding is read only for a matching record. | agent_log_segments::startup_failure::notice::evidence::rules::startup_record_matches
-    pub async fn matches_claimed_agent<S>(
+    pub async fn matches_claimed_agent<A>(
         &self,
-        store: &S,
-        proof: &AgentProof<S>,
+        store: &A,
+        proof: &AgentProof<A>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         current: &Agent,
@@ -197,10 +197,10 @@ impl StartupCustody<'_> {
     /// An operation may write its own reservation again. A successor of the same rollback may
     /// advance the authority of its receiver.
     // formal: core — Reserve the Purge on the claimed Agent and return what was written. | MongoDB driver | The scope, the fence and a stored checkout refusal end the step before any row is compared. The filter keeps a reservation of another operation. Only an applied write returns its reservation. | agent_log_segments::startup_failure::attempt::rules::with_value
-    pub async fn write_reservation<S: SegmentLogStore>(
+    pub async fn write_reservation<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        claimed: &ClaimedRows<S>,
+        store: AgentLogs<'_, A, P>,
+        claimed: &ClaimedRows<A>,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
     ) -> Result<Confirmed<Document>, ApplyError> {
@@ -211,18 +211,18 @@ impl StartupCustody<'_> {
         let id = self.claim.agent.id.as_str();
         let mut filter = self.live_filter()?;
         filter.insert("op_rollback_cause", doc! {"$exists": true});
-        let held = check_fence(store.agents(), scope.session(), id, fence).await?;
+        let held = check_fence(store.agents, scope.session(), id, fence).await?;
         if let Some(refused) = fence_refusal(held) {
             return Ok(refused);
         }
-        let Some(row) = scope.find_one(store.agents(), filter.clone()).await? else {
+        let Some(row) = scope.find_one(store.agents, filter.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
         if row.contains_key(WORKTREE_REFUSAL) {
             return Ok(Confirmed::Superseded);
         }
         let reservation = self.bind_open_pin(&row, reservation)?;
-        let current = S::Reads::read_agent(&row)?;
+        let current = P::read_agent(&row)?;
         if !self
             .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
             .await?
@@ -234,7 +234,7 @@ impl StartupCustody<'_> {
         }
         filter.insert("$or", self.replaceable(&reservation)?);
         let outcome = transition_with_fence_where(
-            store.agents(),
+            store.agents,
             scope.session(),
             id,
             fence,
@@ -247,10 +247,10 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Find the reservation that this operation sent, with the same startup around it. | MongoDB driver | No row, no reservation and changed rows are all not found. A lost scope or fence is known. | agent_log_segments::startup_failure::reservation::rules::reservation_kept
-    pub async fn read_reservation<S: SegmentLogStore>(
+    pub async fn read_reservation<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        claimed: &ClaimedRows<S>,
+        store: AgentLogs<'_, A, P>,
+        claimed: &ClaimedRows<A>,
         scope: &mut TransactionScope<'_>,
         sent: &Document,
     ) -> Result<Option<Confirmed<ReservedPurge>>, ApplyError> {
@@ -259,14 +259,14 @@ impl StartupCustody<'_> {
         }
         let fence = self.context.lease.op_fence;
         let id = self.claim.agent.id.as_str();
-        let held = check_fence(store.agents(), scope.session(), id, fence).await?;
+        let held = check_fence(store.agents, scope.session(), id, fence).await?;
         if let Some(refused) = fence_refusal(held) {
             return Ok(Some(refused));
         }
         let mut filter = self.live_filter()?;
         filter.insert("op_rollback_cause", doc! {"$exists": true});
         filter.insert("startup_purge_reservation", sent);
-        let Some(row) = scope.find_one(store.agents(), filter).await? else {
+        let Some(row) = scope.find_one(store.agents, filter).await? else {
             return Ok(None);
         };
         let stored = row.get_document("startup_purge_reservation").ok();
@@ -277,7 +277,7 @@ impl StartupCustody<'_> {
         {
             return Ok(None);
         }
-        let current = S::Reads::read_agent(&row)?;
+        let current = P::read_agent(&row)?;
         if !self
             .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
             .await?
@@ -316,27 +316,24 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Hold the startup until its next attempt and return the filter of the written row. | BSON and MongoDB driver | The fence and the claimed rows are checked before the hold is planned. | agent_log_segments::startup_failure::reservation::rules::hold_step
-    pub async fn write_hold<S>(
+    pub async fn write_hold<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &HoldSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &HoldSteps<A>,
         scope: &mut TransactionScope<'_>,
         retry_not_before_ms: i64,
-    ) -> Result<Confirmed<Document>, ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<Document>, ApplyError> {
         let lease = &self.context.lease;
         let id = self.claim.agent.id.as_str();
-        let held = check_fence(store.agents(), scope.session(), id, lease.op_fence).await?;
+        let held = check_fence(store.agents, scope.session(), id, lease.op_fence).await?;
         if let Some(refused) = fence_refusal(held) {
             return Ok(refused);
         }
         let predicate = self.live_filter()?;
-        let Some(row) = scope.find_one(store.agents(), predicate.clone()).await? else {
+        let Some(row) = scope.find_one(store.agents, predicate.clone()).await? else {
             return Ok(Confirmed::Superseded);
         };
-        let current = S::Reads::read_agent(&row)?;
+        let current = P::read_agent(&row)?;
         if !self
             .matches_claimed_agent(store, &steps.claimed.agent, scope, &row, &current)
             .await?

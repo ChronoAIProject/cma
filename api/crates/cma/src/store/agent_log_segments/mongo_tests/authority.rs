@@ -36,9 +36,11 @@ async fn quarantine_and_incomplete_envelopes_refuse_without_repairing_source() {
             .unwrap()
             .unwrap();
         assert!(store.agent_log_range(&agent.id, 0, 2, 2).await.is_err());
-        assert!(crate::store::agent_log_store::point(&store, &agent.id, 2)
-            .await
-            .is_err());
+        assert!(
+            crate::store::agent_log_store::point(store.logs(), &agent.id, 2)
+                .await
+                .is_err()
+        );
         assert_eq!(
             store
                 .agents
@@ -77,7 +79,7 @@ async fn point_reads_verify_original_sealed_bytes_and_empty_pages_verify_active_
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (agent, entries) = segmented(&store, 3).await;
     assert_eq!(
-        crate::store::agent_log_store::point(&store, &agent.id, 2)
+        crate::store::agent_log_store::point(store.logs(), &agent.id, 2)
             .await
             .unwrap(),
         Some(entries[1].clone())
@@ -90,13 +92,17 @@ async fn point_reads_verify_original_sealed_bytes_and_empty_pages_verify_active_
         )
         .await
         .unwrap();
-    assert!(crate::store::agent_log_store::point(&store, &agent.id, 2)
-        .await
-        .is_err());
-    assert!(crate::store::agent_log_store::point(&store, &agent.id, 9)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        crate::store::agent_log_store::point(store.logs(), &agent.id, 2)
+            .await
+            .is_err()
+    );
+    assert!(
+        crate::store::agent_log_store::point(store.logs(), &agent.id, 9)
+            .await
+            .unwrap()
+            .is_none()
+    );
     store
         .agent_log
         .delete_one(doc! {"agent_id":agent.id.as_str(),"seq":8_i64})
@@ -114,10 +120,18 @@ async fn predecessor_and_range_share_one_snapshot_and_check_undelivered_rows() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (agent, entries) = segmented(&store, 3).await;
     let mut seen = Vec::new();
-    crate::store::agent_log_store::visit_page(&store, &agent.id, 2, 8, 3, true, &mut |entry| {
-        seen.push(entry.seq);
-        Ok(())
-    })
+    crate::store::agent_log_store::visit_page(
+        store.logs(),
+        &agent.id,
+        2,
+        8,
+        3,
+        true,
+        &mut |entry| {
+            seen.push(entry.seq);
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     assert_eq!(seen, vec![2, 3, 4, 5]);
@@ -131,7 +145,7 @@ async fn predecessor_and_range_share_one_snapshot_and_check_undelivered_rows() {
         .await
         .unwrap();
     assert!(crate::store::agent_log_store::visit_page(
-        &store,
+        store.logs(),
         &agent.id,
         0,
         6,

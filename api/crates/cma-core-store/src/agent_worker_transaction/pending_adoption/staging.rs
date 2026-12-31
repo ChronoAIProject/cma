@@ -13,9 +13,10 @@ use crate::{
     },
     agent_log_segments::{
         log_store::agent_database,
+        read_observation::ReadPort,
         writer_admission::{self, Admission},
         writer_bootstrap,
-        writer_commit::{rules::stored_exactly, PublicationStore},
+        writer_commit::rules::stored_exactly,
         writer_gate::{self, slots},
     },
     agent_log_storage::publication_admission::rules::AdmissionKind,
@@ -50,11 +51,11 @@ pub struct Admitted {
 
 /// Commit the admission of this witness, or report that a gate has closed before a first one.
 // formal: core — Hand over the admission only after its known commit. | MongoDB driver and metrics recorder | Abort a refused admission, and count each end once. Also decided by agent_worker_transaction::pending_adoption::staging::rules::staging_error. | agent_worker_transaction::pending_adoption::staging::rules::admission_end
-pub async fn admit_source<S: PublicationStore>(
-    store: &AdoptionStore<'_, S>,
+pub async fn admit_source<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     source: &Source,
 ) -> Result<Option<Admitted>, SandboxStoreError> {
-    let client = store.log.client();
+    let client = store.log.client;
     let mut session = client.start_session().await.map_err(|_| unavailable())?;
     start_transaction(&mut session)
         .await
@@ -85,8 +86,8 @@ pub async fn admit_source<S: PublicationStore>(
 
 /// Build the invisible generation of an admitted witness.
 // formal: no decision — Stage the original operation under its admission and keep the result with the witness.
-pub async fn stage<S: PublicationStore>(
-    store: &AdoptionStore<'_, S>,
+pub async fn stage<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     source: Source,
     admitted: Admitted,
 ) -> Result<Prepared, SandboxStoreError> {
@@ -108,8 +109,8 @@ pub async fn stage<S: PublicationStore>(
 }
 
 // formal: core — Admit the witness on its unchanged Agent, or read the admission that it already has. | Layer 2 Agent, clock, BSON and MongoDB driver | Every read and write runs on the session of the admission. Also decided by agent_worker_transaction::skill_result::rules::stored_parent, agent_log_segments::writer_commit::rules::stored_exactly, agent_worker_transaction::pending_adoption::staging::rules::work_lease_open. | agent_worker_transaction::pending_adoption::staging::rules::admission_step
-async fn write_admission<S: PublicationStore>(
-    store: &AdoptionStore<'_, S>,
+async fn write_admission<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     source: &Source,
     session: &mut ClientSession,
 ) -> Result<Option<Admitted>, ApplyError> {
@@ -118,7 +119,7 @@ async fn write_admission<S: PublicationStore>(
     let operation = witness.operation();
     let row = store
         .log
-        .agents()
+        .agents
         .find_one(doc! {"_id": current.id.as_str()})
         .session(&mut *session)
         .await
@@ -180,8 +181,8 @@ async fn write_admission<S: PublicationStore>(
 }
 
 // formal: core — Write the witness into the one unchanged Agent row in place of the witness that permits it. | Layer 2 Agent, BSON and MongoDB driver | The row is selected by its positions, its work lease and its earlier witness. Also decided by agent_worker_transaction::pending_adoption::retirement::rules::retired_position, agent_access_requests::worker_rules::exactly_one_match. | agent_worker_transaction::pending_adoption::staging::rules::replaced_witness
-async fn mark<S: PublicationStore>(
-    store: &AdoptionStore<'_, S>,
+async fn mark<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     source: &Source,
     earlier: Option<&Witness>,
     session: &mut ClientSession,
@@ -207,7 +208,7 @@ async fn mark<S: PublicationStore>(
     };
     let written = store
         .log
-        .agents()
+        .agents
         .update_one(
             admitted_row(current.id.as_str(), lease, position, marker),
             doc! {"$set": {FIELD: source.witness.document()?}},

@@ -122,11 +122,11 @@ impl AgentObservationStore for MongoAgentObservation {
     }
 
     async fn source_generation(&self, agent: &Agent) -> Result<Option<Vec<u8>>, SandboxStoreError> {
-        output_generation::read_source(&*self.source, agent).await
+        output_generation::read_source(self.source.logs(), agent).await
     }
 
     async fn output_generation(&self, agent: &Agent) -> Result<Option<Vec<u8>>, SandboxStoreError> {
-        output_generation::read(&*self.source, agent).await
+        output_generation::read(self.source.logs(), agent).await
     }
 
     async fn fresh(

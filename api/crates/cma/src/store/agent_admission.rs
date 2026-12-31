@@ -26,7 +26,9 @@ pub(in crate::store) mod attribution;
 pub(in crate::store) mod startup_fixtures;
 pub(in crate::store) mod trigger_protocol;
 
-use super::agent_log_segments::{admission::apply_catalogue, transaction_scope::TransactionScope};
+use super::agent_log_segments::{
+    admission::apply_catalogue, source_keys::CmaReadPort, transaction_scope::TransactionScope,
+};
 
 #[cfg(test)]
 use super::agent_log_segments::admission::apply as apply_admission;
@@ -37,13 +39,15 @@ pub(in crate::store) use cma_core_store::agent_admission_errors::ApplyError;
 mod errors;
 
 /// The steps of an admission that still belong to this package.
-pub(in crate::store) static ADMISSION: AdmissionSteps<MongoSandboxStore> = AdmissionSteps {
-    evidence: &EVIDENCE,
-    apply: apply_in_scope,
-    wait: |_, context, read| Box::pin(wait_for_reconciliation(context, read)),
-    agent_admitted: MongoSandboxStore::notify_agent_admitted,
-    command_admitted: MongoSandboxStore::notify_agent_command_admitted_for_sandbox,
-};
+pub(in crate::store) static ADMISSION: AdmissionSteps<MongoSandboxStore, CmaReadPort> =
+    AdmissionSteps {
+        evidence: &EVIDENCE,
+        logs: MongoSandboxStore::logs,
+        apply: apply_in_scope,
+        wait: |_, context, read| Box::pin(wait_for_reconciliation(context, read)),
+        agent_admitted: MongoSandboxStore::notify_agent_admitted,
+        command_admitted: MongoSandboxStore::notify_agent_command_admitted_for_sandbox,
+    };
 
 fn apply_in_scope<'a>(
     store: &'a MongoSandboxStore,

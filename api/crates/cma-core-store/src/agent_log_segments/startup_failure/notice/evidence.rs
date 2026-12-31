@@ -15,10 +15,12 @@ use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segment_reads::range_transaction,
     agent_log_segments::{
+        log_store::AgentLogs,
+        read_observation::ReadPort,
         startup_failure::projection::classification::{invalid, ApplyError},
         transaction_scope::TransactionScope,
     },
-    agent_log_storage::legacy_proof::{rules::agent_unchanged, LegacyProofStore},
+    agent_log_storage::legacy_proof::rules::agent_unchanged,
     startup_open::matches_new_skill_pin,
 };
 
@@ -174,7 +176,7 @@ fn payload_digest(payload: &Bson) -> Result<String, SandboxStoreError> {
 
 // formal: core — Continue the claimed Agent at the numbers of its own recorded notice. | BSON and MongoDB driver | Another notice leaves the claimed Agent as it is, and a notice without its log row is a conflict. | agent_log_segments::startup_failure::notice::evidence::rules::notice_use
 pub async fn starting_agent_for_failed_readback(
-    store: &impl LegacyProofStore,
+    store: AgentLogs<'_, impl Sync, impl ReadPort>,
     scope: &mut TransactionScope<'_>,
     row: &Document,
     persisted: &Agent,
@@ -212,7 +214,7 @@ pub async fn starting_agent_for_failed_readback(
 
 // formal: core — Find the sign-in request of a notice at its position in the log. | BSON and MongoDB driver | A notice with another digest or outside its log is refused before the log is read. | agent_log_segments::startup_failure::notice::evidence::rules::notice_is_recorded
 pub async fn notice_log_matches(
-    store: &impl LegacyProofStore,
+    store: AgentLogs<'_, impl Sync, impl ReadPort>,
     scope: &mut TransactionScope<'_>,
     agent: &Agent,
     witness: &Document,
@@ -240,7 +242,7 @@ pub async fn notice_log_matches(
 
 // formal: core — Read one position of the unchanged log. | BSON and MongoDB driver | A log without a segmented format has the position in its own row. | agent_log_segment_reads::rules::range_plan
 async fn recorded_entry(
-    store: &impl LegacyProofStore,
+    store: AgentLogs<'_, impl Sync, impl ReadPort>,
     scope: &mut TransactionScope<'_>,
     agent: &Agent,
     position: u64,
@@ -251,7 +253,7 @@ async fn recorded_entry(
     match segmented {
         Some(entries) => Ok(entries.into_iter().next()),
         None => Ok(scope
-            .find_one(store.agent_log(), doc! {"_id": log_id(&agent.id, position)})
+            .find_one(store.agent_log, doc! {"_id": log_id(&agent.id, position)})
             .await?
             .as_ref()
             .map(read_entry)

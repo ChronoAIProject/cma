@@ -10,14 +10,15 @@ use super::ApplyError;
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_log_segments::{
+        log_store::AgentLogs,
         read_format,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{publish_existing, AggregateUpdate, PublicationInput, PublicationStore},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
+        writer_commit::{publish_existing, AggregateUpdate, PublicationInput},
         TransactionLogError,
     },
     agent_log_storage::{
-        append_readback::CompleteLogReader,
-        complete_scan::IntegrityFailurePolicy,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
         legacy_append::{carry_integrity_for_revision, prepare_append, trusted_summary_at_head},
         scan_telemetry::ScanCaller,
         summary::LogSummary,
@@ -37,8 +38,8 @@ pub mod rules;
 use rules::{legacy_step, proved_history, LegacyStep};
 
 /// Close the budget of the turn that a Stop ends, at this time and on this session.
-pub type SettleStopBudget<S> = for<'a> fn(
-    &'a S,
+pub type SettleStopBudget<A> = for<'a> fn(
+    &'a A,
     &'a Agent,
     &'a str,
     &'a mut ClientSession,
@@ -46,8 +47,8 @@ pub type SettleStopBudget<S> = for<'a> fn(
 
 /// Return the summary of the whole log with a checkpoint of all its entries.
 // formal: core — Use the stored proof only with a valid checkpoint, else read every entry again. | MongoDB driver, BSON and Layer 2 checkpoint | The scan reports a damaged log without a quarantine. | agent_control_transaction::publication::rules::proved_history
-async fn legacy_summary<S: CompleteLogReader<Caller = ScanCaller>>(
-    store: &S,
+async fn legacy_summary<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     row: &Document,
     session: &mut ClientSession,
@@ -58,61 +59,58 @@ async fn legacy_summary<S: CompleteLogReader<Caller = ScanCaller>>(
         }
     }
     let mut entries = Vec::new();
-    let mut keep = |entry| {
+    let keep = |entry| {
         entries.push(entry);
         Ok(())
     };
-    let summary = store
-        .scan_in_transaction(
-            ScanCaller::RecoveryProof,
-            &current.id,
-            current.conversation.last_seq,
-            session,
-            IntegrityFailurePolicy::ReportOnly,
-            &mut keep,
-        )
-        .await?;
+    let summary = complete(
+        store,
+        ScanCaller::RecoveryProof,
+        &current.id,
+        current.conversation.last_seq,
+        session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::ReportOnly,
+        },
+        keep,
+    )
+    .await?;
     let semantic = AgentLogCheckpoint::from_entries(current, &entries)?;
     Ok(summary.with_semantic(semantic))
 }
 
 /// Record a control and give its session back to the caller.
 // formal: no decision — Return the session of the finished publication.
-pub async fn record<'session, S>(
-    source: (&S, &CoreStore),
-    settle_budget: SettleStopBudget<S>,
+pub async fn record<'session, A: Sync, P: ReadPort>(
+    source: (AgentLogs<'_, A, P>, &CoreStore),
+    settle_budget: SettleStopBudget<A>,
     mut scope: TransactionScope<'session>,
     row: &Document,
     input: PublicationInput<'_>,
     update: AggregateUpdate,
-) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError>
-where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
     let recorded = record_in_scope(source, settle_budget, &mut scope, row, input, update).await?;
     Ok((recorded, scope.release()))
 }
 
 /// Close the budget of an interrupted turn, then write the control in the format of its log.
 // formal: core — Close the budget exactly when one of the entries interrupts a turn, and before the first write. | MongoDB driver, BSON and Layer 2 log entry | Each entry is asked alone. Also decided by agent_worker_transaction::publication_write::rules::published_log. | agent_worker_transaction::publication_write::rules::interrupted_turn
-pub async fn record_in_scope<S>(
-    (store, core): (&S, &CoreStore),
-    settle_budget: SettleStopBudget<S>,
+pub async fn record_in_scope<A: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, A, P>, &CoreStore),
+    settle_budget: SettleStopBudget<A>,
     scope: &mut TransactionScope<'_>,
     row: &Document,
     input: PublicationInput<'_>,
     update: AggregateUpdate,
-) -> Result<Option<RecordedRestart>, PublicationError>
-where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<Option<RecordedRestart>, PublicationError> {
     let mut interrupts = false;
     for entry in input.logs {
         interrupts |= interrupted_turn(Some(CapacityLog::from(&entry.kind)));
     }
     if interrupts {
         let at = &input.operation.appended_at;
-        settle_budget(store, input.current, at, scope.session()).await?;
+        settle_budget(store.application, input.current, at, scope.session()).await?;
     }
     let segmented = read_format(row)?.is_some();
     if let PublishedLog::Legacy = published_log::<()>(None, segmented) {
@@ -124,8 +122,8 @@ where
 
 /// Write the Agent over the row that the filter names, then its entries behind the proved log.
 // formal: core — Append entries only behind a history with a valid checkpoint, which stays valid with them. | MongoDB driver, BSON and Layer 2 checkpoint | A control without an entry carries the stored proof. A row that no longer matches writes no entry. Also decided by agent_control_transaction::publication::rules::legacy_step and agent_access_requests::worker_rules::exactly_one_match. | agent_control_transaction::publication::rules::proved_history
-async fn record_legacy<S: CompleteLogReader<Caller = ScanCaller>>(
-    (store, core): (&S, &CoreStore),
+async fn record_legacy<A: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, A, P>, &CoreStore),
     session: &mut ClientSession,
     row: &Document,
     input: PublicationInput<'_>,

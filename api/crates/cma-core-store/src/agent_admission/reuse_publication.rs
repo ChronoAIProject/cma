@@ -1,5 +1,12 @@
 //! The publication that the binding of a reused Agent names, also after later changes of the Agent.
 //! Without its rows a binding is refused, and it never selects another Agent.
+use crate::agent_log_segments::{
+    log_store::AgentLogs,
+    publication::{request_digest, Publication, PublicationIdentity},
+    read_observation::ReadPort,
+    writer_readback::retained,
+    TransactionLogError,
+};
 use layer2_core::sandbox::{
     store::{AgentAdmission, SandboxStoreError},
     Agent, AgentLogKind,
@@ -7,20 +14,14 @@ use layer2_core::sandbox::{
 use mongodb::{bson::Document, ClientSession};
 
 use super::binding_id;
-use crate::agent_log_segments::{
-    log_store::SegmentLogStore,
-    publication::{request_digest, Publication, PublicationIdentity},
-    writer_readback::retained,
-    TransactionLogError,
-};
 
 #[doc(hidden)]
 pub mod rules;
 use rules::{entry_queues_message, reuse_entries_fit, MessageChange};
 
 // formal: core — Prove the publication of a reuse by its original request and its stored rows. | BSON and MongoDB driver | Accept a binding from before the segments without a publication. Take the accepted time from the binding, because a retry of the service has a new one. Also decided by agent_admission::reuse_publication::rules::reuse_entries_fit. | agent_admission::reuse_publication::rules::entry_queues_message
-pub async fn require<S: SegmentLogStore>(
-    store: &S,
+pub async fn require<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     admission: &AgentAdmission,
     agent: &Agent,
     row: &Document,

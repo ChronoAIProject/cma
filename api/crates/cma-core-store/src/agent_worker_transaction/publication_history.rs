@@ -6,13 +6,15 @@ use super::retry_audit::{
 use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         read_observation::{ReadObservation, ReadPort},
         TransactionLogError,
     },
     agent_log_storage::{
-        append_readback::CompleteLogReader, complete_scan::IntegrityFailurePolicy,
-        legacy_proof::trusted_summary, scan_telemetry::ScanCaller, summary::LogSummary,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
+        legacy_proof::trusted_summary,
+        scan_telemetry::ScanCaller,
+        summary::LogSummary,
         INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
     agent_worker_capacity::{capacity_failure_evidence_matches, publication_capacity},
@@ -143,8 +145,8 @@ fn step(reader: HistoryReader) -> WorkerStep<'static> {
 
 /// Read the history that this publication continues.
 // formal: core — Reuse an aborted attempt, else read the kept summary, else the whole log. | MongoDB driver, BSON, metrics recorder and Layer 2 types | Compare the attempt before the first read, and drop it before the next one. Also decided by publication_history::rules::history_reader, publication_history::rules::close_retry, publication_history::rules::bounded_read, publication_history::rules::reuses_attempt, publication_history::rules::proof_decision and publication_history::rules::is_last_entry. | agent_worker_transaction::publication_history::rules::history_read
-pub async fn read<S: CompleteLogReader<Caller = ScanCaller>>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     work: PublishedWork<'_>,
     cache: &mut AttemptHistory,
     session: &mut ClientSession,
@@ -288,23 +290,26 @@ pub async fn read<S: CompleteLogReader<Caller = ScanCaller>>(
             let audit_at = need.repeat.then(Instant::now);
             let mut entries = Vec::new();
             let mut last = None;
-            let mut keep = |entry: AgentLogEntry| {
+            let keep = |entry: AgentLogEntry| {
                 entries.push(entry.clone());
                 if is_last_entry(need, entry.seq, current.conversation.last_seq) {
                     last = Some(entry);
                 }
                 Ok(())
             };
-            let summary = store
-                .scan_in_transaction(
-                    caller,
-                    &current.id,
-                    current.conversation.last_seq,
-                    session,
-                    IntegrityFailurePolicy::Quarantine,
-                    &mut keep,
-                )
-                .await?;
+            let summary = complete(
+                store,
+                caller,
+                &current.id,
+                current.conversation.last_seq,
+                session,
+                CompleteScanOptions {
+                    snapshot: false,
+                    failure_policy: IntegrityFailurePolicy::Quarantine,
+                },
+                keep,
+            )
+            .await?;
             Ok(History::new(reader, summary, entries, last, audit_at))
         })
         .await?;
@@ -353,14 +358,14 @@ pub fn snapshot_key(row: &Document) -> Result<Vec<u8>, SandboxStoreError> {
 }
 
 // formal: no decision — Read and decode the entry at the head of the Agent on the caller's session.
-async fn last_entry<S: SegmentLogStore>(
-    store: &S,
+async fn last_entry<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogEntry>, TransactionLogError> {
-    let mut read = S::Reads::find(store.agent_log().name());
+    let mut read = P::find(store.agent_log.name());
     let raw = store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .find_one(doc! {"_id": log_id(&current.id, current.conversation.last_seq)})
         .session(session)

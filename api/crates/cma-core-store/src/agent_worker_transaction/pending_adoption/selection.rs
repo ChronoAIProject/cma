@@ -8,11 +8,12 @@ use crate::{
     },
     agent_log_segment_reads::is_capacity_refusal,
     agent_log_segments::{
-        capture::{capture_transaction, CaptureStore},
+        capture::capture_transaction,
         keyed::settlement::recorded,
-        log_store::agent_database,
+        log_store::{agent_database, AgentLogs},
         publication,
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
         writer_commit::rules::stored_exactly,
         writer_gate,
         writer_plan::needs_normal_rollover,
@@ -41,8 +42,8 @@ use rules::{
 };
 
 /// The application's log store with its adoption switch and its row readers.
-pub struct AdoptionStore<'a, S> {
-    pub log: &'a S,
+pub struct AdoptionStore<'a, A, P> {
+    pub log: AgentLogs<'a, A, P>,
     pub core: &'a CoreStore,
     pub enabled: bool,
     pub read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
@@ -66,8 +67,8 @@ pub enum Selection {
 
 /// Decide in the transaction of a publication whether it adopts the log.
 // formal: core — Stage or replay the witness of this publication, select a new adoption or leave the publication ordinary. | Layer 2 Agent, BSON, MongoDB driver and metrics recorder | Read the witness first, then the gates and the source on the same session. Also decided by agent_worker_transaction::pending_adoption::selection::rules::concerns_adoption, agent_worker_transaction::pending_adoption::selection::rules::replacement_allowed, agent_worker_transaction::pending_adoption::selection::rules::fresh_adoption, agent_worker_transaction::pending_adoption::selection::rules::selection_count. | agent_worker_transaction::pending_adoption::selection::rules::stored_step
-pub async fn select<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &AdoptionStore<'_, S>,
+pub async fn select<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     row: &Document,
     current: &Agent,
     mutation: &AgentWorkMutation,
@@ -149,8 +150,8 @@ fn ordinary(earlier: Option<&Witness>) -> Result<Selection, ApplyError> {
 }
 
 // formal: core — Prove a published witness by its recorded publication and Sandbox event. | Layer 2 Agent, BSON and MongoDB driver | Rebuild the original operation and logs, then read both on the same session. | agent_worker_transaction::pending_adoption::selection::rules::replay_recorded
-async fn replay<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &AdoptionStore<'_, S>,
+async fn replay<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     witness: &Witness,
     mutation: &AgentWorkMutation,
     scope: &mut TransactionScope<'_>,
@@ -211,8 +212,8 @@ pub async fn require_sandbox_event(
 }
 
 // formal: core — Bind a new witness only to an ordinary publication that has to roll its log over on the observed parents. | Layer 2 Agent, BSON, clock and MongoDB driver | Capture the log, plan the append and read the parents on the same session. Also decided by agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::pending_adoption::selection::rules::ordinary_capacity
-async fn select_source<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &AdoptionStore<'_, S>,
+async fn select_source<A: Sync, P: ReadPort>(
+    store: &AdoptionStore<'_, A, P>,
     current: &Agent,
     mutation: &AgentWorkMutation,
     observed: AgentWorkPublicationParents,

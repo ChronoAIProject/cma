@@ -39,15 +39,13 @@ use crate::{
         same_agent_with_renewed_lease,
     },
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         publication::{request_digest, result_digest, PublicationIdentity},
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{
-            rules::stored_exactly, AggregateUpdate, PublicationInput, PublicationStore,
-        },
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
+        writer_commit::{rules::stored_exactly, AggregateUpdate, PublicationInput},
         writer_plan::capacity::AppendCapacity,
     },
-    agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
     agent_stop_evidence::{
         matches_stop_effect, read_owner_stop_acknowledgement, OwnerStopAcknowledgement, StopParts,
         OWNER_STOP_ACKNOWLEDGEMENT,
@@ -72,15 +70,15 @@ use rules::{
 };
 
 /// Hold the ownership of this Agent in the transaction. The application owns the fence.
-pub type FenceEffect<S> =
-    for<'a> fn(&'a S, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), BodyError>>;
+pub type FenceEffect<A> =
+    for<'a> fn(&'a A, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), BodyError>>;
 
 /// What the application adds to the settlement of a Stop or of a finished Restart.
-pub struct SettlementSteps<S> {
+pub struct SettlementSteps<A> {
     pub readers: LineageReaders,
-    pub settle_budget: SettleStopBudget<S>,
-    pub append_event: AppendEvent<S>,
-    pub fence_effect: FenceEffect<S>,
+    pub settle_budget: SettleStopBudget<A>,
+    pub append_event: AppendEvent<A>,
+    pub fence_effect: FenceEffect<A>,
 }
 
 /// A Stop that the runtime acknowledged, with the parents that the worker observed.
@@ -119,8 +117,8 @@ struct StopFields {
 
 /// Close the budget of the turn that a worker publication interrupts.
 // formal: core — Close the budget only for a publication that interrupts a turn, with its parents and an owner Stop on the row. | MongoDB driver, BSON and the receipt of the runtime | The receipt is read only for such a publication with parents. | agent_worker_transaction::owner_stop::rules::stop_budget
-pub async fn settle_interrupted<S, R: Clone + DeserializeOwned>(
-    (store, settle_budget): (&S, SettleStopBudget<S>),
+pub async fn settle_interrupted<A, R: Clone + DeserializeOwned>(
+    (store, settle_budget): (&A, SettleStopBudget<A>),
     (row, current): (&Document, &Agent),
     mutation: &AgentWorkMutation,
     parents: Option<&AgentWorkPublicationParents>,
@@ -287,16 +285,12 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
 
     /// Write the stopped Agent, its log entry, its Worktree and its event in the caller's transaction.
     // formal: core — Settle the Stop only while the Agent, its parents and its runtime are the ones that answered. | MongoDB driver and BSON | The fence is checked first. Each refusal ends the settlement before the next write. Also decided by agent_worker_transaction::owner_stop::rules::stop_fence, agent_worker_transaction::owner_stop::rules::stop_log and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_parents_kept
-    pub async fn settle<S>(
+    pub async fn settle<A: Sync, P: ReadPort>(
         &self,
-        (store, core): (&S, &CoreStore),
-        steps: &SettlementSteps<S>,
+        (store, core): (AgentLogs<'_, A, P>, &CoreStore),
+        steps: &SettlementSteps<A>,
         mut scope: TransactionScope<'_>,
-    ) -> Result<Body<TransitionOutcome, SettledStop>, BodyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>
-            + CompleteLogReader<Caller = ScanCaller>,
-    {
+    ) -> Result<Body<TransitionOutcome, SettledStop>, BodyError> {
         let (agent, lease) = (self.stop.agent, self.stop.lease);
         let (id, superseded) = (agent.id.as_str(), TransitionOutcome::Superseded);
         let agents = core.agents();
@@ -363,7 +357,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
             StopLog::Superseded => return Ok(Body::Unchanged(superseded)),
             StopLog::Failed(error) => return Err(error.into_log().into()),
         }
-        (steps.fence_effect)(store, &agent.id, tx).await?;
+        (steps.fence_effect)(store.application, &agent.id, tx).await?;
         fence_lineage(core, &current, &lease.op_id, FencePurpose::Control, tx)
             .await
             .map_err(lineage_failure)?;
@@ -423,7 +417,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
     // formal: core — Report an unknown commit as applied only when the stopped Agent is stored unchanged. | MongoDB driver | The read waits for the time of the commit, and without that time nothing is read. Also decided by agent_worker_transaction::owner_stop::rules::stop_end. | agent_log_segments::writer_commit::rules::stored_exactly
     pub async fn finish(
         &self,
-        (store, core): (&impl SegmentLogStore, &CoreStore),
+        (store, core): (AgentLogs<'_, impl Sync, impl ReadPort>, &CoreStore),
         readers: LineageReaders,
         completion: Completion<TransitionOutcome, SettledStop>,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
@@ -433,7 +427,7 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
             StopEnd::ReadBack { write, at } => (write, at),
         };
         let agent = self.stop.agent;
-        let mut session = store.client().start_session().await.map_err(unavailable)?;
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
         session.advance_operation_time(at);
         let row = core
             .agents()
@@ -464,9 +458,9 @@ impl<R: Clone + Serialize + Sync> AdmittedStop<'_, R> {
 /// Fail the Worktree that a Stop leaves unfinished, then report the stopped Agent to its Sandbox.
 /// The caller owns the settlement transaction and its commit.
 // formal: core — Fail only a Worktree that is still being created, and append the event only after that write. | MongoDB driver and BSON | Another owner of the Worktree supersedes the Stop. Also decided by agent_worker_transaction::owner_stop::rules::worktree_failed. | agent_worker_transaction::owner_stop::rules::stop_fails_worktree
-pub async fn finish_stop_companions<S>(
-    (store, core): (&S, &CoreStore),
-    append_event: AppendEvent<S>,
+pub async fn finish_stop_companions<A>(
+    (store, core): (&A, &CoreStore),
+    append_event: AppendEvent<A>,
     tx: &mut ClientSession,
     snapshot: &ControlSnapshot,
     at: &str,

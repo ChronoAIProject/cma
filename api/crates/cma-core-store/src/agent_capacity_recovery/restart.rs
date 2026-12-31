@@ -8,9 +8,7 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
-        capture::CaptureStore,
-        incarnation, read_format,
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        incarnation, read_format, read_observation::ReadPort, transaction_scope::TransactionScope,
         TransactionLogError,
     },
     transaction_terminal::guarded::GuardedTerminal as _,
@@ -49,13 +47,13 @@ pub enum RestartDecision {
 }
 
 // formal: no decision — Route in one transaction that never writes and is always aborted.
-pub async fn decision<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn decision<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     id: &AgentId,
 ) -> Result<RestartDecision, RecoveryError> {
     let mut session = store
         .log
-        .client()
+        .client
         .start_session()
         .await
         .map_err(|_| RecoveryError::Unavailable)?;
@@ -68,8 +66,8 @@ pub async fn decision<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Reconnect an Agent without recovery evidence, name its completed recovery or wait. | MongoDB driver and BSON | Read the Agent, its carriers and its surviving recovery publications in one snapshot. Read every candidate again with its publication. Also decided by agent_capacity_recovery::restart::rules::retained_step. | agent_capacity_recovery::restart_route::recovery_restart_route
-async fn route<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+async fn route<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     id: &AgentId,
     scope: &mut TransactionScope<'_>,
 ) -> Result<RestartDecision, RecoveryError> {
@@ -94,7 +92,7 @@ async fn route<S: CaptureStore<Identity = TransactionIdentity>>(
         .is_some();
     let has_recovery_publication = scope
         .find_projected(
-            &store.log.segments().publications,
+            &store.log.segments.publications,
             surviving_publications(id, &incarnation(&agent)),
             doc! {"_id": 1},
         )

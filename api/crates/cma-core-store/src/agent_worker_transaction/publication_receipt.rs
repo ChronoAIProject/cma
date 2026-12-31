@@ -12,10 +12,14 @@ use crate::{
     agent_log_reader_rules::pending_worker_key,
     agent_log_reads::transaction_error,
     agent_log_segments::{
+        log_store::AgentLogs,
         read_observation::ReadPort,
         writer_commit::{rules::stored_exactly, Recorded},
     },
-    agent_log_storage::append_readback::CompleteLogReader,
+    agent_log_storage::{
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
+        scan_telemetry::ScanCaller,
+    },
     worktrees::read_worktree,
     CoreStore,
 };
@@ -50,23 +54,23 @@ impl PublicationReceipt {
 }
 
 /// The application's log, its rows and its reader of a Sandbox.
-pub struct PublicationRows<'a, S: CompleteLogReader> {
-    pub log: &'a S,
+pub struct PublicationRows<'a, A, P> {
+    pub log: AgentLogs<'a, A, P>,
     pub core: &'a CoreStore,
     pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
-    pub caller: S::Caller,
+    pub caller: ScanCaller,
 }
 
 /// Read a publication back at the time of its unknown commit.
 // formal: blocked — Open a snapshot at the commit time and compare the publication in it. | MongoDB driver session | The session reads at exactly the supplied time, and a driver error is unavailable. | publication_receipt::a_whole_publication_is_confirmed_in_one_snapshot
-pub async fn confirm_publication<S: CompleteLogReader>(
-    rows: &PublicationRows<'_, S>,
+pub async fn confirm_publication<A: Sync, P: ReadPort>(
+    rows: &PublicationRows<'_, A, P>,
     receipt: &PublicationReceipt,
     at: Timestamp,
 ) -> Result<bool, SandboxStoreError> {
     let mut session = rows
         .log
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(at)
@@ -76,14 +80,14 @@ pub async fn confirm_publication<S: CompleteLogReader>(
 }
 
 // formal: core — Confirm a publication only when each row that it wrote is stored exactly. | MongoDB driver and typed equality | Read the Agent, the Sandbox, the Worktree, the log and the event in this order in one snapshot, and stop at the first difference. Also decided by agent_worker_transaction::publication_receipt::rules::worktree_to_confirm, agent_worker_transaction::publication_receipt::rules::tail_reaches, agent_worker_transaction::publication_receipt::rules::event_confirmed, agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::publication_receipt::rules::agent_confirmed
-pub async fn publication_stands<S: CompleteLogReader>(
-    rows: &PublicationRows<'_, S>,
+pub async fn publication_stands<A: Sync, P: ReadPort>(
+    rows: &PublicationRows<'_, A, P>,
     receipt: &PublicationReceipt,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
     let adopted = receipt.pending_adoption();
-    let agent = find(rows.log.agents(), receipt.agent.id.as_str(), session).await?;
-    let agent = agent.as_ref().map(S::Reads::read_agent).transpose()?;
+    let agent = find(rows.log.agents, receipt.agent.id.as_str(), session).await?;
+    let agent = agent.as_ref().map(P::read_agent).transpose()?;
     let same = stored_exactly(agent.as_ref(), &receipt.agent, <Agent as PartialEq>::eq);
     if !agent_confirmed(adopted, same) {
         return Ok(false);
@@ -121,8 +125,8 @@ pub async fn publication_stands<S: CompleteLogReader>(
 }
 
 // formal: core — Ask the recorded publication only when it holds the same Agent and entries as the receipt. | Typed equality | The recorded publication reads its own rows in the same snapshot. | agent_worker_transaction::publication_receipt::rules::recorded_result
-async fn record_stands<S: CompleteLogReader>(
-    rows: &PublicationRows<'_, S>,
+async fn record_stands<A: Sync, P: ReadPort>(
+    rows: &PublicationRows<'_, A, P>,
     receipt: &PublicationReceipt,
     recorded: &Recorded,
     session: &mut ClientSession,
@@ -135,19 +139,29 @@ async fn record_stands<S: CompleteLogReader>(
 }
 
 // formal: core — Find every published entry in the complete log. | Complete log scan of the application | Scan up to the position of the Agent. Each entry names its own rule. | agent_worker_transaction::publication_receipt::rules::log_whole
-async fn log_stands<S: CompleteLogReader>(
-    rows: &PublicationRows<'_, S>,
+async fn log_stands<A: Sync, P: ReadPort>(
+    rows: &PublicationRows<'_, A, P>,
     receipt: &PublicationReceipt,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
     let first = receipt.logs.first().map(|entry| entry.seq);
     let mut read = 0;
-    let mut visit = |entry: AgentLogEntry| published_entry(&mut read, first, &entry, &receipt.logs);
+    let visit = |entry: AgentLogEntry| published_entry(&mut read, first, &entry, &receipt.logs);
     let (agent, last) = (&receipt.agent.id, receipt.agent.conversation.last_seq);
-    rows.log
-        .scan_complete(rows.caller, agent, last, session, &mut visit)
-        .await
-        .map_err(transaction_error)?;
+    complete(
+        rows.log,
+        rows.caller,
+        agent,
+        last,
+        session,
+        CompleteScanOptions {
+            snapshot: true,
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+        },
+        visit,
+    )
+    .await
+    .map_err(transaction_error)?;
     Ok(log_whole(read, receipt.logs.len()))
 }
 

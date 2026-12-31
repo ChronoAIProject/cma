@@ -30,7 +30,7 @@ pub(super) async fn retained_snapshot(
         .scope(async {
             let mut session = store.client.start_session().await.map_err(unavailable)?;
             let result = async {
-                if sandbox_uses_segments(store, id).await? {
+                if sandbox_uses_segments(store.logs(), id).await? {
                     let scope = TransactionScope::start(&mut session)
                         .await
                         .map_err(ApplyError::Driver)?;
@@ -151,7 +151,7 @@ async fn load_attempt(
     id: &SandboxId,
     session: &mut mongodb::ClientSession,
 ) -> Result<(SandboxUnpublishedRecoverySnapshot, u64), ApplyError> {
-    if sandbox_uses_segments(store, id).await? {
+    if sandbox_uses_segments(store.logs(), id).await? {
         let scope = TransactionScope::start(session)
             .await
             .map_err(ApplyError::Driver)?;
@@ -169,7 +169,7 @@ async fn apply_attempt(
     request: &SandboxUnpublishedRecoveryRequest,
     session: &mut mongodb::ClientSession,
 ) -> Result<transaction::Receipt, ApplyError> {
-    if sandbox_uses_segments(store, &request.snapshot.sandbox.id).await? {
+    if sandbox_uses_segments(store.logs(), &request.snapshot.sandbox.id).await? {
         let scope = TransactionScope::start(session)
             .await
             .map_err(ApplyError::Driver)?;

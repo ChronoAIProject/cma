@@ -10,11 +10,8 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
-        capture::CaptureStore,
-        log_store::SegmentLogStore,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{rules::stored_exactly, PublicationStore},
-        TransactionLogError,
+        log_store::AgentLogs, read_observation::ReadPort, transaction_scope::TransactionScope,
+        writer_commit::rules::stored_exactly, TransactionLogError,
     },
     transaction_terminal::{guarded::GuardedTerminal as _, publication::commit_transaction},
 };
@@ -36,8 +33,8 @@ use rules::{accepted_answer, admission_switch, claim_answer, repeated_completion
 /// attempt. Process admission is independently closed by default; accepted-work
 /// settlement below deliberately does not consult this switch.
 // formal: core — Refuse new work behind a closed switch before any session starts. | MongoDB driver | Write the admission in one exclusive transaction and count its outcome. | agent_capacity_recovery::transactions::rules::admission_switch
-pub async fn admit_recovery<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn admit_recovery<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     input: AdmissionRequest<'_>,
     features: CapacityRecoveryFeatures,
 ) -> Result<CommitOutcome<AdmittedRecovery>, RecoveryError> {
@@ -53,8 +50,8 @@ pub async fn admit_recovery<S: PublicationStore<Identity = TransactionIdentity>>
 /// The caller obtains fresh resource authority for each call. This read does
 /// not authorize a new logical admission: absence always remains Unknown.
 // formal: core — Show the recorded work of this request and leave an absent one unknown. | Layer 2 lookup | Box the recorded work for the domain. | agent_capacity_recovery::transactions::rules::accepted_answer
-pub async fn lookup_accepted<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn lookup_accepted<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     authorized: &dyn RecoveryAuthority,
     request: &RecoveryRequest,
 ) -> Result<RecoveryLookup, RecoveryError> {
@@ -66,8 +63,8 @@ pub async fn lookup_accepted<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 // formal: no decision — Ask the authority for this request, read its result in one transaction and ask the authority again.
-async fn read_accepted<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+async fn read_accepted<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     authorized: &dyn RecoveryAuthority,
     request: &RecoveryRequest,
 ) -> Result<Option<RecoveryWork>, RecoveryError> {
@@ -93,8 +90,8 @@ async fn read_accepted<S: CaptureStore<Identity = TransactionIdentity>>(
 /// Reconcile the original attempted work, never a result reconstructed with a
 /// replacement lease or timestamp. Call with newly acquired current authority.
 // formal: core — Confirm only exactly the attempted work and leave everything else unknown. | Layer 2 recovery work and metrics recorder | Read the recorded work again and count a repeated completion. Also decided by agent_capacity_recovery::transactions::rules::repeated_completion. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn reconcile<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn reconcile<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     authorized: &dyn RecoveryAuthority,
     expected: &RecoveryWork,
 ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
@@ -114,9 +111,9 @@ pub async fn reconcile<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Propose a claim only after its commit. | MongoDB driver | Claim in one exclusive transaction and report a known abort as unavailable. | agent_capacity_recovery::transactions::rules::claim_answer
-pub async fn claim<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
-    live_agents: LiveAgents<S>,
+pub async fn claim<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
+    live_agents: LiveAgents<A>,
     input: ClaimRequest<'_>,
 ) -> Result<ClaimOutcome, RecoveryError> {
     let mut session = start_session(store.log).await?;
@@ -127,9 +124,9 @@ pub async fn claim<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: no decision — Complete the work in one exclusive transaction and count its outcome.
-pub async fn complete<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
-    live_agents: LiveAgents<S>,
+pub async fn complete<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
+    live_agents: LiveAgents<A>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     confirmation: &RecoveryConfirmation,
@@ -153,9 +150,9 @@ pub async fn complete<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: no decision — Give the lease back in one exclusive transaction.
-pub async fn retry<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
-    live_agents: LiveAgents<S>,
+pub async fn retry<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
+    live_agents: LiveAgents<A>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     now: &str,
@@ -177,8 +174,10 @@ pub async fn retry<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: blocked — Start one session of the application's client. | MongoDB driver | The driver starts the session, and every refusal of it is unavailable. | recovery_transactions::every_accepted_call_aborts_after_a_refusal
-async fn start_session(store: &impl SegmentLogStore) -> Result<ClientSession, RecoveryError> {
-    let session = store.client().start_session().await;
+async fn start_session(
+    store: AgentLogs<'_, impl Sync, impl ReadPort>,
+) -> Result<ClientSession, RecoveryError> {
+    let session = store.client.start_session().await;
     session.map_err(|_| RecoveryError::Unavailable)
 }
 

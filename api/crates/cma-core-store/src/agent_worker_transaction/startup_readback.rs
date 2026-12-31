@@ -25,11 +25,12 @@ use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segment_reads::range_transaction,
     agent_log_segments::{
+        log_store::AgentLogs,
+        read_observation::ReadPort,
         startup_failure::claim::{StartupCommandWitness, StartupHierarchy},
         writer_commit::rules::stored_exactly,
         TransactionLogError,
     },
-    agent_log_storage::legacy_proof::LegacyProofStore,
     agent_runtime_attachment::rules::{
         conversation_attached, startup_agent, tree_proved, StartupAgent,
     },
@@ -49,17 +50,17 @@ use rules::{
 };
 
 /// Read the first command that an Agent was admitted with.
-pub type FirstCommand<S> =
+pub type FirstCommand<A> =
     for<'a> fn(
-        &'a S,
+        &'a A,
         &'a Document,
         &'a Agent,
         &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<StartupCommandWitness, GuardedWriteError>>;
 
 /// Whether the first command was released by the publication under this lease.
-pub type CommandReleased<S> = for<'a> fn(
-    &'a S,
+pub type CommandReleased<A> = for<'a> fn(
+    &'a A,
     (&'a Agent, &'a ActiveOpLease),
     &'a AdmissionReceipt,
     &'a Document,
@@ -67,10 +68,10 @@ pub type CommandReleased<S> = for<'a> fn(
 ) -> BoxFuture<'a, Result<bool, GuardedWriteError>>;
 
 /// What the application reads for the receipt of a start.
-pub struct ReadbackSteps<S> {
+pub struct ReadbackSteps<A> {
     pub read_sandbox: ReadSandbox,
-    pub first_command: FirstCommand<S>,
-    pub released: CommandReleased<S>,
+    pub first_command: FirstCommand<A>,
+    pub released: CommandReleased<A>,
 }
 
 impl CoreStore {
@@ -90,9 +91,9 @@ impl CoreStore {
     ///
     /// Without a receipt, or when any row differs from it, the publication stays unresolved.
     // formal: core — A receipt of another claim supersedes this one. Its own receipt proves a replay only with every row that it wrote. | BSON and typed records | Also decided by agent_worker_transaction::startup_readback::rules::claim_repeated, agent_worker_transaction::startup_readback::rules::still_serving, agent_runtime_attachment::rules::startup_agent, agent_runtime_attachment::rules::conversation_attached. | agent_worker_transaction::startup_readback::rules::receipt_named
-    pub async fn read_startup_receipt<S: LegacyProofStore>(
+    pub async fn read_startup_receipt<A: Sync, P: ReadPort>(
         &self,
-        (store, steps): (&S, &ReadbackSteps<S>),
+        (store, steps): (AgentLogs<'_, A, P>, &ReadbackSteps<A>),
         claim: &AgentStartupClaim,
         proof: &AgentStartupReady,
         (row, current): (&Document, &Agent),
@@ -150,9 +151,9 @@ impl CoreStore {
     }
 
     // formal: core — Find the parents, the first command, the event and both log entries exactly as the receipt names them. | MongoDB driver, BSON and typed records | Read them in this order and stop at the first difference. Also decided by agent_worker_transaction::startup_readback::rules::skills_kept, agent_worker_transaction::startup_readback::rules::command_kept, agent_worker_transaction::startup_readback::rules::source_head, agent_worker_transaction::startup_readback::rules::entries_reached, agent_log_segments::writer_commit::rules::stored_exactly. | agent_worker_transaction::startup_readback::rules::open_settled
-    async fn receipt_stands<S: LegacyProofStore>(
+    async fn receipt_stands<A: Sync, P: ReadPort>(
         &self,
-        (store, steps): (&S, &ReadbackSteps<S>),
+        (store, steps): (AgentLogs<'_, A, P>, &ReadbackSteps<A>),
         claim: &AgentStartupClaim,
         proof: &AgentStartupReady,
         (row, receipt): (&Document, &Document),
@@ -185,7 +186,7 @@ impl CoreStore {
         if !worktree_stands(&parents, claim, proof, receipt)? {
             return Ok(false);
         }
-        let first = (steps.first_command)(store, row, current, session).await;
+        let first = (steps.first_command)(store.application, row, current, session).await;
         let Some(first) = readable(first)? else {
             return Ok(false);
         };
@@ -196,7 +197,13 @@ impl CoreStore {
         if let Some(command) = &claim.first_command {
             let lease = &claim.lease;
             let operation = startup_command_operation(row, current, lease).map_err(invalid)?;
-            let released = (steps.released)(store, (current, lease), command, &operation, session);
+            let released = (steps.released)(
+                store.application,
+                (current, lease),
+                command,
+                &operation,
+                session,
+            );
             if !released.await? {
                 return Ok(false);
             }

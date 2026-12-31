@@ -19,11 +19,11 @@ async fn capacity_scoped_fence_is_atomic_and_rejects_stale_aggregate() {
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(capture_segmented_scoped(&store, &agent, &mut scope)
+    assert!(capture_segmented_scoped(store.logs(), &agent, &mut scope)
         .await
         .unwrap()
         .is_none());
-    let filter = fence_filter_scoped(&store, &agent, &mut scope)
+    let filter = fence_filter_scoped(store.logs(), &agent, &mut scope)
         .await
         .unwrap();
     assert_eq!(
@@ -51,7 +51,7 @@ async fn capacity_scoped_fence_is_atomic_and_rejects_stale_aggregate() {
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let mut stale = agent.clone();
     stale.revision += 1;
-    assert!(fence_filter_scoped(&store, &stale, &mut scope)
+    assert!(fence_filter_scoped(store.logs(), &stale, &mut scope)
         .await
         .is_err());
     scope.release().abort_transaction().await.unwrap();
@@ -72,7 +72,7 @@ async fn capacity_source_legacy_dispatch_and_fence_keep_record_unchanged() {
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    assert!(capture_segmented(&store, &agent, &mut session)
+    assert!(capture_segmented(store.logs(), &agent, &mut session)
         .await
         .unwrap()
         .is_none());
@@ -91,7 +91,7 @@ async fn capacity_source_legacy_dispatch_and_fence_keep_record_unchanged() {
     let mut changed = agent.clone();
     changed.revision += 1;
     start_transaction(&mut session).await.unwrap();
-    assert!(capture_segmented(&store, &changed, &mut session)
+    assert!(capture_segmented(store.logs(), &changed, &mut session)
         .await
         .is_err());
     session.abort_transaction().await.unwrap();
@@ -114,7 +114,7 @@ async fn capacity_source_malformed_envelope_never_selects_legacy_fallback() {
         .unwrap();
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    assert!(capture_segmented(&store, &agent, &mut session)
+    assert!(capture_segmented(store.logs(), &agent, &mut session)
         .await
         .is_err());
     session.abort_transaction().await.unwrap();

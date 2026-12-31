@@ -17,17 +17,21 @@ use super::{
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_log_segments::{
+        log_store::AgentLogs,
         publication::{request_digest, result_digest, PublicationIdentity},
         read_format,
+        read_observation::ReadPort,
         startup_failure::lineage::startup_write_filter,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{publish_existing, AggregateUpdate, PublicationInput, PublicationStore},
+        transaction_scope::TransactionScope,
+        writer_commit::{publish_existing, AggregateUpdate, PublicationInput},
         writer_plan::capacity::AppendCapacity,
         TransactionLogError,
     },
     agent_log_storage::{
-        append_readback::CompleteLogReader, complete_scan::IntegrityFailurePolicy,
-        legacy_append::prepare_append, scan_telemetry::ScanCaller, INTEGRITY_FIELD,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
+        legacy_append::prepare_append,
+        scan_telemetry::ScanCaller,
+        INTEGRITY_FIELD,
     },
     conversation_checkpoint_storage::carry_fields,
     guarded::{GuardedWriteError, TransitionOutcome},
@@ -80,14 +84,11 @@ pub fn ready_identity(
 
 /// Write the ready Agent and its log, after the claimed row is pinned in this transaction.
 // formal: core — Pin the claimed row, then publish on its segments or behind its proved log. | MongoDB driver and BSON | A row that no longer matches the claim supersedes the startup. Also decided by agent_access_requests::worker_rules::exactly_one_match. | agent_worker_transaction::publication_write::rules::published_log
-pub async fn write_startup_ready<S>(
-    (store, core): (&S, &CoreStore),
+pub async fn write_startup_ready<A: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, A, P>, &CoreStore),
     write: StartupReadyWrite<'_>,
     scope: &mut TransactionScope<'_>,
-) -> Result<TransitionOutcome, GuardedWriteError>
-where
-    S: PublicationStore<Identity = TransactionIdentity, Caller = ScanCaller> + CompleteLogReader,
-{
+) -> Result<TransitionOutcome, GuardedWriteError> {
     let StartupReadyWrite {
         row,
         current,
@@ -137,8 +138,8 @@ where
 
 /// Append the log of a startup behind the complete log that this transaction reads.
 // formal: core — Write the next Agent over the row that the filter names, then its rows. | MongoDB driver and BSON | The scan reports a damaged log without a quarantine. A row that no longer matches supersedes the startup. Also decided by agent_worker_transaction::publication_write::rules::startup_space. | agent_access_requests::worker_rules::exactly_one_match
-pub async fn append_startup<S: CompleteLogReader<Caller = ScanCaller>>(
-    (store, core): (&S, &CoreStore),
+pub async fn append_startup<A: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, A, P>, &CoreStore),
     append: StartupAppend<'_>,
     session: &mut ClientSession,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
@@ -150,21 +151,24 @@ pub async fn append_startup<S: CompleteLogReader<Caller = ScanCaller>>(
         filter,
     } = append;
     let mut entries = Vec::new();
-    let mut keep = |entry| {
+    let keep = |entry| {
         entries.push(entry);
         Ok(())
     };
-    let summary = store
-        .scan_in_transaction(
-            ScanCaller::UnknownCommitProof,
-            &current.id,
-            current.conversation.last_seq,
-            &mut *session,
-            IntegrityFailurePolicy::ReportOnly,
-            &mut keep,
-        )
-        .await
-        .map_err(log_failure)?;
+    let summary = complete(
+        store,
+        ScanCaller::UnknownCommitProof,
+        &current.id,
+        current.conversation.last_seq,
+        &mut *session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::ReportOnly,
+        },
+        keep,
+    )
+    .await
+    .map_err(log_failure)?;
     let prior = prior_checkpoint(store, current, (&summary, &entries), session)
         .await
         .map_err(log_failure)?;

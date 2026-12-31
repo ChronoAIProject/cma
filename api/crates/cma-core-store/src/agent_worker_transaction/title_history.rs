@@ -1,7 +1,9 @@
 //! Accept an Agent that changed after its startup claim only when owner titles are the whole change.
 use crate::{
     agent_log_segments::{
+        log_store::AgentLogs,
         read_format,
+        read_observation::ReadPort,
         reads::{
             certified::{read_head, visit_range},
             LogRange,
@@ -9,8 +11,9 @@ use crate::{
         TransactionLogError,
     },
     agent_log_storage::{
-        append_readback::CompleteLogReader, complete_scan::IntegrityFailurePolicy,
-        legacy_proof::rules::reads_legacy, scan_telemetry::ScanCaller,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
+        legacy_proof::rules::reads_legacy,
+        scan_telemetry::ScanCaller,
     },
     startup_open::matches_new_skill_pin,
 };
@@ -69,8 +72,8 @@ pub fn logged_title(entry: &AgentLogEntry) -> LoggedTitle<'_> {
 
 /// Compare the row with the claim, then read every entry behind the claim on the caller's session.
 // formal: core — Accept only owner titles behind the claim, and read the log in the format of its row. | MongoDB driver, BSON and Layer 2 Agent | Compare the counters and the whole record before the first read. Also decided by title_history::rules::advanced_by_entries, title_history::rules::takes_new_pin, title_history::rules::next_page and agent_log_storage::legacy_proof::rules::reads_legacy. | agent_worker_transaction::title_history::rules::title_entry
-pub async fn matches<S: CompleteLogReader<Caller = ScanCaller>, E>(
-    store: &S,
+pub async fn matches<A: Sync, P: ReadPort, E>(
+    store: AgentLogs<'_, A, P>,
     row: &Document,
     current: &Agent,
     claim: &AgentStartupClaim,
@@ -123,16 +126,19 @@ pub async fn matches<S: CompleteLogReader<Caller = ScanCaller>, E>(
         Ok(())
     };
     if reads_legacy(read_format(row).map_err(invalid)?.as_ref()) {
-        store
-            .scan_in_transaction(
-                ScanCaller::Other,
-                &current.id,
-                span.through,
-                session,
-                IntegrityFailurePolicy::ReportOnly,
-                &mut check,
-            )
-            .await?;
+        complete(
+            store,
+            ScanCaller::Other,
+            &current.id,
+            span.through,
+            session,
+            CompleteScanOptions {
+                snapshot: false,
+                failure_policy: IntegrityFailurePolicy::ReportOnly,
+            },
+            &mut check,
+        )
+        .await?;
     } else {
         let head = read_head(store, row, session, false).await?;
         let mut page = Some(span.after);

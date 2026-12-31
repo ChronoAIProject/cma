@@ -15,7 +15,7 @@ pub(in crate::store) async fn replay_after_duplicate(
     admission: &AgentAdmission,
     snapshot_time: Timestamp,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
-    records::replay_after_duplicate(store, &EVIDENCE.replay, admission, snapshot_time).await
+    records::replay_after_duplicate(store.logs(), &EVIDENCE.replay, admission, snapshot_time).await
 }
 
 pub(in crate::store) async fn reconcile_created(
@@ -23,7 +23,7 @@ pub(in crate::store) async fn reconcile_created(
     receipt: &CreatedReceipt,
     snapshot_time: impl Into<Option<Timestamp>>,
 ) -> Result<bool, SandboxStoreError> {
-    records::reconcile_created(store, &EVIDENCE, receipt, snapshot_time).await
+    records::reconcile_created(store.logs(), &EVIDENCE, receipt, snapshot_time).await
 }
 
 pub(in crate::store) async fn reconcile_existing(

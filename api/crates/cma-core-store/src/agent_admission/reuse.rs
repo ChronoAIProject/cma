@@ -26,12 +26,9 @@ use crate::{
     agent_admission_errors::ApplyError,
     agent_admission_parents::advance_workspace,
     agent_log_segments::{
-        publication::Publication,
-        read_observation::ReadPort,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::PublicationStore,
+        log_store::AgentLogs, publication::Publication, read_observation::ReadPort,
+        transaction_scope::TransactionScope,
     },
-    agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
     agent_stop_evidence::rules::required_value,
     sandbox_storage::agent_records::LIVE_STATUSES,
     worktrees::read_worktree,
@@ -46,8 +43,8 @@ use rules::{
 };
 
 /// Advance the Sandbox of a reused Agent, and tell whether that revives the Sandbox.
-pub type AdvanceSandbox<S> = for<'a, 's> fn(
-    &'a S,
+pub type AdvanceSandbox<A> = for<'a, 's> fn(
+    &'a A,
     &'a AgentAdmission,
     &'a Sandbox,
     &'a Workspace,
@@ -55,8 +52,8 @@ pub type AdvanceSandbox<S> = for<'a, 's> fn(
 ) -> BoxFuture<'a, Result<bool, ApplyError>>;
 
 /// Admit the first message of a Trigger as a command that its Agent names.
-pub type AttachMessage<S> = for<'a> fn(
-    &'a S,
+pub type AttachMessage<A> = for<'a> fn(
+    &'a A,
     Option<&'a Launch>,
     &'a AgentAdmission,
     &'a mut Agent,
@@ -65,12 +62,13 @@ pub type AttachMessage<S> = for<'a> fn(
 ) -> BoxFuture<'a, Result<(), ApplyError>>;
 
 /// What a reuse borrows from the application.
-pub struct ReuseWork<'c, S> {
+pub struct ReuseWork<'c, A, P> {
     pub core: &'c CoreStore,
+    pub log: AgentLogs<'c, A, P>,
     pub evidence: EvidenceRows<'c>,
-    pub reservation: ReservationWork<'c, S>,
-    pub advance_sandbox: AdvanceSandbox<S>,
-    pub attach_message: AttachMessage<S>,
+    pub reservation: ReservationWork<'c, A>,
+    pub advance_sandbox: AdvanceSandbox<A>,
+    pub attach_message: AttachMessage<A>,
 }
 
 /// The request with the parents that its transaction has read.
@@ -102,14 +100,11 @@ pub fn reuse_origin(origin: &AgentOrigin) -> ReuseOrigin {
 }
 
 // formal: core — Take over an Agent for this request, or answer that none fits. | MongoDB driver, Layer 2 admission and the application's parent and message operations | Publish on the read log, then write the binding, the parents and the first command, and read a revived Agent again. Also decided by agent_admission::reuse::rules::needs_binding, agent_admission::reuse::rules::advances_parents. | agent_admission::reuse::rules::reuse_mode
-pub async fn reuse<S>(
-    work: ReuseWork<'_, S>,
+pub async fn reuse<A: Sync, P: ReadPort>(
+    work: ReuseWork<'_, A, P>,
     request: ReuseRequest<'_>,
     scope: &mut TransactionScope<'_>,
-) -> Result<Option<AdmissionReceipt>, ApplyError>
-where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<Option<AdmissionReceipt>, ApplyError> {
     let ReuseRequest { admission, .. } = request;
     let Some(mode) = reuse_mode(request.requested, reuse_origin(&admission.origin)) else {
         return Ok(None);
@@ -133,8 +128,7 @@ where
         next: &agent,
         logs: &logs,
     };
-    let store = work.reservation.store;
-    let recorded = Box::pin(selected.history.publish(store, change, scope)).await?;
+    let recorded = Box::pin(selected.history.publish(work.log, change, scope)).await?;
     if needs_binding(mode, recorded.is_some()) {
         let publication = recorded.as_ref().map(|recorded| &recorded.publication);
         rows.reuse_bindings
@@ -151,7 +145,7 @@ where
         // A revival can give the selected Agent of a Paused Sandbox a lease in this transaction.
         let id = agent.id.as_str();
         let row = one_row(rows.agents, id, scope.session()).await?;
-        agent = S::Reads::read_agent(&row)?;
+        agent = P::read_agent(&row)?;
     }
     let id = agent.worktree_id.as_str();
     let worktree = one_row(&core.worktree_rows(), id, scope.session()).await?;
@@ -165,21 +159,18 @@ where
 }
 
 // formal: core — Select the newest Agent that this request may take over, and prove its log. | MongoDB driver and Layer 2 admission | Hold the Workspace before the search and the Agent before its use is read, so that a cleanup waits for this transaction or ends it. An earlier binding, an owner message and an admitted command each count as use. Also decided by agent_access_requests::worker_rules::exactly_one_match. | agent_admission::reuse::rules::must_be_unused
-async fn select<S>(
-    work: &ReuseWork<'_, S>,
+async fn select<A: Sync, P: ReadPort>(
+    work: &ReuseWork<'_, A, P>,
     request: ReuseRequest<'_>,
     mode: ReuseMode,
     scope: &mut TransactionScope<'_>,
-) -> Result<Option<Selected>, ApplyError>
-where
-    S: PublicationStore<Identity = TransactionIdentity> + CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<Option<Selected>, ApplyError> {
     let ReuseRequest {
         admission,
         workspace,
         ..
     } = request;
-    let (store, rows) = (work.reservation.store, work.evidence);
+    let rows = work.evidence;
     let open = work
         .core
         .workspace_rows()
@@ -208,7 +199,7 @@ where
     else {
         return Ok(None);
     };
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     if !admission.can_reuse(&agent, workspace, request.requested) {
         return Ok(None);
     }
@@ -219,7 +210,7 @@ where
         return Ok(None);
     }
     admission.materialize(workspace)?;
-    let history = Box::pin(History::read(store, &agent, &row, scope)).await?;
+    let history = Box::pin(History::read(work.log, &agent, &row, scope)).await?;
     let has_input = history.has_input || has_row(rows.commands, of_agent, scope.session()).await?;
     if unused && has_input {
         return Ok(None);
@@ -357,8 +348,8 @@ pub fn binding_row(
 }
 
 // formal: core — Advance the Workspace and then the Sandbox of a reused Agent. | MongoDB driver and the application's Sandbox operation | A used up revision is a conflict, and a reuse races with creations and pauses at the same rows. | agent_access_requests::worker_rules::next_claim_revision
-async fn advance<S>(
-    work: &ReuseWork<'_, S>,
+async fn advance<A, P: ReadPort>(
+    work: &ReuseWork<'_, A, P>,
     request: ReuseRequest<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<bool, ApplyError> {
@@ -376,8 +367,8 @@ async fn advance<S>(
 }
 
 // formal: core — Admit the new first message as a command, and name it on the Agent and the binding of a startup. | MongoDB driver and the application's reservations | A bound message comes with its own receipt, and a message without one is a conflict. The binding may name only one first command. | agent_access_requests::worker_rules::exactly_one_match
-async fn admit_message<S>(
-    work: ReuseWork<'_, S>,
+async fn admit_message<A, P: ReadPort>(
+    work: ReuseWork<'_, A, P>,
     request: ReuseRequest<'_>,
     agent: &mut Agent,
     path: AdmissionPath,

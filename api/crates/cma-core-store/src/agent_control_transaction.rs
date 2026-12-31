@@ -8,11 +8,8 @@ use crate::{
     agent_control_receipt::ControlOperation,
     agent_control_retry::published_head_matches,
     agent_log_reads::transaction_error,
-    agent_log_segments::log_store::SegmentLogStore,
-    agent_log_storage::{
-        legacy_proof::{trusted_summary_and_tail_at_head, LegacyProofStore},
-        parse_integrity,
-    },
+    agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort},
+    agent_log_storage::{legacy_proof::trusted_summary_and_tail_at_head, parse_integrity},
     agent_restart_receipt::RecordedRestart,
     control_publication_error::{rules::ControlFailure, PublicationError},
     guarded::GuardedWriteError,
@@ -109,8 +106,8 @@ pub fn advance_fence(fence: u64) -> Result<u64, ApplyError> {
 
 /// Report whether a stored retry still ends the proved legacy log of this Agent.
 // formal: core — Compare the last proved entry with the one that the caller observed. | MongoDB driver and BSON document | A missing proof or another published head ends the check before the log is read. Also decided by agent_control_retry::rules::digest_kept and agent_log_storage::legacy_proof::rules::anchor_current. | agent_control_transaction::rules::proved_tail_kept
-pub async fn legacy_publication_matches<S: LegacyProofStore>(
-    store: &S,
+pub async fn legacy_publication_matches<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     agent: &Agent,
     row: &Document,
     expected: Option<&AgentLogEntry>,
@@ -133,8 +130,8 @@ pub async fn legacy_publication_matches<S: LegacyProofStore>(
 
 /// Read what an unknown commit left behind, at the time of that commit.
 // formal: core — Accept the control only while its Agent keeps it, then only with every published restart. | MongoDB driver and Layer 2 Agent | Read one snapshot at the commit's own time; any refusal keeps the text of the commit. Also decided by agent_control_transaction::rules::held_outcome, agent_control_transaction::rules::workflow_outcome and agent_log_segments::writer_commit::rules::stored_exactly. | agent_control_transaction::rules::held_receipt
-pub async fn reconcile_control<S: SegmentLogStore>(
-    store: (&S, &CoreStore),
+pub async fn reconcile_control<A: Sync, P: ReadPort>(
+    store: (AgentLogs<'_, A, P>, &CoreStore),
     readers: LineageReaders,
     (operation, expected): (&ControlOperation, &Agent),
     recorded: &[RecordedRestart],
@@ -143,7 +140,7 @@ pub async fn reconcile_control<S: SegmentLogStore>(
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let (log, core) = store;
     let mut session = log
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .snapshot_time(snapshot_time)

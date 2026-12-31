@@ -7,15 +7,16 @@ use crate::{
             keeps_row, next_row, permits_window, window_complete, window_source, Window,
             WindowSource,
         },
-        snapshot_session, transaction_error, unavailable, LogWindowStore,
+        snapshot_session, transaction_error, unavailable,
     },
     agent_log_segments::{
+        log_store::AgentLogs,
         read_observation::{ReadObservation, ReadPort},
         reads::{certified::visit_range, LogRange},
     },
     agent_log_storage::{
         activation_telemetry::{record, Event},
-        legacy_proof::LegacyProofStore,
+        scan_telemetry::ScanCaller,
     },
 };
 use layer2_core::{
@@ -95,8 +96,8 @@ impl Visit<'_> {
 /// segmented range reader probes past its captured head before visiting rows.
 /// The buffered-page port relies on those proofs instead of reopening `point`.
 // formal: core — Refuse an invalid page before the snapshot is opened. | MongoDB driver | The captured head then bounds the visit by its own rule. | agent_log_reads::rules::permits_window
-pub async fn visit_page<S: LogWindowStore>(
-    store: &S,
+pub async fn visit_page<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     after: u64,
     through: u64,
@@ -113,7 +114,9 @@ pub async fn visit_page<S: LogWindowStore>(
         return Err(SandboxStoreError::InvalidPage);
     }
     let mut session = snapshot_session(store).await?;
-    let head = PreparedIntegrity.read_head(store, id, &mut session).await?;
+    let head = PreparedIntegrity
+        .read_head(&store, id, &mut session)
+        .await?;
     let page = (after, through, limit, predecessor);
     visit_head(store, id, head.as_ref(), page, &mut session, visit).await
 }
@@ -121,8 +124,8 @@ pub async fn visit_page<S: LogWindowStore>(
 /// Visit one page of an already captured log.
 // formal: core — Refuse a page beyond the captured head before its rows are read. | MongoDB driver | The log of an absent Agent has no row to read. | agent_log_store::rules::visit_span
 #[doc(hidden)]
-pub async fn visit_head<S: LogWindowStore>(
-    store: &S,
+pub async fn visit_head<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     head: Option<&ReadHead>,
     (after, through, limit, predecessor): (u64, u64, u16, bool),
@@ -147,8 +150,8 @@ pub async fn visit_head<S: LogWindowStore>(
 }
 
 // formal: core — Accept a visit only with every row of its interval. | MongoDB driver | The rows were already passed on, so the caller discards them with this refusal. | agent_log_reads::rules::window_complete
-async fn visit_complete<S: LogWindowStore>(
-    store: &S,
+async fn visit_complete<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     mut visit: Visit<'_>,
     session: &mut ClientSession,
 ) -> Result<()> {
@@ -160,8 +163,8 @@ async fn visit_complete<S: LogWindowStore>(
 }
 
 // formal: core — Read the visit from the source that the captured head proves. | MongoDB driver | Scan an unproved log from its start. | agent_log_reads::rules::window_source
-async fn visit_source<S: LogWindowStore>(
-    store: &S,
+async fn visit_source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     visit: &mut Visit<'_>,
     session: &mut ClientSession,
 ) -> Result<()> {
@@ -188,30 +191,27 @@ async fn visit_source<S: LogWindowStore>(
             if store.bounded_log_enabled(id) {
                 record(Event::Fallback);
             }
-            store
-                .scan_log(
-                    S::PUBLIC_WINDOW,
-                    id,
-                    head.last_seq,
-                    session,
-                    true,
-                    &mut |entry| visit.retain(entry),
-                )
-                .await
-                .map_err(transaction_error)?;
+            let scan = store.scan(
+                ScanCaller::PublicWindowPrefix,
+                (id, head.last_seq),
+                session,
+                (true, false),
+                |entry| visit.retain(entry),
+            );
+            Box::pin(scan).await.map_err(transaction_error)?;
         }
     }
     Ok(())
 }
 
 // formal: blocked — Pass every row of the proved interval to the visit in order. | MongoDB driver | No choice here. Decided by agent_log_reads::rules::next_row. An undecodable row is a corrupt log for this reader. | agent_log_store::a_proved_visit_reads_only_its_interval
-async fn visit_rows<S: LogWindowStore>(
-    store: &S,
+async fn visit_rows<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     visit: &mut Visit<'_>,
     session: &mut ClientSession,
 ) -> Result<()> {
-    let source = store.agent_log().clone_with_type::<RawDocumentBuf>();
-    let mut read = S::Reads::find(source.name());
+    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
+    let mut read = P::find(source.name());
     let mut cursor = source
         .find(doc! {
             "agent_id": visit.id.as_str(),
@@ -239,8 +239,8 @@ async fn visit_rows<S: LogWindowStore>(
 /// Point proof shares the format dispatch; absence past the captured head is
 /// distinct from a missing row within it. Legacy keeps its existing point contract.
 // formal: core — Refuse position zero before the snapshot is opened. | MongoDB driver | An absent Agent has no row, and the captured head bounds the position again. | agent_log_store::rules::position_in_log
-pub async fn point<S: LegacyProofStore>(
-    store: &S,
+pub async fn point<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     seq: u64,
 ) -> Result<Option<AgentLogEntry>> {
@@ -248,15 +248,18 @@ pub async fn point<S: LegacyProofStore>(
         return Ok(None);
     }
     let mut session = snapshot_session(store).await?;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store, id, &mut session)
+        .await?
+    else {
         return Ok(None);
     };
     point_at(store, id, seq, &head, &mut session).await
 }
 
 // formal: core — Read one row only inside the captured log. | MongoDB driver and creation lineage | The format of the captured head selects the segmented or the legacy row. | agent_log_store::rules::position_in_log
-pub async fn point_at<S: LegacyProofStore>(
-    store: &S,
+pub async fn point_at<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     seq: u64,
     head: &ReadHead,
@@ -285,15 +288,15 @@ pub async fn point_at<S: LegacyProofStore>(
 }
 
 // formal: core — Accept only the requested row of this Agent. | MongoDB driver and creation lineage | A missing row stays distinct from a refused one. | agent_log_reads::rules::next_row
-async fn legacy_point<S: LegacyProofStore>(
-    store: &S,
+async fn legacy_point<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     seq: u64,
     head: &ReadHead,
     session: &mut ClientSession,
 ) -> Result<Option<AgentLogEntry>> {
     let row = store
-        .agent_log()
+        .agent_log
         .find_one(doc! {"agent_id": id.as_str(), "seq": seq as i64})
         .read_concern(ReadConcern::snapshot())
         .session(session)
@@ -311,21 +314,24 @@ async fn legacy_point<S: LegacyProofStore>(
 }
 
 // formal: blocked — Read the rows of a command in one snapshot. | MongoDB driver | An absent Agent has no row. The rows of a present Agent name their own rules. | agent_log_store::a_command_reads_only_its_operation_and_its_turn
-pub async fn command_points<S: LegacyProofStore>(
-    store: &S,
+pub async fn command_points<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     binding: &CommandOutputBinding,
 ) -> Result<CommandPoints> {
     let mut session = snapshot_session(store).await?;
     let id = &binding.agent_id;
-    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+    let Some(head) = PreparedIntegrity
+        .read_head(&store, id, &mut session)
+        .await?
+    else {
         return Ok((None, None));
     };
     command_points_at(store, binding, &head, &mut session).await
 }
 
 // formal: core — Ask only for the positions of a command inside the captured log. | MongoDB driver and creation lineage | A segmented log reads each position by its point proof. Each found row names its own rule. | agent_log_store::rules::position_in_log
-async fn command_points_at<S: LegacyProofStore>(
-    store: &S,
+async fn command_points_at<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     binding: &CommandOutputBinding,
     head: &ReadHead,
     session: &mut ClientSession,
@@ -343,7 +349,7 @@ async fn command_points_at<S: LegacyProofStore>(
         .map(|seq| seq as i64)
         .collect::<Vec<_>>();
     let mut cursor = store
-        .agent_log()
+        .agent_log
         .find(doc! {"agent_id": id.as_str(), "seq": {"$in": coordinates}})
         .limit(3)
         .batch_size(3)
@@ -386,8 +392,8 @@ fn keep_command_row(
 }
 
 // formal: blocked — Return the turn that the command binding accepts. | Layer 2 command binding | No choice here. The binding compares both rows itself and accepts no missing turn. | agent_log_store::a_command_reads_only_its_operation_and_its_turn
-pub async fn verify_command_at<S: LegacyProofStore>(
-    store: &S,
+pub async fn verify_command_at<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     binding: &CommandOutputBinding,
     head: &ReadHead,
     session: &mut ClientSession,

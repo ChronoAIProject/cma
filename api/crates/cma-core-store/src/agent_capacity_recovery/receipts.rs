@@ -17,11 +17,13 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
-        capture::{self, CaptureStore},
+        capture::{self},
         current_publication::{self, rules::witness_source},
         incarnation,
+        log_store::AgentLogs,
         publication::{self, Publication, PublicationIdentity},
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
         writer_commit::rules::stored_exactly,
         writer_reconcile::rules::ReceiptHead,
         Head, Seal, TransactionLogError,
@@ -34,8 +36,8 @@ use layer2_core::sandbox::{
 use mongodb::bson::{doc, spec::BinarySubtype, Binary};
 
 // formal: core — Use the original admission or exact step publication and select the retained completion event after source validation. | MongoDB driver | Read the carrier, the publications and the captured source on the caller's transaction, in this order. Also decided by agent_capacity_recovery::receipt_read::recovery_receipt_request_matches, agent_capacity_recovery::receipt_read::recovery_receipt_event, agent_log_segments::current_publication::rules::witness_source. | agent_capacity_recovery::receipt_read::recovery_receipt_step
-pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn read<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     core: &CoreStore,
     current: &Agent,
     request: &RecoveryRequest,
@@ -61,7 +63,7 @@ pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
         Some(revision) => publication(store, current, &step_key(&key, revision), scope).await?,
     };
     verify_binding(current, &stored, &admitted, &latest)?;
-    let captured = capture::capture_transaction(store.logs(), current, scope).await?;
+    let captured = capture::capture_transaction(store, current, scope).await?;
     if !witness_source(captured.format()) {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -72,7 +74,7 @@ pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
     let logs =
         match recovery_receipt_event(result_phase(stored.work.phase), stored.result.through_seq) {
             Some(sequence) => {
-                capture::points_transaction(store.logs(), &captured, &[sequence], scope).await?
+                capture::points_transaction(store, &captured, &[sequence], scope).await?
             }
             None => Vec::new(),
         };
@@ -84,8 +86,8 @@ pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
 /// A later Completed result needs positive current publication evidence; a
 /// revision increase or matching incarnation alone never grants this proof.
 // formal: core — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver and BSON | Compare the retained digest, or read the current publication and compare its position. Also decided by agent_capacity_recovery::current_result::current_result_publication_matches, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::current_result::current_result_action
-pub async fn require_current_result<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn require_current_result<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     stored: &StoredRecovery,
     scope: &mut TransactionScope<'_>,
@@ -105,8 +107,8 @@ pub async fn require_current_result<S: CaptureStore<Identity = TransactionIdenti
         CurrentResultAction::ReadCurrentPublication => {}
         CurrentResultAction::Refuse => return Err(SandboxStoreError::Conflict.into()),
     }
-    let proof = current_publication::capture(store.logs(), current, scope).await?;
-    let latest = proof.require_current(store.logs(), current, scope)?;
+    let proof = current_publication::capture(store, current, scope).await?;
+    let latest = proof.require_current(store, current, scope)?;
     if !current_result_publication_matches(position, latest.result_revision, latest.last_seq) {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -218,15 +220,15 @@ pub fn step_key(key: &str, revision: u64) -> String {
 }
 
 // formal: core — Decode a found receipt, preserve a driver error, and keep absence unresolved. | MongoDB driver and BSON | Read the one row of this publication on the caller's transaction. | agent_capacity_recovery::receipt_read::recovery_publication_row
-async fn publication<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+async fn publication<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     key: &str,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Publication, TransactionLogError> {
     let id = publication::identity(current.id.as_str(), &incarnation(current), key);
     let observed = scope
-        .find_one(&store.segments().publications, doc! {"_id": id})
+        .find_one(&store.segments.publications, doc! {"_id": id})
         .await;
     let row = recovery_publication_row(observed).map_err(|error| match error {
         ReceiptReadFailure::Driver(error) => TransactionLogError::Driver(error),
@@ -240,8 +242,8 @@ async fn publication<S: CaptureStore<Identity = TransactionIdentity>>(
 
 #[doc(hidden)]
 // formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | MongoDB driver and BSON | Read the one addressed seal on the caller's transaction. Also decided by agent_capacity_recovery::source_receipt::source_predecessor. | agent_capacity_recovery::source_receipt::rules::recovery_source_head
-pub async fn require_source<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &S,
+pub async fn require_source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     head: &Head,
     receipt: &Publication,
     scope: &mut TransactionScope<'_>,
@@ -253,7 +255,7 @@ pub async fn require_source<S: CaptureStore<Identity = TransactionIdentity>>(
     };
     let id = Seal::identity(&head.agent_id, &head.incarnation, ordinal);
     let row = scope
-        .find_one(&store.segments().seals, doc! {"_id": id})
+        .find_one(&store.segments.seals, doc! {"_id": id})
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::Conflict)?;

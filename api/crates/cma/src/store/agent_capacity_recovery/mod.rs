@@ -21,6 +21,7 @@ mod accepted_service;
 pub(super) mod authority {
     //! Name the recovery authority of Core Store and give it this store's records.
     use crate::store::{
+        agent_log_segments::source_keys::CmaReadPort,
         agents::read_agent,
         resource_access::{read_inventory_policy, records::read_share},
         sandboxes::read_sandbox,
@@ -31,9 +32,9 @@ pub(super) mod authority {
     // formal: no decision — Supply the application's log, Core Store and records.
     pub(in crate::store) fn store(
         store: &MongoSandboxStore,
-    ) -> RecoveryStore<'_, MongoSandboxStore> {
+    ) -> RecoveryStore<'_, MongoSandboxStore, CmaReadPort> {
         RecoveryStore {
-            log: store,
+            log: store.logs(),
             core: store.core(),
             lineage: records(store),
         }

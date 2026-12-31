@@ -18,10 +18,11 @@ use super::{
     startup_ready::{invalid, rules::ReadyAnswer, READY_RECEIPT},
 };
 use crate::{
-    agent_log_segments::startup_failure::{
-        claim::StartupHierarchy, lineage::same_startup_operation,
+    agent_log_segments::{
+        log_store::AgentLogs,
+        read_observation::ReadPort,
+        startup_failure::{claim::StartupHierarchy, lineage::same_startup_operation},
     },
-    agent_log_storage::legacy_proof::LegacyProofStore,
     guarded::GuardedWriteError,
     CoreStore,
 };
@@ -50,18 +51,18 @@ impl From<ReadyAnswer> for StartupSource {
 }
 
 /// Whether an Agent differs from its claim only by the titles that its owner set.
-pub type OwnerTitles<S> = for<'a> fn(
-    &'a S,
+pub type OwnerTitles<A> = for<'a> fn(
+    &'a A,
     (&'a Document, &'a Agent),
     &'a AgentStartupClaim,
     &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<bool, GuardedWriteError>>;
 
 /// What the application reads before the publication of a started Agent.
-pub struct SourceSteps<S> {
-    pub reads: StartupReads<S>,
-    pub readback: ReadbackSteps<S>,
-    pub titled: OwnerTitles<S>,
+pub struct SourceSteps<A> {
+    pub reads: StartupReads<A>,
+    pub readback: ReadbackSteps<A>,
+    pub titled: OwnerTitles<A>,
 }
 
 impl CoreStore {
@@ -69,9 +70,9 @@ impl CoreStore {
     ///
     /// An Agent that already has a receipt answers from it.
     // formal: core — Admit a start only from the claimed row, below the claimed parents, with its waiting first command. | MongoDB driver, BSON and typed records | Check the fence, the row, the receipt, the time, the operation, the record, the command, the receiver and the parents in this order, and stop at the first refusal. Also decided by agent_worker_transaction::startup_source::rules::claim_held, agent_worker_transaction::startup_source::rules::record_accepted, agent_worker_transaction::startup_source::rules::command_waits, agent_worker_transaction::startup_custody::rules::claimed_parents. | agent_worker_transaction::startup_source::rules::start_continues
-    pub async fn verify_startup_source<S: LegacyProofStore>(
+    pub async fn verify_startup_source<A: Sync, P: ReadPort>(
         &self,
-        (store, steps): (&S, &SourceSteps<S>),
+        (store, steps): (AgentLogs<'_, A, P>, &SourceSteps<A>),
         claim: &AgentStartupClaim,
         proof: &AgentStartupReady,
         session: &mut ClientSession,
@@ -109,11 +110,13 @@ impl CoreStore {
             return Ok(ReadyAnswer::Superseded.into());
         }
         let same = (steps.reads.same_record)(&row, &current, claim).map_err(invalid)?;
-        let titled = !same && (steps.titled)(store, (&row, &current), claim, session).await?;
+        let titled =
+            !same && (steps.titled)(store.application, (&row, &current), claim, session).await?;
         if !record_accepted(same, titled) {
             return Ok(ReadyAnswer::Superseded.into());
         }
-        let first = (steps.readback.first_command)(store, &row, &current, session).await;
+        let first =
+            (steps.readback.first_command)(store.application, &row, &current, session).await;
         let Some(first) = readable(first)? else {
             return Ok(ReadyAnswer::Unresolved.into());
         };
@@ -122,7 +125,9 @@ impl CoreStore {
             member: &stored.owner_member,
             epoch: claim.receiver_epoch,
         };
-        if !fence_startup_receiver(store, steps.reads.fence_owner, asked, session).await? {
+        if !fence_startup_receiver(store.application, steps.reads.fence_owner, asked, session)
+            .await?
+        {
             return Ok(ReadyAnswer::Superseded.into());
         }
         let parents = self.startup_hierarchy(&current, steps.reads.read_sandbox, session);

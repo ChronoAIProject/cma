@@ -9,9 +9,7 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
-        capture::CaptureStore,
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        TransactionLogError,
+        read_observation::ReadPort, transaction_scope::TransactionScope, TransactionLogError,
     },
     transaction_terminal::guarded::GuardedTerminal as _,
 };
@@ -100,8 +98,8 @@ pub fn personal(
 /// parents and shares again.
 /// There is intentionally no constructor from a discovery row or owner identity.
 // formal: core — Issue the authority only for a recorded result of the original personal owner. | MongoDB driver and Layer 2 access store | Read the access first, compare it again in one read transaction, then read the recorded result and require that it is current. Always abort that transaction. | agent_capacity_recovery::accepted_authority::rules::recorded_result
-pub async fn authorize<S: CaptureStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn authorize<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     access: &dyn ResourceAccessStore,
     request: &RecoveryRequest,
 ) -> Result<AcceptedAuthority, RecoveryError> {
@@ -115,7 +113,7 @@ pub async fn authorize<S: CaptureStore<Identity = TransactionIdentity>>(
     personal(&snapshot, request).map_err(transactions::error)?;
     let mut session = store
         .log
-        .client()
+        .client
         .start_session()
         .await
         .map_err(|_| RecoveryError::Unavailable)?;

@@ -1,6 +1,6 @@
 //! First adoption belongs to the original lifecycle publication and live lease.
 use super::*;
-use crate::store::sandboxes::read_sandbox;
+use crate::store::{agent_log_segments::source_keys::CmaReadPort, sandboxes::read_sandbox};
 use cma_core_store::agent_worker_transaction::pending_adoption::{
     selection::{self, AdoptionStore, Selection},
     staging,
@@ -14,9 +14,11 @@ pub(in crate::store) use cma_core_store::agent_worker_transaction::pending_adopt
 pub(crate) mod test_hooks;
 
 // formal: no decision — Supply the application's handles, its adoption switch and its row readers.
-pub(super) fn adoption_store(store: &MongoSandboxStore) -> AdoptionStore<'_, MongoSandboxStore> {
+pub(super) fn adoption_store(
+    store: &MongoSandboxStore,
+) -> AdoptionStore<'_, MongoSandboxStore, CmaReadPort> {
     AdoptionStore {
-        log: store,
+        log: store.logs(),
         core: store.core(),
         enabled: store.segment_adoption_enabled,
         read_agent,

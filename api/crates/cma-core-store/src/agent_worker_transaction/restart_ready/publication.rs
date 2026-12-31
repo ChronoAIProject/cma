@@ -34,13 +34,13 @@ use crate::{
         same_agent_with_renewed_lease,
     },
     agent_log_segments::{
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         publication::{request_digest, result_digest, PublicationIdentity},
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{AggregateUpdate, PublicationInput, PublicationStore},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
+        writer_commit::{AggregateUpdate, PublicationInput},
         writer_plan::capacity::AppendCapacity,
     },
-    agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
     agent_restart_dispatch::{
         live_restart_expression, origin, PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR,
         ACTIVE_RESTART_STREAM, PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
@@ -178,16 +178,12 @@ impl<R> AdmittedReopen<'_, R> {
 impl<R: Serialize + Sync> AdmittedReopen<'_, R> {
     /// Write the ready Agent, its log, its parents and its event in the caller's transaction.
     // formal: core — Publish the Restart only while its row, its lease and its parents are the ones that it left. | MongoDB driver and BSON | The fence is checked first. Each refusal ends the publication before the next write. Also decided by agent_stop_evidence::rules::required_value and agent_worker_transaction::publication_parents::rules::lease_settled. | agent_worker_transaction::owner_stop::rules::stop_fence
-    pub async fn settle<S>(
+    pub async fn settle<A: Sync, P: ReadPort>(
         &self,
-        (store, core): (&S, &CoreStore),
-        steps: &SettlementSteps<S>,
+        (store, core): (AgentLogs<'_, A, P>, &CoreStore),
+        steps: &SettlementSteps<A>,
         mut scope: TransactionScope<'_>,
-    ) -> Result<Body<TransitionOutcome, PublishedRestart>, BodyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>
-            + CompleteLogReader<Caller = ScanCaller>,
-    {
+    ) -> Result<Body<TransitionOutcome, PublishedRestart>, BodyError> {
         let (agent, lease) = (self.restart.agent, self.restart.lease);
         let (id, superseded) = (agent.id.as_str(), TransitionOutcome::Superseded);
         let agents = core.agents();
@@ -237,7 +233,7 @@ impl<R: Serialize + Sync> AdmittedReopen<'_, R> {
         );
         let (history, tx) = recorded.await?;
         let history = required_value(history, SandboxStoreError::SequenceConflict)?;
-        (steps.fence_effect)(store, &agent.id, tx).await?;
+        (steps.fence_effect)(store.application, &agent.id, tx).await?;
         fence_lineage(core, &current, &lease.op_id, FencePurpose::Restart, tx)
             .await
             .map_err(lineage_failure)?;
@@ -270,7 +266,7 @@ impl<R: Serialize + Sync> AdmittedReopen<'_, R> {
             to: AgentStatus::Ready,
         };
         let at = (&agent.sandbox_id, self.restart.published_at);
-        (steps.append_event)(store, at, event, tx).await?;
+        (steps.append_event)(store.application, at, event, tx).await?;
         Ok(Body::Write(PublishedRestart { proof, history }))
     }
 
@@ -450,7 +446,7 @@ impl<R: Serialize + Sync> AdmittedReopen<'_, R> {
     // formal: core — Report an unknown commit as applied only when the ready Agent keeps every proof of it. | MongoDB driver | One snapshot at the time of the commit holds the Agent and its log, and without that time nothing is read. The log names its own rule. Also decided by agent_stop_evidence::rules::required_value. | agent_worker_transaction::owner_stop::rules::stop_end
     pub async fn finish(
         &self,
-        (store, core): (&impl SegmentLogStore, &CoreStore),
+        (store, core): (AgentLogs<'_, impl Sync, impl ReadPort>, &CoreStore),
         completion: Completion<TransitionOutcome, PublishedRestart>,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
         let (written, at): (PublishedRestart, Timestamp) = match stop_end(completion) {
@@ -460,7 +456,7 @@ impl<R: Serialize + Sync> AdmittedReopen<'_, R> {
         };
         let PublishedRestart { proof, history } = written;
         let mut session = store
-            .client()
+            .client
             .start_session()
             .snapshot(true)
             .snapshot_time(at)

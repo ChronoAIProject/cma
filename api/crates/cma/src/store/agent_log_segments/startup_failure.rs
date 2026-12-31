@@ -19,7 +19,9 @@ use crate::store::agent_log_integrity::{
     scan_complete_log_with_policy, IntegrityFailurePolicy, LogSummary, TransactionLogError,
 };
 use crate::store::agent_log_segments::admission::first_message::command_witness;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::{
+    source_keys::CmaReadPort, transaction_scope::TransactionScope,
+};
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::agent_worker_transaction::prepared_open_ready::read_startup_hierarchy;
@@ -232,17 +234,18 @@ fn in_publication_scope<'a, T: Send + 'static>(
 }
 
 /// The sessions that read a write of a startup back.
-fn read_sessions<R: Send + 'static>() -> ReadSessions<MongoSandboxStore, R> {
+fn read_sessions<R: Send + 'static>() -> ReadSessions<MongoSandboxStore, CmaReadPort, R> {
     ReadSessions {
         cleanup: |store| &store.transaction_quarantine,
         on_client: MongoSandboxStore::with_isolated_client,
+        logs: MongoSandboxStore::logs,
         publication_scope: in_publication_scope,
     }
 }
 
 /// The sessions of a write of a startup and of its read-back.
-fn write_sessions<W: Send + 'static, R: Send + 'static>() -> WriteSessions<MongoSandboxStore, W, R>
-{
+fn write_sessions<W: Send + 'static, R: Send + 'static>(
+) -> WriteSessions<MongoSandboxStore, CmaReadPort, W, R> {
     WriteSessions {
         open_session,
         publication_scope: in_publication_scope,
@@ -260,7 +263,16 @@ pub(in crate::store) async fn fail_bootstrap(
     at: &str,
 ) -> Result<(), CreateError> {
     let end = startup_end();
-    parent::fail_bootstrap(store, &end, scope, parent, workspace, operation_id, at).await
+    parent::fail_bootstrap(
+        store.logs(),
+        &end,
+        scope,
+        parent,
+        workspace,
+        operation_id,
+        at,
+    )
+    .await
 }
 
 /// Refuse a claimed startup whose parents changed. True means that the refusal is stored.
@@ -279,7 +291,7 @@ pub(in crate::store) async fn reject_lineage(
         }),
         end: startup_end(),
     };
-    lineage::reject_lineage(store, &steps, claim, scope_is_current, at, deadline).await
+    lineage::reject_lineage(store.logs(), &steps, claim, scope_is_current, at, deadline).await
 }
 
 /// Record that an Agent became ready without another sign-in request.
@@ -292,7 +304,7 @@ pub(in crate::store) async fn record_sign_in_complete(
     lease: &ActiveOpLease,
 ) -> Result<(), GuardedWriteError> {
     let rows = SignInRows {
-        store,
+        store: store.logs(),
         schema: crate::store::sandboxes::SCHEMA,
         record_saved: meter_saved,
     };
@@ -338,7 +350,7 @@ impl MongoAgentStartupCustody {
             record_saved: meter_saved,
         };
         custody
-            .publish_notice(&*self.store, &steps, &notice, store_deadline())
+            .publish_notice(self.store.logs(), &steps, &notice, store_deadline())
             .await
     }
 

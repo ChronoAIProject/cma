@@ -86,11 +86,11 @@ pub(in crate::store) async fn seek_turn(
         .ok_or(SandboxStoreError::NotFound)?;
     if selected.seq != sequence
         || (sequence != turn
-            && point_at(store, &agent.id, turn, &head, &mut session)
+            && point_at(store.logs(), &agent.id, turn, &head, &mut session)
                 .await?
                 .as_ref()
                 != Some(&start))
-        || point_at(store, &agent.id, sequence, &head, &mut session)
+        || point_at(store.logs(), &agent.id, sequence, &head, &mut session)
             .await?
             .as_ref()
             != Some(&selected)

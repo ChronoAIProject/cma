@@ -67,7 +67,7 @@ pub(super) async fn read_settled_agent_delete(
         return Ok(false);
     }
     history
-        .verify(store, &mut session)
+        .verify(store.logs(), &mut session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     Ok(true)

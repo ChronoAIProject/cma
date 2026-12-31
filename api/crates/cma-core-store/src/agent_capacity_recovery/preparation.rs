@@ -11,10 +11,10 @@ use crate::{
         capture,
         current_publication::rules::witness_source,
         log_store::agent_database,
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
         writer_admission::{self, Admission, AdmissionKind},
         writer_bootstrap::{self, BootstrapPlan},
-        writer_commit::PublicationStore,
         writer_gate::slots,
         TransactionLogError,
     },
@@ -43,14 +43,14 @@ pub struct Prepared {
 }
 
 // formal: core — Prepare only an operation that no earlier attempt has admitted. | MongoDB driver, BSON and Layer 2 plan | Read the source in one transaction that is always aborted. Admit the gates and claim the slot in a second one, and stage a legacy log only after its commit. Also decided by agent_capacity_recovery::preparation::rules::staging_permit, agent_log_segments::current_publication::rules::witness_source. | agent_capacity_recovery::preparation::rules::fresh_admission
-pub async fn prepare<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &RecoveryStore<'_, S>,
+pub async fn prepare<A: Sync, P: ReadPort>(
+    store: &RecoveryStore<'_, A, P>,
     authorized: &AuthorizedResource,
     request: &RecoveryRequest,
 ) -> Result<CommitOutcome<Prepared>, RecoveryError> {
     let mut session = store
         .log
-        .client()
+        .client
         .start_session()
         .await
         .map_err(|_| RecoveryError::Unavailable)?;

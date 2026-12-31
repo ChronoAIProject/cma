@@ -46,7 +46,7 @@ impl NativeFacts {
         let mut rows = BTreeMap::new();
         let mut reopen = BTreeMap::new();
         for agent in &agents {
-            if let Some(source) = capture_segmented_scoped(store, agent, scope).await? {
+            if let Some(source) = capture_segmented_scoped(store.logs(), agent, scope).await? {
                 if require_reopen {
                     reopen.insert(
                         agent.id.clone(),

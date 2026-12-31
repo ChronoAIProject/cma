@@ -43,7 +43,7 @@ pub(super) async fn validate_and_fence_scoped(
     }
     validate_checkpoint_mutation(current, &rows, mutation).map_err(PublishError::Domain)?;
     for (agent, _) in rows.iter().filter(|(agent, _)| agent.status.is_live()) {
-        let filter = fence_filter_scoped(store, agent, scope).await?;
+        let filter = fence_filter_scoped(store.logs(), agent, scope).await?;
         let result = scope
             .update_one(
                 &store.agents,
@@ -79,7 +79,7 @@ pub(super) async fn validate_and_fence(
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
         let last_seq = if agent.status.is_live() {
-            if let Some(source) = capture_segmented(store, &agent, session).await? {
+            if let Some(source) = capture_segmented(store.logs(), &agent, session).await? {
                 source.through()
             } else {
                 scan_complete_log_with_session(

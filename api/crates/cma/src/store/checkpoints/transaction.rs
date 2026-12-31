@@ -11,7 +11,7 @@ pub(super) async fn attempt(
     mutation: &SandboxCheckpointMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<PublicationReceipt, PublishError> {
-    if !sandbox_uses_segments(store, &mutation.guard.sandbox_id).await? {
+    if !sandbox_uses_segments(store.logs(), &mutation.guard.sandbox_id).await? {
         start_transaction(session)
             .await
             .map_err(PublishError::Driver)?;

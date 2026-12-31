@@ -51,7 +51,7 @@ pub(super) async fn replay_in_transaction(
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AdmissionReceipt>, HelperError> {
-    records::replay_in_transaction(store, &EVIDENCE.replay, admission, session).await
+    records::replay_in_transaction(store.logs(), &EVIDENCE.replay, admission, session).await
 }
 
 pub(super) async fn replay_at_snapshot(
@@ -59,7 +59,7 @@ pub(super) async fn replay_at_snapshot(
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
-    records::replay_at_snapshot(store, &EVIDENCE.replay, admission, session).await
+    records::replay_at_snapshot(store.logs(), &EVIDENCE.replay, admission, session).await
 }
 
 fn startup_witness<'a>(
@@ -80,7 +80,7 @@ fn require_publication<'a>(
     snapshot: bool,
 ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
     Box::pin(admission::replay::require(
-        store,
+        store.logs(),
         replay.admission,
         replay.agent,
         replay.agent_row,

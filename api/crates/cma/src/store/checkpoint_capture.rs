@@ -53,7 +53,7 @@ pub(super) async fn validate_and_fence_begin(
 
     let mut activities = Vec::new();
     for agent in agents {
-        let captured = capture_segmented(store, agent, session)
+        let captured = capture_segmented(store.logs(), agent, session)
             .await
             .map_err(log_error)?;
         let mut newest = captured

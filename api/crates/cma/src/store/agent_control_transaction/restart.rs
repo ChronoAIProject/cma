@@ -488,7 +488,7 @@ async fn reconcile(
         ));
     }
     if let Some(publication) = publication {
-        publication.verify(store, &mut session).await?;
+        publication.verify(store.logs(), &mut session).await?;
     }
     let wake =
         (snapshot.agent.status == AgentStatus::Restarting).then_some(snapshot.agent.sandbox_id);

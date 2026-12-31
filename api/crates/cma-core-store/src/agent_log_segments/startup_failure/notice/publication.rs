@@ -25,7 +25,7 @@ use super::{
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_log_segments::{
-        log_store::{core_store, SegmentLogStore},
+        log_store::{core_store, AgentLogs},
         publication,
         read_observation::ReadPort,
         startup_failure::{
@@ -41,13 +41,12 @@ use crate::{
                 publish_starting_change,
             },
         },
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{AggregateUpdate, PublicationInput, PublicationStore},
+        transaction_scope::TransactionScope,
+        writer_commit::{AggregateUpdate, PublicationInput},
         writer_plan::AppendCapacity,
     },
     agent_log_storage::{
-        legacy_proof::{rules::agent_unchanged, LegacyProofStore},
-        publication_admission::PublicationIdentity,
+        legacy_proof::rules::agent_unchanged, publication_admission::PublicationIdentity,
     },
     conversation_checkpoint_storage::carry_fields,
     conversation_terminal_text::rules::next_sequence,
@@ -73,20 +72,20 @@ use rules::{
 };
 
 /// What a sign-in notice asks of the application.
-pub struct NoticeSteps<S> {
-    pub open_session: OpenSession<S>,
-    pub claimed: ClaimedRows<S>,
-    pub read_command: ReadCommand<S>,
-    pub complete_log: ReadLog<S>,
+pub struct NoticeSteps<A> {
+    pub open_session: OpenSession<A>,
+    pub claimed: ClaimedRows<A>,
+    pub read_command: ReadCommand<A>,
+    pub complete_log: ReadLog<A>,
     pub sandbox_rows: SandboxRowSchema,
-    pub record_saved: RecordSaved<S>,
+    pub record_saved: RecordSaved<A>,
 }
 
 /// The Sandbox rows that a change of the sign-in state writes and meters.
-pub struct SignInRows<'c, S> {
-    pub store: &'c S,
+pub struct SignInRows<'c, A, P> {
+    pub store: AgentLogs<'c, A, P>,
     pub schema: SandboxRowSchema,
-    pub record_saved: RecordSaved<S>,
+    pub record_saved: RecordSaved<A>,
 }
 
 /// The first notice of a startup with the rows that it was checked against.
@@ -103,21 +102,19 @@ struct FirstNotice<'a> {
 
 impl StartupCustody<'_> {
     // formal: core — Publish the sign-in request while its Open runs, or confirm the one that is stored. | tokio clock and MongoDB driver | Each attempt has its own session and names its own rule, notice_end. | agent_log_segments::startup_failure::claim_rules::hold_admitted
-    pub async fn publish_notice<S>(
+    pub async fn publish_notice<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &NoticeSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &NoticeSteps<A>,
         notice: &OpenAgentSignInNotice,
         deadline: Instant,
-    ) -> Result<Confirmed<()>, SandboxStoreError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
         let member = &self.claim.lease.owner_member;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             await_attempt(deadline, attempt).await?;
             let (mut session, admission) =
-                (steps.open_session)(store, member, deadline, "startup_open_notice").await?;
+                (steps.open_session)(store.application, member, deadline, "startup_open_notice")
+                    .await?;
             let published = self.notice_attempt(store, steps, &mut session, notice);
             if let Some(confirmed) = with_member_permit(admission, published).await? {
                 return Ok(confirmed);
@@ -127,16 +124,13 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Write one notice in its own transaction, and commit a repeated one too. | MongoDB driver | The commit names its own rule, final_commit, and its answer notice_answer. The abort before a repeat is not confirmed. | agent_log_segments::startup_failure::notice::publication::rules::notice_end
-    async fn notice_attempt<S>(
+    async fn notice_attempt<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &NoticeSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &NoticeSteps<A>,
         session: &mut GuardedSession,
         notice: &OpenAgentSignInNotice,
-    ) -> Result<Option<Confirmed<()>>, SandboxStoreError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
         let mut scope = TransactionScope::start(session)
             .await
             .map_err(unavailable)?;
@@ -158,16 +152,13 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Check the operation, its fence, its Agent and its parents before any write. | BSON and MongoDB driver | The Agent and the Workspace name their own rules, agent_since and workspace_follows. The first missing fact supersedes the notice. | agent_log_segments::startup_failure::claim_rules::hold_admitted
-    async fn write_notice<S>(
+    async fn write_notice<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &NoticeSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &NoticeSteps<A>,
         scope: &mut TransactionScope<'_>,
         notice: &OpenAgentSignInNotice,
-    ) -> Result<Confirmed<()>, ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<Confirmed<()>, ApplyError> {
         let (claim, lease) = (self.claim, &self.context.lease);
         let same_lease = || claim.lease == *lease;
         let claimed = || self.matches_claim_in_phase(OpExecPhase::Executing);
@@ -179,7 +170,7 @@ impl StartupCustody<'_> {
         ) {
             return Ok(Confirmed::Superseded);
         }
-        let (agents, id, fence) = (store.agents(), claim.agent.id.as_str(), lease.op_fence);
+        let (agents, id, fence) = (store.agents, claim.agent.id.as_str(), lease.op_fence);
         let held = check_fence(agents, scope.session(), id, fence).await?;
         if let Some(refused) = fence_refusal(held) {
             return Ok(refused);
@@ -193,7 +184,7 @@ impl StartupCustody<'_> {
         let Ok(open_digest) = open.get_str("open_payload_sha256") else {
             return Ok(Confirmed::Superseded);
         };
-        let current = S::Reads::read_agent(&row)?;
+        let current = P::read_agent(&row)?;
         let kind = AgentLogKind::SignInRequired {
             url: notice.url.clone(),
             code: notice.code.clone(),
@@ -201,7 +192,17 @@ impl StartupCustody<'_> {
         };
         let digest = content_digest(&kind).map_err(invalid)?;
         let replay = self.stored_replay(&row, open_digest, current.revision)?;
-        if !matches_notice_agent(store, steps, scope, &row, &current, claim, replay).await? {
+        if !matches_notice_agent(
+            store.application,
+            steps,
+            scope,
+            &row,
+            &current,
+            claim,
+            replay,
+        )
+        .await?
+        {
             return Ok(Confirmed::Superseded);
         }
         let hold = &steps.claimed.parents;
@@ -248,17 +249,14 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Append the sign-in request with the state of its Sandbox. | BSON and MongoDB driver | The Sandbox is written before the Agent and its log. The Agent is replaced only at the revision that was read. | conversation_terminal_text::rules::next_sequence
-    async fn append_notice<S>(
+    async fn append_notice<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        steps: &NoticeSteps<S>,
+        store: AgentLogs<'_, A, P>,
+        steps: &NoticeSteps<A>,
         scope: &mut TransactionScope<'_>,
         first: FirstNotice<'_>,
         mut filter: Document,
-    ) -> Result<(), ApplyError>
-    where
-        S: PublicationStore<Identity = TransactionIdentity>,
-    {
+    ) -> Result<(), ApplyError> {
         let (current, lease) = (first.current, &self.context.lease);
         let mut next = current.clone();
         next.revision =
@@ -355,7 +353,7 @@ fn workspace_reused(held: &Workspace, claimed: &Workspace) -> bool {
 
 // formal: core — Confirm a stored notice by the state of its Sandbox and by its row in the log. | BSON and MongoDB driver | The log is read only while the Sandbox still waits for the sign-in. | agent_log_segments::startup_failure::notice::publication::rules::replay_step
 async fn confirm_replay(
-    store: &impl LegacyProofStore,
+    store: AgentLogs<'_, impl Sync, impl ReadPort>,
     scope: &mut TransactionScope<'_>,
     current: &Agent,
     witness: &Document,
@@ -379,9 +377,9 @@ async fn confirm_replay(
 /// The request is appended to the stored record, even if its owner renamed the Agent or wrote its
 /// first message while the Open ran. Ready and rollback still compare their own records.
 // formal: core — Compare the stored Agent with the claimed one and with what its owner may have changed. | BSON, MongoDB driver and the application's skill policy | A new first message names its own rule, new_message_waits, and the position position_with_notice. | agent_log_segments::startup_failure::notice::publication::rules::agent_since
-async fn matches_notice_agent<S>(
-    store: &S,
-    steps: &NoticeSteps<S>,
+async fn matches_notice_agent<A>(
+    store: &A,
+    steps: &NoticeSteps<A>,
     scope: &mut TransactionScope<'_>,
     row: &Document,
     current: &Agent,
@@ -476,8 +474,8 @@ fn same_agent(expected: &Agent, current: &Agent) -> Result<bool, ApplyError> {
 }
 
 // formal: core — Write the sign-in state that this change of an Agent gives its Sandbox. | Layer 2 sign-in check, BSON and MongoDB driver | Layer 2 decides whether the state changes. The usage is metered after the write. | agent_access_requests::worker_rules::exactly_one_match
-async fn record_sign_in<S: SegmentLogStore>(
-    rows: &SignInRows<'_, S>,
+async fn record_sign_in<A: Sync, P: ReadPort>(
+    rows: &SignInRows<'_, A, P>,
     scope: &mut TransactionScope<'_>,
     sandbox: &Sandbox,
     current: &Agent,
@@ -509,14 +507,19 @@ async fn record_sign_in<S: SegmentLogStore>(
     if !exactly_one_match(written.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
-    (rows.record_saved)(rows.store, scope.session(), &next, sandbox.revision)
-        .await
-        .map_err(ApplyError::event)
+    (rows.record_saved)(
+        rows.store.application,
+        scope.session(),
+        &next,
+        sandbox.revision,
+    )
+    .await
+    .map_err(ApplyError::event)
 }
 
 // formal: no decision — Record that an Agent became ready without another sign-in request.
-pub async fn record_sign_in_complete<S: SegmentLogStore>(
-    rows: &SignInRows<'_, S>,
+pub async fn record_sign_in_complete<A: Sync, P: ReadPort>(
+    rows: &SignInRows<'_, A, P>,
     scope: &mut TransactionScope<'_>,
     sandbox: &Sandbox,
     current: &Agent,

@@ -113,7 +113,7 @@ pub(super) async fn apply_scoped(
         apply_retained_reopen(&current, request, lease.clone()).map_err(ApplyError::Domain)?;
     for agent in &current.retained.agents {
         crate::store::agent_capacity_recovery::source::fence_agent(
-            store,
+            store.logs(),
             agent,
             "sandbox_recovery_fence",
             session,

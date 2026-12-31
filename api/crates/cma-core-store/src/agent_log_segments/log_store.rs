@@ -35,6 +35,9 @@ pub struct AgentLogs<'a, A, P> {
     pub reads: PhantomData<fn() -> P>,
 }
 
+/// Lend the log of this application store. A store on another client lends its own handles.
+pub type LendLogs<A, P> = for<'a> fn(&'a A) -> AgentLogs<'a, A, P>;
+
 impl<A, P> Clone for AgentLogs<'_, A, P> {
     // formal: no decision — Borrow the same handles again.
     fn clone(&self) -> Self {

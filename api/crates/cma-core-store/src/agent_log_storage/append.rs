@@ -14,22 +14,24 @@ use mongodb::{
 use std::slice::from_ref;
 
 use super::{
-    append_readback::{reconcile_append, CompleteLogReader},
+    append_readback::reconcile_append,
     appended_event::{
         appended_event, carry_checkpoint, next_entry, rules::enqueues_suggestions,
         EnqueueSuggestions,
     },
-    complete_scan::{complete, CompleteLogAudit, CompleteScanOptions, IntegrityFailurePolicy},
+    complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
     legacy_append::{audit_checkpoint, prepare_append},
-    legacy_proof::LegacyProofStore,
+    legacy_proof::trusted_summary,
     summary::LogSummary,
     INTEGRITY_FIELD,
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_log_segments::{
-        read_observation::ReadPort, writer_plan::AppendCapacity, TransactionLogError,
+        log_store::AgentLogs, read_observation::ReadPort, writer_plan::AppendCapacity,
+        TransactionLogError,
     },
+    agent_log_storage::scan_telemetry::ScanCaller,
     agent_stop_evidence::rules::required_value,
     lifecycle_transaction::publication_rules::{
         publication_write_failure, PublicationRow, PublicationWriteFailure,
@@ -66,10 +68,10 @@ pub struct UnknownAppend {
 
 impl UnknownAppend {
     // formal: core — Read the entry in the snapshot of its own append, or keep the result unknown. | MongoDB driver | Without the entry the first error of the commit is reported. | agent_stop_evidence::rules::required_value
-    pub async fn read_back<S: CompleteLogReader>(
+    pub async fn read_back<A: Sync, P: ReadPort>(
         &self,
-        store: &S,
-        caller: S::Caller,
+        store: AgentLogs<'_, A, P>,
+        caller: ScanCaller,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
         let stored = reconcile_append(store, &self.entry, self.at, caller).await?;
         let unknown = format!("agent log commit remained unknown: {}", self.error);
@@ -84,20 +86,20 @@ fn unavailable(text: impl ToString) -> SandboxStoreError {
 
 /// Append one entry above the head that its own transaction reads.
 // formal: core — Repeat an attempt only when it kept nothing. | MongoDB driver | The attempts are counted, and the last driver error is reported when they are used. | agent_log_storage::append::rules::append_end
-pub async fn append<S: LegacyProofStore>(
-    store: &S,
-    audit: &impl CompleteLogAudit,
+pub async fn append<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    caller: ScanCaller,
     id: &AgentId,
     appended_at: &str,
     kind: &AgentLogKind,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<Appended, SandboxStoreError> {
     let mut last = None;
     for number in 0..TRANSACTION_ATTEMPTS {
         if number > 0 {
             tokio::task::yield_now().await;
         }
-        let attempted = attempt(store, audit, id, appended_at, kind, enqueue).await;
+        let attempted = attempt(store, caller, id, appended_at, kind, enqueue).await;
         match append_end(attempted.unwrap_or_else(unsent), is_transient) {
             AppendEnd::Stored(entry) => return Ok(Appended::Stored(entry)),
             AppendEnd::Again(error) => last = Some(error.to_string()),
@@ -132,21 +134,21 @@ pub fn unsent(error: TransactionLogError) -> Attempt {
 }
 
 // formal: blocked — Write, abort a failed write, and commit every other one. | async MongoDB calls | rules::append_end decides what follows. | agent_log_append::an_append_repeats_only_what_kept_nothing
-async fn attempt<S: LegacyProofStore>(
-    store: &S,
-    audit: &impl CompleteLogAudit,
+async fn attempt<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    caller: ScanCaller,
     id: &AgentId,
     appended_at: &str,
     kind: &AgentLogKind,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<Attempt, TransactionLogError> {
-    let session = store.client().start_session().await;
+    let session = store.client.start_session().await;
     let mut session = session.map_err(TransactionLogError::Driver)?;
     start_transaction(&mut session)
         .await
         .map_err(TransactionLogError::Driver)?;
     let written =
-        append_in_transaction(store, audit, &mut session, id, appended_at, kind, enqueue).await;
+        append_in_transaction(store, caller, &mut session, id, appended_at, kind, enqueue).await;
     let entry = match written {
         Ok(entry) => entry,
         Err(error) => {
@@ -160,17 +162,17 @@ async fn attempt<S: LegacyProofStore>(
 
 /// Write one entry in the caller's transaction. The caller commits or aborts it.
 // formal: core — Advance exactly the head that was read. | MongoDB driver and BSON | A sealed history is never matched. The Agent, its proof, the entry and the log row name their own rules. | agent_access_requests::worker_rules::exactly_one_match
-pub async fn append_in_transaction<S: LegacyProofStore>(
-    store: &S,
-    audit: &impl CompleteLogAudit,
+pub async fn append_in_transaction<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    caller: ScanCaller,
     session: &mut ClientSession,
     id: &AgentId,
     appended_at: &str,
     kind: &AgentLogKind,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<AgentLogEntry, TransactionLogError> {
     let (row, agent) = stored_agent(store, session, id).await?;
-    let (summary, semantic) = proved_log(store, audit, session, id, &agent, &row).await?;
+    let (summary, semantic) = proved_log(store, caller, session, id, &agent, &row).await?;
     let entry = next_entry(&agent, id, appended_at, kind)?;
     let mut next = agent.clone();
     next.conversation.last_seq = entry.seq;
@@ -195,7 +197,7 @@ pub async fn append_in_transaction<S: LegacyProofStore>(
         "channel_history_seal": { "$exists": false },
     };
     let advanced = store
-        .agents()
+        .agents
         .update_one(head, doc! { "$set": fields })
         .session(&mut *session)
         .await
@@ -204,7 +206,7 @@ pub async fn append_in_transaction<S: LegacyProofStore>(
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .insert_one(&append.documents[0])
         .session(&mut *session)
@@ -215,12 +217,12 @@ pub async fn append_in_transaction<S: LegacyProofStore>(
 }
 
 // formal: core — Refuse an Agent row of another version as a conflict, and only an absent one as missing. | MongoDB driver and BSON | The second read runs only without a row of this version. | agent_log_storage::append::rules::absent_refusal
-async fn stored_agent<S: LegacyProofStore>(
-    store: &S,
+async fn stored_agent<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     session: &mut ClientSession,
     id: &AgentId,
 ) -> Result<(Document, Agent), TransactionLogError> {
-    let agents = store.agents();
+    let agents = store.agents;
     let current = doc! {
         "_id": id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -240,20 +242,20 @@ async fn stored_agent<S: LegacyProofStore>(
         return Err(absent_refusal(stored.is_some(), answers).into());
     };
     require_version(&row).map_err(SandboxStoreError::Corrupt)?;
-    let agent = S::Reads::read_agent(&row)?;
+    let agent = P::read_agent(&row)?;
     Ok((row, agent))
 }
 
 // formal: core — Use the stored proof of the log, or audit the complete log. | BSON and MongoDB driver | The scan quarantines a damaged log under the application's own accounting. A proof without a checkpoint is corrupt. | agent_log_storage::complete_scan::rules::quarantine_action
-async fn proved_log<S: LegacyProofStore>(
-    store: &S,
-    audit: &impl CompleteLogAudit,
+async fn proved_log<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    caller: ScanCaller,
     session: &mut ClientSession,
     id: &AgentId,
     agent: &Agent,
     row: &Document,
 ) -> Result<(LogSummary, AgentLogCheckpoint), TransactionLogError> {
-    if let Some(summary) = audit.trusted_summary(agent, row, session).await? {
+    if let Some(summary) = trusted_summary(store, agent, row, caller, session, false).await? {
         let semantic = summary.semantic().cloned().ok_or_else(|| {
             SandboxStoreError::Corrupt(
                 "trusted Agent log metadata has no semantic checkpoint".into(),
@@ -267,7 +269,7 @@ async fn proved_log<S: LegacyProofStore>(
         failure_policy: IntegrityFailurePolicy::Quarantine,
     };
     let last = agent.conversation.last_seq;
-    let scan = complete::<S::Reads, _>(audit, id, last, session, options, |entry| {
+    let scan = complete(store, caller, id, last, session, options, |entry| {
         entries.push(entry);
         Ok(())
     });
@@ -288,23 +290,23 @@ pub fn log_write_error(error: Error) -> TransactionLogError {
 }
 
 // formal: core — Queue suggestions only for a completed turn. | MongoDB driver | The Agent is read again, with the head that this append gave it. | agent_log_storage::appended_event::rules::enqueues_suggestions
-async fn queue_suggestions<S: LegacyProofStore>(
-    store: &S,
+async fn queue_suggestions<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     session: &mut ClientSession,
     id: &AgentId,
     entry: &AgentLogEntry,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<(), TransactionLogError> {
     if !enqueues_suggestions(appended_event(&entry.kind)) {
         return Ok(());
     }
     let row = store
-        .agents()
+        .agents
         .find_one(doc! { "_id": id.as_str() })
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let agent = S::Reads::read_agent(&row)?;
-    enqueue(store, &agent, from_ref(entry), session).await
+    let agent = P::read_agent(&row)?;
+    enqueue(store.application, &agent, from_ref(entry), session).await
 }

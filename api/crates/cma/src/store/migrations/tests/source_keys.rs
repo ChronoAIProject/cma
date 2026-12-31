@@ -133,7 +133,7 @@ async fn absent_or_drifted_source_key_index_refuses_without_ddl_or_fallback() {
             .unwrap();
         let mut visits = 0;
         let result = crate::store::agent_log_store::visit_page(
-            &store,
+            store.logs(),
             &agent.id,
             0,
             2,

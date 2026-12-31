@@ -184,7 +184,7 @@ pub(in crate::store) async fn project_terminal(
 ) -> Result<(), TransactionLogError> {
     let database = database(store);
     let work = ClosingWork {
-        store,
+        store: store.logs(),
         binding: binding_rows(store, &database),
         fence_agent: |store, id, session| {
             Box::pin(async move {

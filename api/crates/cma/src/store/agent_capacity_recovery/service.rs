@@ -78,7 +78,7 @@ impl RecoveryService {
             .await?;
             let context = current.context()?;
             let stored = super::receipts::read(
-                &self.store,
+                self.store.logs(),
                 self.store.core(),
                 context.agent,
                 &completed.request,
@@ -90,7 +90,7 @@ impl RecoveryService {
                 return Err(layer2_core::sandbox::store::SandboxStoreError::Conflict.into());
             }
             super::receipts::require_current_result(
-                &self.store,
+                self.store.logs(),
                 context.agent,
                 &stored,
                 &mut scope,

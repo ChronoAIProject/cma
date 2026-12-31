@@ -17,11 +17,11 @@ use super::{corrupt, replay, BindingRows};
 use crate::{
     agent_access_requests::worker_rules::{exactly_one_match, next_claim_revision},
     agent_log_segments::{
-        read_observation::ReadPort, writer_plan::AppendCapacity, TransactionLogError,
+        log_store::AgentLogs, read_observation::ReadPort, writer_plan::AppendCapacity,
+        TransactionLogError,
     },
     agent_log_storage::{
-        append_readback::CompleteLogReader,
-        complete_scan::IntegrityFailurePolicy,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
         legacy_append::{audit_checkpoint, prepare_append},
         scan_telemetry::ScanCaller,
         INTEGRITY_FIELD,
@@ -35,30 +35,27 @@ pub mod rules;
 use rules::closes_message;
 
 /// Hold the writer of an Agent in this transaction.
-pub type FenceAgent<S> = for<'a> fn(
-    &'a S,
+pub type FenceAgent<A> = for<'a> fn(
+    &'a A,
     &'a AgentId,
     &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
 
 /// What the closing of a first message borrows from the application.
-pub struct ClosingWork<'c, S> {
-    pub store: &'c S,
+pub struct ClosingWork<'c, A, P> {
+    pub store: AgentLogs<'c, A, P>,
     pub binding: BindingRows<'c>,
-    pub fence_agent: FenceAgent<S>,
+    pub fence_agent: FenceAgent<A>,
 }
 
 /// A refusal before the dispatch still closes the first message that was kept for the command.
 /// This writes evidence, never an input or an invented turn.
 // formal: core — Close the first message of a command that was never dispatched. | MongoDB driver and Layer 2 binding | Prove the binding before the message is read, and hold the writer of the Agent before the message is changed. A missing Agent and a message past its queue change nothing. | trigger_first_messages::projection::rules::closes_message
-pub async fn close_undispatched<S>(
-    work: ClosingWork<'_, S>,
+pub async fn close_undispatched<A: Sync, P: ReadPort>(
+    work: ClosingWork<'_, A, P>,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
-) -> Result<(), TransactionLogError>
-where
-    S: CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<(), TransactionLogError> {
     let envelope = &command.receipt.envelope;
     let was_dispatched = command.work.dispatch.is_some();
     let is_first = envelope.is_first_message();
@@ -67,13 +64,13 @@ where
     }
     let row = work
         .store
-        .agents()
+        .agents
         .find_one(doc! {"_id": envelope.agent_id.as_str()})
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?;
     let Some(row) = row else { return Ok(()) };
-    let mut agent = S::Reads::read_agent(&row)?;
+    let mut agent = P::read_agent(&row)?;
     let binding = replay::receipt(work.binding, &agent, session, false).await?;
     let binding = binding.ok_or(SandboxStoreError::Conflict)?;
     binding.require_command(command).map_err(corrupt)?;
@@ -83,7 +80,7 @@ where
         return Ok(());
     }
     let fence_agent = work.fence_agent;
-    fence_agent(work.store, &agent.id, session).await?;
+    fence_agent(work.store.application, &agent.id, session).await?;
     let failure = command.work.failure.as_ref();
     let at = failure.map_or_else(now_rfc3339, |failure| failure.at.clone());
     message
@@ -107,31 +104,31 @@ pub fn is_queued(state: FirstMessageDelivery) -> bool {
 }
 
 // formal: core — Record the failed first message on the Agent and as the next entry of its log. | MongoDB driver and BSON | Scan the complete log first, replace the Agent at its read revision and log head, and insert the entry after it. A used up revision is a conflict, and a used up log has no next entry. Also decided by agent_access_requests::worker_rules::exactly_one_match. | agent_access_requests::worker_rules::next_claim_revision
-async fn append_failure<S>(
-    store: &S,
+async fn append_failure<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     row: &Document,
     prior: Agent,
     at: String,
     session: &mut ClientSession,
-) -> Result<(), TransactionLogError>
-where
-    S: CompleteLogReader<Caller = ScanCaller>,
-{
+) -> Result<(), TransactionLogError> {
     let (revision, last) = (prior.revision, prior.conversation.last_seq);
     let mut entries = Vec::new();
-    let summary = store
-        .scan_in_transaction(
-            ScanCaller::ConversationPublication,
-            &prior.id,
-            last,
-            session,
-            IntegrityFailurePolicy::Quarantine,
-            &mut |entry| {
-                entries.push(entry);
-                Ok(())
-            },
-        )
-        .await?;
+    let summary = complete(
+        store,
+        ScanCaller::ConversationPublication,
+        &prior.id,
+        last,
+        session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+        },
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await?;
     let mut agent = prior.clone();
     agent.revision = next_claim_revision(revision).ok_or(SandboxStoreError::Conflict)?;
     agent.conversation.last_seq =
@@ -163,7 +160,7 @@ where
         "_id": agent.id.as_str(), "revision": revision as i64, "last_seq": last as i64,
     };
     let written = store
-        .agents()
+        .agents
         .update_one(read, doc! {"$set": fields})
         .session(&mut *session)
         .await
@@ -172,7 +169,7 @@ where
         return Err(SandboxStoreError::Conflict.into());
     }
     store
-        .agent_log()
+        .agent_log
         .clone_with_type::<RawDocumentBuf>()
         .insert_one(&prepared.documents[0])
         .session(session)

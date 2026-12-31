@@ -12,16 +12,16 @@ use super::{
 };
 use crate::{
     agent_admission_replay_source::{ReplayRead, ReplaySourcePort},
-    agent_log_storage::legacy_proof::LegacyProofStore,
+    agent_log_segments::{log_store::LendLogs, read_observation::ReadPort},
     lifecycle_transaction::readback_rules::commit_readback_time,
 };
 
 /// Read an existing Agent back at the time of its unknown commit. The caller bounds the wait.
 /// Corrupt proof is refused without a quarantine, and no other Agent is selected.
 // formal: core — Confirm an existing Agent only when the replay at the commit time is exactly the admitted creation. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, then replay with the read-only policy and hand over the comparison. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn existing_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send + 'static>(
-    store: S,
-    evidence: &'static ReplayEvidence<S>,
+pub fn existing_admission_reader<A: ReplaySourcePort + Send + 'static, P: ReadPort + 'static>(
+    (store, lend): (A, LendLogs<A, P>),
+    evidence: &'static ReplayEvidence<A>,
     admission: AgentAdmission,
     expected: AgentCreation,
     at: Option<Timestamp>,
@@ -31,18 +31,13 @@ pub fn existing_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send +
 > {
     let at = commit_readback_time(at).map_err(|_| unresolved(EXISTING))?;
     Ok(async move {
-        let mut session = snapshot_at(store.client(), at, EXISTING).await?;
+        let logs = lend(&store);
+        let mut session = snapshot_at(logs.client, at, EXISTING).await?;
         let read = ReplayRead::UncertainSnapshot;
-        let replay = Box::pin(load_replay(
-            &store,
-            evidence,
-            &admission,
-            &mut session,
-            read,
-        ))
-        .await
-        .map_err(load_error)?
-        .map(|receipt| receipt.result());
+        let replay = Box::pin(load_replay(logs, evidence, &admission, &mut session, read))
+            .await
+            .map_err(load_error)?
+            .map(|receipt| receipt.result());
         // The original key, request, Agent, time, first prompt and revision must all be equal.
         let fact = match &replay {
             Some(replay) => ReadbackFact::Existing {
@@ -56,9 +51,9 @@ pub fn existing_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send +
 
 /// Read a reuse back at the time of its unknown commit. The caller bounds the wait.
 // formal: core — Confirm a reuse only when its publication stands and the replay names the same Agent, Worktree and first entry. | MongoDB snapshot session and typed equality | Refuse a missing time before any read, prove the publication, then replay in the same snapshot and hand over each value. Also decided by lifecycle_transaction::readback_rules::commit_readback_time. | agent_admission::records::rules::admission_readback
-pub fn reused_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send + 'static>(
-    store: S,
-    evidence: &'static ReplayEvidence<S>,
+pub fn reused_admission_reader<A: ReplaySourcePort + Send + 'static, P: ReadPort + 'static>(
+    (store, lend): (A, LendLogs<A, P>),
+    evidence: &'static ReplayEvidence<A>,
     admission: AgentAdmission,
     receipt: Box<ReusedReceipt>,
     at: Option<Timestamp>,
@@ -68,10 +63,11 @@ pub fn reused_admission_reader<S: LegacyProofStore + ReplaySourcePort + Send + '
 > {
     let at = commit_readback_time(at).map_err(|_| unresolved(REUSED))?;
     Ok(async move {
-        let mut session = snapshot_at(store.client(), at, REUSED).await?;
-        let recorded = receipt.recorded.matches(&store, &mut session).await?;
+        let logs = lend(&store);
+        let mut session = snapshot_at(logs.client, at, REUSED).await?;
+        let recorded = receipt.recorded.matches(logs, &mut session).await?;
         let replay = if recorded {
-            replay_at_snapshot(&store, evidence, &admission, &mut session).await?
+            replay_at_snapshot(logs, evidence, &admission, &mut session).await?
         } else {
             None
         };

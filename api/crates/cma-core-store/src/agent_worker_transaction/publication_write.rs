@@ -19,18 +19,18 @@ use super::{
 use crate::{
     agent_admission_errors::ApplyError,
     agent_log_segments::{
+        log_store::AgentLogs,
         publication::{request_digest, result_digest, PublicationIdentity},
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        read_observation::ReadPort,
+        transaction_scope::TransactionScope,
         writer_commit::{
-            publish_existing, publish_prepared, AggregateUpdate, PublicationInput,
-            PublicationStore, Recorded,
+            publish_existing, publish_prepared, AggregateUpdate, PublicationInput, Recorded,
         },
         writer_plan::capacity::AppendCapacity,
         TransactionLogError,
     },
     agent_log_storage::{
         legacy_append::{audit_checkpoint, prepare_append, PreparedAppend},
-        legacy_proof::LegacyProofStore,
         summary::LogSummary,
         INTEGRITY_FIELD,
     },
@@ -82,7 +82,7 @@ impl WorkerPublication {
 }
 
 /// A staged log with the store that captures its source.
-pub type StagedLog<'a, 'store, S> = (&'a AdoptionStore<'store, S>, &'a Prepared);
+pub type StagedLog<'a, 'store, A> = (&'a AdoptionStore<'store, A, P>, &'a Prepared);
 
 // formal: core — Name a publication that interrupts the turn of its Agent. | Layer 2 log entry | View the first entry as the capacity evidence that names it. | agent_worker_transaction::publication_write::rules::interrupted_turn
 pub fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -197,9 +197,9 @@ pub fn worker_publication(
 
 /// Publish on an Agent with segments, or adopt its staged segments. Nothing is recorded for an Agent without them.
 // formal: core — Adopt a staged log, else publish on the stored segments, else leave the log to the caller. | MongoDB driver | A driver error reports the phase that it ended. | agent_worker_transaction::publication_write::rules::published_log
-pub async fn publish_log<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &S,
-    staged: Option<StagedLog<'_, '_, S>>,
+pub async fn publish_log<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
+    staged: Option<StagedLog<'_, '_, A>>,
     source: PublishedAgent<'_>,
     segmented: bool,
     scope: &mut TransactionScope<'_>,
@@ -222,8 +222,8 @@ pub async fn publish_log<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: no decision — Publish the prepared Agent and log on the stored segments.
-async fn publish_segments<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &S,
+async fn publish_segments<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     source: PublishedAgent<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Recorded, ApplyError> {
@@ -233,8 +233,8 @@ async fn publish_segments<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: no decision — Capture the staged source in this transaction, hold its witness and publish on its segments.
-async fn adopt_segments<S: PublicationStore<Identity = TransactionIdentity>>(
-    (store, staged): StagedLog<'_, '_, S>,
+async fn adopt_segments<A: Sync, P: ReadPort>(
+    (store, staged): StagedLog<'_, '_, A>,
     source: PublishedAgent<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Recorded, ApplyError> {
@@ -253,8 +253,8 @@ async fn adopt_segments<S: PublicationStore<Identity = TransactionIdentity>>(
 
 /// Continue the checkpoint of a proved log, or audit the complete one.
 // formal: core — Keep a stored checkpoint, and audit every entry of a log without one. | MongoDB driver, BSON and Layer 2 checkpoints | The audit names its own rule. | agent_log_storage::semantic_audit::rules::audit_step
-pub(super) async fn prior_checkpoint<S: LegacyProofStore>(
-    store: &S,
+pub(super) async fn prior_checkpoint<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     current: &Agent,
     (summary, entries): (&LogSummary, &[AgentLogEntry]),
     session: &mut ClientSession,
@@ -267,8 +267,8 @@ pub(super) async fn prior_checkpoint<S: LegacyProofStore>(
 
 /// Append the log of one publication behind its proved history, and write the Agent with the new proof.
 // formal: core — Give a Stop on a full log the reserve of a Delete when its evidence allows it. | MongoDB driver and BSON | The checkpoint is audited before the append is prepared, and the Agent is written before its rows. Also decided by agent_worker_capacity::rules::publication_reserve and agent_worker_capacity::rules::stop_may_use_delete. | agent_worker_transaction::publication_write::rules::uses_delete_reserve
-pub async fn append_history<S: LegacyProofStore>(
-    (store, core): (&S, &CoreStore),
+pub async fn append_history<A: Sync, P: ReadPort>(
+    (store, core): (AgentLogs<'_, A, P>, &CoreStore),
     source: PublishedAgent<'_>,
     (next, logs): (&Agent, &[AgentLogEntry]),
     history: &History,
@@ -330,7 +330,7 @@ pub async fn advance_agent(
         "channel_history_seal": {"$exists": false},
     });
     let advanced = store
-        .agents()
+        .agents
         .update_one(filter, doc! {"$set": fields})
         .session(session)
         .await

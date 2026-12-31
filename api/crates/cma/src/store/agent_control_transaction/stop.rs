@@ -79,7 +79,7 @@ pub(super) async fn schedule(
                 let reconcile_store = store.clone();
                 let reconciled = wait_for_reconciliation("Agent control admission", async move {
                     reconcile_control(
-                        (&reconcile_store, reconcile_store.core()),
+                        (reconcile_store.logs(), reconcile_store.core()),
                         READERS,
                         (&operation, result.agent()),
                         &recorded,

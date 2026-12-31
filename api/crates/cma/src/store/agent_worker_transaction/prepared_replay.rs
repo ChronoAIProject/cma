@@ -95,7 +95,7 @@ async fn apply_startup(
         at,
     } = ready;
     let written = write_startup_ready(
-        (store, store.core()),
+        (store.logs(), store.core()),
         StartupReadyWrite {
             row: &row,
             current: &current,
@@ -197,7 +197,7 @@ async fn reconcile_startup(
                 return Ok(StartupOutcome::Unresolved);
             };
             let current = read_agent(&row).map_err(invalid)?;
-            let source = (store, &readback_steps());
+            let source = (store.logs(), &readback_steps());
             core.read_startup_receipt(source, claim, proof, (&row, &current), &mut session)
                 .await
         }

@@ -1,9 +1,9 @@
 //! Gap-free Mongo log for agent conversation and tool events.
 
+use super::agent_log_integrity::TransactionLogError;
 pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
-use super::agent_log_integrity::{Audit, TransactionLogError};
 use super::agent_log_reads::{read_window, snapshot_session, Window};
 use super::agent_log_segment_reads::{transcript_page, AnswerReader, LEGACY_PAGES};
 use super::agent_log_segments::capture::CaptureMode;
@@ -49,7 +49,15 @@ pub(super) mod keyed {
         kind: AgentLogKind,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
         let writer = store.agent_writes.lock(id);
-        shared::append(store, writer, id, identity, &kind, enqueue_suggestions).await
+        shared::append(
+            store.logs(),
+            writer,
+            id,
+            identity,
+            &kind,
+            enqueue_suggestions,
+        )
+        .await
     }
 }
 #[cfg(test)]
@@ -77,9 +85,17 @@ pub(in crate::store) async fn append_in_transaction(
     appended_at: String,
     kind: AgentLogKind,
 ) -> Result<AgentLogEntry, TransactionLogError> {
-    let audit = Audit::new(store, ScanCaller::Other);
     let (at, enqueue) = (appended_at.as_str(), enqueue_suggestions);
-    append::append_in_transaction(store, &audit, session, id, at, &kind, enqueue).await
+    append::append_in_transaction(
+        store.logs(),
+        ScanCaller::Other,
+        session,
+        id,
+        at,
+        &kind,
+        enqueue,
+    )
+    .await
 }
 
 #[async_trait::async_trait]
@@ -106,20 +122,22 @@ impl AgentLogStore for MongoSandboxStore {
         kind: AgentLogKind,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
         self.prepare_fleet_log(agent_id).await;
-        let audit = Audit::new(self, ScanCaller::Other);
         let (at, enqueue) = (appended_at.as_str(), enqueue_suggestions);
-        let unknown = match append::append(self, &audit, agent_id, at, &kind, enqueue).await? {
-            Appended::Stored(entry) => {
-                published(from_ref(&entry), "committed");
-                return Ok(entry);
-            }
-            Appended::Unknown(unknown) => unknown,
-        };
+        let unknown =
+            match append::append(self.logs(), ScanCaller::Other, agent_id, at, &kind, enqueue)
+                .await?
+            {
+                Appended::Stored(entry) => {
+                    published(from_ref(&entry), "committed");
+                    return Ok(entry);
+                }
+                Appended::Unknown(unknown) => unknown,
+            };
         let commit_error = unknown.error.clone();
         let store = self.clone();
         wait_for_reconciliation("agent log commit", async move {
             let proof = ScanCaller::UnknownCommitProof;
-            let confirmed = unknown.read_back(&store, proof).await?;
+            let confirmed = unknown.read_back(store.logs(), proof).await?;
             published(from_ref(&confirmed), "reconciled");
             Ok(confirmed)
         })
@@ -169,7 +187,7 @@ impl AgentLogStore for MongoSandboxStore {
         agent_id: &AgentId,
         sequence: u64,
     ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-        super::agent_log_store::point(self, agent_id, sequence).await
+        super::agent_log_store::point(self.logs(), agent_id, sequence).await
     }
 
     async fn visit_agent_log_range(
@@ -180,8 +198,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, false, visit)
-            .await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            false,
+            visit,
+        )
+        .await
     }
 
     async fn visit_agent_log_page_with_predecessor(
@@ -192,7 +218,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, true, visit).await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            true,
+            visit,
+        )
+        .await
     }
 
     async fn visit_agent_log_page_with_tail(
@@ -203,7 +238,16 @@ impl AgentLogStore for MongoSandboxStore {
         limit: u16,
         visit: &mut (dyn FnMut(AgentLogEntry) -> Result<(), SandboxStoreError> + Send),
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::visit_page(self, agent_id, after, through, limit, true, visit).await
+        super::agent_log_store::visit_page(
+            self.logs(),
+            agent_id,
+            after,
+            through,
+            limit,
+            true,
+            visit,
+        )
+        .await
     }
 
     async fn agent_log_prefix_with_tail(

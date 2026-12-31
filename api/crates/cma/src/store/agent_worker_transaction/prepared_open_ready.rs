@@ -84,13 +84,13 @@ pub(in crate::store) async fn verify_startup_source(
         titled: |store, (row, current), claim, session| {
             Box::pin(async move {
                 let validate = crate::sandbox::validate_skill_selection;
-                title_history::matches(store, row, current, claim, validate, session)
+                title_history::matches(store.logs(), row, current, claim, validate, session)
                     .await
                     .map_err(title_error)
             })
         },
     };
     let core = store.core();
-    core.verify_startup_source((store, &steps), claim, proof, session)
+    core.verify_startup_source((store.logs(), &steps), claim, proof, session)
         .await
 }

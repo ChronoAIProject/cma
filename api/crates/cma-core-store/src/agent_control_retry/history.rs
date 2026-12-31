@@ -3,10 +3,9 @@ use super::{
     is_capacity_marker, legacy_capacity_hint, retained_retry_matches, rules::history_kept,
 };
 use crate::{
-    agent_log_segments::TransactionLogError,
+    agent_log_segments::{log_store::AgentLogs, read_observation::ReadPort, TransactionLogError},
     agent_log_storage::{
-        append_readback::CompleteLogReader,
-        complete_scan::IntegrityFailurePolicy,
+        complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
         legacy_proof::{proof_result, trusted_summary_and_tail_at_head},
         parse_integrity,
         scan_telemetry::ScanCaller,
@@ -42,8 +41,8 @@ pub struct RetriedControl<'a> {
 
 /// Prove the history up to the observed end. A complete audit also returns the time of its end.
 // formal: core — Use the kept summary of a recently audited log, else read the whole log. | MongoDB driver, BSON and Layer 2 checkpoint | Read the kept summary before the scan and check the entries only behind the observed end. Also decided by agent_control_retry::rules::history_kept, agent_control_retry::history::rules::scan_reason and agent_control_retry::history::rules::history_end. | agent_control_retry::history::rules::kept_step
-pub async fn legacy_history<S: CompleteLogReader<Caller = ScanCaller>>(
-    store: &S,
+pub async fn legacy_history<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     retry: RetriedControl<'_>,
     session: &mut ClientSession,
 ) -> Result<(LogSummary, Option<Instant>), TransactionLogError> {
@@ -82,20 +81,23 @@ pub async fn legacy_history<S: CompleteLogReader<Caller = ScanCaller>>(
         ScanCaller::WorkerPublication(lease.op_kind),
     );
     let mut entries = Vec::new();
-    let mut keep = |entry: AgentLogEntry| {
+    let keep = |entry: AgentLogEntry| {
         entries.push(entry);
         Ok(())
     };
-    let summary = store
-        .scan_in_transaction(
-            caller,
-            &agent.id,
-            agent.conversation.last_seq,
-            session,
-            IntegrityFailurePolicy::Quarantine,
-            &mut keep,
-        )
-        .await?;
+    let summary = complete(
+        store,
+        caller,
+        &agent.id,
+        agent.conversation.last_seq,
+        session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+        },
+        keep,
+    )
+    .await?;
     let same_end = entries.last() == observed_tail;
     let checked = same_end
         .then(|| AgentLogCheckpoint::from_entries(agent, &entries))

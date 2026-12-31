@@ -272,7 +272,7 @@ async fn load_for_inspection(
             .flatten()
         {
             Some(facts) => Some(facts),
-            None => match capture_segmented(store, agent, session).await {
+            None => match capture_segmented(store.logs(), agent, session).await {
                 Ok(source) => source.map(|source| {
                     (
                         source.max_opened_generation(),

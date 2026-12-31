@@ -4,7 +4,8 @@ use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
     agent_admission_errors::ApplyError,
     agent_log_segments::{
-        capture::{capture_transaction, CaptureStore, CapturedLog},
+        capture::{capture_transaction, CapturedLog},
+        read_observation::ReadPort,
         transaction_scope::{TransactionIdentity, TransactionScope},
         writer_admission::Admission,
         writer_bootstrap::BootstrapPlan,
@@ -67,9 +68,9 @@ impl Prepared {
     }
 
     // formal: no decision — Capture the source of the staged log.
-    pub async fn capture<S: CaptureStore<Identity = TransactionIdentity>>(
+    pub async fn capture<A: Sync, P: ReadPort>(
         &self,
-        store: &AdoptionStore<'_, S>,
+        store: &AdoptionStore<'_, A, P>,
         row: &Document,
         current: &Agent,
         mutation: &AgentWorkMutation,
@@ -114,7 +115,7 @@ pub async fn bind_event(
     published.sandbox_event_seq = Some(event.seq);
     let agent = event_agent(&event.kind).ok_or_else(unresolved)?;
     let saved = store
-        .agents()
+        .agents
         .update_one(
             doc! {"_id": agent.as_str(), FIELD: expected},
             doc! {"$set": {FIELD: published.document()?}},
@@ -131,9 +132,9 @@ pub async fn bind_event(
 /// Prove the staged source again in the transaction of the publication, and capture its log.
 #[doc(hidden)]
 // formal: core — Capture the log only behind the unchanged witness, source and parents. | Layer 2 Agent, BSON, clock and MongoDB driver | Read and fence the parents on the same session before the capture. Also decided by agent_log_storage::rollout_slots::rules::slot_fingerprint_matches. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn capture_source<S: CaptureStore<Identity = TransactionIdentity>>(
+pub async fn capture_source<A: Sync, P: ReadPort>(
     witness: &Witness,
-    store: &AdoptionStore<'_, S>,
+    store: &AdoptionStore<'_, A, P>,
     row: &Document,
     current: &Agent,
     mutation: &AgentWorkMutation,

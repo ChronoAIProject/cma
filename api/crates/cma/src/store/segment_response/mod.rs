@@ -231,12 +231,12 @@ impl ReadPort for Source<'_> {
     }
 
     async fn verify_command_at(
-        &self,
+        self,
         binding: &CommandOutputBinding,
         head: &ReadHead,
         session: &mut ClientSession,
     ) -> Result<(), SandboxStoreError> {
-        super::agent_log_store::verify_command_at(self.0, binding, head, session)
+        super::agent_log_store::verify_command_at(self.0.logs(), binding, head, session)
             .await
             .map(|_| ())
     }

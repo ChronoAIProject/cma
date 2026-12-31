@@ -334,7 +334,7 @@ async fn read_settled_stop(
         return Ok(false);
     }
     history
-        .verify(store, &mut session)
+        .verify(store.logs(), &mut session)
         .await
         .map_err(unavailable_store)?;
     Ok(true)

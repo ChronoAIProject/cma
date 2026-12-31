@@ -41,7 +41,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
     if source.agent() != current {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let mut filter = fence_filter_scoped(store, current, scope).await?;
+    let mut filter = fence_filter_scoped(store.logs(), current, scope).await?;
     let Some(change) = change else {
         let result = scope
             .update_one(

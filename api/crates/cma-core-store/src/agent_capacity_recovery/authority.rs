@@ -5,7 +5,9 @@ use super::{
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
-    agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
+    agent_log_segments::{
+        log_store::AgentLogs, transaction_scope::TransactionScope, TransactionLogError,
+    },
     workspaces::read_workspace,
     worktrees::read_worktree,
     CoreStore, DOCUMENT_SCHEMA_VERSION,
@@ -48,8 +50,8 @@ pub struct RecoveryLineageStore<'a> {
 }
 
 /// The application's segmented log and Core Store beside the records of the ancestry.
-pub struct RecoveryStore<'a, S> {
-    pub log: &'a S,
+pub struct RecoveryStore<'a, A, P> {
+    pub log: AgentLogs<'a, A, P>,
     pub core: &'a CoreStore,
     pub lineage: RecoveryLineageStore<'a>,
 }

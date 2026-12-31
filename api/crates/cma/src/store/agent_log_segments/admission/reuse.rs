@@ -4,13 +4,17 @@ use layer2_core::sandbox::SandboxReviveCause;
 
 use super::first_message::{evidence_rows, reservation};
 use super::parent::child_parent;
+use crate::store::agent_log_segments::source_keys::CmaReadPort;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::trigger_first_messages;
 
 /// Lend the rows and both operations. A Sandbox is revived when its operation returns an event.
-pub(super) fn reuse_work(store: &MongoSandboxStore) -> ReuseWork<'_, MongoSandboxStore> {
+pub(super) fn reuse_work(
+    store: &MongoSandboxStore,
+) -> ReuseWork<'_, MongoSandboxStore, CmaReadPort> {
     ReuseWork {
         core: store.core(),
+        log: store.logs(),
         evidence: evidence_rows(store),
         reservation: reservation(store),
         advance_sandbox: |store, admission, sandbox, workspace, scope| {

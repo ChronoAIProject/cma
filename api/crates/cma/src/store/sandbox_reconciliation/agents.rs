@@ -43,7 +43,7 @@ pub(in crate::store) async fn settle_reopen_agents<'session>(
     };
     let mut legacy = Vec::new();
     for current in agents {
-        if let Some(source) = capture_segmented_scoped(store, current, &mut scope).await? {
+        if let Some(source) = capture_segmented_scoped(store.logs(), current, &mut scope).await? {
             let change = changes.iter().find(|change| change.agent.id == current.id);
             scoped::publish_agent(
                 store, sandbox, current, &source, change, request, &mut scope,
@@ -205,7 +205,7 @@ pub(super) async fn validate_agents(
 ) -> Result<Vec<(Agent, Source)>, ApplyError> {
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
-        if let Some(source) = capture_segmented(store, &agent, session).await? {
+        if let Some(source) = capture_segmented(store.logs(), &agent, session).await? {
             source
                 .projection()
                 .validate_aggregate(&agent)
@@ -263,7 +263,7 @@ pub(super) async fn publish_agents(
     let mut published = AgentPublications::default();
     let mut encoded_logs = Vec::new();
     for (current, complete) in rows {
-        let mut filter = fence_filter(store, &current, session).await?;
+        let mut filter = fence_filter(store.logs(), &current, session).await?;
         let complete = match complete {
             Source::Legacy(summary) => Some(summary),
             Source::Head(_) => None,

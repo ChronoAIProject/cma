@@ -38,10 +38,10 @@ impl MongoSandboxStore {
                 Stage::RestartReady,
                 (self, &restart),
                 |&(store, restart), scope| {
-                    Box::pin(restart.settle((store, store.core()), &SETTLEMENT_STEPS, scope))
+                    Box::pin(restart.settle((store.logs(), store.core()), &SETTLEMENT_STEPS, scope))
                 },
             )
             .await?;
-        restart.finish((self, self.core()), completion).await
+        restart.finish((self.logs(), self.core()), completion).await
     }
 }

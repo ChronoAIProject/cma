@@ -60,7 +60,7 @@ pub(in crate::store::sandbox_reconciliation) async fn apply_scoped(
     let mut segmented = Vec::new();
     let mut legacy = Vec::new();
     for agent in all {
-        if let Some(source) = capture_segmented_scoped(store, &agent, &mut scope).await? {
+        if let Some(source) = capture_segmented_scoped(store.logs(), &agent, &mut scope).await? {
             source
                 .projection()
                 .validate_aggregate(&agent)

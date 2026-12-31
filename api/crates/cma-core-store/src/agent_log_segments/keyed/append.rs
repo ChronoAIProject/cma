@@ -26,14 +26,15 @@ use super::{
 use crate::{
     agent_log_segments::{
         capture::capture_transaction,
+        log_store::AgentLogs,
         publication::{result_digest, PublicationIdentity},
         read_format,
         read_observation::ReadPort,
         reads::certified::read_head,
-        transaction_scope::{TransactionIdentity, TransactionScope},
+        transaction_scope::TransactionScope,
         writer_admission::{Admission, AdmissionKind},
         writer_bootstrap::BootstrapPlan,
-        writer_commit::{self, AggregateUpdate, PublicationInput, PublicationStore},
+        writer_commit::{self, AggregateUpdate, PublicationInput},
         writer_plan::{needs_normal_rollover, AppendCapacity},
         writer_readback::replay,
         TransactionLogError,
@@ -45,7 +46,9 @@ use crate::{
         },
         legacy_proof::rules::agent_unchanged,
     },
-    sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS,
+    sandbox_storage::{
+        agent_records::agent_replacement_fields, retirement_receipt::TRANSACTION_ATTEMPTS,
+    },
     transaction_terminal::{
         publication::{commit_transaction_with_refusal, CommitOutcome, PrecommitRefusal},
         GuardedTerminal,
@@ -77,13 +80,13 @@ fn requested(
 
 /// Append this entry once. The writer lock is taken after the request is checked and held to the end.
 // formal: blocked — Repeat an attempt that kept nothing. | async MongoDB calls | rules::start_end, rules::step_end and rules::commit_end alone let another attempt start. | agent_log_keyed_publication::an_append_ends_when_its_attempts_are_used
-pub async fn append<S: PublicationStore<Identity = TransactionIdentity>, G>(
-    store: &S,
+pub async fn append<A: Sync, P: ReadPort, G>(
+    store: AgentLogs<'_, A, P>,
     writer: impl Future<Output = G>,
     id: &AgentId,
     identity: &AgentLogPublicationIdentity,
     kind: &AgentLogKind,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<AgentLogEntry, SandboxStoreError> {
     let operation = requested(identity)?;
     let _writer = writer.await;
@@ -99,12 +102,12 @@ pub async fn append<S: PublicationStore<Identity = TransactionIdentity>, G>(
 
 /// No result means that nothing was kept and another attempt may start.
 // formal: blocked — Run the steps of one attempt in their order. | async MongoDB calls | Every failed step names its own rule. Suggestions follow enqueues_suggestions. | agent_log_keyed_publication::an_append_ends_when_its_attempts_are_used
-async fn attempt<S: PublicationStore<Identity = TransactionIdentity>>(
-    store: &S,
+async fn attempt<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     operation: &PublicationIdentity,
     kind: &AgentLogKind,
-    enqueue: EnqueueSuggestions<S>,
+    enqueue: EnqueueSuggestions<A>,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     if let Some(entry) = replay(store, id, operation, kind).await? {
         return Ok(Some(entry));
@@ -112,7 +115,7 @@ async fn attempt<S: PublicationStore<Identity = TransactionIdentity>>(
     ensure_clear(store, id).await?;
     let (current, entry, admission) = source(store, id, operation, kind).await?;
     let (admission, bootstrap) = prepare(store, &current, operation, admission).await?;
-    let mut session = match store.client().start_session().await {
+    let mut session = match store.client.start_session().await {
         Ok(session) => session,
         Err(error) => {
             return match start_end(driver_fault(&error), None) {
@@ -150,7 +153,14 @@ async fn attempt<S: PublicationStore<Identity = TransactionIdentity>>(
         Err(error) => return claimed.failed_publication(session, error).await,
     };
     if enqueues_suggestions(appended_event(&entry.kind)) {
-        if let Err(error) = enqueue(store, &attempted.next, from_ref(&entry), session).await {
+        if let Err(error) = enqueue(
+            store.application,
+            &attempted.next,
+            from_ref(&entry),
+            session,
+        )
+        .await
+        {
             return claimed.failed_enqueue(session, error).await.map(|()| None);
         }
     }
@@ -160,27 +170,27 @@ async fn attempt<S: PublicationStore<Identity = TransactionIdentity>>(
 /// The Agent of one snapshot, its next entry and the admission that its log needs.
 // formal: core — Ask for an activation or a rollover, or for no admission. | MongoDB driver | Read the Agent and its head in one snapshot. The rollover names its own rule. | agent_log_segments::keyed::rules::admission_kind
 #[doc(hidden)]
-pub async fn source<S: PublicationStore>(
-    store: &S,
+pub async fn source<A: Sync, P: ReadPort>(
+    store: AgentLogs<'_, A, P>,
     id: &AgentId,
     operation: &PublicationIdentity,
     kind: &AgentLogKind,
 ) -> Result<(Agent, AgentLogEntry, Option<AdmissionKind>), SandboxStoreError> {
     let mut snapshot = store
-        .client()
+        .client
         .start_session()
         .snapshot(true)
         .await
         .map_err(driver)?;
     let row = store
-        .agents()
+        .agents
         .find_one(doc! {"_id":id.as_str()})
         .read_concern(ReadConcern::snapshot())
         .session(&mut snapshot)
         .await
         .map_err(driver)?
         .ok_or(SandboxStoreError::NotFound)?;
-    let current = S::Reads::read_agent(&row)?;
+    let current = P::read_agent(&row)?;
     let entry = next_entry(&current, id, &operation.appended_at, kind)?;
     let rollover = if read_format(&row)?.is_some() {
         let head = read_head(store, &row, &mut snapshot, true)
@@ -196,14 +206,14 @@ pub async fn source<S: PublicationStore>(
 
 /// One entry whose durable claim is stored. The claim is released only after a known abort.
 #[doc(hidden)]
-pub struct Claimed<'a, S> {
-    pub store: &'a S,
+pub struct Claimed<'a, A, P> {
+    pub store: AgentLogs<'a, A, P>,
     pub operation: &'a PublicationIdentity,
     pub entry: &'a AgentLogEntry,
     pub claim: Claim,
 }
 
-impl<S: PublicationStore<Identity = TransactionIdentity>> Claimed<'_, S> {
+impl<A: Sync, P: ReadPort> Claimed<'_, A, P> {
     /// A typed start refusal precedes consumption and publication; no commit or
     /// protected effect can have been sent. Unknown driver results still retain
     /// this exact durable claim.
@@ -241,11 +251,11 @@ impl<S: PublicationStore<Identity = TransactionIdentity>> Claimed<'_, S> {
     ) -> Result<Attempt, TransactionLogError> {
         let filter = doc! {"_id":current.id.as_str()};
         let row = scope
-            .find_one(self.store.agents(), filter.clone())
+            .find_one(self.store.agents, filter.clone())
             .await
             .map_err(TransactionLogError::Driver)?
             .ok_or(SandboxStoreError::NotFound)?;
-        let stored = S::Reads::read_agent(&row)?;
+        let stored = P::read_agent(&row)?;
         if !agent_unchanged(&stored, current, <Agent as PartialEq>::eq) {
             return Err(SandboxStoreError::Conflict.into());
         }
@@ -281,7 +291,7 @@ impl<S: PublicationStore<Identity = TransactionIdentity>> Claimed<'_, S> {
         current: &Agent,
         next: &Agent,
     ) -> Result<Document, SandboxStoreError> {
-        let mut fields = S::replacement_fields(next)?;
+        let mut fields = agent_replacement_fields(next)?;
         carry_checkpoint(self.entry, row, current, next, &mut fields)?;
         Ok(fields)
     }
