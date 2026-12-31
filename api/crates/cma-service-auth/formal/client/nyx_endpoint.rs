@@ -14,6 +14,16 @@ pub fn check_issuer_url(scheme: &str, host: Option<&str>, fields: &UrlFields<'_>
     let remote = accepts_issuer_url("http", Some("identity.test"), &root);
     let secure = accepts_issuer_url("https", Some("identity.test"), &root);
     let hostless = accepts_issuer_url("https", None, &root);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("/");
+        reveal_strlit("http");
+        reveal_strlit("https");
+        reveal_strlit("127.0.0.1");
+        reveal_strlit("identity.test");
+        reveal_strlit("localhost");
+        reveal_strlit("[::1]");
+    }
     assert(local && !remote && secure && !hostless); // checks issuer_url_rule as nyx-issuer-url with nyx_endpoint::check_issuer_url in nyx_endpoint::issuer_and_client_configuration_require_exact_inputs
 
     let allowed = accepts_issuer_url(scheme, host, fields);
@@ -39,6 +49,13 @@ pub fn check_resource_url(resource: &str, issuer: &str, path: &str, fields: &Url
     let matching = accepts_resource_url("https://id.test:8443", "https://id.test:8443", "/proxy/service", &parts);
     let port_mismatch = accepts_resource_url("https://id.test:8443", "https://id.test", "/proxy/service", &parts);
     let path_mismatch = accepts_resource_url("https://id.test:8443", "https://id.test:8443", "/proxy/other", &parts);
+    proof {
+        reveal_strlit("");
+        reveal_strlit("https://id.test:8443");
+        reveal_strlit("https://id.test");
+        reveal_strlit("/proxy/service");
+        reveal_strlit("/proxy/other");
+    }
     assert(matching && !port_mismatch && !path_mismatch); // checks resource_url_rule as nyx-resource-url with nyx_endpoint::check_resource_url in nyx_endpoint::issuer_and_client_configuration_require_exact_inputs
 
     let allowed = accepts_resource_url(resource, issuer, path, fields);
