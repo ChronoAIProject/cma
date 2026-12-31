@@ -56,7 +56,7 @@ pub async fn publish_prepared(
 }
 
 // formal: core — Bind the Agent, Head, projection and preceding seal in the same snapshot. | MongoDB driver | Use the supplied database, session and snapshot for the ordered captured-state reads. | agent_log_segments::active_proof::prepare::rules::preceding_ordinal
-pub async fn current<P: ReadPort>(
+pub async fn read_current<P: ReadPort>(
     database: &Database,
     agent_id: &str,
     session: &mut ClientSession,
