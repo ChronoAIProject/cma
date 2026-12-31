@@ -417,7 +417,9 @@ fn snapshot_content_refusal_starts_with_deletion_and_uid() {
         "metadata":{"deletionTimestamp":"2025-01-01T00:00:00Z"}
     }))
     .unwrap();
-    let validate = |content| validate_content(content, "fixture", "snapshot-uid", "snapshot");
+    let validate = |content: &kube::api::DynamicObject| {
+        validate_content(content, "fixture", "snapshot-uid", "snapshot")
+    };
     assert_eq!(
         validate(&object),
         Err("native snapshot content is deleting")
