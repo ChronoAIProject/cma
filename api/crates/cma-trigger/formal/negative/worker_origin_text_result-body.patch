@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2140,3 +2140,3 @@
+ pub fn worker_origin_text_allowed(value: &str) -> bool {
+-    value.as_bytes().len() <= 128
++    value.as_bytes().len() <= 129
+         && value.chars().any(

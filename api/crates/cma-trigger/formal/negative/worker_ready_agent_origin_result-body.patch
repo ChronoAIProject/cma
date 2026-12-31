@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1891,3 +1891,3 @@
+@@ -2181,3 +2181,3 @@
          || match origin {
--            Some((source, valid)) => source == trigger && valid,
-+            Some((source, valid)) => valid,
+-            Some((source, launch)) => source == trigger && worker_origin_text_allowed(launch),
++            Some((source, launch)) => worker_origin_text_allowed(launch),
              None => false,

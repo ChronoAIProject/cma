@@ -20,7 +20,7 @@ use crate::rules::{
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::effects::EffectOutcome;
-use super::support::{domain_error, missing_resource, valid_origin_id, validate_agent_id};
+use super::support::{domain_error, missing_resource, validate_agent_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -413,11 +413,7 @@ fn valid_agent(
         AgentOrigin::Trigger {
             trigger_id,
             launch_id,
-        } => Some((
-            trigger_id.as_str(),
-            launch_id.as_str(),
-            reused && valid_origin_id(launch_id),
-        )),
+        } => Some((trigger_id.as_str(), launch_id.as_str())),
         AgentOrigin::Manual
         | AgentOrigin::Lifecycle { .. }
         | AgentOrigin::WorkspaceProfile { .. } => None,
@@ -454,7 +450,7 @@ fn valid_ready_agent(agent: &Agent, launch: &Launch) -> bool {
         AgentOrigin::Trigger {
             trigger_id,
             launch_id,
-        } => Some((trigger_id.as_str(), !reused && valid_origin_id(launch_id))),
+        } => Some((trigger_id.as_str(), launch_id.as_str())),
         AgentOrigin::Manual
         | AgentOrigin::Lifecycle { .. }
         | AgentOrigin::WorkspaceProfile { .. } => None,
@@ -486,17 +482,13 @@ fn agent_identity_matches(agent: &Agent, launch: &Launch) -> bool {
 }
 
 pub(super) fn valid_creation_key(agent: &Agent) -> bool {
-    let (kind, valid_lifecycle) = match &agent.origin {
-        AgentOrigin::Manual => (AgentCreationKind::Manual, false),
-        AgentOrigin::Lifecycle { operation_id } => {
-            (AgentCreationKind::Lifecycle, valid_origin_id(operation_id))
-        }
-        AgentOrigin::WorkspaceProfile { .. } => (AgentCreationKind::WorkspaceProfile, false),
-        AgentOrigin::Trigger { .. } => (AgentCreationKind::Trigger, false),
+    let kind = match &agent.origin {
+        AgentOrigin::Manual => AgentCreationKind::Manual,
+        AgentOrigin::Lifecycle { operation_id } => AgentCreationKind::Lifecycle(operation_id),
+        AgentOrigin::WorkspaceProfile { .. } => AgentCreationKind::WorkspaceProfile,
+        AgentOrigin::Trigger { .. } => AgentCreationKind::Trigger,
     };
-    let Some(prefix) =
-        agent_creation_namespace(kind, agent.creation_key.as_bytes(), valid_lifecycle)
-    else {
+    let Some(prefix) = agent_creation_namespace(kind, agent.creation_key.as_bytes()) else {
         return false;
     };
     let suffix = match &agent.origin {

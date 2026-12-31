@@ -2270,13 +2270,13 @@ fn worker_origins_preserve_created_and_reused_boundaries() {
         "this"
     ));
     assert!(!worker_agent_origin(
-        Some(("another", "this", true)),
+        Some(("another", "this")),
         false,
         "trigger",
         "this"
     ));
     assert!(worker_agent_origin(
-        Some(("trigger", "this", true)),
+        Some(("trigger", "this")),
         false,
         "trigger",
         "this"
@@ -2285,12 +2285,12 @@ fn worker_origins_preserve_created_and_reused_boundaries() {
     assert!(!worker_agent_origin(None, false, "trigger", "this"));
     assert!(!worker_ready_agent_origin(
         false,
-        Some(("another", true)),
+        Some(("another", "this")),
         "trigger"
     ));
     assert!(worker_ready_agent_origin(
         false,
-        Some(("trigger", true)),
+        Some(("trigger", "this")),
         "trigger"
     ));
     assert!(worker_ready_agent_origin(true, None, "trigger"));
@@ -2325,27 +2325,27 @@ fn worker_creation_key_preserves_origin_namespaces() {
     assert!(!launch_key_has_prefix(b"a", b"ab"));
     assert!(launch_key_has_prefix(b"abc", b"ab"));
     assert_eq!(
-        agent_creation_namespace(Lifecycle, b"lifecycle:abc", false),
+        agent_creation_namespace(Lifecycle(""), b"lifecycle:abc"),
         None
     );
     assert_eq!(
-        agent_creation_namespace(Lifecycle, b"lifecycle:abc", true),
+        agent_creation_namespace(Lifecycle("abc"), b"lifecycle:abc"),
         Some("lifecycle:")
     );
     assert_eq!(
-        agent_creation_namespace(Manual, b"trigger:abc", true),
+        agent_creation_namespace(Manual, b"trigger:abc"),
         Some("manual:")
     );
     assert_eq!(
-        agent_creation_namespace(WorkspaceProfile, b"trigger:abc", true),
+        agent_creation_namespace(WorkspaceProfile, b"trigger:abc"),
         Some("workspace-profile:")
     );
     assert_eq!(
-        agent_creation_namespace(Trigger, b"trigger-profile:abc", true),
+        agent_creation_namespace(Trigger, b"trigger-profile:abc"),
         Some("trigger-profile:")
     );
     assert_eq!(
-        agent_creation_namespace(Trigger, b"trigger-profiles:abc", true),
+        agent_creation_namespace(Trigger, b"trigger-profiles:abc"),
         Some("trigger:")
     );
     assert!(!agent_creation_key_matches(None, "manual:agt_a"));
@@ -2838,4 +2838,57 @@ fn worker_legacy_refusal_requires_a_failed_zero_attempt_record() {
     assert!(!worker_legacy_pre_dispatch_failure(
         false, Queued, Completed, 0
     ));
+}
+
+
+#[test]
+fn worker_origin_text_uses_utf8_width_and_rejects_blank_or_control_text() {
+    let last = "é".repeat(64);
+    let first_too_long = format!("{last}a");
+    assert!(worker_origin_text_allowed(&last));
+    assert!(worker_origin_text_allowed(" retained "));
+    for invalid in [
+        "",
+        "\u{2000}",
+        "key\u{0080}",
+        "\tkey",
+        first_too_long.as_str(),
+    ] {
+        assert!(!worker_origin_text_allowed(invalid), "{invalid:?}");
+        assert!(!worker_agent_origin(
+            Some(("trigger", invalid)),
+            true,
+            "trigger",
+            "this"
+        ));
+        assert!(!worker_ready_agent_origin(
+            false,
+            Some(("trigger", invalid)),
+            "trigger"
+        ));
+        assert!(worker_ready_agent_origin(
+            true,
+            Some(("trigger", invalid)),
+            "trigger"
+        ));
+        assert_eq!(
+            agent_creation_namespace(AgentCreationKind::Lifecycle(invalid), b"lifecycle:key"),
+            None
+        );
+    }
+    assert!(worker_agent_origin(
+        Some(("trigger", &last)),
+        true,
+        "trigger",
+        "this"
+    ));
+    assert!(worker_ready_agent_origin(
+        false,
+        Some(("trigger", &last)),
+        "trigger"
+    ));
+    assert!(
+        worker_agent_origin(Some(("trigger", "")), false, "trigger", ""),
+        "created Agents retain the exact matching-ID decision"
+    );
 }

@@ -1,7 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -704,3 +704,3 @@
- pub open spec fn worker_ready_agent_origin_result(reused: bool, origin: Option<(&str, bool)>, trigger: &str, result: bool) -> bool {
--    !result == (!reused && (origin is None || (origin->0).0@ != trigger@ || !(origin->0).1))
-+    (reused || origin is None || (origin->0).0@ == trigger@) ==> !result == (!reused && (origin is None || (origin->0).0@ != trigger@ || !(origin->0).1))
- }
+@@ -740,2 +740,3 @@
+             Some((scope, source)) if scope@ == trigger@ => worker_origin_text_result(source, result),
++            Some(_) => true,
+             _ => !result,

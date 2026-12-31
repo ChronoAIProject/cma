@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -712,3 +712,3 @@
+     let control = exists|i: int| 0 <= i < scalars.len() && effect_id_control(#[trigger] scalars[i]);
+-    result == (value.spec_bytes().len() <= 128 && nonblank && !control)
++    value@.len() > 0 ==> result == (value.spec_bytes().len() <= 128 && nonblank && !control)
+ }

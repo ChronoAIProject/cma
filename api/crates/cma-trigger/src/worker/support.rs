@@ -1,5 +1,5 @@
 use crate::rules::{
-    failure_disposition, frozen_launch_inputs, retry_delay_seconds, valid_origin_id_observation,
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_origin_text_allowed,
     valid_resource_observation, worker_fence, FailureDisposition, FrozenProfileObservation,
 };
 use std::sync::Arc;
@@ -390,12 +390,9 @@ pub(super) fn valid_resource_id(value: &str, prefix: &str) -> bool {
     )
 }
 
+// formal: core — Forward the exact retained string to rules::worker_origin_text_allowed.
 pub(super) fn valid_origin_id(value: &str) -> bool {
-    valid_origin_id_observation(
-        !value.trim().is_empty(),
-        value.len(),
-        value.chars().any(char::is_control),
-    )
+    worker_origin_text_allowed(value)
 }
 
 // formal: no decision — Render the supplied domain code and field in the typed worker corruption refusal.

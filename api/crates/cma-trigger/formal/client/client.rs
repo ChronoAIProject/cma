@@ -969,20 +969,33 @@ pub fn check_worker_resource_origin() {
     assert(reused);
 }
 
+pub fn check_worker_origin_text() {
+    assert(""@.len() == 0) by(compute);
+    let absent = worker_origin_text_allowed("");
+    assert(!absent); // checks worker_origin_text_result with check_worker_origin_text in worker_origin_text_uses_utf8_width_and_rejects_blank_or_control_text
+    assert("x"@ =~= seq!['x']) by(compute);
+    assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
+    assert(!'x'.is_whitespace());
+    let retained = worker_origin_text_allowed("x");
+    assert(retained);
+}
+
 pub fn check_worker_agent_origin() {
-    let foreign = worker_agent_origin(Some(("another", "this", true)), false, "trigger", "this");
+    let foreign = worker_agent_origin(Some(("another", "this")), false, "trigger", "this");
     assert(!foreign); // checks worker_agent_origin_result with check_worker_agent_origin in worker_origins_preserve_created_and_reused_boundaries
-    let valid = worker_agent_origin(Some(("trigger", "this", true)), false, "trigger", "this");
+    let valid = worker_agent_origin(Some(("trigger", "this")), false, "trigger", "this");
     assert(valid);
     let reused = worker_agent_origin(None, true, "trigger", "this");
     assert(reused);
 }
 
 pub fn check_worker_ready_origin() {
-    let foreign = worker_ready_agent_origin(false, Some(("another", true)), "trigger");
+    let foreign = worker_ready_agent_origin(false, Some(("another", "this")), "trigger");
     assert(!foreign); // checks worker_ready_agent_origin_result with check_worker_ready_origin in worker_origins_preserve_created_and_reused_boundaries
-    let valid = worker_ready_agent_origin(false, Some(("trigger", true)), "trigger");
-    assert(valid);
+    assert(" "@ =~= seq![' ']) by(compute);
+    assert(' '.is_whitespace());
+    let blank = worker_ready_agent_origin(false, Some(("trigger", " ")), "trigger");
+    assert(!blank);
     let reused = worker_ready_agent_origin(true, None, "trigger");
     assert(reused);
 }
@@ -1026,11 +1039,13 @@ pub fn check_launch_key_prefix() {
 }
 
 pub fn check_agent_creation_namespace() {
-    let lifecycle = agent_creation_namespace(AgentCreationKind::Lifecycle, b"lifecycle:abc", false);
+    assert(" "@ =~= seq![' ']) by(compute);
+    assert(' '.is_whitespace());
+    let lifecycle = agent_creation_namespace(AgentCreationKind::Lifecycle(" "), b"lifecycle:abc");
     assert(lifecycle == None); // checks agent_creation_namespace_result with check_agent_creation_namespace in worker_creation_key_preserves_origin_namespaces
-    let manual = agent_creation_namespace(AgentCreationKind::Manual, b"trigger:abc", true);
+    let manual = agent_creation_namespace(AgentCreationKind::Manual, b"trigger:abc");
     assert(manual == Some("manual:"));
-    let workspace = agent_creation_namespace(AgentCreationKind::WorkspaceProfile, b"trigger:abc", true);
+    let workspace = agent_creation_namespace(AgentCreationKind::WorkspaceProfile, b"trigger:abc");
     assert(workspace == Some("workspace-profile:"));
 }
 

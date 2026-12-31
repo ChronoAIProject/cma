@@ -706,15 +706,41 @@ pub open spec fn worker_resource_origin_result(origin: WorkerResourceOrigin, reu
     result == (reused && retainable || !reused && same_launch)
 }
 
-pub open spec fn worker_agent_origin_result(origin: Option<(&str, &str, bool)>, reused: bool, trigger: &str, launch: &str, result: bool) -> bool {
-    let scope = origin is Some && (origin->0).0@ == trigger@;
-    let retained = origin is None || scope && (origin->0).2;
-    let created = scope && (origin->0).1@ == launch@;
-    result == (retained && reused || created && !reused)
+pub open spec fn worker_origin_text_result(value: &str, result: bool) -> bool {
+    let scalars = value@;
+    let nonblank = exists|i: int| 0 <= i < scalars.len() && !(#[trigger] scalars[i]).is_whitespace();
+    let control = exists|i: int| 0 <= i < scalars.len() && effect_id_control(#[trigger] scalars[i]);
+    result == (value.spec_bytes().len() <= 128 && nonblank && !control)
 }
 
-pub open spec fn worker_ready_agent_origin_result(reused: bool, origin: Option<(&str, bool)>, trigger: &str, result: bool) -> bool {
-    !result == (!reused && (origin is None || (origin->0).0@ != trigger@ || !(origin->0).1))
+pub open spec fn worker_agent_origin_result(
+    origin: Option<(&str, &str)>, reused: bool, trigger: &str, launch: &str, result: bool,
+) -> bool {
+    match origin {
+        None => result == reused,
+        Some((scope, source)) => {
+            if scope@ != trigger@ {
+                !result
+            } else if reused {
+                worker_origin_text_result(source, result)
+            } else {
+                result == (source@ == launch@)
+            }
+        },
+    }
+}
+
+pub open spec fn worker_ready_agent_origin_result(
+    reused: bool, origin: Option<(&str, &str)>, trigger: &str, result: bool,
+) -> bool {
+    if reused {
+        result
+    } else {
+        match origin {
+            Some((scope, source)) if scope@ == trigger@ => worker_origin_text_result(source, result),
+            _ => !result,
+        }
+    }
 }
 
 
@@ -742,14 +768,21 @@ pub open spec fn launch_key_prefix_result(value: &[u8], prefix: &[u8], result: b
     result == (prefix@.len() <= value@.len() && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] value@[i] == prefix@[i])
 }
 
-pub open spec fn agent_creation_namespace_result(kind: AgentCreationKind, key: &[u8], valid_lifecycle: bool, result: Option<&str>) -> bool {
-    let special = launch_key_prefix_result(key, b"trigger-profile:", true);
-    &&& (result is None) == (kind is Lifecycle && !valid_lifecycle)
-    &&& (kind is Manual) ==> result == Some("manual:")
-    &&& (kind is WorkspaceProfile) ==> result == Some("workspace-profile:")
-    &&& (kind is Lifecycle && valid_lifecycle) ==> result == Some("lifecycle:")
-    &&& (kind is Trigger && special) ==> result == Some("trigger-profile:")
-    &&& (kind is Trigger && !special) ==> result == Some("trigger:")
+pub open spec fn agent_creation_namespace_result(
+    kind: AgentCreationKind<'_>, key: &[u8], result: Option<&str>,
+) -> bool {
+    match kind {
+        AgentCreationKind::Manual => result == Some("manual:"),
+        AgentCreationKind::Lifecycle(operation) => {
+            &&& worker_origin_text_result(operation, result is Some)
+            &&& (result is Some) ==> result == Some("lifecycle:")
+        },
+        AgentCreationKind::WorkspaceProfile => result == Some("workspace-profile:"),
+        AgentCreationKind::Trigger => {
+            let profile = launch_key_prefix_result(key, b"trigger-profile:", true);
+            result == Some(if profile { "trigger-profile:" } else { "trigger:" })
+        },
+    }
 }
 
 pub open spec fn agent_creation_key_result(expected: Option<&str>, stored: &str, result: bool) -> bool {

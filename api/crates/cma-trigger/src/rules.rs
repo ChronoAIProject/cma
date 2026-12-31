@@ -2135,20 +2135,34 @@ pub fn worker_resource_origin(
     }
 }
 
+// Rule — A retained origin ID is nonblank, fits in 128 UTF-8 bytes and contains no control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_origin_text_result(value, r)))]
+pub fn worker_origin_text_allowed(value: &str) -> bool {
+    value.as_bytes().len() <= 128
+        && value.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == !c.is_whitespace()))]
+            |c: char| !c.is_whitespace(),
+        )
+        && !value.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == effect_id_control(c)))]
+            |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c),
+        )
+}
+
 // Rule — If the origin is Trigger-scoped, it must name the same Trigger as well as an eligible Launch.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_agent_origin_result(origin, reused, trigger, launch, r)))]
 pub fn worker_agent_origin(
-    origin: Option<(&str, &str, bool)>,
+    origin: Option<(&str, &str)>,
     reused: bool,
     trigger: &str,
     launch: &str,
 ) -> bool {
     match origin {
         None => reused,
-        Some((source_trigger, source_launch, valid)) => {
+        Some((source_trigger, source_launch)) => {
             source_trigger == trigger
                 && if reused {
-                    valid
+                    worker_origin_text_allowed(source_launch)
                 } else {
                     source_launch == launch
                 }
@@ -2160,12 +2174,12 @@ pub fn worker_agent_origin(
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_ready_agent_origin_result(reused, origin, trigger, r)))]
 pub fn worker_ready_agent_origin(
     reused: bool,
-    origin: Option<(&str, bool)>,
+    origin: Option<(&str, &str)>,
     trigger: &str,
 ) -> bool {
     reused
         || match origin {
-            Some((source, valid)) => source == trigger && valid,
+            Some((source, launch)) => source == trigger && worker_origin_text_allowed(launch),
             None => false,
         }
 }
@@ -2222,9 +2236,9 @@ pub fn guild_standing_refusal<E>(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentCreationKind {
+pub enum AgentCreationKind<'a> {
     Manual,
-    Lifecycle,
+    Lifecycle(&'a str),
     WorkspaceProfile,
     Trigger,
 }
@@ -2251,16 +2265,17 @@ pub fn launch_key_has_prefix(value: &[u8], prefix: &[u8]) -> bool {
 }
 
 // Rule — Agent creation keys use the namespace of their origin. A Trigger profile creation retains its distinct namespace.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_creation_namespace_result(kind, key, valid_lifecycle, r)))]
-pub fn agent_creation_namespace(
-    kind: AgentCreationKind,
-    key: &[u8],
-    valid_lifecycle: bool,
-) -> Option<&'static str> {
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_creation_namespace_result(kind, key, r)))]
+pub fn agent_creation_namespace(kind: AgentCreationKind<'_>, key: &[u8]) -> Option<&'static str> {
     match kind {
         AgentCreationKind::Manual => Some("manual:"),
-        AgentCreationKind::Lifecycle if valid_lifecycle => Some("lifecycle:"),
-        AgentCreationKind::Lifecycle => None,
+        AgentCreationKind::Lifecycle(operation) => {
+            if worker_origin_text_allowed(operation) {
+                Some("lifecycle:")
+            } else {
+                None
+            }
+        }
         AgentCreationKind::WorkspaceProfile => Some("workspace-profile:"),
         AgentCreationKind::Trigger => {
             if launch_key_has_prefix(key, b"trigger-profile:") {
