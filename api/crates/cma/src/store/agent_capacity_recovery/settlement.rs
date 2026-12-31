@@ -13,8 +13,12 @@ use crate::store::{
     agents::agent_replacement_fields,
     sandbox_mongo::MongoSandboxStore,
 };
-use cma_core_store::agent_capacity_recovery::settlement_quota::{
-    recovery_needs_live_slot, recovery_workspace_quota_refusal,
+use cma_core_store::{
+    agent_access_requests::worker_rules::next_claim_revision,
+    agent_capacity_recovery::{
+        settlement_claim::recovery_claim_is_terminal,
+        settlement_quota::{recovery_needs_live_slot, recovery_workspace_quota_refusal},
+    },
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
@@ -48,10 +52,7 @@ pub(in crate::store) async fn claim(
     let current =
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let work = read_work(store, input.request, current.context()?.agent, scope).await?;
-    if matches!(
-        work.phase,
-        RecoveryPhase::Completed | RecoveryPhase::Superseded
-    ) {
+    if recovery_claim_is_terminal(records::result_phase(work.phase)) {
         return Ok(ClaimOutcome::Terminal(Box::new(work)));
     }
     let context = current.context()?;
@@ -62,10 +63,8 @@ pub(in crate::store) async fn claim(
         let mut next_work = work.clone();
         next_work.phase = RecoveryPhase::Superseded;
         next_work.lease = None;
-        next_work.revision = work
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        next_work.revision =
+            next_claim_revision(work.revision).ok_or(SandboxStoreError::Conflict)?;
         let next = advance(context.agent, input.now)?;
         persist(
             store,
@@ -202,10 +201,7 @@ async fn read_work(
 
 fn advance(current: &Agent, now: &str) -> Result<Agent, SandboxStoreError> {
     let mut next = current.clone();
-    next.revision = next
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
+    next.revision = next_claim_revision(next.revision).ok_or(SandboxStoreError::Conflict)?;
     next.updated_at = now.into();
     Ok(next)
 }

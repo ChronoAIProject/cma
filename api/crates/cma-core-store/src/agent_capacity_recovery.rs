@@ -12,6 +12,7 @@ pub mod original_open;
 pub mod receipt_binding;
 pub mod receipt_read;
 pub mod result_rules;
+pub mod settlement_claim;
 pub mod settlement_quota;
 pub mod source_receipt;
 
