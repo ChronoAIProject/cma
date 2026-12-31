@@ -184,3 +184,58 @@ fn retained_effects_keep_classification_and_wire_tags() {
         AgentEffect::CloseProcess,
     );
 }
+
+#[test]
+fn last_skill_and_custody_control_scheduling() {
+    use cma_sandbox_domain::agent_skill_records::{AgentSkillAdmissionOrigin, AgentSkillInstallation};
+    use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
+    use cma_sandbox_domain::agent_work::AgentCleanupDebt;
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_types::SkillId;
+
+    let at = "2026-01-02T03:04:05Z";
+    let early = "2026-01-02T03:04:04Z";
+    let late = "2026-01-02T03:04:06Z";
+    let mut work = AgentWorkState::settled(at.into());
+    assert!(work.is_settled());
+
+    let install = |name: &str| AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn, id: SkillId(name.into()), version: Some("v1".into()),
+    });
+    work.live_skills.push(install("first"));
+    assert!(!work.is_settled());
+    assert!(!work.skill_is_due(at));
+    let mut last = install("last");
+    last.status = AgentSkillInstallStatus::Installed;
+    work.live_skills.push(last);
+    assert!(work.pending_skill().is_none());
+    assert!(work.is_settled());
+    let last = work.live_skills.last_mut().unwrap();
+    last.status = AgentSkillInstallStatus::Pending;
+    last.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:2".into(), originating_fence: 7,
+    });
+    assert!(std::ptr::eq(work.pending_skill().unwrap(), &work.live_skills[1]));
+
+    assert!(!work.skill_is_due(early));
+    assert!(work.skill_is_due(at));
+    work.lease = Some(AgentWorkLease {
+        holder: "owner".into(), fence: 7, expires_at: late.into(),
+    });
+    assert!(!work.skill_is_due(at));
+    assert!(work.skill_is_due(late));
+    let operation = ActiveOpLease::successor(
+        None, "operation".into(), MajorOpKind::ReviveSandbox, "holder".into(), 10,
+    ).unwrap();
+    work.hydrate_operation_lease(Some(operation));
+    assert!(!work.skill_is_due(late));
+    work.live_skills.clear();
+    assert!(!work.is_settled());
+    assert!(work.is_settled_except_operation_lease());
+    work.cleanup_not_before = Some(String::new());
+    assert!(!work.is_settled_except_operation_lease());
+    work.cleanup_not_before = None;
+    work.cleanup_debt.push(AgentCleanupDebt::open("operation".into(), "a".repeat(64)));
+    assert!(!work.is_settled_except_operation_lease());
+}

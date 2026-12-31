@@ -1,0 +1,7 @@
+--- a/src/agent_work/settlement.rs
++++ b/src/agent_work/settlement.rs
+@@ -11,3 +11,3 @@
+     match last {
+-        Some((skill, AgentSkillInstallStatus::Pending)) => Some(skill),
++        Some((skill, AgentSkillInstallStatus::Installed)) => Some(skill),
+         _ => None,
