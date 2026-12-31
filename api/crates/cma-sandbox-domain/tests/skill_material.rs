@@ -122,3 +122,46 @@ fn skill_reference_keeps_reserved_ids_and_exact_versions() {
     }
     assert!(!valid("skill", Some(&"é".repeat(129))));
 }
+
+#[test]
+fn catalogue_capacity_counts_distinct_ids_across_all_attempts() {
+    use cma_sandbox_domain::agent_skill_records::{skill_count, validate_installations};
+    use cma_sandbox_domain::SandboxModelError;
+
+    let reference = |id: &str, version: &str| SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId(id.into()),
+        version: Some(version.into()),
+    };
+    let mut work = AgentWorkState::settled("ready".into());
+    assert_eq!(skill_count(&work, &[]), 0);
+
+    let profile = [
+        reference("shared", "v1"),
+        reference("shared", "v2"),
+        reference("only-profile", "v1"),
+    ];
+    let mut duplicate = AgentSkillInstallation::new(reference("shared", "v3"));
+    duplicate.status = AgentSkillInstallStatus::Installed;
+    let mut only_history = AgentSkillInstallation::new(reference("only-history", "v1"));
+    only_history.status = AgentSkillInstallStatus::Failed;
+    work.live_skills = vec![duplicate.clone(), only_history, duplicate];
+    assert_eq!(skill_count(&work, &profile), 3);
+
+    let mut unicode = AgentSkillInstallation::new(reference("é", "v1"));
+    unicode.status = AgentSkillInstallStatus::Failed;
+    work.live_skills.push(unicode);
+    assert_eq!(skill_count(&work, &[reference("e\u{0301}", "v1")]), 4);
+
+    let mut profile: Vec<_> = (0..32).map(|i| reference(&format!("skill-{i}"), "v1")).collect();
+    work.live_skills.clear();
+    profile.push(profile[0].clone());
+    assert_eq!(skill_count(&work, &profile), 32);
+    assert_eq!(validate_installations(&work, &profile), Ok(()));
+    profile.push(reference("over-limit", "v1"));
+    assert_eq!(skill_count(&work, &profile), 33);
+    assert_eq!(
+        validate_installations(&work, &profile),
+        Err(SandboxModelError::invalid_value("agent.work.live_skills"))
+    );
+}

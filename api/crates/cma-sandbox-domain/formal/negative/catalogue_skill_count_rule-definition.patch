@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/capacity_spec.rs
++++ b/src/agent_skill_records/capacity_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    result == catalogue_skill_keys(profile, history).len()
++    result == catalogue_skill_keys(profile, history).len() || result == catalogue_skill_keys(profile, history).len() + 1
+ }

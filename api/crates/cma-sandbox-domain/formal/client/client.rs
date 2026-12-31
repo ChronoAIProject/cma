@@ -344,3 +344,4 @@ mod agent_settlement_client;
 mod approval_checks_client;
 mod skill_material_client;
 mod skill_reference_client;
+mod skill_capacity_client;
