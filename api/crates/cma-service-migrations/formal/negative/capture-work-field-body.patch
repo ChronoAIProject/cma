@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -119,3 +119,3 @@
+         if (matches!(value, CaptureFieldValue::Null)
+-            || matches!(value, CaptureFieldValue::Text(protocol) if protocol == "renewed_v1"))
++            || matches!(value, CaptureFieldValue::Text(protocol) if protocol == "legacy"))
+         {

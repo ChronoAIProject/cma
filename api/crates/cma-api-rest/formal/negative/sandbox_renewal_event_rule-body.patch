@@ -1,0 +1,9 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -943,5 +943,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(view => ensures sandbox_renewal_event_rule(event, view)))]
+ pub fn sandbox_renewal_event<T>(event: Result<T, u64>) -> (Result<T, u64>, bool) {
+-    let needs_approval = event.is_err();
++    let needs_approval = event.is_ok();
+     (event, needs_approval)
+ }

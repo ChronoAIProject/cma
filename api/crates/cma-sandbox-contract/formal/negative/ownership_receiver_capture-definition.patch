@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/evidence_spec.rs
++++ b/src/owner_protocol/evidence_spec.rs
+@@ -37,3 +37,3 @@
+                 &&& result is Some
+-                &&& ownership_receiver_fields(&result->Some_0) == (runtime@, pod@, id@, count)
++                &&& { let fields = ownership_receiver_fields(&result->Some_0); fields.1 == pod@ && fields.2 == id@ && fields.3 == count }
+             },

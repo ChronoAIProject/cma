@@ -1,0 +1,11 @@
+--- a/src/store/retained_choice_warning/rules_spec.rs
++++ b/src/store/retained_choice_warning/rules_spec.rs
+@@ -67,7 +67,7 @@
+     if tag is Some && tag->Some_0@ == "applied"@ && revision is Some && revision->Some_0 >= 0 {
+         result is Some && result->Some_0 as int == revision->Some_0 as int
+     } else {
+-        result is None
++        result is None || tag is Some
+     }
+ }
+ 

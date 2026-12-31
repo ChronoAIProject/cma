@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -47,3 +47,3 @@
+             state matches PolicyState::Environment(saved) && *values == *saved,
+-        OperationCapture::Cold => state matches PolicyState::Platform(None),
++        OperationCapture::Cold => state matches PolicyState::Platform(_),
+         OperationCapture::Loaded(loaded) =>

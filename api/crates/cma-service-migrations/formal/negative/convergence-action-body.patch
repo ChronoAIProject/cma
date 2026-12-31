@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -19,3 +19,3 @@
+         ConvergenceAction::KeepActive
+-    } else if status == "reviving" {
++    } else if status == "paused" {
+         ConvergenceAction::ReturnPaused

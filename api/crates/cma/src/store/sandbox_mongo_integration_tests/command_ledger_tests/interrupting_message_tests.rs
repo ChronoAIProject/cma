@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::work_tests::{claim_request, live_request, message_mutation};
 use super::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};

@@ -1,0 +1,6 @@
+--- a/src/outcome.rs
++++ b/src/outcome.rs
+@@ -116,2 +116,3 @@
+         (Outcome::Complete, Ok(Some(workspace))) => Publication::Ready(workspace),
++        (Outcome::Complete, Ok(None)) => Publication::Conflict,
+         (_, Err(error)) => Publication::RetryUnavailable(error),

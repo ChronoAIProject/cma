@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_metadata_spec.rs
++++ b/src/sandbox/agent_io/admission_metadata_spec.rs
+@@ -10,3 +10,3 @@
+             &&& fields@[2].0@ == "cma_parent_fingerprint"@ && fields@[2].1@ == record.parent_fingerprint@
+-            &&& fields@[3].0@ == "cma_artifact_id"@ && fields@[3].1@ == record.artifact_id@
++            &&& fields@[3].0@ == "cma_artifact_id"@
+             &&& fields@[4].0@ == "cma_command_fingerprint"@ && fields@[4].1@ == envelope.request_fingerprint@

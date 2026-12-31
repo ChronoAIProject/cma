@@ -27,8 +27,10 @@ impl AgentApprovalDecision {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentOperationKind {
     SendMessage,
     Steer,
@@ -36,4 +38,19 @@ pub enum AgentOperationKind {
     AnswerApproval,
     UpdateSettings,
     RefreshContext,
+}
+
+impl AgentOperationKind {
+    // Rule — Return the existing lowercase wire tag of the operation kind.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_wire_tag(self, result)))]
+    pub const fn wire_tag(self) -> &'static str {
+        match self {
+            Self::SendMessage => "send_message",
+            Self::Steer => "steer",
+            Self::Interrupt => "interrupt",
+            Self::AnswerApproval => "answer_approval",
+            Self::UpdateSettings => "update_settings",
+            Self::RefreshContext => "refresh_context",
+        }
+    }
 }

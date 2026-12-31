@@ -30,6 +30,9 @@ def needs(jobs):
 def execution(name, steps, attempt=1, conclusion="success"):
     return {
         "name": f"Web call / {name}", "run_id": RUN_ID, "run_attempt": attempt,
+        "id": attempt, "head_sha": REVISION, "runner_id": 900 + attempt,
+        "started_at": f"2026-12-31T03:{attempt:02d}:10Z",
+        "completed_at": f"2026-12-31T03:{attempt:02d}:20Z",
         "status": "completed", "conclusion": conclusion,
         "steps": [{"name": step, "conclusion": "success"} for step in steps],
     }
@@ -179,6 +182,37 @@ class WebResultTests(unittest.TestCase):
         self.write_receipt("shard-4", self.files[3], attempt=2)
         jobs = [execution("Web units (4/4)", WORK_STEPS["Web units (4/4)"], attempt=2), *self.jobs]
         self.assertEqual(self.run_result(attempt=2, jobs=jobs)[0], 0)
+
+    def test_partial_rerun_uses_reports_from_the_actual_executions(self):
+        shard = "Web units (2/4)"
+        rerun = execution(shard, WORK_STEPS[shard], attempt=3)
+        self.write_receipt("shard-2", self.files[1], attempt=3)
+        carried = [
+            dict(job, id=index + 100, run_attempt=attempt)
+            for attempt in (2, 3)
+            for index, job in enumerate(self.jobs)
+            if attempt != 3 or not job["name"].endswith(shard)
+        ]
+        jobs = [rerun, *reversed(carried), *self.jobs]
+        self.assertEqual(self.run_result(attempt=3, jobs=jobs)[0], 0)
+
+        for field, value in (
+            ("runner_id", 998),
+            ("started_at", "2026-12-31T04:01:10Z"),
+            ("completed_at", "2026-12-31T04:01:20Z"),
+            ("head_sha", "b" * 40),
+            ("steps", []),
+        ):
+            with self.subTest(changed=field):
+                original = next(job for job in jobs if job["run_attempt"] == 3
+                                and job["name"].endswith("Web critical coverage"))
+                changed = [dict(job, **{field: value}) if job is original else job for job in jobs]
+                expected = "Required work did not succeed" if field == "steps" else "web-unit-report-3-coverage"
+                self.rejects(expected, attempt=3, jobs=changed)
+
+        failed = dict(rerun, conclusion="failure", run_attempt=4)
+        self.rejects("Latest execution of Web units (2/4) did not succeed",
+                     attempt=4, jobs=[failed, *jobs])
 
     def test_discovery_rejects_overlap_and_omitted_files_in_each_shard(self):
         for index, file in enumerate(self.files):

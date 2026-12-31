@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -107,3 +107,3 @@
+ pub fn needs_revive_bootstrap(active: Option<&str>, migration: &str, index_ready: bool) -> bool {
+-    !index_ready || matches!(active, Some(id) if id == migration)
++    !index_ready || matches!(active, Some(id) if id != migration)
+ }

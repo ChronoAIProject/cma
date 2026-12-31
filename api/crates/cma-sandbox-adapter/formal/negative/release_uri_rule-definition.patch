@@ -1,0 +1,7 @@
+--- a/src/released_runtime_spec.rs
++++ b/src/released_runtime_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn release_uri_rule(agent: &str, machine: Option<&str>, uri: &str, admitted: bool) -> bool {
+-    admitted <==> agent@ == uri@ || machine.is_some() && machine.unwrap()@ == uri@
++    admitted <==> agent@ == uri@ || machine.is_some()
+ }

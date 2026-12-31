@@ -11,7 +11,11 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+loom = "=0.7.2"
 serde_json.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "shared"

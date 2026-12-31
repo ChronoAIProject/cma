@@ -1,13 +1,17 @@
 use super::{
-    nyxid::{complete, identifier, NyxidClient},
+    nyxid::{complete, identifier, NyxidClient, ScopedInventory},
     EffectAdmission,
 };
 use crate::rules::provider_inventory::{provider_key_readback, KeyReadback, ProviderKeyFacts};
 use crate::rules::provider_keys::{bot_key_role_word, key_list_candidate};
 use crate::rules::provider_observation::route_key_in_use;
 use crate::rules::provider_readback::observed_expiry_matches;
+use crate::rules::removal_inventory::{
+    removal_decision, InventoryEndpoint, InventoryOwner, RemovalDecision, RemovalInventory,
+};
 use crate::rules::transport::{callback_readback_matches, KeyRole};
-use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole};
+use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole, BotRemoval, BotRemovalOutcome};
+use layer2_core::resource_access::ResourceOwner;
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -101,21 +105,30 @@ impl Key {
     }
 }
 impl NyxidClient {
-    pub async fn owned_keys(&self, token: &str, bot: &Bot) -> Result<Vec<BotKeyRef>, BotError> {
-        let path = match bot.resource_owner() {
-            layer2_core::resource_access::ResourceOwner::Organization { subject } => {
-                identifier(subject.as_str())?;
-                format!("/api/v1/api-keys?org_id={subject}")
-            }
-            _ => "/api/v1/api-keys".into(),
-        };
-        let result: Keys = self.json(token, Method::GET, &path, None).await?;
+    // formal: core — Check the provider key IDs and retain the owner scope of their read. | rules::provider_inventory::complete_provider_inventory
+    async fn key_inventory<'a>(
+        &self,
+        token: &str,
+        bot: &'a Bot,
+        owner: &'a ResourceOwner,
+    ) -> Result<ScopedInventory<'a, Keys>, BotError> {
+        let result: ScopedInventory<'_, Keys> = self
+            .owner_inventory(token, bot, owner, InventoryEndpoint::Keys)
+            .await?;
         complete(
-            result.keys.len() as u64,
-            result.keys.iter().map(|k| k.id.as_str()),
+            result.value.keys.len() as u64,
+            result.value.keys.iter().map(|k| k.id.as_str()),
         )?;
+        Ok(result)
+    }
+
+    // formal: core — Select the Bot namespace from complete owner inventory and validate each key. | rules::provider_keys::key_list_candidate
+    pub async fn owned_keys(&self, token: &str, bot: &Bot) -> Result<Vec<BotKeyRef>, BotError> {
+        let owner = bot.resource_owner();
+        let result = self.key_inventory(token, bot, &owner).await?;
         let mut owned = Vec::new();
         for key in result
+            .value
             .keys
             .into_iter()
             .filter(|k| key_list_candidate(k.is_active, &bot.bot_id, bot.generation, &k.name))
@@ -137,23 +150,76 @@ impl NyxidClient {
         }
         Ok(key)
     }
-    // Proof open — The route veto is proved. The reqwest wrapper still needs the owned-key
-    // inventory, individual readback, lease and DELETE correspondence.
+    // formal: core — Read the authorized provider inventory before confirming or attempting removal. | rules::removal_inventory::removal_decision
     pub async fn revoke_key(
         &self,
         token: &str,
         bot: &Bot,
         id: &str,
         admission: Option<&EffectAdmission>,
-    ) -> Result<(), BotError> {
-        // Listing omission is authoritative only after bounded complete enumeration.
-        if !self
-            .owned_keys(token, bot)
-            .await?
-            .iter()
-            .any(|key| key.id == id)
-        {
-            return Ok(());
+    ) -> Result<BotRemovalOutcome, BotError> {
+        let target = BotRemoval::Key { id: id.to_owned() };
+        match self.key_removal_needed(token, bot, id, admission).await? {
+            false => Ok(BotRemovalOutcome::Complete),
+            true => self.delete(token, bot, target).await,
+        }
+    }
+
+    // formal: core — Confirm the retained key against fresh owner evidence before another send. | rules::removal_inventory::removal_decision
+    pub(super) async fn retry_key_removal(
+        &self,
+        token: &str,
+        bot: &Bot,
+        id: &str,
+        admission: Option<&EffectAdmission>,
+    ) -> Result<BotRemovalOutcome, BotError> {
+        let target = BotRemoval::Key { id: id.to_owned() };
+        match self.key_removal_needed(token, bot, id, admission).await {
+            Ok(false) => Ok(BotRemovalOutcome::Complete),
+            Ok(true) => self.delete(token, bot, target).await,
+            Err(_) => Ok(BotRemovalOutcome::Pending(target)),
+        }
+    }
+    // formal: core — Compare the retained owner to the scope of the completed key read. | rules::removal_inventory::removal_decision
+    pub(super) async fn key_removal_confirmed(
+        &self,
+        token: &str,
+        bot: &Bot,
+        id: &str,
+    ) -> Result<bool, BotError> {
+        identifier(id)?;
+        let owner = bot.resource_owner();
+        let keys = self.key_inventory(token, bot, &owner).await?;
+        let ids: Vec<_> = keys.value.keys.iter().map(|key| key.id.as_str()).collect();
+        Ok(matches!(
+            removal_decision(
+                None,
+                match &owner {
+                    ResourceOwner::Person { subject } => InventoryOwner::Person(subject.as_str()),
+                    ResourceOwner::Organization { subject } =>
+                        InventoryOwner::Organization(subject.as_str()),
+                },
+                id,
+                Some(RemovalInventory {
+                    owner: keys.owner,
+                    total: ids.len() as u64,
+                    ids: &ids,
+                }),
+            ),
+            RemovalDecision::Complete
+        ))
+    }
+
+    // formal: core — Read the exact key inventory and apply the removal and route custody rules. | rules::removal_inventory::removal_decision
+    async fn key_removal_needed(
+        &self,
+        token: &str,
+        bot: &Bot,
+        id: &str,
+        admission: Option<&EffectAdmission>,
+    ) -> Result<bool, BotError> {
+        if self.key_removal_confirmed(token, bot, id).await? {
+            return Ok(false);
         }
         self.owned_key(token, bot, id).await?;
         if route_key_in_use(&self.routes_for_bot(token, bot).await?, id) {
@@ -162,7 +228,7 @@ impl NyxidClient {
         if let Some(admission) = admission {
             admission.check(bot)?;
         }
-        self.delete(token, &format!("/api/v1/api-keys/{id}")).await
+        Ok(true)
     }
     // Proof open — The exact readback identity and URL rule is proved. Verify the
     // key role and lease projection and the reqwest and Serde effect sequence.

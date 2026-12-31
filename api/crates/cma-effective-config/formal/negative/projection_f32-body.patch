@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -12,3 +12,3 @@
+ pub fn finite_f32(bits: u32) -> bool {
+-    !matches!(bits, 0x7f80_0000..=0x7fff_ffff | 0xff80_0000..=u32::MAX)
++    !matches!(bits, 0x7f80_0001..=0x7fff_ffff | 0xff80_0000..=u32::MAX)
+ }

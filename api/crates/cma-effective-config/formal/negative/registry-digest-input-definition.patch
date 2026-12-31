@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    canonical_tuple(HashDomain::Registry, service, input.2, input) && registry_entries(descriptors, input.2@)
++    canonical_tuple(HashDomain::Inventory, service, input.2, input) && registry_entries(descriptors, input.2@)
+ }

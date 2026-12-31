@@ -10,6 +10,7 @@ pub(super) struct Remote {
     pub provider_hash: Option<String>,
     pub calls: Vec<String>,
     pub failure: Option<(&'static str, bool)>,
+    pub deferred_removal: Option<BotRemoval>,
     pub partial_binding: bool,
     pub enabled: bool,
 }
@@ -99,7 +100,7 @@ impl BotExternal for External {
             })
             .collect())
     }
-    async fn revoke(&self, _: &Bot, id: &str) -> Result<(), BotError> {
+    async fn revoke(&self, _: &Bot, id: &str) -> Result<BotRemovalOutcome, BotError> {
         let mut remote = self.0.lock().unwrap();
         remote.visit("revoke", false)?;
         if let Some((_, hash)) = remote.keys.get(id) {
@@ -113,8 +114,25 @@ impl BotExternal for External {
             remote.route.as_ref().is_none_or(|(_, key)| key != id),
             "revoked a key used by a route"
         );
+        let target = BotRemoval::Key { id: id.to_owned() };
+        if remote.deferred_removal.as_ref() == Some(&target) {
+            return Ok(BotRemovalOutcome::Pending(target));
+        }
         remote.keys.remove(id);
-        remote.visit("revoke", true)
+        remote.visit("revoke", true)?;
+        Ok(BotRemovalOutcome::Complete)
+    }
+    async fn retry_removal(
+        &self,
+        bot: &Bot,
+        target: &BotRemoval,
+    ) -> Result<BotRemovalOutcome, BotError> {
+        match target {
+            BotRemoval::Key { id } => self.revoke(bot, id).await,
+            BotRemoval::Route { key, .. } => {
+                self.delete_routes(bot, std::slice::from_ref(key)).await
+            }
+        }
     }
     async fn create_channel(
         &self,
@@ -229,14 +247,22 @@ impl BotExternal for External {
         remote.visit("active_route_key", false)?;
         Ok(remote.route.as_ref().map(|(_, key)| key.clone()))
     }
-    async fn delete_routes(&self, _: &Bot, keys: &[String]) -> Result<(), BotError> {
+    async fn delete_routes(&self, _: &Bot, keys: &[String]) -> Result<BotRemovalOutcome, BotError> {
         let mut remote = self.0.lock().unwrap();
         remote.visit("delete_routes", false)?;
-        if let Some((_, key)) = &remote.route {
+        if let Some((id, key)) = &remote.route {
             assert!(keys.contains(key));
+            let target = BotRemoval::Route {
+                id: id.clone(),
+                key: key.clone(),
+            };
+            if remote.deferred_removal.as_ref() == Some(&target) {
+                return Ok(BotRemovalOutcome::Pending(target));
+            }
         }
         remote.route = None;
-        remote.visit("delete_routes", true)
+        remote.visit("delete_routes", true)?;
+        Ok(BotRemovalOutcome::Complete)
     }
     async fn test(&self, _: &Bot) -> Result<BotTestResult, BotError> {
         Err(BotError::Unavailable)

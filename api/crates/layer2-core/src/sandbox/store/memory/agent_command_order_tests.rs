@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::agent_admission_tests::{admission, created, ready_store, NOW};
 use super::InMemorySandboxStore;
 use crate::ids::{AgentCommandId, AgentResponseId};

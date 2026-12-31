@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -38,3 +38,3 @@
+     match result {
+-        None => forall |i: int| 0 <= i < count ==> !#[trigger] invalid_edge(rows, row, i),
++        None => true,
+         Some(index) => index < count && invalid_edge(rows, row, index as int)

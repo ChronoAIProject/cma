@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure.rs
++++ b/src/owner_protocol/failure.rs
+@@ -91,3 +91,3 @@
+             http_status: None,
+-            protocol: None,
++            protocol: Some(0),
+             lease_ms: None,

@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -18,3 +18,3 @@
+     match captured {
+-        Captured::Values(values) => Some(values),
++        Captured::Values(_) => None,
+         Captured::Loaded(_) => None,

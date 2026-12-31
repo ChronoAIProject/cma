@@ -17,8 +17,18 @@ pub mod archive_source;
 pub mod binding_diagnostics;
 mod browser;
 use cma_runtime_wire::browser_control;
-pub mod file_read_diagnostics;
-pub mod file_receiver_retry;
+pub mod file_read_diagnostics {
+    pub use cma_sandbox_contract::file_read_diagnostics::{
+        measure, scope, transport, Outcome, Stage, TransportPhase,
+    };
+
+    pub(crate) use cma_sandbox_contract::file_read_diagnostics::measure_by_result;
+}
+pub mod file_receiver_retry {
+    pub use cma_sandbox_contract::file_receiver_retry::{scope_conditional_write, scope_read};
+
+    pub(crate) use cma_sandbox_contract::file_receiver_retry::{deadline, take};
+}
 pub mod permanent_custody;
 pub mod stale_turn;
 pub use agent_skill_install::{
@@ -37,7 +47,11 @@ mod conversation;
 use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
 pub mod terminal_observation;
-mod tool_diff;
+mod tool_diff {
+    pub(crate) use cma_sandbox_contract::tool_diff::reported_diffs;
+}
+#[cfg(test)]
+mod tool_diff_tests;
 pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,
     ConversationUsage,
@@ -52,8 +66,22 @@ mod home_snapshot_view;
 mod home_volume;
 mod home_volume_router;
 mod inspection_admission;
-pub mod runtime_request_audit;
-mod runtime_startup;
+pub mod runtime_request_audit {
+    pub use cma_sandbox_contract::runtime_request_audit::{
+        record_remove_workspace_attempt, STARTUP_MARKER, TARGET,
+    };
+}
+mod runtime_startup {
+    pub use cma_sandbox_contract::error::RuntimeStartupFailureClass;
+    pub use cma_sandbox_contract::runtime_startup::{RuntimeStartupFailure, RuntimeStartupProbe};
+
+    pub(crate) use cma_sandbox_contract::runtime_startup::{
+        StartupHistory, StartupIncarnation, StartupTermination,
+    };
+}
+
+#[cfg(test)]
+mod runtime_startup_tests;
 pub use inspection_admission::{InspectionAdmission, InspectionRelease};
 mod inventory_cursor;
 use cma_runtime_wire::github_repository_scope;
@@ -64,7 +92,6 @@ mod prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
-mod released_runtime;
 #[doc(hidden)]
 pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
@@ -84,9 +111,23 @@ pub use github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNe
 pub mod runtime_versions;
 mod tool_proxy;
 #[cfg(feature = "qualification-hooks")]
-pub mod warm_pool_qualification;
+pub mod warm_pool_qualification {
+    pub use cma_sandbox_contract::warm_pool_qualification::{
+        install_claim_created_hook, ClaimCreatedHook, CreatedClaim,
+    };
+
+    pub(crate) use cma_sandbox_contract::warm_pool_qualification::claim_created;
+}
 use cma_runtime_wire::workspace;
-pub mod workspace_prepare_observation;
+pub mod workspace_prepare_observation {
+    pub use cma_sandbox_contract::workspace_prepare_observation::{
+        observe, Code, Observation, Stage,
+    };
+
+    pub(crate) use cma_sandbox_contract::workspace_prepare_observation::{
+        initialize_rpc, inspection, invalid_receipt, native_transport,
+    };
+}
 mod workspace_removal;
 
 pub use cma_sandbox_contract::DesktopFrame;
@@ -113,7 +154,7 @@ pub mod hosted;
 pub mod provider;
 pub mod wire;
 
-pub use adapter::SandboxAdapter;
+pub use adapter::{RetainedAgentSettings, RetainedChoiceRestore, SandboxAdapter};
 pub use agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentHomeRequest, AgentLaunch,
     AgentOpenRequest, AgentSkill, AgentSlot, ConversationSnapshot, HomeFile, HomeSymlink,
@@ -170,9 +211,11 @@ pub use provider_finality::{
     provider_request_digest, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
     RuntimeProvisionReceipt,
 };
-pub use released_runtime::{
-    released_image, PinnedReleasedRuntime, ReleasedLaneRevisions, ReleasedRuntime,
-    ReleasedRuntimeSource, StaleReleasedRuntime,
+pub use cma_sandbox_adapter::released_runtime::{
+    released_image, PinnedReleasedRuntime, ReleasedRuntimeImage,
+};
+pub use cma_sandbox_contract::released_runtime::{
+    ReleasedLaneRevisions, ReleasedRuntime, ReleasedRuntimeSource, StaleReleasedRuntime,
 };
 pub use runtime::PlatformServiceRoute;
 pub use runtime::{

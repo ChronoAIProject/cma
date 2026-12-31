@@ -38,6 +38,27 @@ impl InMemoryHostedBackend {
         with_hosted_attachment_identity(identity, attach).await
     }
 
+    /// Install the receiver side of a synthetic, already accepted native reopen.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    // formal: blocked — The in-memory fixture updates the matching provider and Agent under its lock. | Tokio Mutex and BTreeMap | Look up the actual runtime and Agent under the lock and store the supplied operation and fence together. | hosted::memory::probes::fixture_reopen_updates_only_the_recorded_agent
+    pub async fn record_fixture_reopen(
+        &self,
+        runtime: &RuntimeHandle,
+        slot: &AgentSlot,
+        operation: &str,
+        fence: u64,
+    ) -> crate::Result<()> {
+        let mut runtimes = self.runtimes.lock().await;
+        let agent = runtimes
+            .get_mut(runtime)
+            .and_then(|runtime| runtime.agents.get_mut(slot))
+            .ok_or_else(|| AdapterError::Unavailable("fixture receiver is absent".into()))?;
+        agent.rt_op_id = operation.into();
+        agent.accepted_fence = fence;
+        Ok(())
+    }
+
     /// Simulate a provider outage without implying that its runtimes are gone.
     pub fn set_inventory_unavailable(&self, unavailable: bool) {
         self.inventory_unavailable
@@ -139,4 +160,54 @@ impl InMemoryHostedBackend {
     pub fn corrupt_next_capture_digest(&self) {
         self.corrupt_capture_digest.store(true, Ordering::Relaxed);
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn fixture_reopen_updates_only_the_recorded_agent() {
+    use super::lifecycle_tests::{bootstrap_request, fixture};
+    use crate::hosted::receipt_tests::open_request;
+    use crate::SandboxAdapter;
+
+    let (adapter, backend, runtime, receiver) = fixture().await;
+    adapter
+        .bootstrap_runtime(&runtime, &bootstrap_request(&receiver, "fixture-reopen"))
+        .await
+        .unwrap();
+    let opened = adapter
+        .open_agent_complete(&runtime, &open_request(&receiver))
+        .await
+        .unwrap();
+    let slot = opened.receipt.resources.agent_id;
+    let operation = "a".repeat(64);
+    backend
+        .record_fixture_reopen(&runtime, &slot, &operation, 7)
+        .await
+        .unwrap();
+
+    let unavailable = AdapterError::Unavailable("fixture receiver is absent".into());
+    let missing_runtime = RuntimeHandle::new("absent-fixture-runtime");
+    assert_eq!(
+        backend
+            .record_fixture_reopen(&missing_runtime, &slot, "wrong-operation", 8)
+            .await,
+        Err(unavailable.clone()),
+    );
+    assert_eq!(
+        backend
+            .record_fixture_reopen(
+                &runtime,
+                &AgentSlot::new("absent-agent"),
+                "wrong-operation",
+                9
+            )
+            .await,
+        Err(unavailable),
+    );
+
+    let runtimes = backend.runtimes.lock().await;
+    let agent = &runtimes[&runtime].agents[&slot];
+    assert_eq!(agent.rt_op_id, operation);
+    assert_eq!(agent.accepted_fence, 7);
+    assert_eq!(agent.conversation_id, opened.receipt.conversation_id);
 }

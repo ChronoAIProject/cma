@@ -1,0 +1,7 @@
+--- a/src/mcp_rules_spec.rs
++++ b/src/mcp_rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn stdio_env_pair_rule(name: Option<&str>, value: Option<&str>, result: Option<(&str, &str)>) -> bool {
+-    &&& result is Some <==> name is Some && value is Some
++    &&& result is Some ==> name is Some && value is Some
+     &&& result matches Some((key, content)) ==> name == Some(key) && value == Some(content)

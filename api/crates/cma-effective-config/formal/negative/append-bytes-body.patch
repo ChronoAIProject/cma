@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -47,3 +47,3 @@
+     pub fn append(&mut self, bytes: &[u8]) {
+-        self.0.extend_from_slice(bytes);
++        self.0.extend_from_slice(&[]);
+     }

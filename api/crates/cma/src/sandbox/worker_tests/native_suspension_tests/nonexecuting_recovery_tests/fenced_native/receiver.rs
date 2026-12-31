@@ -71,6 +71,7 @@ impl SandboxEpochReceiver for Receiver {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.observe(handle, owner).await?;
         let challenge = SandboxOwnerChallenge {

@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -97,3 +97,3 @@
+ ) -> bool {
+-    canonical_tuple(HashDomain::Effective, service, input.2, input) && effective_entries(rows, input.2@)
++    canonical_tuple(HashDomain::Inventory, service, input.2, input) && effective_entries(rows, input.2@)
+ }

@@ -354,9 +354,12 @@ pub(super) async fn create_sandbox_with_fence(
     creation_fence: Option<layer2_core::sandbox::store::CreationFence>,
     connection: Option<layer2_core::sandbox::InitialServiceConnection>,
 ) -> Result<layer2_core::sandbox::Sandbox, SandboxServiceError> {
+    // Keep writing the full ID until every worker can recover both formats.
+    let short_id = lease.id.chars().take(6).collect::<String>();
+    let (primary, alternate) = (lease.id.as_str(), short_id.as_str());
     let mut request = layer2_core::sandbox::CreateSandbox {
         profile,
-        name: Some(sandbox_name(agent_name, &lease.id)),
+        name: Some(sandbox_name(agent_name, primary)),
         confirmed_digest: None,
         origin: layer2_core::sandbox::SandboxOrigin::Lifecycle {
             operation_id: lease.id.clone(),
@@ -367,28 +370,33 @@ pub(super) async fn create_sandbox_with_fence(
             caller,
             request.clone(),
             &lease.token,
-            creation_fence.clone(),
+            creation_fence,
             connection.clone(),
         )
         .await
     {
-        // A pre-update worker may have committed the old name, then lost the
-        // response before persisting its child ID. Replay still verifies the
-        // exact owner, operation, profile and historical name in the service.
-        Err(SandboxServiceError::SandboxOriginConflict) => {
-            request.name = Some(legacy_sandbox_name(agent_name));
-            service
-                .create_for_lifecycle_with_connection(
-                    caller,
-                    request,
-                    &lease.token,
-                    creation_fence,
-                    connection,
-                )
-                .await
-        }
-        result => result,
+        Err(SandboxServiceError::SandboxOriginConflict) => {}
+        result => return result,
     }
+
+    // A lost response can leave the operation without its child ID. A stale
+    // claim can also conflict with no child at all. Never retry a write here.
+    for name in [
+        sandbox_name(agent_name, alternate),
+        legacy_sandbox_name(agent_name),
+    ] {
+        request.name = Some(name);
+        match service
+            .replay_for_lifecycle(caller, &request, connection.as_ref())
+            .await
+        {
+            Ok(Some(sandbox)) => return Ok(sandbox),
+            Ok(None) => break,
+            Err(SandboxServiceError::SandboxOriginConflict) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(SandboxServiceError::SandboxOriginConflict)
 }
 
 fn legacy_sandbox_name(agent_name: &str) -> String {
@@ -399,11 +407,9 @@ fn legacy_sandbox_name(agent_name: &str) -> String {
     format!("{} sandbox", &agent_name[..end])
 }
 
-fn sandbox_name(agent_name: &str, operation_id: &str) -> String {
-    // The durable operation's full UUID keeps repeated titles distinct and a
-    // lost admission response replayable. Reserve its bytes before truncating
-    // the display prefix to the Sandbox's 64-byte name limit.
-    let suffix = format!(" sandbox {operation_id}");
+fn sandbox_name(agent_name: &str, id_suffix: &str) -> String {
+    // Reserve the exact suffix before cutting the title to the 64-byte limit.
+    let suffix = format!(" sandbox {id_suffix}");
     let mut end = agent_name.len().min(64_usize.saturating_sub(suffix.len()));
     while !agent_name.is_char_boundary(end) {
         end -= 1;

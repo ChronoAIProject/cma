@@ -174,6 +174,7 @@ pub(super) fn authentication(
         .build(stores.auth.clone(), users, activity, settings)?
         .with_runtime_policy(config.runtime_policy())
         .with_binding_store(stores.sandbox_model.clone())
+        .with_sandbox_renewal_wake(stores.sandbox_model.clone())
         .with_platform_spend(stores.sandbox_model.clone())
         .with_service_authorization(
             config.features.service_authorization,

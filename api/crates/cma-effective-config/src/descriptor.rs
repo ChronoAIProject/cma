@@ -1,21 +1,12 @@
+use crate::{descriptor_validity::valid_descriptor, observation_rules::descriptor_protected};
 use serde::Serialize;
 use std::marker::PhantomData;
 use std::time::Duration;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-const SENSITIVE: &[&str] = &[
-    "secret",
-    "token",
-    "key",
-    "credential",
-    "password",
-    "passwd",
-    "authorization",
-    "private",
-    "certificate",
-];
-
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Mode {
     Execution,
     BackendFree,
@@ -23,8 +14,8 @@ pub enum Mode {
     Build,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Scope {
     Serve,
     Execution,
@@ -33,21 +24,8 @@ pub enum Scope {
     Build,
 }
 
-impl Scope {
-    pub(crate) const fn applies(self, mode: Mode) -> bool {
-        matches!(
-            (self, mode),
-            (Self::Serve, Mode::Execution | Mode::BackendFree)
-                | (Self::Execution, Mode::Execution)
-                | (Self::BackendFree, Mode::BackendFree)
-                | (Self::OperatorCommand, Mode::OperatorCommand)
-                | (Self::Build, Mode::Build)
-        )
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum ReadPhase {
     Startup,
     Conditional,
@@ -56,8 +34,17 @@ pub enum ReadPhase {
     Build,
 }
 
+impl Serialize for ReadPhase {
+    // formal: core — Serialize the checked original phase tag and ordinal. | wire_variants::phase_variant
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (index, tag) = crate::wire_variants::phase_variant(*self);
+        serializer.serialize_unit_variant("ReadPhase", index, tag)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Bool,
     Integer,
     Duration,
@@ -68,28 +55,27 @@ pub(crate) enum Kind {
     HttpOriginList,
     Protected,
     Bundle,
-    Optional(&'static Kind),
+    OptionalBool,
+    OptionalInteger,
+    OptionalDuration,
 }
 
-impl Kind {
-    pub(crate) fn name(self) -> String {
-        match self {
-            Self::Optional(inner) => format!("optional_{}", inner.name()),
-            _ => match self {
-                Self::Bool => "bool",
-                Self::Integer => "integer",
-                Self::Duration => "duration_ns",
-                Self::Float32 => "f32",
-                Self::Float64 => "f64",
-                Self::Enum => "enum",
-                Self::HttpOrigin => "http_origin",
-                Self::HttpOriginList => "http_origin_list",
-                Self::Protected => "secret",
-                Self::Bundle => "bundle",
-                Self::Optional(_) => unreachable!(),
-            }
-            .into(),
-        }
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures crate::checked_descriptor_validity::kind_name_rule(kind, name)))]
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Bool => "bool",
+        Kind::Integer => "integer",
+        Kind::Duration => "duration_ns",
+        Kind::Float32 => "f32",
+        Kind::Float64 => "f64",
+        Kind::Enum => "enum",
+        Kind::HttpOrigin => "http_origin",
+        Kind::HttpOriginList => "http_origin_list",
+        Kind::Protected => "secret",
+        Kind::Bundle => "bundle",
+        Kind::OptionalBool => "optional_bool",
+        Kind::OptionalInteger => "optional_integer",
+        Kind::OptionalDuration => "optional_duration_ns",
     }
 }
 
@@ -100,6 +86,7 @@ pub struct HttpOriginList;
 pub struct Labels;
 pub struct Bundle;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Descriptor {
     pub(crate) name: &'static str,
     pub(crate) kind: Kind,
@@ -111,75 +98,105 @@ pub struct Descriptor {
     pub(crate) deferred_reason: Option<crate::Reason>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DescriptorFields {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub phase: ReadPhase,
+    pub scope: Scope,
+    pub dependencies: &'static [&'static str],
+    pub labels: &'static [&'static str],
+    pub effect: bool,
+    pub deferred_reason: Option<crate::Reason>,
+}
+
+// Rule — Expose all fields of the same original descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures descriptor_fields_rule(descriptor, fields)))]
+pub fn descriptor_fields(descriptor: &Descriptor) -> DescriptorFields {
+    DescriptorFields {
+        name: descriptor.name,
+        kind: descriptor.kind,
+        phase: descriptor.phase,
+        scope: descriptor.scope,
+        dependencies: descriptor.dependencies,
+        labels: descriptor.labels,
+        effect: descriptor.effect,
+        deferred_reason: descriptor.deferred_reason,
+    }
+}
+
 impl Descriptor {
+    // formal: no decision — Return the stored descriptor spelling exactly.
     pub const fn name(&self) -> &'static str {
         self.name
     }
-
-    pub(crate) fn protected(&self) -> bool {
-        let name = self.name.to_ascii_lowercase();
-        self.kind == Kind::Protected
-            || name.ends_with("_file")
-            || SENSITIVE.iter().any(|part| name.contains(part))
-    }
-
-    pub(crate) fn valid(&self) -> bool {
-        valid_name(self.name)
-            && self.dependencies.iter().all(|name| valid_name(name))
-            && self
-                .labels
-                .iter()
-                .all(|label| valid_name(label) && label.len() <= 32)
-            && (self.phase == ReadPhase::Deferred) == self.deferred_reason.is_some()
-    }
 }
 
-pub(crate) fn valid_name(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 100
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+// Rule — Compute protection for the original descriptor name and kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(protected => ensures descriptor_protection(descriptor, protected)))]
+pub fn is_protected(descriptor: &Descriptor) -> bool {
+    descriptor_protected(descriptor.kind, descriptor.name.as_bytes())
 }
+
+// Rule — Validate the exact name, dependencies, labels and deferred reason of this descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures valid_descriptor_instance(descriptor, accepted)))]
+pub fn validate_descriptor(descriptor: &Descriptor) -> bool {
+    valid_descriptor(
+        descriptor.name,
+        descriptor.dependencies,
+        descriptor.labels,
+        matches!(descriptor.phase, ReadPhase::Deferred),
+        descriptor.deferred_reason.is_some(),
+    )
+}
+
+#[cfg(verus_keep_ghost)]
+include!("descriptor_spec.rs");
 
 pub struct Setting<T> {
     descriptor: Descriptor,
     marker: PhantomData<fn() -> T>,
 }
 
-impl<T> Setting<T> {
-    const fn new(name: &'static str, kind: Kind, scope: Scope, phase: ReadPhase) -> Self {
+macro_rules! setting_with_descriptor {
+    ($name:expr, $kind:expr, $scope:expr, $phase:expr, $labels:expr) => {
         Self {
             descriptor: Descriptor {
-                name,
-                kind,
-                scope,
-                phase,
+                name: $name,
+                kind: $kind,
+                scope: $scope,
+                phase: $phase,
                 dependencies: &[],
-                labels: &[],
+                labels: $labels,
                 effect: false,
                 deferred_reason: None,
             },
             marker: PhantomData,
         }
-    }
+    };
+}
 
+impl<T> Setting<T> {
+    // formal: no decision — Replace the stored dependency list with the exact supplied slice.
     pub const fn with_dependencies(mut self, dependencies: &'static [&'static str]) -> Self {
         self.descriptor.dependencies = dependencies;
         self
     }
 
+    // formal: no decision — Set the existing effect field on the descriptor.
     pub const fn as_effect(mut self) -> Self {
         self.descriptor.effect = true;
         self
     }
 
+    // formal: no decision — Carry the requested reason and its fixed deferred phase.
     pub const fn deferred(mut self, reason: crate::Reason) -> Self {
         self.descriptor.phase = ReadPhase::Deferred;
         self.descriptor.deferred_reason = Some(reason);
         self
     }
 
+    // formal: no decision — Borrow the original descriptor from its typed handle.
     pub const fn descriptor(&'static self) -> &'static Descriptor {
         &self.descriptor
     }
@@ -188,8 +205,9 @@ impl<T> Setting<T> {
 macro_rules! setting_kind {
     ($ctor:ident, $type:ty, $kind:expr) => {
         impl Setting<$type> {
+            // formal: no decision — Construct the typed descriptor with the fixed kind and the supplied name, scope and phase.
             pub const fn $ctor(name: &'static str, scope: Scope, phase: ReadPhase) -> Self {
-                Self::new(name, $kind, scope, phase)
+                setting_with_descriptor!(name, $kind, scope, phase, &[])
             }
         }
     };
@@ -199,49 +217,44 @@ setting_kind!(protected, Protected, Kind::Protected);
 setting_kind!(secret_slot, SecretSlot, Kind::Protected);
 setting_kind!(bundle, Bundle, Kind::Bundle);
 setting_kind!(boolean, bool, Kind::Bool);
-setting_kind!(optional_boolean, Option<bool>, Kind::Optional(&Kind::Bool));
+setting_kind!(optional_boolean, Option<bool>, Kind::OptionalBool);
 setting_kind!(integer, i64, Kind::Integer);
-setting_kind!(
-    optional_integer,
-    Option<i64>,
-    Kind::Optional(&Kind::Integer)
-);
+setting_kind!(optional_integer, Option<i64>, Kind::OptionalInteger);
 setting_kind!(unsigned, u64, Kind::Integer);
-setting_kind!(
-    optional_unsigned,
-    Option<u64>,
-    Kind::Optional(&Kind::Integer)
-);
+setting_kind!(optional_unsigned, Option<u64>, Kind::OptionalInteger);
 setting_kind!(duration, Duration, Kind::Duration);
-setting_kind!(
-    optional_duration,
-    Option<Duration>,
-    Kind::Optional(&Kind::Duration)
-);
+setting_kind!(optional_duration, Option<Duration>, Kind::OptionalDuration);
 setting_kind!(float32, f32, Kind::Float32);
 setting_kind!(float64, f64, Kind::Float64);
 setting_kind!(http_origin, HttpOrigin, Kind::HttpOrigin);
 setting_kind!(http_origins, HttpOriginList, Kind::HttpOriginList);
 
 impl Setting<Labels> {
+    // formal: no decision — Construct the enum descriptor with the supplied name, scope, phase and exact label slice.
     pub const fn labels(
         name: &'static str,
         scope: Scope,
         phase: ReadPhase,
         options: &'static [&'static str],
     ) -> Self {
-        let mut setting = Self::new(name, Kind::Enum, scope, phase);
-        setting.descriptor.labels = options;
-        setting
+        setting_with_descriptor!(name, Kind::Enum, scope, phase, options)
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Service {
     AgentManager,
     EventGateway,
     WebBuild,
+}
+
+impl Serialize for Service {
+    // formal: core — Serialize the checked original service tag and ordinal. | wire_variants::service_variant
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (index, tag) = crate::wire_variants::service_variant(*self);
+        serializer.serialize_unit_variant("Service", index, tag)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -251,6 +264,7 @@ pub struct Registry {
 }
 
 impl Registry {
+    // formal: no decision — Carry the supplied service and descriptor slice.
     pub const fn new(service: Service, descriptors: &'static [&'static Descriptor]) -> Self {
         Self {
             service,
@@ -258,9 +272,12 @@ impl Registry {
         }
     }
 
+    // formal: core — Require an exact registered pointer identity through the checked traversal. | observation_rules::contains_descriptor
     pub(crate) fn owns(self, descriptor: &Descriptor) -> bool {
-        self.descriptors
-            .iter()
-            .any(|registered| std::ptr::eq(*registered, descriptor))
+        crate::observation_rules::contains_descriptor(
+            self.descriptors,
+            descriptor,
+            |(registered, requested)| std::ptr::eq(registered, requested),
+        )
     }
 }

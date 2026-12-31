@@ -1,0 +1,7 @@
+--- a/src/codex/deliverable_output.rs
++++ b/src/codex/deliverable_output.rs
+@@ -145,3 +145,3 @@
+     } else if code == "verification_unavailable" {
+-        Some("Check service availability and configuration before trying again.")
++        None
+     } else if code == "verification_failed" {

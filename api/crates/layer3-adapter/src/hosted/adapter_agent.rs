@@ -168,13 +168,13 @@ pub(super) async fn install_skill(
     Ok(response)
 }
 
-// formal: blocked — Assert the in-process permission before returning a retained writer.
+// formal: blocked — Assert the in-process permission before returning a retained writer. | Tokio and HostedBackend attachment | Check the retained authority before awaiting the existing attachment and keep its exact identity and provider error. | hosted::receipt_tests::reconnect_tests::reconnect_supplies_held_identity_without_changing_the_durable_open
 pub(super) async fn reconnect_agent(
     adapter: &HostedAdapter,
     handle: &RuntimeHandle,
     authority_fence: u64,
     request: &AgentOpenRequest,
-    retained_permission: crate::PermissionLevel,
+    retained_settings: crate::RetainedAgentSettings,
     (conversation_id, recovered_prompt, recovered_context): (
         &str,
         Option<crate::PromptIdentity>,
@@ -204,13 +204,13 @@ pub(super) async fn reconnect_agent(
     let mut settings = adapter.runtime.open_settings(request)?;
     if settings.recovered_prompt.is_some()
         || settings.recovered_context_sequence.is_some()
-        || settings.retained_permission.is_some()
+        || settings.retained_settings.is_some()
     {
         return Err(AdapterError::Rejected(
             "runtime supplied prompt recovery authority".into(),
         ));
     }
-    settings.retained_permission = Some(retained_permission);
+    settings.retained_settings = Some(retained_settings);
     settings.recovered_prompt = recovered_prompt;
     settings.recovered_context_sequence = recovered_context;
     // Provider rendering has no authority to add channel tools. Only the

@@ -1,0 +1,7 @@
+--- a/src/provider_selection_spec.rs
++++ b/src/provider_selection_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn provider_connection_service_rule(service: ModelConnectionServices) -> bool {
+-    &&& service.managed == "chrono-llm-public"
++    &&& service.managed == "chrono-llm"
+     &&& service.legacy_managed == "chrono-llm"

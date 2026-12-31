@@ -457,7 +457,7 @@ async fn stage_startup_receiver<'a>(
     let _lock = reg.lock_verified_attachment(&p.agent_id).await;
     auth.is_current().then_some(())?;
     let (tx, rx) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
-    let settings = super::super::startup_support::retained_attachment_permission(&s.agent);
+    let settings = super::super::startup_support::retained_attachment_settings(&s.agent);
     let recon = deps
         .adapter
         .reconnect_agent_with_prompt(&rt, fence, &req, settings, cid, None, tx);

@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -116,3 +116,3 @@
+                     $(Self::$key => SwitchSpec {
+-                        name: $wire, owner: Scope::$owner, default: $default,
++                        name: $wire, owner: Scope::AgentManager, default: $default,
+                         failure: FailurePolicy::$failure, description: $description,

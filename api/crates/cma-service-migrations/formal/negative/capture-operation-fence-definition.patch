@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn capture_operation_fence_rule(fence: i64, result: bool) -> bool {
+-    !result <==> fence < 0
++    fence < 0 ==> !result
+ }

@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -74,3 +74,3 @@
+     match entry {
+-        Some((true, _)) => RowSelection::UnresolvedRead,
++        Some((true, _)) => RowSelection::MissingObservation,
+         Some((false, Some(value))) => RowSelection::Observed(value),

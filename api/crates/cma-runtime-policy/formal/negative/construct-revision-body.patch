@@ -1,0 +1,7 @@
+--- a/src/snapshot.rs
++++ b/src/snapshot.rs
+@@ -28,3 +28,3 @@
+         if rules::revision_number(value) {
+-            Some(Self(value))
++            Some(Self(0))
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/auth_rules_spec.rs
++++ b/src/auth_rules_spec.rs
+@@ -39,3 +39,3 @@
+     &&& first is None && second is Some ==> result == second
+-    &&& first is None && second is None ==> result == third
++    &&& first is None && second is None && third is None ==> result == third
+ }

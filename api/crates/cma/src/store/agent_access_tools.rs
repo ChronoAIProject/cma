@@ -306,6 +306,7 @@ enum Outcome {
 enum Error {
     Erasing,
     Refused,
+    StartupCredentialRotationPending,
     Unavailable,
     Driver(mongodb::error::Error),
 }

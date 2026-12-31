@@ -560,5 +560,274 @@ fn authorization_audit_projects_actual_capability_and_identity() {
     }
 }
 
+#[path = "boundary_cases/agent_creation_title.rs"]
+mod agent_creation_title_cases;
+#[path = "boundary_cases/agent_preference_record.rs"]
+mod agent_preference_record_cases;
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[test]
+fn retirement_key_expiry_boundaries() {
+    use cma_sandbox_domain::key_expiry::{
+        key_expired_for_retirement, retirement_expiry_ceiling_ms,
+    };
+
+    assert_eq!(retirement_expiry_ceiling_ms(None, Some(98)), None);
+    assert_eq!(retirement_expiry_ceiling_ms(Some(99), None), None);
+    assert_eq!(retirement_expiry_ceiling_ms(Some(99), Some(99)), None);
+    assert_eq!(retirement_expiry_ceiling_ms(Some(98), Some(99)), None);
+    assert_eq!(
+        retirement_expiry_ceiling_ms(Some(9_223_372_036_854_775), Some(98)),
+        None
+    );
+    assert_eq!(
+        retirement_expiry_ceiling_ms(Some(9_223_372_036_854_774), Some(98)),
+        Some(9_223_372_036_854_775_000)
+    );
+    let expiry = retirement_expiry_ceiling_ms(Some(99), Some(98));
+    assert_eq!(expiry, Some(100_000));
+    assert!(!key_expired_for_retirement(None, 90_000, 4_000_000));
+    assert!(!key_expired_for_retirement(expiry, 90_000, 99_999));
+    assert!(!key_expired_for_retirement(expiry, 90_000, 3_999_999));
+    assert!(!key_expired_for_retirement(expiry, 4_000_001, 4_000_000));
+    assert!(key_expired_for_retirement(expiry, 90_000, 4_000_000));
+    assert!(key_expired_for_retirement(expiry, 4_000_000, 4_000_000));
+    assert!(!key_expired_for_retirement(
+        Some(i64::MAX - 1),
+        90_000,
+        i64::MAX
+    ));
+}
+
+#[test]
+fn retirement_credential_evidence_boundaries() {
+    use cma_sandbox_domain::retirement_expiry_evidence::{
+        covered_expiry_key, retirement_expiry_evidence_matches, AcceptedExpiryIdentity,
+        ExpiryIssuance, ExpiryTarget, RetirementExpiryEvidence, SealedExpiryTarget,
+    };
+
+    let issuance = ExpiryIssuance {
+        operation: "op",
+        digest: "digest",
+        generation: 8,
+    };
+    let key = SealedExpiryTarget {
+        target: ExpiryTarget::Key {
+            issuer: "issuer",
+            id: "key",
+        },
+        issuance: Some(issuance),
+    };
+    let mint = SealedExpiryTarget {
+        target: ExpiryTarget::Mint {
+            issuer: "issuer",
+            operation: "op",
+            digest: "digest",
+        },
+        issuance: Some(issuance),
+    };
+    assert_eq!(covered_expiry_key(&[key]), Some(0));
+    assert_eq!(covered_expiry_key(&[key, mint]), Some(0));
+    assert_eq!(covered_expiry_key(&[mint, key]), Some(1));
+    assert_eq!(covered_expiry_key(&[]), None);
+    assert_eq!(covered_expiry_key(&[mint]), None);
+    assert_eq!(covered_expiry_key(&[key, key]), None);
+    assert_eq!(
+        covered_expiry_key(&[SealedExpiryTarget {
+            issuance: None,
+            ..key
+        }]),
+        None
+    );
+    for foreign_mint in [
+        SealedExpiryTarget {
+            issuance: None,
+            ..mint
+        },
+        SealedExpiryTarget {
+            issuance: Some(ExpiryIssuance {
+                generation: 9,
+                ..issuance
+            }),
+            ..mint
+        },
+        SealedExpiryTarget {
+            issuance: Some(ExpiryIssuance {
+                operation: "other",
+                ..issuance
+            }),
+            ..mint
+        },
+        SealedExpiryTarget {
+            issuance: Some(ExpiryIssuance {
+                digest: "other",
+                ..issuance
+            }),
+            ..mint
+        },
+        SealedExpiryTarget {
+            target: ExpiryTarget::Mint {
+                issuer: "other",
+                operation: "op",
+                digest: "digest",
+            },
+            ..mint
+        },
+        SealedExpiryTarget {
+            target: ExpiryTarget::Mint {
+                issuer: "issuer",
+                operation: "other",
+                digest: "digest",
+            },
+            ..mint
+        },
+        SealedExpiryTarget {
+            target: ExpiryTarget::Mint {
+                issuer: "issuer",
+                operation: "op",
+                digest: "other",
+            },
+            ..mint
+        },
+    ] {
+        assert_eq!(covered_expiry_key(&[key, mint, foreign_mint]), None);
+    }
+
+    let sealed = AcceptedExpiryIdentity {
+        sandbox: "sandbox",
+        owner: "owner",
+        issuer: "issuer",
+        issuance,
+    };
+    assert!(retirement_expiry_evidence_matches(
+        RetirementExpiryEvidence::Accepted {
+            sealed,
+            is_accepted: true,
+            recorded: Some(sealed),
+        }
+    ));
+    assert!(!retirement_expiry_evidence_matches(
+        RetirementExpiryEvidence::Accepted {
+            sealed,
+            is_accepted: false,
+            recorded: Some(sealed),
+        }
+    ));
+    let different_issuance = ExpiryIssuance {
+        generation: 9,
+        ..issuance
+    };
+    for recorded in [
+        None,
+        Some(AcceptedExpiryIdentity {
+            sandbox: "other",
+            ..sealed
+        }),
+        Some(AcceptedExpiryIdentity {
+            owner: "other",
+            ..sealed
+        }),
+        Some(AcceptedExpiryIdentity {
+            issuer: "other",
+            ..sealed
+        }),
+        Some(AcceptedExpiryIdentity {
+            issuance: different_issuance,
+            ..sealed
+        }),
+        Some(AcceptedExpiryIdentity {
+            issuance: ExpiryIssuance {
+                operation: "other",
+                ..issuance
+            },
+            ..sealed
+        }),
+        Some(AcceptedExpiryIdentity {
+            issuance: ExpiryIssuance {
+                digest: "other",
+                ..issuance
+            },
+            ..sealed
+        }),
+    ] {
+        assert!(!retirement_expiry_evidence_matches(
+            RetirementExpiryEvidence::Accepted {
+                sealed,
+                is_accepted: true,
+                recorded
+            }
+        ));
+    }
+    for (material, expected) in [
+        (Some("created"), true),
+        (None, false),
+        (Some("other"), false),
+    ] {
+        assert_eq!(
+            retirement_expiry_evidence_matches(RetirementExpiryEvidence::CreatedAt {
+                accepted: "created",
+                material
+            }),
+            expected
+        );
+    }
+    for (qualified_generation, material_key, connection, material_connection, expected) in [
+        (Some(8), "key", None, None, true),
+        (Some(8), "key", None, Some("service"), true),
+        (Some(8), "key", Some("service"), Some("service"), true),
+        (Some(8), "key", Some("service"), None, false),
+        (Some(8), "key", Some("service"), Some("other"), false),
+        (Some(9), "key", None, None, false),
+        (None, "key", None, None, false),
+        (Some(8), "other", None, None, false),
+    ] {
+        assert_eq!(
+            retirement_expiry_evidence_matches(RetirementExpiryEvidence::Material {
+                generation: 8,
+                qualified_generation,
+                key: "key",
+                material_key,
+                connection,
+                material_connection,
+            }),
+            expected
+        );
+    }
+    for (receipt_key, receipt_issuance, bound_ms, expected) in [
+        (key.target, issuance, 1, true),
+        (key.target, issuance, 0, false),
+        (key.target, issuance, -1, false),
+        (key.target, different_issuance, 1, false),
+        (
+            ExpiryTarget::Key {
+                issuer: "issuer",
+                id: "other",
+            },
+            issuance,
+            1,
+            false,
+        ),
+        (
+            ExpiryTarget::Key {
+                issuer: "other",
+                id: "key",
+            },
+            issuance,
+            1,
+            false,
+        ),
+        (mint.target, issuance, 1, false),
+    ] {
+        assert_eq!(
+            retirement_expiry_evidence_matches(RetirementExpiryEvidence::Receipt {
+                key: key.target,
+                issuance,
+                receipt_key,
+                receipt_issuance,
+                bound_ms,
+            }),
+            expected
+        );
+    }
+}

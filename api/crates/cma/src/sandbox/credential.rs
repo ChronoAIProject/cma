@@ -9,9 +9,13 @@ use crate::auth::persistence::SecretValue;
 
 mod contracts;
 mod issuance;
+mod maintenance_rules;
 #[cfg(test)]
 pub(crate) use issuance::IssuanceObservation;
 pub(crate) use issuance::{CredentialIssuance, IssuanceIdentity, IssuanceState};
+use maintenance_rules::{
+    issuer_http_refusal, maintenance_preparation_result, IssuerRefusal, PreparationOutcome,
+};
 pub(crate) mod owner_tokens;
 mod provided;
 mod retirement_reauthorization;
@@ -59,6 +63,52 @@ impl ManagedSandboxCredentials {
             .map_err(CredentialError::Unavailable)?
             .ok_or_else(|| {
                 CredentialError::Security("the owner has no renewable NyxID authority".into())
+            })
+    }
+
+    // formal: blocked — Await OwnerTokenSource authority and KeyIssuer::revoke; check debt with renewal_revocation_debt_is_retained. | maintenance_rules::issuer_http_refusal
+    pub(crate) async fn revoke_for_maintenance(
+        &self,
+        sandbox: &Sandbox,
+        debt: &layer2_core::sandbox::SandboxRevokeDebt,
+        prepare_by: tokio::time::Instant,
+    ) -> Result<(), CredentialError> {
+        let retained: Vec<_> = sandbox
+            .credential
+            .revoke_debt
+            .iter()
+            .map(|debt| (debt.provider_key_id.as_str(), debt.queued_at.as_str()))
+            .collect();
+        if !cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained(
+            (debt.provider_key_id.as_str(), debt.queued_at.as_str()),
+            &retained,
+        ) {
+            return Err(CredentialError::Uncertain);
+        }
+        let authority = maintenance_preparation(prepare_by, async {
+            let authority = self
+                .tokens
+                .maintenance_owner_token(sandbox, &SystemTime::now)
+                .await?;
+            if let Some(approval) = authority.expired_api_approval {
+                self.tokens
+                    .require_renewal_scope(
+                        sandbox,
+                        &authority.value,
+                        approval,
+                        &std::collections::BTreeSet::new(),
+                    )
+                    .await?;
+            }
+            Ok(authority)
+        })
+        .await?;
+        self.issuer
+            .revoke(&debt.provider_key_id, authority.value.expose())
+            .await
+            .map_err(|error| match error {
+                KeyIssuerError::Refused(status) => credential_http_refusal(status, true),
+                error => classify_issuer(error),
             })
     }
 
@@ -265,16 +315,37 @@ fn custody_error(error: CredentialCustodyError) -> CredentialError {
     }
 }
 
+// formal: blocked — Await tokio::time::timeout_at on effects preceding a provider mutation. | maintenance_rules::maintenance_preparation_result
+async fn maintenance_preparation<T>(
+    deadline: tokio::time::Instant,
+    prepare: impl std::future::Future<Output = Result<T, CredentialError>>,
+) -> Result<T, CredentialError> {
+    let outcome = match tokio::time::timeout_at(deadline, prepare).await {
+        Err(_) => PreparationOutcome::Elapsed,
+        Ok(Err(CredentialError::Unavailable(_))) => PreparationOutcome::DependencyUnavailable,
+        Ok(result) => PreparationOutcome::Completed(result),
+    };
+    maintenance_preparation_result(outcome, CredentialError::RenewalAuthorityUnavailable)
+}
+
+// formal: core — Render the selected provider HTTP refusal with its original error detail. | maintenance_rules::issuer_http_refusal
+fn credential_http_refusal(status: u16, maintenance_revoke: bool) -> CredentialError {
+    match issuer_http_refusal(status, maintenance_revoke) {
+        IssuerRefusal::ApprovalRequired => CredentialError::RenewalApprovalRequired,
+        IssuerRefusal::Unavailable => {
+            CredentialError::Unavailable(format!("identity service returned HTTP {status}"))
+        }
+        IssuerRefusal::Security => {
+            CredentialError::Security(format!("identity service returned HTTP {status}"))
+        }
+    }
+}
+
 fn classify_issuer(error: KeyIssuerError) -> CredentialError {
     match error {
         KeyIssuerError::ServiceNotGranted(service) => CredentialError::ServiceNotGranted(service),
         KeyIssuerError::Unavailable(detail) => CredentialError::Unavailable(detail),
-        KeyIssuerError::Refused(status) if status == 429 || status >= 500 => {
-            CredentialError::Unavailable(format!("identity service returned HTTP {status}"))
-        }
-        KeyIssuerError::Refused(status) => {
-            CredentialError::Security(format!("identity service returned HTTP {status}"))
-        }
+        KeyIssuerError::Refused(status) => credential_http_refusal(status, false),
         other => CredentialError::Security(other.to_string()),
     }
 }

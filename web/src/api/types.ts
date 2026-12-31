@@ -114,6 +114,9 @@ export interface WorkspaceSummary {
 }
 
 export interface SandboxDetail extends SandboxSummary {
+  readonly credentialRenewalRequiresApproval?: boolean;
+  readonly credentialRenewalExpiresAt?: string;
+  readonly credentialRenewalAgentId?: string;
   readonly agentProvider?: SandboxProfileSettings['agentProvider'];
   readonly modelAccess?: SandboxProfileSettings['modelAccess'];
   readonly nyxidServices?: readonly string[];
@@ -309,6 +312,7 @@ export interface AgentUsage {
 }
 
 export interface SandboxEvent {
+  readonly credentialRenewalRequiresApproval?: boolean;
   readonly sandboxId: string;
   readonly seq: number;
   readonly appendedAt: string;

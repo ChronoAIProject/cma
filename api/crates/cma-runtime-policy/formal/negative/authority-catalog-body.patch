@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -182,3 +182,3 @@
+     ::vstd::prelude::proof! { assert(all@.take(index as int) =~= all@); }
+-    catalog
++    Vec::new()
+ }

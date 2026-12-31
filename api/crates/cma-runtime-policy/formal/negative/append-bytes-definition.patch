@@ -1,0 +1,7 @@
+--- a/src/digest_spec.rs
++++ b/src/digest_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn appended(before: Seq<u8>, after: Seq<u8>, bytes: Seq<u8>) -> bool {
+-    after =~= before + bytes
++    after =~= bytes
+ }

@@ -1,0 +1,11 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -76,6 +76,6 @@
+     &&& requested is None ==> result.session == returned
+-    &&& result.complete <==> (
++    &&& (
+         returned is Some && (expected_cwd matches Some(expected)
+             && (returned_cwd matches Some(actual) && expected@ == actual@))
+-    )
++    ) ==> result.complete
+ }

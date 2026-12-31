@@ -1,0 +1,125 @@
+use super::*;
+
+#[test]
+fn timestamp_custody() {
+    assert!(capture_timestamp_shape(b"1970-01-01T00:00:00Z"));
+    assert!(!capture_timestamp_shape(b"1970-01-01T00:00:60Z"));
+    assert!(!capture_timestamp_shape(b"1970-01-01T00:00:00z"));
+    assert!(!capture_timestamp_shape(b"1970-01-01T00:00:00.0Z"));
+    assert!(!capture_timestamp_shape(b""));
+}
+
+#[test]
+fn runtime_custody() {
+    assert!(capture_nonempty_text(Some("retained-runtime")));
+    assert!(!capture_nonempty_text(Some("")));
+    assert!(!capture_nonempty_text(None));
+    assert!(capture_runtime_generation(Some(i64::MAX)));
+    assert!(!capture_runtime_generation(Some(0)));
+    assert!(capture_runtime_generation(None));
+    assert!(matches!(
+        plan_capture_boot(CaptureBoot::Absent, None),
+        CaptureBootPlan::Accept
+    ));
+    assert!(matches!(
+        plan_capture_boot(CaptureBoot::Text("boot"), Some(3)),
+        CaptureBootPlan::Check("boot")
+    ));
+    assert!(matches!(
+        plan_capture_boot(CaptureBoot::Text("boot"), None),
+        CaptureBootPlan::Refuse
+    ));
+    assert!(matches!(
+        plan_capture_boot(CaptureBoot::Invalid, Some(3)),
+        CaptureBootPlan::Refuse
+    ));
+    assert!(valid_capture_runtime_field("provision_generation"));
+    assert!(!valid_capture_runtime_field("provisionGeneration"));
+}
+
+#[test]
+fn work_custody() {
+    assert!(matches!(
+        plan_capture_work_field("execution", CaptureFieldValue::Document(11)),
+        CaptureWorkField::Execution(11)
+    ));
+    assert!(matches!(
+        plan_capture_work_field::<()>("execution", CaptureFieldValue::Null),
+        CaptureWorkField::Accept
+    ));
+    assert!(matches!(
+        plan_capture_work_field::<()>("authority_protocol", CaptureFieldValue::Text("legacy")),
+        CaptureWorkField::Refuse
+    ));
+    assert!(valid_capture_execution(
+        3,
+        Some(0),
+        Some(1),
+        Some(4_294_967_295)
+    ));
+    assert!(!valid_capture_execution(
+        4,
+        Some(0),
+        Some(1),
+        Some(4_294_967_295)
+    ));
+    assert!(!valid_capture_execution(
+        3,
+        Some(0),
+        Some(1),
+        Some(4_294_967_296)
+    ));
+    assert!(matches!(
+        plan_capture_recovery_field("admitted", CaptureFieldValue::Document(7)),
+        CaptureRecoveryField::VerifyAuthority(7)
+    ));
+    assert!(matches!(
+        plan_capture_recovery_field::<()>(
+            "previous_token_generation",
+            CaptureFieldValue::Number(-1)
+        ),
+        CaptureRecoveryField::Refuse
+    ));
+    assert!(valid_capture_grant_field::<()>(
+        "token_generation",
+        CaptureFieldValue::Null
+    ));
+    assert!(!valid_capture_grant_field::<()>(
+        "token_generation",
+        CaptureFieldValue::Number(-1)
+    ));
+}
+
+#[test]
+fn authority_custody() {
+    assert!(capture_byte_array(&[Some(0), Some(255)], 2));
+    assert!(!capture_byte_array(&[Some(0), Some(255)], 1));
+    assert!(!capture_byte_array(&[Some(256)], 1));
+    assert!(!capture_byte_array(&[None], 1));
+    assert!(valid_capture_hold_key("checkpoint_epoch"));
+    assert!(!valid_capture_hold_key("writer_resume_token"));
+    assert!(valid_capture_authority_key("writer_resume_token"));
+    assert!(!valid_capture_authority_key("checkpoint_epoch"));
+    assert!(capture_retirement_array_budget(32));
+    assert!(!capture_retirement_array_budget(33));
+    let scope = [Some(0); 32];
+    let grant = [Some(255); 16];
+    assert!(valid_capture_retirement_scope(Some(&scope), Some(0)));
+    assert!(!valid_capture_retirement_scope(Some(&grant), Some(0)));
+    assert!(!valid_capture_retirement_scope(None, Some(0)));
+    assert!(valid_capture_retirement_grant(
+        Some(&grant),
+        Some(&scope),
+        Some(0)
+    ));
+    assert!(!valid_capture_retirement_grant(
+        Some(&scope),
+        Some(&grant),
+        Some(0)
+    ));
+    assert!(!valid_capture_retirement_grant(
+        Some(&grant),
+        Some(&scope),
+        Some(-1)
+    ));
+}

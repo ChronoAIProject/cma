@@ -1,0 +1,7 @@
+--- a/src/account_access_rules/owner_refusal.rs
++++ b/src/account_access_rules/owner_refusal.rs
+@@ -29,3 +29,3 @@
+         409 => OwnerRefusal::Changed,
+-        404 if !enabled => OwnerRefusal::Disabled,
++        404 if enabled => OwnerRefusal::Disabled,
+         403 | 404 => OwnerRefusal::Account,
