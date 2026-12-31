@@ -1,5 +1,5 @@
 #[cfg(verus_keep_ghost)]
-use vstd::{prelude::*, std_specs::iter::IteratorSpec};
+use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("trim_spec.rs");
 
@@ -17,13 +17,13 @@ pub fn trim_bounds(text: &str) -> Option<(usize, usize)> {
         invariant
             _read as int <= text@.len(),
             _read <= offset,
-            IteratorSpec::decrease(&chars) is Some,
-            IteratorSpec::remaining(&chars) == text@.skip(_read as int),
+            vstd::std_specs::iter::IteratorSpec::decrease(&chars) is Some,
+            vstd::std_specs::iter::IteratorSpec::remaining(&chars) == text@.skip(_read as int),
             _bytes@ == vstd::utf8::encode_utf8(text@),
             offset <= _bytes.len(),
             offset as int == encoded_end(text@, _read as int),
             exact_trim_bytes(text@.take(_read as int), selected),
-        decreases IteratorSpec::remaining(&chars).len()
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&chars).len()
     ))]
     loop {
         match chars.next() {
