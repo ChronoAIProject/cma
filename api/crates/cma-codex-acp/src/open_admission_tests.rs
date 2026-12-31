@@ -76,7 +76,7 @@ fn binding_boundaries() {
     ));
     assert_eq!(open_advance_evidence(Some(&7), true), Some(&7));
     assert_eq!(open_advance_evidence(Some(&7), false), None);
-    let expected = SessionVersion {
+    let expected = || SessionVersion {
         instance: 5,
         generation: 7,
     };
@@ -90,17 +90,17 @@ fn binding_boundaries() {
         cwd,
     };
     assert!(open_bound_probe(
-        expected,
+        expected(),
         "/repo",
         probe(5, 7, Some("/repo"))
     ));
     assert!(!open_bound_probe(
-        expected,
+        expected(),
         "/repo",
         probe(5, 8, Some("/repo"))
     ));
     assert!(!open_bound_probe(
-        expected,
+        expected(),
         "/repo",
         probe(5, 7, Some("/other"))
     ));
