@@ -45,7 +45,7 @@ pub fn worktree_indexes() -> Vec<IndexModel> {
     ]
 }
 
-// formal: blocked — The BSON serializer encodes the aggregate; cma_kit_mongo::integer::signed_value checks its revision. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+// formal: no decision — Build the versioned envelope around the serialized aggregate. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
 pub fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": worktree.id.as_str(),
@@ -61,29 +61,31 @@ pub fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreEr
     })
 }
 
-// formal: blocked — The BSON deserializer decodes the versioned record; validate_worktree_record checks its mirrors. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+// formal: core — Decode the BSON record and check its indexed mirrors. | BSON deserializer | Check the version before the mirrors. | worktrees::rules::record_mirrors_match
 pub fn read_worktree(document: &Document) -> Result<Worktree, SandboxStoreError> {
     let worktree: Worktree =
         read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     validate_worktree_record(document, worktree)
 }
 
-// formal: blocked — The BSON deserializer decodes the raw inventory row; validate_worktree_record checks the same mirrors. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+/// One listed row: the record beside its indexed fields.
+#[derive(serde::Deserialize)]
+struct ListedRow {
+    record: Worktree,
+    #[serde(flatten)]
+    fields: Document,
+}
+
+// formal: core — Decode the raw inventory row with the same index and version checks. | BSON deserializer | Check the version before the mirrors. | worktrees::rules::record_mirrors_match
 pub fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
-    #[derive(serde::Deserialize)]
-    struct Row {
-        record: Worktree,
-        #[serde(flatten)]
-        fields: Document,
-    }
-    let row: Row = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
+    let row: ListedRow = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
         .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     require_version(&row.fields, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     validate_worktree_record(&row.fields, row.record)
 }
 
-// formal: core — Accept the aggregate only when every stored text, status and revision mirror agrees. | worktrees::rules::record_mirrors_match
+// formal: core — Compare the aggregate to its indexed mirrors. | BSON Document | Supply the exact BSON string and Int64 fields. | worktrees::rules::record_mirrors_match
 fn validate_worktree_record(
     document: &Document,
     worktree: Worktree,
@@ -120,14 +122,14 @@ fn validate_worktree_record(
     Ok(worktree)
 }
 
-// formal: blocked — BSON Document encodes the same envelope and removes its identity field. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+// formal: no decision — Render the same envelope without its identity field.
 pub fn worktree_replacement_fields(worktree: &Worktree) -> Result<Document, SandboxStoreError> {
     let mut document = worktree_document(worktree)?;
     document.remove("_id");
     Ok(document)
 }
 
-// formal: blocked — The MongoDB driver reads the retained row; rules::classify_unmatched_write selects the outcome from the read and schema result. | worktrees::worktree_cas_preserves_exact_acknowledgment_and_miss
+// formal: core — Read the row and inspect its schema before classifying the miss. | MongoDB driver and BSON Document | Supply the read and the schema result. | worktrees::rules::classify_unmatched_write
 async fn classify_miss(
     collection: &Collection<Document>,
     id: &WorktreeId,
@@ -146,7 +148,7 @@ async fn classify_miss(
 }
 
 impl CoreStore {
-    // formal: blocked — The MongoDB driver inserts the row; rules::permits_create checks the revision before the insert. | worktrees::worktree_revision_bounds
+    // formal: core — Admit the initial revision and map the MongoDB insert response. | MongoDB driver | Check the revision before the insert. | worktrees::rules::permits_create
     pub async fn create_worktree(&self, worktree: Worktree) -> Result<(), SandboxStoreError> {
         if !permits_create(worktree.revision) {
             return Err(SandboxStoreError::Conflict);
@@ -164,7 +166,7 @@ impl CoreStore {
             })
     }
 
-    // formal: blocked — The MongoDB driver finds the exact identity; read_worktree decodes and checks the row. | worktrees::worktree_bson_mirrors_preserve_identity_and_types
+    // formal: no decision — Read one row by its identity and decode it with read_worktree.
     pub async fn get_worktree(
         &self,
         id: &WorktreeId,
@@ -178,7 +180,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: blocked — The MongoDB driver performs the compare-and-set; rules::permits_save checks the successor and rules::cas_matched_one the acknowledgment. | worktrees::worktree_cas_preserves_exact_acknowledgment_and_miss
+    // formal: core — Check the revision, perform the existing CAS and classify its result. | MongoDB driver | Check the successor before the write. Also decided by worktrees::rules::cas_matched_one, worktrees::rules::classify_unmatched_write. | worktrees::rules::permits_save
     pub async fn save_worktree(
         &self,
         expected_revision: u64,
@@ -214,7 +216,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — The MongoDB cursor scans the bounded page; rules::page_read_limit sets its limit and rules::finish_page the delivered rows and continuation. | worktrees::worktree_page_bounds
+    // formal: core — Keep the bounded MongoDB scan and its continuation. | MongoDB cursor | Request one extra row and continue only when it exists. Also decided by worktrees::rules::finish_page. | worktrees::rules::page_read_limit
     pub async fn list_worktrees(
         &self,
         workspace_id: &WorkspaceId,
