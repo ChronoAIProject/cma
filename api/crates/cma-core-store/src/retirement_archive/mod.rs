@@ -13,6 +13,8 @@ pub mod evidence;
 pub mod evidence_rules;
 pub mod legacy_census;
 mod model;
+#[doc(hidden)]
+pub mod model_rules;
 pub mod pre_backup_account_census;
 pub mod pre_backup_census;
 pub mod pre_resource_execution_census;

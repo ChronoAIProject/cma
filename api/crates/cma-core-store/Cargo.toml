@@ -624,6 +624,14 @@ items = [
     "agent_log_segments::codec_rules::SealDigestInput::storage_kind",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind retirement root fingerprints to the original serialized roots."
+items = [
+    "retirement_archive::model_rules",
+    "retirement_archive::model_rules::digest_encoded_roots",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
