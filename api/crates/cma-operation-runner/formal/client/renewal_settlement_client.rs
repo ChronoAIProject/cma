@@ -41,7 +41,7 @@ pub fn check_renewal_abort(error: OwnershipError)
 
 pub fn check_renewal_readback(write_error: OwnershipError, read_error: OwnershipError) {
     let absent = renewal_readback::<u8>(OwnershipError::Stale, Some(Ok(None)));
-    assert(absent == Ok(())); // checks renewal_readback_result with check_renewal_readback in renewal_settlement::renewal_readback_requires_a_conclusive_absence
+    assert(absent is Ok); // checks renewal_readback_result with check_renewal_readback in renewal_settlement::renewal_readback_requires_a_conclusive_absence
     let ghost expected = write_error;
     let present = renewal_readback(write_error, Some(Ok(Some(13u8))));
     assert(present == Err(expected));

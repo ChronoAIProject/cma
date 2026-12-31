@@ -46,7 +46,7 @@ pub open spec fn renewal_readback_result<Owner>(
     readback: Option<Result<Option<Owner>, OwnershipError>>,
     result: Result<(), OwnershipError>,
 ) -> bool {
-    &&& (result is Ok <==> readback == Some(Ok(None)))
+    &&& (result is Ok <==> (readback matches Some(Ok(None))))
     &&& (readback matches Some(Err(error)) ==> result == Err(error))
     &&& ((readback is None || (readback matches Some(Ok(Some(_))))) ==> result == Err(write_error))
 }
