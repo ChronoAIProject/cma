@@ -765,7 +765,7 @@ pub fn check_notification_link_to_wire(agent: String, sandbox: String) {
     let first = agent.to_wire();
     let second = sandbox.to_wire();
     let third = settings.to_wire();
-    let ghost exact = match (first, second, third) {
+    let ghost exact = match (&first, &second, &third) {
         (NotificationLinkWire::Agent(actual_agent), NotificationLinkWire::Sandbox(actual_sandbox), NotificationLinkWire::PlatformSettings) =>
             actual_agent@ == agent_text && actual_sandbox@ == sandbox_text,
         _ => false,
@@ -779,7 +779,7 @@ pub fn check_notification_link_from_wire(agent: String, sandbox: String) {
     let first = NotificationLink::from_wire(NotificationLinkWire::Agent(agent));
     let second = NotificationLink::from_wire(NotificationLinkWire::Sandbox(sandbox));
     let third = NotificationLink::from_wire(NotificationLinkWire::PlatformSettings);
-    let ghost exact = match (first, second, third) {
+    let ghost exact = match (&first, &second, &third) {
         (NotificationLink::Agent(actual_agent), NotificationLink::Sandbox(actual_sandbox), NotificationLink::PlatformSettings) =>
             actual_agent.0@ == agent_text && actual_sandbox.0@ == sandbox_text,
         _ => false,
