@@ -1,0 +1,7 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -233,3 +233,3 @@
+     match status {
+-        SandboxStatus::Paused => ParentEffect::Revive(cause),
++        SandboxStatus::Paused => ParentEffect::RecordActivity(cause),
+         _ => ParentEffect::RecordActivity(cause),

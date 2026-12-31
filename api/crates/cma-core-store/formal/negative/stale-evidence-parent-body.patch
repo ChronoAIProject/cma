@@ -1,0 +1,6 @@
+--- a/src/stale_turns/evidence/rules.rs
++++ b/src/stale_turns/evidence/rules.rs
+@@ -264,3 +264,2 @@
+         || !matches!(parent.status, SandboxStatus::Active)
+-        || parent.credential_pending
+         || parent.operation_in_flight

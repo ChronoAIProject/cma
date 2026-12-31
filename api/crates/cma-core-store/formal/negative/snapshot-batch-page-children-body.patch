@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -81,3 +81,3 @@
+ pub fn children_are_read(parents: usize) -> bool {
+-    parents > 0
++    parents > 1
+ }

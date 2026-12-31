@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn workspace_shard_rule(stored: StoredColumn<i64>, shard: u16, agrees: bool) -> bool {
+-    agrees <==> stored is Absent || (stored matches StoredColumn::Value(column) && column as int == shard as int)
++    agrees <== stored is Absent || (stored matches StoredColumn::Value(column) && column as int == shard as int)
+ }

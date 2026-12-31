@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/due_page/rules_spec.rs
++++ b/src/workspace_worker_store/due_page/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn due_page_end_rule(read: usize, limit: u16, last: bool) -> bool {
+-    last <==> read as int + 1 == limit as int
++    last ==> read as int + 1 == limit as int
+ }

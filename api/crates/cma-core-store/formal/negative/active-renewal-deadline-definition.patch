@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules_spec.rs
++++ b/src/work_schema/active_receiver_renewal/rules_spec.rs
+@@ -11,3 +11,3 @@
+     &&& (deadline is Some <==> target <= i64::MAX)
+-    &&& (deadline matches Some(value) ==> value as int == target)
++    &&& (deadline matches Some(value) ==> value as int <= target)
+ }

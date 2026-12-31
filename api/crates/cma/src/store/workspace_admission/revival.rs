@@ -1,11 +1,11 @@
-//! Stage the same-image parent revival in the Workspace admission transaction.
+//! Admit the same-image parent revival that a Workspace admission needs.
 
 use super::*;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use crate::store::sandbox_mongo::unsigned;
 use crate::store::sandbox_transactions::ApplyError as LifecycleApplyError;
+use cma_core_store::workspace_revival::{prepare_workspace_revival, record_workspace_revival};
 use layer2_core::sandbox::Sandbox;
-use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
+use layer2_core::sandbox_shard_id;
 use mongodb::bson::Document;
 
 pub(super) async fn stage_workspace_revival(
@@ -29,24 +29,21 @@ pub(super) async fn stage_workspace_revival(
                 "Workspace revival placement is unavailable".into(),
             ))
         })?;
-    let owner_epoch = crate::store::receiver_incarnation::read_epoch(row)
-        .map_err(ApplyError::Domain)?
-        .map_or(0, |epoch| epoch as u64);
-    let operation_id = DeterministicKeyTree::new(
-        sandbox.id.as_str(),
+    let revival = prepare_workspace_revival(
+        sandbox,
+        row,
         admission.workspace.id.as_str(),
-        sandbox.revision,
+        crate::store::receiver_incarnation::read_epoch,
     )
-    .supervisor_operation_key("workspace-admission.revive")
-    .to_string();
+    .map_err(ApplyError::Domain)?;
     let (reviving, _) = store
         .admit_same_image_revive(
             session,
             sandbox,
             SameImageRevive {
-                operation_id: &operation_id,
+                operation_id: &revival.operation_id,
                 owner_member: &member,
-                owner_epoch,
+                owner_epoch: revival.owner_epoch,
                 cause,
                 at: &admission.event_at,
                 pending_followup_update: None,
@@ -57,35 +54,13 @@ pub(super) async fn stage_workspace_revival(
             LifecycleApplyError::Domain(error) => ApplyError::Domain(error),
             LifecycleApplyError::Driver(error) => ApplyError::Driver(error),
         })?;
-
-    // Revive already appended the status event. Keep creation activity and
-    // the event receipt in the same transaction as the Workspace insert.
-    let conflict = || ApplyError::Domain(SandboxStoreError::SequenceConflict);
-    let seq = row
-        .get_i64("last_seq")
-        .ok()
-        .and_then(|seq| seq.checked_add(1))
-        .ok_or_else(conflict)?;
-    let updated = store
-        .sandboxes
-        .update_one(
-            doc! { "_id": sandbox.id.as_str(), "status": "reviving", "last_seq": seq },
-            doc! { "$set": { "record.last_activity_at": &admission.event_at } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
-        return Err(conflict());
-    }
-    Ok(SandboxEvent {
-        sandbox_id: sandbox.id.clone(),
-        seq: unsigned(seq, "sandbox event sequence")
-            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-        appended_at: admission.event_at.clone(),
-        kind: SandboxEventKind::StatusChanged {
-            from: sandbox.status,
-            to: reviving.status,
-        },
-    })
+    record_workspace_revival(
+        &store.sandboxes,
+        session,
+        sandbox,
+        row,
+        reviving.status,
+        &admission.event_at,
+    )
+    .await
 }

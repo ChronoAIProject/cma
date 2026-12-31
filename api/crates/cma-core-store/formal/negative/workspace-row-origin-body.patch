@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -111,3 +111,3 @@
+         OriginKind::Manual => "manual",
+-        OriginKind::Profile => "sandbox_profile",
++        OriginKind::Profile => "manual",
+         OriginKind::Trigger => "trigger",

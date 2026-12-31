@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -260,3 +260,3 @@
+             CandidateField::RecordRevision,
+-            CandidateField::RecordWork,
++            CandidateField::RecordRevision,
+         ],

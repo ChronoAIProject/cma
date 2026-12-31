@@ -7,7 +7,7 @@ use mongodb::bson::{Bson, Document};
 pub mod rules;
 use rules::{child_delete_path, historical_child_delete, ChildDeletePath, ChildWorktree};
 
-// formal: core — Qualify the settled Agent and its removed Worktree using the retained Delete format. | Agent aggregate, BSON and timestamp decoder | Project the original state and field presence, then call the numbered finality reader on the same row and Agent only for numbered evidence. | cma_operation_runner::removal::removal_child_is_settled, child_delete_path, historical_child_delete
+// formal: core — Qualify the settled Agent and its removed Worktree using the retained Delete format. | Agent aggregate, BSON and timestamp decoder | Project the original state and field presence, then call the numbered finality reader on the same row and Agent only for numbered evidence. Also decided by cma_operation_runner::removal::removal_child_is_settled, workspace_removal_child_finality::rules::historical_child_delete. | workspace_removal_child_finality::rules::child_delete_path
 pub fn qualified_child_delete(
     row: &Document,
     child: &Agent,

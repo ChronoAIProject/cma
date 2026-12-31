@@ -1,0 +1,7 @@
+--- a/src/work_publication/rules.rs
++++ b/src/work_publication/rules.rs
+@@ -74,3 +74,3 @@
+         Some(ClaimedCollection::Sandboxes)
+-    } else if name == "workspaces" {
++    } else if name == "workspace" {
+         Some(ClaimedCollection::Workspaces)

@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -174,3 +174,3 @@
+     matches!(stored.next_worktree, Some(number) if number == value.next_worktree)
+-        && matches!(stored.revision, Some(number) if number == value.revision)
++        && matches!(stored.revision, Some(number) if number >= value.revision)
+         && matches!(stored.pending, Some(pending) if pending == value.pending)

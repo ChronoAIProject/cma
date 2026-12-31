@@ -1255,6 +1255,70 @@ mod work_lease_renewal;
 
 #[path = "boundary/workspace_removal_child_finality.rs"]
 mod workspace_removal_child_finality;
+#[path = "boundary/workspace_admission_retry.rs"]
+mod workspace_admission_retry;
+#[path = "boundary/sealed_retirement_discovery.rs"]
+mod sealed_retirement_discovery;
+#[path = "boundary/snapshot_agent_projection.rs"]
+mod snapshot_agent_projection;
+#[path = "boundary/work_lease_parent.rs"]
+mod work_lease_parent;
+#[path = "boundary/work_lease_update.rs"]
+mod work_lease_update;
+#[path = "boundary/sandbox_summary_projection.rs"]
+mod sandbox_summary_projection;
+#[path = "boundary/snapshot_batched_children.rs"]
+mod snapshot_batched_children;
+#[path = "boundary/snapshot_sandbox_read.rs"]
+mod snapshot_sandbox_read;
+#[path = "boundary/work_claim_authority.rs"]
+mod work_claim_authority;
+#[path = "boundary/snapshot_batch_page.rs"]
+mod snapshot_batch_page;
+#[path = "boundary/workspace_orphan_deferral.rs"]
+mod workspace_orphan_deferral;
+#[path = "boundary/writer_floor.rs"]
+mod writer_floor;
+#[path = "boundary/active_receiver_renewal.rs"]
+mod active_receiver_renewal;
+#[path = "boundary/workspace_numbered_renewal.rs"]
+mod workspace_numbered_renewal;
+#[path = "boundary/workspace_publication_save.rs"]
+mod workspace_publication_save;
+#[path = "boundary/workspace_removal_admission.rs"]
+mod workspace_removal_admission;
+#[path = "boundary/workspace_effect_target.rs"]
+mod workspace_effect_target;
+#[path = "boundary/workspace_directory_tombstones.rs"]
+mod workspace_directory_tombstones;
+#[path = "boundary/workspace_removal_children.rs"]
+mod workspace_removal_children;
+#[path = "boundary/work_envelope.rs"]
+mod work_envelope;
+#[path = "boundary/workspaces.rs"]
+mod workspaces;
+#[path = "boundary/stale_turn_evidence.rs"]
+mod stale_turn_evidence;
+#[path = "boundary/owner_hierarchy.rs"]
+mod owner_hierarchy;
+#[path = "boundary/work_publication.rs"]
+mod work_publication;
+#[path = "boundary/workspace_revival.rs"]
+mod workspace_revival;
+#[path = "boundary/snapshot_hierarchy.rs"]
+mod snapshot_hierarchy;
+#[path = "boundary/workspace_prepare_recovery.rs"]
+mod workspace_prepare_recovery;
+#[path = "boundary/workspace_removal_preparation.rs"]
+mod workspace_removal_preparation;
+#[path = "boundary/workspace_due_page.rs"]
+mod workspace_due_page;
+#[path = "boundary/workspace_operation_custody.rs"]
+mod workspace_operation_custody;
+#[path = "boundary/workspace_admission.rs"]
+mod workspace_admission;
+#[path = "boundary/active_receiver.rs"]
+mod active_receiver;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

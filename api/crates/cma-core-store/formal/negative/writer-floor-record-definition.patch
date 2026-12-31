@@ -1,0 +1,7 @@
+--- a/src/work_schema/writer_floor/rules_spec.rs
++++ b/src/work_schema/writer_floor/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn writer_floor_record_rule(floor: WriterFloor, record: FloorRecord) -> bool {
+-    &&& record.version == 3
++    &&& record.version >= 3
+     &&& (floor is Ordinary ==> (

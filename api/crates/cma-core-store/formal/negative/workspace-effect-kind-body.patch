@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules.rs
++++ b/src/workspace_effect_target/rules.rs
+@@ -39,3 +39,3 @@
+         EffectOperation::Create if status == "preparing" => Some(("preparing", "create_workspace")),
+-        EffectOperation::Remove if status == "removing" => Some(("removing", "remove_workspace")),
++        EffectOperation::Remove if status == "removing" => Some(("removing", "create_workspace")),
+         _ => None,

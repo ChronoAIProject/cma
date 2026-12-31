@@ -866,6 +866,38 @@ mod legacy_history_client;
 mod work_lease_renewal_client;
 
 mod workspace_removal_child_finality_client;
+mod workspace_admission_retry_client;
+mod sealed_retirement_discovery_client;
+mod snapshot_agent_projection_client;
+mod work_lease_parent_client;
+mod work_lease_update_client;
+mod sandbox_summary_projection_client;
+mod snapshot_batched_children_client;
+mod snapshot_sandbox_read_client;
+mod work_claim_authority_client;
+mod snapshot_batch_page_client;
+mod workspace_orphan_deferral_client;
+mod writer_floor_client;
+mod active_receiver_renewal_client;
+mod workspace_numbered_renewal_client;
+mod workspace_publication_save_client;
+mod workspace_removal_admission_client;
+mod workspace_effect_target_client;
+mod workspace_directory_tombstones_client;
+mod workspace_removal_children_client;
+mod work_envelope_client;
+mod workspaces_client;
+mod stale_turn_evidence_client;
+mod owner_hierarchy_client;
+mod work_publication_client;
+mod workspace_revival_client;
+mod snapshot_hierarchy_client;
+mod workspace_prepare_recovery_client;
+mod workspace_removal_preparation_client;
+mod workspace_due_page_client;
+mod workspace_operation_custody_client;
+mod workspace_admission_client;
+mod active_receiver_client;
 
 mod image_update_ingress_client;
 

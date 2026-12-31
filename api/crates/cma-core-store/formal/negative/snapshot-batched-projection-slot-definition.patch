@@ -1,0 +1,7 @@
+--- a/src/snapshot_batched_children/rules_spec.rs
++++ b/src/snapshot_batched_children/rules_spec.rs
+@@ -11,3 +11,3 @@
+     // The match remains first and the envelope-size check follows projection.
+-    result == 1
++    result <= 1
+ }

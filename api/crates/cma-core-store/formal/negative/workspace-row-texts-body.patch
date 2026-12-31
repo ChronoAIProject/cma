@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -124,3 +124,3 @@
+     matches!(stored.id, Some(text) if text == value.id)
+-        && matches!(stored.sandbox, Some(text) if text == value.sandbox)
++        && matches!(stored.sandbox, Some(text) if text == value.owner)
+         && matches!(stored.owner, Some(text) if text == value.owner)

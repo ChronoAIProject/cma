@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -18,3 +18,3 @@
+ pub fn page_envelope(tag: &str) -> PageEnvelope {
+-    if tag == "sandbox" {
++    if tag == "Sandbox" {
+         PageEnvelope::Sandbox

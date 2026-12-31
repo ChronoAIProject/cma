@@ -14,6 +14,7 @@ use vstd::prelude::*;
 include!("driver_boundaries_client.rs");
 include!("index_inventory_client.rs");
 include!("retry_session_client.rs");
+include!("record_version_client.rs");
 
 verus! {
     pub fn check_reported_driver_code(input: DriverCodeSource) {

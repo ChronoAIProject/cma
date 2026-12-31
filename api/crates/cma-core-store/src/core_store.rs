@@ -69,6 +69,11 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
     }
 
+    // formal: no decision — Construct the existing majority handle for Workspace rows.
+    pub(crate) fn workspace_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "workspaces")
+    }
+
     // formal: no decision — Construct the existing majority handle for Worktree rows.
     pub(crate) fn worktree_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, "worktrees")

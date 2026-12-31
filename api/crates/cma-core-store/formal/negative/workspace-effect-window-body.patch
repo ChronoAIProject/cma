@@ -1,0 +1,7 @@
+--- a/src/workspace_effect_target/rules.rs
++++ b/src/workspace_effect_target/rules.rs
+@@ -87,3 +87,3 @@
+         },
+-        OpExecPhase::FencingRollback => EffectPinWindow::AlreadyPinned,
++        OpExecPhase::FencingRollback => EffectPinWindow::AlreadyPinnedOrFirst { clock_operator: "$lt" },
+     }
